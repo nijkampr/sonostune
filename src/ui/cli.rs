@@ -535,11 +535,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Connected::Pick(list) => return Err(pick_message(&list).into()),
         },
         Cmd::Paths => {
-            println!("  settings     {}", store.dir().display());
-            println!("  profiles     {}", store.dir().join("profiles").display());
-            println!("  measurements {}", store.curves_dir().display());
-            println!("  room tuning  {}", store.tuning_dir().display());
-            println!("\n  Everything sonostune keeps is in that one folder. Delete it to start over.");
+            match (store.dir(), store.curves_dir(), store.tuning_dir()) {
+                (Some(dir), Some(curves), Some(tuning)) => {
+                    println!("  settings     {}", dir.display());
+                    println!("  profiles     {}", dir.join("profiles").display());
+                    println!("  measurements {}", curves.display());
+                    println!("  room tuning  {}", tuning.display());
+                    println!("\n  Everything sonostune keeps is in that one folder. Delete it to start over.");
+                }
+                _ => println!("  There is no settings folder, because sonostune can't find your home folder. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, and it will keep everything there."),
+            }
         }
         Cmd::Status => {
             let sp = speaker(room)?;

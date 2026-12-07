@@ -31,6 +31,12 @@ fn system_offset() -> Option<i64> {
     let now: libc::time_t = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()?;
     // SAFETY: `tm` is plain numbers and pointers, all zero is a valid value; localtime_r only writes into it.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // read the zone again, so a change in the system settings shows up in a long run
+    extern "C" {
+        fn tzset();
+    }
+    // SAFETY: tzset is in every C library and takes nothing.
+    unsafe { tzset() };
     let done = unsafe { libc::localtime_r(&now, &mut tm) };
     if done.is_null() {
         return None;
