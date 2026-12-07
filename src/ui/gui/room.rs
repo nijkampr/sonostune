@@ -18,6 +18,8 @@ use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
+use crate::app::compare::compare_curves;
+use crate::domain::compare::{Comparison, Which, WOBBLE_LINES};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::State;
 use crate::R;
@@ -32,6 +34,11 @@ pub struct Room {
     /// Newest first.
     curves: Vec<Curve>,
     sel: usize,
+    /// An older run to hold against the newest one (index into `curves`).
+    against: Option<usize>,
+    room_only: bool,
+    /// The comparison on screen, with what it was made from (choice, newest, older), so it is made once.
+    shown: Option<((usize, bool, u64, u64), Comparison)>,
     confirm: bool,
     force: bool,
     running: Option<(Instant, f64)>,
@@ -181,6 +188,43 @@ impl Room {
             });
     }
 
+    /// Pick an older run to draw next to the newest one. Reads what is already loaded: nothing plays.
+    fn compare(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("compare newest with"));
+            ui.add_space(4.0);
+            if toggle(ui, "none", self.against.is_none()).clicked() {
+                self.against = None;
+            }
+            for i in 1..self.curves.len() {
+                let label = plot::when_label(self.curves[i].when, self.tz);
+                if toggle(ui, &label, self.against == Some(i)).clicked() {
+                    self.against = Some(i);
+                }
+            }
+        });
+        // the list is rebuilt after every measurement (which also resets this), but never trust an index
+        if self.against.is_some_and(|i| i == 0 || i >= self.curves.len()) {
+            self.against = None;
+        }
+        let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
+        ui.checkbox(&mut self.room_only, "the room itself (Trueplay off)");
+        let which = if self.room_only { Which::RoomOnly } else { Which::TrueplayOn };
+        let key = (self.against.unwrap_or(0), self.room_only, self.curves[0].when, old.when);
+        if self.shown.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.shown = Some((key, compare_curves(old.clone(), self.curves[0].clone(), which).result));
+        }
+        let Some((_, cmp)) = &self.shown else { return };
+        plot::compare(ui, cmp, 170.0);
+        ui.add(egui::Label::new(RichText::new(cmp.summary()).color(PAPER)).wrap());
+        if let Some(note) = cmp.overall_note() {
+            ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());
+        }
+        for line in WOBBLE_LINES {
+            ui.add(egui::Label::new(mono_sized(line, 10.0)).wrap());
+        }
+    }
+
     fn chart(&mut self, ui: &mut egui::Ui) {
         let Some(c) = self.curves.get(self.sel) else {
             ui.label(
@@ -229,6 +273,7 @@ impl Room {
                     }
                 }
             });
+            self.compare(ui);
         }
     }
 }

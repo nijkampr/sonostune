@@ -13,10 +13,13 @@ use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::{control, grouping};
 use crate::app::play::play_file;
+use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
 use crate::app::sleep;
+use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
+use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
 use crate::domain::player::is_tv;
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
@@ -149,6 +152,22 @@ enum Cmd {
         show: Option<String>,
     },
 
+    /// Compare two saved measurements, for example before and after moving the sofa. Reads saved files only:
+    /// it never touches a speaker or the microphone. No files: the newest against the one before it.
+    #[cfg(feature = "measure")]
+    Compare {
+        /// The measurement from before (a .csv file)
+        before: Option<PathBuf>,
+        /// The measurement from after (a .csv file)
+        after: Option<PathBuf>,
+        /// Compare the room itself (Trueplay off) instead of what you hear now (Trueplay on)
+        #[arg(long)]
+        room_only: bool,
+        /// Always explain what the numbers mean (otherwise only when something is marked or couldn't be judged)
+        #[arg(long)]
+        explain: bool,
+    },
+
     /// Show what's playing: the track, where it comes from and how far in it is
     Now,
     /// Pause what's playing
@@ -180,12 +199,22 @@ enum Cmd {
         time: Option<String>,
     },
 
+    /// See and set the speaker's alarms (the Sonos app shows the same ones). Alone, it lists them
+    Alarm {
+        #[command(subcommand)]
+        action: Option<AlarmCmd>,
+    },
+
     /// Play an audio file from this computer on the speaker
     Play {
+        /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
         file: PathBuf,
         /// Show how long the speaker took to start fetching it
         #[arg(long)]
         timing: bool,
+        /// Play a folder or playlist in a random order
+        #[arg(long)]
+        shuffle: bool,
     },
     /// Share an audio file on the network without playing it
     Serve { file: PathBuf },
@@ -204,6 +233,29 @@ enum Cmd {
     /// Open the window (the same as running sonostune on its own)
     #[command(alias = "gui")]
     Window,
+}
+
+#[derive(Subcommand)]
+enum AlarmCmd {
+    /// Show every alarm, in every room
+    List,
+    /// Add an alarm in this room that plays the Sonos chime, for example: alarm add 07:30 --days weekdays
+    Add {
+        /// The time on the speaker's own clock, 24 hours: 07:30
+        time: String,
+        /// once, daily, weekdays, weekends, or days like mon,wed,fri
+        #[arg(long, default_value = "once")]
+        days: String,
+        /// 1 to 100
+        #[arg(long, default_value = "20", allow_negative_numbers = true)]
+        volume: String,
+    },
+    /// Turn an alarm on (the number is in alarm list)
+    On { id: String },
+    /// Turn an alarm off without removing it
+    Off { id: String },
+    /// Remove an alarm for good
+    Remove { id: String },
 }
 
 pub fn main() {
@@ -336,6 +388,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             measure_cmd(room, &store, &paint, volume, secs, pairs, force, yes, mic_test, show)?
         }
 
+        #[cfg(feature = "measure")]
+        Cmd::Compare { before, after, room_only, explain } => {
+            let files = match (before, after) {
+                (Some(a), Some(b)) => Some((a, b)),
+                (None, None) => None,
+                _ => return Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
+            };
+            print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
+        }
+
         Cmd::Now => {
             let sp = speaker(room)?;
             let n = playback::now(&sp, ours(&sp).as_deref())?;
@@ -372,7 +434,31 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             );
         }
 
-        Cmd::Play { file, timing } => {
+        Cmd::Alarm { action } => {
+            let sp = speaker(room)?;
+            match action.unwrap_or(AlarmCmd::List) {
+                AlarmCmd::List => print!("{}", alarm_table(&alarms::list(&sp, sp.player())?)),
+                AlarmCmd::Add { time, days, volume } => {
+                    // read what was typed before the speaker is asked anything
+                    let (time, days, volume) = (TimeOfDay::parse_typed(&time)?, Recurrence::parse_typed(&days)?, parse_volume(&volume)?);
+                    println!("{}", alarms::add(&sp, sp.player(), time, &days, volume)?);
+                }
+                AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
+                AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::Remove { id } => println!("{}", alarms::remove(&sp, &id)?),
+            }
+        }
+
+        Cmd::Play { file, timing, shuffle } => {
+            if is_list(&file) {
+                if timing {
+                    return Err("--timing only works with one song. Drop --timing, or give a single file.".into());
+                }
+                return play_list(room, &file, shuffle, &paint);
+            }
+            if shuffle {
+                return Err("--shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.".into());
+            }
             let sp = speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
             println!("playing {} on {}", name_of(&file), sp.player().room);
@@ -405,6 +491,32 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Window => unreachable!("handled in main"),
     }
     Ok(())
+}
+
+/// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
+fn alarm_table(l: &alarms::Listing) -> String {
+    let mut out = String::new();
+    if l.rows.is_empty() {
+        out += "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n";
+    }
+    let id_w = l.rows.iter().map(|r| r.alarm.id.chars().count()).max().unwrap_or(1);
+    let time_w = l.rows.iter().map(|r| r.alarm.time_words().chars().count()).max().unwrap_or(5);
+    let days_w = l.rows.iter().map(|r| r.alarm.days().words().chars().count()).max().unwrap_or(4);
+    for r in &l.rows {
+        let a = &r.alarm;
+        let volume = a.volume_percent().map(|v| format!(", volume {v}")).unwrap_or_default();
+        let room = r.room.as_ref().map(|n| format!("   in {n}")).unwrap_or_default();
+        let state = if a.enabled { "on " } else { "off" };
+        out += &format!("  {:>id_w$}  {state}  {:time_w$}  {:days_w$}  {}{volume}{room}\n", a.id, a.time_words(), a.days().words(), a.plays());
+    }
+    if l.unreadable > 0 {
+        let (n, them) = if l.unreadable == 1 { ("1 alarm", "it") } else { (&*format!("{} alarms", l.unreadable), "them") };
+        out += &format!("\n  {n} couldn't be read here. Use the Sonos app to see {them}.\n");
+    }
+    if !l.rows.is_empty() {
+        out += "\n  Times are the speaker's own clock. Change one with: sonostune alarm on|off|remove <number>\n";
+    }
+    out
 }
 
 /// The time `seek` was given, or a sentence on what to type instead.
@@ -479,6 +591,65 @@ fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
 
 fn name_of(file: &Path) -> String {
     file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.display().to_string())
+}
+
+/// Play a folder or playlist file track after track. Reads "n" (next), "p"
+/// (previous) and "q" (quit) from the keyboard; Ctrl-C stops it like it does
+/// for a single file. Ends when the list does, or when something else starts
+/// playing on the speaker.
+fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R<()> {
+    let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
+    let found = playlist::load(path, seed)?;
+    let sp = speaker(room)?;
+    println!("{} to play on {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(left) = found.left_out() {
+        println!("{left}");
+    }
+    let (mut list, first) = ListPlayer::start(&sp, &LocalServer, found.tracks, Instant::now())?;
+    let help = "Type n and Enter for the next track, p for the previous one, q to stop. Ctrl-C stops it too. Keep this window open while it plays.";
+    println!("{}", paint.dim(help));
+    let (tx, keys) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut step = first;
+    loop {
+        if let Some(said) = step.say() {
+            println!("{said}");
+        }
+        if step.is_over() {
+            return Ok(());
+        }
+        // wait up to a second for a key; the speaker is asked once per second
+        let line = match keys.recv_timeout(Duration::from_secs(1)) {
+            Ok(l) => Some(l),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // no keyboard (input closed): keep playing the list
+                std::thread::sleep(Duration::from_secs(1));
+                None
+            }
+        };
+        step = match line.as_deref().map(|l| l.trim().to_lowercase()) {
+            None => list.poll(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "n" || k == "next" => list.next(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "p" || k == "prev" || k == "previous" => list.previous(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
+            Some(k) if k.is_empty() => Step::Same,
+            Some(_) => {
+                println!("{}", paint.dim("Type n for the next track, p for the previous one, q to stop."));
+                Step::Same
+            }
+        };
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Keep serving until Ctrl-C.
@@ -751,6 +922,56 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
     println!();
 }
 
+/// What `sonostune compare` prints. Only reads saved files.
+#[cfg(feature = "measure")]
+fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBuf, PathBuf)>, room_only: bool, explain: bool, paint: &Paint) -> R<String> {
+    use crate::app::compare::compare_saved;
+    use crate::domain::compare::Which;
+
+    let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
+    let c = compare_saved(store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?;
+    let name = |c: &crate::domain::measurement::Curve| match &c.file {
+        Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        None => format!("measurement {}", c.when),
+    };
+    let mut s = format!("\n  {}   {}\n\n", paint.bold("WHAT CHANGED BETWEEN TWO MEASUREMENTS"), paint.dim(which.describe()));
+    for skip in &c.skipped {
+        s += &format!("  {skip}\n");
+    }
+    if !c.skipped.is_empty() {
+        s += "\n";
+    }
+    s += &format!("  before  {}\n  after   {}\n\n", name(&c.before), name(&c.after));
+    s += &format!("  {}\n", c.result.summary());
+    let changed: Vec<_> = c.result.bands.iter().filter(|b| b.counts).collect();
+    if !changed.is_empty() {
+        s += "\n";
+        for b in changed {
+            let hz = if b.hz >= 1000.0 { format!("{:.1}k", b.hz / 1000.0) } else { format!("{:.0}", b.hz) };
+            let way = if b.diff_db > 0.0 { "louder" } else { "quieter" };
+            s += &format!("  {hz:>6} Hz  {:+5.1} dB  {way}  {}\n", b.diff_db, paint.dim(&format!("(wobble ±{:.1})", b.wobble_db)));
+        }
+    }
+    s += "\n";
+    if let Some(note) = c.result.overall_note() {
+        s += &format!("  {note}\n");
+    }
+    if c.before.vol != c.after.vol {
+        s += &format!("  They were measured at volume {} and {}.\n", c.before.vol, c.after.vol);
+    }
+    // the long explanation is for when it is needed: something is marked, or something couldn't be judged
+    let r = &c.result;
+    if explain || r.bands.iter().any(|b| b.counts) || r.bands.is_empty() || r.judged < r.bands.len() {
+        for line in crate::domain::compare::WOBBLE_LINES {
+            s += &format!("  {}\n", paint.dim(line));
+        }
+    } else {
+        s += &format!("  {}\n", paint.dim("Run sonostune compare --explain for what the numbers mean."));
+    }
+    s += "\n";
+    Ok(s)
+}
+
 /// The measurement as a terminal chart: cuts to the left, boosts to the right.
 #[cfg(feature = "measure")]
 fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
@@ -807,6 +1028,111 @@ mod tests {
         assert!(names.contains(&"sub"));
         assert!(!names.contains(&"surround") && !names.contains(&"height"));
         assert!(!names.contains(&"night"), "night sound is a TV feature");
+    }
+
+    #[cfg(feature = "measure")]
+    fn saved(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64) -> PathBuf {
+        use crate::app::ports::CurveStore;
+        use crate::domain::measurement::{Band, Curve};
+        let band = |hz: f64, level: f64| {
+            let raw = level - 10.0 * (hz / 1000.0).log10();
+            Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
+        };
+        let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
+        let c = Curve {
+            bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(),
+            offset_db: 0.0,
+            pairs: 3,
+            secs: 10.0,
+            vol: 12,
+            mic: "Fake Mic".into(),
+            mic_sr: 48_000,
+            when,
+            file: None,
+        };
+        store.save_curve(&c).unwrap()
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_tells_what_moved_between_the_newest_two() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 0.0);
+        saved(&store, 3, 4.0);
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+        assert!(text.contains("Bass around 63 Hz is 4 dB louder, and no other band changed enough to count."), "{text}");
+        assert!(text.contains("before  measurement 2") && text.contains("after   measurement 3"), "{text}");
+        assert!(text.contains("Trueplay on"), "{text}");
+        assert!(text.contains("how much a measurement differs from itself") && text.contains("same seat"), "{text}");
+        assert!(!text.contains('\x1b'), "no colour codes when not on a terminal");
+        let room = compare_text(&store, None, true, false, &Paint { on: false }).unwrap();
+        assert!(room.contains("Trueplay off (the room itself)"), "{room}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_explains_only_when_it_matters_or_when_asked() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 0.0);
+        let plain = Paint { on: false };
+        let short = compare_text(&store, None, false, false, &plain).unwrap();
+        assert!(short.contains("Run sonostune compare --explain for what the numbers mean."), "{short}");
+        assert!(!short.contains("Wobble:") && !short.contains("same seat"), "{short}");
+        let asked = compare_text(&store, None, false, true, &plain).unwrap();
+        assert!(asked.contains("Wobble:") && asked.contains("same seat") && !asked.contains("--explain"), "{asked}");
+        // something marked: explained without asking
+        saved(&store, 3, 4.0);
+        let marked = compare_text(&store, None, false, false, &plain).unwrap();
+        assert!(marked.contains("Wobble:") && !marked.contains("--explain"), "{marked}");
+        // something that couldn't be judged: explained too
+        let quiet = crate::app::fakes::MemStore::default();
+        saved(&quiet, 1, 0.0);
+        saved(&quiet, 2, 0.0);
+        let mut c = crate::app::ports::CurveStore::curves(&quiet, 1).remove(0);
+        c.bands[0].snr_db = 1.0;
+        c.when = 3;
+        crate::app::ports::CurveStore::save_curve(&quiet, &c).unwrap();
+        let text = compare_text(&quiet, None, false, false, &plain).unwrap();
+        assert!(text.contains("too quiet") && text.contains("Wobble:"), "{text}");
+        let cli = <Cli as clap::Parser>::try_parse_from(["sonostune", "compare", "--explain"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Compare { explain: true, .. })));
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_says_when_it_skipped_a_file() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 4.0);
+        store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: it is broken.".into());
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+        assert!(text.contains("Skipped trueplay-9.csv: it is broken."), "{text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_with_two_files_and_with_too_few() {
+        let store = crate::app::fakes::MemStore::default();
+        let empty = compare_text(&store, None, false, false, &Paint { on: false }).unwrap_err().to_string();
+        assert!(empty.contains("sonostune measure"), "{empty}");
+        let a = saved(&store, 1, 4.0);
+        let b = saved(&store, 2, 0.0);
+        let text = compare_text(&store, Some((a, b)), false, false, &Paint { on: false }).unwrap();
+        assert!(text.contains("is 4 dB quieter"), "{text}");
+        let missing = compare_text(&store, Some((PathBuf::from("nope.csv"), PathBuf::from("memory/2.csv"))), false, false, &Paint { on: false });
+        assert!(missing.unwrap_err().to_string().contains("nope.csv"));
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_is_its_own_command_that_takes_files_and_a_flag() {
+        use clap::Parser;
+        let cli = Cli::try_parse_from(["sonostune", "compare", "a.csv", "b.csv", "--room-only"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Compare { before: Some(_), after: Some(_), room_only: true, explain: false })));
+        let cli = Cli::try_parse_from(["sonostune", "compare"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Compare { before: None, after: None, room_only: false, explain: false })));
     }
 
     #[test]
@@ -926,5 +1252,59 @@ mod tests {
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }
+    }
+
+    #[test]
+    fn alarm_commands_parse() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap().command;
+        assert!(matches!(p(&["alarm"]), Some(Cmd::Alarm { action: None })));
+        assert!(matches!(p(&["alarm", "list"]), Some(Cmd::Alarm { action: Some(AlarmCmd::List) })));
+        match p(&["alarm", "add", "07:30"]) {
+            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { time, days, volume }) }) => assert_eq!((time.as_str(), days.as_str(), volume.as_str()), ("07:30", "once", "20")),
+            _ => panic!("not an add"),
+        }
+        match p(&["--room", "Kitchen", "alarm", "add", "6:45", "--days", "mon,wed", "--volume", "-3"]) {
+            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { time, days, volume }) }) => assert_eq!((time.as_str(), days.as_str(), volume.as_str()), ("6:45", "mon,wed", "-3"), "-3 reaches our own message"),
+            _ => panic!("not an add"),
+        }
+        assert!(matches!(p(&["alarm", "on", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::On { ref id }) }) if id == "14"));
+        assert!(matches!(p(&["alarm", "off", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::Off { .. }) })));
+        assert!(matches!(p(&["alarm", "remove", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::Remove { .. }) })));
+        for bad in [&["alarm", "add"][..], &["alarm", "on"], &["alarm", "remove"], &["alarm", "wake"]] {
+            assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_alarm_list_reads_as_a_table() {
+        use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+        let mk = |id: &str, h, on: bool, days: Recurrence, room: Option<&str>| alarms::Row {
+            alarm: Alarm { id: id.into(), ..Alarm::new(TimeOfDay { hour: h, minute: 30 }, &days, "RINCON_A", 25).with_enabled(on) },
+            room: room.map(Into::into),
+        };
+        let l = alarms::Listing {
+            rows: vec![mk("4", 7, true, Recurrence::Weekdays, None), mk("12", 9, false, Recurrence::Once, Some("Kitchen"))],
+            unreadable: 0,
+        };
+        let want = [
+            "   4  on   07:30  Mon to Fri  the Sonos chime, volume 25",
+            "  12  off  09:30  Once        the Sonos chime, volume 25   in Kitchen",
+            "",
+            "  Times are the speaker's own clock. Change one with: sonostune alarm on|off|remove <number>",
+            "",
+        ];
+        assert_eq!(alarm_table(&l), want.join("\n"));
+    }
+
+    #[test]
+    fn an_empty_list_says_how_to_add_one_and_unreadable_ones_are_counted() {
+        let t = alarm_table(&alarms::Listing::default());
+        assert_eq!(t, "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n");
+        let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 2 });
+        assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
+        let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1 });
+        assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
     }
 }

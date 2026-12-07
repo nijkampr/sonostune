@@ -5,6 +5,7 @@
 //! one on the network, a list of rooms to pick from, or a page that says what
 //! to check and lets you type the speaker's address.
 
+mod alarms;
 mod panel;
 #[cfg(feature = "measure")]
 mod plot;

@@ -2,6 +2,7 @@
 //! independent of how we talk to the speaker. No I/O in here: plain data,
 //! rules and maths, all of it tested without a network.
 
+pub mod alarm;
 pub mod format;
 pub mod now;
 pub mod player;
@@ -10,7 +11,10 @@ pub mod setting;
 pub mod sleep;
 pub mod state;
 pub mod strip;
+pub mod tracklist;
 
+#[cfg(feature = "measure")]
+pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measurement;
 

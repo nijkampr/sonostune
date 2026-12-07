@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
-use super::ports::{MediaHost, Network, Served, Speaker, Store};
+use super::live::Clock;
+use super::ports::{AlarmClock, EventService, Events, MediaHost, Network, Served, Speaker, Store, Subscription};
 use crate::domain::*;
 use crate::R;
 
@@ -33,6 +35,15 @@ pub struct FakeSpeaker {
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
+    alarms: Mutex<Vec<crate::domain::alarm::Alarm>>,
+    alarm_rooms: Mutex<Vec<Player>>,
+    alarm_unreadable: Mutex<usize>,
+    alarm_calls: Mutex<Vec<String>>,
+    next_alarm: Mutex<u64>,
+    refuse_alarms: AtomicBool,
+    refuse_alarm_changes: AtomicBool,
+    cut_alarms: AtomicBool,
+    fail_alarm_rooms: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -78,6 +89,15 @@ impl FakeSpeaker {
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
+            alarms: Mutex::new(Vec::new()),
+            alarm_rooms: Mutex::new(Vec::new()),
+            alarm_unreadable: Mutex::new(0),
+            alarm_calls: Mutex::new(Vec::new()),
+            next_alarm: Mutex::new(1),
+            refuse_alarms: AtomicBool::new(false),
+            refuse_alarm_changes: AtomicBool::new(false),
+            cut_alarms: AtomicBool::new(false),
+            fail_alarm_rooms: AtomicBool::new(false),
         }
     }
     /// Say which unit leads the group that room `member` is in.
@@ -107,6 +127,54 @@ impl FakeSpeaker {
     /// The speaker answers no to the sleep timer (set and read).
     pub fn refuse_sleep(&self, on: bool) {
         self.refuse_sleep.store(on, Ordering::SeqCst)
+    }
+    /// An alarm the speaker already had (made in the Sonos app, say).
+    pub fn put_alarm(&self, alarm: crate::domain::alarm::Alarm) {
+        self.alarms.lock().unwrap().push(alarm);
+    }
+    pub fn stored_alarms(&self) -> Vec<crate::domain::alarm::Alarm> {
+        self.alarms.lock().unwrap().clone()
+    }
+    /// The alarm changes that were sent, in order ("create", "update 14", "destroy 14").
+    pub fn alarm_calls(&self) -> Vec<String> {
+        self.alarm_calls.lock().unwrap().clone()
+    }
+    /// The other rooms the speaker knows by (uuid, name).
+    pub fn set_rooms(&self, rooms: &[(&str, &str)]) {
+        *self.alarm_rooms.lock().unwrap() = rooms.iter().map(|(u, r)| Player { address: "192.0.2.77".into(), uuid: u.to_string(), room: r.to_string() }).collect();
+    }
+    /// How many alarms the list says it couldn't read.
+    pub fn set_unreadable(&self, n: usize) {
+        *self.alarm_unreadable.lock().unwrap() = n;
+    }
+    /// The speaker answers no to listing alarms.
+    pub fn refuse_alarms(&self, on: bool) {
+        self.refuse_alarms.store(on, Ordering::SeqCst)
+    }
+    /// The speaker lists alarms but answers no to making, changing or removing one.
+    pub fn refuse_alarm_changes(&self, on: bool) {
+        self.refuse_alarm_changes.store(on, Ordering::SeqCst)
+    }
+    /// The speaker can't be reached for alarms at all.
+    pub fn cut_alarms(&self, on: bool) {
+        self.cut_alarms.store(on, Ordering::SeqCst)
+    }
+    /// Looking up the room names fails.
+    pub fn fail_alarm_rooms(&self, on: bool) {
+        self.fail_alarm_rooms.store(on, Ordering::SeqCst)
+    }
+    fn alarms_reachable(&self) -> R<()> {
+        if self.cut_alarms.load(Ordering::SeqCst) {
+            return Err("can't reach 192.0.2.49: timed out".into());
+        }
+        Ok(())
+    }
+    fn alarm_change_allowed(&self) -> R<()> {
+        self.alarms_reachable()?;
+        if self.refuse_alarm_changes.load(Ordering::SeqCst) || self.refuse_alarms.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(super::alarms::CANT_CHANGE.into())));
+        }
+        Ok(())
     }
     /// Change what the speaker says is playing.
     pub fn set_now(&self, now: NowPlaying) {
@@ -321,6 +389,50 @@ impl Speaker for FakeSpeaker {
     }
 }
 
+impl AlarmClock for FakeSpeaker {
+    fn alarms(&self) -> R<crate::domain::alarm::AlarmList> {
+        self.alarms_reachable()?;
+        if self.refuse_alarms.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(super::alarms::CANT_LIST.into())));
+        }
+        Ok(crate::domain::alarm::AlarmList { alarms: self.stored_alarms(), unreadable: *self.alarm_unreadable.lock().unwrap() })
+    }
+    fn rooms(&self) -> R<Vec<Player>> {
+        if self.fail_alarm_rooms.load(Ordering::SeqCst) {
+            return Err("GetZoneGroupState failed (HTTP 500)".into());
+        }
+        Ok(self.alarm_rooms.lock().unwrap().clone())
+    }
+    fn create(&self, alarm: &crate::domain::alarm::Alarm) -> R<String> {
+        self.alarm_change_allowed()?;
+        let mut next = self.next_alarm.lock().unwrap();
+        let id = next.to_string();
+        *next += 1;
+        self.alarm_calls.lock().unwrap().push("create".into());
+        self.alarms.lock().unwrap().push(crate::domain::alarm::Alarm { id: id.clone(), ..alarm.clone() });
+        Ok(id)
+    }
+    fn update(&self, alarm: &crate::domain::alarm::Alarm) -> R<()> {
+        self.alarm_change_allowed()?;
+        let mut all = self.alarms.lock().unwrap();
+        let slot = all.iter_mut().find(|a| a.id == alarm.id).ok_or("UpdateAlarm failed (HTTP 500, UPnP 804)")?;
+        *slot = alarm.clone();
+        self.alarm_calls.lock().unwrap().push(format!("update {}", alarm.id));
+        Ok(())
+    }
+    fn destroy(&self, id: &str) -> R<()> {
+        self.alarm_change_allowed()?;
+        let mut all = self.alarms.lock().unwrap();
+        let before = all.len();
+        all.retain(|a| a.id != id);
+        if all.len() == before {
+            return Err("DestroyAlarm failed (HTTP 500, UPnP 804)".into());
+        }
+        self.alarm_calls.lock().unwrap().push(format!("destroy {id}"));
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct MemStore {
     undo: Mutex<Option<Sound>>,
@@ -328,6 +440,9 @@ pub struct MemStore {
     remembered: Mutex<Option<Player>>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
+    /// Sentences for saved files that can't be read, as the real store reports them.
+    #[cfg(feature = "measure")]
+    pub unreadable: Mutex<Vec<String>>,
 }
 
 impl MemStore {
@@ -473,5 +588,139 @@ impl super::ports::CurveStore for MemStore {
     }
     fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve> {
         self.curves.lock().unwrap().iter().rev().take(max).cloned().collect()
+    }
+    fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        (self.curves(max), self.unreadable.lock().unwrap().clone())
+    }
+    fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
+        let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();
+        found.ok_or_else(|| format!("can't find the measurement {}", path.display()).into())
+    }
+}
+
+/// A clock that only moves when a test says so.
+#[derive(Clone, Default)]
+pub struct FakeClock(Arc<Mutex<Duration>>);
+
+impl FakeClock {
+    pub fn advance(&self, by: Duration) {
+        *self.0.lock().unwrap() += by;
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Duration {
+        *self.0.lock().unwrap()
+    }
+}
+
+#[derive(Default)]
+struct EventLog {
+    /// What each subscribe asked for.
+    subscribes: Vec<Vec<EventService>>,
+    /// The next this-many subscribes fail.
+    refuse_subscribes: usize,
+    /// Renewals fail while this is set.
+    refuse_renewals: bool,
+    renews: usize,
+    shutdowns: usize,
+    /// How long saying goodbye takes.
+    goodbye: Duration,
+    senders: Vec<Sender<()>>,
+}
+
+/// A speaker that sends notices when a test says so. Clones share one log.
+#[derive(Clone)]
+pub struct FakeEvents {
+    log: Arc<Mutex<EventLog>>,
+    timeout: Duration,
+}
+
+impl FakeEvents {
+    /// Subscriptions that last `timeout` without a renewal.
+    pub fn new(timeout: Duration) -> Self {
+        FakeEvents { log: Arc::default(), timeout }
+    }
+    pub fn refuse_subscribes(&self, n: usize) {
+        self.log.lock().unwrap().refuse_subscribes = n;
+    }
+    pub fn slow_goodbye(&self, takes: Duration) {
+        self.log.lock().unwrap().goodbye = takes;
+    }
+    pub fn refuse_renewals(&self, on: bool) {
+        self.log.lock().unwrap().refuse_renewals = on;
+    }
+    /// A notice to every subscription.
+    pub fn notify(&self) {
+        self.log.lock().unwrap().senders.iter().for_each(|tx| {
+            let _ = tx.send(());
+        });
+    }
+    /// The way a listener dies: no more notices, ever.
+    pub fn hang_up(&self) {
+        self.log.lock().unwrap().senders.clear();
+    }
+    pub fn subscribes(&self) -> Vec<Vec<EventService>> {
+        self.log.lock().unwrap().subscribes.clone()
+    }
+    pub fn renews(&self) -> usize {
+        self.log.lock().unwrap().renews
+    }
+    pub fn shutdowns(&self) -> usize {
+        self.log.lock().unwrap().shutdowns
+    }
+}
+
+impl Events for FakeEvents {
+    fn subscribe(&self, services: &[EventService], cancel: &AtomicBool) -> R<Box<dyn Subscription>> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("closed".into());
+        }
+        let mut log = self.log.lock().unwrap();
+        log.subscribes.push(services.to_vec());
+        if log.refuse_subscribes > 0 {
+            log.refuse_subscribes -= 1;
+            return Err("the speaker said no".into());
+        }
+        let (tx, rx) = channel();
+        log.senders.push(tx);
+        Ok(Box::new(FakeSubscription { log: self.log.clone(), rx, timeout: self.timeout, ended: false }))
+    }
+}
+
+struct FakeSubscription {
+    log: Arc<Mutex<EventLog>>,
+    rx: Receiver<()>,
+    timeout: Duration,
+    ended: bool,
+}
+
+impl Subscription for FakeSubscription {
+    fn changes(&self) -> &Receiver<()> {
+        &self.rx
+    }
+    fn timeout(&self) -> Duration {
+        self.timeout
+    }
+    fn renew(&mut self) -> R<()> {
+        let mut log = self.log.lock().unwrap();
+        log.renews += 1;
+        if log.refuse_renewals {
+            return Err("it forgot us".into());
+        }
+        Ok(())
+    }
+    fn shutdown(&mut self) {
+        if !std::mem::replace(&mut self.ended, true) {
+            let takes = self.log.lock().unwrap().goodbye;
+            std::thread::sleep(takes);
+            self.log.lock().unwrap().shutdowns += 1;
+        }
+    }
+}
+
+impl Drop for FakeSubscription {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

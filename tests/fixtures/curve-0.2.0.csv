@@ -1,0 +1,17 @@
+# sonostune trueplay curve
+# when=1796100000
+# vol=12
+# secs=10
+# pairs=3
+# mic=Fixture Mic
+# mic_sr=48000
+# offset_db=-2.00
+# on_db and off_db are band averages, so with pink noise they fall about 3 dB per octave.
+# room_on_db and room_off_db add that back (relative to 1 kHz): the room's response, flat when the room is.
+hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant,room_on_db,room_off_db
+63.0,16.01,18.01,-2.00,0.00,0.50,0.30,20.0,0,4.00,6.00
+100.0,10.00,12.00,-2.00,0.00,0.50,0.30,20.0,0,0.00,2.00
+200.0,6.99,8.99,-2.00,0.00,0.50,0.30,20.0,0,0.00,2.00
+400.0,3.98,5.98,-2.00,0.00,0.50,0.30,20.0,0,0.00,2.00
+800.0,0.97,2.97,-2.00,0.00,0.50,0.30,20.0,0,0.00,2.00
+1600.0,-2.04,-0.04,-2.00,0.00,0.50,0.30,20.0,0,0.00,2.00
