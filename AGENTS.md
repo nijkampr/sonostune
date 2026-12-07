@@ -35,12 +35,14 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 
 ## Releases
 
+**Changelog rule:** a PR that changes something people can see adds its bullet under `## Unreleased` at the top of `CHANGELOG.md`. The release PR renames that heading to `## X.Y.Z (date)` and bumps `Cargo.toml`. The release also stops when the tag is not on main. The checks only look at the `Cargo.toml` version's heading, so an `Unreleased` section is ignored by the release checks.
+
 Pushing a tag `vX.Y.Z` (matching `version` in `Cargo.toml`) makes `.github/workflows/release.yml` build a universal Mac app, a Windows zip and a Linux tarball and publish the release. The notes are the `## X.Y.Z` section of `CHANGELOG.md`; the workflow fails if the tag and `Cargo.toml` disagree or the section is empty. The Mac app is ad-hoc signed only; the README tells users how to open it.
 
 To release:
 
 1. Everything for the release is merged, and main is green, including the macOS run.
-2. Open a release PR with the version bump in `Cargo.toml` and `Cargo.lock`, a new `CHANGELOG.md` section written for people who use sonostune (not a commit list), and the README roadmap brought up to date. CI fails if the changelog has no section for the version.
+2. Open a release PR with the version bump in `Cargo.toml` and `Cargo.lock`, a new `CHANGELOG.md` section written for people who use sonostune (not a commit list), and the README roadmap brought up to date. CI fails if the changelog has no section for the version. `scripts/changelog-section.sh <version>` prints that section; CI, the release check and the release notes all use it.
 3. Get the review and green CI.
 4. Merge the PR.
 5. Tag `vX.Y.Z` on that merge commit and push the tag.
