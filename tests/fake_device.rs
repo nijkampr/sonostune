@@ -2297,6 +2297,7 @@ mod group_leader {
     use super::*;
     use sonostune::adapters::upnp::leading;
     use sonostune::app::playlist::{ListPlayer, Step};
+    use sonostune::app::ports::{Probe, Web, WebPage};
     use std::time::Instant;
 
     /// Fake Room follows Kitchen, which leads. `kitchen` is where Kitchen's own Location says it is (None: it says nothing).
@@ -2404,6 +2405,76 @@ mod group_leader {
         assert_eq!(kitchen.get("TransportState"), "PLAYING");
         only_asked(&member);
         assert!(member.get("body:SetAVTransportURI").is_empty(), "no x-rincon join or leave either");
+    }
+
+    /// A web with a few links in it, so no test touches the network.
+    struct Pages(Vec<(&'static str, Probe)>, Vec<(&'static str, &'static str)>);
+    impl Web for Pages {
+        fn probe(&self, link: &sonostune::domain::link::Link, _: std::time::Duration) -> sonostune::R<Probe> {
+            self.0.iter().find(|(u, _)| *u == link.url).map(|(_, p)| p.clone()).ok_or_else(|| "nothing there".into())
+        }
+        fn read_playlist(&self, link: &sonostune::domain::link::Link, _: std::time::Duration) -> sonostune::R<WebPage> {
+            self.1.iter().find(|(u, _)| *u == link.url).map(|(_, t)| WebPage { content_type: Some("audio/x-scpls".into()), text: t.to_string() }).ok_or_else(|| "nothing there".into())
+        }
+    }
+
+    fn radio() -> Probe {
+        Probe { content_type: Some("audio/mpeg".into()), station: Some("Jazz & Soul FM".into()) }
+    }
+
+    #[test]
+    fn a_web_stream_is_sent_to_the_leader_as_radio_with_a_title_and_the_member_stays_in_the_group() {
+        let (member, kitchen, rooms) = grouped(Fake::start());
+        let (sp, lead) = the_leader(&rooms, &member);
+        let web = Pages(vec![("http://s.example:8000/jazz", radio())], vec![]);
+        let title = sonostune::app::web::play_link(&sp, &web, "http://s.example:8000/jazz").unwrap();
+        assert_eq!(title, "Jazz & Soul FM");
+        let sent = kitchen.get("last:SetAVTransportURI");
+        assert_eq!(inner(&sent, "CurrentURI").map(|u| unescape(&u)).as_deref(), Some("x-rincon-mp3radio://s.example:8000/jazz"));
+        let meta = inner(&sent, "CurrentURIMetaData").map(|m| unescape(&m)).unwrap();
+        assert!(meta.contains("<dc:title>Jazz &amp; Soul FM</dc:title>") && meta.contains("object.item.audioItem.audioBroadcast"), "{meta}");
+        assert_eq!(kitchen.get("TransportState"), "PLAYING");
+        assert_eq!(lead.playing(&title).as_deref(), Some("Playing Jazz & Soul FM in Kitchen and Fake Room."));
+        only_asked(&member);
+        assert!(member.get("body:SetAVTransportURI").is_empty(), "no x-rincon join or leave either");
+    }
+
+    #[test]
+    fn a_song_link_is_sent_as_it_is_with_a_track_description_and_a_playlist_gives_its_first_stream() {
+        let f = Fake::start();
+        let web = Pages(
+            vec![("https://s.example/dir/so_what.mp3", Probe::default()), ("http://s.example:9000/jazz", radio())],
+            vec![("http://s.example/list.pls", "[playlist]\nFile1=http://s.example:9000/jazz\n")],
+        );
+        sonostune::app::web::play_link(&f.speaker(), &web, "https://s.example/dir/so_what.mp3").unwrap();
+        let sent = f.get("last:SetAVTransportURI");
+        assert_eq!(inner(&sent, "CurrentURI").map(|u| unescape(&u)).as_deref(), Some("https://s.example/dir/so_what.mp3"));
+        let meta = inner(&sent, "CurrentURIMetaData").map(|m| unescape(&m)).unwrap();
+        assert!(meta.contains("<dc:title>so what</dc:title>") && meta.contains("musicTrack"), "{meta}");
+
+        sonostune::app::web::play_link(&f.speaker(), &web, "http://s.example/list.pls").unwrap();
+        assert_eq!(inner(&f.get("last:SetAVTransportURI"), "CurrentURI").map(|u| unescape(&u)).as_deref(), Some("x-rincon-mp3radio://s.example:9000/jazz"));
+    }
+
+    #[test]
+    fn an_https_stream_keeps_its_scheme_and_is_still_described_as_a_station() {
+        let f = Fake::start();
+        let web = Pages(vec![("https://s.example/jazz", radio())], vec![]);
+        sonostune::app::web::play_link(&f.speaker(), &web, "https://s.example/jazz").unwrap();
+        let sent = f.get("last:SetAVTransportURI");
+        assert_eq!(inner(&sent, "CurrentURI").map(|u| unescape(&u)).as_deref(), Some("https://s.example/jazz"));
+        let meta = inner(&sent, "CurrentURIMetaData").map(|m| unescape(&m)).unwrap();
+        assert!(meta.contains("audioBroadcast"), "{meta}");
+    }
+
+    #[test]
+    fn a_web_page_is_refused_before_the_speaker_hears_anything() {
+        let f = Fake::start();
+        let web = Pages(vec![("http://s.example/", Probe { content_type: Some("text/html".into()), station: None })], vec![]);
+        for link in ["http://s.example/", "ftp://s.example/a.mp3", "http://gone.example/live"] {
+            assert!(sonostune::app::web::play_link(&f.speaker(), &web, link).is_err(), "{link}");
+        }
+        only_asked(&f);
     }
 
     #[test]
