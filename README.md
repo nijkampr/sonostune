@@ -167,6 +167,15 @@ Sonos plays a file by fetching it from your computer over the network. For the f
 
 ---
 
+## Roadmap and known limitations
+
+- **Grouped rooms.** If the room you measure is grouped with other rooms, the test noise plays there too, and we only put back the room we measured. Ungroup it in the Sonos app before measuring. A proper fix is planned: [#1](https://github.com/nijkampr/sonostune/issues/1).
+- **The Mac app isn't signed by Apple**, so the first time you open it you need **Open Anyway** (see [Getting it](#getting-it)).
+
+Ideas and bug reports are welcome as [issues](https://github.com/nijkampr/sonostune/issues).
+
+---
+
 ## For developers
 
 ### How it's built

@@ -3387,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "sonostune"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "cpal",
