@@ -485,7 +485,7 @@ fn measure_cmd(
     }
     let sp = speaker(room)?;
     let st = sp.read()?;
-    if let Err(b) = preflight(&st, force) {
+    if let Err(b) = preflight(&st, &sp.player().room, force) {
         let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };
         return Err(format!("{}{hint}", b.why).into());
     }

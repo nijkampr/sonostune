@@ -16,6 +16,7 @@ pub struct FakeSpeaker {
     media: Mutex<Media>,
     writes: Mutex<Vec<(Setting, Value)>>,
     fail_reads: AtomicBool,
+    fail_group_check: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -42,6 +43,7 @@ impl FakeSpeaker {
             media: Mutex::new(media),
             writes: Mutex::new(Vec::new()),
             fail_reads: AtomicBool::new(false),
+            fail_group_check: AtomicBool::new(false),
         }
     }
     pub fn state(&self) -> State {
@@ -52,6 +54,11 @@ impl FakeSpeaker {
     }
     pub fn fail_reads(&self, on: bool) {
         self.fail_reads.store(on, Ordering::SeqCst)
+    }
+    /// Make the question "who is this room grouped with?" fail.
+    #[cfg(feature = "measure")]
+    pub fn fail_group_check(&self, on: bool) {
+        self.fail_group_check.store(on, Ordering::SeqCst)
     }
     pub fn writes(&self) -> Vec<Setting> {
         self.writes.lock().unwrap().iter().map(|(s, _)| *s).collect()
@@ -129,6 +136,12 @@ impl Speaker for FakeSpeaker {
     }
     fn transport(&self) -> R<String> {
         Ok(self.state().transport)
+    }
+    fn grouped_with(&self) -> R<Vec<String>> {
+        if self.fail_group_check.load(Ordering::SeqCst) {
+            return Err("GetZoneGroupState failed (HTTP 500)".into());
+        }
+        Ok(self.state().grouped_with)
     }
 }
 

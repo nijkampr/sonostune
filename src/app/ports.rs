@@ -24,6 +24,9 @@ pub trait Speaker: Send + Sync {
     fn stop(&self) -> R<()>;
     /// PLAYING, STOPPED, ...
     fn transport(&self) -> R<String>;
+    /// The names of the other rooms in this room's group, asked fresh (never
+    /// from a cache): noise plays in all of them. Fails when it can't tell.
+    fn grouped_with(&self) -> R<Vec<String>>;
 }
 
 /// Finding speakers on the network.

@@ -455,3 +455,111 @@ fn garbage_numbers_are_refused_not_read_as_zero() {
     assert!(control::change_text(&sp, &*st, "sub", "lots", false).is_err());
     assert_eq!(f.get("SubGain"), "4");
 }
+
+/// The fake's room layout with a second room in the same group.
+fn grouped_layout(addr: &str) -> String {
+    layout(addr, true).replace(
+        "</ZoneGroupMember></ZoneGroup>",
+        r#"</ZoneGroupMember><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>"#,
+    )
+}
+
+#[test]
+fn a_room_grouped_with_another_says_so() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    assert!(sp.read().unwrap().grouped_with.is_empty());
+    assert!(sp.grouped_with().unwrap().is_empty());
+    f.set("Layout", &grouped_layout(&f.addr));
+    // the fresh question sees it at once, even though read() may trust a recent layout
+    assert_eq!(sp.grouped_with().unwrap(), ["Kitchen"]);
+    assert_eq!(f.speaker().read().unwrap().grouped_with, ["Kitchen"]);
+    f.set("Layout", &layout(&f.addr, false));
+    assert!(sp.grouped_with().unwrap().is_empty(), "ungrouped again");
+}
+
+#[test]
+fn a_layout_that_does_not_list_the_speaker_is_not_an_answer() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    f.set("Layout", "<ZoneGroupState><ZoneGroups></ZoneGroups></ZoneGroupState>");
+    assert!(sp.grouped_with().is_err());
+    f.set("Layout", &layout(&f.addr, true));
+    f.set("fail:GetZoneGroupState", "1");
+    assert!(sp.grouped_with().is_err());
+}
+
+#[cfg(feature = "measure")]
+mod measuring {
+    use super::*;
+    use std::path::Path;
+    use std::sync::atomic::AtomicBool;
+
+    use sonostune::app::measure::measure;
+    use sonostune::app::ports::{CurveStore, MediaHost, Microphone, Served};
+    use sonostune::domain::measurement::{Curve, Opts};
+
+    /// Nothing may be served, recorded or saved when a measurement is refused.
+    struct Never;
+    impl MediaHost for Never {
+        fn serve_file(&self, _: &Path, _: &str) -> sonostune::R<Box<dyn Served>> {
+            panic!("nothing should be served")
+        }
+        fn serve_bytes(&self, _: &str, _: Vec<u8>, _: &str) -> sonostune::R<Box<dyn Served>> {
+            panic!("nothing should be served")
+        }
+        fn url_prefix(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+    impl CurveStore for Never {
+        fn save_curve(&self, _: &Curve) -> sonostune::R<PathBuf> {
+            panic!("nothing should be saved")
+        }
+        fn curves(&self, _: usize) -> Vec<Curve> {
+            Vec::new()
+        }
+    }
+
+    fn try_measure(sp: &UpnpSpeaker, force: bool) -> String {
+        let mut no_mic = || -> sonostune::R<Box<dyn Microphone>> { panic!("the microphone should stay closed") };
+        let o = Opts { secs: 3.0, pairs: 2, force, ..Opts::default() };
+        measure(sp, &Never, &Never, &mut no_mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_grouped_room_is_refused_and_the_speaker_is_left_alone() {
+        let f = Fake::start();
+        f.set("Layout", &grouped_layout(&f.addr));
+        let before = f.store.lock().unwrap().clone();
+        for force in [false, true] {
+            let e = try_measure(&f.speaker(), force);
+            assert_eq!(e, "Fake Room is grouped with Kitchen. Ungroup it in the Sonos app first, then try again.");
+        }
+        assert_eq!(*f.store.lock().unwrap(), before, "no volume, Trueplay, source or play state was touched");
+    }
+
+    #[test]
+    fn a_group_formed_after_the_last_read_is_still_caught() {
+        let f = Fake::start();
+        let sp = f.speaker();
+        assert!(sp.read().unwrap().grouped_with.is_empty(), "this fills the layout cache with 'alone'");
+        f.set("Layout", &grouped_layout(&f.addr));
+        let before = f.store.lock().unwrap().clone();
+        let e = try_measure(&sp, true); // --force gets past "the TV is sending sound", not past this
+        assert!(e.contains("grouped with Kitchen"), "{e}");
+        assert_eq!(*f.store.lock().unwrap(), before);
+    }
+
+    #[test]
+    fn a_failed_group_check_is_refused_with_advice() {
+        let f = Fake::start();
+        let sp = f.speaker();
+        sp.read().unwrap();
+        f.set("fail:GetZoneGroupState", "1");
+        let before = f.store.lock().unwrap().clone();
+        let e = try_measure(&sp, true);
+        assert_eq!(e, "Couldn't check whether Fake Room is grouped with other rooms. Check the network, then try again.");
+        assert_eq!(*f.store.lock().unwrap(), before);
+    }
+}
