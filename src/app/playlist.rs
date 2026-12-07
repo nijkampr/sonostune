@@ -630,6 +630,9 @@ mod tests {
         fn grouped_with(&self) -> R<Vec<String>> { self.inner.grouped_with() }
         fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { self.inner.set_sleep_timer(after) }
         fn sleep_timer(&self) -> R<Option<Duration>> { self.inner.sleep_timer() }
+        fn coordinator_of(&self, uuid: &str) -> R<String> { self.inner.coordinator_of(uuid) }
+        fn join(&self, coordinator_uuid: &str) -> R<()> { self.inner.join(coordinator_uuid) }
+        fn leave(&self) -> R<()> { self.inner.leave() }
     }
 
     #[test]
