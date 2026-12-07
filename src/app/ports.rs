@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::alarm::{Alarm, AlarmList};
+use crate::domain::library::Page;
 use crate::domain::tuning::{Field, Tuning};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
@@ -57,6 +58,16 @@ pub trait Speaker: Send + Sync {
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
     fn sleep_timer(&self) -> R<Option<Duration>>;
+    /// A list the speaker keeps itself, one page at a time: "FV:2" (the Sonos
+    /// favourites), "SQ:" (the Sonos playlists) or "Q:0" (the queue).
+    fn browse(&self, _id: &str, _start: usize, _count: usize) -> R<Page> {
+        Err("this speaker can't list its music".into())
+    }
+    /// Point the speaker at something and start it. A refusal is put in plain words.
+    fn play_media(&self, item: &Media) -> R<()> {
+        self.set_media(item)?;
+        self.play()
+    }
 }
 
 /// A speaker's own play queue (the list the Sonos app shows).
@@ -67,6 +78,9 @@ pub trait QueueSpeaker: Speaker {
     fn clear_queue(&self) -> R<()>;
     /// Put these at the end of the queue, in order.
     fn add_to_queue(&self, items: &[QueueEntry]) -> R<()>;
+    /// Put one address at the end of the queue with the metadata it came with
+    /// (a favourite's playlist or album, listed by the speaker itself).
+    fn add_item_to_queue(&self, item: &Media) -> R<()>;
     /// Switch the speaker to its queue, from the first track, and play.
     fn play_queue(&self) -> R<()>;
 }

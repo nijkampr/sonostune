@@ -130,6 +130,8 @@ sonostune tuning save         keep a copy of the room tuning the speaker reports
 sonostune tuning show FILE    read a saved copy
 sonostune play song.flac      play a file from this computer
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
+sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
+sonostune play --favourite 2  play a favourite by number or name (also --playlist)
 sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
@@ -239,6 +241,24 @@ The window has "queue a folder" and "add a folder to the queue" next to "play a 
 
 ---
 
+## Favourites and playlists
+
+The speaker keeps your Sonos favourites and Sonos playlists itself, so sonostune reads them straight from it. No Sonos account is needed here, and we never sign in to a music service. A favourite from Spotify or another service plays the way the speaker plays it.
+
+```bash
+sonostune favourites                    # a numbered list: radio, playlist, album, song
+sonostune play --favourite 2            # by number
+sonostune play --favourite "Radio 2"    # by name, or a part of it that fits only one
+sonostune playlists                     # the playlists made in the Sonos app
+sonostune play --playlist Friday
+```
+
+A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first, the same way `play --queue` does, and a room that follows another room is refused. Add `--yes` to skip the question.
+
+The window has a favourites section with a play button for each one. It shows the first few and has a **show all** button. If playing would replace the queue, it asks first there too.
+
+If the speaker refuses (a music service that needs signing in again, say), open the Sonos app, sign in there and try again.
+
 ## What's playing
 
 `sonostune now` asks the speaker what it is playing, whatever the source: Spotify, radio, the TV, the speaker's queue or a file from this computer. It shows the title, artist and album when the speaker knows them, how far into the track it is, and the address of the album art.
@@ -334,6 +354,7 @@ If no notice comes, nothing is saved. Allow incoming connections for sonostune (
 - **The speaker's own queue.** `play --queue` and `--add` put a folder or playlist in the speaker's queue, so the Sonos app shows it and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
+- **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
 

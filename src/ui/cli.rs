@@ -12,6 +12,7 @@ use crate::adapters::store::FileStore;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
+use crate::app::favourites::{self, Started};
 use crate::app::{control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
@@ -25,6 +26,7 @@ use crate::app::tuning;
 use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
+use crate::domain::library::{self, Entry};
 use crate::domain::player::is_tv;
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
@@ -210,16 +212,22 @@ enum Cmd {
         action: Option<AlarmCmd>,
     },
 
+    /// List the speaker's Sonos favourites, numbered. Play one with: sonostune play --favourite 2
+    Favourites,
+    /// List the Sonos playlists the speaker keeps. Play one with: sonostune play --playlist Friday
+    Playlists,
+
     /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning. Changes nothing
     Tuning {
         #[command(subcommand)]
         action: TuningCmd,
     },
 
-    /// Play an audio file from this computer on the speaker
+    /// Play an audio file from this computer on the speaker, or a Sonos favourite or playlist
     Play {
         /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
-        file: PathBuf,
+        #[arg(required_unless_present_any = ["favourite", "playlist"])]
+        file: Option<PathBuf>,
         /// Show how long the speaker took to start fetching it
         #[arg(long)]
         timing: bool,
@@ -227,12 +235,18 @@ enum Cmd {
         #[arg(long)]
         shuffle: bool,
         /// Put the songs in the speaker's own queue (the Sonos app shows them) and play from the first. Replaces what is in the queue
-        #[arg(long, conflicts_with = "add")]
+        #[arg(long, conflicts_with_all = ["add", "favourite", "playlist"])]
         queue: bool,
         /// Put the songs at the end of the speaker's queue instead, and leave what plays alone
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["favourite", "playlist"])]
         add: bool,
-        /// With --queue: replace the queue without asking
+        /// Play a Sonos favourite, by its number or its name (see: sonostune favourites)
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "playlist", "timing", "shuffle"])]
+        favourite: Option<String>,
+        /// Play a Sonos playlist, by its number or its name (see: sonostune playlists)
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "timing", "shuffle"])]
+        playlist: Option<String>,
+        /// With --queue, --favourite or --playlist: replace the queue without asking
         #[arg(long)]
         yes: bool,
     },
@@ -492,7 +506,18 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
         }
 
-        Cmd::Play { file, timing, shuffle, queue, add, yes } => {
+        Cmd::Favourites => {
+            let sp = speaker(room)?;
+            print!("{}", library_table(&favourites::favourites(&sp)?, "favourite"));
+        }
+        Cmd::Playlists => {
+            let sp = speaker(room)?;
+            print!("{}", library_table(&favourites::playlists(&sp)?, "playlist"));
+        }
+        Cmd::Play { favourite: Some(q), yes, .. } => play_library(room, true, &q, yes)?,
+        Cmd::Play { playlist: Some(q), yes, .. } => play_library(room, false, &q, yes)?,
+        Cmd::Play { file, timing, shuffle, queue, add, yes, .. } => {
+            let file = file.ok_or("Say what to play: a file, a folder, or --favourite or --playlist with a name.")?;
             if queue || add {
                 if yes && add {
                     return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
@@ -503,7 +528,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 return queue_list(room, &file, shuffle, if add { Mode::Add } else { Mode::Replace }, yes, &paint);
             }
             if yes {
-                return Err("--yes goes with --queue, to replace the queue without asking. Add --queue, or drop --yes.".into());
+                return Err("--yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.".into());
             }
             if is_list(&file) {
                 if timing {
@@ -545,6 +570,51 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::Window => unreachable!("handled in main"),
     }
+    Ok(())
+}
+
+/// The numbered list of favourites or playlists, with a hint on how to play one.
+fn library_table(list: &[Entry], noun: &str) -> String {
+    if list.is_empty() {
+        return format!("No Sonos {noun}s yet. Add one in the Sonos app, then run sonostune {noun}s again.\n");
+    }
+    let n_w = list.len().to_string().len();
+    let kind_w = list.iter().map(|e| e.kind.label().len()).max().unwrap_or(5);
+    let title_w = list.iter().map(|e| e.title.chars().count()).max().unwrap_or(5).min(48);
+    let mut out = String::new();
+    for (i, e) in list.iter().enumerate() {
+        let from = if e.service.is_empty() { String::new() } else { format!("  {}", e.service) };
+        out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}{from}\n", i + 1, e.kind.label(), clean_text(&e.title));
+    }
+    let first = &list[0];
+    let name = if first.title.contains(' ') { format!("\"{}\"", first.title) } else { first.title.clone() };
+    out += &format!("\n  Play one with its number or its name: sonostune play --{noun} 1  or  sonostune play --{noun} {name}\n");
+    out
+}
+
+/// The answer to "no" to the replace question. With no one at the keyboard
+/// (a script, a pipe) the answer was never given, so say how to give it.
+fn nothing_changed() {
+    println!("Nothing changed.");
+    if !std::io::stdin().is_terminal() {
+        println!("Add --yes to replace the queue without asking.");
+    }
+}
+
+/// Play a favourite or a Sonos playlist. When it goes in the queue and the
+/// queue holds songs, ask first, the same way `play --queue` does.
+fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> R<()> {
+    let sp = speaker(room)?;
+    let (noun, list) = if favourite { ("favourite", favourites::favourites(&sp)?) } else { ("playlist", favourites::playlists(&sp)?) };
+    let entry = library::pick(&list, noun, query)?;
+    if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
+        if !ask(&replacing.question()) {
+            nothing_changed();
+            return Ok(());
+        }
+        favourites::start(&sp, entry, true)?;
+    }
+    println!("playing {} on {}", clean_text(&entry.title), sp.player().room);
     Ok(())
 }
 
@@ -730,7 +800,7 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
     }
     if let Some(replacing) = queue::prepare(&sp, mode, yes)? {
         if !ask(&replacing.question()) {
-            println!("Nothing changed.");
+            nothing_changed();
             return Ok(());
         }
     }
@@ -1398,6 +1468,41 @@ mod tests {
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }
+    }
+
+    #[test]
+    fn favourites_and_playlists_parse_and_play_takes_one_thing_at_a_time() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+        assert!(matches!(p(&["favourites"]).unwrap().command, Some(Cmd::Favourites)));
+        assert!(matches!(p(&["playlists"]).unwrap().command, Some(Cmd::Playlists)));
+        assert!(matches!(p(&["play", "--favourite", "Radio 2"]).unwrap().command, Some(Cmd::Play { favourite: Some(ref f), file: None, yes: false, .. }) if f == "Radio 2"));
+        assert!(matches!(p(&["play", "--playlist", "3", "--yes"]).unwrap().command, Some(Cmd::Play { playlist: Some(ref f), yes: true, .. }) if f == "3"));
+        assert!(matches!(p(&["play", "song.flac"]).unwrap().command, Some(Cmd::Play { file: Some(_), favourite: None, playlist: None, .. })));
+        assert!(p(&["play"]).is_err(), "play needs something to play");
+        assert!(p(&["play", "song.flac", "--favourite", "1"]).is_err());
+        assert!(p(&["play", "--favourite", "1", "--playlist", "2"]).is_err());
+        assert!(p(&["play", "--favourite", "1", "--shuffle"]).is_err());
+        assert!(p(&["play", "--favourite", "1", "--queue"]).is_err() && p(&["play", "--playlist", "1", "--add"]).is_err());
+    }
+
+    #[test]
+    fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
+        use crate::domain::library::Kind;
+        let e = |title: &str, kind, service: &str| Entry { title: title.into(), kind, service: service.into(), ..Default::default() };
+        let t = library_table(&[e("Radio 2", Kind::Radio, "TuneIn"), e("Today's Top Hits", Kind::Playlist, ""), e("Kind of Blue", Kind::Album, "Spotify")], "favourite");
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines[0], "  1  radio     Radio 2           TuneIn");
+        assert_eq!(lines[1], "  2  playlist  Today's Top Hits");
+        assert_eq!(lines[2], "  3  album     Kind of Blue      Spotify");
+        assert!(t.contains("sonostune play --favourite 1") && t.contains("--favourite \"Radio 2\""), "{t}");
+        let none = library_table(&[], "playlist");
+        assert!(none.contains("Sonos app") && none.contains("sonostune playlists"), "{none}");
+        // ten or more: the numbers line up on the right
+        let many: Vec<Entry> = (0..10).map(|i| e(&format!("S{i}"), Kind::Radio, "")).collect();
+        let t = library_table(&many, "favourite");
+        assert!(t.lines().next().unwrap().starts_with("   1  ") && t.lines().nth(9).unwrap().starts_with("  10  "), "{t}");
     }
 
     #[test]
