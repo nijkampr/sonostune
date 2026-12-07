@@ -276,6 +276,14 @@ pub fn rms_db(x: &[f32]) -> f64 {
     db(x.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / x.len().max(1) as f64)
 }
 
+/// The shortest and longest pass that is measured reliably, in seconds. The shortest is a little over what the
+/// analysis needs (four windows of `NFFT` samples).
+pub const MIN_SECS: f64 = 3.0;
+pub const MAX_SECS: f64 = 60.0;
+/// How many rounds of Trueplay on and off: at least 2, so the result can check itself against its own repeats.
+pub const MIN_PAIRS: usize = 2;
+pub const MAX_PAIRS: usize = 10;
+
 /// How a measurement runs.
 #[derive(Clone, Debug)]
 pub struct Opts {

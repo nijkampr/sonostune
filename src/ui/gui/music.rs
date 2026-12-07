@@ -79,6 +79,8 @@ pub struct Music {
     said_rx: Receiver<Said>,
     /// The thing waiting for a yes, and what it would replace.
     ask: Option<(Box<(Server, Node)>, Replacing)>,
+    /// The worker crashed and this was said.
+    ended: bool,
 }
 
 impl Music {
@@ -102,13 +104,18 @@ impl Music {
                 ctx.request_repaint();
             }
         });
-        Music { servers: None, searching: false, problem: None, open: None, loading: false, working: false, job_tx, said_rx, ask: None }
+        Music { servers: None, searching: false, problem: None, open: None, loading: false, working: false, job_tx, said_rx, ask: None, ended: false }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
         let mut notes = Vec::new();
-        while let Ok(s) = self.said_rx.try_recv() {
+        let (said, gone) = super::take_all(&self.said_rx);
+        if gone && !std::mem::replace(&mut self.ended, true) {
+            (self.searching, self.loading, self.working) = (false, false, false);
+            notes.push(Err(super::WORKER_GONE.to_string()));
+        }
+        for s in said {
             match s {
                 Said::Servers(r) => {
                     self.searching = false;

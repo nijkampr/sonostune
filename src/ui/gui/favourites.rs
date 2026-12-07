@@ -45,6 +45,8 @@ pub struct Favourites {
     /// The favourite waiting for a yes, and what it would replace.
     ask: Option<(Box<Entry>, Replacing)>,
     all: bool,
+    /// The worker crashed and this was said.
+    ended: bool,
 }
 
 impl Favourites {
@@ -86,12 +88,13 @@ impl Favourites {
                 ctx.request_repaint();
             }
         });
-        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, all: false }
+        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, all: false, ended: false }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
-        for r in self.list_rx.try_iter() {
+        let (lists, gone) = super::take_all(&self.list_rx);
+        for r in lists {
             match r {
                 Ok(l) => {
                     self.list = Some(l);
@@ -102,6 +105,9 @@ impl Favourites {
             }
         }
         let mut notes = Vec::new();
+        if gone && !std::mem::replace(&mut self.ended, true) {
+            notes.push(Err(super::WORKER_GONE.to_string()));
+        }
         for s in self.said_rx.try_iter() {
             match s {
                 Said::Note(n) => notes.push(n),
