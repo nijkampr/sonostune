@@ -171,6 +171,8 @@ Sonos plays a file by fetching it from your computer over the network. For the f
 
 - **Grouped rooms.** If the room you measure is grouped with other rooms, the test noise plays there too, and we only put back the room we measured. Ungroup it in the Sonos app before measuring. A proper fix is planned: [#1](https://github.com/nijkampr/sonostune/issues/1).
 - **Playlists.** `play` takes one file at a time for now. Next comes a folder or `.m3u` playlist played track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)), then the same list loaded into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
+- **Now playing and controls.** See what the speaker plays, Spotify included, and play, pause and skip from sonostune ([#4](https://github.com/nijkampr/sonostune/issues/4)).
+- **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
 - **The Mac app isn't signed by Apple**, so the first time you open it you need **Open Anyway** (see [Getting it](#getting-it)).
 
 Ideas and bug reports are welcome as [issues](https://github.com/nijkampr/sonostune/issues).
