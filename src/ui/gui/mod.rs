@@ -131,6 +131,8 @@ enum Phase {
 struct App {
     /// Set when the program is told to stop (Ctrl-C, SIGTERM, the terminal closing): handled in `logic`.
     signal: Arc<AtomicBool>,
+    /// Closing was asked while a room we left was still putting its sound back.
+    leftover_asked: bool,
     phase: Phase,
     /// What someone typed on the problem page.
     address: String,
@@ -170,7 +172,7 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "sonostune: couldn't set up Ctrl-C ({e}). Close the window to put the speaker back, not the terminal.");
         }
-        App { signal, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
+        App { signal, leftover_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
     }
 }
 
@@ -185,8 +187,26 @@ impl eframe::App for App {
                 s.logic(ctx);
                 (asked || signalled) && s.close_requested(ctx)
             }
-            _ => false,
+            _ => {
+                // a room we left may still be putting its sound back: wait for it, the second time you ask you mean it
+                let hold = (asked || signalled) && !self.leftover_asked && panel::last_loop_pending();
+                if hold {
+                    self.leftover_asked = true;
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                } else if asked && self.leftover_asked {
+                    let _ = writeln!(std::io::stderr(), "sonostune closed before the speaker was back. Check the volume, bass, treble and the other sound settings in the Sonos app.");
+                }
+                hold
+            }
         };
+        if self.leftover_asked && !matches!(self.phase, Phase::Ready(_)) {
+            if panel::last_loop_pending() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            } else {
+                self.leftover_asked = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         if hold && asked {
             // stop what changes the speaker and put it back, then the window closes by itself
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -201,6 +221,8 @@ impl eframe::App for App {
         if let Phase::Ready(s) = &mut self.phase {
             s.shut_down();
         }
+        // also the loop of a room we switched away from
+        panel::wait_last_loop(crate::app::auto::PUT_BACK_WAIT);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -213,6 +235,9 @@ impl eframe::App for App {
                     Err(e) => Phase::Problem(e),
                 };
             }
+        }
+        if self.leftover_asked {
+            ui.label(RichText::new(panel::CLOSING).color(ACCENT));
         }
         let mut next = None;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {

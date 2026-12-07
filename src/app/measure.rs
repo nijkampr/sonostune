@@ -198,7 +198,8 @@ pub fn measure(
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
     let source = if let Err(e) = set {
-        problems.push(format!("The speaker is not back on {label} ({e}). Switch it back in the Sonos app."));
+        // the cause is for the log; the person gets plain words
+        problems.push(format!("The speaker is not back on {label}. Switch it back in the Sonos app."));
         format!("NOT restored ({e}): {fix}")
     } else if stuck {
         problems.push(format!("The speaker is still on the test noise. Switch it back to {label} in the Sonos app."));
@@ -991,8 +992,11 @@ mod tests {
         }
         let (sp, host, store) = (StuckOnNoise(FakeSpeaker::new()), FakeHost::default(), MemStore::default());
         let mut mic = mic;
-        let said = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(said.contains("The speaker is not back on TV (SetAVTransportURI failed (HTTP 500)). Switch it back in the Sonos app."), "{said}");
+        let mut lines = Vec::new();
+        let said = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap_err().to_string();
+        assert!(!said.contains("HTTP 500"), "the raw error stays out of the text: {said}");
+        assert!(lines.last().unwrap().contains("NOT restored (SetAVTransportURI failed (HTTP 500))"), "but it is in the log: {lines:?}");
+        assert!(said.contains("The speaker is not back on TV. Switch it back in the Sonos app."), "{said}");
         assert!(!said.contains("group"), "{said}");
     }
 

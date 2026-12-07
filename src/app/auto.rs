@@ -484,6 +484,44 @@ pub struct Handle {
     switched: Arc<AtomicBool>,
     /// Another sonostune holds the lock for this room, so this loop never ran.
     refused: Arc<AtomicBool>,
+    /// `is_done` saw the end once: it stays true, even if the channel then reads as empty for a moment.
+    finished: AtomicBool,
+}
+
+/// A loop that is putting the sound back on its own thread (what `Handle::release` leaves behind).
+/// Once it is seen to be done it stays done.
+pub struct Ending {
+    rx: Receiver<()>,
+    done: AtomicBool,
+}
+
+impl Ending {
+    pub fn new(rx: Receiver<()>) -> Ending {
+        Ending { rx, done: AtomicBool::new(false) }
+    }
+
+    /// Done when it said so, or when its thread ended without a word (a crash): nobody waits for a message that can't come.
+    pub fn is_done(&self) -> bool {
+        self.done.load(Ordering::SeqCst) || {
+            let gone = !matches!(self.rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+            if gone {
+                self.done.store(true, Ordering::SeqCst);
+            }
+            gone
+        }
+    }
+
+    /// Wait up to `wait` for it.
+    pub fn wait(&self, wait: Duration) {
+        if !self.done.load(Ordering::SeqCst) && !matches!(self.rx.recv_timeout(wait), Err(RecvTimeoutError::Timeout)) {
+            self.done.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// For the places that wait on a plain receiver.
+    pub fn into_receiver(self) -> Receiver<()> {
+        self.rx
+    }
 }
 
 impl Handle {
@@ -530,7 +568,7 @@ impl Handle {
             drop(lock);
             let _ = done_tx.send(());
         });
-        Handle { stop, done: Some(done), switched, refused }
+        Handle { stop, done: Some(done), switched, refused, finished: AtomicBool::new(false) }
     }
 
     /// Start only if the switch is on: someone who never turned it on gets no loop and no messages.
@@ -582,10 +620,15 @@ impl Handle {
 
     /// Has the loop's thread ended? It also has when it crashed, so nobody waits for a message that can't come.
     pub fn is_done(&self) -> bool {
-        match &self.done {
+        if self.finished.load(Ordering::SeqCst) {
+            return true;
+        }
+        let done = match &self.done {
             None => true,
             Some(d) => !matches!(d.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
-        }
+        };
+        self.finished.store(done, Ordering::SeqCst);
+        done
     }
 }
 
@@ -1644,10 +1687,10 @@ mod tests {
     fn a_loop_that_crashed_counts_as_done_so_the_window_can_close() {
         let (tx, rx) = channel::<()>();
         drop(tx); // the thread ended without a word
-        let handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default() };
+        let handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), finished: AtomicBool::new(false) };
         assert!(handle.is_done());
         let (_keep, rx) = channel::<()>();
-        let mut handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default() };
+        let mut handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), finished: AtomicBool::new(false) };
         assert!(!handle.is_done(), "still running");
         handle.done = None; // nothing to wait for when this test ends
     }

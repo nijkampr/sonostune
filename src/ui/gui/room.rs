@@ -82,6 +82,11 @@ impl Room {
         self.log = "stopping and putting your settings back".into();
     }
 
+    /// Was it told to stop, and has not finished putting things back yet?
+    pub fn stopping(&self) -> bool {
+        self.running.is_some() && self.cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst))
+    }
+
     /// The last chance to stop (the process is on its way out): cancel, then wait up to `wait` for the
     /// measurement to say the speaker is back, or to end.
     pub fn stop_and_wait(&mut self, wait: Duration) {
