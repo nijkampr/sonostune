@@ -18,6 +18,9 @@ use crate::R;
 const RESTART_AFTER: Duration = Duration::from_secs(3);
 /// A track the speaker hasn't started within this long is given up on.
 const START_WITHIN: Duration = Duration::from_secs(20);
+/// A speaker still showing another address this many polls after a track
+/// started may just be slow to update; after that it is a takeover.
+const LAG_POLLS: u32 = 3;
 /// This many failed questions in a row and we stop.
 const GIVE_UP_AFTER: u32 = 5;
 
@@ -165,6 +168,8 @@ pub struct ListPlayer {
     started: HashSet<usize>,
     /// Questions to the speaker that failed in a row.
     failures: u32,
+    /// Polls in a row that showed another address before our track was heard.
+    foreign_polls: u32,
     /// Times in a row the speaker refused to start a track.
     start_failures: u32,
     /// A track the speaker could not start yet, to try again on the next poll:
@@ -186,6 +191,7 @@ impl ListPlayer {
             heard: false,
             started: HashSet::new(),
             failures: 0,
+            foreign_polls: 0,
             start_failures: 0,
             retry: None,
             last_missing: None,
@@ -232,6 +238,7 @@ impl ListPlayer {
                     // after may still be the source from before
                     (self.ours, self.served) = (vec![served.url().to_string()], Some(served));
                     (self.index, self.started_at, self.heard, self.failures, self.start_failures, self.retry) = (i, now, false, 0, 0, None);
+                    self.foreign_polls = 0;
                     self.started.insert(i);
                     let name = self.tracks[i].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     return Ok(Step::Started { number: i + 1, of: self.tracks.len(), name });
@@ -277,8 +284,15 @@ impl ListPlayer {
         // a track we tried to start may have put its exact address on the speaker already
         let attempted = self.retry.as_ref().and_then(|r| r.url.as_ref());
         if !self.ours.iter().chain(attempted).any(|o| same_address(o, &uri)) {
+            // right after a start the speaker may not show our address yet: wait a
+            // few polls, without ever treating that other address as ours
+            if !self.heard && self.foreign_polls < LAG_POLLS {
+                self.foreign_polls += 1;
+                return Ok(Step::Same);
+            }
             return Ok(self.over(Ending::TakenOver));
         }
+        self.foreign_polls = 0;
         if let Some(i) = self.retry.as_ref().map(|r| r.index) {
             return self.begin_checked(sp, host, i, now);
         }
@@ -699,8 +713,27 @@ mod tests {
     }
 
     #[test]
-    fn a_speaker_that_still_shows_the_old_source_is_never_taken_for_ours() {
-        let d = Dir::new("lag");
+    fn a_speaker_that_catches_up_on_the_second_poll_is_not_a_takeover() {
+        let d = Dir::new("lag-catches-up");
+        let sp = FakeSpeaker::new();
+        let lagging = Wrap { inner: &sp, media_down: false, rewrite: false, lag: true };
+        let host = FakeHost::default();
+        let t0 = Instant::now();
+        let (mut lp, _) = ListPlayer::start(&lagging, &host, tracks(&d, 2), t0).unwrap();
+        // poll 1: still the old source, not adopted and not a takeover yet
+        assert_eq!(lp.poll(&lagging, &host, at(t0, 1)).unwrap(), Step::Same);
+        sp.set_media(&Media { uri: url("1.mp3"), meta: String::new() }).unwrap();
+        state(&sp, "PLAYING");
+        // poll 2: it shows our track
+        assert_eq!(lp.poll(&lagging, &host, at(t0, 2)).unwrap(), Step::Same);
+        state(&sp, "STOPPED");
+        let step = lp.poll(&lagging, &host, at(t0, 3)).unwrap();
+        assert!(matches!(step, Step::Started { number: 2, .. }), "{step:?}");
+    }
+
+    #[test]
+    fn a_speaker_that_never_shows_our_address_is_a_takeover_after_three_polls() {
+        let d = Dir::new("lag-never");
         let sp = FakeSpeaker::new();
         let before = sp.media().unwrap().uri; // the TV
         let lagging = Wrap { inner: &sp, media_down: false, rewrite: false, lag: true };
@@ -708,14 +741,23 @@ mod tests {
         let t0 = Instant::now();
         let (mut lp, _) = ListPlayer::start(&lagging, &host, tracks(&d, 2), t0).unwrap();
         assert_eq!(sp.media().unwrap().uri, before);
-        // the old source is not ours: it never counts as our track playing or stopping
-        state(&sp, "STOPPED");
-        let step = lp.poll(&lagging, &host, at(t0, 30)).unwrap();
+        for i in 1..=LAG_POLLS {
+            assert_eq!(lp.poll(&lagging, &host, at(t0, i as u64)).unwrap(), Step::Same);
+        }
+        let step = lp.poll(&lagging, &host, at(t0, 9)).unwrap();
         assert_eq!(step, Step::Over { ending: Ending::TakenOver, played: 1 });
-        // and quit leaves it alone
+        // the old source was never adopted: it was left alone and quit leaves it alone
         state(&sp, "PLAYING");
         lp.quit(&lagging).unwrap();
         assert_eq!(sp.transport().unwrap(), "PLAYING");
+    }
+
+    #[test]
+    fn once_our_track_was_heard_a_foreign_address_is_a_takeover_at_once() {
+        let (_d, sp, host, mut lp, t0) = setup(2);
+        lp.poll(&sp, &host, at(t0, 1)).unwrap();
+        sp.set_media(&Media { uri: "x-sonos-spotify:abc".into(), meta: String::new() }).unwrap();
+        assert!(lp.poll(&sp, &host, at(t0, 2)).unwrap().is_over());
     }
 
     #[test]
