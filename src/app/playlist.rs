@@ -614,6 +614,8 @@ mod tests {
         fn previous(&self) -> R<()> { self.inner.previous() }
         fn seek(&self, to: Duration) -> R<()> { self.inner.seek(to) }
         fn grouped_with(&self) -> R<Vec<String>> { self.inner.grouped_with() }
+        fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { self.inner.set_sleep_timer(after) }
+        fn sleep_timer(&self) -> R<Option<Duration>> { self.inner.sleep_timer() }
     }
 
     #[test]

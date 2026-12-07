@@ -11,11 +11,14 @@ pub fn play_file(sp: &dyn Speaker, host: &dyn MediaHost, file: &Path) -> R<Box<d
     play_file_keeping_url(sp, host, file).map_err(|(_, e)| e)
 }
 
+/// The address the speaker was given (if anything reached it) and why it said no.
+pub type Refused = (Option<String>, Box<dyn std::error::Error + Send + Sync>);
+
 /// Like `play_file`, but when the speaker refuses it also says which address
 /// it was given (the speaker may already show it), so a caller can tell our
 /// own attempt from someone else's music. The address is `None` when nothing
 /// reached the speaker.
-pub fn play_file_keeping_url(sp: &dyn Speaker, host: &dyn MediaHost, file: &Path) -> Result<Box<dyn Served>, (Option<String>, Box<dyn std::error::Error + Send + Sync>)> {
+pub fn play_file_keeping_url(sp: &dyn Speaker, host: &dyn MediaHost, file: &Path) -> Result<Box<dyn Served>, Refused> {
     if !file.is_file() {
         return Err((None, format!("can't find the file {}", file.display()).into()));
     }
