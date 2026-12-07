@@ -237,10 +237,26 @@ fn put(s: &mut HashMap<String, String>, k: &str, v: String) -> String {
 }
 
 /// A settings folder of its own per test, so nothing touches your real one.
-fn store(tag: &str) -> FileStore {
+/// A settings folder of its own for one test, removed again when the test ends.
+struct TestStore(FileStore, PathBuf);
+
+impl std::ops::Deref for TestStore {
+    type Target = FileStore;
+    fn deref(&self) -> &FileStore {
+        &self.0
+    }
+}
+
+impl Drop for TestStore {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.1);
+    }
+}
+
+fn store(tag: &str) -> TestStore {
     let d: PathBuf = std::env::temp_dir().join(format!("sonostune-it-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    FileStore::at(d)
+    TestStore(FileStore::at(d.clone()), d)
 }
 
 fn set(sp: &UpnpSpeaker, st: &FileStore, key: &str, raw: &str) {
@@ -286,7 +302,7 @@ fn hardware_that_is_not_there_is_hidden_and_refused() {
     let sp = f.speaker();
     let st = sp.read().unwrap();
     assert!(!st.caps.sub && !st.caps.surrounds && !st.caps.height);
-    let e = control::change_text(&sp, &store("hidden"), "sub", "5", true).unwrap_err().to_string();
+    let e = control::change_text(&sp, &*store("hidden"), "sub", "5", true).unwrap_err().to_string();
     assert!(e.contains("no sub"), "{e}");
     assert_eq!(f.get("SubGain"), "4", "nothing written");
 }
@@ -304,29 +320,29 @@ fn trueplay_reads_off_and_not_tuned() {
 fn changes_land_and_out_of_range_numbers_are_pulled_in() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("set"));
-    set(&sp, &st, "sub", "7");
+    set(&sp, &*st, "sub", "7");
     assert_eq!(f.get("SubGain"), "7");
-    set(&sp, &st, "sub", "99");
+    set(&sp, &*st, "sub", "99");
     assert_eq!(f.get("SubGain"), "15", "sub stops at +15");
-    set(&sp, &st, "volume", "150");
+    set(&sp, &*st, "volume", "150");
     assert_eq!(f.get("Volume"), "100", "volume stops at 100");
-    set(&sp, &st, "bass", "-4");
+    set(&sp, &*st, "bass", "-4");
     assert_eq!(f.get("Bass"), "-4");
-    set(&sp, &st, "height", "-3");
+    set(&sp, &*st, "height", "-3");
     assert_eq!(f.get("HeightChannelLevel"), "-3");
-    set(&sp, &st, "loudness", "off");
+    set(&sp, &*st, "loudness", "off");
     assert_eq!(f.get("Loudness"), "0");
-    set(&sp, &st, "night", "on");
+    set(&sp, &*st, "night", "on");
     assert_eq!(f.get("NightMode"), "1");
-    set(&sp, &st, "speech", "high");
+    set(&sp, &*st, "speech", "high");
     assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("1", "3"));
-    set(&sp, &st, "speech", "off");
+    set(&sp, &*st, "speech", "off");
     assert_eq!(f.get("SpeechEnhanceEnabled"), "0");
-    set(&sp, &st, "trueplay", "off");
+    set(&sp, &*st, "trueplay", "off");
     assert_eq!(f.get("RoomCalibrationEnabled"), "0");
-    set(&sp, &st, "light", "on");
+    set(&sp, &*st, "light", "on");
     assert_eq!(f.get("LEDState"), "On");
-    set(&sp, &st, "lock", "on");
+    set(&sp, &*st, "lock", "on");
     assert_eq!(f.get("ButtonLockState"), "On");
 }
 
@@ -335,9 +351,9 @@ fn refusals_explain_themselves() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("refuse"));
     f.set("RoomCalibrationAvailable", "0");
-    let e = control::change_text(&sp, &st, "trueplay", "on", false).unwrap_err().to_string();
+    let e = control::change_text(&sp, &*st, "trueplay", "on", false).unwrap_err().to_string();
     assert!(e.contains("Trueplay") && e.contains("800"), "{e}");
-    let e = control::change_text(&sp, &st, "speech", "loud", false).unwrap_err().to_string();
+    let e = control::change_text(&sp, &*st, "speech", "loud", false).unwrap_err().to_string();
     assert!(e.contains("off | low"), "{e}");
 }
 
@@ -345,9 +361,9 @@ fn refusals_explain_themselves() {
 fn undo_puts_the_whole_previous_sound_back() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("undo"));
-    control::change_text(&sp, &st, "sub", "9", true).unwrap();
+    control::change_text(&sp, &*st, "sub", "9", true).unwrap();
     assert_eq!(f.get("SubGain"), "9");
-    control::undo(&sp, &st).unwrap();
+    control::undo(&sp, &*st).unwrap();
     assert_eq!(f.get("SubGain"), "4");
     assert_eq!(f.get("Bass"), "1");
     assert_eq!(f.get("HeightChannelLevel"), "2");
@@ -359,22 +375,22 @@ fn undo_puts_the_whole_previous_sound_back() {
 fn profiles_built_in_and_saved() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("profiles"));
-    control::apply_profile(&sp, &st, "party").unwrap();
+    control::apply_profile(&sp, &*st, "party").unwrap();
     assert_eq!(f.get("SubGain"), "9");
     assert_eq!(f.get("Bass"), "3");
-    control::undo(&sp, &st).unwrap();
+    control::undo(&sp, &*st).unwrap();
     assert_eq!(f.get("SubGain"), "4", "a profile is undoable too");
 
     f.set("SubGain", "-2");
     f.set("Treble", "3");
-    control::save_profile(&sp, &st, "test saved").unwrap();
+    control::save_profile(&sp, &*st, "test saved").unwrap();
     f.set("SubGain", "0");
     f.set("Treble", "0");
-    control::apply_profile(&sp, &st, "test saved").unwrap();
+    control::apply_profile(&sp, &*st, "test saved").unwrap();
     assert_eq!(f.get("SubGain"), "-2");
     assert_eq!(f.get("Treble"), "3");
-    assert!(control::profiles(&st).contains(&("test saved".to_string(), true)));
-    assert!(control::apply_profile(&sp, &st, "does-not-exist").is_err());
+    assert!(control::profiles(&*st).contains(&("test saved".to_string(), true)));
+    assert!(control::apply_profile(&sp, &*st, "does-not-exist").is_err());
 }
 
 #[test]
@@ -420,11 +436,11 @@ fn a_setting_the_speaker_does_not_have_reads_as_absent() {
 fn a_flaky_read_never_turns_into_an_undo_full_of_zeros() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("flaky"));
-    control::change_text(&sp, &st, "sub", "9", true).unwrap(); // good undo step: sub 4, bass 1
+    control::change_text(&sp, &*st, "sub", "9", true).unwrap(); // good undo step: sub 4, bass 1
     f.set("fail:GetBass", "1");
-    control::change_text(&sp, &st, "sub", "7", true).unwrap(); // can't read bass: keeps the old step
+    control::change_text(&sp, &*st, "sub", "7", true).unwrap(); // can't read bass: keeps the old step
     f.unset("fail:GetBass");
-    control::undo(&sp, &st).unwrap();
+    control::undo(&sp, &*st).unwrap();
     assert_eq!(f.get("SubGain"), "4");
     assert_eq!(f.get("Bass"), "1", "undo must not write a bass of 0 it never read");
 }
@@ -433,9 +449,9 @@ fn a_flaky_read_never_turns_into_an_undo_full_of_zeros() {
 fn garbage_numbers_are_refused_not_read_as_zero() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("garbage"));
-    let e = control::change_text(&sp, &st, "volume", "loud", false).unwrap_err().to_string();
+    let e = control::change_text(&sp, &*st, "volume", "loud", false).unwrap_err().to_string();
     assert!(e.contains("number"), "{e}");
     assert_eq!(f.get("Volume"), "12", "a typo must not mute the room");
-    assert!(control::change_text(&sp, &st, "sub", "lots", false).is_err());
+    assert!(control::change_text(&sp, &*st, "sub", "lots", false).is_err());
     assert_eq!(f.get("SubGain"), "4");
 }

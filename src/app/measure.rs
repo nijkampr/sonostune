@@ -210,7 +210,7 @@ fn run(
             let seg = mic.capture_or_stop(o.secs, cancel);
             stopped()?;
             let short = (seg.len() as f64) < 0.8 * o.secs * f64::from(mic.rate());
-            if short || rms_db(&seg) < rms_db(&floor) + 6.0 {
+            if short || rms_db(&seg) < rms_db(&floor) + 3.0 {
                 return Err(TOO_QUIET.into());
             }
             log(&format!(
