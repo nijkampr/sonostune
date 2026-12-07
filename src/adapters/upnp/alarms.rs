@@ -1,0 +1,253 @@
+//! The speaker's alarms over UPnP (the AlarmClock service). Every speaker in
+//! the house keeps the same list, so the one we talk to answers for all.
+
+use super::discovery::rooms;
+use super::http::{soap, SoapError, ALARM};
+use super::speaker::UpnpSpeaker;
+use super::xml::{attr, escape, tag};
+use crate::app::alarms::{CANT_CHANGE, CANT_LIST};
+use crate::app::ports::{AlarmClock, SaidNo, Speaker};
+use crate::domain::alarm::{Alarm, AlarmList};
+use crate::domain::Player;
+use crate::R;
+
+/// The alarms in a ListAlarms reply. The list is XML inside the reply's text,
+/// so it is unescaped once to read it and each field's text once more.
+pub fn parse_list(reply: &str) -> R<AlarmList> {
+    let list = tag(reply, "CurrentAlarmList").ok_or("no <CurrentAlarmList> in the ListAlarms reply")?;
+    let mut out = AlarmList::default();
+    for el in alarm_elements(&list) {
+        match el.and_then(alarm_of) {
+            Some(a) => out.alarms.push(a),
+            None => out.unreadable += 1,
+        }
+    }
+    Ok(out)
+}
+
+/// Every opening <Alarm ...> tag (None for one that is cut off). A ">" inside a quoted value does not end it.
+fn alarm_elements(xml: &str) -> Vec<Option<&str>> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(i) = xml[from..].find("<Alarm ") {
+        let start = from + i;
+        let mut quote: Option<char> = None;
+        let mut end = None;
+        // a tag is cut off when the next one starts (or the text ends) before it is closed
+        let mut cut = xml.len();
+        for (k, c) in xml[start + 1..].char_indices() {
+            let at = start + 1 + k;
+            match (quote, c) {
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(q), c) if c == q => quote = None,
+                (None, '<') => {
+                    cut = at;
+                    break;
+                }
+                (None, '>') => {
+                    end = Some(at + 1);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        match end {
+            Some(end) => {
+                out.push(Some(&xml[start..end]));
+                from = end;
+            }
+            None => {
+                out.push(None);
+                from = cut.max(start + 1);
+            }
+        }
+    }
+    out
+}
+
+/// One alarm; None when it has no number (nothing could be done with it).
+fn alarm_of(el: &str) -> Option<Alarm> {
+    let id = attr(el, "ID")?.trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let text = |name: &str| attr(el, name).unwrap_or_default();
+    Some(Alarm {
+        id,
+        start: text("StartTime").trim().to_string(),
+        duration: text("Duration").trim().to_string(),
+        recurrence: text("Recurrence").trim().to_string(),
+        enabled: text("Enabled").trim() == "1",
+        room_uuid: text("RoomUUID").trim().to_string(),
+        program_uri: text("ProgramURI"),
+        program_meta: text("ProgramMetaData"),
+        play_mode: text("PlayMode").trim().to_string(),
+        volume: text("Volume").trim().to_string(),
+        include_linked: text("IncludeLinkedZones").trim().to_string(),
+    })
+}
+
+/// The arguments of CreateAlarm and UpdateAlarm (the one adds the ID).
+pub fn args(a: &Alarm) -> String {
+    let id = if a.id.is_empty() { String::new() } else { format!("<ID>{}</ID>", escape(&a.id)) };
+    format!(
+        "{id}<StartLocalTime>{}</StartLocalTime><Duration>{}</Duration><Recurrence>{}</Recurrence><Enabled>{}</Enabled>\
+<RoomUUID>{}</RoomUUID><ProgramURI>{}</ProgramURI><ProgramMetaData>{}</ProgramMetaData><PlayMode>{}</PlayMode>\
+<Volume>{}</Volume><IncludeLinkedZones>{}</IncludeLinkedZones>",
+        escape(&a.start),
+        escape(&a.duration),
+        escape(&a.recurrence),
+        a.enabled as u8,
+        escape(&a.room_uuid),
+        escape(&a.program_uri),
+        escape(&a.program_meta),
+        escape(&a.play_mode),
+        escape(&a.volume),
+        escape(&a.include_linked),
+    )
+}
+
+/// The speaker answered, so it said no: put that in words with a next step.
+/// A failure to reach it stays as it is (the use case turns it into advice).
+fn said_no(e: Box<dyn std::error::Error + Send + Sync>, words: &str) -> Box<dyn std::error::Error + Send + Sync> {
+    if e.downcast_ref::<SoapError>().is_none() {
+        return e;
+    }
+    Box::new(SaidNo(words.into()))
+}
+
+impl AlarmClock for UpnpSpeaker {
+    fn alarms(&self) -> R<AlarmList> {
+        let reply = soap(&self.player().address, ALARM, "ListAlarms", "").map_err(|e| said_no(e, CANT_LIST))?;
+        parse_list(&reply)
+    }
+
+    fn rooms(&self) -> R<Vec<Player>> {
+        rooms(&self.player().address)
+    }
+
+    fn create(&self, alarm: &Alarm) -> R<String> {
+        let reply = soap(&self.player().address, ALARM, "CreateAlarm", &args(&Alarm { id: String::new(), ..alarm.clone() })).map_err(|e| said_no(e, CANT_CHANGE))?;
+        Ok(tag(&reply, "AssignedID").map(|i| i.trim().to_string()).unwrap_or_default())
+    }
+
+    fn update(&self, alarm: &Alarm) -> R<()> {
+        soap(&self.player().address, ALARM, "UpdateAlarm", &args(alarm)).map(|_| ()).map_err(|e| said_no(e, CANT_CHANGE))
+    }
+
+    fn destroy(&self, id: &str) -> R<()> {
+        soap(&self.player().address, ALARM, "DestroyAlarm", &format!("<ID>{}</ID>", escape(id))).map(|_| ()).map_err(|e| said_no(e, CANT_CHANGE))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the speaker sends back: the list is escaped once as the reply's text.
+    fn reply(list: &str) -> String {
+        format!("<CurrentAlarmList>{}</CurrentAlarmList><CurrentAlarmListVersion>RINCON_A:12</CurrentAlarmListVersion>", escape(list))
+    }
+
+    const CHIME: &str = r#"<Alarm ID="14" StartTime="07:00:00" Duration="02:00:00" Recurrence="DAILY" Enabled="1" RoomUUID="RINCON_000E58FE3AEA01400" ProgramURI="x-rincon-buzzer:0" ProgramMetaData="" PlayMode="SHUFFLE_NOREPEAT" Volume="25" IncludeLinkedZones="0"/>"#;
+
+    /// A playlist from the Sonos app: the metadata is XML inside an attribute, with an & in the title.
+    fn playlist() -> String {
+        let meta = r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="1006206cplaylist%3a3" parentID="" restricted="true"><dc:title>Rise &amp; Shine</dc:title><upnp:class xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">object.container.playlistContainer</upnp:class></item></DIDL-Lite>"#;
+        format!(
+            r#"<Alarm ID="3" StartTime="06:45:00" Duration="00:30:00" Recurrence="ON_12345" Enabled="0" RoomUUID="RINCON_B01400" ProgramURI="x-rincon-cpcontainer:1006206cplaylist%3a3" ProgramMetaData="{}" PlayMode="NORMAL" Volume="12" IncludeLinkedZones="1"/>"#,
+            escape(meta)
+        )
+    }
+
+    #[test]
+    fn a_chime_alarm_reads_with_every_field() {
+        let l = parse_list(&reply(&format!("<Alarms>{CHIME}</Alarms>"))).unwrap();
+        assert_eq!(l.unreadable, 0);
+        let a = &l.alarms[0];
+        assert_eq!(
+            (a.id.as_str(), a.start.as_str(), a.duration.as_str(), a.recurrence.as_str(), a.enabled, a.room_uuid.as_str()),
+            ("14", "07:00:00", "02:00:00", "DAILY", true, "RINCON_000E58FE3AEA01400")
+        );
+        assert_eq!((a.program_uri.as_str(), a.play_mode.as_str(), a.volume.as_str(), a.include_linked.as_str()), ("x-rincon-buzzer:0", "SHUFFLE_NOREPEAT", "25", "0"));
+        assert_eq!(a.plays(), "the Sonos chime");
+    }
+
+    #[test]
+    fn metadata_survives_both_layers_of_escaping() {
+        let l = parse_list(&reply(&format!("<Alarms>{CHIME}{}</Alarms>", playlist()))).unwrap();
+        assert_eq!(l.alarms.len(), 2);
+        let p = &l.alarms[1];
+        assert!(p.program_meta.starts_with("<DIDL-Lite xmlns:dc=") && p.program_meta.contains("<dc:title>Rise &amp; Shine</dc:title>"), "{}", p.program_meta);
+        assert_eq!(p.plays(), "Rise & Shine");
+        assert!(!p.enabled);
+        assert_eq!(p.recurrence, "ON_12345");
+        // sent back, the metadata is escaped once, so the speaker reads exactly the text it gave us
+        let sent = args(p);
+        let back = tag(&sent, "ProgramMetaData").unwrap();
+        assert_eq!(back, p.program_meta, "byte for byte");
+        assert!(!sent.contains("<DIDL-Lite"), "no raw markup in the request");
+    }
+
+    #[test]
+    fn an_empty_list_or_empty_text_is_no_alarms() {
+        for r in [reply("<Alarms></Alarms>"), reply(""), "<CurrentAlarmList></CurrentAlarmList>".into()] {
+            assert_eq!(parse_list(&r).unwrap(), AlarmList::default(), "{r}");
+        }
+    }
+
+    #[test]
+    fn a_reply_without_the_list_is_an_error_not_a_panic() {
+        for r in ["", "<x/>", "<CurrentAlarmList>unterminated", "garbage < & >"] {
+            assert!(parse_list(r).is_err(), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn odd_alarms_are_read_as_far_as_possible_and_never_panic() {
+        let odd = [
+            r#"<Alarm StartTime="07:00:00" Enabled="1"/>"#,           // no number
+            r#"<Alarm ID="" StartTime="07:00:00"/>"#,                  // empty number
+            r#"<Alarm ID="21"/>"#,                                      // nothing else
+            r#"<Alarm ID="22" StartTime="soon" Recurrence="ON_9" Volume="loud" Enabled="yes"/>"#,
+            r#"<Alarm ID="23" ProgramMetaData="a > b" Volume="5"/>"#, // a ">" in a value
+            r#"<Alarm ID="24" Volume="5""#,                             // cut off
+        ];
+        let l = parse_list(&reply(&format!("<Alarms>{}</Alarms>", odd.join("")))).unwrap();
+        assert_eq!(l.unreadable, 3, "the two without a number and the one cut off are counted");
+        let ids: Vec<&str> = l.alarms.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["21", "22", "23"]);
+        let again = parse_list(&reply(r#"<Alarms><Alarm ID="30" Volume="5"<Alarm ID="31"/></Alarms>"#)).unwrap();
+        assert_eq!((again.unreadable, again.alarms.len()), (1, 1), "a cut-off tag does not swallow the next alarm");
+        let a = &l.alarms[1];
+        assert_eq!((a.time_words().as_str(), a.volume_percent(), a.enabled), ("soon", None, false));
+        assert_eq!(a.recurrence, "ON_9", "kept as it came");
+        assert_eq!(l.alarms[2].program_meta, "a > b");
+        assert_eq!(l.alarms[2].volume, "5", "a value after a '>' in a quoted value is still read");
+    }
+
+    #[test]
+    fn markup_in_text_fields_cannot_end_the_request_early() {
+        let mut a = alarm_of(CHIME).unwrap();
+        a.program_uri = "x</ProgramURI><Evil/>".into();
+        a.id = "1</ID>".into();
+        let s = args(&a);
+        assert!(!s.contains("<Evil/>") && !s.contains("1</ID></ID>"));
+        assert_eq!(tag(&s, "ProgramURI").unwrap(), "x</ProgramURI><Evil/>");
+    }
+
+    #[test]
+    fn create_and_update_send_the_same_fields_and_only_update_has_the_number() {
+        let mut a = alarm_of(CHIME).unwrap();
+        let update = args(&a);
+        a.id = String::new();
+        let create = args(&a);
+        assert!(update.starts_with("<ID>14</ID><StartLocalTime>07:00:00</StartLocalTime>"));
+        assert!(create.starts_with("<StartLocalTime>07:00:00</StartLocalTime>") && !create.contains("<ID>"));
+        assert_eq!(update.replacen("<ID>14</ID>", "", 1), create);
+        for field in ["Duration", "Recurrence", "Enabled", "RoomUUID", "ProgramURI", "ProgramMetaData", "PlayMode", "Volume", "IncludeLinkedZones"] {
+            assert!(create.contains(&format!("<{field}>")), "{field}");
+        }
+        assert!(create.contains("<Enabled>1</Enabled>"));
+    }
+}

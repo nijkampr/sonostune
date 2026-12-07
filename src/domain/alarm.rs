@@ -1,0 +1,487 @@
+//! Alarms: what the speaker stores, said in plain words, and what a person
+//! types to make one. Pure: nothing here talks to a speaker.
+//!
+//! An alarm keeps the speaker's own text for every field. Changing one thing
+//! (on or off) sends the rest back exactly as it came, so an alarm that was
+//! set up in the Sonos app (a playlist, an odd schedule) is never rewritten.
+
+use super::now::clean_text;
+
+/// The Sonos chime: what a new alarm plays.
+pub const CHIME: &str = "x-rincon-buzzer:0";
+/// What the chime is called to a person.
+pub const CHIME_WORDS: &str = "the Sonos chime";
+/// The volume of a new alarm.
+pub const DEFAULT_VOLUME: u8 = 20;
+/// How long a new alarm rings before it stops by itself.
+const DURATION: &str = "01:00:00";
+
+const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/// Monday first, as a week reads.
+const WEEK: [u8; 7] = [1, 2, 3, 4, 5, 6, 0];
+const WEEKDAYS: u8 = 0b0011_1110;
+const WEEKENDS: u8 = 0b0100_0001;
+const EVERY_DAY: u8 = 0b0111_1111;
+
+const TIME_EXAMPLE: &str = "Use the 24-hour clock, like 07:30 or 18:05.";
+const DAYS_EXAMPLE: &str = "Use once, daily, weekdays, weekends, or days like mon,wed,fri.";
+
+/// What was typed after --volume: 1 to 100.
+pub fn parse_volume(text: &str) -> Result<u8, String> {
+    const RANGE: &str = "Use a number from 1 to 100.";
+    let t = text.trim();
+    match t.parse::<i64>() {
+        Ok(0) => Err(format!("An alarm at volume 0 would not make a sound. {RANGE}")),
+        Ok(v @ 1..=100) => Ok(v as u8),
+        Ok(_) => Err(format!("The alarm volume goes from 1 to 100, not {}. {RANGE}", clean_text(t))),
+        Err(_) => Err(format!("Couldn't read \"{}\" as a volume. {RANGE}", clean_text(text))),
+    }
+}
+
+/// A time on the clock, to the minute. It is the speaker's own clock, never this computer's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeOfDay {
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl TimeOfDay {
+    /// "7:30", "07:30" or "07:30:00" (what the speaker says).
+    pub fn parse(text: &str) -> Option<TimeOfDay> {
+        let mut parts = text.trim().split(':');
+        let (h, m, s) = (parts.next()?, parts.next()?, parts.next());
+        if parts.next().is_some() {
+            return None;
+        }
+        let num = |t: &str, max: u8, width: std::ops::RangeInclusive<usize>| -> Option<u8> {
+            if !width.contains(&t.len()) || !t.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            t.parse().ok().filter(|n| *n <= max)
+        };
+        if let Some(s) = s {
+            num(s, 59, 2..=2)?;
+        }
+        Some(TimeOfDay { hour: num(h, 23, 1..=2)?, minute: num(m, 59, 2..=2)? })
+    }
+
+    /// What a person typed, or a sentence on what to type.
+    pub fn parse_typed(text: &str) -> Result<TimeOfDay, String> {
+        Self::parse(text).ok_or_else(|| format!("Couldn't read \"{}\" as a time. {TIME_EXAMPLE}", clean_text(text)))
+    }
+
+    /// The way the speaker wants it: HH:MM:SS.
+    pub fn for_speaker(self) -> String {
+        format!("{:02}:{:02}:00", self.hour, self.minute)
+    }
+
+    /// "07:30".
+    pub fn words(self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+}
+
+/// On which days an alarm rings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recurrence {
+    Once,
+    Daily,
+    Weekdays,
+    Weekends,
+    /// These days, one bit each: Sunday is bit 0, as on the speaker.
+    Days(u8),
+    /// A schedule we don't know. It is kept as it came and shown as it is.
+    Other(String),
+}
+
+impl Recurrence {
+    /// The speaker's text: ONCE, DAILY, WEEKDAYS, WEEKENDS or ON_ and day numbers (0 is Sunday).
+    pub fn from_speaker(text: &str) -> Recurrence {
+        match text.trim() {
+            "ONCE" => Recurrence::Once,
+            "DAILY" => Recurrence::Daily,
+            "WEEKDAYS" => Recurrence::Weekdays,
+            "WEEKENDS" => Recurrence::Weekends,
+            t => match t.strip_prefix("ON_") {
+                Some(d) if !d.is_empty() && d.bytes().all(|b| (b'0'..=b'6').contains(&b)) => {
+                    Recurrence::Days(d.bytes().fold(0, |m, b| m | 1 << (b - b'0')))
+                }
+                _ => Recurrence::Other(t.to_string()),
+            },
+        }
+    }
+
+    /// The text the speaker takes.
+    pub fn for_speaker(&self) -> String {
+        match self {
+            Recurrence::Once => "ONCE".into(),
+            Recurrence::Daily => "DAILY".into(),
+            Recurrence::Weekdays => "WEEKDAYS".into(),
+            Recurrence::Weekends => "WEEKENDS".into(),
+            Recurrence::Days(mask) => format!("ON_{}", (0..7u8).filter(|d| mask & (1 << d) != 0).map(|d| d.to_string()).collect::<String>()),
+            Recurrence::Other(t) => t.clone(),
+        }
+    }
+
+    fn of_mask(mask: u8) -> Recurrence {
+        match mask {
+            EVERY_DAY => Recurrence::Daily,
+            WEEKDAYS => Recurrence::Weekdays,
+            WEEKENDS => Recurrence::Weekends,
+            m => Recurrence::Days(m),
+        }
+    }
+
+    /// The choices the window's menu offers, the safest first.
+    pub fn presets() -> [Recurrence; 4] {
+        [Recurrence::Once, Recurrence::Daily, Recurrence::Weekdays, Recurrence::Weekends]
+    }
+
+    /// What was typed after --days: a word, or days like "mon,wed,fri".
+    pub fn parse_typed(text: &str) -> Result<Recurrence, String> {
+        let t = text.trim().to_lowercase();
+        let unreadable = || format!("Couldn't read \"{}\" as days. {DAYS_EXAMPLE}", clean_text(text));
+        match t.as_str() {
+            "once" | "one" => return Ok(Recurrence::Once),
+            "daily" | "everyday" | "every-day" | "every day" => return Ok(Recurrence::Daily),
+            "weekdays" | "weekday" => return Ok(Recurrence::Weekdays),
+            "weekends" | "weekend" => return Ok(Recurrence::Weekends),
+            _ => {}
+        }
+        let mut mask = 0u8;
+        for name in t.split(',') {
+            let day = match name.trim() {
+                "sun" | "sunday" => 0,
+                "mon" | "monday" => 1,
+                "tue" | "tues" | "tuesday" => 2,
+                "wed" | "wednesday" => 3,
+                "thu" | "thur" | "thurs" | "thursday" => 4,
+                "fri" | "friday" => 5,
+                "sat" | "saturday" => 6,
+                _ => return Err(unreadable()),
+            };
+            mask |= 1 << day;
+        }
+        Ok(Recurrence::of_mask(mask))
+    }
+
+    /// In plain words: "Every day", "Mon to Fri", "Sat and Sun", "Mon, Wed and Fri".
+    pub fn words(&self) -> String {
+        match self {
+            Recurrence::Once => "Once".into(),
+            Recurrence::Daily => "Every day".into(),
+            Recurrence::Weekdays => "Mon to Fri".into(),
+            Recurrence::Weekends => "Sat and Sun".into(),
+            Recurrence::Days(mask) => days_in_words(*mask),
+            Recurrence::Other(t) => match clean_text(t).as_str() {
+                "" => "On its own schedule".into(),
+                t => format!("On its own schedule ({t})"),
+            },
+        }
+    }
+}
+
+fn days_in_words(mask: u8) -> String {
+    if mask & EVERY_DAY == EVERY_DAY {
+        return "Every day".into();
+    }
+    // runs of days that follow each other, Monday first
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < 7 {
+        if mask & (1 << WEEK[i]) == 0 {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < 7 && mask & (1 << WEEK[j + 1]) != 0 {
+            j += 1;
+        }
+        if j - i >= 2 {
+            parts.push(format!("{} to {}", DAYS[WEEK[i] as usize], DAYS[WEEK[j] as usize]));
+        } else {
+            parts.extend((i..=j).map(|k| DAYS[WEEK[k] as usize].to_string()));
+        }
+        i = j + 1;
+    }
+    match parts.len() {
+        0 => "No days".into(),
+        1 => parts.remove(0),
+        2 => parts.join(" and "),
+        _ => {
+            let last = parts.pop().unwrap_or_default();
+            format!("{} and {last}", parts.join(", "))
+        }
+    }
+}
+
+/// One alarm, as the speaker keeps it. Every field is the speaker's own text
+/// (so editing one thing leaves the rest as it was); the methods read it for people.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alarm {
+    /// Empty for an alarm that isn't made yet.
+    pub id: String,
+    pub start: String,
+    pub duration: String,
+    pub recurrence: String,
+    pub enabled: bool,
+    pub room_uuid: String,
+    pub program_uri: String,
+    pub program_meta: String,
+    pub play_mode: String,
+    pub volume: String,
+    pub include_linked: String,
+}
+
+impl Alarm {
+    /// A new alarm in a room, playing the Sonos chime.
+    pub fn new(time: TimeOfDay, days: &Recurrence, room_uuid: &str, volume: u8) -> Alarm {
+        Alarm {
+            id: String::new(),
+            start: time.for_speaker(),
+            duration: DURATION.into(),
+            recurrence: days.for_speaker(),
+            enabled: true,
+            room_uuid: room_uuid.into(),
+            program_uri: CHIME.into(),
+            program_meta: String::new(),
+            play_mode: "NORMAL".into(),
+            volume: volume.to_string(),
+            include_linked: "0".into(),
+        }
+    }
+
+    /// The same alarm with another on or off. Nothing else changes.
+    pub fn with_enabled(&self, on: bool) -> Alarm {
+        Alarm { enabled: on, ..self.clone() }
+    }
+
+    /// The time it rings, if the speaker's text reads as one.
+    pub fn time(&self) -> Option<TimeOfDay> {
+        TimeOfDay::parse(&self.start)
+    }
+
+    pub fn days(&self) -> Recurrence {
+        Recurrence::from_speaker(&self.recurrence)
+    }
+
+    /// "07:30", or the speaker's text when it doesn't read as a time.
+    pub fn time_words(&self) -> String {
+        self.time().map(TimeOfDay::words).unwrap_or_else(|| clean_text(&self.start))
+    }
+
+    pub fn volume_percent(&self) -> Option<u8> {
+        self.volume.trim().parse().ok().filter(|v| *v <= 100)
+    }
+
+    /// What it plays: the chime, the name the Sonos app gave it, or what the address says.
+    pub fn plays(&self) -> String {
+        let uri = self.program_uri.trim();
+        if uri.to_ascii_lowercase().starts_with("x-rincon-buzzer:") {
+            return CHIME_WORDS.into();
+        }
+        let title = clean_text(&didl_title(&self.program_meta));
+        if !title.is_empty() {
+            return title;
+        }
+        match uri {
+            "" => "nothing we can name".into(),
+            _ => "music chosen in the Sonos app".into(),
+        }
+    }
+}
+
+/// The title in an item's metadata (the speaker keeps what an alarm plays as one).
+fn didl_title(meta: &str) -> String {
+    let Some(a) = meta.find("<dc:title>") else { return String::new() };
+    let rest = &meta[a + "<dc:title>".len()..];
+    let Some(b) = rest.find("</dc:title>") else { return String::new() };
+    rest[..b].replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+/// The alarms a speaker has, and how many it listed that we couldn't read (no number to act on).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlarmList {
+    pub alarms: Vec<Alarm>,
+    pub unreadable: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(text: &str) -> Option<(u8, u8)> {
+        TimeOfDay::parse(text).map(|t| (t.hour, t.minute))
+    }
+
+    #[test]
+    fn times_in_every_spelling() {
+        assert_eq!(t("07:30"), Some((7, 30)));
+        assert_eq!(t("7:30"), Some((7, 30)));
+        assert_eq!(t("07:30:00"), Some((7, 30)));
+        assert_eq!(t(" 23:59 "), Some((23, 59)));
+        assert_eq!(t("00:00"), Some((0, 0)));
+    }
+
+    #[test]
+    fn odd_times_are_refused_with_an_example() {
+        for bad in ["24:00", "7:60", "730", "7", "", "7:5", "7:30:5", "7:30:00:00", "-1:30", "+7:30", "07.30", "7:30pm", "ab:cd", ":30", "007:30"] {
+            assert_eq!(t(bad), None, "{bad:?}");
+            let e = TimeOfDay::parse_typed(bad).unwrap_err();
+            assert!(e.starts_with("Couldn't read") && e.contains("07:30"), "{bad:?}: {e}");
+        }
+        assert_eq!(TimeOfDay::parse_typed("7:30").unwrap().for_speaker(), "07:30:00");
+        assert_eq!(TimeOfDay::parse_typed("7:05").unwrap().words(), "07:05");
+    }
+
+    #[test]
+    fn the_speakers_words_read_back() {
+        use Recurrence::*;
+        assert_eq!(Recurrence::from_speaker("ONCE"), Once);
+        assert_eq!(Recurrence::from_speaker("DAILY"), Daily);
+        assert_eq!(Recurrence::from_speaker("WEEKDAYS"), Weekdays);
+        assert_eq!(Recurrence::from_speaker("WEEKENDS"), Weekends);
+        assert_eq!(Recurrence::from_speaker("ON_12345"), Days(WEEKDAYS));
+        assert_eq!(Recurrence::from_speaker("ON_06"), Days(WEEKENDS));
+        assert_eq!(Recurrence::from_speaker("ON_1123"), Days(0b0000_1110), "a repeated day counts once");
+    }
+
+    #[test]
+    fn odd_schedules_are_kept_as_they_came() {
+        for odd in ["ON_", "ON_7", "ON_1x", "on_12", "", "SOMETIMES", "ON_-1"] {
+            assert_eq!(Recurrence::from_speaker(odd), Recurrence::Other(odd.into()), "{odd:?}");
+            assert_eq!(Recurrence::from_speaker(odd).for_speaker(), odd, "sent back unchanged");
+        }
+        assert_eq!(Recurrence::from_speaker("SOMETIMES").words(), "On its own schedule (SOMETIMES)");
+        assert_eq!(Recurrence::from_speaker("").words(), "On its own schedule");
+    }
+
+    #[test]
+    fn schedules_in_plain_words() {
+        let w = |s: &str| Recurrence::from_speaker(s).words();
+        assert_eq!(w("ONCE"), "Once");
+        assert_eq!(w("DAILY"), "Every day");
+        assert_eq!(w("WEEKDAYS"), "Mon to Fri");
+        assert_eq!(w("WEEKENDS"), "Sat and Sun");
+        assert_eq!(w("ON_12345"), "Mon to Fri");
+        assert_eq!(w("ON_0123456"), "Every day");
+        assert_eq!(w("ON_135"), "Mon, Wed and Fri");
+        assert_eq!(w("ON_1"), "Mon");
+        assert_eq!(w("ON_16"), "Mon and Sat");
+        assert_eq!(w("ON_012"), "Mon, Tue and Sun");
+        assert_eq!(w("ON_1234"), "Mon to Thu");
+        assert_eq!(w("ON_123456"), "Mon to Sat");
+        assert_eq!(w("ON_0"), "Sun");
+        assert_eq!(w("ON_1356"), "Mon, Wed, Fri and Sat");
+    }
+
+    #[test]
+    fn typed_days_become_sorted_days_without_repeats() {
+        let p = |s: &str| Recurrence::parse_typed(s).unwrap();
+        assert_eq!(p("mon,tue").for_speaker(), "ON_12");
+        assert_eq!(p("Fri, MON,mon").for_speaker(), "ON_15");
+        assert_eq!(p("sun,sat").for_speaker(), "WEEKENDS");
+        assert_eq!(p("mon,tue,wed,thu,fri").for_speaker(), "WEEKDAYS");
+        assert_eq!(p("sun,mon,tue,wed,thu,fri,sat").for_speaker(), "DAILY");
+        assert_eq!(p("thursday").for_speaker(), "ON_4");
+        assert_eq!(p("sunday,tues").for_speaker(), "ON_02");
+        for (word, speaker) in [("once", "ONCE"), ("DAILY", "DAILY"), ("weekdays", "WEEKDAYS"), (" weekends ", "WEEKENDS"), ("everyday", "DAILY")] {
+            assert_eq!(p(word).for_speaker(), speaker);
+        }
+    }
+
+    #[test]
+    fn the_menu_choices_are_words_a_person_knows() {
+        let words: Vec<String> = Recurrence::presets().iter().map(Recurrence::words).collect();
+        assert_eq!(words, ["Once", "Every day", "Mon to Fri", "Sat and Sun"]);
+        for p in Recurrence::presets() {
+            assert_eq!(Recurrence::from_speaker(&p.for_speaker()), p, "what we send, the speaker's words read back");
+        }
+    }
+
+    #[test]
+    fn bad_days_say_what_to_type() {
+        for bad in ["", " ", "soon", "mon,", ",mon", "mon,,tue", "mon;tue", "funday", "mon-fri", "1,2"] {
+            let e = Recurrence::parse_typed(bad).unwrap_err();
+            assert!(e.starts_with("Couldn't read") && e.contains("weekdays") && e.contains("mon,wed,fri"), "{bad:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn volumes_are_one_to_a_hundred() {
+        assert_eq!(parse_volume("20"), Ok(20));
+        assert_eq!(parse_volume(" 1 "), Ok(1));
+        assert_eq!(parse_volume("100"), Ok(100));
+        assert!(parse_volume("0").unwrap_err().contains("would not make a sound"));
+        for bad in ["101", "-5", "99999999999999999999", "loud", "", "2.5", "20%"] {
+            let e = parse_volume(bad).unwrap_err();
+            assert!(e.contains("1 to 100") && (e.starts_with("The alarm volume") || e.starts_with("Couldn't read")), "{bad:?}: {e}");
+        }
+    }
+
+    fn stored() -> Alarm {
+        Alarm {
+            id: "14".into(),
+            start: "07:00:00".into(),
+            duration: "02:00:00".into(),
+            recurrence: "ON_12345".into(),
+            enabled: true,
+            room_uuid: "RINCON_A".into(),
+            program_uri: "x-rincon-cpcontainer:1006206cplaylist%3a1".into(),
+            program_meta: "<DIDL-Lite><item><dc:title>Morning &amp; Coffee</dc:title></item></DIDL-Lite>".into(),
+            play_mode: "SHUFFLE_NOREPEAT".into(),
+            volume: "25".into(),
+            include_linked: "1".into(),
+        }
+    }
+
+    #[test]
+    fn a_new_alarm_plays_the_chime_at_the_asked_volume() {
+        let a = Alarm::new(TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, "RINCON_A", 20);
+        assert_eq!((a.id.as_str(), a.start.as_str(), a.recurrence.as_str(), a.volume.as_str()), ("", "07:30:00", "WEEKDAYS", "20"));
+        assert!(a.enabled);
+        assert_eq!(a.plays(), "the Sonos chime");
+        assert_eq!(a.program_uri, "x-rincon-buzzer:0");
+        assert_eq!(a.room_uuid, "RINCON_A");
+    }
+
+    #[test]
+    fn turning_one_on_or_off_changes_nothing_else() {
+        let a = stored();
+        let off = a.with_enabled(false);
+        assert!(!off.enabled);
+        assert_eq!(Alarm { enabled: true, ..off.clone() }, a);
+        assert_eq!(off.with_enabled(true), a);
+    }
+
+    #[test]
+    fn what_it_plays_is_said_in_words() {
+        assert_eq!(stored().plays(), "Morning & Coffee");
+        let mut a = stored();
+        a.program_meta = String::new();
+        assert_eq!(a.plays(), "music chosen in the Sonos app");
+        a.program_uri = "X-Rincon-Buzzer:0".into();
+        assert_eq!(a.plays(), "the Sonos chime", "case does not matter");
+        a.program_uri = String::new();
+        assert_eq!(a.plays(), "nothing we can name");
+        a.program_uri = "x-rincon-playlist:RINCON_A#A:ALBUM/x".into();
+        a.program_meta = "<dc:title>unterminated".into();
+        assert_eq!(a.plays(), "music chosen in the Sonos app");
+        a.program_meta = "<dc:title>Wake\u{202e}up</dc:title>".into();
+        assert_eq!(a.plays(), "Wakeup", "spoofing characters are dropped");
+    }
+
+    #[test]
+    fn time_and_volume_read_even_when_odd() {
+        let mut a = stored();
+        assert_eq!(a.time_words(), "07:00");
+        assert_eq!(a.volume_percent(), Some(25));
+        a.start = "later".into();
+        a.volume = "loud".into();
+        assert_eq!(a.time(), None);
+        assert_eq!(a.time_words(), "later");
+        assert_eq!(a.volume_percent(), None);
+        a.volume = "101".into();
+        assert_eq!(a.volume_percent(), None);
+    }
+}

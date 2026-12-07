@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
+use super::alarms::Alarms;
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
@@ -59,6 +60,7 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     status: Option<Status>,
     strip: Strip,
+    alarms: Alarms,
     /// The strip's own read problem is in the status line.
     strip_said: Option<String>,
 
@@ -88,6 +90,7 @@ impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         let sp = Arc::new(UpnpSpeaker::new(player));
         let strip = Strip::start(ctx, sp.clone());
+        let alarms = Alarms::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
@@ -161,6 +164,7 @@ impl Session {
             stop,
             status: None,
             strip,
+            alarms,
             strip_said: None,
             mirror: State::default(),
             pending: BTreeMap::new(),
@@ -244,6 +248,9 @@ impl Session {
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
         }
+        for m in self.alarms.drain() {
+            self.status = Some(Status::action(m));
+        }
         self.strip_problem();
         #[cfg(feature = "measure")]
         if let Some(m) = self.room.drain(&ctx) {
@@ -304,6 +311,9 @@ impl Session {
                 self.eq(ui);
                 self.modes(ui);
                 self.profiles(ui);
+                if let Some(m) = self.alarms.ui(ui) {
+                    self.status = Some(Status::action(m));
+                }
             });
             #[cfg(feature = "measure")]
             if let Some(st) = &self.state {
