@@ -32,6 +32,17 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 - **Docs and messages:** no em or en dashes, no marketing words. Plain and direct.
 - **Commit messages, tags and pull requests:** no session links or `Claude-Session:` lines.
 
+## Pull requests
+
+Every change goes through a pull request, including the maintainer's own work done with Claude.
+
+1. **Review, without context.** Before merging, every PR gets an independent review from a fresh reviewer that never saw the session that wrote it: it reads only the diff, this file and the issue. In René's setup that is the `reviewer` agent, a new one per round, never continued. Review through three lenses, each with its own verdict:
+   - **Rust and architecture:** layering, error handling, tests that can actually fail, feature flags.
+   - **Safety and sound:** the speaker always put back, the file server and network input, the measurement maths.
+   - **First-time user:** messages, README and help text, from someone who isn't technical.
+2. **Fix, then review again** with a new reviewer until all three pass.
+3. **Merge when CI is green** on all three systems and the review passed. Merging is allowed then; don't wait for a separate go. Never merge on red or pending CI, and never bypass the checks.
+
 ## Releases
 
 Push a tag `vX.Y.Z` (matching `version` in `Cargo.toml`). `.github/workflows/release.yml` builds a universal Mac app, a Windows zip and a Linux tarball and publishes the release. The Mac app is ad-hoc signed only; the README tells users how to open it.
