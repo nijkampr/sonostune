@@ -10,24 +10,45 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use sonostune::adapters::store::FileStore;
-use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
+use sonostune::app::live::{Clock, Watcher, NO_LIVE, SAFETY};
 use sonostune::app::playback::{self, Action};
 use sonostune::app::alarms;
 use sonostune::app::sleep;
-use sonostune::app::ports::{AlarmClock, Network, Speaker};
+use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription};
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
 
+/// What the fake knows about event subscriptions.
+#[derive(Default)]
+struct Subs {
+    /// Every SUBSCRIBE and UNSUBSCRIBE: (method, path, headers by lower-case name).
+    seen: Vec<(String, String, HashMap<String, String>)>,
+    /// Live subscriptions: SID -> (path, callback URL).
+    live: HashMap<String, (String, String)>,
+    made: usize,
+    /// Paths (parts of) it answers 503 to.
+    refuse: Vec<String>,
+    /// It says yes to a SUBSCRIBE but forgets the SID.
+    no_sid: bool,
+    /// How long it thinks about a SUBSCRIBE.
+    think: Duration,
+}
+
+type EventLog = Arc<Mutex<Subs>>;
+
 struct Fake {
     addr: String,
     store: Store,
+    events: EventLog,
 }
 
 impl Fake {
@@ -38,13 +59,48 @@ impl Fake {
         map.insert("Layout".into(), layout(&addr, true));
         let store: Store = Arc::new(Mutex::new(map));
         let s2 = store.clone();
+        let events = EventLog::default();
+        let e2 = events.clone();
         thread::spawn(move || {
             for (n, conn) in listener.incoming().flatten().enumerate() {
-                let st = s2.clone();
-                thread::spawn(move || serve(conn, &st, n % 2 == 1));
+                let (st, ev) = (s2.clone(), e2.clone());
+                thread::spawn(move || serve(conn, &st, &ev, n % 2 == 1));
             }
         });
-        Fake { addr, store }
+        Fake { addr, store, events }
+    }
+    /// The speaker sends a notice to every subscriber; the status line of each answer.
+    fn notify(&self) -> Vec<String> {
+        let sids: Vec<String> = self.events.lock().unwrap().live.keys().cloned().collect();
+        sids.iter().map(|sid| self.notify_as(sid)).collect()
+    }
+    /// A notice carrying `sid` to where that subscription's callback points (or the last one).
+    fn notify_as(&self, sid: &str) -> String {
+        let callback = {
+            let ev = self.events.lock().unwrap();
+            ev.live.get(sid).map(|(_, c)| c.clone()).or_else(|| ev.live.values().next().map(|(_, c)| c.clone())).expect("a subscriber")
+        };
+        send_notice(&callback, sid)
+    }
+    fn subs(&self, method: &str) -> Vec<(String, HashMap<String, String>)> {
+        let ev = self.events.lock().unwrap();
+        ev.seen.iter().filter(|(m, _, _)| m == method).map(|(_, p, h)| (p.clone(), h.clone())).collect()
+    }
+    fn live_subs(&self) -> usize {
+        self.events.lock().unwrap().live.len()
+    }
+    /// The speaker forgets everyone (a reboot): renewals now fail with 412.
+    fn forget_subs(&self) {
+        self.events.lock().unwrap().live.clear();
+    }
+    fn think_for(&self, d: Duration) {
+        self.events.lock().unwrap().think = d;
+    }
+    fn answer_without_sid(&self) {
+        self.events.lock().unwrap().no_sid = true;
+    }
+    fn refuse_events(&self, path_part: &str) {
+        self.events.lock().unwrap().refuse.push(path_part.to_string());
     }
     fn player(&self) -> Player {
         UpnpNetwork.resolve(&self.addr).expect("find the fake")
@@ -116,17 +172,75 @@ fn inner(xml: &str, name: &str) -> Option<String> {
     Some(xml[a..b].to_string())
 }
 
-fn serve(conn: TcpStream, store: &Store, chunked: bool) {
+/// A NOTIFY like the speaker's, to a `<http://host:port/path>` callback; the status line it got.
+fn send_notice(callback: &str, sid: &str) -> String {
+    let url = callback.trim_matches(|c| c == '<' || c == '>').trim_start_matches("http://");
+    let (host, path) = url.split_once('/').unwrap();
+    let body = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>x</LastChange></e:property></e:propertyset>";
+    let mut c = TcpStream::connect(host).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(c, "NOTIFY /{path} HTTP/1.1\r\nHOST: {host}\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: {sid}\r\nSEQ: 0\r\nCONTENT-LENGTH: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut out = String::new();
+    let _ = c.read_to_string(&mut out);
+    out.lines().next().unwrap_or("").to_string()
+}
+
+/// SUBSCRIBE, renew and UNSUBSCRIBE, the way a Sonos answers them.
+fn subscribe(method: &str, path: &str, h: &HashMap<String, String>, ev: &EventLog) -> String {
+    let log = ev;
+    let mut ev = log.lock().unwrap();
+    ev.seen.push((method.to_string(), path.to_string(), h.clone()));
+    let think = ev.think;
+    if method == "SUBSCRIBE" && !think.is_zero() {
+        drop(ev);
+        thread::sleep(think);
+        ev = log.lock().unwrap();
+    }
+    let no = |code: &str| format!("HTTP/1.1 {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    if ev.refuse.iter().any(|p| path.contains(p.as_str())) {
+        return no("503 Service Unavailable");
+    }
+    let sid = h.get("sid").cloned();
+    match (method, sid) {
+        ("UNSUBSCRIBE", Some(sid)) => match ev.live.remove(&sid) {
+            Some(_) => no("200 OK"),
+            None => no("412 Precondition Failed"),
+        },
+        ("SUBSCRIBE", Some(sid)) => match ev.live.contains_key(&sid) {
+            true => format!("HTTP/1.1 200 OK\r\nSID: {sid}\r\nTIMEOUT: Second-600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+            false => no("412 Precondition Failed"),
+        },
+        ("SUBSCRIBE", None) => {
+            let (Some(cb), Some("upnp:event")) = (h.get("callback"), h.get("nt").map(String::as_str)) else {
+                return no("412 Precondition Failed");
+            };
+            if ev.no_sid {
+                return "HTTP/1.1 200 OK\r\nTIMEOUT: Second-600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string();
+            }
+            ev.made += 1;
+            let sid = format!("uuid:RINCON_FAKE01400_sub{}", ev.made);
+            ev.live.insert(sid.clone(), (path.to_string(), cb.clone()));
+            format!("HTTP/1.1 200 OK\r\nSID: {sid}\r\nTIMEOUT: Second-600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        }
+        _ => no("400 Bad Request"),
+    }
+}
+
+fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     let mut r = BufReader::new(conn.try_clone().unwrap());
     let mut line = String::new();
     if r.read_line(&mut line).is_err() {
         return;
     }
     let (mut len, mut action, mut soap_header) = (0usize, String::new(), String::new());
+    let mut heads: HashMap<String, String> = HashMap::new();
     loop {
         let mut h = String::new();
         if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
             break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            heads.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
         let low = h.to_ascii_lowercase();
         if let Some(v) = low.strip_prefix("content-length:") {
@@ -144,6 +258,13 @@ fn serve(conn: TcpStream, store: &Store, chunked: bool) {
     // the request line and SOAP header of each alarm call, so a test can see the control path and service used
     if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm") {
         store.lock().unwrap().insert(format!("req:{action}"), format!("{} | {}", line.trim(), soap_header));
+    }
+    let mut parts = line.split_whitespace();
+    let (verb, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    if verb == "SUBSCRIBE" || verb == "UNSUBSCRIBE" {
+        let mut w = conn;
+        let _ = w.write_all(subscribe(verb, path, &heads, events).as_bytes());
+        return;
     }
 
     let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
@@ -903,6 +1024,9 @@ mod measuring {
         fn curves(&self, _: usize) -> Vec<Curve> {
             Vec::new()
         }
+        fn load_curve(&self, _: &std::path::Path) -> sonostune::R<Curve> {
+            panic!("nothing should be loaded")
+        }
     }
 
     fn try_measure(sp: &UpnpSpeaker, force: bool) -> String {
@@ -1144,4 +1268,241 @@ fn a_room_playing_in_a_group_gets_its_own_alarm_not_the_group_leaders() {
     alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Weekdays, 20).unwrap();
     assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "the alarm is for this room, the group leader is Kitchen");
     assert_eq!(inner(&f.get("body:CreateAlarm"), "IncludeLinkedZones").as_deref(), Some("0"));
+}
+
+mod live_updates {
+    use super::*;
+
+    // live updates: the real client and listener against the fake speaker
+
+    const BOTH: [EventService; 2] = [EventService::Transport, EventService::Rendering];
+
+    fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
+    fn subscribed(f: &Fake) -> Box<dyn Subscription> {
+        UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(false)).expect("the fake takes subscriptions")
+    }
+
+    #[derive(Clone, Default)]
+    struct Manual(Arc<Mutex<Duration>>);
+
+    impl Manual {
+        fn advance(&self, by: Duration) {
+            *self.0.lock().unwrap() += by;
+        }
+    }
+
+    impl Clock for Manual {
+        fn now(&self) -> Duration {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    #[test]
+    fn subscribing_asks_for_both_services_with_our_callback() {
+        let f = Fake::start();
+        let sub = subscribed(&f);
+        let seen = f.subs("SUBSCRIBE");
+        let paths: Vec<&str> = seen.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["/MediaRenderer/AVTransport/Event", "/MediaRenderer/RenderingControl/Event"]);
+        for (_, h) in &seen {
+            let cb = &h["callback"];
+            assert!(cb.starts_with("<http://127.0.0.1:") && cb.ends_with('>') && cb.contains("/notify/"), "{cb}");
+            assert!(!cb.contains("0.0.0.0"));
+            assert_eq!(h["nt"], "upnp:event");
+            assert_eq!(h["timeout"], "Second-600");
+            assert!(h.contains_key("host") && !h.contains_key("sid"));
+        }
+        assert_eq!(f.live_subs(), 2);
+        assert_eq!(sub.timeout(), secs(600));
+    }
+
+    #[test]
+    fn a_notice_from_the_speaker_reaches_the_receiver() {
+        let f = Fake::start();
+        let sub = subscribed(&f);
+        assert!(sub.changes().recv_timeout(Duration::from_millis(200)).is_err(), "nothing until it sends one");
+        assert_eq!(f.notify(), ["HTTP/1.1 200 OK", "HTTP/1.1 200 OK"]);
+        assert!(sub.changes().recv_timeout(secs(2)).is_ok());
+        assert!(sub.changes().recv_timeout(secs(2)).is_ok(), "one per notice, one for each service");
+    }
+
+    #[test]
+    fn a_notice_with_the_wrong_sid_is_turned_away() {
+        let f = Fake::start();
+        let sub = subscribed(&f);
+        assert_eq!(f.notify_as("uuid:not-ours"), "HTTP/1.1 412 Precondition Failed");
+        assert!(sub.changes().recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn renewing_sends_the_sid_and_neither_callback_nor_nt() {
+        let f = Fake::start();
+        let mut sub = subscribed(&f);
+        sub.renew().unwrap();
+        let seen = f.subs("SUBSCRIBE");
+        assert_eq!(seen.len(), 4);
+        for (_, h) in &seen[2..] {
+            assert!(h["sid"].starts_with("uuid:RINCON_FAKE01400_sub"));
+            assert_eq!(h["timeout"], "Second-600");
+            assert!(!h.contains_key("callback") && !h.contains_key("nt"));
+        }
+        assert_eq!(f.live_subs(), 2, "renewed, not doubled");
+        assert_eq!(sub.timeout(), secs(600));
+    }
+
+    #[test]
+    fn renewing_fails_once_the_speaker_has_forgotten_us() {
+        let f = Fake::start();
+        let mut sub = subscribed(&f);
+        f.forget_subs();
+        assert!(sub.renew().is_err());
+    }
+
+    #[test]
+    fn shutting_down_unsubscribes_each_service_once() {
+        let f = Fake::start();
+        let mut sub = subscribed(&f);
+        sub.shutdown();
+        sub.shutdown();
+        let gone = f.subs("UNSUBSCRIBE");
+        assert_eq!(gone.len(), 2);
+        assert!(gone.iter().all(|(_, h)| h["sid"].starts_with("uuid:RINCON_FAKE01400_sub") && !h.contains_key("callback")));
+        assert_eq!(f.live_subs(), 0);
+        assert!(sub.changes().try_recv().is_err());
+    }
+
+    #[test]
+    fn dropping_a_subscription_unsubscribes_too() {
+        let f = Fake::start();
+        drop(subscribed(&f));
+        assert_eq!(f.subs("UNSUBSCRIBE").len(), 2);
+        assert_eq!(f.live_subs(), 0);
+    }
+
+    #[test]
+    fn a_service_the_speaker_refuses_leaves_nothing_behind() {
+        let f = Fake::start();
+        f.refuse_events("RenderingControl");
+        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(false)).is_err());
+        assert_eq!(f.live_subs(), 0, "the first one is let go again");
+        assert_eq!(f.subs("UNSUBSCRIBE").len(), 1);
+    }
+
+    #[test]
+    fn closing_in_the_middle_of_subscribing_lets_go_of_what_was_granted() {
+        let f = Fake::start();
+        f.think_for(Duration::from_millis(400));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let addr = f.addr.clone();
+        let t = thread::spawn(move || UpnpEvents::new(&addr).subscribe(&BOTH, &flag).is_err());
+        while f.subs("SUBSCRIBE").is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        cancel.store(true, Ordering::SeqCst); // the window closes while the first answer is on its way
+        assert!(t.join().unwrap(), "no subscription comes out of it");
+        assert_eq!(f.subs("SUBSCRIBE").len(), 1, "the second service is never asked for");
+        assert_eq!(f.subs("UNSUBSCRIBE").len(), 1, "the first is given back");
+        assert_eq!(f.live_subs(), 0);
+    }
+
+    #[test]
+    fn a_subscribe_that_starts_after_closing_asks_for_nothing() {
+        let f = Fake::start();
+        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(true)).is_err());
+        assert!(f.subs("SUBSCRIBE").is_empty());
+    }
+
+    static MOVED: AtomicBool = AtomicBool::new(false);
+
+    fn route(speaker: std::net::IpAddr, port: u16) -> sonostune::R<std::net::IpAddr> {
+        if MOVED.load(Ordering::SeqCst) {
+            return Ok("192.0.2.77".parse().unwrap()); // another network
+        }
+        sonostune::adapters::fileserver::lan_ip_toward_ip(speaker, port)
+    }
+
+    #[test]
+    fn a_renewal_notices_that_our_address_changed_and_asks_to_start_over() {
+        let f = Fake::start();
+        let mut sub = UpnpEvents::new(&f.addr).with_route(route).subscribe(&BOTH, &AtomicBool::new(false)).unwrap();
+        sub.renew().expect("same network: a plain renewal");
+        MOVED.store(true, Ordering::SeqCst);
+        let before = f.subs("SUBSCRIBE").len();
+        assert!(sub.renew().is_err(), "the speaker would keep sending to the old address");
+        assert_eq!(f.subs("SUBSCRIBE").len(), before, "and nothing was sent to the speaker");
+        MOVED.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_yes_without_a_subscription_id_is_a_failure() {
+        let f = Fake::start();
+        f.answer_without_sid();
+        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(false)).is_err());
+        let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), Manual::default());
+        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.interval(secs(2)), secs(2));
+    }
+
+    #[test]
+    fn a_speaker_that_cannot_be_reached_is_an_error_not_a_hang() {
+        assert!(UpnpEvents::new("127.0.0.1:1").subscribe(&BOTH, &AtomicBool::new(false)).is_err());
+    }
+
+    #[test]
+    fn the_watcher_runs_the_whole_life_against_the_fake() {
+        let f = Fake::start();
+        let clock = Manual::default();
+        let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), clock.clone());
+        let fast = secs(2);
+        assert_eq!(w.interval(fast), fast);
+        f.notify();
+        assert!(w.wait(secs(2)));
+        assert_eq!(w.interval(fast), SAFETY);
+
+        // half of 600 s: a renewal, not a new subscription
+        clock.advance(secs(300));
+        w.wait(Duration::ZERO);
+        assert_eq!(f.subs("SUBSCRIBE").len(), 4);
+        assert!(f.subs("SUBSCRIBE")[2..].iter().all(|(_, h)| h.contains_key("sid")));
+
+        // the speaker rebooted: the renewal fails, a fresh subscribe works
+        f.forget_subs();
+        clock.advance(secs(300));
+        w.wait(Duration::ZERO);
+        assert_eq!(f.live_subs(), 2);
+        assert_eq!(f.subs("SUBSCRIBE").len(), 7, "one more renewal try (it said 412), then two fresh ones");
+        assert_eq!(w.interval(fast), fast, "waiting for the new subscription's first notice");
+        f.notify();
+        assert!(w.wait(secs(2)));
+        assert_eq!(w.interval(fast), SAFETY);
+        assert_eq!(w.take_note(), None);
+
+        w.finish();
+        assert_eq!(f.live_subs(), 0);
+    }
+
+    #[test]
+    fn the_watcher_falls_back_quietly_when_the_speaker_refuses() {
+        let f = Fake::start();
+        f.refuse_events("Event");
+        let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), Manual::default());
+        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.interval(secs(2)), secs(2));
+        assert!(!w.wait(Duration::ZERO));
+    }
+
+    #[test]
+    fn the_watcher_falls_back_when_the_speaker_never_says_anything() {
+        let f = Fake::start();
+        let clock = Manual::default();
+        let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), clock.clone());
+        clock.advance(secs(5));
+        assert!(!w.wait(Duration::ZERO));
+        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(f.live_subs(), 0, "and it says goodbye");
+    }
 }

@@ -1,6 +1,7 @@
 //! The controls for one speaker.
 //!
-//! The speaker is read every 1.5 s and the controls follow it. A change you
+//! The speaker is read when it says something changed (and every 1.5 s when
+//! it can't tell us) and the controls follow it. A change you
 //! make wins: it is sent once the control goes quiet (so a drag doesn't flood
 //! the speaker, but a click or a typed value still lands), and the reads
 //! can't snap it back until a moment after the last touch. Controls for
@@ -9,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,11 +22,13 @@ use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
-use crate::adapters::upnp::UpnpSpeaker;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
+use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
+use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
 use crate::app::play::play_file;
+use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::ports::{Served, Speaker};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
@@ -41,6 +44,10 @@ enum Cmd {
     Save(String),
     Undo,
     Play(PathBuf),
+    /// A folder or a playlist file, one track after another.
+    PlayList(PathBuf),
+    NextTrack,
+    PreviousTrack,
     /// Join the room with this name.
     Group(String),
     Ungroup,
@@ -58,9 +65,15 @@ pub struct Session {
     rooms: Vec<Player>,
     cmd_tx: Sender<Cmd>,
     stop: Arc<AtomicBool>,
+    /// A folder or playlist is playing: the track buttons show.
+    listing: Arc<AtomicBool>,
     status: Option<Status>,
     strip: Strip,
     alarms: Alarms,
+    /// The speaker's notices: while it lives, the readers wake on them.
+    live: Live,
+    /// What `live` said, until the status line has room for it.
+    live_note: Option<String>,
     /// The strip's own read problem is in the status line.
     strip_said: Option<String>,
 
@@ -89,9 +102,11 @@ impl Drop for Session {
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         let sp = Arc::new(UpnpSpeaker::new(player));
-        let strip = Strip::start(ctx, sp.clone());
+        let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
+        let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
+        let listing = Arc::new(AtomicBool::new(false));
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
@@ -99,6 +114,9 @@ impl Session {
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
+            let (wake_tx, wake_rx) = channel::<()>();
+            live.wake_on(wake_tx);
+            let pace = live.pace();
             thread::spawn(move || {
                 let mut round = 0u32;
                 let looking = Arc::new(AtomicBool::new(false));
@@ -120,18 +138,73 @@ impl Session {
                         break;
                     }
                     ctx.request_repaint();
-                    thread::sleep(Duration::from_millis(1500));
+                    match wake_rx.recv_timeout(pace.every(Duration::from_millis(1500))) {
+                        // a burst of notices is one read
+                        Ok(()) => while wake_rx.try_recv().is_ok() {},
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             });
         }
         {
-            let (sp, ctx) = (sp.clone(), ctx.clone());
+            let (sp, ctx, listing) = (sp.clone(), ctx.clone(), listing.clone());
             thread::spawn(move || {
                 let store = FileStore::open();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
-                while let Ok(cmd) = cmd_rx.recv() {
+                // the list that is playing, asked about once a second
+                let mut list: Option<ListPlayer> = None;
+                let mut asked = Instant::now();
+                loop {
+                    let cmd = if list.is_some() {
+                        match cmd_rx.recv_timeout(Duration::from_millis(500)) {
+                            Ok(c) => Some(c),
+                            Err(RecvTimeoutError::Timeout) => None,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match cmd_rx.recv() {
+                            Ok(c) => Some(c),
+                            Err(_) => break,
+                        }
+                    };
+                    let Some(cmd) = cmd else {
+                        if asked.elapsed() >= Duration::from_secs(1) {
+                            asked = Instant::now();
+                            if let Some(l) = list.as_mut() {
+                                let step = l.poll(&*sp, &LocalServer, Instant::now());
+                                finish_step(step, &mut list, &listing, &status_tx, &ctx);
+                            }
+                        }
+                        continue;
+                    };
                     let res = match cmd {
+                        Cmd::PlayList(path) => {
+                            serving = None;
+                            list = None;
+                            listing.store(false, Ordering::SeqCst);
+                            let started = playlist::load(&path, None).and_then(|found| {
+                                let left = found.left_out();
+                                ListPlayer::start(&*sp, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left))
+                            });
+                            started.map(|(l, first, left)| {
+                                list = Some(l);
+                                listing.store(true, Ordering::SeqCst);
+                                asked = Instant::now();
+                                [first.say(), left].into_iter().flatten().collect::<Vec<_>>().join(". ")
+                            })
+                        }
+                        Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
+                            Some(l) => {
+                                let now = Instant::now();
+                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*sp, &LocalServer, now) } else { l.previous(&*sp, &LocalServer, now) };
+                                asked = Instant::now();
+                                finish_step(step, &mut list, &listing, &status_tx, &ctx);
+                                continue;
+                            }
+                            None => Ok(String::new()),
+                        },
                         Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
                         Cmd::Profile(n) => control::apply_profile(&*sp, &store, &n),
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
@@ -141,6 +214,8 @@ impl Session {
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
                         Cmd::Play(path) => play_file(&*sp, &LocalServer, &path).map(|served| {
+                            list = None;
+                            listing.store(false, Ordering::SeqCst);
                             serving = Some(served);
                             format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
                         }),
@@ -162,9 +237,12 @@ impl Session {
             rooms: Vec::new(),
             cmd_tx,
             stop,
+            listing,
             status: None,
             strip,
             alarms,
+            live,
+            live_note: None,
             strip_said: None,
             mirror: State::default(),
             pending: BTreeMap::new(),
@@ -251,6 +329,15 @@ impl Session {
         for m in self.alarms.drain() {
             self.status = Some(Status::action(m));
         }
+        // a calm line, and never over what someone just did
+        if let Some(m) = self.live.note() {
+            self.live_note = Some(m);
+        }
+        if self.status.is_none() {
+            if let Some(m) = self.live_note.take() {
+                self.status = Some(Status::action(Ok(m)));
+            }
+        }
         self.strip_problem();
         #[cfg(feature = "measure")]
         if let Some(m) = self.room.drain(&ctx) {
@@ -273,6 +360,8 @@ impl Session {
         if let Some(path) = dropped {
             if busy {
                 self.status = Some(Status::action(Err("measuring right now; drop the file again when the noise stops".into())));
+            } else if is_list(&path) {
+                self.send(Cmd::PlayList(path));
             } else {
                 self.send(Cmd::Play(path));
             }
@@ -590,16 +679,54 @@ impl Session {
             }
             if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("audio", &["flac", "mp3", "wav", "m4a", "aac", "aiff", "aif", "ogg"])
+                    .add_filter("audio", crate::domain::tracklist::AUDIO_EXTENSIONS)
                     .pick_file()
                 {
                     self.send(Cmd::Play(path));
                 }
             }
-            ui.label(mono("or drop one on the window"));
+            if toggle(ui, "play a folder", false).on_hover_text("Play every song in a folder, one after another.").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.send(Cmd::PlayList(path));
+                }
+            }
+            ui.label(mono("or drop a file, folder or playlist"));
         });
+        if self.listing.load(Ordering::SeqCst) {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if toggle(ui, "previous track", false).on_hover_text("Back one song, or the start of this one.").clicked() {
+                    self.send(Cmd::PreviousTrack);
+                }
+                if toggle(ui, "next track", false).clicked() {
+                    self.send(Cmd::NextTrack);
+                }
+            });
+        }
         ui.add_space(6.0);
         super::status_line(ui, &self.status);
+    }
+}
+
+/// Report what a list did; when it is over, drop it and hide the track buttons.
+fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &AtomicBool, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
+    let msg = match step {
+        Ok(s) => {
+            if s.is_over() {
+                *list = None;
+                listing.store(false, Ordering::SeqCst);
+            }
+            s.say().map(Ok)
+        }
+        Err(e) => {
+            *list = None;
+            listing.store(false, Ordering::SeqCst);
+            Some(Err(e.to_string()))
+        }
+    };
+    if let Some(m) = msg {
+        let _ = status.send(m);
+        ctx.request_repaint();
     }
 }
 

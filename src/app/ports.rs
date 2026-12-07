@@ -3,7 +3,8 @@
 //! implement one; the use-case tests run against in-memory fakes.
 
 use std::path::Path;
-
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::alarm::{Alarm, AlarmList};
@@ -84,6 +85,37 @@ impl std::fmt::Display for SaidNo {
 
 impl std::error::Error for SaidNo {}
 
+/// What the speaker can tell us about, without being asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventService {
+    /// The track, the source and whether it plays.
+    Transport,
+    /// The volume and the sound settings.
+    Rendering,
+}
+
+/// The speaker's own notices ("something changed"), for one speaker.
+pub trait Events: Send + Sync {
+    /// Ask the speaker to send notices about these services. Fails when it
+    /// can't (a firewall, say); the caller then keeps asking by itself.
+    /// Once `cancel` is set it stops asking and lets go of what it was given
+    /// so far (the window was closed in the middle of it).
+    fn subscribe(&self, services: &[EventService], cancel: &AtomicBool) -> R<Box<dyn Subscription>>;
+}
+
+/// A live subscription. A notice is only a wake-up: it says that something
+/// changed, not what. Dropping it ends it, like `shutdown`.
+pub trait Subscription: Send {
+    /// One `()` per notice. It disconnects when the subscription is gone.
+    fn changes(&self) -> &Receiver<()>;
+    /// How long the speaker keeps the subscription without a renewal.
+    fn timeout(&self) -> Duration;
+    /// Ask the speaker to keep it for another `timeout`.
+    fn renew(&mut self) -> R<()>;
+    /// Tell the speaker we're done. Safe to call twice.
+    fn shutdown(&mut self);
+}
+
 /// Finding speakers on the network.
 pub trait Network {
     /// Every room's main player.
@@ -110,6 +142,13 @@ pub trait CurveStore: Send + Sync {
     fn save_curve(&self, curve: &crate::domain::measurement::Curve) -> R<std::path::PathBuf>;
     /// Saved measurements, newest first.
     fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve>;
+    /// The newest `max` that could be read, and a sentence for each newer file that was skipped
+    /// because it couldn't be ("Skipped <file>: <why>.").
+    fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        (self.curves(max), Vec::new())
+    }
+    /// Read one saved measurement from a file. The error names the file.
+    fn load_curve(&self, path: &std::path::Path) -> R<crate::domain::measurement::Curve>;
 }
 
 /// Something the speaker can fetch from us; serving stops when it's dropped.

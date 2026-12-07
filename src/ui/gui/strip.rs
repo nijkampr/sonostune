@@ -1,7 +1,8 @@
 //! The now-playing strip at the top of a room: art, title, artist, album,
 //! source, the buttons the source has and a bar for how far along it is.
 //!
-//! The speaker is read every 2 s on a worker thread, and a button press goes
+//! The speaker is read when it says something changed (every 2 s when it
+//! can't tell us) on a worker thread, and a button press goes
 //! out on another, so the window never waits on the network. What is shown,
 //! which buttons there are and how far along the bar is all come from
 //! `domain::strip`; this file only draws.
@@ -17,6 +18,7 @@ use super::theme::{mono, mono_sized, toggle, ACCENT, DIM, INK_2, LINE, MUTED, PA
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use crate::app::live::Live;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Speaker};
 use crate::app::sleep;
@@ -79,7 +81,7 @@ struct ArtCache {
 }
 
 impl Strip {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> Strip {
+    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>, live: &Live) -> Strip {
         let (now_tx, now_rx) = channel();
         let (act_tx, act_rx) = channel::<Job>();
         let (sleep_tx, sleep_rx) = channel();
@@ -87,6 +89,8 @@ impl Strip {
         let (msg_tx, msg_rx) = channel();
         // wakes the reader at once after a button; its end also stops the reader
         let (poke_tx, poke_rx) = channel::<()>();
+        live.wake_on(poke_tx.clone());
+        let pace = live.pace();
         {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             thread::spawn(move || {
@@ -100,8 +104,10 @@ impl Strip {
                         let _ = sleep_tx.send(left);
                     }
                     ctx.request_repaint();
-                    match poke_rx.recv_timeout(EVERY) {
-                        Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+                    match poke_rx.recv_timeout(pace.every(EVERY)) {
+                        // a burst of notices is one read
+                        Ok(()) => while poke_rx.try_recv().is_ok() {},
+                        Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }

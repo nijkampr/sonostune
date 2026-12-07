@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
-use super::ports::{AlarmClock, MediaHost, Network, Served, Speaker, Store};
+use super::live::Clock;
+use super::ports::{AlarmClock, EventService, Events, MediaHost, Network, Served, Speaker, Store, Subscription};
 use crate::domain::*;
 use crate::R;
 
@@ -438,6 +440,9 @@ pub struct MemStore {
     remembered: Mutex<Option<Player>>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
+    /// Sentences for saved files that can't be read, as the real store reports them.
+    #[cfg(feature = "measure")]
+    pub unreadable: Mutex<Vec<String>>,
 }
 
 impl MemStore {
@@ -583,5 +588,139 @@ impl super::ports::CurveStore for MemStore {
     }
     fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve> {
         self.curves.lock().unwrap().iter().rev().take(max).cloned().collect()
+    }
+    fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        (self.curves(max), self.unreadable.lock().unwrap().clone())
+    }
+    fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
+        let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();
+        found.ok_or_else(|| format!("can't find the measurement {}", path.display()).into())
+    }
+}
+
+/// A clock that only moves when a test says so.
+#[derive(Clone, Default)]
+pub struct FakeClock(Arc<Mutex<Duration>>);
+
+impl FakeClock {
+    pub fn advance(&self, by: Duration) {
+        *self.0.lock().unwrap() += by;
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Duration {
+        *self.0.lock().unwrap()
+    }
+}
+
+#[derive(Default)]
+struct EventLog {
+    /// What each subscribe asked for.
+    subscribes: Vec<Vec<EventService>>,
+    /// The next this-many subscribes fail.
+    refuse_subscribes: usize,
+    /// Renewals fail while this is set.
+    refuse_renewals: bool,
+    renews: usize,
+    shutdowns: usize,
+    /// How long saying goodbye takes.
+    goodbye: Duration,
+    senders: Vec<Sender<()>>,
+}
+
+/// A speaker that sends notices when a test says so. Clones share one log.
+#[derive(Clone)]
+pub struct FakeEvents {
+    log: Arc<Mutex<EventLog>>,
+    timeout: Duration,
+}
+
+impl FakeEvents {
+    /// Subscriptions that last `timeout` without a renewal.
+    pub fn new(timeout: Duration) -> Self {
+        FakeEvents { log: Arc::default(), timeout }
+    }
+    pub fn refuse_subscribes(&self, n: usize) {
+        self.log.lock().unwrap().refuse_subscribes = n;
+    }
+    pub fn slow_goodbye(&self, takes: Duration) {
+        self.log.lock().unwrap().goodbye = takes;
+    }
+    pub fn refuse_renewals(&self, on: bool) {
+        self.log.lock().unwrap().refuse_renewals = on;
+    }
+    /// A notice to every subscription.
+    pub fn notify(&self) {
+        self.log.lock().unwrap().senders.iter().for_each(|tx| {
+            let _ = tx.send(());
+        });
+    }
+    /// The way a listener dies: no more notices, ever.
+    pub fn hang_up(&self) {
+        self.log.lock().unwrap().senders.clear();
+    }
+    pub fn subscribes(&self) -> Vec<Vec<EventService>> {
+        self.log.lock().unwrap().subscribes.clone()
+    }
+    pub fn renews(&self) -> usize {
+        self.log.lock().unwrap().renews
+    }
+    pub fn shutdowns(&self) -> usize {
+        self.log.lock().unwrap().shutdowns
+    }
+}
+
+impl Events for FakeEvents {
+    fn subscribe(&self, services: &[EventService], cancel: &AtomicBool) -> R<Box<dyn Subscription>> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("closed".into());
+        }
+        let mut log = self.log.lock().unwrap();
+        log.subscribes.push(services.to_vec());
+        if log.refuse_subscribes > 0 {
+            log.refuse_subscribes -= 1;
+            return Err("the speaker said no".into());
+        }
+        let (tx, rx) = channel();
+        log.senders.push(tx);
+        Ok(Box::new(FakeSubscription { log: self.log.clone(), rx, timeout: self.timeout, ended: false }))
+    }
+}
+
+struct FakeSubscription {
+    log: Arc<Mutex<EventLog>>,
+    rx: Receiver<()>,
+    timeout: Duration,
+    ended: bool,
+}
+
+impl Subscription for FakeSubscription {
+    fn changes(&self) -> &Receiver<()> {
+        &self.rx
+    }
+    fn timeout(&self) -> Duration {
+        self.timeout
+    }
+    fn renew(&mut self) -> R<()> {
+        let mut log = self.log.lock().unwrap();
+        log.renews += 1;
+        if log.refuse_renewals {
+            return Err("it forgot us".into());
+        }
+        Ok(())
+    }
+    fn shutdown(&mut self) {
+        if !std::mem::replace(&mut self.ended, true) {
+            let takes = self.log.lock().unwrap().goodbye;
+            std::thread::sleep(takes);
+            self.log.lock().unwrap().shutdowns += 1;
+        }
+    }
+}
+
+impl Drop for FakeSubscription {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }

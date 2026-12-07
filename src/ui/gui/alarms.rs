@@ -134,7 +134,7 @@ impl Alarms {
         }
         if listing.unreadable > 0 {
             ui.label(mono_sized(format!(
-                    "{} can't be shown here, see sonostune alarm list or the sonos app.",
+                    "{} can't be shown here, see sonostune alarm list or the Sonos app.",
                     if listing.unreadable == 1 { "1 alarm".to_string() } else { format!("{} alarms", listing.unreadable) }
                 ), 10.0).color(MUTED));
         }
