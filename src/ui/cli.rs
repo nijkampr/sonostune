@@ -21,7 +21,7 @@ use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
 use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
-use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
+use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
 use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
 use crate::app::sleep;
 use crate::app::tuning;
@@ -721,9 +721,11 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     }
     let sp = speaker(room)?;
     // one loop per room on this computer: held until the sound is back
-    let _lock = store
-        .lock_auto(&sp.player().uuid)?
-        .ok_or_else(|| auto::already_running(&clean_text(&sp.player().room)))?;
+    let _lock = match store.lock_auto(&sp.player().uuid)? {
+        LockOutcome::Got(l) => l,
+        LockOutcome::HeldHere => return Err(auto::BUSY_HERE.into()),
+        LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
+    };
     let caps = sp.read().ok().map(|st| st.caps);
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
@@ -746,7 +748,7 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     println!("Each switch is printed here. Ctrl-C stops it and puts the sound back as it was before the first switch.\n");
     let wall = LocalWall::new();
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
-    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None, paused: None };
+    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None };
     let res = auto::run(&env, &mut watcher, &mut |m| {
         let now = auto::Wall::minute(&wall);
         // a closed pipe must not end the loop before the sound is put back
@@ -1004,7 +1006,7 @@ fn measure_cmd(
     let sp = speaker(room)?;
     // automatic profiles would change the sound in the middle of the measurement: hold the room's
     // lock while measuring, so none start, and don't measure while another sonostune runs them
-    let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room), false)?;
+    let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
     let st = sp.read()?;
     if let Err(b) = preflight(&st, &sp.player().room, force) {
         let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };

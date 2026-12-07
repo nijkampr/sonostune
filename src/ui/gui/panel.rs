@@ -526,15 +526,15 @@ impl Session {
             });
             #[cfg(feature = "measure")]
             if let Some(st) = &self.state {
-                self.room.ui(ui, &self.sp, st, self.autopilot.is_some());
+                self.room.ui(ui, &self.sp, st);
+            }
+            #[cfg(feature = "measure")]
+            if self.room.take_wanted() {
+                self.start_measuring(&ctx);
             }
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
 
-        // no automatic switching while a measurement plays its noise; it carries on afterwards
-        if let Some(h) = &self.autopilot {
-            h.pause(self.measuring());
-        }
         self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
@@ -797,7 +797,8 @@ impl Session {
     /// Read the rules again when the file changed (looking once a second), and run the loop
     /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
     fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
-        if !force && self.auto_checked.elapsed() < Duration::from_secs(1) {
+        // a measurement owns the room: the loop starts again once it is over
+        if self.measuring() || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
             return;
         }
         self.auto_checked = Instant::now();
@@ -837,6 +838,22 @@ impl Session {
             }
             _ => {}
         }
+    }
+
+    /// "play the noise": stop our own automatic loop (it puts the sound back as it ends), and let the
+    /// measurement take the room once that is done. The loop starts again after the measurement.
+    #[cfg(feature = "measure")]
+    fn start_measuring(&mut self, ctx: &egui::Context) {
+        let ending = match self.autopilot.take() {
+            Some(h) => {
+                if h.switched() {
+                    self.status = Some(Status::action(Ok("Putting the sound back before measuring...".into())));
+                }
+                Some(h.release())
+            }
+            None => self.retiring.take(),
+        };
+        self.room.start(ctx, &self.sp, ending);
     }
 
     fn automatic(&mut self, ui: &mut egui::Ui) {

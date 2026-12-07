@@ -46,8 +46,8 @@ pub struct Room {
     rx: Option<Receiver<Progress>>,
     cancel: Option<Arc<AtomicBool>>,
     close_after: bool,
-    /// Why a measurement didn't start (automatic profiles run in another sonostune).
-    refusal: Option<String>,
+    /// "play the noise" was pressed: the window stops its own automatic loop, then calls `start`.
+    wanted: bool,
     log: String,
     tz: i64,
 }
@@ -93,16 +93,14 @@ impl Room {
         })
     }
 
-    fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, own_loop: bool) {
-        // keep automatic profiles out of the noise: pause our own loop, or hold the room's lock
-        let guard = match crate::app::auto::measure_guard(&FileStore::open(), &sp.player().uuid, &clean_text(&sp.player().room), own_loop) {
-            Ok(g) => g,
-            Err(e) => {
-                self.refusal = Some(e.to_string());
-                return;
-            }
-        };
-        self.refusal = None;
+    /// True once, after "play the noise" was pressed.
+    pub fn take_wanted(&mut self) -> bool {
+        std::mem::take(&mut self.wanted)
+    }
+
+    /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
+    /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
+    pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, loop_end: Option<Receiver<()>>) {
         let o = Opts { force: self.force, ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -110,10 +108,18 @@ impl Room {
         self.cancel = Some(cancel.clone());
         self.running = Some((Instant::now(), o.secs + noise_seconds(&o) + 4.0));
         self.confirm = false;
-        self.log = "starting".into();
+        self.log = if loop_end.is_some() { "Putting the sound back before measuring...".into() } else { "starting".into() };
         let (sp, ctx) = (sp.clone(), ctx.clone());
         thread::spawn(move || {
-            let _guard = guard;
+            let uuid = sp.player().uuid.clone();
+            let guard = match crate::app::auto::measure_exclusive(&FileStore::open(), &uuid, &clean_text(&sp.player().room), loop_end) {
+                Ok(g) => g,
+                Err(e) => {
+                    let _ = tx.send(Progress::Done(Err(e.to_string())));
+                    ctx.request_repaint();
+                    return;
+                }
+            };
             let (tx2, c2) = (tx.clone(), ctx.clone());
             let mut log = move |m: &str| {
                 let _ = tx2.send(Progress::Log(m.to_string()));
@@ -121,12 +127,14 @@ impl Room {
             };
             let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
             let r = measure(&*sp, &LocalServer, &FileStore::open(), &mut open, &o, &cancel, &mut log);
+            // the room is free again before the window hears we are done, so its loop can start
+            drop(guard);
             let _ = tx.send(Progress::Done(r.map_err(|e| e.to_string())));
             ctx.request_repaint();
         });
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<UpnpSpeaker>, st: &State, own_loop: bool) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<UpnpSpeaker>, st: &State) {
         let ctx = ui.ctx().clone();
         section(ui, "room", Some(mono("what trueplay changed")));
         self.chart(ui);
@@ -154,7 +162,6 @@ impl Room {
             if primary(ui, "measure the room", false).clicked() {
                 self.confirm = true;
                 self.force = false;
-                self.refusal = None;
             }
             return;
         }
@@ -190,18 +197,13 @@ impl Room {
                         ui.checkbox(&mut self.force, "measure anyway");
                     }
                 }
-                if let Some(why) = &self.refusal {
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
-                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.add_enabled_ui(blocked.is_none(), |ui| primary(ui, "play the noise", true)).inner.clicked() {
-                        self.start(&ctx, sp, own_loop);
+                        self.wanted = true;
                     }
                     if toggle(ui, "cancel", false).clicked() {
                         self.confirm = false;
-                        self.refusal = None;
                     }
                 });
             });

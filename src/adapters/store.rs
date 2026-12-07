@@ -12,7 +12,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::app::ports::{Store, TuningStore};
+use crate::app::ports::{LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::tuning::{self, Tuning};
 use crate::domain::{profile, Player, Setting, Sound};
@@ -192,8 +192,8 @@ impl Store for FileStore {
         }
     }
 
-    fn lock_auto(&self, room: &str) -> R<Option<Box<dyn Send>>> {
-        Ok(super::lock::take(&self.dir, room)?.map(|l| Box::new(l) as Box<dyn Send>))
+    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        super::lock::take(&self.dir, room)
     }
 
     fn auto_version(&self) -> u64 {

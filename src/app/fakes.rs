@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{About, AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
@@ -574,6 +574,8 @@ pub struct MemStore {
     /// Reading the rules fails while this is set.
     pub fail_auto_loads: AtomicBool,
     locks: Arc<Mutex<Vec<String>>>,
+    /// Rooms another sonostune is pretending to hold.
+    pub foreign: Mutex<Vec<String>>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
     /// Sentences for saved files that can't be read, as the real store reports them.
@@ -630,10 +632,13 @@ impl Store for MemStore {
     fn remembered(&self) -> Option<Player> {
         self.remembered.lock().unwrap().clone()
     }
-    fn lock_auto(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        if self.foreign.lock().unwrap().iter().any(|r| r == room) {
+            return Ok(LockOutcome::HeldElsewhere);
+        }
         let mut held = self.locks.lock().unwrap();
         if held.iter().any(|r| r == room) {
-            return Ok(None);
+            return Ok(LockOutcome::HeldHere);
         }
         held.push(room.to_string());
         struct Guard(Arc<Mutex<Vec<String>>>, String);
@@ -642,7 +647,7 @@ impl Store for MemStore {
                 self.0.lock().unwrap().retain(|r| *r != self.1);
             }
         }
-        Ok(Some(Box::new(Guard(self.locks.clone(), room.to_string()))))
+        Ok(LockOutcome::Got(Box::new(Guard(self.locks.clone(), room.to_string()))))
     }
     fn auto_version(&self) -> u64 {
         self.auto_saves.load(Ordering::SeqCst)
@@ -829,9 +834,6 @@ impl super::ports::CurveStore for MemStore {
 pub struct FixedWall(std::sync::atomic::AtomicU16);
 
 impl FixedWall {
-    pub fn set(&self, minute: u16) {
-        self.0.store(minute, Ordering::SeqCst);
-    }
     pub fn at(minute: u16) -> Self {
         FixedWall(std::sync::atomic::AtomicU16::new(minute))
     }

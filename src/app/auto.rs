@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::control;
 use super::live::{Clock, Pace, SystemClock, Watcher};
-use super::ports::{Speaker, Store};
+use super::ports::{LockOutcome, Speaker, Store};
 use crate::domain::auto::{pick, AutoFile, Input, Rule, Trigger};
 use crate::domain::now::{clean_text, Play};
 use crate::domain::{Capabilities, Family, Setting, Sound, State};
@@ -267,13 +267,11 @@ impl Auto {
             }
             // we can't tell what is theirs, so we write nothing over it
             let before = self.before.take()?;
-            let names: Vec<&str> = before.touched.iter().map(|s| s.name()).collect();
+            let old: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s)).copied().collect();
             return Some(format!(
-                "Couldn't read the speaker to check what you changed by hand, so {} {} left as {} now. Set {} by hand if you want the old sound.",
-                names.join(", "),
-                if names.len() == 1 { "was" } else { "were" },
-                if names.len() == 1 { "it is" } else { "they are" },
-                if names.len() == 1 { "it" } else { "them" },
+                "Couldn't read the speaker to check what you changed by hand, so {} not put back. {}",
+                names_of(&old),
+                set_by_hand(&old)
             ));
         };
         if let (Some(store), false) = (undo, self.undo_kept) {
@@ -310,6 +308,9 @@ impl Auto {
         if way == Way::Quick && std::mem::replace(&mut self.left_said, keys.clone()) == keys {
             return None;
         }
+        if way == Way::Final {
+            return Some(format!("Couldn't put back the sound: {} not put back. {}", names_of(&left), set_by_hand(&left)));
+        }
         let names: Vec<&str> = left.iter().map(|(s, _)| s.name()).collect();
         Some(format!("Couldn't put back {}. We keep trying; check them in the window or with sonostune status, then set them by hand.", names.join(", ")))
     }
@@ -328,6 +329,18 @@ impl Auto {
     }
 }
 
+/// "sub and height were" / "sub was".
+fn names_of(old: &Sound) -> String {
+    let names: Vec<&str> = old.iter().map(|(s, _)| s.name()).collect();
+    format!("{} {}", names.join(", "), if names.len() == 1 { "was" } else { "were" })
+}
+
+/// What to do about settings that were not put back, with the values they had before.
+fn set_by_hand(old: &Sound) -> String {
+    let each: Vec<String> = old.iter().map(|&(s, v)| s.describe(v).replacen(" -> ", " to ", 1)).collect();
+    format!("Set {} by hand, or run sonostune undo.", each.join(", "))
+}
+
 /// Everything the loop needs from the outside.
 pub struct Env<'a> {
     pub sp: &'a dyn Speaker,
@@ -341,9 +354,6 @@ pub struct Env<'a> {
     pub gated: bool,
     /// Kept up to date with whether anything is switched (so the window can say it is putting the sound back).
     pub switched: Option<&'a AtomicBool>,
-    /// Set while something else (a measurement) changes the speaker: nothing is applied or put back
-    /// until it is clear, then everything is read again.
-    pub paused: Option<&'a AtomicBool>,
 }
 
 /// Run until `stop` is set, saying what happens. Whatever way it ends, including a
@@ -361,21 +371,12 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
     let mut rules: Vec<Rule> = Vec::new();
     let mut on = !env.gated;
     let mut seen_version = None;
-    let mut was_paused = false;
     let (mut last_minute, mut last_look) = (None, Instant::now());
     let (mut told, mut told_file): (Option<String>, Option<String>) = (None, None);
     let mut notice = true;
     while !env.stop.load(Ordering::SeqCst) {
         if let Some(s) = env.switched {
             s.store(auto.switched(), Ordering::SeqCst);
-        }
-        if env.paused.is_some_and(|p| p.load(Ordering::SeqCst)) {
-            was_paused = true;
-            notice = wake.wait(env.tick);
-            continue;
-        }
-        if std::mem::take(&mut was_paused) {
-            notice = true; // read it all again
         }
         // read again only when the file changed, so a rule added elsewhere counts at once
         let version = env.store.auto_version();
@@ -441,23 +442,35 @@ pub fn already_running(room: &str) -> String {
     format!("Another sonostune is already running automatic profiles for {room}. Close it, then try again.")
 }
 
+/// What a person is told when something else in this sonostune has the room: a measurement, or a loop still putting the sound back.
+pub const BUSY_HERE: &str = "Something else in sonostune is using this room (a measurement, or putting the sound back). Wait a moment, then try again.";
+
 /// What a person is told when a measurement can't start because automatic profiles run elsewhere.
 pub fn cant_measure(room: &str) -> String {
     format!("Automatic profiles are running for {room} in another sonostune, and they would change the sound during the measurement. Close that one (Ctrl-C there, or switch it off in its window), then measure.")
 }
 
-/// Before a measurement: keep automatic profiles out of it. With our own loop running in this
-/// window (`own_loop`), that loop pauses and no lock is needed (None). Otherwise the room's lock is
-/// taken, so no loop can start during the measurement, and is held until the guard is dropped. If
-/// another sonostune holds it, that one would change the sound mid-measurement: refuse, in plain words.
-pub fn measure_guard(store: &dyn Store, uuid: &str, room: &str, own_loop: bool) -> R<Option<Box<dyn Send>>> {
-    if own_loop {
-        return Ok(None);
-    }
+/// How long a measurement waits for the loop before it to put the sound back.
+const LOOP_END_WAIT: Duration = Duration::from_secs(10);
+
+/// Before a measurement: take the room's lock, so no automatic loop runs during it, and hold it
+/// until the guard is dropped.
+pub fn measure_guard(store: &dyn Store, uuid: &str, room: &str) -> R<Box<dyn Send>> {
     match store.lock_auto(uuid)? {
-        Some(guard) => Ok(Some(guard)),
-        None => Err(cant_measure(room).into()),
+        LockOutcome::Got(guard) => Ok(guard),
+        LockOutcome::HeldHere => Err(BUSY_HERE.into()),
+        LockOutcome::HeldElsewhere => Err(cant_measure(room).into()),
     }
+}
+
+/// The window's way in to a measurement: the loop that ran in this window (`loop_end`: it was
+/// stopped, and puts the sound back as it ends) must have ended before the room is locked, so the
+/// measurement starts only once the sound is back and nothing else writes to the speaker.
+pub fn measure_exclusive(store: &dyn Store, uuid: &str, room: &str, loop_end: Option<Receiver<()>>) -> R<Box<dyn Send>> {
+    if let Some(end) = loop_end {
+        let _ = end.recv_timeout(LOOP_END_WAIT);
+    }
+    measure_guard(store, uuid, room)
 }
 
 /// The loop on a thread of its own, for the window. Dropping it, or `finish`, stops
@@ -468,7 +481,6 @@ pub struct Handle {
     switched: Arc<AtomicBool>,
     /// Another sonostune holds the lock for this room, so this loop never ran.
     refused: Arc<AtomicBool>,
-    paused: Arc<AtomicBool>,
 }
 
 impl Handle {
@@ -489,26 +501,25 @@ impl Handle {
         let on_air = switched.clone();
         let refused = Arc::new(AtomicBool::new(false));
         let turned_away = refused.clone();
-        let paused = Arc::new(AtomicBool::new(false));
-        let paused_flag = paused.clone();
         thread::spawn(move || {
             if let Some(old) = after {
                 let _ = old.recv_timeout(PREDECESSOR_WAIT);
             }
             let room = clean_text(&sp.player().room);
             let lock = match store.lock_auto(&sp.player().uuid) {
-                Ok(Some(l)) => l,
+                Ok(LockOutcome::Got(l)) => l,
                 other => {
                     turned_away.store(true, Ordering::SeqCst);
                     say(match other {
                         Err(e) => e.to_string(),
+                        Ok(LockOutcome::HeldHere) => BUSY_HERE.to_string(),
                         _ => already_running(&room),
                     });
                     let _ = done_tx.send(());
                     return;
                 }
             };
-            let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true, switched: Some(&on_air), paused: Some(&paused_flag) };
+            let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true, switched: Some(&on_air) };
             if let Err(e) = run(&env, &mut *wake, &mut *say) {
                 say(e.to_string());
             }
@@ -516,7 +527,7 @@ impl Handle {
             drop(lock);
             let _ = done_tx.send(());
         });
-        Handle { stop, done: Some(done), switched, refused, paused }
+        Handle { stop, done: Some(done), switched, refused }
     }
 
     /// Start only if the switch is on: someone who never turned it on gets no loop and no messages.
@@ -529,11 +540,6 @@ impl Handle {
         after: Option<Receiver<()>>,
     ) -> Option<Handle> {
         store.load_auto().ok().filter(|f| f.on).map(|_| Handle::start(sp, store, wake, wall, say, after))
-    }
-
-    /// Hold still while a measurement runs (true), and carry on after it (false).
-    pub fn pause(&self, on: bool) {
-        self.paused.store(on, Ordering::SeqCst);
     }
 
     /// Has a rule changed the sound, so there is something to put back?
@@ -998,79 +1004,94 @@ mod tests {
         sp.fail_reads(true);
         let said = auto.finish(&sp).unwrap();
         sp.fail_reads(false);
-        assert!(said.contains("Couldn't read the speaker") && said.contains("sub") && said.contains("by hand"), "{said}");
+        assert!(said.contains("Couldn't read the speaker") && said.contains("not put back") && said.contains("by hand, or run sonostune undo"), "{said}");
+        assert!(said.contains("sub to +4") && !said.contains("keep trying"), "{said}");
         assert_eq!(sp.writes().len(), writes, "nothing written over what could not be checked");
         assert!(!auto.switched(), "the way out is the last chance");
     }
 
-    #[test]
-    fn nothing_is_applied_or_put_back_while_a_measurement_runs() {
-        let (sp, store) = rig();
-        store.save_auto(&AutoFile { on: true, rules: rules(&["any 22:00-23:00 film"]), unread: vec![] }).unwrap();
-        let (wall, clock, stop, paused) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false), AtomicBool::new(true));
-        let mut e = env(&sp, &store, &wall, &clock, &stop);
-        e.paused = Some(&paused);
-        struct Measuring<'a> {
-            sp: &'a FakeSpeaker,
-            wall: &'a FixedWall,
-            paused: &'a AtomicBool,
-            stop: &'a AtomicBool,
-            n: u32,
-            during: Option<usize>,
+    fn wait_until(what: impl Fn() -> bool) {
+        let t = Instant::now();
+        while !what() && t.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(5));
         }
-        impl Wake for Measuring<'_> {
-            fn wait(&mut self, _: Duration) -> bool {
-                self.n += 1;
-                match self.n {
-                    3 => self.wall.set(22 * 60 + 30), // the rule's window opens in the middle of the measurement
-                    8 => {
-                        self.during = Some(self.sp.writes().len());
-                        self.paused.store(false, Ordering::SeqCst); // the measurement is over
-                    }
-                    20 => self.stop.store(true, Ordering::SeqCst),
-                    _ => {}
-                }
-                std::thread::sleep(Duration::from_millis(1));
-                true
-            }
-        }
-        let mut w = Measuring { sp: &sp, wall: &wall, paused: &paused, stop: &stop, n: 0, during: None };
-        let mut said = Vec::new();
-        run(&e, &mut w, &mut |m| said.push(m)).unwrap();
-        assert_eq!(w.during, Some(0), "not a single write while it was paused");
-        assert!(said.iter().any(|m| m.starts_with("Switched")), "it carried on afterwards: {said:?}");
-        assert_eq!(sp.state().sub, 4, "and put back on the way out");
     }
 
     #[test]
-    fn a_measurement_keeps_automatic_profiles_out_and_is_refused_while_another_sonostune_runs_them() {
+    fn a_loop_in_the_middle_of_a_switch_ends_before_the_measurement_and_starts_again_after() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let (uuid, room) = (sp.player().uuid.clone(), "Fake Room");
+        let running = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| running.switched());
+        assert_eq!(sp.state().sub, 5, "film is on: the loop is mid-switch");
+        // "play the noise" is pressed: the loop is stopped first, and the room is locked once it has ended
+        let guard = measure_exclusive(&*store, &uuid, room, Some(running.release())).unwrap();
+        assert_eq!(sp.state().sub, 4, "the sound was back before the measurement could start");
+        let writes = sp.writes().len();
+        // meanwhile no loop can start, and nothing writes to the speaker
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let late = loop_for(&sp, &store, None, said.clone());
+        wait_until(|| late.refused());
+        assert!(late.refused());
+        assert_eq!(*said.lock().unwrap(), [BUSY_HERE]);
+        sleep(Duration::from_millis(150));
+        assert_eq!(sp.writes().len(), writes, "nothing written during the measurement");
+        drop(late);
+        // the measurement is over: the lock goes, and the loop starts again
+        drop(guard);
+        let again = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| again.switched());
+        assert_eq!(sp.state().sub, 5, "the rules run again");
+        drop(again);
+        assert_eq!(sp.state().sub, 4);
+    }
+
+    #[test]
+    fn a_measurement_is_refused_in_plain_words_while_something_else_has_the_room() {
         let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
         let (uuid, room) = (sp.player().uuid.clone(), "Fake Room");
-        // nothing runs: the measurement holds the room, so a loop that starts meanwhile is turned away
-        let guard = measure_guard(&*store, &uuid, room, false).unwrap().expect("the lock is taken");
-        with_rules(&store, &["tv film"]);
-        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let during = loop_for(&sp, &store, None, said.clone());
-        let t = Instant::now();
-        while !during.refused() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
-        assert!(during.refused(), "no loop starts while a measurement runs");
-        drop(during);
-        drop(guard);
-        // another sonostune runs the rules: this one must not measure
-        let other = loop_for(&sp, &store, None, Arc::default());
-        let t = Instant::now();
-        while store.lock_auto(&uuid).unwrap().is_some() && t.elapsed() < Duration::from_secs(2) {
-            sleep(Duration::from_millis(2));
-        }
-        let e = measure_guard(&*store, &uuid, room, false).err().expect("refused").to_string();
+        // another sonostune runs the rules
+        store.foreign.lock().unwrap().push(uuid.clone());
+        let e = measure_guard(&*store, &uuid, room).err().expect("refused").to_string();
         assert_eq!(e, cant_measure(room));
         assert!(e.contains("another sonostune") && e.contains("then measure"), "{e}");
-        // with this window's own loop running, it just pauses (no lock needed)
-        assert!(measure_guard(&*store, &uuid, room, true).unwrap().is_none());
-        drop(other);
-        assert!(measure_guard(&*store, &uuid, room, false).unwrap().is_some(), "free again");
+        store.foreign.lock().unwrap().clear();
+        // something in this sonostune has it: not "another sonostune"
+        let guard = measure_guard(&*store, &uuid, room).unwrap();
+        let e = measure_guard(&*store, &uuid, room).err().expect("refused").to_string();
+        assert_eq!(e, BUSY_HERE);
+        assert!(!e.contains("another sonostune") && e.contains("Wait a moment"), "{e}");
+        drop(guard);
+        assert!(measure_guard(&*store, &uuid, room).is_ok(), "free again");
+    }
+
+    #[test]
+    fn a_loop_turned_away_by_this_sonostune_and_by_another_say_different_things() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        let uuid = sp.player().uuid.clone();
+        with_rules(&store, &[]);
+        store.foreign.lock().unwrap().push(uuid.clone());
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let h = loop_for(&sp, &store, None, said.clone());
+        wait_until(|| h.refused());
+        assert_eq!(*said.lock().unwrap(), ["Another sonostune is already running automatic profiles for Fake Room. Close it, then try again."]);
+    }
+
+    #[test]
+    fn on_the_way_out_what_was_not_put_back_is_said_with_its_old_value_and_never_retried() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        sp.fail_writes_of(Setting::Sub);
+        sp.fail_writes_of(Setting::Height);
+        let said = auto.finish(&sp).unwrap();
+        assert!(said.starts_with("Couldn't put back the sound: sub, height were not put back."), "{said}");
+        assert!(said.ends_with("Set sub to +4, height to +2 by hand, or run sonostune undo."), "{said}");
+        assert!(!said.contains("keep trying"), "{said}");
+        assert!(!auto.switched(), "nothing is kept for later: this is the end");
+        assert_eq!(auto.finish(&sp), None);
     }
 
     #[test]
@@ -1093,7 +1114,7 @@ mod tests {
     // ---------------------------------------------------------- every way out of the loop
 
     fn env<'a>(sp: &'a FakeSpeaker, store: &'a MemStore, wall: &'a FixedWall, clock: &'a FakeClock, stop: &'a AtomicBool) -> Env<'a> {
-        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None, paused: None }
+        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None }
     }
     fn with_rules(store: &MemStore, lines: &[&str]) {
         store.save_auto(&AutoFile { on: true, rules: rules(lines), unread: vec![] }).unwrap();
@@ -1305,7 +1326,7 @@ mod tests {
             sleep(Duration::from_millis(5));
         }
         assert!(second.refused());
-        assert_eq!(*second_said.lock().unwrap(), ["Another sonostune is already running automatic profiles for Fake Room. Close it, then try again."]);
+        assert_eq!(*second_said.lock().unwrap(), [BUSY_HERE], "the holder is in this process");
         assert!(!first.refused());
         assert!(store.load_auto().unwrap().on, "turning a loop away doesn't touch the switch the other one runs on");
         drop(second);
@@ -1321,13 +1342,13 @@ mod tests {
         let uuid = sp.player().uuid.clone();
         let handle = loop_for(&sp, &store, None, Arc::default());
         let t = Instant::now();
-        while store.lock_auto(&uuid).unwrap().is_some() && t.elapsed() < Duration::from_secs(2) {
+        while store.lock_auto(&uuid).unwrap().got().is_some() && t.elapsed() < Duration::from_secs(2) {
             // we got it, so the loop hasn't taken it yet: try again (our guard was dropped at once)
             sleep(Duration::from_millis(2));
         }
-        assert!(store.lock_auto(&uuid).unwrap().is_none(), "held while the loop runs");
+        assert!(store.lock_auto(&uuid).unwrap().got().is_none(), "held while the loop runs");
         drop(handle);
-        assert!(store.lock_auto(&uuid).unwrap().is_some(), "free again once it has ended");
+        assert!(store.lock_auto(&uuid).unwrap().got().is_some(), "free again once it has ended");
     }
 
     #[test]
