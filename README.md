@@ -122,6 +122,7 @@ sonostune undo                put back the sound from before the last change
 sonostune watch               print each change of the TV audio format
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
+sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune play song.flac      play a file from this computer
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
@@ -195,6 +196,18 @@ sonostune seek 1:23      or seek 83, in seconds
 
 A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It refreshes every 2 seconds. Album art is only fetched from your own network, so art that lives on the internet (some Spotify art) shows as a plain square.
 
+### Sleep timer
+
+The speaker can stop the music by itself after a while.
+
+```bash
+sonostune sleep 30m      stop in 30 minutes (also 1h, 1h30m, or 90 for minutes)
+sonostune sleep          how much time is left
+sonostune sleep off      cancel it
+```
+
+The longest is 23 hours and 59 minutes. Setting a new time replaces the old one. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app. In the window, the **sleep** button under the track has a menu: 15, 30, 45, 60 or 90 minutes, or Off. The time left shows beside it.
+
 ---
 
 ## Roadmap and known limitations
@@ -203,6 +216,7 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 
 - **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Ungroup it in the Sonos app first.
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
+- **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 
 **Next**
 
@@ -211,7 +225,6 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 
 **Ideas**
 
-- **Sleep timer.** Stop the music by itself after a set time ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Compare two measurements.** Put two saved measurements side by side, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms** from sonostune, so measuring a grouped room doesn't need a trip to the Sonos app ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).

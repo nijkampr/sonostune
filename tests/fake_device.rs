@@ -18,6 +18,7 @@ use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
 use sonostune::app::playback::{self, Action};
+use sonostune::app::sleep;
 use sonostune::app::ports::{Network, Speaker};
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
@@ -99,6 +100,7 @@ fn defaults() -> HashMap<String, String> {
         ("TrackMeta", ""),
         ("RelTime", "NOT_IMPLEMENTED"),
         ("TrackDuration", "NOT_IMPLEMENTED"),
+        ("SleepTimer", ""),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -223,6 +225,13 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             s.insert("Pressed".into(), format!("seek {target}"));
             put(s, "RelTime", target)
         }
+        "ConfigureSleepTimer" if s.contains_key("refuse:ConfigureSleepTimer") => return Err(701),
+        "ConfigureSleepTimer" => {
+            let wanted = arg("NewSleepTimerDuration")?;
+            s.insert("SleepSent".into(), wanted.clone());
+            put(s, "SleepTimer", wanted)
+        }
+        "GetRemainingSleepTimerDuration" => format!("<RemainingSleepTimerDuration>{}</RemainingSleepTimerDuration>", get(s, "SleepTimer")?),
         "Stop" => put(s, "TransportState", "STOPPED".into()),
         "SetVolume" => put(s, "Volume", arg("DesiredVolume")?),
         "SetBass" => put(s, "Bass", arg("DesiredBass")?),
@@ -628,6 +637,58 @@ fn status_still_shows_what_is_playing() {
     let fake = Fake::start();
     spotify_playing(&fake);
     assert_eq!(fake.speaker().read().unwrap().now, "The Band · Tom & Jerry");
+}
+
+#[test]
+fn a_sleep_timer_is_sent_as_hh_mm_ss_read_back_and_cancelled() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    assert_eq!(sleep::remaining(&sp).unwrap(), None, "an empty answer means no timer");
+    assert_eq!(sleep::status(&sp).unwrap(), "No sleep timer is set.");
+    let said = sleep::set(&sp, Some(Duration::from_secs(90 * 60))).unwrap();
+    assert_eq!(said, "sleep timer set: Fake Room stops in 1 h 30 min");
+    assert_eq!(fake.get("SleepSent"), "01:30:00");
+    assert_eq!(sleep::remaining(&sp).unwrap(), Some(Duration::from_secs(5400)));
+    // the speaker counts down; what it says is left is what we show
+    fake.set("SleepTimer", "00:04:10");
+    assert_eq!(sleep::status(&sp).unwrap(), "5 min left on the sleep timer on Fake Room.");
+    sleep::set(&sp, None).unwrap();
+    assert_eq!(fake.get("SleepSent"), "", "cancelling sends an empty duration");
+    assert_eq!(sleep::remaining(&sp).unwrap(), None);
+}
+
+#[test]
+fn the_longest_sleep_timer_goes_out_as_23_59_00() {
+    let fake = Fake::start();
+    sleep::set(&fake.speaker(), Some(sonostune::domain::sleep::MAX)).unwrap();
+    assert_eq!(fake.get("SleepSent"), "23:59:00");
+}
+
+#[test]
+fn a_refused_sleep_timer_says_what_to_do_and_a_failed_read_is_never_a_no_timer() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    sleep::set(&sp, Some(Duration::from_secs(600))).unwrap();
+    fake.set("refuse:ConfigureSleepTimer", "1");
+    let e = sleep::set(&sp, Some(Duration::from_secs(60))).unwrap_err().to_string();
+    assert_eq!(e, sleep::REFUSED);
+    assert!(sleep::set(&sp, Some(Duration::from_secs(60))).unwrap_err().downcast_ref::<sleep::SleepRefused>().is_some());
+    assert_eq!(fake.get("SleepSent"), "00:10:00", "the refused call changed nothing");
+    // an HTTP 500 with no UPnP code is a no as well
+    fake.unset("refuse:ConfigureSleepTimer");
+    fake.set("fail:ConfigureSleepTimer", "1");
+    assert_eq!(sleep::set(&sp, None).unwrap_err().to_string(), sleep::REFUSED);
+    fake.set("fail:GetRemainingSleepTimerDuration", "1");
+    assert_eq!(sleep::remaining(&sp).unwrap_err().to_string(), sleep::CANT_SAY);
+    assert_eq!(sleep::status(&sp).unwrap_err().to_string(), sleep::CANT_SAY);
+}
+
+#[test]
+fn a_dead_speaker_is_not_a_no_for_the_sleep_timer() {
+    let sp = UpnpSpeaker::new(Player { address: "127.0.0.1:1".into(), uuid: "RINCON_X".into(), room: "Gone".into() });
+    let wifi = "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.";
+    assert_eq!(sleep::set(&sp, Some(Duration::from_secs(60))).unwrap_err().to_string(), wifi);
+    assert_eq!(sleep::remaining(&sp).unwrap_err().to_string(), wifi);
 }
 
 /// The fake's room layout with a second room in the same group.

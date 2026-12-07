@@ -67,6 +67,22 @@ pub fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
     }))
 }
 
+/// A sleep timer the speaker refused: it answered, so it is a no with a next step.
+pub fn plain_sleep(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if e.downcast_ref::<SoapError>().is_none() {
+        return e;
+    }
+    Box::new(crate::app::sleep::SleepRefused)
+}
+
+/// The same for asking how long is left.
+pub fn plain_sleep_read(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if e.downcast_ref::<SoapError>().is_none() {
+        return e;
+    }
+    Box::new(SaidNo(crate::app::sleep::CANT_SAY.into()))
+}
+
 /// A failed read: if the speaker answered, say that it couldn't tell.
 pub fn plain_read(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     if e.downcast_ref::<SoapError>().is_none() {

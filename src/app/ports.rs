@@ -41,6 +41,10 @@ pub trait Speaker: Send + Sync {
     /// The names of the other rooms in this room's group, asked fresh (never
     /// from a cache): noise plays in all of them. Fails when it can't tell.
     fn grouped_with(&self) -> R<Vec<String>>;
+    /// Stop the music after this long; None cancels the timer.
+    fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
+    /// How long is left on the sleep timer; None when none is set.
+    fn sleep_timer(&self) -> R<Option<Duration>>;
 }
 
 /// The speaker answered, and the answer was no (a button its source doesn't
