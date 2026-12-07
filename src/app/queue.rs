@@ -60,8 +60,12 @@ impl Replacing {
 
 /// What there is to ask about before the queue is replaced, or None when
 /// nothing needs asking: adding, an empty queue, or the person already said go
-/// on. Nothing on the speaker or the file server is touched.
+/// on. A room in a group (or one we can't check) is refused first, so nobody is
+/// asked about a queue we then won't touch. Nothing on the speaker or the file
+/// server is changed.
 pub fn prepare(sp: &dyn QueueSpeaker, mode: Mode, assume_yes: bool) -> R<Option<Replacing>> {
+    // a room that can't take a queue is refused before anything is asked
+    check_room(sp)?;
     if mode == Mode::Add || assume_yes {
         return Ok(None);
     }
@@ -208,6 +212,12 @@ impl QueuePlayer {
         stopped.map(|_| step)
     }
 
+    /// Stop serving and leave the speaker as it is: the music is not stopped.
+    pub fn stop_sharing(&mut self) -> String {
+        self.served = None;
+        format!("Stopped sharing your songs. What plays in {} was left alone. The songs are still in the queue, but won't play until you run the command again.", self.room)
+    }
+
     /// What to tell a person about a step, if anything.
     pub fn say(&self, step: &QStep) -> Option<String> {
         let QStep::Over(ending) = step else { return None };
@@ -331,6 +341,33 @@ mod tests {
         let e = load(&sp, &FakeHost::default(), &FakeTags, &[], Mode::Replace).err().unwrap().to_string();
         assert!(e.contains("no songs") && e.contains("Pick a folder"), "{e}");
         assert!(sp.queue_log().is_empty());
+    }
+
+    #[test]
+    fn a_room_that_cant_take_a_queue_is_refused_before_anyone_is_asked() {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(5);
+        sp.set_coordinator("RINCON_FAKE01400", "RINCON_OTHER");
+        for (mode, yes) in [(Mode::Replace, false), (Mode::Replace, true), (Mode::Add, false)] {
+            let e = prepare(&sp, mode, yes).unwrap_err().to_string();
+            assert!(e.contains("plays together") && e.contains("sonostune ungroup"), "{e}");
+        }
+        sp.set_coordinator("RINCON_FAKE01400", "RINCON_FAKE01400");
+        sp.fail_group_check(true);
+        let e = prepare(&sp, Mode::Replace, false).unwrap_err().to_string();
+        assert!(e.contains("Couldn't check") && e.contains("try again"), "{e}");
+        assert!(sp.queue_log().is_empty());
+    }
+
+    #[test]
+    fn stopping_the_sharing_leaves_the_speaker_alone() {
+        let (sp, host) = (FakeSpeaker::new(), FakeHost::default());
+        let mut p = start(&sp, &host, 2, Mode::Replace);
+        let said = p.stop_sharing();
+        assert!(said.contains("left alone") && said.contains("run the command again"), "{said}");
+        assert_eq!(host.lists_live(), 0);
+        assert_eq!(sp.transport().unwrap(), "PLAYING");
+        assert_eq!(sp.media().unwrap().uri, sp.player().queue_uri());
     }
 
     #[test]

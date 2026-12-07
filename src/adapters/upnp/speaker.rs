@@ -167,7 +167,7 @@ fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<d
 
 impl QueueSpeaker for UpnpSpeaker {
     fn queue_size(&self) -> R<usize> {
-        let args = "<ObjectID>Q:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter></Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>";
+        let args = "<ObjectID>Q:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>";
         let b = self.call(DIRECTORY, "Browse", args).map_err(|e| queue_refused("saying what is in its queue", e))?;
         tag(&b, "TotalMatches").and_then(|v| v.trim().parse().ok()).ok_or_else(|| "no <TotalMatches> in the Browse reply".into())
     }

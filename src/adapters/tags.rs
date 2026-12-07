@@ -1,13 +1,19 @@
 //! Reading a song's title, artist, album and length from the file itself
 //! (ID3, Vorbis comments, MP4 and RIFF tags, through symphonia). Only the
-//! start of the file is read; nothing is decoded.
+//! start of the file is read; nothing is decoded. Without the `tags` feature
+//! no audio library is built in, and every song is shown by its file name.
 
 use std::path::Path;
+#[cfg(feature = "tags")]
 use std::time::Duration;
 
+#[cfg(feature = "tags")]
 use symphonia::core::formats::probe::Hint;
+#[cfg(feature = "tags")]
 use symphonia::core::formats::{FormatOptions, TrackType};
+#[cfg(feature = "tags")]
 use symphonia::core::io::MediaSourceStream;
+#[cfg(feature = "tags")]
 use symphonia::core::meta::{MetadataOptions, StandardTag};
 
 use crate::app::ports::Tags;
@@ -25,9 +31,14 @@ impl Tags for FileTags {
 /// What the file says about itself. A file we can't open, or that has no
 /// tags, comes back with just its name as the title.
 pub fn read_tags(path: &Path) -> TrackInfo {
-    probe(path).unwrap_or_else(|| TrackInfo::from_file_name(path))
+    #[cfg(feature = "tags")]
+    if let Some(info) = probe(path) {
+        return info;
+    }
+    TrackInfo::from_file_name(path)
 }
 
+#[cfg(feature = "tags")]
 fn probe(path: &Path) -> Option<TrackInfo> {
     let file = std::fs::File::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -58,7 +69,17 @@ fn probe(path: &Path) -> Option<TrackInfo> {
     Some(TrackInfo::with_tags(path, title.as_deref(), artist.or(album_artist).as_deref(), album.as_deref(), duration))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "tags")))]
+mod plain_tests {
+    use super::*;
+
+    #[test]
+    fn without_the_tags_feature_a_song_is_shown_by_its_file_name() {
+        assert_eq!(read_tags(Path::new("/m/07_Some_Song.mp3")).title, "07 Some Song");
+    }
+}
+
+#[cfg(all(test, feature = "tags"))]
 mod tests {
     use super::*;
 

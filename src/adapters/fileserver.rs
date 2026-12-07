@@ -253,18 +253,11 @@ struct Shared {
 const MAX_CONNECTIONS: u64 = 8;
 
 /// A path nobody else on the network can guess, so the file is only reachable
-/// through the link we hand to the speaker. Two random keys, 128 bits.
-pub(crate) fn secret() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let part = |salt: u8| {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
-        h.write_u32(std::process::id());
-        h.write_u8(salt);
-        h.finish()
-    };
-    format!("{:016x}{:016x}", part(1), part(2))
+/// through the link we hand to the speaker: 16 bytes (128 bits) from the system.
+pub(crate) fn secret() -> R<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| format!("couldn't get random numbers from the system to make a private address: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn handle(mut sock: TcpStream, s: &Shared) -> R<()> {
@@ -356,7 +349,7 @@ fn start(items: Vec<(Body, String)>, exact: bool, speaker: &str) -> R<FileServer
     let listener = TcpListener::bind(SocketAddr::new(ip, 0))
         .map_err(|e| format!("couldn't open a port to serve the file: {e}"))?;
     let port = listener.local_addr()?.port();
-    let token = secret();
+    let token = secret()?;
     let urls: Vec<String> = items.iter().map(|(_, name)| format!("{}{port}/{token}/{}", base_url(ip), url_encode(name))).collect();
     let routes = items.into_iter().map(|(body, name)| Route { body, mime: mime_for(&name), path: format!("/{token}/{name}") }).collect();
     let first = Arc::new(AtomicU64::new(0));

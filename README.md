@@ -220,13 +220,20 @@ sonostune play ~/Music/Jazz --add           add the list to the end of the queue
 sonostune play ~/Music/Jazz --queue --yes   replace without asking
 ```
 
-The speaker keeps the list, so the Sonos app shows every song with its title, artist and length (read from the file's tags, or the file name when there are none). Next, previous, shuffle and repeat work from the Sonos app, the speaker's buttons and `sonostune next`. The speaker fetches each song itself, so there is no gap between tracks. `--shuffle` mixes the order once before it goes in. A single song works too.
+The speaker keeps the list, so the Sonos app shows every song with its title, artist and length (read from the file's tags, or the file name when there are none: a file without tags, and every WAV file, shows its file name). Next, previous, shuffle and repeat work from the Sonos app, the speaker's buttons and `sonostune next`. The speaker fetches each song itself, so there is no gap between tracks. `--shuffle` mixes the order once before it goes in. A single song works too.
 
 `--queue` can't put the old queue back, so it first says how many tracks it replaces and asks: "This replaces the queue in Kitchen (12 tracks). Go on? [y/N]". An empty queue gets no question, and `--yes` skips it. `--add` never asks and never changes what plays. A room that plays together with another room has no queue of its own: pick the room that leads the group, or run `sonostune ungroup`.
 
-The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep this window open while the queue plays" and stops sharing your songs when you type `q` and Enter, press Ctrl-C, or the speaker moves on to something else (Spotify, the TV, a radio station). `q` also stops the music after `--queue`, but never after `--add`. The end of the queue is not the end: you can start it again from the Sonos app while sonostune runs. After sonostune stops, the songs stay in the queue but won't play until you run the command again.
+The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep this window open while the queue plays".
 
-The window has "queue a folder" and "add a folder to the queue" next to "play a folder". Replacing asks first in a dialog. While your songs are shared, the window says so; closing the window stops it.
+- **Ctrl-C** stops sharing your songs but leaves the track that is playing: it plays on until the speaker needs the next song, and then there is none.
+- **`q` and Enter** stops sharing too, and with `--queue` it stops the music as well (only while the speaker is still on the queue). After `--add`, `q` never stops the music.
+- **With `--add`,** sonostune keeps sharing until you type `q` (or Ctrl-C), even when what plays is not the queue yet. It lets go by itself once the speaker has played the queue and then moved on to something else (Spotify, the TV, a radio station).
+- The end of the queue is not the end: you can start it again from the Sonos app while sonostune runs.
+
+After sonostune stops, the songs stay in the queue but won't play until you run the command again.
+
+The window has "queue a folder" and "add a folder to the queue" next to "play a folder". Replacing asks first in a dialog. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
 
 ---
 
@@ -356,6 +363,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 |---|---|---|
 | `gui` | the window | yes |
 | `measure` | `sonostune measure` and the measure section in the window | yes |
+| `tags` | song titles, artists and lengths from the files, for the speaker's queue (without it the Sonos app shows file names) | yes |
 | `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal (shows the first 13 seconds or so of the file) | no |
 
 `cargo install --path . --no-default-features` gives a command-line-only build with no window or audio libraries.

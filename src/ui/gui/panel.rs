@@ -51,6 +51,8 @@ enum Cmd {
     /// A folder or playlist into the speaker's own queue. The flag says the
     /// person already agreed to replace what is in it.
     Queue(PathBuf, Mode, bool),
+    /// Stop serving the lists in the speaker's queue. The music is left alone.
+    StopSharing,
     NextTrack,
     PreviousTrack,
     /// Join the room with this name.
@@ -238,6 +240,12 @@ impl Session {
                                 Ok(Some([Some(said), left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
                             })
                             .map(Option::unwrap_or_default),
+                        Cmd::StopSharing => {
+                            let said = queues.iter_mut().map(QueuePlayer::stop_sharing).next();
+                            queues.clear();
+                            sharing.store(0, Ordering::SeqCst);
+                            Ok(said.unwrap_or_default())
+                        }
                         Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
                             Some(l) => {
                                 let now = Instant::now();
@@ -780,7 +788,12 @@ impl Session {
         });
         if self.sharing.load(Ordering::SeqCst) > 0 {
             ui.add_space(6.0);
-            ui.label(mono("sharing your songs for the queue: keep this window open"));
+            ui.horizontal(|ui| {
+                ui.label(mono("sharing your songs for the queue: keep this window open"));
+                if toggle(ui, "stop sharing", false).on_hover_text("Stop sharing your songs with the speaker. What plays carries on, but the songs in the queue won't play.").clicked() {
+                    self.send(Cmd::StopSharing);
+                }
+            });
         }
         if self.listing.load(Ordering::SeqCst) {
             ui.add_space(6.0);

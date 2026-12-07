@@ -463,13 +463,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::Play { file, timing, shuffle, queue, add, yes } => {
             if queue || add {
+                if yes && add {
+                    return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
+                }
                 if timing {
                     return Err("--timing only works with one song played on its own. Drop --timing, or drop --queue and --add.".into());
                 }
                 return queue_list(room, &file, shuffle, if add { Mode::Add } else { Mode::Replace }, yes, &paint);
             }
             if yes {
-                return Err("--yes only goes with --queue, to replace the queue without asking. Add --queue, or drop --yes.".into());
+                return Err("--yes goes with --queue, to replace the queue without asking. Add --queue, or drop --yes.".into());
             }
             if is_list(&file) {
                 if timing {

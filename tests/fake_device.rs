@@ -389,10 +389,13 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         }
         "GetRemainingSleepTimerDuration" => format!("<RemainingSleepTimerDuration>{}</RemainingSleepTimerDuration>", get(s, "SleepTimer")?),
         // the speaker's queue: sizes and calls are kept for the tests to read
-        "Browse" => format!(
+        "Browse" => {
+            s.insert("body:Browse".into(), body.to_string());
+            format!(
             "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
             s.get("QueueSize").cloned().unwrap_or_else(|| "0".into())
-        ),
+            )
+        }
         "RemoveAllTracksFromQueue" => {
             log_queue(s, action, body, 0);
             put(s, "QueueSize", "0".into())
@@ -1166,6 +1169,8 @@ fn replacing_the_queue_sends_remove_all_then_the_songs_then_the_queue_source_the
     let (songs, sp) = (Songs::new("replace", 3), fake.speaker());
     fake.set("QueueSize", "7");
     let ask = queue::prepare(&sp, Mode::Replace, false).unwrap().expect("a question for a queue with 7 tracks");
+    let browse = fake.get("body:Browse");
+    assert!(browse.contains("<ObjectID>Q:0</ObjectID>") && browse.contains("<Filter>*</Filter>"), "the same Browse SoCo sends for the queue: {browse}");
     assert_eq!(ask.question(), "This replaces the queue in Fake Room (7 tracks). Go on? [y/N]");
     assert!(fake.get("QueueCalls").is_empty(), "asking changes nothing");
 
