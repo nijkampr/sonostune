@@ -8,6 +8,7 @@ pub mod play;
 pub mod playlist;
 pub mod playback;
 pub mod ports;
+pub mod queue;
 pub mod sleep;
 
 #[cfg(feature = "measure")]

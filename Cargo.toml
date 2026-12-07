@@ -18,7 +18,8 @@ ctrlc = { version = "3", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 rfd = { version = "0.18.0", optional = true }
 rustfft = { version = "6.4.1", optional = true }
-symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac", "wav"], optional = true }
+# song tags and lengths for the speaker's queue; the spectrum view decodes with it too
+symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac", "wav"] }
 
 [features]
 default = ["gui", "measure"]
@@ -27,7 +28,7 @@ gui = ["dep:eframe", "dep:rfd", "dep:image"]
 # measuring what Trueplay changed: microphone capture and the spectrum maths
 measure = ["dep:cpal", "dep:rustfft", "dep:ctrlc"]
 # `sonostune spectrum`: a scrolling spectrum of an audio file in the terminal
-spectrum = ["dep:symphonia", "dep:rustfft"]
+spectrum = ["dep:rustfft"]
 
 [profile.release]
 opt-level = 3

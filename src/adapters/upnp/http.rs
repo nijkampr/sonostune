@@ -17,6 +17,7 @@ pub type Service = (&'static str, &'static str);
 pub const RENDER: Service = ("/MediaRenderer/RenderingControl/Control", "RenderingControl");
 pub const DEVICE: Service = ("/DeviceProperties/Control", "DeviceProperties");
 pub const AVT: Service = ("/MediaRenderer/AVTransport/Control", "AVTransport");
+pub const DIRECTORY: Service = ("/MediaServer/ContentDirectory/Control", "ContentDirectory");
 pub const TOPOLOGY: Service = ("/ZoneGroupTopology/Control", "ZoneGroupTopology");
 
 pub const CONNECT: Duration = Duration::from_secs(3);
