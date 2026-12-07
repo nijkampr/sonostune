@@ -20,6 +20,7 @@ const REDIRECTS: u32 = 4;
 const MAX_PLAYLIST: u64 = 256 * 1024;
 /// The most of an old radio server's answer we read: its headers, never the sound.
 const MAX_ICY_HEADERS: usize = 16 * 1024;
+const STOPPED: &str = "That link stopped answering. Try again, or look for another stream link.";
 const OLD_SERVER: &str = "That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.";
 
 pub struct WebLinks;
@@ -97,8 +98,9 @@ fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
     }
     let mut stream = stream.ok_or_else(|| last.map(open).unwrap_or_else(|| OLD_SERVER.into()))?;
     let host = if link.host.contains(':') { format!("[{}]:{}", link.host, link.port) } else { format!("{}:{}", link.host, link.port) };
+    let stopped = |e: std::io::Error| if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) { SLOW.to_string() } else { STOPPED.to_string() };
     stream.set_write_timeout(Some(left()?))?;
-    stream.write_all(format!("GET {} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: sonostune\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n", link.path).as_bytes()).map_err(|_| SLOW.to_string())?;
+    stream.write_all(format!("GET {} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: sonostune\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n", link.path).as_bytes()).map_err(stopped)?;
     let mut got = Vec::new();
     let mut buf = [0u8; 1024];
     while !got.windows(4).any(|w| w == b"\r\n\r\n") && !got.windows(2).any(|w| w == b"\n\n") {
@@ -110,10 +112,14 @@ fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => got.extend_from_slice(&buf[..n]),
-            Err(_) => return Err(SLOW.into()),
+            Err(e) => return Err(stopped(e).into()),
         }
     }
-    let text = String::from_utf8_lossy(&got);
+    parse_icy(&String::from_utf8_lossy(&got))
+}
+
+/// What an "ICY 200 OK" answer's headers say, as far as the check needs. Pure: the text is all it looks at.
+fn parse_icy(text: &str) -> R<Probe> {
     let mut lines = text.lines();
     let status = lines.next().unwrap_or("").trim();
     if !(status.starts_with("ICY 2") || status.starts_with("icy 2")) {
@@ -233,6 +239,49 @@ mod tests {
         assert!(e.contains("wouldn't let us in"), "{e}");
         let e = WebLinks.probe(&at(port, "/a"), LONG).unwrap_err().to_string();
         assert!(e.contains("error (500)"), "{e}");
+    }
+
+    #[test]
+    fn icy_headers_are_read_without_a_network() {
+        let p = parse_icy("ICY 200 OK\r\nICY-NAME: Old Jazz\r\nContent-Type: Audio/AAC\r\n\r\nbody: ignored").unwrap();
+        assert_eq!((p.content_type.as_deref(), p.station.as_deref()), (Some("Audio/AAC"), Some("Old Jazz")));
+        let p = parse_icy("ICY 200 OK\nicy-name: LF only\n\n").unwrap();
+        assert_eq!((p.content_type.as_deref(), p.station.as_deref()), (Some("audio/mpeg"), Some("LF only")));
+        let p = parse_icy("ICY 200 OK\r\nContent-Type: \r\nicy-br: 96\r\n\r\n").unwrap();
+        assert_eq!(p.content_type.as_deref(), Some("audio/mpeg"));
+        assert!(parse_icy("ICY 200 OK\r\nContent-Type: text/html\r\n\r\n").is_ok(), "the type check is the caller's");
+        assert!(parse_icy("ICY 200 OK\r\n\r\n").unwrap_err().to_string().contains("not with a sound stream"));
+        assert_eq!(parse_icy("HTTP/1.1 200 OK\r\nicy-name: x\r\n\r\n").unwrap_err().to_string(), OLD_SERVER);
+        assert_eq!(parse_icy("ICY 404 Not Found\r\nicy-name: x\r\n\r\n").unwrap_err().to_string(), OLD_SERVER);
+        assert_eq!(parse_icy("").unwrap_err().to_string(), OLD_SERVER);
+    }
+
+    #[test]
+    fn a_very_long_or_messy_station_name_becomes_a_short_clean_title() {
+        let port = icy_port(icy(&format!("icy-name: \x07Jazz\t\u{202e}FM {}\r\n", "x".repeat(5000))));
+        let l = at(port, "/");
+        let p = WebLinks.probe(&l, LONG).unwrap();
+        let title = l.title(p.station.as_deref());
+        assert!(title.chars().count() <= 80 && title.starts_with("Jazz") && !title.chars().any(|c| c.is_control() || c == '\u{202e}'), "{title}");
+    }
+
+    #[test]
+    fn a_connection_that_is_reset_is_not_called_slow() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut c, _)) = l.accept() else { return };
+                // read the request, then answer ICY and close with unread data pending so the system sends a reset
+                let mut req = [0u8; 2048];
+                let _ = c.read(&mut req);
+                let _ = c.write_all(b"ICY 200 OK\r\n");
+                std::thread::sleep(Duration::from_millis(100));
+                drop(c);
+            }
+        });
+        let e = WebLinks.probe(&at(port, "/"), LONG).unwrap_err().to_string();
+        assert!(!e.contains("in time"), "{e}");
     }
 
     const ICY_NAME: &str = "icy-name: Old Jazz\r\n";
