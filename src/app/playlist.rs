@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::play::play_file;
+use super::play::play_file_keeping_url;
 use super::ports::{MediaHost, Served, Speaker};
 use crate::domain::tracklist::{is_audio, is_playlist, parse_m3u, shuffle, sort_paths, Listing, AUDIO_EXTENSIONS};
 use crate::R;
@@ -71,7 +71,11 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, unreadable: &mut usize, top: bool) -
             return Ok(());
         }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            *unreadable += 1;
+            continue;
+        };
         let path = entry.path();
         // a link is followed once as a file, never as a folder: no loops
         let Ok(kind) = entry.file_type() else {
@@ -132,6 +136,21 @@ impl Step {
     }
 }
 
+struct Retry {
+    index: usize,
+    said: String,
+    url: Option<String>,
+}
+
+/// The address without its scheme: a speaker may show our http address as
+/// x-rincon-mp3radio://... and it is still the same file on the same server.
+fn same_address(a: &str, b: &str) -> bool {
+    fn rest(s: &str) -> &str {
+        s.split_once("://").map(|(_, r)| r).unwrap_or(s)
+    }
+    rest(a) == rest(b)
+}
+
 /// One list being played.
 pub struct ListPlayer {
     tracks: Vec<PathBuf>,
@@ -148,9 +167,9 @@ pub struct ListPlayer {
     failures: u32,
     /// Times in a row the speaker refused to start a track.
     start_failures: u32,
-    /// A track the speaker could not start yet, to try again on the next poll,
-    /// and what it said.
-    retry: Option<(usize, String)>,
+    /// A track the speaker could not start yet, to try again on the next poll:
+    /// its place, what the speaker said, and the exact address it was given.
+    retry: Option<Retry>,
     /// The last track that was missing or unreadable.
     last_missing: Option<String>,
 }
@@ -172,8 +191,8 @@ impl ListPlayer {
             last_missing: None,
         };
         let step = me.begin(sp, host, 0, now)?;
-        if let Some((_, said)) = &me.retry {
-            return Err(format!("couldn't start playing: {said}. Check the speaker is on and on the same network, then try again.").into());
+        if let Some(r) = &me.retry {
+            return Err(format!("couldn't start playing: {}. Check the speaker is on and on the same network, then try again.", r.said).into());
         }
         if matches!(step, Step::Over { played: 0, .. }) {
             return Err(me.none_played().into());
@@ -207,22 +226,27 @@ impl ListPlayer {
                 i += 1;
                 continue;
             }
-            match play_file(sp, host, &self.tracks[i]) {
+            match play_file_keeping_url(sp, host, &self.tracks[i]) {
                 Ok(served) => {
-                    let mut ours = vec![served.url().to_string()];
-                    ours.extend(sp.media().ok().map(|m| m.uri));
-                    (self.ours, self.served) = (ours, Some(served));
+                    // only the address we served is ours: what the speaker shows right
+                    // after may still be the source from before
+                    (self.ours, self.served) = (vec![served.url().to_string()], Some(served));
                     (self.index, self.started_at, self.heard, self.failures, self.start_failures, self.retry) = (i, now, false, 0, 0, None);
                     self.started.insert(i);
                     let name = self.tracks[i].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     return Ok(Step::Started { number: i + 1, of: self.tracks.len(), name });
                 }
-                Err(e) => {
+                Err((url, e)) => {
                     self.start_failures += 1;
+                    let said = e.to_string();
                     if self.start_failures >= GIVE_UP_AFTER {
-                        return Err(self.lost(&e.to_string()).into());
+                        if said.contains("can't reach") {
+                            return Err(self.lost(&said).into());
+                        }
+                        let name = self.tracks[i].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        return Err(format!("Couldn't start track {} ({name}). The speaker said: {said}. Check the Sonos app, then play the list again.", i + 1).into());
                     }
-                    self.retry = Some((i, e.to_string()));
+                    self.retry = Some(Retry { index: i, said, url });
                     return Ok(Step::Same);
                 }
             }
@@ -250,13 +274,12 @@ impl ListPlayer {
             }
         };
         self.failures = 0;
-        // a track we tried to start may have put its address on the speaker already
-        let prefix = host.url_prefix(&sp.player().address);
-        let ours = self.ours.contains(&uri) || (self.retry.is_some() && prefix.is_some_and(|p| uri.starts_with(&p)));
-        if !ours {
+        // a track we tried to start may have put its exact address on the speaker already
+        let attempted = self.retry.as_ref().and_then(|r| r.url.as_ref());
+        if !self.ours.iter().chain(attempted).any(|o| same_address(o, &uri)) {
             return Ok(self.over(Ending::TakenOver));
         }
-        if let Some((i, _)) = self.retry {
+        if let Some(i) = self.retry.as_ref().map(|r| r.index) {
             return self.begin_checked(sp, host, i, now);
         }
         match transport.as_str() {
@@ -302,7 +325,7 @@ impl ListPlayer {
     /// Stop the list. The speaker is stopped only while it is still ours: if
     /// someone picked something else, it is left alone.
     pub fn quit(&mut self, sp: &dyn Speaker) -> R<Step> {
-        let still_ours = sp.media().map(|m| self.ours.contains(&m.uri)).unwrap_or(false);
+        let still_ours = sp.media().map(|m| self.ours.iter().any(|o| same_address(o, &m.uri))).unwrap_or(false);
         let stopped = if still_ours { sp.stop() } else { Ok(()) };
         let step = self.over(Ending::Quit);
         stopped.map(|_| step)
@@ -558,6 +581,8 @@ mod tests {
         media_down: bool,
         /// the speaker shows another address than the one we gave it
         rewrite: bool,
+        /// the speaker takes the address but keeps showing the old source
+        lag: bool,
     }
     impl Speaker for Wrap<'_> {
         fn player(&self) -> &crate::domain::Player { self.inner.player() }
@@ -572,6 +597,9 @@ mod tests {
         }
         fn set_media(&self, m: &Media) -> R<()> { self.inner.set_media(m) }
         fn play_url(&self, u: &str, t: &str) -> R<()> {
+            if self.lag {
+                return self.inner.play();
+            }
             if self.rewrite {
                 return self.inner.play_url(&u.replace("http://", "x-rincon-mp3radio://"), t);
             }
@@ -591,7 +619,7 @@ mod tests {
     #[test]
     fn losing_the_speaker_for_good_is_an_error_that_says_what_to_do() {
         let (_d, sp, host, mut lp, t0) = setup(2);
-        let gone = Wrap { inner: &sp, media_down: true, rewrite: false };
+        let gone = Wrap { inner: &sp, media_down: true, rewrite: false, lag: false };
         for i in 1..GIVE_UP_AFTER {
             assert_eq!(lp.poll(&gone, &host, at(t0, i as u64)).unwrap(), Step::Same);
         }
@@ -627,6 +655,68 @@ mod tests {
     }
 
     #[test]
+    fn a_speaker_that_answers_no_every_time_is_named_by_track_not_lost() {
+        let (_d, sp, host, mut lp, t0) = setup(3);
+        sp.fail_buttons(true); // the speaker answers, and the answer is no
+        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Same);
+        for i in 2..GIVE_UP_AFTER {
+            assert_eq!(lp.poll(&sp, &host, at(t0, i as u64)).unwrap(), Step::Same);
+        }
+        let e = lp.poll(&sp, &host, at(t0, 9)).unwrap_err().to_string();
+        assert!(e.starts_with("Couldn't start track 2 (2.mp3)") && e.contains("Sonos app"), "{e}");
+        assert!(!e.contains("lost touch") && !e.contains("Played"), "{e}");
+    }
+
+    #[test]
+    fn during_a_retry_only_the_exact_address_we_tried_is_ours() {
+        let (_d, sp, host, mut lp, t0) = setup(3);
+        lp.poll(&sp, &host, at(t0, 1)).unwrap(); // heard playing
+        sp.cut_buttons(true);
+        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Same);
+        // the speaker already shows the track we tried: still ours
+        assert_eq!(sp.media().unwrap().uri, url("2.mp3"));
+        assert_eq!(lp.poll(&sp, &host, at(t0, 3)).unwrap(), Step::Same);
+        // someone else's file on our own address is not
+        sp.set_media(&Media { uri: url("someone-elses.mp3"), meta: String::new() }).unwrap();
+        state(&sp, "PLAYING");
+        let step = lp.poll(&sp, &host, at(t0, 4)).unwrap();
+        assert_eq!(step, Step::Over { ending: Ending::TakenOver, played: 1 });
+        assert_eq!(sp.transport().unwrap(), "PLAYING");
+    }
+
+    #[test]
+    fn during_a_retry_the_speakers_rewritten_form_of_that_address_is_still_ours() {
+        let (_d, sp, host, mut lp, t0) = setup(3);
+        lp.poll(&sp, &host, at(t0, 1)).unwrap();
+        sp.cut_buttons(true);
+        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Same);
+        sp.set_media(&Media { uri: "x-rincon-mp3radio://192.0.2.9:5000/2.mp3".into(), meta: String::new() }).unwrap();
+        assert_eq!(lp.poll(&sp, &host, at(t0, 3)).unwrap(), Step::Same);
+        sp.cut_buttons(false);
+        assert!(matches!(lp.poll(&sp, &host, at(t0, 4)).unwrap(), Step::Started { number: 2, .. }));
+    }
+
+    #[test]
+    fn a_speaker_that_still_shows_the_old_source_is_never_taken_for_ours() {
+        let d = Dir::new("lag");
+        let sp = FakeSpeaker::new();
+        let before = sp.media().unwrap().uri; // the TV
+        let lagging = Wrap { inner: &sp, media_down: false, rewrite: false, lag: true };
+        let host = FakeHost::default();
+        let t0 = Instant::now();
+        let (mut lp, _) = ListPlayer::start(&lagging, &host, tracks(&d, 2), t0).unwrap();
+        assert_eq!(sp.media().unwrap().uri, before);
+        // the old source is not ours: it never counts as our track playing or stopping
+        state(&sp, "STOPPED");
+        let step = lp.poll(&lagging, &host, at(t0, 30)).unwrap();
+        assert_eq!(step, Step::Over { ending: Ending::TakenOver, played: 1 });
+        // and quit leaves it alone
+        state(&sp, "PLAYING");
+        lp.quit(&lagging).unwrap();
+        assert_eq!(sp.transport().unwrap(), "PLAYING");
+    }
+
+    #[test]
     fn a_speaker_that_refuses_the_first_track_is_an_error_at_once() {
         let d = Dir::new("first-refused");
         let sp = FakeSpeaker::new();
@@ -658,7 +748,7 @@ mod tests {
     fn a_speaker_that_shows_a_slightly_different_address_is_still_ours() {
         let d = Dir::new("rewrite");
         let sp = FakeSpeaker::new();
-        let wrapped = Wrap { inner: &sp, media_down: false, rewrite: true };
+        let wrapped = Wrap { inner: &sp, media_down: false, rewrite: true, lag: false };
         let host = FakeHost::default();
         let t0 = Instant::now();
         let (mut lp, _) = ListPlayer::start(&wrapped, &host, tracks(&d, 2), t0).unwrap();
