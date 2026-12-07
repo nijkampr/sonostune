@@ -18,6 +18,7 @@ use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
+use crate::domain::compare::{compare, Which};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::State;
 use crate::R;
@@ -32,6 +33,9 @@ pub struct Room {
     /// Newest first.
     curves: Vec<Curve>,
     sel: usize,
+    /// An older run to hold against the newest one (index into `curves`).
+    against: Option<usize>,
+    room_only: bool,
     confirm: bool,
     force: bool,
     running: Option<(Instant, f64)>,
@@ -181,6 +185,29 @@ impl Room {
             });
     }
 
+    /// Pick an older run to draw next to the newest one. Reads what is already loaded: nothing plays.
+    fn compare(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("compare newest with"));
+            ui.add_space(4.0);
+            if toggle(ui, "none", self.against.is_none()).clicked() {
+                self.against = None;
+            }
+            for i in 1..self.curves.len() {
+                let label = plot::when_label(self.curves[i].when, self.tz);
+                if toggle(ui, &label, self.against == Some(i)).clicked() {
+                    self.against = Some(i);
+                }
+            }
+        });
+        let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
+        ui.checkbox(&mut self.room_only, "the room itself (Trueplay off)");
+        let which = if self.room_only { Which::RoomOnly } else { Which::TrueplayOn };
+        let cmp = compare(old, &self.curves[0], which);
+        plot::compare(ui, &cmp, 170.0);
+        ui.add(egui::Label::new(RichText::new(cmp.summary()).color(PAPER)).wrap());
+    }
+
     fn chart(&mut self, ui: &mut egui::Ui) {
         let Some(c) = self.curves.get(self.sel) else {
             ui.label(
@@ -229,6 +256,7 @@ impl Room {
                     }
                 }
             });
+            self.compare(ui);
         }
     }
 }

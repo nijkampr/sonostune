@@ -83,6 +83,8 @@ pub trait CurveStore: Send + Sync {
     fn save_curve(&self, curve: &crate::domain::measurement::Curve) -> R<std::path::PathBuf>;
     /// Saved measurements, newest first.
     fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve>;
+    /// Read one saved measurement from a file. The error names the file.
+    fn load_curve(&self, path: &std::path::Path) -> R<crate::domain::measurement::Curve>;
 }
 
 /// Something the speaker can fetch from us; serving stops when it's dropped.

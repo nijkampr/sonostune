@@ -174,6 +174,10 @@ impl crate::app::ports::CurveStore for FileStore {
         files.reverse();
         files.iter().filter_map(|p| curve_csv::load(p).ok()).take(max).collect()
     }
+
+    fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
+        curve_csv::load(path)
+    }
 }
 
 /// Measurements as CSV: comment lines for the conditions, then one row per band.
@@ -221,7 +225,9 @@ pub mod curve_csv {
 
     /// Read a saved curve (older one-pass files load too, without statistics).
     pub fn load(path: &Path) -> R<Curve> {
-        let txt = fs::read_to_string(path)?;
+        let txt = fs::read_to_string(path).map_err(|e| {
+            format!("can't read the measurement {}: {e}. Check the file name (sonostune paths shows the folder), then try again.", path.display())
+        })?;
         let mut meta = HashMap::new();
         let mut header: Vec<String> = Vec::new();
         let mut bands = Vec::new();
@@ -254,7 +260,7 @@ pub mod curve_csv {
             });
         }
         if bands.is_empty() {
-            return Err(format!("no curve data in {}", path.display()).into());
+            return Err(format!("{} isn't a sonostune measurement: it has no bands in it. Pick another file, or measure again with: sonostune measure", path.display()).into());
         }
         let num = |k: &str| meta.get(k).and_then(|v| v.parse::<f64>().ok());
         let when = num("when").map(|v| v as u64).unwrap_or_else(|| {
@@ -314,6 +320,36 @@ pub mod curve_csv {
             assert!((back.offset_db - 0.5).abs() < 1e-9);
             assert!((back.bands[0].diff_db + 4.0).abs() < 1e-9);
             assert!(back.bands[0].significant(back.offset_db));
+        }
+
+        fn fixture(name: &str) -> std::path::PathBuf {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+        }
+
+        #[test]
+        fn loads_a_0_1_1_file_and_a_0_2_0_file_alike() {
+            use crate::domain::compare::{compare, Which};
+            let old = load(&fixture("curve-0.1.1.csv")).unwrap();
+            let new = load(&fixture("curve-0.2.0.csv")).unwrap();
+            assert_eq!((old.bands.len(), new.bands.len()), (6, 6));
+            assert_eq!((old.when, new.when), (1_796_000_000, 1_796_100_000));
+            assert!((old.bands[0].ci_db - 0.5).abs() < 1e-9 && (new.bands[0].ci_db - 0.5).abs() < 1e-9);
+            // the room columns of the new file are what the old file gets computed
+            assert!((room_db(63.0, new.bands[0].on_db) - 4.0).abs() < 0.01);
+            assert!((room_db(63.0, old.bands[0].on_db)).abs() < 0.01);
+            // both formats take part in a comparison, with Trueplay on and for the room alone
+            for which in [Which::TrueplayOn, Which::RoomOnly] {
+                let c = compare(&old, &new, which);
+                assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, the rest is the same within the wobble.");
+            }
+        }
+
+        #[test]
+        fn a_broken_file_is_named_in_the_message() {
+            let err = load(&fixture("curve-broken.csv")).unwrap_err().to_string();
+            assert!(err.contains("curve-broken.csv") && err.contains("sonostune measure"), "{err}");
+            let gone = load(&fixture("curve-gone.csv")).unwrap_err().to_string();
+            assert!(gone.contains("curve-gone.csv") && gone.contains("sonostune paths"), "{gone}");
         }
 
         #[test]

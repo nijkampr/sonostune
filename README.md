@@ -123,6 +123,7 @@ sonostune pause               also resume, next, previous and seek 1:23
 sonostune play song.flac      play a file from this computer
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
+sonostune compare             what changed between your two newest measurements (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
@@ -149,7 +150,17 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 
 The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
-The results are saved as CSV files, so you can compare runs or open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
+The results are saved as CSV files, so you can open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
+
+**Comparing two measurements.** Moved the sofa or the sub and want to know if it helped? Measure again, then run:
+
+```
+sonostune compare                      the newest measurement against the one before it
+sonostune compare before.csv after.csv two files, the first one is "before"
+sonostune compare --room-only          the room itself (Trueplay off) instead of what you hear now
+```
+
+It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, the rest is the same within the wobble." A band only counts when the difference is bigger than the wobble of both measurements together (the same wobble that decides whether Trueplay changed a band). If one measurement was louder overall, because of the volume or where the microphone stood, that is left out so you see the room and not the knob. Comparing only reads saved files: it never plays a sound and never touches the speaker. Files from sonostune 0.1.1 work too. In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 
 ---
 
@@ -201,6 +212,7 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 
 - **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Ungroup it in the Sonos app first.
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
+- **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 
 **Next**
 
@@ -210,7 +222,6 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 **Ideas**
 
 - **Sleep timer.** Stop the music by itself after a set time ([#19](https://github.com/nijkampr/sonostune/issues/19)).
-- **Compare two measurements.** Put two saved measurements side by side, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms** from sonostune, so measuring a grouped room doesn't need a trip to the Sonos app ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 - **Live updates.** The window and `now` change the moment the track does, instead of every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).

@@ -1,0 +1,321 @@
+//! Comparing two saved measurements: did moving the couch change anything?
+//! Pure maths on two curves. No files in here.
+//!
+//! Each curve holds, per band, the level with Trueplay on and off and
+//! `ci_db`, the measurement's own wobble (from playing the same setting
+//! twice). A band only counts as changed under the same rule as a Trueplay
+//! change (`Band::significant`): both measurements clearly above the room
+//! noise, and a difference that is bigger than the two wobbles put together
+//! (square root of the sum of squares) and at least 0.5 dB.
+//!
+//! The levels are the room's response (`room_db`), so a flat room is a flat
+//! line, and the overall level difference (a different volume or microphone
+//! position) is taken out first, the same way the Trueplay chart does.
+
+use super::measurement::{median, room_db, Band, Curve};
+
+/// A difference smaller than this is never worth mentioning.
+const MIN_DIFF_DB: f64 = 0.5;
+/// Quieter than this above the room noise and a band can't be trusted.
+const MIN_SNR_DB: f64 = 6.0;
+
+/// What to compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    /// The levels with Trueplay on: what you hear now.
+    TrueplayOn,
+    /// The levels with Trueplay off: the room itself.
+    RoomOnly,
+}
+
+impl Which {
+    fn level(self, b: &Band) -> f64 {
+        room_db(b.hz, match self {
+            Which::TrueplayOn => b.on_db,
+            Which::RoomOnly => b.off_db,
+        })
+    }
+
+    /// What is being compared, in words.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Which::TrueplayOn => "with Trueplay on (what you hear now)",
+            Which::RoomOnly => "with Trueplay off (the room itself)",
+        }
+    }
+}
+
+/// One band in both measurements.
+#[derive(Clone, Debug)]
+pub struct BandDiff {
+    pub hz: f64,
+    /// Levels in dB, the overall level difference already taken out of `after_db`.
+    pub before_db: f64,
+    pub after_db: f64,
+    /// After minus before: positive is louder.
+    pub diff_db: f64,
+    /// Both measurements' wobble combined; NaN when one of them has none.
+    pub wobble_db: f64,
+    /// Bigger than the wobble, so it is a real change.
+    pub counts: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Comparison {
+    pub which: Which,
+    pub bands: Vec<BandDiff>,
+    /// How much louder the whole sound is in the second measurement (not a change of the room).
+    pub overall_db: f64,
+}
+
+/// A run of neighbouring bands that moved the same way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub from_hz: f64,
+    pub to_hz: f64,
+    /// The biggest difference in the run (its sign says louder or quieter).
+    pub db: f64,
+    pub louder: bool,
+}
+
+/// Does this band's difference count? The boundary is strict: a difference exactly as big as the wobble does not.
+pub fn counts(diff_db: f64, wobble_db: f64, snr_before: f64, snr_after: f64) -> bool {
+    snr_before >= MIN_SNR_DB && snr_after >= MIN_SNR_DB && diff_db.abs() > wobble_db && diff_db.abs() >= MIN_DIFF_DB
+}
+
+/// `before` and `after` are two measurements of the same room, in the order they were made.
+pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
+    let pairs: Vec<(&Band, &Band)> = before
+        .bands
+        .iter()
+        .filter_map(|b| after.bands.iter().find(|a| (a.hz / b.hz - 1.0).abs() < 0.005).map(|a| (b, a)))
+        .collect();
+    let mut mid: Vec<f64> = pairs.iter().filter(|(b, _)| (100.0..=10_000.0).contains(&b.hz)).map(|(b, a)| which.level(a) - which.level(b)).collect();
+    let overall_db = median(&mut mid);
+    let bands = pairs
+        .into_iter()
+        .map(|(b, a)| {
+            let (before_db, after_db) = (which.level(b), which.level(a) - overall_db);
+            let diff_db = after_db - before_db;
+            let wobble_db = b.ci_db.hypot(a.ci_db);
+            BandDiff { hz: b.hz, before_db, after_db, diff_db, wobble_db, counts: counts(diff_db, wobble_db, b.snr_db, a.snr_db) }
+        })
+        .collect();
+    Comparison { which, bands, overall_db }
+}
+
+impl Comparison {
+    /// The bands that count, neighbours that moved the same way joined together.
+    pub fn changes(&self) -> Vec<Change> {
+        let mut out: Vec<Change> = Vec::new();
+        let mut run_open = false;
+        for b in &self.bands {
+            if !b.counts {
+                run_open = false;
+                continue;
+            }
+            let louder = b.diff_db > 0.0;
+            match out.last_mut() {
+                Some(c) if run_open && c.louder == louder => {
+                    c.to_hz = b.hz;
+                    if b.diff_db.abs() > c.db.abs() {
+                        c.db = b.diff_db;
+                    }
+                }
+                _ => out.push(Change { from_hz: b.hz, to_hz: b.hz, db: b.diff_db, louder }),
+            }
+            run_open = true;
+        }
+        out
+    }
+
+    /// True when no band has a wobble to judge by (a file from the first version): nothing can count.
+    pub fn cannot_judge(&self) -> bool {
+        self.bands.iter().all(|b| !b.wobble_db.is_finite())
+    }
+
+    /// One line for people.
+    pub fn summary(&self) -> String {
+        if self.bands.is_empty() {
+            return "These two measurements have no bands in common, so there is nothing to compare.".into();
+        }
+        if self.cannot_judge() {
+            return "One of these files is from an older version and has no noise check, so we can't say which differences are real. Measure again to compare.".into();
+        }
+        let changes = self.changes();
+        if changes.is_empty() {
+            return "No difference beyond the wobble: the two measurements are the same.".into();
+        }
+        let parts: Vec<String> = changes.iter().map(describe).collect();
+        let list = match parts.as_slice() {
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => String::new(),
+        };
+        format!("{list}, the rest is the same within the wobble.")
+    }
+}
+
+/// "Bass around 60 Hz is 4 dB louder"
+fn describe(c: &Change) -> String {
+    let region = match c.from_hz {
+        hz if hz < 250.0 => "Bass",
+        hz if hz < 2000.0 => "Middle",
+        _ => "Treble",
+    };
+    let hz = |v: f64| if v >= 1000.0 { format!("{:.1} kHz", v / 1000.0).replace(".0 kHz", " kHz") } else { format!("{v:.0} Hz") };
+    let place = if (c.to_hz / c.from_hz - 1.0).abs() < 0.005 {
+        format!("around {}", hz(c.from_hz))
+    } else {
+        format!("from {} to {}", hz(c.from_hz), hz(c.to_hz))
+    };
+    let size = if c.db.abs() < 1.0 { format!("{:.1}", c.db.abs()) } else { format!("{:.0}", c.db.abs()) };
+    format!("{region} {place} is {size} dB {}", if c.louder { "louder" } else { "quieter" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A curve with one band per entry: (hz, on_db, off_db, ci_db).
+    fn curve(bands: &[(f64, f64, f64, f64)]) -> Curve {
+        Curve {
+            bands: bands
+                .iter()
+                .map(|&(hz, on_db, off_db, ci_db)| Band { hz, on_db, off_db, diff_db: on_db - off_db, null_db: ci_db, ci_db, snr_db: 20.0 })
+                .collect(),
+            offset_db: 0.0,
+            pairs: 3,
+            secs: 10.0,
+            vol: 12,
+            mic: "Test".into(),
+            mic_sr: 48_000,
+            when: 1,
+            file: None,
+        }
+    }
+
+    /// Levels that read as the room's response `level` at `hz` (undoes the 3 dB per octave).
+    fn raw(hz: f64, level: f64) -> f64 {
+        level - 10.0 * (hz / 1000.0).log10()
+    }
+
+    /// Six bands from 100 Hz to 3.2 kHz, flat (0 dB) except for what `f` adds.
+    fn room(f: impl Fn(f64) -> f64) -> Curve {
+        let hz = [63.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0];
+        let rows: Vec<_> = hz.iter().map(|&h| (h, raw(h, f(h)), raw(h, f(h)), 0.5)).collect();
+        curve(&rows)
+    }
+
+    #[test]
+    fn a_boost_in_the_bass_counts_and_the_rest_does_not() {
+        let before = room(|_| 0.0);
+        let after = room(|h| if h < 70.0 { 4.0 } else { 0.0 });
+        let c = compare(&before, &after, Which::TrueplayOn);
+        let counted: Vec<f64> = c.bands.iter().filter(|b| b.counts).map(|b| b.hz).collect();
+        assert_eq!(counted, vec![63.0]);
+        assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, the rest is the same within the wobble.");
+    }
+
+    #[test]
+    fn quieter_and_louder_are_told_apart_and_neighbours_join() {
+        let before = room(|_| 0.0);
+        let after = room(|h| if h == 63.0 || h == 100.0 { -3.0 } else if h == 3200.0 { 2.0 } else { 0.0 });
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert_eq!(
+            c.changes(),
+            vec![
+                Change { from_hz: 63.0, to_hz: 100.0, db: -3.0, louder: false },
+                Change { from_hz: 3200.0, to_hz: 3200.0, db: 2.0, louder: true }
+            ]
+        );
+        assert_eq!(c.summary(), "Bass from 63 Hz to 100 Hz is 3 dB quieter and Treble around 3.2 kHz is 2 dB louder, the rest is the same within the wobble.");
+    }
+
+    #[test]
+    fn nothing_counts_when_nothing_changed() {
+        let a = room(|_| 0.0);
+        let c = compare(&a, &a, Which::TrueplayOn);
+        assert!(c.changes().is_empty());
+        assert!(c.summary().starts_with("No difference beyond the wobble"));
+    }
+
+    #[test]
+    fn exactly_the_wobble_does_not_count_just_over_does() {
+        // wobbles of 1.5 and 2.0 combine to exactly 2.5
+        assert!(!counts(2.5, 1.5f64.hypot(2.0), 20.0, 20.0));
+        assert!(!counts(-2.5, 1.5f64.hypot(2.0), 20.0, 20.0));
+        assert!(counts(2.51, 1.5f64.hypot(2.0), 20.0, 20.0));
+        assert!(counts(-2.51, 1.5f64.hypot(2.0), 20.0, 20.0));
+    }
+
+    #[test]
+    fn a_tiny_wobble_still_needs_half_a_decibel() {
+        assert!(!counts(0.49, 0.01, 20.0, 20.0));
+        assert!(counts(0.5, 0.01, 20.0, 20.0));
+    }
+
+    #[test]
+    fn a_band_buried_in_room_noise_never_counts() {
+        assert!(!counts(6.0, 0.1, 5.9, 20.0));
+        assert!(!counts(6.0, 0.1, 20.0, 5.9));
+        assert!(!counts(6.0, 0.1, f64::NAN, 20.0));
+    }
+
+    #[test]
+    fn the_wobbles_of_both_measurements_are_combined() {
+        // 2 dB apart: one wobble of 1.5 alone would let it count, 1.5 and 2.0 together (2.5) do not
+        let mut before = room(|_| 0.0);
+        let mut after = room(|h| if h == 400.0 { 2.0 } else { 0.0 });
+        let at = |c: &mut Curve, ci: f64| c.bands.iter_mut().for_each(|b| b.ci_db = ci);
+        at(&mut before, 1.5);
+        at(&mut after, 2.0);
+        assert!(compare(&before, &after, Which::TrueplayOn).bands.iter().all(|b| !b.counts));
+        at(&mut before, 0.5);
+        at(&mut after, 0.5);
+        assert!(compare(&before, &after, Which::TrueplayOn).bands.iter().any(|b| b.counts));
+    }
+
+    #[test]
+    fn a_louder_second_run_is_not_a_change_of_the_room() {
+        let before = room(|_| 0.0);
+        let after = room(|_| 5.0);
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert!((c.overall_db - 5.0).abs() < 1e-9);
+        assert!(c.changes().is_empty());
+    }
+
+    #[test]
+    fn the_room_only_choice_looks_at_the_trueplay_off_levels() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 0.0);
+        // only the Trueplay-on level of the 400 Hz band moves
+        for b in after.bands.iter_mut().filter(|b| b.hz == 400.0) {
+            b.on_db += 4.0;
+        }
+        assert_eq!(compare(&before, &after, Which::TrueplayOn).changes().len(), 1);
+        assert!(compare(&before, &after, Which::RoomOnly).changes().is_empty());
+    }
+
+    #[test]
+    fn a_file_without_a_noise_check_cannot_be_judged() {
+        let before = room(|_| 0.0);
+        let mut after = room(|h| if h == 400.0 { 6.0 } else { 0.0 });
+        after.bands.iter_mut().for_each(|b| b.ci_db = f64::NAN);
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert!(c.cannot_judge());
+        assert!(c.changes().is_empty());
+        assert!(c.summary().contains("older version"));
+    }
+
+    #[test]
+    fn only_bands_in_both_are_compared() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 0.0);
+        after.bands.retain(|b| b.hz != 63.0);
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert_eq!(c.bands.len(), 6);
+        let none = compare(&before, &curve(&[(5000.0, 0.0, 0.0, 0.5)]), Which::TrueplayOn);
+        assert!(none.summary().contains("nothing to compare"));
+    }
+}

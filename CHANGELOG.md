@@ -2,6 +2,17 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### New
+
+- **Compare two measurements.** `sonostune compare` shows what changed between your two newest measurements, for example before and after you moved the sofa. Give it two files to pick which ones, or add `--room-only` to compare the room itself (Trueplay off). It says in one sentence what got louder or quieter, and only counts a difference that is bigger than the measurements' own wobble. It only reads saved files, so it never plays a sound. Measurements from 0.1.1 work too.
+- **Compare in the window.** In the measure section, pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+
+### Better
+
+- **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next.
+
 ## 0.2.0 (2026-12-07)
 
 ### New

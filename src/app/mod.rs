@@ -8,6 +8,8 @@ pub mod playback;
 pub mod ports;
 
 #[cfg(feature = "measure")]
+pub mod compare;
+#[cfg(feature = "measure")]
 pub mod measure;
 
 #[cfg(test)]

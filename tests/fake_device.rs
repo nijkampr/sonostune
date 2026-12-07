@@ -693,6 +693,9 @@ mod measuring {
         fn curves(&self, _: usize) -> Vec<Curve> {
             Vec::new()
         }
+        fn load_curve(&self, _: &std::path::Path) -> sonostune::R<Curve> {
+            panic!("nothing should be loaded")
+        }
     }
 
     fn try_measure(sp: &UpnpSpeaker, force: bool) -> String {

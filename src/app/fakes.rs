@@ -376,4 +376,8 @@ impl super::ports::CurveStore for MemStore {
     fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve> {
         self.curves.lock().unwrap().iter().rev().take(max).cloned().collect()
     }
+    fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
+        let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();
+        found.ok_or_else(|| format!("can't find the measurement {}", path.display()).into())
+    }
 }
