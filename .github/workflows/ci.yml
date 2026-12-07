@@ -1,66 +1,160 @@
 name: ci
 
+# main on push; everything else through its pull request, so a PR doesn't
+# run twice (macOS runners are scarce). Pull requests always run, so the
+# required ci-ok check always reports, also for a change to the docs only.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  workflow_dispatch:
 
-# a newer push to the same branch makes the older run pointless
 # CI only needs to read the code, also for pull requests from forks
 permissions:
   contents: read
 
+# a newer push to the same branch or pull request makes the older run pointless
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # Does this pull request touch anything but the docs? Reads the list of
+  # changed files only, never the code itself.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          # not a pull request, or GitHub can't list the files: check everything
+          if [ -z "$PR" ] || ! files=$(gh pr diff "$PR" --repo "$REPO" --name-only); then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$files"
+          if echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Linux goes first: it's quick and plentiful, and checks every build option.
+  # Windows (and macOS on main) only start once it's green.
+  linux:
+    name: test (ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # one name for CI, whatever the job is called; the OS is in the key too
+          shared-key: ci
           # only main writes the cache, so branches don't crowd it out
           save-if: ${{ github.ref == 'refs/heads/main' }}
-
       - name: Linux packages and a fast linker
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev mold clang
           echo "RUSTFLAGS=-C linker=clang -C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+
+      - name: Tests, everything on
+        run: cargo test --locked --all-features
+
+      # every build option, smallest first so each step reuses the last one's work
+      - name: Clippy, every build option
+        run: |
+          for f in "--no-default-features" "--no-default-features --features measure" "--no-default-features --features gui" "--no-default-features --features spectrum" "" "--all-features"; do
+            echo "== ${f:-default}"
+            cargo clippy --locked $f --all-targets -- -D warnings
+          done
+
+  # macOS runners are scarce on GitHub, so pull requests don't wait for one:
+  # macOS runs after the merge, on every push to main (and in the release).
+  # The Mac-only code is small (the microphone, the app bundle) and gets
+  # built on a Mac every day anyway.
+  test:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest"]') || fromJSON('["macos-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Fast linker on Windows
         if: runner.os == 'Windows'
         shell: bash
         run: echo "RUSTFLAGS=-C linker=rust-lld" >> "$GITHUB_ENV"
 
       - name: Tests, everything on
-        run: cargo test --all-features
-
+        run: cargo test --locked --all-features
       - name: Clippy
-        if: runner.os != 'Linux'
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
-      # every build option, smallest first so each step reuses the last one's work
-      - name: Clippy, every build option
-        if: runner.os == 'Linux'
+  # known security holes in the crates we use (RustSec). Not a required check:
+  # an advisory can land any day, and shouldn't block an unrelated change.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-audit
+      - run: cargo audit
+
+  # The one required check in the ruleset: green when every job above passed,
+  # or had nothing to check (a docs-only change). Anything else is red.
+  # Tip: re-run the newest run only; re-running an older one cancels it.
+  ci-ok:
+    # not in a cancelled run: a newer run replaces it and reports instead
+    if: ${{ !cancelled() }}
+    needs: [changes, linux, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          for f in "--no-default-features" "--no-default-features --features measure" "--no-default-features --features gui" "--no-default-features --features spectrum" "" "--all-features"; do
-            echo "== ${f:-default}"
-            cargo clippy $f --all-targets -- -D warnings
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done

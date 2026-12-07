@@ -186,6 +186,13 @@ pub fn db(p: f64) -> f64 {
     10.0 * (p + 1e-30).log10()
 }
 
+/// A band level as the room's response: `band_power` is an average density,
+/// so with pink noise it falls 3 dB per octave even in a flat room. This adds
+/// that back, relative to 1 kHz, so a flat room reads flat.
+pub fn room_db(hz: f64, level_db: f64) -> f64 {
+    level_db + 10.0 * (hz / 1000.0).log10()
+}
+
 /// 1/6-octave band centres from 50 Hz up to `HIGHEST_HZ` (and below Nyquist).
 pub fn band_centres(sr: u32) -> Vec<f64> {
     (-26..=30)

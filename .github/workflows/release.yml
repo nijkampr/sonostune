@@ -7,14 +7,17 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# the builds only read; publish alone may write the release
 permissions:
-  contents: write
+  contents: read
 
 # one release build per tag at a time; never cancel a tag's release halfway
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Release builds start clean, without the CI cache: they're rare, and what
+# people download shouldn't depend on anything a branch could have cached.
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
@@ -24,15 +27,17 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
       - name: Build for Apple Silicon and Intel
         run: |
-          cargo build --release --target aarch64-apple-darwin
-          cargo build --release --target x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
       - name: Make sonostune.app
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
@@ -43,7 +48,7 @@ jobs:
           sed "s/VERSION/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           codesign --force --deep --sign - "$app"
           cd dist && ditto -c -k --keepParent sonostune.app sonostune-macos.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
           path: dist/sonostune-macos.zip
@@ -52,18 +57,21 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - name: Build
         shell: bash
-        run: RUSTFLAGS="-C linker=rust-lld" cargo build --release
+        run: RUSTFLAGS="-C linker=rust-lld" cargo build --locked --release
       - name: Zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
           Compress-Archive -Path target/release/sonostune.exe, README.md, LICENSE -DestinationPath dist/sonostune-windows.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
           path: dist/sonostune-windows.zip
@@ -73,18 +81,21 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev mold clang
       - name: Build
-        run: RUSTFLAGS="-C linker=clang -C link-arg=-fuse-ld=mold" cargo build --release
+        run: RUSTFLAGS="-C linker=clang -C link-arg=-fuse-ld=mold" cargo build --locked --release
       - name: Pack
         run: |
           mkdir -p dist/sonostune
           cp target/release/sonostune README.md LICENSE dist/sonostune/
           tar -C dist -czf dist/sonostune-linux-x86_64.tar.gz sonostune
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: dist/sonostune-linux-x86_64.tar.gz
@@ -93,12 +104,25 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     needs: [macos, windows, linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the provenance
+      attestations: write # store it
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - name: Checksums
+        run: cd dist && sha256sum sonostune-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # proof that these files were built here, from this tag:
+      # gh attestation verify <file> --repo ${{ github.repository }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/sonostune-*
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: dist/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
