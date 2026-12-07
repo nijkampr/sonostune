@@ -89,6 +89,32 @@ pub trait QueueSpeaker: Speaker {
     fn add_item_to_queue(&self, item: &Media) -> R<()>;
     /// Switch the speaker to its queue, from the first track, and play.
     fn play_queue(&self) -> R<()>;
+    /// `count` tracks of the queue from track `start` (counted from 1), asked
+    /// fresh, with how many there are and the speaker's number for this state
+    /// of the queue (the update id).
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage>;
+    /// The number of the track playing, when the speaker is playing from its queue.
+    fn current_track(&self) -> R<Option<usize>>;
+    /// Take `count` tracks out from track `first` on (counted from 1). `update_id` is
+    /// the one the last read gave: a queue that changed since is refused, with a
+    /// `SaidNo`, instead of the wrong tracks going.
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()>;
+    /// Move `count` tracks from track `first` on to in front of track `before`,
+    /// counted in the queue as it is before the move. Refused like `remove_tracks`.
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()>;
+    /// Switch the speaker to its queue, at this track (counted from 1), and play.
+    fn play_track(&self, number: usize) -> R<()>;
+    /// Keep the queue as a Sonos playlist with this name.
+    fn save_queue(&self, name: &str) -> R<()>;
+}
+
+/// One read of the queue.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueuePage {
+    pub tracks: Vec<TrackInfo>,
+    /// How many tracks the queue holds, of which this page is a part.
+    pub total: usize,
+    pub update_id: u64,
 }
 
 /// The alarms the speakers share. Every speaker in the house keeps the same
