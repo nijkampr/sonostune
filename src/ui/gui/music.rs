@@ -274,8 +274,11 @@ impl Music {
             if c.truncated {
                 ui.label(mono_sized(format!("showing the first {} of {}.", c.nodes.len(), c.total), 10.0).color(MUTED));
             }
+            if c.elsewhere > 0 {
+                ui.label(mono_sized(musicserver::elsewhere_note(c.elsewhere, &server), 10.0).color(MUTED));
+            }
             if c.skipped > 0 {
-                ui.label(mono_sized(format!("{} items are left out: video, pictures or songs on another machine.", c.skipped), 10.0).color(MUTED));
+                ui.label(mono_sized(format!("{} items are left out: video or pictures.", c.skipped), 10.0).color(MUTED));
             }
         }
         if back {

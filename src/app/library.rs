@@ -8,7 +8,7 @@
 use super::ports::{MediaServer, QueueSpeaker, SaidNo, Servers};
 use super::queue::{self, Mode, Replacing};
 use crate::domain::library::pick_by;
-use crate::domain::musicserver::{self, Node, Server, Track};
+use crate::domain::musicserver::{self, elsewhere_note, Node, Server, Track};
 use crate::domain::now::clean_text;
 use crate::domain::Media;
 use crate::R;
@@ -58,6 +58,8 @@ pub struct Children {
     pub total: usize,
     /// Things that aren't songs we can play (video, pictures).
     pub skipped: usize,
+    /// Songs left out because the server gave their addresses on another machine than its own.
+    pub elsewhere: usize,
     /// The server has more than we read.
     pub truncated: bool,
 }
@@ -91,6 +93,7 @@ fn children_until(ms: &dyn MediaServer, id: &str, until: Option<Instant>) -> R<C
         }
         first = now;
         out.skipped += page.skipped;
+        out.elsewhere += page.elsewhere;
         out.nodes.extend(page.nodes);
         out.total = out.total.max(page.total);
         // the server's own count says where the next page starts: some may have been left out
@@ -163,6 +166,8 @@ pub struct Songs {
     pub tracks: Vec<Track>,
     /// Things that were not songs the speaker can play.
     pub left_out: usize,
+    /// Songs left out because the server gave their addresses on another machine than its own.
+    pub elsewhere: usize,
     /// There were more songs than we take (or folders too deep): this is the first part.
     pub more: bool,
 }
@@ -184,6 +189,7 @@ pub fn songs_within(ms: &dyn MediaServer, folder: &str, limit: Duration) -> R<So
 fn walk(ms: &dyn MediaServer, id: &str, depth: usize, out: &mut Songs, opened: &mut usize, until: Instant) -> R<()> {
     let kids = children_until(ms, id, Some(until))?;
     out.left_out += kids.skipped;
+    out.elsewhere += kids.elsewhere;
     out.more |= kids.truncated;
     for n in kids.nodes {
         if out.tracks.len() >= MOST_SONGS {
@@ -213,18 +219,22 @@ pub struct Playable {
     pub more: bool,
     /// The server it comes from.
     pub from: String,
+    /// What to say when songs were left out for their addresses (see `elsewhere_note`).
+    pub elsewhere: Option<String>,
 }
 
 pub fn prepare(ms: &dyn MediaServer, target: Target) -> R<Playable> {
     let from = clean_text(&ms.server().name);
     match target {
-        Target::Track(t) => Ok(Playable { title: clean_text(&t.title), tracks: vec![t], one: true, left_out: 0, more: false, from }),
+        Target::Track(t) => Ok(Playable { title: clean_text(&t.title), tracks: vec![t], one: true, left_out: 0, more: false, from, elsewhere: None }),
         Target::Folder { id, title } => {
             let s = songs(ms, &id)?;
+            let elsewhere = (s.elsewhere > 0).then(|| elsewhere_note(s.elsewhere, ms.server()));
             if s.tracks.is_empty() {
-                return Err(format!("There are no songs in \"{title}\" that the speaker can play. Pick another folder: run sonostune library to look around.").into());
+                let why = elsewhere.map(|e| format!(" {e}")).unwrap_or_default();
+                return Err(format!("There are no songs in \"{title}\" that the speaker can play.{why} Pick another folder: run sonostune library to look around.").into());
             }
-            Ok(Playable { title, tracks: s.tracks, one: false, left_out: s.left_out, more: s.more, from })
+            Ok(Playable { title, tracks: s.tracks, one: false, left_out: s.left_out, more: s.more, from, elsewhere })
         }
     }
 }
@@ -249,6 +259,7 @@ pub struct Done {
     pub left_out: usize,
     pub more: bool,
     pub from: String,
+    pub elsewhere: Option<String>,
 }
 
 impl Done {
@@ -261,7 +272,10 @@ impl Done {
             (false, Mode::Add) => format!("Added {n} from \"{}\" to the end of the queue in {}. What was playing carries on.", clean_text(&self.title), self.room),
         };
         if self.left_out > 0 {
-            s += &format!(" Left out: {} {} the speaker can't play (video, pictures or songs kept on another machine).", self.left_out, if self.left_out == 1 { "thing" } else { "things" });
+            s += &format!(" Left out: {} {} the speaker can't play (video or pictures).", self.left_out, if self.left_out == 1 { "thing" } else { "things" });
+        }
+        if let Some(e) = &self.elsewhere {
+            s += &format!(" {e}");
         }
         if self.more {
             s += &format!(" That is the first {MOST_SONGS} songs: there are more than the speaker's queue should hold.");
@@ -286,7 +300,7 @@ fn sentence<E: std::fmt::Display + ?Sized>(e: &E) -> String {
 pub fn start(sp: &dyn QueueSpeaker, what: &Playable, mode: Mode, agreed: bool) -> R<Started> {
     let room = sp.player().room.clone();
     let name = clean_text(&what.title);
-    let done = |direct| Done { room: room.clone(), title: what.title.clone(), tracks: what.tracks.len(), mode, direct, left_out: what.left_out, more: what.more, from: what.from.clone() };
+    let done = |direct| Done { room: room.clone(), title: what.title.clone(), tracks: what.tracks.len(), mode, direct, left_out: what.left_out, more: what.more, from: what.from.clone(), elsewhere: what.elsewhere.clone() };
     if what.one && mode == Mode::Replace {
         // an answer of no from the speaker: the usual advice (sign in to a music service) doesn't fit a music server
         sp.play_media(&media(&what.tracks[0])).map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
@@ -495,6 +509,25 @@ mod tests {
     }
 
     #[test]
+    fn songs_on_another_machine_are_explained_and_a_folder_of_only_those_says_so() {
+        let s = nas();
+        s.put("far", vec![]);
+        s.put("0", vec![folder("far", "Far", FolderKind::Album)]);
+        s.say_elsewhere("far", 2);
+        let e = prepare(&s, resolve(&s, "Far").unwrap()).unwrap_err().to_string();
+        assert!(e.contains("no songs in \"Far\"") && e.contains("2 songs were left out") && e.contains("another machine") && e.contains("192.0.2.50"), "{e}");
+        s.put("mixed", vec![song("m1", "Here")]);
+        s.put("0", vec![folder("mixed", "Mixed", FolderKind::Album)]);
+        s.say_elsewhere("mixed", 1);
+        let p = prepare(&s, resolve(&s, "Mixed").unwrap()).unwrap();
+        let note = p.elsewhere.clone().unwrap();
+        assert!(note.starts_with("1 song was left out") && note.contains("base address setting"), "{note}");
+        let sp = FakeSpeaker::new();
+        let Started::Done(d) = start(&sp, &p, Mode::Replace, true).unwrap() else { panic!() };
+        assert!(d.words().contains(&note), "{}", d.words());
+    }
+
+    #[test]
     fn a_folder_with_no_songs_is_refused_with_what_to_do() {
         let s = nas();
         let e = prepare(&s, resolve(&s, "Empty").unwrap()).unwrap_err().to_string();
@@ -602,8 +635,8 @@ mod tests {
 
     #[test]
     fn what_was_left_out_and_cut_is_said() {
-        let d = Done { room: "Kitchen".into(), title: "T".into(), tracks: 500, mode: Mode::Replace, direct: false, left_out: 2, more: true, from: "S".into() };
+        let d = Done { room: "Kitchen".into(), title: "T".into(), tracks: 500, mode: Mode::Replace, direct: false, left_out: 2, more: true, from: "S".into(), elsewhere: Some("1 song was left out: X.".into()) };
         let w = d.words();
-        assert!(w.contains("Left out: 2 things") && w.contains("first 500 songs"), "{w}");
+        assert!(w.contains("Left out: 2 things") && w.contains("first 500 songs") && w.contains("1 song was left out: X."), "{w}");
     }
 }

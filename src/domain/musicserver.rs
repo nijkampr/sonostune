@@ -109,6 +109,27 @@ pub struct Listing {
     pub total: usize,
     /// How many of the returned things were left out because they aren't songs we can play.
     pub skipped: usize,
+    /// How many songs were left out because the server gave their addresses on another machine than its own.
+    pub elsewhere: usize,
+}
+
+impl Server {
+    /// Its address without the port.
+    pub fn host(&self) -> &str {
+        self.address.rsplit_once(':').map_or(self.address.as_str(), |(h, _)| h)
+    }
+}
+
+/// What to tell when songs were left out because the server gave their addresses on another machine.
+pub fn elsewhere_note(n: usize, server: &Server) -> String {
+    format!(
+        "{n} {} left out: {} gave {} addresses on another machine, and we don't send those to the speaker. Check {}'s network or base address setting so it uses this address: {}.",
+        if n == 1 { "song was" } else { "songs were" },
+        server.name,
+        if n == 1 { "its song" } else { "song" },
+        server.name,
+        server.host()
+    )
 }
 
 /// The shortest text for a time: 3:21, or 1:02:03.
@@ -180,6 +201,15 @@ mod tests {
         assert!(step(&l, "metal").unwrap_err().contains("\"metal\""));
         assert!(step(&[], "x").unwrap_err().contains("nothing here"));
         assert!(step(&l, "9").unwrap_err().contains("number 9"));
+    }
+
+    #[test]
+    fn songs_on_another_machine_are_explained_with_what_to_do() {
+        let s = Server { name: "Jellyfin".into(), address: "192.168.1.5:8096".into(), ..Default::default() };
+        let one = elsewhere_note(1, &s);
+        assert!(one.starts_with("1 song was left out") && one.contains("another machine") && one.contains("base address setting") && one.contains("192.168.1.5"), "{one}");
+        assert!(elsewhere_note(4, &s).starts_with("4 songs were left out"));
+        assert_eq!(s.host(), "192.168.1.5");
     }
 
     #[test]

@@ -424,8 +424,10 @@ struct MusicListing {
     items: Vec<MusicItem>,
     /// How many things the server says the folder holds.
     total: usize,
-    /// Things left out because they aren't songs the speaker can play (video, pictures, addresses on another machine).
+    /// Things left out because they aren't songs the speaker can play (video, pictures).
     skipped: usize,
+    /// Songs left out because the server gave their addresses on another machine than its own.
+    elsewhere: usize,
     /// The server holds more than was read.
     truncated: bool,
 }
@@ -463,9 +465,10 @@ pub fn music_listing(server: &Server, view: &View) -> String {
             items: children.nodes.iter().enumerate().map(|(i, n)| music_item(i, n)).collect(),
             total: children.total,
             skipped: children.skipped,
+            elsewhere: children.elsewhere,
             truncated: children.truncated,
         },
-        View::Song(t) => MusicListing { server: who, folder: None, items: vec![music_item(0, &Node::Track(t.clone()))], total: 1, skipped: 0, truncated: false },
+        View::Song(t) => MusicListing { server: who, folder: None, items: vec![music_item(0, &Node::Track(t.clone()))], total: 1, skipped: 0, elsewhere: 0, truncated: false },
     })
 }
 
@@ -962,7 +965,7 @@ mod tests {
         let view = music::look(&s, None, None).unwrap();
         assert_eq!(
             music_listing(&s.info(), &view),
-            r#"{"version":1,"server":{"name":"Synology","address":"192.0.2.50:8200"},"folder":{"id":"0","title":"Synology"},"items":[{"number":1,"id":"c1","title":"Abbey Road","kind":"album","artist":null,"album":null,"track_number":null,"duration_s":null,"count":17},{"number":2,"id":"t1","title":"Come Together","kind":"song","artist":"Beatles","album":null,"track_number":1,"duration_s":259,"count":null}],"total":2,"skipped":0,"truncated":false}"#
+            r#"{"version":1,"server":{"name":"Synology","address":"192.0.2.50:8200"},"folder":{"id":"0","title":"Synology"},"items":[{"number":1,"id":"c1","title":"Abbey Road","kind":"album","artist":null,"album":null,"track_number":null,"duration_s":null,"count":17},{"number":2,"id":"t1","title":"Come Together","kind":"song","artist":"Beatles","album":null,"track_number":1,"duration_s":259,"count":null}],"total":2,"skipped":0,"elsewhere":0,"truncated":false}"#
         );
         // a path that leads to one song: no folder, that song is the only item
         let view = music::look(&s, Some("2"), None).unwrap();

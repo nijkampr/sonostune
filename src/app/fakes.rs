@@ -971,6 +971,8 @@ pub struct FakeMediaServer {
     missing: Mutex<Vec<String>>,
     /// Every question: (folder, start, count).
     asked: Mutex<Vec<(String, usize, usize)>>,
+    /// Folders whose answers say this many songs were left out for their addresses.
+    elsewhere: Mutex<BTreeMap<String, usize>>,
 }
 
 impl FakeMediaServer {
@@ -986,6 +988,9 @@ impl FakeMediaServer {
     }
     pub fn say_no_total(&self) {
         self.unknown_total.store(true, Ordering::SeqCst);
+    }
+    pub fn say_elsewhere(&self, folder: &str, n: usize) {
+        self.elsewhere.lock().unwrap().insert(folder.into(), n);
     }
     pub fn ignore_start(&self) {
         self.ignores_start.store(true, Ordering::SeqCst);
@@ -1021,7 +1026,8 @@ impl MediaServer for FakeMediaServer {
         let start = if self.ignores_start.load(Ordering::SeqCst) { 0 } else { start };
         let nodes: Vec<Node> = all.iter().skip(start).take(n).cloned().collect();
         let total = if self.unknown_total.load(Ordering::SeqCst) { 0 } else { all.len() };
-        Ok(Listing { returned: nodes.len(), nodes, total, skipped: 0 })
+        let elsewhere = if start == 0 { self.elsewhere.lock().unwrap().get(id).copied().unwrap_or(0) } else { 0 };
+        Ok(Listing { returned: nodes.len(), nodes, total, skipped: 0, elsewhere })
     }
 }
 

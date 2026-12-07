@@ -1015,8 +1015,11 @@ fn music_table(server: &Server, path: &str, view: &music::View) -> String {
     if children.truncated {
         out += &format!("\n  Showing the first {} of {}.\n", children.nodes.len(), children.total);
     }
+    if children.elsewhere > 0 {
+        out += &format!("\n  {}\n", musicserver::elsewhere_note(children.elsewhere, server));
+    }
     if children.skipped > 0 {
-        out += &format!("\n  Left out: {} {} that aren't songs on this server (video, pictures or links to other machines).\n", children.skipped, if children.skipped == 1 { "thing" } else { "things" });
+        out += &format!("\n  Left out: {} {} that aren't songs (video or pictures).\n", children.skipped, if children.skipped == 1 { "thing" } else { "things" });
     }
     if !children.nodes.is_empty() {
         let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };

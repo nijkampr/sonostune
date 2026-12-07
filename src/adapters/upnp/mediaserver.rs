@@ -6,6 +6,9 @@
 //! name is cut short and cleaned, an address must be plain http(s), and the description we
 //! hand the speaker is built here from the fields we read, never copied from the server.
 
+use std::collections::HashMap;
+use std::net::{IpAddr, ToSocketAddrs};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::discovery::{msearch, Answer};
@@ -39,7 +42,7 @@ impl Servers for UpnpServers {
     }
 
     fn open(&self, server: &Server) -> Box<dyn MediaServer> {
-        Box::new(UpnpMediaServer { server: server.clone() })
+        Box::new(UpnpMediaServer::new(server.clone()))
     }
 }
 
@@ -158,14 +161,60 @@ fn resolve(address: &str, path: &str, base: Option<&(String, String)>, url: &str
     Some(format!("{dir}{url}"))
 }
 
+/// The most time looking up the names a server's song addresses use may take, all together.
+const LOOKUP_BUDGET: Duration = Duration::from_secs(8);
+/// The most time one name may take.
+const LOOKUP_ONE: Duration = Duration::from_secs(3);
+
 pub struct UpnpMediaServer {
     server: Server,
+    /// What each name in a song address turned out to be: this server's machine or not. Looked up once per name.
+    names: Mutex<HashMap<String, bool>>,
+    /// The time spent looking names up so far.
+    spent: Mutex<Duration>,
 }
 
 impl UpnpMediaServer {
     pub fn new(server: Server) -> Self {
-        UpnpMediaServer { server }
+        UpnpMediaServer { server, names: Mutex::default(), spent: Mutex::default() }
     }
+
+    /// Whether a song address with this host is on the server's own machine: the same address, or a name
+    /// that turns into it (servers write their own name in song addresses when they have a base address set).
+    /// A name is looked up once, within the time left for lookups; out of time it counts as another machine.
+    fn is_mine(&self, host: &str) -> bool {
+        let mine = endpoint(&self.server.address).0;
+        if host.eq_ignore_ascii_case(mine) {
+            return true;
+        }
+        if host.parse::<IpAddr>().is_ok() || host.is_empty() {
+            return false;
+        }
+        let key = host.to_lowercase();
+        if let Some(known) = self.names.lock().unwrap().get(&key) {
+            return *known;
+        }
+        let left = LOOKUP_BUDGET.saturating_sub(*self.spent.lock().unwrap());
+        let started = Instant::now();
+        let answer = resolves_to(host, mine, left.min(LOOKUP_ONE));
+        *self.spent.lock().unwrap() += started.elapsed();
+        self.names.lock().unwrap().insert(key, answer);
+        answer
+    }
+}
+
+/// Whether `name` turns into the address `mine` (one of its answers is enough), in no more than `within`.
+fn resolves_to(name: &str, mine: &str, within: Duration) -> bool {
+    if within.is_zero() {
+        return false;
+    }
+    let Ok(mine) = mine.parse::<IpAddr>() else { return false };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let name = name.to_string();
+    std::thread::spawn(move || {
+        let _ = tx.send((name.as_str(), 0).to_socket_addrs().map(|a| a.map(|s| s.ip()).collect::<Vec<_>>()).unwrap_or_default());
+    });
+    rx.recv_timeout(within).is_ok_and(|ips| ips.contains(&mine))
 }
 
 impl MediaServer for UpnpMediaServer {
@@ -177,7 +226,7 @@ impl MediaServer for UpnpMediaServer {
         let count = count.clamp(1, MOST_PAGE);
         let args = browse_args(id, start, count);
         let body = soap_to(&self.server.address, &self.server.control, &self.server.service, "Browse", &args).map_err(|e| said_no(&self.server.name, e))?;
-        listing(&body, count, endpoint(&self.server.address).0)
+        listing(&body, count, &|host| self.is_mine(host))
     }
 }
 
@@ -202,25 +251,34 @@ fn said_no(name: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn s
 }
 
 /// The answer to a Browse as a page. `max` is what was asked for: a server that sends more is cut short.
-pub fn listing(body: &str, max: usize, host: &str) -> R<Listing> {
+pub fn listing(body: &str, max: usize, mine: &dyn Fn(&str) -> bool) -> R<Listing> {
     let didl = tag(body, "Result").ok_or("no <Result> in the Browse reply")?;
     let mut all = blocks(&didl);
     all.truncate(max);
     let mut out = Listing { returned: all.len(), ..Default::default() };
     for b in all {
-        match node(b, host) {
-            Some(n) => out.nodes.push(n),
-            None => out.skipped += 1,
+        match node(b, mine) {
+            Ok(n) => out.nodes.push(n),
+            Err(Skip::Elsewhere) => out.elsewhere += 1,
+            Err(Skip::Other) => out.skipped += 1,
         }
     }
     out.total = tag(body, "TotalMatches").and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
     Ok(out)
 }
 
-/// What one <item> or <container> is, or None when it isn't something we can show or play.
-fn node(block: &str, host: &str) -> Option<Node> {
+/// Why something in a listing isn't shown.
+enum Skip {
+    /// Not something we can show or play: video, a picture, no address.
+    Other,
+    /// A song whose address is on another machine than the server.
+    Elsewhere,
+}
+
+/// What one <item> or <container> is, or why it isn't something we can show or play.
+fn node(block: &str, mine: &dyn Fn(&str) -> bool) -> Result<Node, Skip> {
     let open = block.split('>').next().unwrap_or("");
-    let id = attr(open, "id").filter(|i| !i.is_empty() && i.chars().count() <= LONGEST && !i.chars().any(char::is_control))?;
+    let id = attr(open, "id").filter(|i| !i.is_empty() && i.chars().count() <= LONGEST && !i.chars().any(char::is_control)).ok_or(Skip::Other)?;
     let text = |name: &str| tag_raw(block, name).map(|t| clean_text(&decode(t)).chars().take(LONGEST).collect::<String>()).unwrap_or_default();
     let class = text("upnp:class");
     let title = Some(text("dc:title")).filter(|t| !t.is_empty()).unwrap_or_else(|| "(no name)".into());
@@ -232,12 +290,16 @@ fn node(block: &str, host: &str) -> Option<Node> {
             c if c.contains("genre") => FolderKind::Genre,
             _ => FolderKind::Folder,
         };
-        return Some(Node::Folder(Folder { id, title, kind, count: attr(open, "childCount").and_then(|c| c.trim().parse().ok()) }));
+        return Ok(Node::Folder(Folder { id, title, kind, count: attr(open, "childCount").and_then(|c| c.trim().parse().ok()) }));
     }
     if !(class.is_empty() || class == "object.item" || class.starts_with("object.item.audioItem")) {
-        return None;
+        return Err(Skip::Other);
     }
-    let (uri, protocol, duration) = playable(block, host)?;
+    let (uri, protocol, duration) = match playable(block, mine) {
+        Res::Found(u, p, d) => (u, p, d),
+        Res::Elsewhere => return Err(Skip::Elsewhere),
+        Res::Nothing => return Err(Skip::Other),
+    };
     let artist = Some(text("dc:creator")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("upnp:artist"));
     let mut t = Track {
         id,
@@ -251,14 +313,23 @@ fn node(block: &str, host: &str) -> Option<Node> {
         meta: String::new(),
     };
     t.meta = didl_music(&t);
-    Some(Node::Track(t))
+    Ok(Node::Track(t))
+}
+
+/// What an item's addresses came to.
+enum Res {
+    Found(String, String, Option<Duration>),
+    /// Audio at plain http(s) addresses, but none of them on the server's own machine.
+    Elsewhere,
+    Nothing,
 }
 
 /// The address, kind and length of the best <res> of an item: one that is audio, plain http(s) and on the
 /// server's own machine (an address on another machine is not the server's music, and the speaker would be sent there).
 /// A raw PCM stream the server makes up on the fly (audio/L16) only counts when there is nothing else.
-fn playable(block: &str, host: &str) -> Option<(String, String, Option<Duration>)> {
+fn playable(block: &str, mine: &dyn Fn(&str) -> bool) -> Res {
     let mut best: Option<(bool, String, String, Option<Duration>)> = None;
+    let mut elsewhere = false;
     let mut from = 0;
     while let Some(i) = block[from..].find("<res") {
         let start = from + i;
@@ -274,8 +345,12 @@ fn playable(block: &str, host: &str) -> Option<(String, String, Option<Duration>
         from = start + len + end;
         let protocol = attr(open, "protocolInfo").unwrap_or_default();
         let mime = protocol.split(':').nth(2).unwrap_or("").to_lowercase();
-        let Some(uri) = good_url(&crate::adapters::upnp::xml::unescape(url)).filter(|u| url_host(u).eq_ignore_ascii_case(host)) else { continue };
+        let Some(uri) = good_url(&crate::adapters::upnp::xml::unescape(url)) else { continue };
         if !mime.starts_with("audio/") || protocol.chars().count() > LONGEST || protocol.chars().any(char::is_control) {
+            continue;
+        }
+        if !mine(url_host(&uri)) {
+            elsewhere = true;
             continue;
         }
         let duration = attr(open, "duration").and_then(|d| parse_clock(&d));
@@ -284,7 +359,11 @@ fn playable(block: &str, host: &str) -> Option<(String, String, Option<Duration>
             best = Some((raw, uri, protocol, duration));
         }
     }
-    best.map(|(_, u, p, d)| (u, p, d))
+    match best {
+        Some((_, u, p, d)) => Res::Found(u, p, d),
+        None if elsewhere => Res::Elsewhere,
+        None => Res::Nothing,
+    }
 }
 
 /// The host of an http(s) address, without user, port or path. Empty when it has none.
@@ -317,6 +396,11 @@ mod tests {
 
     const NS: &str = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"";
 
+    /// The host a test server answers as.
+    fn is(host: &'static str) -> impl Fn(&str) -> bool {
+        move |h| h.eq_ignore_ascii_case(host)
+    }
+
     fn reply(items: &str, total: Option<usize>) -> String {
         let t = total.map(|t| format!("<TotalMatches>{t}</TotalMatches>")).unwrap_or_default();
         format!("<Result>{}</Result><NumberReturned>9</NumberReturned>{t}<UpdateID>1</UpdateID>", escape(&format!("<DIDL-Lite {NS}>{items}</DIDL-Lite>")))
@@ -340,7 +424,7 @@ mod tests {
 <container id=\"c2\" parentID=\"0\"><dc:title>Beatles</dc:title><upnp:class>object.container.person.musicArtist</upnp:class></container>",
             song(1, "Come Together &amp; more", &res("http://192.0.2.5:8200/MediaItems/1.flac", "audio/flac", "0:04:19.000"))
         );
-        let p = listing(&reply(&items, Some(3)), 100, "192.0.2.5").unwrap();
+        let p = listing(&reply(&items, Some(3)), 100, &is("192.0.2.5")).unwrap();
         assert_eq!((p.returned, p.total, p.skipped, p.nodes.len()), (3, 3, 0, 3));
         let Node::Folder(f) = &p.nodes[0] else { panic!() };
         assert_eq!((f.id.as_str(), f.title.as_str(), f.kind, f.count), ("c1", "Abbey Road", FolderKind::Album, Some(12)));
@@ -358,7 +442,7 @@ mod tests {
     #[test]
     fn a_self_closing_folder_does_not_swallow_the_next_one() {
         let items = "<container id=\"c1\" parentID=\"0\"/><container id=\"c2\" parentID=\"0\"><dc:title>Two</dc:title></container>";
-        let p = listing(&reply(items, Some(2)), 100, "h").unwrap();
+        let p = listing(&reply(items, Some(2)), 100, &is("h")).unwrap();
         assert_eq!(p.nodes.iter().map(|n| n.id().to_string()).collect::<Vec<_>>(), ["c1", "c2"]);
         assert_eq!(p.nodes[0].title(), "(no name)");
         assert_eq!(p.nodes[1].title(), "Two");
@@ -373,7 +457,7 @@ mod tests {
         let empty_res = song(5, "Empty", "<res protocolInfo=\"http-get:*:audio/mpeg:*\"/>");
         let javascript = song(6, "Script", &res("javascript:alert(1)", "audio/mpeg", "0:00:01"));
         let fine = song(7, "Fine", &res("http://h/a b.mp3", "audio/mpeg", "0:00:01"));
-        let p = listing(&reply(&[video.to_string(), picture_res, ftp, no_res, empty_res, javascript, fine].concat(), Some(7)), 100, "h").unwrap();
+        let p = listing(&reply(&[video.to_string(), picture_res, ftp, no_res, empty_res, javascript, fine].concat(), Some(7)), 100, &is("h")).unwrap();
         assert_eq!((p.returned, p.skipped, p.nodes.len()), (7, 6, 1));
         let Node::Track(t) = &p.nodes[0] else { panic!() };
         assert_eq!(t.uri, "http://h/a%20b.mp3", "a space would end the address early in the speaker's list");
@@ -386,9 +470,43 @@ mod tests {
         let user = song(3, "Trick", &res("http://evil@nas.local/a.mp3", "audio/mpeg", "0:00:01"));
         let lookalike = song(4, "Lookalike", &res("http://nas.local.evil.example/a.mp3", "audio/mpeg", "0:00:01"));
         let https = song(5, "Https", &res("https://NAS.local/a.mp3", "audio/mpeg", "0:00:01"));
-        let p = listing(&reply(&[fine, other, user, lookalike, https].concat(), Some(5)), 10, "nas.local").unwrap();
+        let p = listing(&reply(&[fine, other, user, lookalike, https].concat(), Some(5)), 10, &is("nas.local")).unwrap();
         assert_eq!(p.nodes.iter().map(|n| n.title().to_string()).collect::<Vec<_>>(), ["Fine", "Https"]);
-        assert_eq!((p.returned, p.skipped), (5, 3));
+        assert_eq!((p.returned, p.skipped, p.elsewhere), (5, 0, 3), "these are not video or pictures: they are counted on their own");
+    }
+
+    fn server_at(address: &str) -> UpnpMediaServer {
+        UpnpMediaServer::new(Server { name: "Jellyfin".into(), address: address.into(), ..Default::default() })
+    }
+
+    #[test]
+    fn a_name_in_a_song_address_is_kept_when_it_turns_into_the_servers_own_address() {
+        let ms = server_at("127.0.0.1:8096");
+        assert!(ms.is_mine("127.0.0.1"));
+        assert!(ms.is_mine("localhost"), "a name that turns into this address");
+        assert!(ms.is_mine("LocalHost"), "a name is looked up once, whatever its case");
+        assert_eq!(ms.names.lock().unwrap().len(), 1);
+        assert!(!ms.is_mine("192.0.2.99"), "another address is not looked up");
+        // a name that turns into something else, or into nothing
+        let other = server_at("192.0.2.5:8096");
+        assert!(!other.is_mine("localhost"));
+        assert!(!ms.is_mine("no-such-name.invalid"));
+        assert!(!ms.is_mine(""));
+        // out of time for lookups: a name counts as another machine and nothing is asked
+        let spent = server_at("127.0.0.1:8096");
+        *spent.spent.lock().unwrap() = LOOKUP_BUDGET;
+        assert!(!spent.is_mine("localhost"));
+    }
+
+    #[test]
+    fn songs_with_a_name_for_the_server_play_and_songs_for_another_machine_are_counted_apart() {
+        let ms = server_at("127.0.0.1:8096");
+        let by_name = song(1, "By name", &res("http://localhost:8096/a.mp3", "audio/mpeg", "0:00:01"));
+        let by_ip = song(2, "By address", &res("http://127.0.0.1:8096/b.mp3", "audio/mpeg", "0:00:01"));
+        let other = song(3, "Elsewhere", &res("http://nas-two.invalid:8096/c.mp3", "audio/mpeg", "0:00:01"));
+        let p = listing(&reply(&[by_name, by_ip, other].concat(), Some(3)), 10, &|h| ms.is_mine(h)).unwrap();
+        assert_eq!(p.nodes.iter().map(|n| n.title().to_string()).collect::<Vec<_>>(), ["By name", "By address"]);
+        assert_eq!((p.skipped, p.elsewhere), (0, 1));
     }
 
     fn answer_from(n: usize) -> Answer {
@@ -431,10 +549,10 @@ mod tests {
     #[test]
     fn the_original_file_beats_a_raw_stream_the_server_makes_up() {
         let both = format!("{}{}", res("http://h/raw", "audio/L16;rate=44100;channels=2", "0:01:00"), res("http://h/orig.flac", "audio/flac", "0:01:00"));
-        let Node::Track(t) = &listing(&reply(&song(1, "T", &both), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, "T", &both), Some(1)), 10, &is("h")).unwrap().nodes[0] else { panic!() };
         assert_eq!(t.uri, "http://h/orig.flac");
         let only_raw = res("http://h/raw", "audio/L16;rate=44100;channels=2", "0:01:00");
-        let Node::Track(t) = &listing(&reply(&song(1, "T", &only_raw), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, "T", &only_raw), Some(1)), 10, &is("h")).unwrap().nodes[0] else { panic!() };
         assert_eq!(t.uri, "http://h/raw");
     }
 
@@ -442,7 +560,7 @@ mod tests {
     fn markup_in_names_cannot_add_elements_to_what_the_speaker_gets() {
         let title = "a&lt;/dc:title&gt;&lt;evil/&gt; &amp;amp; \u{202e}x";
         let tricky = "<res protocolInfo=\"http-get:*:audio/x&quot;&gt;&lt;evil/&gt;:*\" duration=\"0:00:01\">http://h/a.mp3?x=1&amp;y=\"2\"</res>";
-        let Node::Track(t) = &listing(&reply(&song(1, title, tricky), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, title, tricky), Some(1)), 10, &is("h")).unwrap().nodes[0] else { panic!() };
         assert!(!t.meta.contains("<evil/>") && !t.meta.contains('\u{202e}'), "{}", t.meta);
         assert_eq!(tag(&t.meta, "dc:title").as_deref(), Some("a</dc:title><evil/> &amp; x"));
         assert_eq!(tag(&t.meta, "res").as_deref(), Some("http://h/a.mp3?x=1&y=\"2\""));
@@ -450,22 +568,22 @@ mod tests {
 
     #[test]
     fn a_title_with_entities_is_read_once() {
-        let Node::Track(t) = &listing(&reply(&song(1, "Rock &amp;amp; Roll", &res("http://h/a.mp3", "audio/mpeg", "0:00:01")), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, "Rock &amp;amp; Roll", &res("http://h/a.mp3", "audio/mpeg", "0:00:01")), Some(1)), 10, &is("h")).unwrap().nodes[0] else { panic!() };
         assert_eq!(t.title, "Rock &amp; Roll");
     }
 
     #[test]
     fn a_server_that_sends_more_than_asked_is_cut_short() {
         let items: String = (0..10).map(|n| song(n, "T", &res("http://h/a.mp3", "audio/mpeg", "0:00:01"))).collect();
-        let p = listing(&reply(&items, Some(10)), 4, "h").unwrap();
+        let p = listing(&reply(&items, Some(10)), 4, &is("h")).unwrap();
         assert_eq!((p.returned, p.nodes.len()), (4, 4));
     }
 
     #[test]
     fn an_unknown_total_is_zero_and_a_missing_result_is_an_error() {
-        let p = listing(&reply("", None), 10, "h").unwrap();
+        let p = listing(&reply("", None), 10, &is("h")).unwrap();
         assert_eq!((p.returned, p.total), (0, 0));
-        assert!(listing("<NumberReturned>0</NumberReturned>", 10, "h").unwrap_err().to_string().contains("Result"));
+        assert!(listing("<NumberReturned>0</NumberReturned>", 10, &is("h")).unwrap_err().to_string().contains("Result"));
     }
 
     #[test]
@@ -473,7 +591,7 @@ mod tests {
         let good = song(1, "One", &res("http://h/a.mp3", "audio/mpeg", "0:00:01"));
         let cut = "<item id=\"s2\"><dc:title>Two</dc:title>";
         let body = format!("<Result>{}</Result><TotalMatches>2</TotalMatches>", escape(&format!("<DIDL-Lite {NS}>{good}{cut}")));
-        let p = listing(&body, 10, "h").unwrap();
+        let p = listing(&body, 10, &is("h")).unwrap();
         assert_eq!(p.nodes.len(), 1);
         assert_eq!(p.nodes[0].title(), "One");
     }
@@ -482,7 +600,7 @@ mod tests {
     fn things_without_an_id_are_left_out_and_long_names_are_cut() {
         let long = "x".repeat(1000);
         let items = format!("<item><dc:title>No id</dc:title></item><container id=\"c\"><dc:title>{long}</dc:title></container>");
-        let p = listing(&reply(&items, Some(2)), 10, "h").unwrap();
+        let p = listing(&reply(&items, Some(2)), 10, &is("h")).unwrap();
         assert_eq!((p.nodes.len(), p.skipped), (1, 1));
         assert_eq!(p.nodes[0].title().chars().count(), LONGEST);
     }
