@@ -19,11 +19,20 @@ use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Speaker};
+use crate::app::sleep;
+use crate::domain::sleep as when;
 use crate::domain::strip;
 use crate::domain::NowPlaying;
 
 const EVERY: Duration = Duration::from_secs(2);
 const ART: f32 = 64.0;
+
+/// What the window asks of the speaker besides reading it.
+enum Job {
+    Press(Action),
+    /// Start the sleep timer (Some) or cancel it (None).
+    Sleep(Option<Duration>),
+}
 
 pub struct Strip {
     now: Option<NowPlaying>,
@@ -32,7 +41,10 @@ pub struct Strip {
     stale: bool,
     problem: Option<String>,
     now_rx: Receiver<Result<NowPlaying, String>>,
-    act_tx: Sender<Action>,
+    act_tx: Sender<Job>,
+    /// How long is left on the sleep timer, read together with the track.
+    sleep_rx: Receiver<Option<Duration>>,
+    sleep: Option<Duration>,
     msg_rx: Receiver<Result<String, String>>,
     /// Where the bar is while it is dragged.
     drag: Option<f32>,
@@ -54,7 +66,8 @@ struct ArtCache {
 impl Strip {
     pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> Strip {
         let (now_tx, now_rx) = channel();
-        let (act_tx, act_rx) = channel::<Action>();
+        let (act_tx, act_rx) = channel::<Job>();
+        let (sleep_tx, sleep_rx) = channel();
         let (msg_tx, msg_rx) = channel();
         // wakes the reader at once after a button; its end also stops the reader
         let (poke_tx, poke_rx) = channel::<()>();
@@ -65,6 +78,10 @@ impl Strip {
                 loop {
                     if now_tx.send(playback::now(&*sp, ours.as_deref()).map_err(|e| e.to_string())).is_err() {
                         break;
+                    }
+                    // a failed read leaves what is shown as it was
+                    if let Ok(left) = sleep::remaining(&*sp) {
+                        let _ = sleep_tx.send(left);
                     }
                     ctx.request_repaint();
                     match poke_rx.recv_timeout(EVERY) {
@@ -79,8 +96,12 @@ impl Strip {
             thread::spawn(move || {
                 let ours = LocalServer.url_prefix(&sp.player().address);
                 let rooms = || UpnpNetwork.find().unwrap_or_default();
-                while let Ok(action) = act_rx.recv() {
-                    let res = playback::act_with(&*sp, ours.as_deref(), &rooms, action).map_err(|e| e.to_string());
+                while let Ok(job) = act_rx.recv() {
+                    let res = match job {
+                        Job::Press(action) => playback::act_with(&*sp, ours.as_deref(), &rooms, action),
+                        Job::Sleep(after) => sleep::set(&*sp, after),
+                    }
+                    .map_err(|e| e.to_string());
                     let _ = msg_tx.send(res);
                     let _ = poke_tx.send(());
                     ctx.request_repaint();
@@ -95,6 +116,8 @@ impl Strip {
             problem: None,
             now_rx,
             act_tx,
+            sleep_rx,
+            sleep: None,
             msg_rx,
             drag: None,
             track: Default::default(),
@@ -117,6 +140,10 @@ impl Strip {
                     self.problem = Some(e);
                 }
             }
+        }
+        // the last answer is the newest
+        if let Some(left) = self.sleep_rx.try_iter().last() {
+            self.sleep = left;
         }
         self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
         self.msg_rx.try_iter().collect()
@@ -141,6 +168,7 @@ impl Strip {
         let pos = strip::position_now(&n, self.read_at.elapsed());
         let b = strip::buttons(&n);
         let mut press = None;
+        let mut sleeping = None;
         egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if self.stale {
@@ -162,7 +190,7 @@ impl Strip {
                 Some(len) => press = self.bar(ui, pos, len, b.seek).or(press),
                 None => self.drag = None,
             }
-            if b.play_pause || b.previous || b.next {
+            {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if b.previous && toggle(ui, "previous", false).clicked() {
@@ -174,12 +202,18 @@ impl Strip {
                     if b.next && toggle(ui, "next", false).clicked() {
                         press = Some(Action::Next);
                     }
+                    sleeping = self.sleep_menu(ui);
                 });
             }
         });
         ui.add_space(4.0);
         if let Some(a) = press {
             self.press(a);
+        }
+        if let Some(after) = sleeping {
+            // show it at once; the next read confirms it
+            self.sleep = after;
+            let _ = self.act_tx.send(Job::Sleep(after));
         }
         if n.state == crate::domain::Play::Playing && n.duration.is_some() {
             // the bar moves between reads
@@ -193,7 +227,29 @@ impl Strip {
             *now = strip::after_seek(now, to);
             self.read_at = Instant::now();
         }
-        let _ = self.act_tx.send(a);
+        let _ = self.act_tx.send(Job::Press(a));
+    }
+
+    /// The sleep button: a menu of lengths and Off, and the time left beside it.
+    /// Returns what was chosen (Some(None) is Off).
+    fn sleep_menu(&self, ui: &mut egui::Ui) -> Option<Option<Duration>> {
+        let mut chosen = None;
+        ui.menu_button(mono_sized("sleep", 11.5).color(if self.sleep.is_some() { ACCENT } else { PAPER }), |ui| {
+            for m in when::MENU_MINUTES {
+                if ui.button(when::menu_label(m)).clicked() {
+                    chosen = Some(Some(Duration::from_secs(m * 60)));
+                    ui.close();
+                }
+            }
+            if ui.button("Off").clicked() {
+                chosen = Some(None);
+                ui.close();
+            }
+        });
+        if let Some(left) = self.sleep {
+            ui.label(mono_sized(format!("{} left", when::left(left)), 11.5));
+        }
+        chosen
     }
 
     fn picture(&self, ui: &mut egui::Ui) {

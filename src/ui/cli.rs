@@ -15,6 +15,7 @@ use crate::app::control;
 use crate::app::play::play_file;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
+use crate::app::sleep;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::player::is_tv;
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
@@ -163,6 +164,12 @@ enum Cmd {
     Seek {
         #[arg(allow_hyphen_values = true)]
         time: String,
+    },
+
+    /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
+    Sleep {
+        #[arg(allow_hyphen_values = true)]
+        time: Option<String>,
     },
 
     /// Play an audio file from this computer on the speaker
@@ -337,6 +344,17 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Previous => do_action(room, Action::Previous)?,
         Cmd::Seek { time } => {
             do_action(room, Action::Seek(seek_time(&time)?))?
+        }
+
+        Cmd::Sleep { time } => {
+            let sp = speaker(room)?;
+            println!(
+                "{}",
+                match time {
+                    Some(t) => sleep::set(&sp, crate::domain::sleep::parse(&t)?)?,
+                    None => sleep::status(&sp)?,
+                }
+            );
         }
 
         Cmd::Play { file, timing } => {
@@ -876,6 +894,12 @@ mod tests {
         assert_eq!(c.room.as_deref(), Some("Den"), "a flag after the time is still a flag");
         let c = Cli::try_parse_from(["sonostune", "--room", "Den", "seek", "1:23"]).unwrap();
         assert!(matches!(c.command, Some(Cmd::Seek { ref time }) if time == "1:23"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Sleep { time: None })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "1h30m"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "-5"), "-5 reaches our own message");
+        let c = Cli::try_parse_from(["sonostune", "sleep", "30m", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"));
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }
