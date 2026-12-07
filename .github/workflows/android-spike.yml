@@ -1,0 +1,63 @@
+name: android-spike
+
+# A test build of the Android app, kept apart from the main checks: it is not
+# required and nothing waits for it. Run it by hand from the Actions tab, or it
+# runs on pushes to the spike branch while that is being worked on.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/33-android-build]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+
+jobs:
+  apk:
+    name: debug APK
+    # pinned, so a new default image can't change the build under us
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the wrapper jar is a binary in the repo: check it is Gradle's own
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-android
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      # the runner image already has the Android SDK and NDK (ANDROID_HOME, ANDROID_NDK_HOME)
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Rust library for the phone and the emulator
+        run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
+      - name: APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonostune-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

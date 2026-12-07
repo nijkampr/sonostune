@@ -30,18 +30,33 @@ use panel::{Leave, Session};
 use theme::{big, mono, mono_sized, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
 
 pub fn run(room: Option<String>) -> R<()> {
+    run_with(room, native_options())
+}
+
+/// The window on Android: the activity hands us its `AndroidApp`, and the
+/// system decides the size.
+#[cfg(target_os = "android")]
+pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
+    let options = eframe::NativeOptions { android_app: Some(app), renderer: eframe::Renderer::Glow, ..native_options() };
+    run_with(None, options)
+}
+
+fn native_options() -> eframe::NativeOptions {
     // SONOSTUNE_SIZE=480x1200 for a tall screenshot; otherwise a phone-ish column
     let size = std::env::var("SONOSTUNE_SIZE")
         .ok()
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
         .unwrap_or([480.0, 860.0]);
-    let options = eframe::NativeOptions {
+    eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(size)
             .with_min_inner_size([400.0, 560.0])
             .with_title("sonostune"),
         ..Default::default()
-    };
+    }
+}
+
+fn run_with(room: Option<String>, options: eframe::NativeOptions) -> R<()> {
     eframe::run_native("sonostune", options, Box::new(move |cc| Ok(Box::new(App::new(cc, room)))))
         .map_err(|e| format!("couldn't open the window: {e}"))?;
     Ok(())

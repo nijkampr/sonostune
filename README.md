@@ -240,7 +240,7 @@ In the window, a line under the room name shows who the room plays together with
 
 - **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't ungroup and regroup by hand ([#29](https://github.com/nijkampr/sonostune/issues/29)).
 - **Playlists.** `play` takes one file at a time for now. Next comes a folder or `.m3u` playlist played track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)), then the same list loaded into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
-- **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
+- **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). A test build that only opens the window is there to try ([#33](https://github.com/nijkampr/sonostune/issues/33), see `android/README.md`). No iPhone version: Apple charges a yearly fee for that.
 
 **Ideas**
 

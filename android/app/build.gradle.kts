@@ -1,0 +1,31 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    // provisional: the id is permanent once people install it, see README.md
+    namespace = "io.github.nijkampr.sonostune"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "io.github.nijkampr.sonostune"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.0.0-spike"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    // The Rust library comes from cargo-ndk, which writes it to src/main/jniLibs.
+    // The debug build is signed with Android's debug key by default.
+}
+
+dependencies {
+    // GameActivity 4.4.0 is the version android-activity 0.6 supports.
+    // Do not turn on prefab: android-activity builds the C glue itself.
+    implementation("androidx.games:games-activity:4.4.0")
+}

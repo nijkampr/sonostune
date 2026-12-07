@@ -11,6 +11,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **Groups in the window.** The window shows who the room plays together with, has a **leave group** button, and a **join...** menu with the other rooms. The menu is hidden when there are no other rooms.
 - **A sleep timer.** `sonostune sleep 30m` stops the music after 30 minutes. Use `1h`, `1h30m` or `90` (minutes) for other lengths, `sonostune sleep` to see how much time is left and `sonostune sleep off` to cancel it. The longest is 23 hours and 59 minutes. In the window, the new sleep button under the track has a menu of 15, 30, 45, 60 and 90 minutes and Off, with the time left beside it. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app.
 
+### Behind the scenes
+
+- **An Android test build exists.** It only opens the window on a phone for now, and is not an app you can use. Nothing changes on the computer.
+
 ## 0.2.0 (2026-12-07)
 
 ### New

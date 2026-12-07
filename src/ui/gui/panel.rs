@@ -578,15 +578,19 @@ impl Session {
             if toggle(ui, "undo", false).on_hover_text("Put back the sound from before the last change.").clicked() {
                 self.send(Cmd::Undo);
             }
-            if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("audio", &["flac", "mp3", "wav", "m4a", "aac", "aiff", "aif", "ogg"])
-                    .pick_file()
-                {
-                    self.send(Cmd::Play(path));
+            // no file picker on a phone (picking files comes later)
+            #[cfg(not(target_os = "android"))]
+            {
+                if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("audio", &["flac", "mp3", "wav", "m4a", "aac", "aiff", "aif", "ogg"])
+                        .pick_file()
+                    {
+                        self.send(Cmd::Play(path));
+                    }
                 }
+                ui.label(mono("or drop one on the window"));
             }
-            ui.label(mono("or drop one on the window"));
         });
         ui.add_space(6.0);
         super::status_line(ui, &self.status);
