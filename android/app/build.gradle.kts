@@ -28,4 +28,7 @@ dependencies {
     // GameActivity 4.4.0 is the version android-activity 0.6 supports.
     // Do not turn on prefab: android-activity builds the C glue itself.
     implementation("androidx.games:games-activity:4.4.0")
+    // GameActivity builds on these, and the Java compiler needs to see them
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.core:core:1.16.0")
 }
