@@ -4,7 +4,7 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::xml::tag;
 use crate::R;
@@ -69,16 +69,78 @@ pub fn endpoint(address: &str) -> (&str, u16) {
 /// The largest reply we read from a speaker.
 const MAX_REPLY: u64 = 8 * 1024 * 1024;
 
+/// The most time one request may take from the first connect to the last byte, however the other side
+/// behaves: a device that sends a byte every few seconds can't hold us up for ever.
+const TOTAL: Duration = Duration::from_secs(10);
+
 fn exchange(host: &str, port: u16, raw: &[u8], connect: Duration) -> R<Vec<u8>> {
+    exchange_within(host, port, raw, connect, TOTAL)
+}
+
+/// Send \`raw\` and read the whole answer, in no more than \`total\` altogether. The answer is complete when its
+/// Content-Length (or its last chunk) has arrived: a device that keeps the connection open after a complete
+/// answer is not waited on. Without either, the end of the answer is the device closing the connection.
+fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration) -> R<Vec<u8>> {
+    let started = Instant::now();
+    let slow = || format!("{host} took too long to answer. Check it is on and on the same network, then try again.");
     let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| format!("can't find {host}"))?;
-    let mut s = TcpStream::connect_timeout(&sa, connect).map_err(|e| format!("can't reach {host}: {e}"))?;
-    s.set_read_timeout(Some(Duration::from_secs(6)))?;
-    s.set_write_timeout(Some(Duration::from_secs(6)))?;
+    let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| format!("can't reach {host}: {e}"))?;
+    s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
     s.write_all(raw)?;
     let mut buf = Vec::new();
-    // Sonos replies are a few hundred KB at most; refuse to buffer more.
-    s.take(MAX_REPLY).read_to_end(&mut buf)?;
+    let mut piece = [0u8; 16 * 1024];
+    loop {
+        // every read gets what is left of the total, not a fresh timeout
+        let left = total.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(slow)?;
+        s.set_read_timeout(Some(left))?;
+        match s.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&piece[..n]);
+                // Sonos replies are a few hundred KB at most; refuse to buffer more.
+                if buf.len() as u64 >= MAX_REPLY || complete(&buf) {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Err(slow().into()),
+            Err(e) => return Err(e.into()),
+        }
+    }
     Ok(buf)
+}
+
+/// Whether a response has all of its body, going by its own headers.
+fn complete(resp: &[u8]) -> bool {
+    let Some(i) = resp.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+    let head = String::from_utf8_lossy(&resp[..i]).to_lowercase();
+    let body = &resp[i + 4..];
+    let header = |name: &str| head.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_string()));
+    if header("transfer-encoding:").is_some_and(|v| v.contains("chunked")) {
+        return chunks_done(body);
+    }
+    match header("content-length:").and_then(|v| v.parse::<usize>().ok()) {
+        Some(len) => body.len() >= len,
+        None => false,
+    }
+}
+
+/// Whether the last (empty) chunk of a chunked body has arrived.
+fn chunks_done(body: &[u8]) -> bool {
+    let mut i = 0usize;
+    loop {
+        let Some(e) = find_crlf(&body[i.min(body.len())..]) else { return false };
+        let line = String::from_utf8_lossy(&body[i..i + e]).to_string();
+        // a size we can't read is the reader's problem (split_body copes): don't wait for more
+        let Ok(size) = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16) else { return true };
+        if size == 0 {
+            return true;
+        }
+        i = i.saturating_add(e + 2).saturating_add(size).saturating_add(2);
+        if i > body.len() {
+            return false;
+        }
+    }
 }
 
 fn find_crlf(b: &[u8]) -> Option<usize> {
@@ -140,6 +202,10 @@ pub fn soap(address: &str, svc: Service, action: &str, args: &str) -> R<String> 
 /// Like `soap`, for a service whose control path and full type came from the device's own description
 /// (a music server): `service` is like `urn:schemas-upnp-org:service:ContentDirectory:1`.
 pub fn soap_to(address: &str, path: &str, service: &str, action: &str, args: &str) -> R<String> {
+    // these come from a device's own description: nothing in them may end a header line or an XML name
+    if service.contains(['<', '>', '&', '"', '\'']) || service.chars().any(char::is_control) || path.chars().any(|c| c.is_control() || c == ' ') {
+        return Err("the device's description has an address we can't use. Check the device's settings, then try again.".into());
+    }
     let (host, port) = endpoint(address);
     let body = format!(
         "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
@@ -192,6 +258,84 @@ mod tests {
         let body = split_body(chunked);
         assert_eq!(body, "<roomName>Living Room</roomName><x>12</x>");
         assert_eq!(tag(&body, "roomName").as_deref(), Some("Living Room"));
+    }
+
+    use std::net::TcpListener;
+
+    /// A server that answers \`first\`, then keeps the connection open for \`hold\` (or drips one byte every 100 ms).
+    fn serve_once(first: &'static [u8], hold: Duration, drip: bool) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let Ok((mut c, _)) = l.accept() else { return };
+            let mut req = [0u8; 4096];
+            let _ = c.read(&mut req);
+            if drip {
+                let end = Instant::now() + hold;
+                while Instant::now() < end {
+                    if c.write_all(b"x").is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            } else {
+                let _ = c.write_all(first);
+                std::thread::sleep(hold);
+            }
+        });
+        port
+    }
+
+    const ASK: &[u8] = b"GET / HTTP/1.1\r\n\r\n";
+
+    #[test]
+    fn a_server_that_drips_a_byte_at_a_time_is_cut_off_at_the_total() {
+        let port = serve_once(b"", Duration::from_secs(20), true);
+        let t = Instant::now();
+        let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_millis(700)).unwrap_err().to_string();
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        assert!(e.contains("took too long") && e.contains("try again"), "{e}");
+    }
+
+    #[test]
+    fn an_answer_that_is_complete_is_not_waited_on_while_the_server_keeps_the_connection_open() {
+        let port = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", Duration::from_secs(5), false);
+        let t = Instant::now();
+        let r = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        assert_eq!(split_body(&r), "hello");
+        let port = serve_once(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n", Duration::from_secs(5), false);
+        let t = Instant::now();
+        let r = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+        assert_eq!(split_body(&r), "hello");
+    }
+
+    #[test]
+    fn an_answer_that_stops_half_way_is_an_error_not_a_short_body() {
+        let port = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhello", Duration::from_secs(5), false);
+        let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_millis(500)).unwrap_err().to_string();
+        assert!(e.contains("took too long"), "{e}");
+    }
+
+    #[test]
+    fn completeness_follows_the_headers() {
+        assert!(!complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel"));
+        assert!(complete(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello"));
+        assert!(!complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"));
+        assert!(complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"));
+        assert!(complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"), "a size we can't read doesn't hang");
+        assert!(!complete(b"HTTP/1.1 200 OK\r\n\r\nno length: the end is the close"));
+        assert!(!complete(b"HTTP/1.1 200 OK\r\nContent-Le"));
+    }
+
+    #[test]
+    fn a_description_cannot_put_markup_or_line_breaks_into_a_request() {
+        for service in ["urn:x\"><evil/>", "urn:a&b", "urn:a<b", "urn:a\r\nX: y"] {
+            let e = soap_to("127.0.0.1:1", "/ctl", service, "Browse", "").unwrap_err().to_string();
+            assert!(e.contains("address we can't use"), "{service}: {e}");
+        }
+        assert!(soap_to("127.0.0.1:1", "/a b", "urn:x", "Browse", "").unwrap_err().to_string().contains("can't use"));
     }
 
     #[test]

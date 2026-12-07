@@ -57,14 +57,24 @@ pub fn attr(element: &str, name: &str) -> Option<String> {
 
 /// Minimal DIDL-Lite metadata, so the Sonos app shows a title.
 pub fn didl(title: &str) -> String {
+    didl_class(title, "object.item.audioItem.musicTrack")
+}
+
+/// The same for a radio stream, which the app shows as a station.
+pub fn didl_stream(title: &str) -> String {
+    didl_class(title, "object.item.audioItem.audioBroadcast")
+}
+
+fn didl_class(title: &str, class: &str) -> String {
     format!(
         "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
 xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" \
 xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">\
 <item id=\"sonostune\" parentID=\"-1\" restricted=\"1\">\
-<dc:title>{}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class>\
+<dc:title>{}</dc:title><upnp:class>{}</upnp:class>\
 </item></DIDL-Lite>",
-        escape(title)
+        escape(title),
+        class
     )
 }
 

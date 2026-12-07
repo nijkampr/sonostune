@@ -6,7 +6,7 @@
 //! name is cut short and cleaned, an address must be plain http(s), and the description we
 //! hand the speaker is built here from the fields we read, never copied from the server.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::discovery::{msearch, Answer};
 use super::http::{endpoint, get, soap_error, soap_to, CONNECT};
@@ -29,33 +29,50 @@ pub struct UpnpServers;
 
 impl Servers for UpnpServers {
     fn find(&self) -> R<Vec<Server>> {
+        let started = Instant::now();
         let answers = msearch(SEARCH, Duration::from_secs(3))?;
-        let mut found: Vec<Server> = Vec::new();
-        let mut asked: Vec<String> = Vec::new();
-        for a in answers.iter().filter(|a| worth_asking(a)) {
-            let Some((address, path)) = a.location.as_deref().and_then(split_location) else { continue };
-            // the description must come from the device that answered
-            if endpoint(&address).0 != a.from || asked.contains(&format!("{address}{path}")) {
-                continue;
-            }
-            asked.push(format!("{address}{path}"));
-            if asked.len() > MOST_SERVERS {
-                break;
-            }
-            let Ok(xml) = get(&address, &path, CONNECT) else { continue };
-            if let Some(s) = describe(&address, &path, &xml) {
-                if !found.iter().any(|f| f.id == s.id || (f.address == s.address && f.control == s.control)) {
-                    found.push(s);
-                }
-            }
+        let (found, timed_out) = read_descriptions(&answers, started, FIND_LIMIT, |address, path| get(address, path, CONNECT));
+        if found.is_empty() && timed_out {
+            return Err("Looking for music servers took too long. Check that this computer is on your network and the servers are on, then try again.".into());
         }
-        found.sort_by_key(|s| s.name.to_lowercase());
         Ok(found)
     }
 
     fn open(&self, server: &Server) -> Box<dyn MediaServer> {
         Box::new(UpnpMediaServer { server: server.clone() })
     }
+}
+
+/// The most time looking for servers may take, the search included. Servers found by then are kept.
+const FIND_LIMIT: Duration = Duration::from_secs(30);
+
+/// The servers that the answers to a search describe, asked one after the other until \`limit\` has passed
+/// since \`started\`. The second is whether time ran out before every answer was looked at.
+fn read_descriptions(answers: &[Answer], started: Instant, limit: Duration, ask: impl Fn(&str, &str) -> R<String>) -> (Vec<Server>, bool) {
+    let mut found: Vec<Server> = Vec::new();
+    let mut asked: Vec<String> = Vec::new();
+    for a in answers.iter().filter(|a| worth_asking(a)) {
+        let Some((address, path)) = a.location.as_deref().and_then(split_location) else { continue };
+        // the description must come from the device that answered
+        if endpoint(&address).0 != a.from || asked.contains(&format!("{address}{path}")) {
+            continue;
+        }
+        if started.elapsed() >= limit {
+            return (found, true);
+        }
+        asked.push(format!("{address}{path}"));
+        if asked.len() > MOST_SERVERS {
+            break;
+        }
+        let Ok(xml) = ask(&address, &path) else { continue };
+        if let Some(s) = describe(&address, &path, &xml) {
+            if !found.iter().any(|f| f.id == s.id || (f.address == s.address && f.control == s.control)) {
+                found.push(s);
+            }
+        }
+    }
+    found.sort_by_key(|s| s.name.to_lowercase());
+    (found, false)
 }
 
 /// A Sonos speaker answers this search too, with its own list. That list is not a music server.
@@ -160,7 +177,7 @@ impl MediaServer for UpnpMediaServer {
         let count = count.clamp(1, MOST_PAGE);
         let args = browse_args(id, start, count);
         let body = soap_to(&self.server.address, &self.server.control, &self.server.service, "Browse", &args).map_err(|e| said_no(&self.server.name, e))?;
-        listing(&body, count)
+        listing(&body, count, endpoint(&self.server.address).0)
     }
 }
 
@@ -185,13 +202,13 @@ fn said_no(name: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn s
 }
 
 /// The answer to a Browse as a page. `max` is what was asked for: a server that sends more is cut short.
-pub fn listing(body: &str, max: usize) -> R<Listing> {
+pub fn listing(body: &str, max: usize, host: &str) -> R<Listing> {
     let didl = tag(body, "Result").ok_or("no <Result> in the Browse reply")?;
     let mut all = blocks(&didl);
     all.truncate(max);
     let mut out = Listing { returned: all.len(), ..Default::default() };
     for b in all {
-        match node(b) {
+        match node(b, host) {
             Some(n) => out.nodes.push(n),
             None => out.skipped += 1,
         }
@@ -201,7 +218,7 @@ pub fn listing(body: &str, max: usize) -> R<Listing> {
 }
 
 /// What one <item> or <container> is, or None when it isn't something we can show or play.
-fn node(block: &str) -> Option<Node> {
+fn node(block: &str, host: &str) -> Option<Node> {
     let open = block.split('>').next().unwrap_or("");
     let id = attr(open, "id").filter(|i| !i.is_empty() && i.chars().count() <= LONGEST && !i.chars().any(char::is_control))?;
     let text = |name: &str| tag_raw(block, name).map(|t| clean_text(&decode(t)).chars().take(LONGEST).collect::<String>()).unwrap_or_default();
@@ -220,7 +237,7 @@ fn node(block: &str) -> Option<Node> {
     if !(class.is_empty() || class == "object.item" || class.starts_with("object.item.audioItem")) {
         return None;
     }
-    let (uri, protocol, duration) = playable(block)?;
+    let (uri, protocol, duration) = playable(block, host)?;
     let artist = Some(text("dc:creator")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("upnp:artist"));
     let mut t = Track {
         id,
@@ -237,9 +254,10 @@ fn node(block: &str) -> Option<Node> {
     Some(Node::Track(t))
 }
 
-/// The address, kind and length of the best <res> of an item: one that is audio and plain http(s).
+/// The address, kind and length of the best <res> of an item: one that is audio, plain http(s) and on the
+/// server's own machine (an address on another machine is not the server's music, and the speaker would be sent there).
 /// A raw PCM stream the server makes up on the fly (audio/L16) only counts when there is nothing else.
-fn playable(block: &str) -> Option<(String, String, Option<Duration>)> {
+fn playable(block: &str, host: &str) -> Option<(String, String, Option<Duration>)> {
     let mut best: Option<(bool, String, String, Option<Duration>)> = None;
     let mut from = 0;
     while let Some(i) = block[from..].find("<res") {
@@ -256,7 +274,7 @@ fn playable(block: &str) -> Option<(String, String, Option<Duration>)> {
         from = start + len + end;
         let protocol = attr(open, "protocolInfo").unwrap_or_default();
         let mime = protocol.split(':').nth(2).unwrap_or("").to_lowercase();
-        let Some(uri) = good_url(&crate::adapters::upnp::xml::unescape(url)) else { continue };
+        let Some(uri) = good_url(&crate::adapters::upnp::xml::unescape(url)).filter(|u| url_host(u).eq_ignore_ascii_case(host)) else { continue };
         if !mime.starts_with("audio/") || protocol.chars().count() > LONGEST || protocol.chars().any(char::is_control) {
             continue;
         }
@@ -267,6 +285,17 @@ fn playable(block: &str) -> Option<(String, String, Option<Duration>)> {
         }
     }
     best.map(|(_, u, p, d)| (u, p, d))
+}
+
+/// The host of an http(s) address, without user, port or path. Empty when it has none.
+fn url_host(url: &str) -> &str {
+    let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://")).unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // a name with a user in front is somebody else's address wearing ours
+    if authority.contains('@') {
+        return "";
+    }
+    authority.rsplit_once(':').filter(|(h, p)| !h.contains(':') && p.chars().all(|c| c.is_ascii_digit())).map_or(authority, |(h, _)| h)
 }
 
 /// An address the speaker may be sent: plain http or https, with a host, no control characters.
@@ -311,7 +340,7 @@ mod tests {
 <container id=\"c2\" parentID=\"0\"><dc:title>Beatles</dc:title><upnp:class>object.container.person.musicArtist</upnp:class></container>",
             song(1, "Come Together &amp; more", &res("http://192.0.2.5:8200/MediaItems/1.flac", "audio/flac", "0:04:19.000"))
         );
-        let p = listing(&reply(&items, Some(3)), 100).unwrap();
+        let p = listing(&reply(&items, Some(3)), 100, "192.0.2.5").unwrap();
         assert_eq!((p.returned, p.total, p.skipped, p.nodes.len()), (3, 3, 0, 3));
         let Node::Folder(f) = &p.nodes[0] else { panic!() };
         assert_eq!((f.id.as_str(), f.title.as_str(), f.kind, f.count), ("c1", "Abbey Road", FolderKind::Album, Some(12)));
@@ -329,7 +358,7 @@ mod tests {
     #[test]
     fn a_self_closing_folder_does_not_swallow_the_next_one() {
         let items = "<container id=\"c1\" parentID=\"0\"/><container id=\"c2\" parentID=\"0\"><dc:title>Two</dc:title></container>";
-        let p = listing(&reply(items, Some(2)), 100).unwrap();
+        let p = listing(&reply(items, Some(2)), 100, "h").unwrap();
         assert_eq!(p.nodes.iter().map(|n| n.id().to_string()).collect::<Vec<_>>(), ["c1", "c2"]);
         assert_eq!(p.nodes[0].title(), "(no name)");
         assert_eq!(p.nodes[1].title(), "Two");
@@ -344,19 +373,68 @@ mod tests {
         let empty_res = song(5, "Empty", "<res protocolInfo=\"http-get:*:audio/mpeg:*\"/>");
         let javascript = song(6, "Script", &res("javascript:alert(1)", "audio/mpeg", "0:00:01"));
         let fine = song(7, "Fine", &res("http://h/a b.mp3", "audio/mpeg", "0:00:01"));
-        let p = listing(&reply(&[video.to_string(), picture_res, ftp, no_res, empty_res, javascript, fine].concat(), Some(7)), 100).unwrap();
+        let p = listing(&reply(&[video.to_string(), picture_res, ftp, no_res, empty_res, javascript, fine].concat(), Some(7)), 100, "h").unwrap();
         assert_eq!((p.returned, p.skipped, p.nodes.len()), (7, 6, 1));
         let Node::Track(t) = &p.nodes[0] else { panic!() };
         assert_eq!(t.uri, "http://h/a%20b.mp3", "a space would end the address early in the speaker's list");
     }
 
     #[test]
+    fn an_address_on_another_machine_is_left_out_and_counted() {
+        let fine = song(1, "Fine", &res("http://nas.local:8200/a.mp3", "audio/mpeg", "0:00:01"));
+        let other = song(2, "Elsewhere", &res("http://192.0.2.99/a.mp3", "audio/mpeg", "0:00:01"));
+        let user = song(3, "Trick", &res("http://evil@nas.local/a.mp3", "audio/mpeg", "0:00:01"));
+        let lookalike = song(4, "Lookalike", &res("http://nas.local.evil.example/a.mp3", "audio/mpeg", "0:00:01"));
+        let https = song(5, "Https", &res("https://NAS.local/a.mp3", "audio/mpeg", "0:00:01"));
+        let p = listing(&reply(&[fine, other, user, lookalike, https].concat(), Some(5)), 10, "nas.local").unwrap();
+        assert_eq!(p.nodes.iter().map(|n| n.title().to_string()).collect::<Vec<_>>(), ["Fine", "Https"]);
+        assert_eq!((p.returned, p.skipped), (5, 3));
+    }
+
+    fn answer_from(n: usize) -> Answer {
+        let ip = format!("192.0.2.{n}");
+        crate::adapters::upnp::discovery::answer(&format!("HTTP/1.1 200 OK\r\nLOCATION: http://{ip}:8200/d.xml\r\n\r\n"), &ip)
+    }
+
+    #[test]
+    fn looking_at_descriptions_stops_at_the_limit_and_says_so() {
+        let answers: Vec<Answer> = (1..=6).map(answer_from).collect();
+        let ask = |a: &str, _: &str| {
+            std::thread::sleep(Duration::from_millis(60));
+            Ok(description("", "/c", CD).replace("uuid:abc-123", &format!("uuid:{a}")))
+        };
+        let (found, timed_out) = read_descriptions(&answers, Instant::now(), Duration::from_millis(150), ask);
+        assert!(timed_out);
+        assert!(!found.is_empty() && found.len() < 6, "{}", found.len());
+        let (found, timed_out) = read_descriptions(&answers, Instant::now(), Duration::from_secs(30), ask);
+        assert!(!timed_out);
+        assert_eq!(found.len(), 6);
+        // a limit that has already passed looks at nothing
+        let (found, timed_out) = read_descriptions(&answers, Instant::now(), Duration::ZERO, ask);
+        assert!((found.len(), timed_out) == (0, true));
+    }
+
+    #[test]
+    fn a_description_that_cannot_be_read_is_skipped_and_the_same_one_is_not_asked_twice() {
+        let mut answers = vec![answer_from(1), answer_from(1), answer_from(2)];
+        answers.push(crate::adapters::upnp::discovery::answer("HTTP/1.1 200 OK\r\nLOCATION: http://192.0.2.9:8200/d.xml\r\n\r\n", "192.0.2.77"));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |a: &str, _: &str| {
+            asked.borrow_mut().push(a.to_string());
+            if a.starts_with("192.0.2.1:") { Err("refused".into()) } else { Ok(description("", "/c", CD)) }
+        };
+        let (found, timed_out) = read_descriptions(&answers, Instant::now(), Duration::from_secs(30), ask);
+        assert_eq!((found.len(), timed_out), (1, false));
+        assert_eq!(*asked.borrow(), ["192.0.2.1:8200", "192.0.2.2:8200"], "once each, and not for a Location that points at another machine");
+    }
+
+    #[test]
     fn the_original_file_beats_a_raw_stream_the_server_makes_up() {
         let both = format!("{}{}", res("http://h/raw", "audio/L16;rate=44100;channels=2", "0:01:00"), res("http://h/orig.flac", "audio/flac", "0:01:00"));
-        let Node::Track(t) = &listing(&reply(&song(1, "T", &both), Some(1)), 10).unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, "T", &both), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
         assert_eq!(t.uri, "http://h/orig.flac");
         let only_raw = res("http://h/raw", "audio/L16;rate=44100;channels=2", "0:01:00");
-        let Node::Track(t) = &listing(&reply(&song(1, "T", &only_raw), Some(1)), 10).unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, "T", &only_raw), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
         assert_eq!(t.uri, "http://h/raw");
     }
 
@@ -364,7 +442,7 @@ mod tests {
     fn markup_in_names_cannot_add_elements_to_what_the_speaker_gets() {
         let title = "a&lt;/dc:title&gt;&lt;evil/&gt; &amp;amp; \u{202e}x";
         let tricky = "<res protocolInfo=\"http-get:*:audio/x&quot;&gt;&lt;evil/&gt;:*\" duration=\"0:00:01\">http://h/a.mp3?x=1&amp;y=\"2\"</res>";
-        let Node::Track(t) = &listing(&reply(&song(1, title, tricky), Some(1)), 10).unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, title, tricky), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
         assert!(!t.meta.contains("<evil/>") && !t.meta.contains('\u{202e}'), "{}", t.meta);
         assert_eq!(tag(&t.meta, "dc:title").as_deref(), Some("a</dc:title><evil/> &amp; x"));
         assert_eq!(tag(&t.meta, "res").as_deref(), Some("http://h/a.mp3?x=1&y=\"2\""));
@@ -372,22 +450,22 @@ mod tests {
 
     #[test]
     fn a_title_with_entities_is_read_once() {
-        let Node::Track(t) = &listing(&reply(&song(1, "Rock &amp;amp; Roll", &res("http://h/a.mp3", "audio/mpeg", "0:00:01")), Some(1)), 10).unwrap().nodes[0] else { panic!() };
+        let Node::Track(t) = &listing(&reply(&song(1, "Rock &amp;amp; Roll", &res("http://h/a.mp3", "audio/mpeg", "0:00:01")), Some(1)), 10, "h").unwrap().nodes[0] else { panic!() };
         assert_eq!(t.title, "Rock &amp; Roll");
     }
 
     #[test]
     fn a_server_that_sends_more_than_asked_is_cut_short() {
         let items: String = (0..10).map(|n| song(n, "T", &res("http://h/a.mp3", "audio/mpeg", "0:00:01"))).collect();
-        let p = listing(&reply(&items, Some(10)), 4).unwrap();
+        let p = listing(&reply(&items, Some(10)), 4, "h").unwrap();
         assert_eq!((p.returned, p.nodes.len()), (4, 4));
     }
 
     #[test]
     fn an_unknown_total_is_zero_and_a_missing_result_is_an_error() {
-        let p = listing(&reply("", None), 10).unwrap();
+        let p = listing(&reply("", None), 10, "h").unwrap();
         assert_eq!((p.returned, p.total), (0, 0));
-        assert!(listing("<NumberReturned>0</NumberReturned>", 10).unwrap_err().to_string().contains("Result"));
+        assert!(listing("<NumberReturned>0</NumberReturned>", 10, "h").unwrap_err().to_string().contains("Result"));
     }
 
     #[test]
@@ -395,7 +473,7 @@ mod tests {
         let good = song(1, "One", &res("http://h/a.mp3", "audio/mpeg", "0:00:01"));
         let cut = "<item id=\"s2\"><dc:title>Two</dc:title>";
         let body = format!("<Result>{}</Result><TotalMatches>2</TotalMatches>", escape(&format!("<DIDL-Lite {NS}>{good}{cut}")));
-        let p = listing(&body, 10).unwrap();
+        let p = listing(&body, 10, "h").unwrap();
         assert_eq!(p.nodes.len(), 1);
         assert_eq!(p.nodes[0].title(), "One");
     }
@@ -404,7 +482,7 @@ mod tests {
     fn things_without_an_id_are_left_out_and_long_names_are_cut() {
         let long = "x".repeat(1000);
         let items = format!("<item><dc:title>No id</dc:title></item><container id=\"c\"><dc:title>{long}</dc:title></container>");
-        let p = listing(&reply(&items, Some(2)), 10).unwrap();
+        let p = listing(&reply(&items, Some(2)), 10, "h").unwrap();
         assert_eq!((p.nodes.len(), p.skipped), (1, 1));
         assert_eq!(p.nodes[0].title().chars().count(), LONGEST);
     }

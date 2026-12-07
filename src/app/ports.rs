@@ -11,6 +11,7 @@ use crate::domain::auto::AutoFile;
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
 use crate::domain::musicserver::{Listing, Server};
+use crate::domain::link::Link;
 use crate::domain::tuning::{Field, Tuning};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
@@ -29,6 +30,11 @@ pub trait Speaker: Send + Sync {
     fn set_media(&self, media: &Media) -> R<()>;
     /// Point the speaker at a URL and start it.
     fn play_url(&self, url: &str, title: &str) -> R<()>;
+    /// Point the speaker at a web link (a radio stream or a song file) and start it. `uri` is
+    /// the address as the speaker wants it; `live` says it is a stream with no end.
+    fn play_web(&self, uri: &str, title: &str, _live: bool) -> R<()> {
+        self.play_url(uri, title)
+    }
     fn play(&self) -> R<()>;
     /// Carry on after a pause: the same as `play`, but a refusal is put in plain words.
     fn resume(&self) -> R<()> {
@@ -61,6 +67,11 @@ pub trait Speaker: Send + Sync {
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
     fn leave(&self) -> R<()>;
+    /// Make another room (any speaker answers for it) play together with the group led by
+    /// `coordinator_uuid`. Used to put a group back together after this room led it.
+    fn join_room(&self, _room: &Player, _coordinator_uuid: &str) -> R<()> {
+        Err("this speaker can't change other rooms".into())
+    }
     /// Stop the music after this long; None cancels the timer.
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
@@ -238,6 +249,33 @@ pub trait TuningStore: Send + Sync {
     fn save_tuning(&self, tuning: &Tuning) -> R<std::path::PathBuf>;
     /// Read one saved file. The error names the file.
     fn load_tuning(&self, path: &Path) -> R<Tuning>;
+}
+
+/// What a web server says about a link, from its answer's headers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub content_type: Option<String>,
+    /// The name a radio station gives itself, when it says one.
+    pub station: Option<String>,
+}
+
+/// A small file read from a web link: a playlist.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebPage {
+    pub content_type: Option<String>,
+    pub text: String,
+}
+
+/// What a web check says when it runs out of time.
+pub const SLOW: &str = "That link didn't answer in time. Check that this computer is online, then try again, or look for another stream link.";
+
+/// Looking at web links before they are sent to a speaker. Read-only. Each call ends by itself
+/// within `within`, which is what is left of the time for the whole check.
+pub trait Web: Send + Sync {
+    /// Ask the server for the headers of the link, and nothing more. A link that fails says what to do next.
+    fn probe(&self, link: &Link, within: Duration) -> R<Probe>;
+    /// The text of a small playlist file, with what the server says it is.
+    fn read_playlist(&self, link: &Link, within: Duration) -> R<WebPage>;
 }
 
 /// Finding speakers on the network.

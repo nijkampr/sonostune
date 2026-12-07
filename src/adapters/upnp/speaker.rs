@@ -8,7 +8,7 @@ use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, R
 use super::library;
 use super::queue;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
-use super::xml::{didl, didl_track, escape, tag};
+use super::xml::{didl, didl_stream, didl_track, escape, tag};
 use crate::adapters::fileserver::mime_for;
 use crate::app::leader::Lead;
 use crate::app::ports::{Network, QueuePage, QueueSpeaker, SaidNo, Speaker};
@@ -442,6 +442,11 @@ impl Speaker for UpnpSpeaker {
         self.play()
     }
 
+    fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
+        self.set_media(&Media { uri: uri.into(), meta: if live { didl_stream(title) } else { didl(title) } })?;
+        self.play()
+    }
+
     fn play(&self) -> R<()> {
         self.call(AVT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")?;
         Ok(())
@@ -534,6 +539,12 @@ impl Speaker for UpnpSpeaker {
 
     fn join(&self, coordinator_uuid: &str) -> R<()> {
         let r = self.set_media(&Media { uri: format!("x-rincon:{coordinator_uuid}"), meta: String::new() });
+        self.forget_layout();
+        r
+    }
+
+    fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        let r = UpnpSpeaker::new(room.clone()).join(coordinator_uuid);
         self.forget_layout();
         r
     }

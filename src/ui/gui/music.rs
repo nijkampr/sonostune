@@ -45,8 +45,8 @@ enum Said {
     Servers(Result<Vec<Server>, String>),
     Listed(Result<Listed, String>),
     Note(Result<String, String>),
-    /// Playing this replaces the songs in the queue: ask first.
-    Ask(Box<(Server, Node)>, Replacing),
+    /// Playing this replaces the songs in the queue: ask first. With a note on whose queue it is, when that isn't this room's.
+    Ask(Box<(Server, Node)>, Replacing, Option<String>),
 }
 
 struct Listed {
@@ -73,6 +73,8 @@ pub struct Music {
     open: Option<Open>,
     /// A listing is on its way.
     loading: bool,
+    /// A play or add is on its way: its buttons stay off until it answers, so a second click can't queue the album twice.
+    working: bool,
     job_tx: Sender<Job>,
     said_rx: Receiver<Said>,
     /// The thing waiting for a yes, and what it would replace.
@@ -92,7 +94,7 @@ impl Music {
                         let ms = UpnpServers.open(&server);
                         Said::Listed(music::children(&*ms, &id).map(|children| Listed { server, id, title, nav, children }).map_err(|e| e.to_string()))
                     }
-                    Job::Play { server, node, mode, agreed } => play(&sp, &server, *node, mode, agreed, &said_tx),
+                    Job::Play { server, node, mode, agreed } => play(&sp, &server, *node, mode, agreed),
                 };
                 if said_tx.send(said).is_err() {
                     break;
@@ -100,7 +102,7 @@ impl Music {
                 ctx.request_repaint();
             }
         });
-        Music { servers: None, searching: false, problem: None, open: None, loading: false, job_tx, said_rx, ask: None }
+        Music { servers: None, searching: false, problem: None, open: None, loading: false, working: false, job_tx, said_rx, ask: None }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
@@ -129,8 +131,15 @@ impl Music {
                         Err(e) => self.problem = Some(e),
                     }
                 }
-                Said::Note(n) => notes.push(n),
-                Said::Ask(what, r) => self.ask = Some((what, r)),
+                Said::Note(n) => {
+                    self.working = false;
+                    notes.push(n);
+                }
+                Said::Ask(what, r, who) => {
+                    self.working = false;
+                    notes.extend(who.map(Ok));
+                    self.ask = Some((what, r));
+                }
             }
         }
         notes
@@ -169,6 +178,12 @@ impl Music {
         } else {
             self.servers_ui(ui);
         }
+        if self.working {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(mono("working on it"));
+            });
+        }
         self.ask_ui(ui);
     }
 
@@ -183,7 +198,7 @@ impl Music {
         let mut open = None;
         match &self.servers {
             None => {
-                ui.label(mono_sized("a NAS or a media server app on this network, with media sharing turned on.", 10.0).color(MUTED));
+                ui.label(mono_sized("a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on.", 10.0).color(MUTED));
             }
             Some(list) => {
                 for s in list {
@@ -230,7 +245,7 @@ impl Music {
             }
             let shown = o.shown.min(c.nodes.len());
             // one listing at a time: a second click before the first answer would put two folders in the trail
-            ui.add_enabled_ui(!self.loading, |ui| {
+            ui.add_enabled_ui(!(self.loading || self.working), |ui| {
             for n in &c.nodes[..shown] {
                 ui.horizontal(|ui| {
                     if let Node::Folder(f) = n {
@@ -260,7 +275,7 @@ impl Music {
                 ui.label(mono_sized(format!("showing the first {} of {}.", c.nodes.len(), c.total), 10.0).color(MUTED));
             }
             if c.skipped > 0 {
-                ui.label(mono_sized(format!("{} video or picture files are left out.", c.skipped), 10.0).color(MUTED));
+                ui.label(mono_sized(format!("{} items are left out: video, pictures or songs on another machine.", c.skipped), 10.0).color(MUTED));
             }
         }
         if back {
@@ -274,13 +289,14 @@ impl Music {
             self.browse(&server, &id, &title, Nav::Push);
         } else if let Some((node, mode)) = play {
             self.ask = None;
+            self.working = true;
             let _ = self.job_tx.send(Job::Play { server, node: Box::new(node), mode, agreed: false });
         }
     }
 
     fn ask_ui(&mut self, ui: &mut egui::Ui) {
         let mut agreed = None;
-        if let Some((what, r)) = &self.ask {
+        if let Some((what, r)) = self.ask.as_ref().filter(|_| !self.working) {
             ui.add_space(4.0);
             ui.label(mono(format!("{} playing {}.", r.notice(), clean_text(what.1.title()))).color(ACCENT));
             ui.horizontal(|ui| {
@@ -294,6 +310,7 @@ impl Music {
         }
         match (agreed, self.ask.take()) {
             (Some(true), Some((what, _))) => {
+                self.working = true;
                 let (server, node) = *what;
                 let _ = self.job_tx.send(Job::Play { server, node: Box::new(node), mode: Mode::Replace, agreed: true });
             }
@@ -304,7 +321,7 @@ impl Music {
 }
 
 /// Play or add one thing from a server, through the room that leads the group.
-fn play(sp: &Arc<UpnpSpeaker>, server: &Server, node: Node, mode: Mode, agreed: bool, said: &Sender<Said>) -> Said {
+fn play(sp: &Arc<UpnpSpeaker>, server: &Server, node: Node, mode: Mode, agreed: bool) -> Said {
     let ms = UpnpServers.open(server);
     let target = match &node {
         Node::Folder(f) => Target::Folder { id: f.id.clone(), title: clean_text(&f.title) },
@@ -315,13 +332,8 @@ fn play(sp: &Arc<UpnpSpeaker>, server: &Server, node: Node, mode: Mode, agreed: 
         Ok((music::start(&*lead, &what, mode, agreed)?, who, what))
     });
     match result {
-        Ok((Started::Replaces(r), who, _)) => {
-            // the question names the leader's room; say whose queue that is
-            if let Some(note) = who.queue() {
-                let _ = said.send(Said::Note(Ok(note)));
-            }
-            Said::Ask(Box::new((server.clone(), node)), r)
-        }
+        // the question names the leader's room; say whose queue that is
+        Ok((Started::Replaces(r), who, _)) => Said::Ask(Box::new((server.clone(), node)), r, who.queue()),
         Ok((Started::Done(d), who, _)) => Said::Note(Ok(match (d.direct, who.playing(&d.title)) {
             (true, Some(group)) => group,
             _ => d.words(),

@@ -16,14 +16,18 @@ pub mod playback;
 pub mod ports;
 pub mod queue;
 pub mod queue_edit;
+pub mod retry;
 pub mod rooms;
 pub mod sleep;
 pub mod tuning;
+pub mod web;
 
 #[cfg(feature = "measure")]
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
+#[cfg(feature = "measure")]
+pub mod regroup;
 
 #[cfg(test)]
 pub(crate) mod fakes;

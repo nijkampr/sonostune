@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{MediaServer, Servers, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
@@ -34,6 +34,10 @@ pub struct FakeSpeaker {
     after_join: Mutex<Vec<String>>,
     changes: Mutex<Vec<String>>,
     fail_group_change: AtomicBool,
+    /// Only joining fails; leaving works.
+    fail_join: AtomicBool,
+    /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
+    joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
     /// The rooms this speaker's layout lists; None: it can't say.
     layout: Mutex<Option<Vec<Player>>>,
@@ -117,6 +121,8 @@ impl FakeSpeaker {
             after_join: Mutex::new(Vec::new()),
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
+            fail_join: AtomicBool::new(false),
+            joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
             stay_grouped: AtomicBool::new(false),
@@ -225,6 +231,10 @@ impl FakeSpeaker {
     pub fn set_layout_rooms(&self, rooms: Vec<Player>) {
         *self.layout.lock().unwrap() = Some(rooms);
     }
+    /// The speaker can't tell what its layout lists.
+    pub fn no_layout(&self) {
+        *self.layout.lock().unwrap() = None;
+    }
     /// The group's coordinator can't be found in the layout.
     pub fn fail_coordinator(&self, on: bool) {
         self.fail_coordinator.store(on, Ordering::SeqCst)
@@ -236,6 +246,14 @@ impl FakeSpeaker {
     /// Joining and leaving fail.
     pub fn fail_group_change(&self, on: bool) {
         self.fail_group_change.store(on, Ordering::SeqCst)
+    }
+    /// Joining fails (this room and the rooms it joins for), leaving works.
+    pub fn fail_join(&self, on: bool) {
+        self.fail_join.store(on, Ordering::SeqCst)
+    }
+    /// (volume, Trueplay) at the moment of each join, in order.
+    pub fn joined_at(&self) -> Vec<(i64, Trueplay)> {
+        self.joined_at.lock().unwrap().clone()
     }
     /// The speaker answers no to the sleep timer (set and read).
     /// Every write to a setting fails.
@@ -343,6 +361,10 @@ impl FakeSpeaker {
     }
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
+    }
+    fn note_join(&self) {
+        let s = self.state();
+        self.joined_at.lock().unwrap().push((s.volume, s.trueplay));
     }
     pub fn edit(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap())
@@ -468,6 +490,10 @@ impl Speaker for FakeSpeaker {
         *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
         self.play()
     }
+    fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
+        self.actions.lock().unwrap().push(format!("web {}", if live { "stream" } else { "file" }));
+        self.play_url(uri, title)
+    }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
         self.edit(|s| s.transport = "PLAYING".into());
@@ -550,10 +576,12 @@ impl Speaker for FakeSpeaker {
         self.layout.lock().unwrap().clone().ok_or_else(|| "GetZoneGroupState failed (HTTP 500)".into())
     }
     fn join(&self, coordinator_uuid: &str) -> R<()> {
-        if self.fail_group_change.load(Ordering::SeqCst) {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
         self.changes.lock().unwrap().push(format!("join {coordinator_uuid}"));
+        self.note_join();
+        self.coordinators.lock().unwrap().insert(self.player.uuid.clone(), coordinator_uuid.into());
         let names = self.after_join.lock().unwrap().clone();
         self.edit(|s| s.grouped_with = names);
         Ok(())
@@ -565,6 +593,33 @@ impl Speaker for FakeSpeaker {
         self.changes.lock().unwrap().push("leave".into());
         if !self.stay_grouped.load(Ordering::SeqCst) {
             self.edit(|s| s.grouped_with = Vec::new());
+            // like a real group: when the leader leaves, the first follower leads the rest
+            let mut lead = self.coordinators.lock().unwrap();
+            let me = self.player.uuid.clone();
+            let followers: Vec<String> = lead.iter().filter(|(m, c)| **c == me && **m != me).map(|(m, _)| m.clone()).collect();
+            lead.remove(&me);
+            if let Some((new, rest)) = followers.split_first() {
+                lead.remove(new);
+                for m in rest {
+                    lead.insert(m.clone(), new.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+    fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
+            return Err("SetAVTransportURI failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("{} joins {coordinator_uuid}", room.uuid));
+        self.note_join();
+        self.coordinators.lock().unwrap().insert(room.uuid.clone(), coordinator_uuid.into());
+        if coordinator_uuid == self.player.uuid {
+            self.edit(|s| {
+                if !s.grouped_with.contains(&room.room) {
+                    s.grouped_with.push(room.room.clone())
+                }
+            });
         }
         Ok(())
     }
@@ -1001,6 +1056,68 @@ impl Servers for FakeServers {
     }
 }
 
+/// Web links with the answers they were given, and a log of what was asked. A link nobody set up can't be reached.
+#[derive(Default)]
+pub struct FakeWeb {
+    probes: BTreeMap<String, Probe>,
+    texts: BTreeMap<String, (Option<String>, String)>,
+    /// How long a link takes to answer.
+    delays: BTreeMap<String, Duration>,
+    asked: Mutex<Vec<String>>,
+    /// The time each call was given, in order.
+    given: Mutex<Vec<Duration>>,
+}
+
+impl FakeWeb {
+    pub fn probing(mut self, url: &str, probe: Probe) -> Self {
+        self.probes.insert(url.into(), probe);
+        self
+    }
+    /// A playlist the server calls a playlist (or, with no type, says nothing about).
+    pub fn text(self, url: &str, text: &str) -> Self {
+        self.page(url, None, text)
+    }
+    pub fn page(mut self, url: &str, content_type: Option<&str>, text: &str) -> Self {
+        self.texts.insert(url.into(), (content_type.map(Into::into), text.into()));
+        self
+    }
+    pub fn slow(mut self, url: &str, delay: Duration) -> Self {
+        self.delays.insert(url.into(), delay);
+        self
+    }
+    /// The time each call was given, in order.
+    pub fn given(&self) -> Vec<Duration> {
+        self.given.lock().unwrap().clone()
+    }
+    /// Takes its time like a slow server: gives up with the same sentence when given less than that.
+    fn wait(&self, url: &str, within: Duration) -> R<()> {
+        self.given.lock().unwrap().push(within);
+        let delay = self.delays.get(url).copied().unwrap_or_default();
+        std::thread::sleep(delay.min(within));
+        if delay > within {
+            return Err(super::ports::SLOW.into());
+        }
+        Ok(())
+    }
+    /// "probe URL" or "text URL", in the order asked.
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Web for FakeWeb {
+    fn probe(&self, link: &crate::domain::link::Link, within: Duration) -> R<Probe> {
+        self.asked.lock().unwrap().push(format!("probe {}", link.url));
+        self.wait(&link.url, within)?;
+        self.probes.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+    }
+    fn read_playlist(&self, link: &crate::domain::link::Link, within: Duration) -> R<WebPage> {
+        self.asked.lock().unwrap().push(format!("text {}", link.url));
+        self.wait(&link.url, within)?;
+        self.texts.get(&link.url).cloned().map(|(content_type, text)| WebPage { content_type, text }).ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+    }
+}
+
 pub struct FakeHost {
     pub prefix: String,
     pub fail: bool,
@@ -1047,6 +1164,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
+    fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
     fn play(&self) -> R<()> { (**self).play() }
     fn resume(&self) -> R<()> { (**self).resume() }
     fn stop(&self) -> R<()> { (**self).stop() }
@@ -1060,6 +1178,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
+    fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }

@@ -14,6 +14,7 @@ use crate::adapters::store::FileStore;
 use crate::adapters::clock::LocalWall;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpServers, UpnpSpeaker};
+use crate::adapters::web::WebLinks;
 use crate::app::library::{self as music, Started as MusicStarted, Target};
 use crate::app::ports::Servers;
 use crate::domain::musicserver::{self, Node, Server};
@@ -31,6 +32,8 @@ use crate::app::playback::{self, Action};
 use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
 use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
 use crate::app::sleep;
+use crate::app::web;
+use crate::domain::link;
 use crate::app::tuning;
 use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
@@ -181,6 +184,9 @@ enum Cmd {
         /// Measure even though the TV or music is playing
         #[arg(long)]
         force: bool,
+        /// If the room is grouped, take it out of the group for the measurement and put it back after
+        #[arg(long)]
+        ungroup: bool,
         /// Start without asking first
         #[arg(long, short)]
         yes: bool,
@@ -257,7 +263,7 @@ enum Cmd {
         action: Option<AlarmCmd>,
     },
 
-    /// Browse a music server on your network (a NAS or a media server app) and play from it. On its own, lists the servers it finds
+    /// Browse a music server on your network, such as a NAS (a storage box) or a computer sharing its music, and play from it. On its own, lists the servers it finds
     #[command(alias = "nas")]
     Library {
         /// The server, by its number or its name (see: sonostune library)
@@ -268,11 +274,11 @@ enum Cmd {
         #[arg(long, value_name = "ID", conflicts_with = "path")]
         id: Option<String>,
         /// Play it now: an album or folder replaces the queue (and asks first when the queue holds songs), one song plays on its own
-        #[arg(long, requires = "server", conflicts_with = "queue")]
+        #[arg(long, requires = "server", conflicts_with = "add")]
         play: bool,
-        /// Put it at the end of the speaker's queue, and leave what plays alone
+        /// Put it at the end of the speaker's queue instead, and leave what plays alone
         #[arg(long, requires = "server")]
-        queue: bool,
+        add: bool,
         /// With --play: replace the queue without asking
         #[arg(long, requires = "play")]
         yes: bool,
@@ -288,9 +294,9 @@ enum Cmd {
         action: TuningCmd,
     },
 
-    /// Play an audio file from this computer on the speaker, or a Sonos favourite or playlist
+    /// Play an audio file from this computer on the speaker, a web radio link, or a Sonos favourite or playlist
     Play {
-        /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
+        /// A file, a folder of songs, a playlist file (.m3u or .m3u8), or a web link (http:// or https://) to a radio stream or an audio file
         #[arg(required_unless_present_any = ["favourite", "playlist"])]
         file: Option<PathBuf>,
         /// Show how long the speaker took to start fetching it
@@ -581,8 +587,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, yes, mic_test, show } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, yes, mic_test, show)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show)?
         }
 
         #[cfg(feature = "measure")]
@@ -668,7 +674,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
         }
 
-        Cmd::Library { server, path, id, play, queue, yes } => library_command(room, server, path, id, play, queue, yes)?,
+        Cmd::Library { server, path, id, play, add, yes } => library_command(room, server, path, id, play, add, yes)?,
         Cmd::Favourites => {
             let sp = speaker(room)?;
             print!("{}", library_table(&favourites::favourites(&sp)?, "favourite"));
@@ -680,7 +686,20 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Play { favourite: Some(q), yes, .. } => play_library(room, true, &q, yes)?,
         Cmd::Play { playlist: Some(q), yes, .. } => play_library(room, false, &q, yes)?,
         Cmd::Play { file, timing, shuffle, queue, add, yes, .. } => {
-            let file = file.ok_or("Say what to play: a file, a folder, or --favourite or --playlist with a name.")?;
+            let file = file.ok_or("Say what to play: a file, a folder, a web link, or --favourite or --playlist with a name.")?;
+            if link::looks_like_link(&file.to_string_lossy()) {
+                let used: Vec<&str> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
+                if !used.is_empty() {
+                    return Err(format!("{} only work with files and folders from this computer. Drop {}, or play a file instead.", used.join(", "), if used.len() == 1 { "it" } else { "them" }).into());
+                }
+                // checked before the speaker is asked anything
+                let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
+                let (sp, lead) = playing_speaker(room)?;
+                web::start(&sp, &ready)?;
+                println!("{}", lead.playing(&ready.title).unwrap_or_else(|| format!("playing {} on {}", ready.title, sp.player().room)));
+                println!("{}", paint.dim("The speaker plays it from the internet, so you can close this window. To stop it: sonostune pause."));
+                return Ok(());
+            }
             if queue || add {
                 if yes && add {
                     return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
@@ -763,7 +782,7 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Window => Some("window"),
         // looking around a music server has a JSON answer; putting something on the speaker doesn't
         Cmd::Library { play: true, .. } => Some("library play"),
-        Cmd::Library { queue: true, .. } => Some("library queue"),
+        Cmd::Library { add: true, .. } => Some("library add"),
         // only looking at the queue has a JSON answer; changes to it stay plain text
         Cmd::Queue { action: Some(a) } => match a {
             QueueCmd::List => None,
@@ -930,7 +949,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
 
         Cmd::Queue { action: None | Some(QueueCmd::List) } => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
         Cmd::Queue { .. } => return Err("--json doesn't work with that command".into()),
-        Cmd::Library { play: true, .. } | Cmd::Library { queue: true, .. } => return Err("--json doesn't work with that command".into()),
+        Cmd::Library { play: true, .. } | Cmd::Library { add: true, .. } => return Err("--json doesn't work with that command".into()),
         Cmd::Library { server: None, .. } => json::music_servers(&music::servers(&UpnpServers)?),
         Cmd::Library { server: Some(q), path, id, .. } => {
             let list = music::servers(&UpnpServers)?;
@@ -975,7 +994,7 @@ fn music_table(server: &Server, path: &str, view: &music::View) -> String {
         music::View::Song(t) => {
             let len = t.duration.map(|d| format!("  {}", musicserver::length(d))).unwrap_or_default();
             let by = if t.artist.is_empty() { String::new() } else { format!("  {}", t.artist) };
-            out += &format!("  song  {}{by}{len}\n\n  Play it with: sonostune library {name} {} --play\n  Or put it at the end of the queue: add --queue instead.\n", t.title, quoted(path));
+            out += &format!("  song  {}{by}{len}\n\n  Play it with: sonostune library {name} {} --play\n  Or put it at the end of the queue: use --add instead of --play.\n", t.title, quoted(path));
             return out;
         }
         music::View::Folder { title, children, .. } => (title, children),
@@ -997,20 +1016,20 @@ fn music_table(server: &Server, path: &str, view: &music::View) -> String {
         out += &format!("\n  Showing the first {} of {}.\n", children.nodes.len(), children.total);
     }
     if children.skipped > 0 {
-        out += &format!("\n  Left out: {} {} that aren't songs (video or pictures).\n", children.skipped, if children.skipped == 1 { "thing" } else { "things" });
+        out += &format!("\n  Left out: {} {} that aren't songs on this server (video, pictures or links to other machines).\n", children.skipped, if children.skipped == 1 { "thing" } else { "things" });
     }
     if !children.nodes.is_empty() {
         let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };
         out += &format!("\n  Open one with its number or its name: sonostune library {name} {}\n", quoted(&at(1)));
         if !path.trim_matches('/').is_empty() {
-            out += &format!("  Play all of this: sonostune library {name} {} --play  (or --queue to add it to the end of the queue)\n", quoted(path.trim_matches('/')));
+            out += &format!("  Play all of this: sonostune library {name} {} --play  (or --add to put it at the end of the queue)\n", quoted(path.trim_matches('/')));
         }
     }
     out
 }
 
 /// Browse a music server, or put an album or a song from it on the speaker.
-fn library_command(room: Option<&str>, server: Option<String>, path: Option<String>, id: Option<String>, play: bool, queue: bool, yes: bool) -> R<()> {
+fn library_command(room: Option<&str>, server: Option<String>, path: Option<String>, id: Option<String>, play: bool, add: bool, yes: bool) -> R<()> {
     let list = music::servers(&UpnpServers)?;
     let Some(query) = server else {
         print!("{}", servers_table(&list));
@@ -1018,7 +1037,7 @@ fn library_command(room: Option<&str>, server: Option<String>, path: Option<Stri
     };
     let server = music::pick_server(&list, &query)?;
     let ms = UpnpServers.open(server);
-    if !(play || queue) {
+    if !(play || add) {
         let view = music::look(&*ms, path.as_deref(), id.as_deref())?;
         print!("{}", music_table(server, path.as_deref().unwrap_or(""), &view));
         return Ok(());
@@ -1653,6 +1672,7 @@ fn measure_cmd(
     secs: f64,
     pairs: usize,
     force: bool,
+    ungroup: bool,
     yes: bool,
     mic_test: bool,
     show: Option<String>,
@@ -1692,11 +1712,11 @@ fn measure_cmd(
     // lock while measuring, so none start, and don't measure while another sonostune runs them
     let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
     let st = sp.read()?;
-    if let Err(b) = preflight(&st, &sp.player().room, force) {
+    if let Err(b) = preflight(&st, &sp.player().room, force, ungroup) {
         let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };
         return Err(format!("{}{hint}", b.why).into());
     }
-    let o = Opts { vol: volume, secs, pairs, force, ..Opts::default() };
+    let o = Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() };
     let vol = measurement_volume(volume, st.volume);
     println!("This listens to the quiet room for {secs:.0} seconds, then plays pink noise (a steady hiss) through");
     println!(
@@ -1704,6 +1724,13 @@ fn measure_cmd(
         sp.player().room,
         noise_seconds(&o)
     );
+    if ungroup && !st.grouped_with.is_empty() {
+        println!(
+            "{} is grouped with {}. It leaves the group for the measurement and joins back at the end, also if you stop it. If it led the group, the other rooms join it again, but the music they played may not come back.",
+            sp.player().room,
+            crate::app::grouping::names(&st.grouped_with)
+        );
+    }
     println!("Volume, Trueplay and the source are put back at the end. Put the computer where you sit and keep the room quiet.");
     if !yes && std::io::stdin().is_terminal() {
         print!("Press Enter to start, or Ctrl-C to cancel: ");
@@ -1715,19 +1742,40 @@ fn measure_cmd(
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
+    // said on the third press: when the room left its group, how to join it again
+    let group_hint = if ungroup && !st.grouped_with.is_empty() {
+        let room = clean_text(&sp.player().room);
+        let how = match crate::app::regroup::remember(&sp, &st.grouped_with) {
+            Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
+            // we can't say who was with whom, so no command that might be wrong
+            Err(_) => "Use the join menu in the window or sonostune group to put the rooms back together.".to_string(),
+        };
+        format!("\n{room} may still be out of its group. {how}")
+    } else {
+        String::new()
+    };
     let _ = ctrlc::set_handler(move || {
         flag.store(true, Ordering::SeqCst);
         match presses.fetch_add(1, Ordering::SeqCst) {
             0 => eprintln!("\nstopping and putting your settings back, one moment"),
             1 => eprintln!("\nstill putting your settings back. Press Ctrl-C once more to quit without that."),
             _ => {
-                eprintln!("\nquitting without putting the settings back");
+                eprintln!("\nquitting without putting the settings back{group_hint}");
                 std::process::exit(130);
             }
         }
     });
     let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
-    let c = measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}"))?;
+    let c = match measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}")) {
+        Ok(c) => c,
+        Err(e) => {
+            // the group is not back, but a finished measurement is still the result they came for
+            if let Some(c) = e.downcast_ref::<crate::app::measure::GroupNotBack>().and_then(|g| g.curve.as_ref()) {
+                print_curve(c, paint);
+            }
+            return Err(e);
+        }
+    };
     print_curve(&c, paint);
     Ok(())
 }
@@ -1958,10 +2006,10 @@ mod tests {
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
-            (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--queue"], "library queue"),
+            (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
             #[cfg(feature = "measure")]
             (&["measure"], "measure"),
             #[cfg(feature = "spectrum")]
@@ -1994,15 +2042,15 @@ mod tests {
         assert!(t.contains("Abbey Road is empty"), "{t}");
         let song = music::look(&s, Some("2"), None).unwrap();
         let t = music_table(&s.info(), "2", &song);
-        assert!(t.contains("song  Loose") && t.contains("--play") && t.contains("--queue"), "{t}");
+        assert!(t.contains("song  Loose") && t.contains("--play") && t.contains("--add"), "{t}");
     }
 
     #[test]
     fn a_library_command_reads_its_flags() {
         let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
         assert!(p(&["library", "nas", "Music", "--play", "--yes"]).is_ok());
-        assert!(p(&["library", "nas", "--id", "5", "--queue"]).is_ok());
-        assert!(p(&["library", "nas", "Music", "--play", "--queue"]).is_err(), "play and queue are two different things");
+        assert!(p(&["library", "nas", "--id", "5", "--add"]).is_ok());
+        assert!(p(&["library", "nas", "Music", "--play", "--add"]).is_err(), "play and add are two different things");
         assert!(p(&["library", "--play"]).is_err(), "play needs a server");
         assert!(p(&["library", "nas", "--yes"]).is_err(), "--yes belongs to --play");
         assert!(p(&["library", "nas", "Music", "--id", "5"]).is_err());

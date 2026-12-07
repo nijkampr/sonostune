@@ -424,7 +424,7 @@ struct MusicListing {
     items: Vec<MusicItem>,
     /// How many things the server says the folder holds.
     total: usize,
-    /// Things left out because they aren't songs the speaker can play (video, pictures).
+    /// Things left out because they aren't songs the speaker can play (video, pictures, addresses on another machine).
     skipped: usize,
     /// The server holds more than was read.
     truncated: bool,

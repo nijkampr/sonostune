@@ -12,6 +12,7 @@ use crate::domain::musicserver::{self, Node, Server, Track};
 use crate::domain::now::clean_text;
 use crate::domain::Media;
 use crate::R;
+use std::time::{Duration, Instant};
 
 /// What to say when no server answers.
 pub const NO_SERVER: &str = "No music server found on this network. If you have a NAS or a media server app, turn on media sharing in its settings (it may be called DLNA, UPnP or media server). Make sure it is on the same network as this computer, then try again.";
@@ -63,10 +64,25 @@ pub struct Children {
 
 /// Everything in folder `id` ("0" is the top), a page at a time, in the server's own order.
 pub fn children(ms: &dyn MediaServer, id: &str) -> R<Children> {
+    children_until(ms, id, None)
+}
+
+/// The most time collecting the songs of one folder may take (many folders and pages, on a slow NAS).
+const WALK_LIMIT: Duration = Duration::from_secs(60);
+
+fn took_too_long(ms: &dyn MediaServer) -> Box<dyn std::error::Error + Send + Sync> {
+    format!("Reading the songs from {} took too long. Pick a smaller folder, such as one album, then try again.", clean_text(&ms.server().name)).into()
+}
+
+/// `children`, giving up with a sentence once `until` has passed (checked before each page).
+fn children_until(ms: &dyn MediaServer, id: &str, until: Option<Instant>) -> R<Children> {
     let mut out = Children::default();
     let mut start = 0;
     let mut first: Option<String> = None;
     loop {
+        if until.is_some_and(|u| Instant::now() >= u) {
+            return Err(took_too_long(ms));
+        }
         let page = ms.browse(id, start, PAGE).map_err(|e| failed(ms.server(), e))?;
         // a server that ignores where the page starts would hand us the same page again and again
         let now = page.nodes.first().map(|n| n.id().to_string());
@@ -154,14 +170,19 @@ pub struct Songs {
 /// Every song in a folder: the songs in it in the server's order, and the folders in it
 /// (an artist's albums) opened where they stand in that order, a few levels down.
 pub fn songs(ms: &dyn MediaServer, folder: &str) -> R<Songs> {
+    songs_within(ms, folder, WALK_LIMIT)
+}
+
+/// `songs` in no more than `limit`: a walk that takes longer is an error, not half an album.
+pub fn songs_within(ms: &dyn MediaServer, folder: &str, limit: Duration) -> R<Songs> {
     let mut out = Songs::default();
     let mut opened = 0;
-    walk(ms, folder, 0, &mut out, &mut opened)?;
+    walk(ms, folder, 0, &mut out, &mut opened, Instant::now() + limit)?;
     Ok(out)
 }
 
-fn walk(ms: &dyn MediaServer, id: &str, depth: usize, out: &mut Songs, opened: &mut usize) -> R<()> {
-    let kids = children(ms, id)?;
+fn walk(ms: &dyn MediaServer, id: &str, depth: usize, out: &mut Songs, opened: &mut usize, until: Instant) -> R<()> {
+    let kids = children_until(ms, id, Some(until))?;
     out.left_out += kids.skipped;
     out.more |= kids.truncated;
     for n in kids.nodes {
@@ -173,7 +194,7 @@ fn walk(ms: &dyn MediaServer, id: &str, depth: usize, out: &mut Songs, opened: &
             Node::Track(t) => out.tracks.push(t),
             Node::Folder(f) if depth < DEPTH && *opened < MOST_FOLDERS => {
                 *opened += 1;
-                walk(ms, &f.id, depth + 1, out, opened)?;
+                walk(ms, &f.id, depth + 1, out, opened, until)?;
             }
             Node::Folder(_) => out.more = true,
         }
@@ -240,7 +261,7 @@ impl Done {
             (false, Mode::Add) => format!("Added {n} from \"{}\" to the end of the queue in {}. What was playing carries on.", clean_text(&self.title), self.room),
         };
         if self.left_out > 0 {
-            s += &format!(" Left out: {} {} the speaker can't play (video or pictures).", self.left_out, if self.left_out == 1 { "thing" } else { "things" });
+            s += &format!(" Left out: {} {} the speaker can't play (video, pictures or songs kept on another machine).", self.left_out, if self.left_out == 1 { "thing" } else { "things" });
         }
         if self.more {
             s += &format!(" That is the first {MOST_SONGS} songs: there are more than the speaker's queue should hold.");
@@ -462,6 +483,15 @@ mod tests {
         let p = prepare(&big, Target::Folder { id: "0".into(), title: "Big".into() }).unwrap();
         assert_eq!(p.tracks.len(), MOST_SONGS);
         assert!(p.more);
+    }
+
+    #[test]
+    fn a_walk_that_takes_too_long_is_an_error_with_what_to_do_not_half_an_album() {
+        let s = nas();
+        let e = songs_within(&s, "abbey", Duration::ZERO).unwrap_err().to_string();
+        assert!(e.contains("took too long") && e.contains("Synology") && e.contains("smaller folder") && e.contains("try again"), "{e}");
+        assert!(s.asked().is_empty(), "no time, no question");
+        assert_eq!(songs_within(&s, "abbey", Duration::from_secs(30)).unwrap().tracks.len(), 40);
     }
 
     #[test]
