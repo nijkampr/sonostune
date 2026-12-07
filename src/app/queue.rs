@@ -21,7 +21,7 @@ use crate::domain::tracklist::QueueEntry;
 use crate::R;
 
 /// What the command line says once the queue is on its way.
-pub const KEEP_OPEN: &str = "Keep this window open while the queue plays. Press q and Enter or Ctrl-C to stop serving.";
+pub const KEEP_OPEN: &str = "Keep sonostune running while the queue plays. Press q and Enter or Ctrl-C to stop serving.";
 
 /// A speaker showing another source this many polls after we started it may
 /// just be slow to update; after that it is a takeover.
@@ -131,7 +131,7 @@ pub fn load(sp: &dyn QueueSpeaker, host: &dyn MediaHost, tags: &dyn Tags, tracks
     // nothing on the speaker is touched until the files can be served
     let served = host.serve_list(tracks, &sp.player().address)?;
     if served.urls().len() != tracks.len() {
-        return Err("couldn't share every song with the speaker. Try again.".into());
+        return Err("Couldn't share every song with the speaker. Try again.".into());
     }
     let entries: Vec<QueueEntry> = tracks.iter().zip(served.urls()).map(|(file, url)| QueueEntry { uri: url.clone(), info: tags.read(file) }).collect();
     if mode == Mode::Replace {
@@ -223,7 +223,7 @@ impl QueuePlayer {
         let QStep::Over(ending) = step else { return None };
         let gone = "They are still in the queue, but won't play until you run the command again.";
         Some(match (ending, self.mode) {
-            (Ending::TakenOver, _) => format!("Something else started playing in {}, so I stopped sharing your songs. {gone}", self.room),
+            (Ending::TakenOver, _) => format!("Something else started playing in {}, so we stopped sharing your songs. {gone}", self.room),
             (Ending::QuitUnchecked, _) => "Stopped sharing your songs. Couldn't check the speaker, so it may still be playing. Check the Sonos app.".into(),
             (_, Mode::Replace) => format!("Stopped the music and stopped sharing your songs. {gone}"),
             (_, Mode::Add) => format!("Stopped sharing your songs. {gone} What was playing was left alone."),

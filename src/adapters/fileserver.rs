@@ -343,7 +343,8 @@ fn handle(mut sock: TcpStream, s: &Shared) -> R<()> {
 
 /// Start a server for `items` (each a body and the name it is handed out
 /// under). `exact` is for a list: see `Shared`.
-fn start(items: Vec<(Body, String)>, exact: bool, speaker: &str) -> R<FileServer> {
+/// `only_from` turns away every connection that doesn't come from that address.
+fn start(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, speaker: &str) -> R<FileServer> {
     let ip = lan_ip_toward(speaker)?;
     // only on the network that leads to the speaker, not on every interface
     let listener = TcpListener::bind(SocketAddr::new(ip, 0))
@@ -370,6 +371,9 @@ fn start(items: Vec<(Body, String)>, exact: bool, speaker: &str) -> R<FileServer
             if quit.load(Ordering::SeqCst) {
                 break;
             }
+            if only_from.is_some_and(|from| !conn.peer_addr().is_ok_and(|p| p.ip().to_canonical() == from.to_canonical())) {
+                continue;
+            }
             if shared.busy.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                 continue;
             }
@@ -390,7 +394,7 @@ pub fn start_file_server(file: &Path, speaker: &str) -> R<FileServer> {
         return Err(format!("can't find the file {}", file.display()).into());
     }
     let name = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());
-    start(vec![(Body::File(file.to_path_buf()), name)], false, speaker)
+    start(vec![(Body::File(file.to_path_buf()), name)], false, None, speaker)
 }
 
 /// Serve every file in `files` to the speaker at `speaker`, one address
@@ -404,7 +408,8 @@ pub fn start_list_server(files: &[PathBuf], speaker: &str) -> R<FileServer> {
         return Err(format!("can't find the file {}", missing.display()).into());
     }
     let items = files.iter().enumerate().map(|(i, f)| (Body::File(f.clone()), format!("{i}.{}", list_extension(f)))).collect();
-    start(items, true, speaker)
+    // only the speaker fetches these: the same rule as the listener for its notices
+    start(items, true, Some(speaker_ip(speaker)?), speaker)
 }
 
 /// The file's type as plain letters and digits (`flac`), or `bin`.
@@ -419,7 +424,7 @@ fn list_extension(file: &Path) -> String {
 
 /// Serve bytes made in memory (the test noise) under `name`.
 pub fn start_memory_server(name: &str, bytes: Vec<u8>, speaker: &str) -> R<FileServer> {
-    start(vec![(Body::Memory(Arc::new(bytes)), name.to_string())], false, speaker)
+    start(vec![(Body::Memory(Arc::new(bytes)), name.to_string())], false, None, speaker)
 }
 
 /// The `MediaHost` the app uses.
@@ -586,6 +591,18 @@ mod tests {
         assert_eq!(ask(&srv, &format!("POST {ok} HTTP/1.1\r\n\r\n")).0, 405);
         assert_eq!(ask(&srv, &format!("DELETE {ok} HTTP/1.1\r\n\r\n")).0, 405);
         assert_eq!(srv.hits(), 1, "only the one real fetch counts");
+    }
+
+    #[test]
+    fn a_list_answers_only_the_speakers_address() {
+        let files = Files::new("only", &[("a.flac", b"aaa")]);
+        // the speaker is this computer: its own connection is answered
+        let srv = start_list_server(&files.0, "127.0.0.1").unwrap();
+        assert_eq!(get(&srv, &path_of(&srv.url)).0, 200);
+        // a different speaker address: a connection from here is dropped without an answer
+        let other = start(vec![(Body::File(files.0[0].clone()), "0.flac".into())], true, Some("192.0.2.77".parse().unwrap()), "127.0.0.1").unwrap();
+        assert_eq!(get(&other, &path_of(&other.url)), (0, Vec::new()));
+        assert_eq!(other.hits(), 0);
     }
 
     #[test]

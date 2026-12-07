@@ -224,7 +224,7 @@ The speaker keeps the list, so the Sonos app shows every song with its title, ar
 
 `--queue` can't put the old queue back, so it first says how many tracks it replaces and asks: "This replaces the queue in Kitchen (12 tracks). Go on? [y/N]". An empty queue gets no question, and `--yes` skips it. `--add` never asks and never changes what plays. A room that plays together with another room has no queue of its own: pick the room that leads the group, or run `sonostune ungroup`.
 
-The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep this window open while the queue plays".
+The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep sonostune running while the queue plays".
 
 - **Ctrl-C** stops sharing your songs but leaves the track that is playing: it plays on until the speaker needs the next song, and then there is none.
 - **`q` and Enter** stops sharing too, and with `--queue` it stops the music as well (only while the speaker is still on the queue). After `--add`, `q` never stops the music.
