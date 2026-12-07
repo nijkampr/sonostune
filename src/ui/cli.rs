@@ -700,6 +700,8 @@ fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(P
 // ------------------------------------------------------------------ --json
 
 /// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
+/// A new command goes on one side here or in `json_answer` below (both name every command), and in the
+/// test `every_command_is_answered_in_json_or_refused_by_name`.
 fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
         Cmd::Watch { .. } => Some("watch"),

@@ -420,7 +420,7 @@ sonostune --json volume | jq .value
 {"version":1,"error":{"message":"--secs takes 2 to 60 seconds","what_to_do":"--secs takes 2 to 60 seconds"}}
 ```
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `tuning`, `measure`, `spectrum`, `auto` on its own, the window and the queue changes (`queue play`, `remove`, `move`, `clear`, `save`), because they keep running, ask questions or change the queue, and those stay plain text, and says so in the same error shape. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `tuning`, `measure`, `spectrum`, `auto` on its own, the window and the queue changes (`queue play`, `remove`, `move`, `clear`, `save`), because they keep running, ask questions or change the queue. Those stay plain text, and the refusal comes in the same error shape. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
 
 | Command | What you get |
 | --- | --- |
