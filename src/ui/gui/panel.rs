@@ -96,7 +96,12 @@ pub struct Session {
     auto_to: String,
     auto_profile: String,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
-    autopilot: Handle,
+    autopilot: Option<Handle>,
+    auto_say: Sender<Result<String, String>>,
+    auto_store: FileStore,
+    /// Of the rules file when we last read it, and when we last looked.
+    auto_version: u64,
+    auto_checked: Instant,
     scroll: Option<f32>,
     #[cfg(feature = "measure")]
     room: super::room::Room,
@@ -119,21 +124,9 @@ impl Session {
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
-        let autopilot = {
-            let (wake_tx, wake_rx) = channel::<()>();
-            live.wake_on(wake_tx);
-            let (say_tx, ctx) = (status_tx.clone(), ctx.clone());
-            Handle::start(
-                sp.clone(),
-                Arc::new(FileStore::open()),
-                Box::new(Channel::new(wake_rx, live.pace())),
-                Arc::new(LocalWall::new()),
-                Box::new(move |m| {
-                    let _ = say_tx.send(Ok(m));
-                    ctx.request_repaint();
-                }),
-            )
-        };
+        let auto_say = status_tx.clone();
+        // nothing runs, and nothing is said, for someone who never switched it on
+        let autopilot = launch_autopilot(&sp, &live, &auto_say, ctx);
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
@@ -274,6 +267,10 @@ impl Session {
             saved: saved_profiles(),
             new_name: String::new(),
             auto_file: FileStore::open().load_auto().unwrap_or_default(),
+            auto_version: FileStore::open().auto_version(),
+            auto_checked: Instant::now(),
+            auto_store: FileStore::open(),
+            auto_say,
             auto_trigger: Trigger::Tv,
             auto_from: String::new(),
             auto_to: String::new(),
@@ -298,7 +295,9 @@ impl Session {
 
     /// The window is closing: put the sound back first, and wait a moment for that.
     pub fn finish_automatic(&self) {
-        self.autopilot.finish();
+        if let Some(h) = &self.autopilot {
+            h.finish();
+        }
     }
 
     pub fn stop_measuring_then_close(&mut self) {
@@ -439,6 +438,7 @@ impl Session {
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
 
+        self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
     }
@@ -697,18 +697,41 @@ impl Session {
         });
     }
 
+    /// Read the rules again when the file changed (looking once a second), and run the loop
+    /// exactly while the switch is on. Turning it off puts the sound back before this returns.
+    fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
+        if !force && self.auto_checked.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.auto_checked = Instant::now();
+        let version = self.auto_store.auto_version();
+        if force || version != self.auto_version {
+            self.auto_version = version;
+            self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+        }
+        match (self.auto_file.on, self.autopilot.is_some()) {
+            (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx),
+            (false, true) => self.autopilot = None,
+            _ => {}
+        }
+    }
+
     fn automatic(&mut self, ui: &mut egui::Ui) {
         section(ui, "automatic profiles", Some(mono("only while sonostune is open")));
         let caps = self.mirror.caps;
-        let store = FileStore::open();
         let mut result: Option<crate::R<String>> = None;
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().cloned());
+        if self.auto_profile.is_empty() {
+            self.auto_profile = names[0].clone();
+        }
         let on = self.auto_file.on;
         ui.horizontal_wrapped(|ui| {
             if toggle(ui, if on { "on" } else { "off" }, on)
                 .on_hover_text("Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.")
                 .clicked()
             {
-                result = Some(auto::set_switch(&store, !on));
+                result = Some(auto::set_switch(&self.auto_store, !on));
             }
             ui.label(mono(if on { "following the rules" } else { "not switching" }));
         });
@@ -730,7 +753,7 @@ impl Session {
             });
         }
         if let Some(n) = remove {
-            result = Some(auto::remove(&store, &n));
+            result = Some(auto::remove(&self.auto_store, &n));
         }
         // only what this speaker has: no TV choice without a TV input, no line-in without one
         let options: Vec<Trigger> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any]
@@ -762,8 +785,6 @@ impl Session {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label(mono("use"));
-            let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
-            names.extend(self.saved.iter().cloned());
             for n in &names {
                 if toggle(ui, n, self.auto_profile == *n).clicked() {
                     self.auto_profile = n.clone();
@@ -771,7 +792,7 @@ impl Session {
             }
         });
         if toggle(ui, "add rule", false).on_hover_text("Rules are tried from the top. The first that fits wins.").clicked() {
-            result = Some(auto::add_from_form(&store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
+            result = Some(auto::add_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();
@@ -779,7 +800,7 @@ impl Session {
         }
         if let Some(r) = result {
             self.status = Some(Status::action(r.map_err(|e| e.to_string())));
-            self.auto_file = store.load_auto().unwrap_or_default();
+            self.sync_auto(ui.ctx(), true);
         }
     }
 
@@ -842,6 +863,23 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
         let _ = status.send(m);
         ctx.request_repaint();
     }
+}
+
+/// The loop that switches profiles, if the switch is on.
+fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context) -> Option<Handle> {
+    let (wake_tx, wake_rx) = channel::<()>();
+    live.wake_on(wake_tx);
+    let (say, ctx) = (say.clone(), ctx.clone());
+    Handle::start_when_on(
+        sp.clone(),
+        Arc::new(FileStore::open()),
+        Box::new(Channel::new(wake_rx, live.pace())),
+        Arc::new(LocalWall::new()),
+        Box::new(move |m| {
+            let _ = say.send(Ok(m));
+            ctx.request_repaint();
+        }),
+    )
 }
 
 fn saved_profiles() -> Vec<String> {

@@ -160,6 +160,16 @@ impl Store for FileStore {
         }
     }
 
+    fn auto_version(&self) -> u64 {
+        // modified time and size: two quick edits in the same clock tick still differ in size or time
+        fs::metadata(self.dir.join("auto.txt"))
+            .map(|m| {
+                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+                t.wrapping_mul(31).wrapping_add(m.len())
+            })
+            .unwrap_or(0)
+    }
+
     fn save_auto(&self, file: &AutoFile) -> R<()> {
         self.write(self.dir.join("auto.txt"), &file.to_text())
     }
@@ -634,6 +644,19 @@ mod tests {
         assert_eq!(again.load_auto().unwrap(), f);
         assert!(fs::read_to_string(s.dir().join("auto.txt")).unwrap().contains("something by hand"));
         assert!(tmp_files(s.dir()).is_empty());
+        let _ = fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn the_rules_version_changes_when_the_file_does() {
+        let s = temp_store("auto-version");
+        assert_eq!(s.auto_version(), 0, "no file yet");
+        s.save_auto(&AutoFile::from_text("tv late")).unwrap();
+        let one = s.auto_version();
+        assert_ne!(one, 0);
+        assert_eq!(s.auto_version(), one, "untouched, the same");
+        s.save_auto(&AutoFile::from_text("tv late\nmusic film")).unwrap();
+        assert_ne!(s.auto_version(), one);
         let _ = fs::remove_dir_all(s.dir());
     }
 

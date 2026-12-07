@@ -567,6 +567,27 @@ fn auto_list(room: Option<&str>, store: &FileStore) -> R<()> {
     Ok(())
 }
 
+/// What a stop signal means for `auto`.
+#[derive(Debug, PartialEq, Eq)]
+enum Signal {
+    /// The first one: stop, and put the sound back.
+    Stopping,
+    /// Another while that is going on.
+    Waiting,
+    /// Too impatient: leave without putting it back.
+    Quit,
+}
+
+/// A stop signal arrived: set the flag the loop watches and say what comes next.
+fn stop_signal(stop: &AtomicBool, presses: &std::sync::atomic::AtomicU8) -> Signal {
+    stop.store(true, Ordering::SeqCst);
+    match presses.fetch_add(1, Ordering::SeqCst) {
+        0 => Signal::Stopping,
+        1 => Signal::Waiting,
+        _ => Signal::Quit,
+    }
+}
+
 /// `auto`: follow the rules in the foreground until Ctrl-C.
 fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let file = store.load_auto()?;
@@ -578,15 +599,13 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
-    let _ = ctrlc::set_handler(move || {
-        flag.store(true, Ordering::SeqCst);
-        match presses.fetch_add(1, Ordering::SeqCst) {
-            0 => eprintln!("\nstopping and putting the sound back, one moment"),
-            1 => eprintln!("\nstill putting the sound back. Press Ctrl-C once more to quit without that."),
-            _ => {
-                eprintln!("\nquitting without putting the sound back");
-                std::process::exit(130);
-            }
+    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): all of them end it the same way
+    let _ = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => eprintln!("\nstopping and putting the sound back, one moment"),
+        Signal::Waiting => eprintln!("\nstill putting the sound back. Press Ctrl-C once more to quit without that."),
+        Signal::Quit => {
+            eprintln!("\nquitting without putting the sound back");
+            std::process::exit(130);
         }
     });
     println!("Automatic profiles for {}. The rules, first to last:", clean_text(&sp.player().room));
@@ -1270,6 +1289,11 @@ mod tests {
         assert_eq!(c.room.as_deref(), Some("Den"), "--room after a rule is still the room");
         assert!(matches!(c.command, Some(Cmd::Auto { cmd: Some(AutoCmd::Add { ref rule }) }) if rule == &["any", "Movie night"]));
         assert!(Cli::try_parse_from(["sonostune", "auto", "add"]).is_err(), "a rule needs words");
+        let (stop, presses) = (AtomicBool::new(false), std::sync::atomic::AtomicU8::new(0));
+        assert_eq!(stop_signal(&stop, &presses), Signal::Stopping);
+        assert!(stop.load(Ordering::SeqCst), "the first signal sets the flag the loop watches");
+        assert_eq!(stop_signal(&stop, &presses), Signal::Waiting);
+        assert_eq!(stop_signal(&stop, &presses), Signal::Quit);
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }

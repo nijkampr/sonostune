@@ -330,6 +330,8 @@ pub struct MemStore {
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
     auto: Mutex<AutoFile>,
+    auto_saves: std::sync::atomic::AtomicU64,
+    pub auto_loads: std::sync::atomic::AtomicU64,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
     /// Sentences for saved files that can't be read, as the real store reports them.
@@ -368,10 +370,15 @@ impl Store for MemStore {
     fn remembered(&self) -> Option<Player> {
         self.remembered.lock().unwrap().clone()
     }
+    fn auto_version(&self) -> u64 {
+        self.auto_saves.load(Ordering::SeqCst)
+    }
     fn load_auto(&self) -> R<AutoFile> {
+        self.auto_loads.fetch_add(1, Ordering::SeqCst);
         Ok(self.auto.lock().unwrap().clone())
     }
     fn save_auto(&self, file: &AutoFile) -> R<()> {
+        self.auto_saves.fetch_add(1, Ordering::SeqCst);
         *self.auto.lock().unwrap() = file.clone();
         Ok(())
     }

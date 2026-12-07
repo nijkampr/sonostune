@@ -122,6 +122,10 @@ pub trait Store: Send + Sync {
     /// The rules for switching profiles by themselves. None saved yet reads as no rules.
     fn load_auto(&self) -> R<AutoFile>;
     fn save_auto(&self, file: &AutoFile) -> R<()>;
+    /// Changes whenever the rules file does, so it is read again only then.
+    fn auto_version(&self) -> u64 {
+        0
+    }
 }
 
 /// Where measurements are kept (only with the `measure` feature).
