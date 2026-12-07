@@ -55,6 +55,8 @@ pub struct Session {
     strip: Strip,
     /// The speaker's notices: while it lives, the readers wake on them.
     live: Live,
+    /// What `live` said, until the status line has room for it.
+    live_note: Option<String>,
     /// The strip's own read problem is in the status line.
     strip_said: Option<String>,
 
@@ -145,6 +147,7 @@ impl Session {
             status: None,
             strip,
             live,
+            live_note: None,
             strip_said: None,
             mirror: State::default(),
             pending: BTreeMap::new(),
@@ -225,8 +228,14 @@ impl Session {
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
         }
+        // a calm line, and never over what someone just did
         if let Some(m) = self.live.note() {
-            self.status = Some(Status::action(Ok(m)));
+            self.live_note = Some(m);
+        }
+        if self.status.is_none() {
+            if let Some(m) = self.live_note.take() {
+                self.status = Some(Status::action(Ok(m)));
+            }
         }
         self.strip_problem();
         #[cfg(feature = "measure")]

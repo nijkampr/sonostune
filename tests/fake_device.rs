@@ -35,6 +35,8 @@ struct Subs {
     made: usize,
     /// Paths (parts of) it answers 503 to.
     refuse: Vec<String>,
+    /// It says yes to a SUBSCRIBE but forgets the SID.
+    no_sid: bool,
 }
 
 type EventLog = Arc<Mutex<Subs>>;
@@ -86,6 +88,9 @@ impl Fake {
     /// The speaker forgets everyone (a reboot): renewals now fail with 412.
     fn forget_subs(&self) {
         self.events.lock().unwrap().live.clear();
+    }
+    fn answer_without_sid(&self) {
+        self.events.lock().unwrap().no_sid = true;
     }
     fn refuse_events(&self, path_part: &str) {
         self.events.lock().unwrap().refuse.push(path_part.to_string());
@@ -193,6 +198,9 @@ fn subscribe(method: &str, path: &str, h: &HashMap<String, String>, ev: &EventLo
             let (Some(cb), Some("upnp:event")) = (h.get("callback"), h.get("nt").map(String::as_str)) else {
                 return no("412 Precondition Failed");
             };
+            if ev.no_sid {
+                return "HTTP/1.1 200 OK\r\nTIMEOUT: Second-600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string();
+            }
             ev.made += 1;
             let sid = format!("uuid:RINCON_FAKE01400_sub{}", ev.made);
             ev.live.insert(sid.clone(), (path.to_string(), cb.clone()));
@@ -1019,6 +1027,16 @@ mod live_updates {
         assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH).is_err());
         assert_eq!(f.live_subs(), 0, "the first one is let go again");
         assert_eq!(f.subs("UNSUBSCRIBE").len(), 1);
+    }
+
+    #[test]
+    fn a_yes_without_a_subscription_id_is_a_failure() {
+        let f = Fake::start();
+        f.answer_without_sid();
+        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH).is_err());
+        let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), Manual::default());
+        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.interval(secs(2)), secs(2));
     }
 
     #[test]

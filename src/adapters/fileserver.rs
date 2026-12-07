@@ -108,10 +108,13 @@ pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
 /// Our address on the network that reaches `speaker` (no packets are sent).
 pub fn lan_ip_toward(speaker: &str) -> R<IpAddr> {
     let (host, port) = endpoint(speaker);
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    let target = speaker_ip(speaker)?;
+    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| format!("this computer has no network route to {host}: {e}").into())
+}
+
+/// Like `lan_ip_toward`, for a speaker address that is already resolved.
+pub fn lan_ip_toward_ip(target: IpAddr, port: u16) -> R<IpAddr> {
     let s = UdpSocket::bind(if target.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" })?;
-    s.connect((target, port)).map_err(|e| format!("this computer has no network route to {host}: {e}"))?;
+    s.connect((target, port))?;
     Ok(s.local_addr()?.ip())
 }
 

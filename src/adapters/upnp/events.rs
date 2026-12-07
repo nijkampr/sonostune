@@ -15,12 +15,12 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::http::{endpoint, status_code};
-use crate::adapters::fileserver::{base_url, lan_ip_toward, secret, speaker_ip};
+use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, secret, speaker_ip};
 use crate::app::ports::{EventService, Events, Subscription};
 use crate::R;
 
@@ -32,7 +32,11 @@ const MAX_BODY: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 4;
 /// The whole of one request has to arrive within this.
 const READ_FOR: Duration = Duration::from_secs(2);
-/// Talking to the speaker (subscribing, renewing, saying goodbye).
+/// A notice with a SID we don't know yet waits this long (at most) for the
+/// SUBSCRIBE answer that carries it: the speaker can send its first notice
+/// before we have read that answer.
+const HOLD: Duration = Duration::from_millis(1500);
+/// One call to the speaker (subscribing, renewing, saying goodbye), all in all.
 const CALL_FOR: Duration = Duration::from_secs(2);
 
 fn path_of(service: EventService) -> &'static str {
@@ -55,9 +59,19 @@ impl UpnpEvents {
 
 impl Events for UpnpEvents {
     fn subscribe(&self, services: &[EventService]) -> R<Box<dyn Subscription>> {
-        let (ip, from) = (lan_ip_toward(&self.speaker)?, speaker_ip(&self.speaker)?);
+        // the name is resolved once: every later step uses this address
+        let (host, port) = endpoint(&self.speaker);
+        let from = speaker_ip(&self.speaker)?;
+        let ip = lan_ip_toward_ip(from, port).map_err(|e| format!("this computer has no network route to {host}: {e}"))?;
         let listener = Listener::start(ip, from)?;
-        let mut sub = UpnpSubscription { speaker: self.speaker.clone(), listener, held: Vec::new(), timeout: Duration::from_secs(ASK), ended: false };
+        let mut sub = UpnpSubscription {
+            at: SocketAddr::new(from, port),
+            host: format!("{host}:{port}"),
+            listener,
+            held: Vec::new(),
+            timeout: Duration::from_secs(ASK),
+            ended: false,
+        };
         for &service in services {
             // dropping `sub` on the way out lets go of what was got so far
             sub.subscribe(service)?;
@@ -67,7 +81,9 @@ impl Events for UpnpEvents {
 }
 
 struct UpnpSubscription {
-    speaker: String,
+    at: SocketAddr,
+    /// For the HOST header.
+    host: String,
     listener: Listener,
     /// What the speaker gave us: one SID per service.
     held: Vec<(EventService, String)>,
@@ -79,9 +95,10 @@ impl UpnpSubscription {
     fn subscribe(&mut self, service: EventService) -> R<()> {
         let callback = format!("<{}>", self.listener.callback());
         let ask = format!("Second-{ASK}");
-        let head = call(&self.speaker, "SUBSCRIBE", path_of(service), &[("CALLBACK", &callback), ("NT", "upnp:event"), ("TIMEOUT", &ask)])?;
-        let sid = header(&head, "sid").ok_or("the speaker gave no subscription id")?;
-        // known before anything else, so a notice can't beat us to it
+        // while this runs, a notice with a SID we don't know yet is held, not turned away
+        let _subscribing = self.listener.subscribing();
+        let head = call(self.at, &self.host, "SUBSCRIBE", path_of(service), &[("CALLBACK", &callback), ("NT", "upnp:event"), ("TIMEOUT", &ask)])?;
+        let sid = header(&head, "sid").filter(|s| !s.is_empty()).ok_or("the speaker gave no subscription id")?;
         self.listener.allow(&sid);
         let given = granted(&head);
         self.timeout = if self.held.is_empty() { given } else { self.timeout.min(given) };
@@ -109,7 +126,7 @@ impl Subscription for UpnpSubscription {
         let ask = format!("Second-{ASK}");
         let mut least: Option<Duration> = None;
         for (service, sid) in &self.held {
-            let head = call(&self.speaker, "SUBSCRIBE", path_of(*service), &[("SID", sid), ("TIMEOUT", &ask)])?;
+            let head = call(self.at, &self.host, "SUBSCRIBE", path_of(*service), &[("SID", sid), ("TIMEOUT", &ask)])?;
             let given = granted(&head);
             least = Some(least.map_or(given, |l| l.min(given)));
         }
@@ -124,7 +141,7 @@ impl Subscription for UpnpSubscription {
             return;
         }
         for (service, sid) in std::mem::take(&mut self.held) {
-            let _ = call(&self.speaker, "UNSUBSCRIBE", path_of(service), &[("SID", &sid)]);
+            let _ = call(self.at, &self.host, "UNSUBSCRIBE", path_of(service), &[("SID", &sid)]);
             self.listener.forget(&sid);
         }
         self.listener.stop();
@@ -137,22 +154,29 @@ impl Drop for UpnpSubscription {
     }
 }
 
-/// One request to the speaker; the head of the answer (status line and
-/// headers) if it said yes.
-fn call(speaker: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> R<String> {
-    let (host, port) = endpoint(speaker);
-    let sa = (speaker_ip(speaker)?, port);
-    let mut s = TcpStream::connect_timeout(&SocketAddr::from(sa), CALL_FOR).map_err(|e| format!("can't reach {host}: {e}"))?;
-    s.set_read_timeout(Some(CALL_FOR))?;
-    s.set_write_timeout(Some(CALL_FOR))?;
-    let mut req = format!("{method} {path} HTTP/1.1\r\nHOST: {host}:{port}\r\n");
+/// One request to the speaker, with `CALL_FOR` for the whole of it (a speaker
+/// that trickles bytes doesn't get more); the head of the answer if it said yes.
+fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> R<String> {
+    let until = Instant::now() + CALL_FOR;
+    let left = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or("the speaker took too long to answer");
+    let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| format!("can't reach {host}: {e}"))?;
+    s.set_write_timeout(Some(left()?))?;
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHOST: {host}\r\n");
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     req.push_str("Content-Length: 0\r\nConnection: close\r\n\r\n");
     s.write_all(req.as_bytes())?;
     let mut buf = Vec::new();
-    s.take(MAX_HEAD as u64).read_to_end(&mut buf)?;
+    let mut chunk = [0u8; 2048];
+    // the head is all we need: no waiting for the speaker to close
+    while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < MAX_HEAD {
+        s.set_read_timeout(Some(left()?))?;
+        match s.read(&mut chunk)? {
+            0 => break,
+            n => buf.extend_from_slice(&chunk[..n]),
+        }
+    }
     let code = status_code(&buf);
     if code != 200 {
         return Err(format!("{method} {path} answered HTTP {code}").into());
@@ -169,12 +193,38 @@ fn header(head: &str, name: &str) -> Option<String> {
     })
 }
 
+/// The same address, whether it came as IPv4 or as IPv4 inside IPv6.
+fn same_ip(a: IpAddr, b: IpAddr) -> bool {
+    a.to_canonical() == b.to_canonical()
+}
+
+/// The subscription ids we hold, and how many SUBSCRIBE calls are out.
+#[derive(Default)]
+struct Sids {
+    held: HashSet<String>,
+    subscribing: usize,
+}
+
+type SharedSids = Arc<(Mutex<Sids>, Condvar)>;
+
+/// Alive while a SUBSCRIBE is out; notices with an unknown SID wait for it.
+pub struct Subscribing(SharedSids);
+
+impl Drop for Subscribing {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.0 .0.lock() {
+            s.subscribing = s.subscribing.saturating_sub(1);
+        }
+        self.0 .1.notify_all();
+    }
+}
+
 /// The little web server the speaker sends its notices to.
 pub struct Listener {
     ip: IpAddr,
     port: u16,
     path: String,
-    sids: Arc<Mutex<HashSet<String>>>,
+    sids: SharedSids,
     notices: Receiver<()>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -183,8 +233,30 @@ pub struct Listener {
 /// What the accept loop shares with each connection.
 struct Shared {
     path: String,
-    sids: Arc<Mutex<HashSet<String>>>,
+    sids: SharedSids,
     busy: AtomicUsize,
+}
+
+impl Shared {
+    /// Is this SID ours? An unknown one waits (until `limit`, and at most
+    /// `HOLD`) while a SUBSCRIBE is out, because its answer may still be on
+    /// its way to us.
+    fn knows(&self, sid: Option<&str>, limit: Instant) -> bool {
+        let Some(sid) = sid else { return false };
+        let (lock, wake) = &*self.sids;
+        let Ok(mut s) = lock.lock() else { return false };
+        let until = limit.min(Instant::now() + HOLD);
+        loop {
+            if s.held.contains(sid) {
+                return true;
+            }
+            let Some(left) = until.checked_duration_since(Instant::now()).filter(|_| s.subscribing > 0) else { return false };
+            s = match wake.wait_timeout(s, left) {
+                Ok((s, _)) => s,
+                Err(_) => return false,
+            };
+        }
+    }
 }
 
 impl Listener {
@@ -195,7 +267,7 @@ impl Listener {
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
         let path = format!("/notify/{}", secret());
-        let sids: Arc<Mutex<HashSet<String>>> = Arc::default();
+        let sids: SharedSids = Arc::default();
         let shared = Arc::new(Shared { path: path.clone(), sids: sids.clone(), busy: AtomicUsize::new(0) });
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, notices) = channel();
@@ -204,7 +276,7 @@ impl Listener {
             while !quit.load(Ordering::SeqCst) {
                 match socket.accept() {
                     Ok((conn, peer)) => {
-                        if peer.ip() != from || shared.busy.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                        if !same_ip(peer.ip(), from) || shared.busy.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                             continue; // dropped: closed without a word
                         }
                         shared.busy.fetch_add(1, Ordering::SeqCst);
@@ -229,16 +301,26 @@ impl Listener {
         format!("{}{}{}", base_url(self.ip), self.port, self.path)
     }
 
+    /// A SUBSCRIBE is going out: until the returned guard is dropped, a notice
+    /// with a SID we don't hold yet is held back a moment, not refused.
+    pub fn subscribing(&self) -> Subscribing {
+        if let Ok(mut s) = self.sids.0.lock() {
+            s.subscribing += 1;
+        }
+        Subscribing(self.sids.clone())
+    }
+
     /// Notices that carry this subscription id are ours.
     pub fn allow(&self, sid: &str) {
-        if let Ok(mut s) = self.sids.lock() {
-            s.insert(sid.to_string());
+        if let Ok(mut s) = self.sids.0.lock() {
+            s.held.insert(sid.to_string());
         }
+        self.sids.1.notify_all();
     }
 
     pub fn forget(&self, sid: &str) {
-        if let Ok(mut s) = self.sids.lock() {
-            s.remove(sid);
+        if let Ok(mut s) = self.sids.0.lock() {
+            s.held.remove(sid);
         }
     }
 
@@ -314,15 +396,15 @@ fn handle(mut sock: TcpStream, s: &Shared, notify: &Sender<()>) {
     if len > MAX_BODY {
         return reply(sock, "413 Content Too Large");
     }
-    let known = header(&head, "sid").is_some_and(|sid| s.sids.lock().is_ok_and(|set| set.contains(&sid)));
-    if !known {
-        return reply(sock, "412 Precondition Failed");
-    }
-    // the body is never looked at, but a speaker expects it to be taken
+    // the body is never looked at, but it is taken before any answer, so the
+    // speaker doesn't see a reset
     while buf.len() < end + 4 + len {
         if read_more(&mut sock, &mut buf, until).is_none() {
             return;
         }
+    }
+    if !s.knows(header(&head, "sid").as_deref(), until) {
+        return reply(sock, "412 Precondition Failed");
     }
     let _ = notify.send(());
     reply(sock, "200 OK");
@@ -495,5 +577,113 @@ mod tests {
         assert_eq!(header(head, "sid").as_deref(), Some("uuid:abc"));
         assert_eq!(header(head, "TIMEOUT").as_deref(), Some("Second-1800"));
         assert_eq!(header(head, "callback"), None);
+    }
+
+    /// Send a request from another thread; its answer comes back through the handle.
+    fn send_later(at: SocketAddr, raw: Vec<u8>) -> JoinHandle<String> {
+        thread::spawn(move || send(at, &raw))
+    }
+
+    #[test]
+    fn a_notice_that_beats_the_subscribe_answer_is_held_and_then_accepted() {
+        let l = Listener::start(ip(), ip()).unwrap();
+        let at = SocketAddr::new(ip(), l.port);
+        let out = l.subscribing(); // the SUBSCRIBE is on its way
+        let client = send_later(at, notify(&l, "uuid:late", "x"));
+        thread::sleep(Duration::from_millis(300));
+        assert!(!heard(&l), "not let in before we know the SID");
+        l.allow("uuid:late"); // the answer arrived
+        drop(out);
+        assert_eq!(client.join().unwrap(), "HTTP/1.1 200 OK");
+        assert!(heard(&l));
+    }
+
+    #[test]
+    fn a_held_notice_with_the_wrong_sid_still_gets_412() {
+        let l = Listener::start(ip(), ip()).unwrap();
+        let at = SocketAddr::new(ip(), l.port);
+        let out = l.subscribing();
+        let client = send_later(at, notify(&l, "uuid:stranger", "x"));
+        thread::sleep(Duration::from_millis(200));
+        l.allow("uuid:ours");
+        drop(out);
+        assert_eq!(client.join().unwrap(), "HTTP/1.1 412 Precondition Failed", "once the SUBSCRIBE is over it is not ours");
+        assert!(!heard(&l));
+    }
+
+    #[test]
+    fn a_notice_is_held_for_a_while_only() {
+        let l = Listener::start(ip(), ip()).unwrap();
+        let at = SocketAddr::new(ip(), l.port);
+        let _stuck = l.subscribing(); // the SUBSCRIBE never comes back
+        let started = Instant::now();
+        assert_eq!(send(at, &notify(&l, "uuid:never", "x")), "HTTP/1.1 412 Precondition Failed");
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(1400) && took < READ_FOR + Duration::from_millis(500), "{took:?}");
+    }
+
+    #[test]
+    fn nothing_is_held_when_no_subscribe_is_out() {
+        let (l, at) = up();
+        let started = Instant::now();
+        assert_eq!(send(at, &notify(&l, "uuid:other", "x")), "HTTP/1.1 412 Precondition Failed");
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn the_speaker_counts_as_the_same_address_in_either_spelling() {
+        let v4: IpAddr = "192.0.2.7".parse().unwrap();
+        assert!(same_ip(v4, "::ffff:192.0.2.7".parse().unwrap()));
+        assert!(same_ip("::ffff:192.0.2.7".parse().unwrap(), v4));
+        assert!(!same_ip(v4, "::ffff:192.0.2.8".parse().unwrap()));
+        assert!(!same_ip(v4, "2001:db8::7".parse().unwrap()));
+        // and a client that connects as 127.0.0.1 is let in when we were told ::ffff:127.0.0.1
+        let l = Listener::start(ip(), "::ffff:127.0.0.1".parse().unwrap()).unwrap();
+        l.allow("uuid:one");
+        let at = SocketAddr::new(ip(), l.port);
+        assert_eq!(send(at, &notify(&l, "uuid:one", "x")), "HTTP/1.1 200 OK");
+    }
+
+    /// A speaker that takes the connection and then does what `behave` says.
+    fn odd_speaker(behave: fn(TcpStream)) -> SocketAddr {
+        let socket = TcpListener::bind((LOCAL, 0)).unwrap();
+        let at = socket.local_addr().unwrap();
+        thread::spawn(move || {
+            for c in socket.incoming().flatten() {
+                thread::spawn(move || behave(c));
+            }
+        });
+        at
+    }
+
+    #[test]
+    fn a_call_gets_two_seconds_in_all_whatever_the_speaker_does() {
+        let silent = odd_speaker(|c| {
+            thread::sleep(Duration::from_secs(8));
+            drop(c);
+        });
+        let trickle = odd_speaker(|mut c| {
+            for _ in 0..16 {
+                if c.write_all(b"x").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+        });
+        for at in [silent, trickle] {
+            let started = Instant::now();
+            assert!(call(at, "127.0.0.1", "SUBSCRIBE", "/x", &[]).is_err());
+            assert!(started.elapsed() < Duration::from_millis(3200), "{:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn an_answer_with_no_sid_is_not_a_subscription() {
+        let ok_without_sid = odd_speaker(|mut c| {
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\nTIMEOUT: Second-600\r\nContent-Length: 0\r\n\r\n");
+            thread::sleep(Duration::from_millis(300));
+        });
+        let events = UpnpEvents::new(&ok_without_sid.to_string());
+        assert!(events.subscribe(&[EventService::Transport]).is_err());
     }
 }

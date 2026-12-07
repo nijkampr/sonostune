@@ -439,6 +439,8 @@ struct EventLog {
     refuse_renewals: bool,
     renews: usize,
     shutdowns: usize,
+    /// How long saying goodbye takes.
+    goodbye: Duration,
     senders: Vec<Sender<()>>,
 }
 
@@ -456,6 +458,9 @@ impl FakeEvents {
     }
     pub fn refuse_subscribes(&self, n: usize) {
         self.log.lock().unwrap().refuse_subscribes = n;
+    }
+    pub fn slow_goodbye(&self, takes: Duration) {
+        self.log.lock().unwrap().goodbye = takes;
     }
     pub fn refuse_renewals(&self, on: bool) {
         self.log.lock().unwrap().refuse_renewals = on;
@@ -519,6 +524,8 @@ impl Subscription for FakeSubscription {
     }
     fn shutdown(&mut self) {
         if !std::mem::replace(&mut self.ended, true) {
+            let takes = self.log.lock().unwrap().goodbye;
+            std::thread::sleep(takes);
             self.log.lock().unwrap().shutdowns += 1;
         }
     }

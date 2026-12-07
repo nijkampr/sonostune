@@ -198,7 +198,7 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 
 ### Live updates
 
-The window now updates at once. When the track, the volume or a setting changes, also from the Sonos app or the remote, the speaker tells sonostune and the window reads it again right away. It still checks every 10 seconds as a safety net. The first time, your Mac may ask whether sonostune may accept incoming connections. That is the speaker sending its news. Saying no is fine: the window then checks every 2 seconds like before, and says so in the line under the controls. `sonostune now` always asks the speaker once and doesn't use this.
+The window now updates at once. When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it again right away. It still checks every 10 seconds as a safety net. The first time, your Mac may ask whether sonostune may accept incoming connections. That is the speaker sending its news. Saying no is fine: the window then checks every 2 seconds like before, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
 
 ### Sleep timer
 

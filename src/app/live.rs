@@ -2,13 +2,14 @@
 //! reads it again at once. A notice is only a wake-up; what changed is read
 //! with the same calls as always. While notices arrive the regular reading
 //! slows to a safety net. If the speaker can't be subscribed to, or says
-//! nothing at all, we go back to reading every couple of seconds.
+//! nothing at all, we go back to reading every couple of seconds, and try
+//! again every minute.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::ports::{EventService, Events, Subscription};
 
@@ -16,35 +17,41 @@ use super::ports::{EventService, Events, Subscription};
 pub const SAFETY: Duration = Duration::from_secs(10);
 /// The speaker sends a first notice at once. Without one by now, it can't reach us.
 pub const FIRST_NOTICE: Duration = Duration::from_secs(5);
+/// After giving up, try again this often (a firewall question answered late,
+/// a speaker that rebooted, another Wi-Fi).
+pub const RETRY: Duration = Duration::from_secs(60);
+/// How long closing the window waits for the unsubscribe before letting it finish by itself.
+const CLOSE_WAIT: Duration = Duration::from_millis(300);
 /// What we ask for.
 const SERVICES: [EventService; 2] = [EventService::Transport, EventService::Rendering];
 
-/// Said once in the window when live updates don't work. Not a problem, so it says what to do only if you want them.
-pub const NO_LIVE: &str = "No live updates from the speaker, so we check every couple of seconds. If your computer asked about incoming connections, allow them to get live updates.";
+/// Said once in the window when live updates don't work. Not a problem: the
+/// window works the same, only a little later.
+#[cfg(target_os = "macos")]
+pub const NO_LIVE: &str = "Updates every 2 seconds. Allow incoming connections for sonostune to see changes at once.";
+#[cfg(not(target_os = "macos"))]
+pub const NO_LIVE: &str = "Updates every 2 seconds.";
 
 /// Time, as the use case sees it. A test moves it by hand.
 pub trait Clock: Send {
-    /// Time since some fixed start; only ever grows.
+    /// The time of day as a length since some fixed moment. It keeps running
+    /// while the computer sleeps, so a long sleep shows up as a jump.
     fn now(&self) -> Duration;
 }
 
-pub struct SystemClock(Instant);
+/// The wall clock.
+#[derive(Default)]
+pub struct SystemClock;
 
 impl SystemClock {
     pub fn new() -> Self {
-        SystemClock(Instant::now())
-    }
-}
-
-impl Default for SystemClock {
-    fn default() -> Self {
-        Self::new()
+        SystemClock
     }
 }
 
 impl Clock for SystemClock {
     fn now(&self) -> Duration {
-        self.0.elapsed()
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
     }
 }
 
@@ -56,7 +63,13 @@ pub struct Watcher<C: Clock> {
     /// When we subscribed (the first notice is due within `FIRST_NOTICE` of it).
     since: Duration,
     heard: bool,
+    /// When the speaker last said yes to this subscription (or renewal).
+    renewed: Duration,
     renew_at: Duration,
+    /// Without a subscription: when to try again.
+    retry_at: Option<Duration>,
+    /// The window has been told updates are slow; not again until live updates worked.
+    told: bool,
     note: Option<String>,
 }
 
@@ -64,7 +77,18 @@ impl<C: Clock> Watcher<C> {
     /// Subscribe. A failure is not an error: the watcher just stays in the
     /// fallback and `take_note` says so.
     pub fn start(events: Arc<dyn Events>, clock: C) -> Self {
-        let mut w = Watcher { events, clock, sub: None, since: Duration::ZERO, heard: false, renew_at: Duration::ZERO, note: None };
+        let mut w = Watcher {
+            events,
+            clock,
+            sub: None,
+            since: Duration::ZERO,
+            heard: false,
+            renewed: Duration::ZERO,
+            renew_at: Duration::ZERO,
+            retry_at: None,
+            told: false,
+            note: None,
+        };
         w.subscribe();
         w
     }
@@ -74,19 +98,32 @@ impl<C: Clock> Watcher<C> {
             Ok(sub) => {
                 let now = self.clock.now();
                 self.since = now;
+                self.renewed = now;
                 self.heard = false;
                 self.renew_at = now + sub.timeout() / 2;
+                self.retry_at = None;
                 self.sub = Some(sub);
             }
             Err(_) => self.give_up(),
         }
     }
 
+    /// Let go of the old one and subscribe again.
+    fn start_over(&mut self) {
+        if let Some(mut old) = self.sub.take() {
+            old.shutdown();
+        }
+        self.subscribe();
+    }
+
     fn give_up(&mut self) {
         if let Some(mut sub) = self.sub.take() {
             sub.shutdown();
         }
-        self.note = Some(NO_LIVE.to_string());
+        self.retry_at = Some(self.clock.now() + RETRY);
+        if !std::mem::replace(&mut self.told, true) {
+            self.note = Some(NO_LIVE.to_string());
+        }
     }
 
     /// Notices are coming in, so reading is only a safety net.
@@ -109,11 +146,14 @@ impl<C: Clock> Watcher<C> {
     }
 
     /// Wait up to `max` for a notice, and keep the subscription in order
-    /// (renew it, or give up). True when a notice came in. Without a
-    /// subscription it just waits.
+    /// (renew it, start over, or give up). True when a notice came in.
+    /// Without a subscription it waits, and tries again once a minute.
     pub fn wait(&mut self, max: Duration) -> bool {
         let Some(sub) = self.sub.as_mut() else {
             thread::sleep(max);
+            if self.retry_at.is_some_and(|t| self.clock.now() >= t) {
+                self.subscribe();
+            }
             return false;
         };
         let got = match sub.changes().recv_timeout(max) {
@@ -122,31 +162,38 @@ impl<C: Clock> Watcher<C> {
                 while sub.changes().try_recv().is_ok() {}
                 true
             }
-            Err(RecvTimeoutError::Timeout) => false,
-            Err(RecvTimeoutError::Disconnected) => {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 self.give_up();
                 return false;
             }
         };
-        self.heard |= got;
+        if got {
+            self.heard = true;
+            self.told = false;
+        }
         self.upkeep();
         got
     }
 
     fn upkeep(&mut self) {
         let now = self.clock.now();
-        if !self.heard && now.saturating_sub(self.since) >= FIRST_NOTICE {
+        let Some(timeout) = self.sub.as_ref().map(|s| s.timeout()) else { return };
+        // The speaker has dropped us by now (the computer slept, or the clock
+        // moved back): don't renew, subscribe fresh, which also picks our
+        // address again in case the network changed.
+        if now < self.renewed || now - self.renewed >= timeout {
+            self.start_over();
+        } else if !self.heard && now.saturating_sub(self.since) >= FIRST_NOTICE {
             self.give_up();
         } else if now >= self.renew_at {
-            let Some(sub) = self.sub.as_mut() else { return };
-            if sub.renew().is_ok() {
-                self.renew_at = now + sub.timeout() / 2;
+            let renewed = self.sub.as_mut().is_some_and(|s| s.renew().is_ok());
+            if renewed {
+                self.renewed = now;
+                self.renew_at = now + timeout / 2;
             } else {
                 // it forgot us: start over once, then give up
-                if let Some(mut old) = self.sub.take() {
-                    old.shutdown();
-                }
-                self.subscribe();
+                self.start_over();
             }
         }
     }
@@ -174,14 +221,15 @@ impl Pace {
     }
 }
 
-/// The watcher on its own thread, for a window. Dropping it unsubscribes
-/// (and waits for that, a second or two at most).
+/// The watcher on its own thread, for a window. Everything that talks to the
+/// speaker happens on that thread, never on the window's.
 pub struct Live {
     stop: Arc<AtomicBool>,
     pace: Pace,
     wakers: Arc<Mutex<Vec<Sender<()>>>>,
     notes: Receiver<String>,
-    thread: Option<JoinHandle<()>>,
+    /// The thread says so when it has said goodbye to the speaker.
+    done: Receiver<()>,
 }
 
 impl Live {
@@ -191,7 +239,8 @@ impl Live {
         let pace = Pace::default();
         let wakers: Arc<Mutex<Vec<Sender<()>>>> = Arc::default();
         let (note_tx, notes) = channel();
-        let thread = {
+        let (done_tx, done) = channel();
+        {
             let (stop, pace, wakers) = (stop.clone(), pace.clone(), wakers.clone());
             thread::spawn(move || {
                 let mut w = Watcher::start(events, SystemClock::new());
@@ -208,9 +257,10 @@ impl Live {
                     }
                 }
                 w.finish();
-            })
-        };
-        Live { stop, pace, wakers, notes, thread: Some(thread) }
+                let _ = done_tx.send(());
+            });
+        }
+        Live { stop, pace, wakers, notes, done }
     }
 
     /// How the readers learn how fast to go.
@@ -232,11 +282,11 @@ impl Live {
 }
 
 impl Drop for Live {
+    /// Says goodbye to the speaker on its own thread. Waits a moment for that,
+    /// not longer: if the speaker is slow, the thread finishes by itself.
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        let _ = self.done.recv_timeout(CLOSE_WAIT);
     }
 }
 
@@ -244,6 +294,7 @@ impl Drop for Live {
 mod tests {
     use super::*;
     use crate::app::fakes::{FakeClock, FakeEvents};
+    use std::time::Instant;
 
     const FAST: Duration = Duration::from_secs(2);
     const NOW: Duration = Duration::ZERO;
@@ -393,7 +444,90 @@ mod tests {
         assert_eq!(w.interval(FAST), FAST);
         clock.advance(secs(3000));
         w.wait(NOW);
-        assert_eq!(events.subscribes().len(), 2, "and it doesn't keep trying");
+        assert_eq!(events.subscribes().len(), 3, "it tries again later, see the retry tests");
+    }
+
+    /// Gave up right at the start: the speaker refused the first subscribe.
+    fn gave_up() -> (Watcher<FakeClock>, FakeEvents, FakeClock) {
+        let (events, clock) = (FakeEvents::new(secs(600)), FakeClock::default());
+        events.refuse_subscribes(1);
+        let mut w = Watcher::start(Arc::new(events.clone()), clock.clone());
+        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        (w, events, clock)
+    }
+
+    #[test]
+    fn after_giving_up_it_tries_again_every_minute_without_a_word() {
+        let (mut w, events, clock) = gave_up();
+        events.refuse_subscribes(2);
+        clock.advance(secs(59));
+        w.wait(NOW);
+        assert_eq!(events.subscribes().len(), 1, "not yet");
+        clock.advance(secs(1));
+        w.wait(NOW);
+        assert_eq!(events.subscribes().len(), 2, "a minute after giving up");
+        assert_eq!(w.take_note(), None, "quietly");
+        assert_eq!(w.interval(FAST), FAST);
+        clock.advance(secs(60));
+        w.wait(NOW);
+        assert_eq!(events.subscribes().len(), 3);
+        assert_eq!(w.take_note(), None);
+        // the third works (the firewall question was answered)
+        clock.advance(secs(60));
+        w.wait(NOW);
+        assert_eq!(events.subscribes().len(), 4);
+        events.notify();
+        assert!(w.wait(NOW));
+        assert_eq!(w.interval(FAST), SAFETY, "live again, by itself");
+    }
+
+    #[test]
+    fn a_retry_that_stays_silent_gives_up_again_quietly_and_a_later_fall_is_told_again() {
+        let (mut w, events, clock) = gave_up();
+        clock.advance(secs(60));
+        w.wait(NOW); // retry works
+        clock.advance(secs(5));
+        w.wait(NOW); // but no first notice
+        assert_eq!(w.take_note(), None, "the window was told already");
+        assert_eq!(events.shutdowns(), 1);
+        clock.advance(secs(60));
+        w.wait(NOW);
+        events.notify();
+        assert!(w.wait(NOW), "heard something: live updates worked");
+        events.hang_up();
+        w.wait(NOW);
+        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE), "told again after it had worked");
+    }
+
+    #[test]
+    fn a_jump_past_the_granted_time_subscribes_fresh_at_once() {
+        // the computer slept: the speaker dropped us long ago
+        let (mut w, events, clock) = watcher(600);
+        events.notify();
+        w.wait(NOW);
+        clock.advance(secs(600));
+        w.wait(NOW);
+        assert_eq!(events.renews(), 0, "no point renewing what is gone");
+        assert_eq!(events.subscribes().len(), 2);
+        assert_eq!(events.shutdowns(), 1);
+        assert_eq!(w.interval(FAST), FAST, "until the new one speaks");
+        assert_eq!(w.take_note(), None);
+        events.notify();
+        assert!(w.wait(NOW));
+        assert_eq!(w.interval(FAST), SAFETY);
+    }
+
+    #[test]
+    fn the_time_since_the_last_renewal_counts_not_the_time_since_the_start() {
+        let (mut w, events, clock) = watcher(600);
+        events.notify();
+        w.wait(NOW);
+        clock.advance(secs(300));
+        w.wait(NOW); // renewed at 300
+        clock.advance(secs(299));
+        w.wait(NOW);
+        assert_eq!(events.subscribes().len(), 1, "599 s in, only 299 since the renewal");
+        assert_eq!(events.renews(), 1);
     }
 
     #[test]
@@ -437,9 +571,30 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         assert_eq!(pace.every(FAST), SAFETY);
         assert_eq!(live.note(), None);
+        let dropped = Instant::now();
         drop(live);
+        assert!(dropped.elapsed() < Duration::from_millis(1000));
         assert_eq!(events.shutdowns(), 1);
         assert!(rx.recv_timeout(secs(1)).is_err(), "disconnected: the reader stops too");
+    }
+
+    #[test]
+    fn closing_the_window_does_not_wait_for_a_slow_goodbye() {
+        let events = FakeEvents::new(secs(600));
+        let live = Live::start(Arc::new(events.clone()));
+        while events.subscribes().is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        events.slow_goodbye(secs(2));
+        let dropped = Instant::now();
+        drop(live);
+        assert!(dropped.elapsed() < Duration::from_millis(900), "{:?}", dropped.elapsed());
+        // the thread still says goodbye by itself
+        let started = Instant::now();
+        while events.shutdowns() == 0 {
+            assert!(started.elapsed() < secs(5), "never said goodbye");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
