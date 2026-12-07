@@ -2,6 +2,13 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### New
+
+- **Play a folder or a playlist.** `sonostune play` now takes a folder (its songs and the folders inside it, in the order a person would sort them: "2 song" before "10 song") or a `.m3u` / `.m3u8` playlist file. It plays one track after another. Add `--shuffle` to mix the order once. On the command line, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C still stops it. If you pick something else in the Sonos app, the list stops and says so. Playlist lines that point to missing files, other file types or web addresses are left out, and we tell you how many.
+- **The window plays folders and playlists too.** Use "play a folder", or drop a folder or playlist on the window. While a list plays, "previous track" and "next track" buttons show.
+
 ## 0.2.0 (2026-12-07)
 
 ### New

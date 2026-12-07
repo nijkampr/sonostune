@@ -13,6 +13,7 @@ use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::control;
 use crate::app::play::play_file;
+use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
 use crate::domain::now::{clean_text, clock, parse_clock};
@@ -167,10 +168,14 @@ enum Cmd {
 
     /// Play an audio file from this computer on the speaker
     Play {
+        /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
         file: PathBuf,
         /// Show how long the speaker took to start fetching it
         #[arg(long)]
         timing: bool,
+        /// Play a folder or playlist in a random order
+        #[arg(long)]
+        shuffle: bool,
     },
     /// Share an audio file on the network without playing it
     Serve { file: PathBuf },
@@ -339,7 +344,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             do_action(room, Action::Seek(seek_time(&time)?))?
         }
 
-        Cmd::Play { file, timing } => {
+        Cmd::Play { file, timing, shuffle } => {
+            if is_list(&file) {
+                return play_list(room, &file, shuffle, &paint);
+            }
+            if shuffle {
+                return Err("--shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.".into());
+            }
             let sp = speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
             println!("playing {} on {}", name_of(&file), sp.player().room);
@@ -446,6 +457,65 @@ fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
 
 fn name_of(file: &Path) -> String {
     file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.display().to_string())
+}
+
+/// Play a folder or playlist file track after track. Reads "n" (next), "p"
+/// (previous) and "q" (quit) from the keyboard; Ctrl-C stops it like it does
+/// for a single file. Ends when the list does, or when something else starts
+/// playing on the speaker.
+fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R<()> {
+    let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
+    let found = playlist::load(path, seed)?;
+    let sp = speaker(room)?;
+    println!("{} to play on {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(left) = found.left_out() {
+        println!("{left}");
+    }
+    let (mut list, first) = ListPlayer::start(&sp, &LocalServer, found.tracks, Instant::now())?;
+    let help = "Type n and Enter for the next track, p for the previous one, q to stop. Ctrl-C stops it too. Keep this window open while it plays.";
+    println!("{}", paint.dim(help));
+    let (tx, keys) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut step = first;
+    loop {
+        if let Some(said) = step.say() {
+            println!("{said}");
+        }
+        if step.is_over() {
+            return Ok(());
+        }
+        // wait up to a second for a key; the speaker is asked once per second
+        let line = match keys.recv_timeout(Duration::from_secs(1)) {
+            Ok(l) => Some(l),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // no keyboard (input closed): keep playing the list
+                std::thread::sleep(Duration::from_secs(1));
+                None
+            }
+        };
+        step = match line.as_deref().map(|l| l.trim().to_lowercase()) {
+            None => list.poll(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "n" || k == "next" => list.next(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "p" || k == "prev" || k == "previous" => list.previous(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
+            Some(k) if k.is_empty() => Step::Same,
+            Some(_) => {
+                println!("{}", paint.dim("Type n for the next track, p for the previous one, q to stop."));
+                Step::Same
+            }
+        };
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Keep serving until Ctrl-C.
