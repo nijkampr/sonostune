@@ -766,14 +766,13 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
         }
     }
     s += "\n";
-    if c.result.overall_db.abs() >= 1.0 {
-        let how = if c.result.overall_db > 0.0 { "louder" } else { "quieter" };
-        s += &format!("  The whole sound is {:.0} dB {how} in the second one. That is left out: it comes from the volume or where the microphone stood, not the room.\n", c.result.overall_db.abs());
+    if let Some(note) = c.result.overall_note() {
+        s += &format!("  {note}\n");
     }
     if c.before.vol != c.after.vol {
         s += &format!("  They were measured at volume {} and {}.\n", c.before.vol, c.after.vol);
     }
-    s += &format!("  {}\n\n", paint.dim("A band only counts when it differs by more than the wobble of both measurements together."));
+    s += &format!("  {}\n\n", paint.dim(crate::domain::compare::WOBBLE_NOTE));
     Ok(s)
 }
 
@@ -866,9 +865,10 @@ mod tests {
         saved(&store, 2, 0.0);
         saved(&store, 3, 4.0);
         let text = compare_text(&store, None, false, &Paint { on: false }).unwrap();
-        assert!(text.contains("Bass around 63 Hz is 4 dB louder, the rest is the same within the wobble."), "{text}");
+        assert!(text.contains("Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble."), "{text}");
         assert!(text.contains("before  measurement 2") && text.contains("after   measurement 3"), "{text}");
         assert!(text.contains("Trueplay on"), "{text}");
+        assert!(text.contains("how much a measurement differs from itself") && text.contains("same seat"), "{text}");
         assert!(!text.contains('\x1b'), "no colour codes when not on a terminal");
         let room = compare_text(&store, None, true, &Paint { on: false }).unwrap();
         assert!(room.contains("Trueplay off (the room itself)"), "{room}");

@@ -14,6 +14,9 @@
 
 use super::measurement::{median, room_db, Band, Curve};
 
+/// What the wobble is and what the comparison can't tell, for everywhere it is shown.
+pub const WOBBLE_NOTE: &str = "Wobble: how much a measurement differs from itself when nothing changes. A band only counts when it differs by more than the wobble of both measurements together. A difference smaller than that can still be real. For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.";
+
 /// A difference smaller than this is never worth mentioning.
 const MIN_DIFF_DB: f64 = 0.5;
 /// Quieter than this above the room noise and a band can't be trusted.
@@ -134,6 +137,14 @@ impl Comparison {
         self.bands.iter().all(|b| !b.wobble_db.is_finite())
     }
 
+    /// A note when the whole sound is louder or quieter in the second measurement (1 dB or more).
+    pub fn overall_note(&self) -> Option<String> {
+        (self.overall_db.abs() >= 1.0).then(|| {
+            let how = if self.overall_db > 0.0 { "louder" } else { "quieter" };
+            format!("The whole sound is {:.0} dB {how} in the second one. That is left out: it comes from the volume or where the microphone stood, not the room.", self.overall_db.abs())
+        })
+    }
+
     /// One line for people.
     pub fn summary(&self) -> String {
         if self.bands.is_empty() {
@@ -144,7 +155,7 @@ impl Comparison {
         }
         let changes = self.changes();
         if changes.is_empty() {
-            return "No difference beyond the wobble: the two measurements are the same.".into();
+            return "No difference bigger than the wobble.".into();
         }
         let parts: Vec<String> = changes.iter().map(describe).collect();
         let list = match parts.as_slice() {
@@ -152,7 +163,7 @@ impl Comparison {
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             [] => String::new(),
         };
-        format!("{list}, the rest is the same within the wobble.")
+        format!("{list}, and no other band differs by more than the wobble.")
     }
 }
 
@@ -214,7 +225,7 @@ mod tests {
         let c = compare(&before, &after, Which::TrueplayOn);
         let counted: Vec<f64> = c.bands.iter().filter(|b| b.counts).map(|b| b.hz).collect();
         assert_eq!(counted, vec![63.0]);
-        assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, the rest is the same within the wobble.");
+        assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble.");
     }
 
     #[test]
@@ -229,7 +240,7 @@ mod tests {
                 Change { from_hz: 3200.0, to_hz: 3200.0, db: 2.0, louder: true }
             ]
         );
-        assert_eq!(c.summary(), "Bass from 63 Hz to 100 Hz is 3 dB quieter and Treble around 3.2 kHz is 2 dB louder, the rest is the same within the wobble.");
+        assert_eq!(c.summary(), "Bass from 63 Hz to 100 Hz is 3 dB quieter and Treble around 3.2 kHz is 2 dB louder, and no other band differs by more than the wobble.");
     }
 
     #[test]
@@ -237,7 +248,7 @@ mod tests {
         let a = room(|_| 0.0);
         let c = compare(&a, &a, Which::TrueplayOn);
         assert!(c.changes().is_empty());
-        assert!(c.summary().starts_with("No difference beyond the wobble"));
+        assert!(c.summary().starts_with("No difference bigger than the wobble"));
     }
 
     #[test]
@@ -306,6 +317,31 @@ mod tests {
         assert!(c.cannot_judge());
         assert!(c.changes().is_empty());
         assert!(c.summary().contains("older version"));
+    }
+
+    #[test]
+    fn a_band_that_isnt_a_number_doesnt_break_the_comparison() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 0.0);
+        after.bands[2].on_db = f64::NAN;
+        after.bands[3].on_db = f64::NAN;
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert!(c.overall_db.is_finite());
+        assert!(c.changes().is_empty());
+    }
+
+    #[test]
+    fn the_overall_note_only_shows_from_one_decibel() {
+        let before = room(|_| 0.0);
+        assert!(compare(&before, &room(|_| 0.9), Which::TrueplayOn).overall_note().is_none());
+        assert!(compare(&before, &room(|_| 3.0), Which::TrueplayOn).overall_note().unwrap().contains("3 dB louder"));
+        assert!(compare(&room(|_| 3.0), &before, Which::TrueplayOn).overall_note().unwrap().contains("3 dB quieter"));
+    }
+
+    #[test]
+    fn a_run_of_one_band_names_that_band() {
+        let c = Change { from_hz: 100.0, to_hz: 100.0, db: 2.0, louder: true };
+        assert_eq!(describe(&c), "Bass around 100 Hz is 2 dB louder");
     }
 
     #[test]

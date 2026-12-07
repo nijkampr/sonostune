@@ -35,8 +35,13 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
             }
         }
     };
+    Ok(compare_curves(before, after, which))
+}
+
+/// The same, for two measurements that are already loaded (the window has them).
+pub fn compare_curves(before: Curve, after: Curve, which: Which) -> Compared {
     let result = compare(&before, &after, which);
-    Ok(Compared { before, after, result })
+    Compared { before, after, result }
 }
 
 #[cfg(test)]
@@ -72,7 +77,7 @@ mod tests {
         }
         let c = compare_saved(&store, None, Which::TrueplayOn).unwrap();
         assert_eq!((c.before.when, c.after.when), (2, 3));
-        assert_eq!(c.result.summary(), "Bass around 63 Hz is 4 dB louder, the rest is the same within the wobble.");
+        assert_eq!(c.result.summary(), "Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble.");
     }
 
     #[test]

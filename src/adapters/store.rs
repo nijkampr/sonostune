@@ -190,6 +190,9 @@ pub mod curve_csv {
     use crate::domain::measurement::{offset_of, room_db, Band, Curve};
     use crate::R;
 
+    /// A measurement is a few kilobytes; anything much bigger is something else.
+    const MAX_CSV_BYTES: u64 = 5_000_000;
+
     pub fn to_csv(c: &Curve) -> String {
         let mut s = format!(
             "# sonostune trueplay curve\n# when={}\n# vol={}\n# secs={}\n# pairs={}\n# mic={}\n# mic_sr={}\n# offset_db={:.2}\n",
@@ -225,13 +228,17 @@ pub mod curve_csv {
 
     /// Read a saved curve (older one-pass files load too, without statistics).
     pub fn load(path: &Path) -> R<Curve> {
+        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if size > MAX_CSV_BYTES {
+            return Err(format!("{} is too big to be a sonostune measurement ({} MB). Pick another file.", path.display(), size / 1_000_000).into());
+        }
         let txt = fs::read_to_string(path).map_err(|e| {
             format!("can't read the measurement {}: {e}. Check the file name (sonostune paths shows the folder), then try again.", path.display())
         })?;
         let mut meta = HashMap::new();
         let mut header: Vec<String> = Vec::new();
         let mut bands = Vec::new();
-        for line in txt.lines() {
+        for (n, line) in txt.lines().enumerate() {
             if let Some(m) = line.strip_prefix("# ") {
                 if let Some((k, v)) = m.split_once('=') {
                     meta.insert(k.to_string(), v.to_string());
@@ -249,6 +256,14 @@ pub mod curve_csv {
             else {
                 continue;
             };
+            if !(hz.is_finite() && on.is_finite() && off.is_finite()) {
+                return Err(format!(
+                    "{} has something that isn't a number in line {} (the frequency or a level). Pick another file, or measure again with: sonostune measure",
+                    path.display(),
+                    n + 1
+                )
+                .into());
+            }
             bands.push(Band {
                 hz,
                 on_db: on,
@@ -340,7 +355,7 @@ pub mod curve_csv {
             // both formats take part in a comparison, with Trueplay on and for the room alone
             for which in [Which::TrueplayOn, Which::RoomOnly] {
                 let c = compare(&old, &new, which);
-                assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, the rest is the same within the wobble.");
+                assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble.");
             }
         }
 
@@ -350,6 +365,27 @@ pub mod curve_csv {
             assert!(err.contains("curve-broken.csv") && err.contains("sonostune measure"), "{err}");
             let gone = load(&fixture("curve-gone.csv")).unwrap_err().to_string();
             assert!(gone.contains("curve-gone.csv") && gone.contains("sonostune paths"), "{gone}");
+        }
+
+        #[test]
+        fn a_row_that_isnt_a_number_is_refused_with_its_line() {
+            let head = "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant\n";
+            for (name, row, line) in [("nan", "NaN,-50.0,-45.0,-5.0,0,0.5,0.3,20,0", 2), ("abc", "100.0,abc,-45.0,-5.0,0,0.5,0.3,20,0", 2), ("inf", "100.0,-50.0,inf,-5.0,0,0.5,0.3,20,0", 2)] {
+                let path = std::env::temp_dir().join(format!("sonostune-bad-{name}-{}.csv", std::process::id()));
+                fs::write(&path, format!("{head}{row}\n")).unwrap();
+                let err = load(&path).unwrap_err().to_string();
+                let _ = fs::remove_file(&path);
+                assert!(err.contains(&format!("sonostune-bad-{name}")) && err.contains(&format!("line {line}")), "{err}");
+            }
+        }
+
+        #[test]
+        fn a_huge_file_is_refused_without_reading_it() {
+            let path = std::env::temp_dir().join(format!("sonostune-huge-{}.csv", std::process::id()));
+            fs::write(&path, vec![b'a'; MAX_CSV_BYTES as usize + 1]).unwrap();
+            let err = load(&path).unwrap_err().to_string();
+            let _ = fs::remove_file(&path);
+            assert!(err.contains("sonostune-huge") && err.contains("too big"), "{err}");
         }
 
         #[test]

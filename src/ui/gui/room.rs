@@ -18,7 +18,8 @@ use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
-use crate::domain::compare::{compare, Which};
+use crate::app::compare::compare_curves;
+use crate::domain::compare::{Which, WOBBLE_NOTE};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::State;
 use crate::R;
@@ -200,12 +201,20 @@ impl Room {
                 }
             }
         });
+        // the list is rebuilt after every measurement (which also resets this), but never trust an index
+        if self.against.is_some_and(|i| i == 0 || i >= self.curves.len()) {
+            self.against = None;
+        }
         let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
         ui.checkbox(&mut self.room_only, "the room itself (Trueplay off)");
         let which = if self.room_only { Which::RoomOnly } else { Which::TrueplayOn };
-        let cmp = compare(old, &self.curves[0], which);
+        let cmp = compare_curves(old.clone(), self.curves[0].clone(), which).result;
         plot::compare(ui, &cmp, 170.0);
         ui.add(egui::Label::new(RichText::new(cmp.summary()).color(PAPER)).wrap());
+        if let Some(note) = cmp.overall_note() {
+            ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());
+        }
+        ui.add(egui::Label::new(mono_sized(WOBBLE_NOTE, 10.0)).wrap());
     }
 
     fn chart(&mut self, ui: &mut egui::Ui) {

@@ -85,12 +85,14 @@ impl Curve {
     }
 }
 
+/// The middle value, leaving out anything that isn't a number (those would break the sort).
 pub(super) fn median(v: &mut [f64]) -> f64 {
-    if v.is_empty() {
+    let mut ok: Vec<f64> = v.iter().copied().filter(|x| x.is_finite()).collect();
+    if ok.is_empty() {
         return 0.0;
     }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    v[v.len() / 2]
+    ok.sort_by(|a, b| a.total_cmp(b));
+    ok[ok.len() / 2]
 }
 
 // ------------------------------------------------------------------ signal
