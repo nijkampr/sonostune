@@ -542,7 +542,6 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
     Ok(())
 }
 
-/// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
 /// The numbered list of favourites or playlists, with a hint on how to play one.
 fn library_table(list: &[Entry], noun: &str) -> String {
     if list.is_empty() {
@@ -588,6 +587,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
     Ok(())
 }
 
+/// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
 fn alarm_table(l: &alarms::Listing) -> String {
     let mut out = String::new();
     if l.rows.is_empty() {

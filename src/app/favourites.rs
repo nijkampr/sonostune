@@ -8,7 +8,8 @@
 
 use super::ports::{QueueSpeaker, Speaker};
 use super::queue::{self, Mode, Replacing};
-use crate::domain::library::{How, Entry};
+use crate::domain::library::{Entry, How};
+use crate::domain::now::clean_text;
 use crate::domain::Media;
 use crate::R;
 
@@ -73,7 +74,7 @@ pub fn start(sp: &dyn QueueSpeaker, entry: &Entry, agreed: bool) -> R<Started> {
                 return Ok(Started::Replaces(replacing));
             }
             let room = &sp.player().room;
-            let name = &entry.title;
+            let name = clean_text(&entry.title);
             sp.clear_queue()?;
             // from here the old queue is gone: whatever fails, say so and what to do
             sp.add_item_to_queue(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })
