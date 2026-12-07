@@ -243,9 +243,23 @@ pub fn clean_text(s: &str) -> String {
 
 /// Invisible characters that can reorder or hide text on screen: the
 /// left-to-right and right-to-left marks and overrides, isolates, zero-width
-/// spaces and joiners, the word joiner and the byte order mark.
+/// spaces and joiners, line and paragraph separators, the soft hyphen, the
+/// deprecated format controls, interlinear annotation marks, the byte order
+/// mark and the invisible "tag" block.
 fn is_spoofing(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// Words of a source's address that say it is Spotify's radio: the scheme,
@@ -376,6 +390,13 @@ mod tests {
         assert_eq!(clean_text("a\u{200B}b\u{200C}c\u{200D}d\u{200E}e\u{200F}f\u{2060}g\u{FEFF}h"), "abcdefgh", "zero-width characters");
         assert_eq!(clean_text("\u{202A}\u{202B}\u{202D}\u{2067}\u{2068}"), "");
         assert_eq!(clean_text("\u{200B}\u{FEFF}"), "");
+        let hidden = ['\u{00AD}', '\u{061C}', '\u{180E}', '\u{2028}', '\u{2029}', '\u{FFF9}', '\u{FFFA}', '\u{FFFB}'];
+        let ranges = ['\u{200B}'..='\u{200F}', '\u{202A}'..='\u{202E}', '\u{2060}'..='\u{2060}', '\u{2066}'..='\u{2069}', '\u{206A}'..='\u{206F}', '\u{E0000}'..='\u{E007F}'];
+        for c in hidden.into_iter().chain(ranges.into_iter().flatten()) {
+            assert_eq!(clean_text(&format!("a{c}b")), "ab", "U+{:04X} must go", c as u32);
+        }
+        assert_eq!(clean_text("Zoë – Ünïcode 日本語 ñ ß ‘quoted’ …"), "Zoë – Ünïcode 日本語 ñ ß ‘quoted’ …", "ordinary punctuation and letters stay");
+        assert_eq!(clean_text("a\u{00A0}b"), "a\u{00A0}b", "a non-breaking space is visible, it stays");
         let n = NowPlaying { title: "\x1b]0;pwned\x07Song".into(), artist: "A\x1b[2Jrtist".into(), album: "Älbum\n".into(), ..Default::default() }.sanitized();
         assert_eq!((n.title.as_str(), n.artist.as_str(), n.album.as_str()), ("]0;pwnedSong", "A[2Jrtist", "Älbum"));
         assert!(![&n.title, &n.artist, &n.album].iter().any(|t| t.chars().any(char::is_control)));

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::ports::Speaker;
+use super::ports::{SaidNo, Speaker};
 use crate::domain::now::{clean_text, clock};
 use crate::domain::{NowPlaying, Player, Source};
 use crate::R;
@@ -61,13 +61,14 @@ pub fn act_with(sp: &dyn Speaker, ours: Option<&str>, rooms: &dyn Fn() -> Vec<Pl
     })
 }
 
-/// A refused button: whatever the speaker said, plus what to do about it.
+/// A button that didn't work, in words for a person. A speaker that answered no
+/// has already said what to do; any other failure means it wasn't reached.
+/// Raw error text is never shown.
 fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
-    let said = e.to_string();
-    if said.contains("try again") {
+    if e.downcast_ref::<SaidNo>().is_some() {
         return e;
     }
-    format!("{}. Check that the speaker is on and on the same Wi-Fi, then try again.", said.trim_end_matches('.')).into()
+    "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
 }
 
 /// Why this can't be done with what's playing, if it can't.
@@ -266,13 +267,25 @@ mod tests {
     }
 
     #[test]
+    fn a_speaker_that_cannot_be_reached_says_to_check_the_wifi() {
+        for a in [Action::Pause, Action::Next, Action::Seek(Duration::from_secs(5))] {
+            let sp = on(Source::Queue);
+            sp.cut_buttons(true);
+            let e = act(&sp, None, a).unwrap_err().to_string();
+            assert_eq!(e, "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.");
+            assert!(!e.contains("timed out") && !e.contains("192.0.2"), "no raw text: {e}");
+        }
+    }
+
+    #[test]
     fn a_rejected_button_says_what_to_do_next_while_reads_still_work() {
         for a in [Action::Pause, Action::Resume, Action::Next, Action::Previous, Action::Seek(Duration::from_secs(5))] {
             let sp = on(Source::Queue);
             sp.fail_buttons(true);
             assert!(now(&sp, None).is_ok(), "reading still works");
             let e = act(&sp, None, a).unwrap_err().to_string();
-            assert!(e.contains("failed") && e.ends_with("then try again."), "{a:?}: {e}");
+            assert_eq!(e, "The speaker said no to that button right now. Check the Sonos app, then try again.", "{a:?}");
+            assert!(!e.contains("Wi-Fi") && !e.contains("HTTP"), "{a:?}: a no is not a network problem: {e}");
             assert!(sp.actions().is_empty(), "{a:?}: nothing was pressed");
             assert_eq!(now(&sp, None).unwrap().state, Play::Playing, "{a:?}: the state did not change");
         }

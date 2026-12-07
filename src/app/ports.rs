@@ -36,6 +36,20 @@ pub trait Speaker: Send + Sync {
     fn seek(&self, to: Duration) -> R<()>;
 }
 
+/// The speaker answered, and the answer was no (a button its source doesn't
+/// have right now). The text is for a person. A speaker that could not be
+/// reached at all is any other error.
+#[derive(Debug)]
+pub struct SaidNo(pub String);
+
+impl std::fmt::Display for SaidNo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SaidNo {}
+
 /// Finding speakers on the network.
 pub trait Network {
     /// Every room's main player.

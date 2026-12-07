@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::http::{endpoint, SoapError};
+use crate::app::ports::SaidNo;
 use super::xml::tag;
 use crate::domain::now::{art_url, parse_clock};
 use crate::domain::{NowPlaying, Play, Source};
@@ -57,11 +58,14 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
 }
 
 /// A refused button in words a person can act on.
+/// An answer from the speaker becomes `SaidNo`; anything else (it couldn't be
+/// reached) stays as it is.
 pub fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
-    match e.downcast_ref::<SoapError>().and_then(|s| s.upnp) {
+    let Some(s) = e.downcast_ref::<SoapError>() else { return e };
+    Box::new(SaidNo(match s.upnp {
         Some(701 | 711 | 712 | 713 | 714 | 715) => "The speaker can't do that with what's playing right now. Check the Sonos app, then try again.".into(),
-        _ => e,
-    }
+        _ => "The speaker said no to that button right now. Check the Sonos app, then try again.".into(),
+    }))
 }
 
 #[cfg(test)]
@@ -164,7 +168,13 @@ mod tests {
         let e = Box::new(SoapError { action: "Next".into(), http: 500, upnp: Some(711) });
         assert!(plain(e).to_string().contains("Sonos app"));
         let e = Box::new(SoapError { action: "Next".into(), http: 500, upnp: Some(401) });
-        assert_eq!(plain(e).to_string(), "Next failed (HTTP 500, UPnP 401)");
-        assert_eq!(plain("can't reach 10.0.0.2: timed out".into()).to_string(), "can't reach 10.0.0.2: timed out");
+        let said = plain(e);
+        assert!(said.downcast_ref::<SaidNo>().is_some());
+        assert_eq!(said.to_string(), "The speaker said no to that button right now. Check the Sonos app, then try again.");
+        let busy = plain(Box::new(SoapError { action: "Pause".into(), http: 500, upnp: None }));
+        assert!(busy.downcast_ref::<SaidNo>().is_some() && !busy.to_string().contains("HTTP"), "{busy}");
+        let down = plain("can't reach 10.0.0.2: timed out".into());
+        assert!(down.downcast_ref::<SaidNo>().is_none(), "no answer is not a no");
+        assert_eq!(down.to_string(), "can't reach 10.0.0.2: timed out");
     }
 }

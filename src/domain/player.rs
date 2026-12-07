@@ -34,13 +34,15 @@ pub struct Media {
 }
 
 pub fn is_tv(uri: &str) -> bool {
-    uri.starts_with("x-sonos-htastream:")
+    Source::classify(uri, None) == Source::Tv
 }
 
 /// A name for a source a person can read: the TV input, line-in, or the file name.
 pub fn source_label(uri: &str) -> String {
     match Source::classify(uri, None) {
-        s @ (Source::Tv | Source::LineIn | Source::Queue) => s.word().into(),
+        s @ (Source::Tv | Source::LineIn) => s.word().into(),
+        // only the queue itself; a track in it (x-file-cifs:, x-sonos-http:) shows its own name
+        Source::Queue if uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") => "queue".into(),
         _ => uri.rsplit('/').next().unwrap_or(uri).to_string(),
     }
 }
@@ -99,6 +101,13 @@ mod tests {
         assert_eq!(source_label("http://10.0.0.2:5000/My%20Song.flac"), "My%20Song.flac");
         assert!(is_tv(&p("Den", "RINCON_A").tv_uri()));
         assert_eq!(source_label(&p("Den", "RINCON_A").queue_uri()), "queue");
+        assert_eq!(source_label("x-rincon-queue:RINCON_X#0"), "queue");
+        assert_eq!(source_label("x-file-cifs://nas/music/My%20Track.flac"), "My%20Track.flac", "a track keeps its name");
+        assert_eq!(source_label("x-sonos-http:song%3a123.mp4?sid=204&flags=8224&sn=1"), "x-sonos-http:song%3a123.mp4?sid=204&flags=8224&sn=1", "as before: no slash, so the whole address");
+        assert_eq!(source_label("x-sonos-spotify:spotify%3atrack%3a1"), "x-sonos-spotify:spotify%3atrack%3a1");
+        assert_eq!(source_label(""), "");
+        assert!(is_tv("X-Sonos-HTAStream:RINCON_X:spdif"), "case does not matter, as in classify");
+        assert!(!is_tv("http://host/x-sonos-htastream:"));
     }
 
     #[test]

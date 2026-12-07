@@ -20,6 +20,7 @@ pub struct FakeSpeaker {
     now: Mutex<NowPlaying>,
     actions: Mutex<Vec<String>>,
     fail_buttons: AtomicBool,
+    cut_buttons: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -50,6 +51,7 @@ impl FakeSpeaker {
             now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
             actions: Mutex::new(Vec::new()),
             fail_buttons: AtomicBool::new(false),
+            cut_buttons: AtomicBool::new(false),
         }
     }
     /// Change what the speaker says is playing.
@@ -61,9 +63,7 @@ impl FakeSpeaker {
         self.actions.lock().unwrap().clone()
     }
     fn press(&self, what: String) -> R<()> {
-        if self.fail_buttons.load(Ordering::SeqCst) {
-            return Err("Pause failed (HTTP 500)".into());
-        }
+        self.buttons_work()?;
         self.actions.lock().unwrap().push(what);
         Ok(())
     }
@@ -72,6 +72,20 @@ impl FakeSpeaker {
     }
     pub fn edit(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap())
+    }
+    /// The buttons can't be pressed: the speaker answers no, or can't be reached.
+    fn buttons_work(&self) -> R<()> {
+        if self.cut_buttons.load(Ordering::SeqCst) {
+            return Err("can't reach 192.0.2.49: timed out".into());
+        }
+        if self.fail_buttons.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("The speaker said no to that button right now. Check the Sonos app, then try again.".into())));
+        }
+        Ok(())
+    }
+    /// Make the speaker not answer the buttons at all (reads keep working).
+    pub fn cut_buttons(&self, on: bool) {
+        self.cut_buttons.store(on, Ordering::SeqCst)
     }
     /// Make the playback buttons fail while reads keep working.
     pub fn fail_buttons(&self, on: bool) {
@@ -147,9 +161,7 @@ impl Speaker for FakeSpeaker {
         self.play()
     }
     fn play(&self) -> R<()> {
-        if self.fail_buttons.load(Ordering::SeqCst) {
-            return Err("Play failed (HTTP 500)".into());
-        }
+        self.buttons_work()?;
         self.edit(|s| s.transport = "PLAYING".into());
         self.now.lock().unwrap().state = Play::Playing;
         self.actions.lock().unwrap().push("play".into());

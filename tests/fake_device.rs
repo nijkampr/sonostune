@@ -561,6 +561,16 @@ fn a_refusal_from_the_speaker_itself_says_what_to_do() {
 }
 
 #[test]
+fn a_speaker_that_says_no_for_another_reason_is_never_quoted_raw() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    fake.set("fail:Pause", "1");
+    let e = playback::act(&fake.speaker(), None, Action::Pause).unwrap_err().to_string();
+    assert_eq!(e, "The speaker said no to that button right now. Check the Sonos app, then try again.");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+}
+
+#[test]
 fn a_seek_past_the_end_is_refused_and_a_failed_read_presses_nothing() {
     let fake = Fake::start();
     spotify_playing(&fake);

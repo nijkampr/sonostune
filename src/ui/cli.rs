@@ -231,12 +231,23 @@ fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
 fn pick_message(list: &[Player]) -> String {
     let mut s = String::from("there's more than one room. Pick the one to control (sonostune remembers it):");
     for p in list {
-        s += &format!("\n  sonostune use \"{}\"", p.room);
+        s += &format!("\n  sonostune use {}", room_arg(p));
     }
-    s += "\nOr add --room to a single command, for example: sonostune --room \"";
-    s += list.first().map(|p| p.room.as_str()).unwrap_or("Kitchen");
-    s += "\" status";
+    s += "\nOr add --room to a single command, for example: sonostune --room ";
+    s += &list.first().map(room_arg).unwrap_or_else(|| "\"Kitchen\"".into());
+    s += " status";
     s
+}
+
+/// How to name a room on the command line: in quotes, or by its address when
+/// the name has a quote mark or hidden characters in it, which a typed command
+/// couldn't carry.
+fn room_arg(p: &Player) -> String {
+    if p.room.contains('"') || clean_text(&p.room) != p.room {
+        clean_text(&p.address)
+    } else {
+        format!("\"{}\"", p.room)
+    }
 }
 
 fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
@@ -322,7 +333,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let sp = speaker(room)?;
             let n = playback::now(&sp, ours(&sp).as_deref())?;
             println!();
-            println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&sp.player().address));
+            println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
             for (name, val) in now_lines(&n) {
                 println!("  {name:9} {val}");
             }
@@ -805,6 +816,21 @@ mod tests {
         let radio = now_lines(&NowPlaying { position: Some(s(720)), ..Default::default() }.with_source(Source::Radio));
         assert!(radio.iter().any(|(k, v)| *k == "time" && v == "12:00"), "radio shows how long you've listened");
         assert!(radio.iter().any(|(k, v)| *k == "controls" && v == "pause"));
+    }
+
+    #[test]
+    fn rooms_with_quotes_or_hidden_characters_are_named_by_address() {
+        let list = [
+            Player { address: "192.0.2.5".into(), uuid: "A".into(), room: "Den".into() },
+            Player { address: "192.0.2.6".into(), uuid: "B".into(), room: "The \"Big\" Room".into() },
+            Player { address: "192.0.2.7".into(), uuid: "C".into(), room: "Kit\x1b[2Jchen".into() },
+        ];
+        let m = pick_message(&list);
+        assert!(m.contains("sonostune use \"Den\"") && m.contains("sonostune use 192.0.2.6\n") && m.contains("sonostune use 192.0.2.7\n"), "{m}");
+        assert!(!m.contains("Big") && !m.chars().any(|c| c == '\x1b'), "{m:?}");
+        let odd_first = pick_message(&list[1..]);
+        assert!(odd_first.contains("--room 192.0.2.6 status"), "{odd_first}");
+        assert!(pick_message(&list).contains("--room \"Den\" status"));
     }
 
     #[test]
