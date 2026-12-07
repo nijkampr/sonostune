@@ -17,7 +17,7 @@ use crate::adapters::mic::CpalMic;
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
-use crate::app::ports::{CurveStore, Microphone};
+use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::State;
 use crate::R;
@@ -139,7 +139,7 @@ impl Room {
         }
 
         let o = Opts::default();
-        let blocked = preflight(st, self.force).err();
+        let blocked = preflight(st, &sp.player().room, self.force).err();
         let vol = measurement_volume(None, st.volume);
         egui::Frame::new()
             .fill(INK_2)

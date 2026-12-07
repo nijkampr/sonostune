@@ -119,7 +119,7 @@ sonostune paths               where sonostune keeps its files
 
 ## What did Trueplay change?
 
-Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit.
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start, because the noise would play in all of them. Ungroup it in the Sonos app first.
 
 <p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
 
@@ -169,7 +169,7 @@ Sonos plays a file by fetching it from your computer over the network. For the f
 
 ## Roadmap and known limitations
 
-- **Grouped rooms.** If the room you measure is grouped with other rooms, the test noise plays there too, and we only put back the room we measured. Ungroup it in the Sonos app before measuring. A proper fix is planned: [#1](https://github.com/nijkampr/sonostune/issues/1).
+- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so. Ungroup it in the Sonos app first. Ungrouping and regrouping for you is not built yet.
 - **Playlists.** `play` takes one file at a time for now. Next comes a folder or `.m3u` playlist played track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)), then the same list loaded into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **Now playing and controls.** See what the speaker plays, Spotify included, and play, pause and skip from sonostune ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.

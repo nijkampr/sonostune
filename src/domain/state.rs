@@ -62,6 +62,9 @@ pub struct State {
     /// What's playing, as a person would say it.
     pub now: String,
     pub caps: Capabilities,
+    /// The names of the other rooms in this room's Sonos group. Empty when
+    /// the room is on its own, or when the layout didn't say.
+    pub grouped_with: Vec<String>,
 }
 
 impl State {
