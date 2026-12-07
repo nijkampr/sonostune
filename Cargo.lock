@@ -1753,6 +1753,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3373,6 +3375,7 @@ dependencies = [
  "cpal",
  "ctrlc",
  "eframe",
+ "image",
  "rfd",
  "rustfft",
  "symphonia",

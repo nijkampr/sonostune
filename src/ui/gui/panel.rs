@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
+use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
@@ -48,6 +49,9 @@ pub struct Session {
     cmd_tx: Sender<Cmd>,
     stop: Arc<AtomicBool>,
     status: Option<Result<String, String>>,
+    strip: Strip,
+    /// The strip's own read problem is in the status line.
+    strip_said: Option<String>,
 
     /// What the controls show; follows the speaker unless you're touching it.
     mirror: State,
@@ -74,6 +78,7 @@ impl Drop for Session {
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         let sp = Arc::new(UpnpSpeaker::new(player));
+        let strip = Strip::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
@@ -124,6 +129,8 @@ impl Session {
             cmd_tx,
             stop,
             status: None,
+            strip,
+            strip_said: None,
             mirror: State::default(),
             pending: BTreeMap::new(),
             last_sent: None,
@@ -200,6 +207,10 @@ impl Session {
             self.status = Some(m);
             self.saved = saved_profiles();
         }
+        for m in self.strip.drain(&ctx) {
+            self.status = Some(m);
+        }
+        self.strip_problem();
         #[cfg(feature = "measure")]
         if let Some(m) = self.room.drain(&ctx) {
             self.status = Some(m);
@@ -250,6 +261,8 @@ impl Session {
                 });
                 return;
             }
+            // the buttons stay off while a measurement plays its noise
+            ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
                 self.volume(ui);
@@ -266,6 +279,24 @@ impl Session {
 
         self.flush(&ctx);
         leave
+    }
+
+    /// Say it in the status line when the strip can't read the speaker, and take it
+    /// back once it can. Only that sentence is taken back; anything else stays.
+    fn strip_problem(&mut self) {
+        let now = self.strip.problem().map(str::to_string);
+        if now == self.strip_said {
+            return;
+        }
+        if let (Some(old), Some(Err(shown))) = (&self.strip_said, &self.status) {
+            if old == shown {
+                self.status = None;
+            }
+        }
+        if let Some(e) = &now {
+            self.status = Some(Err(e.clone()));
+        }
+        self.strip_said = now;
     }
 
     /// Returns true when "switch room" was pressed.

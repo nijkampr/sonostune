@@ -85,6 +85,11 @@ fn find_crlf(b: &[u8]) -> Option<usize> {
 /// The body of an HTTP response, de-chunked if the speaker used
 /// `Transfer-Encoding: chunked` (it does for the larger XML documents).
 pub fn split_body(resp: &[u8]) -> String {
+    String::from_utf8_lossy(&body_bytes(resp)).to_string()
+}
+
+/// Like `split_body`, for a body that isn't text (a picture).
+pub fn body_bytes(resp: &[u8]) -> Vec<u8> {
     let pos = resp.windows(4).position(|w| w == b"\r\n\r\n");
     let (head, body): (&[u8], &[u8]) = match pos {
         Some(i) => (&resp[..i], &resp[i + 4..]),
@@ -95,7 +100,7 @@ pub fn split_body(resp: &[u8]) -> String {
         .lines()
         .any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked"));
     if !chunked {
-        return String::from_utf8_lossy(body).to_string();
+        return body.to_vec();
     }
     let mut out: Vec<u8> = Vec::with_capacity(body.len());
     let mut i = 0usize;
@@ -115,10 +120,10 @@ pub fn split_body(resp: &[u8]) -> String {
             i += 2;
         }
     }
-    String::from_utf8_lossy(&out).to_string()
+    out
 }
 
-fn status_code(resp: &[u8]) -> u16 {
+pub fn status_code(resp: &[u8]) -> u16 {
     let s = String::from_utf8_lossy(resp);
     s.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse().ok()).unwrap_or(0)
 }
