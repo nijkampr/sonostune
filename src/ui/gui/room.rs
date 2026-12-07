@@ -42,6 +42,7 @@ pub struct Room {
     shown: Option<((usize, bool, u64, u64), Comparison)>,
     confirm: bool,
     force: bool,
+    ungroup: bool,
     running: Option<(Instant, f64)>,
     rx: Option<Receiver<Progress>>,
     cancel: Option<Arc<AtomicBool>>,
@@ -101,7 +102,7 @@ impl Room {
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
     pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, loop_end: Option<Receiver<()>>) {
-        let o = Opts { force: self.force, ..Opts::default() };
+        let o = Opts { force: self.force, ungroup: self.ungroup, ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.rx = Some(rx);
@@ -162,12 +163,13 @@ impl Room {
             if primary(ui, "measure the room", false).clicked() {
                 self.confirm = true;
                 self.force = false;
+                self.ungroup = false;
             }
             return;
         }
 
         let o = Opts::default();
-        let blocked = preflight(st, &sp.player().room, self.force).err();
+        let blocked = preflight(st, &sp.player().room, self.force, self.ungroup).err();
         let vol = measurement_volume(None, st.volume);
         egui::Frame::new()
             .fill(INK_2)
@@ -190,7 +192,23 @@ impl Room {
                     )
                     .wrap(),
                 );
-                if let Some(b) = &blocked {
+                if !st.grouped_with.is_empty() {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "{} is grouped with {}, and the noise would play in all of them. Take it out of the group for the \
+                                 measurement? It joins back when the measurement ends, also if you stop it.",
+                                clean_text(&sp.player().room),
+                                crate::app::grouping::names(&st.grouped_with)
+                            ))
+                            .color(PAPER),
+                        )
+                        .wrap(),
+                    );
+                    ui.checkbox(&mut self.ungroup, "yes, take it out of the group and put it back after");
+                }
+                if let Some(b) = blocked.as_ref().filter(|b| !b.can_ungroup) {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(&b.why).color(PAPER)).wrap());
                     if b.can_force {

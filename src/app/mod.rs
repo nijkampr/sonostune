@@ -23,6 +23,8 @@ pub mod tuning;
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
+#[cfg(feature = "measure")]
+pub mod regroup;
 
 #[cfg(test)]
 pub(crate) mod fakes;

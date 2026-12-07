@@ -178,6 +178,9 @@ enum Cmd {
         /// Measure even though the TV or music is playing
         #[arg(long)]
         force: bool,
+        /// If the room is grouped, take it out of the group for the measurement and put it back after
+        #[arg(long)]
+        ungroup: bool,
         /// Start without asking first
         #[arg(long, short)]
         yes: bool,
@@ -558,8 +561,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, yes, mic_test, show } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, yes, mic_test, show)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show)?
         }
 
         #[cfg(feature = "measure")]
@@ -1511,6 +1514,7 @@ fn measure_cmd(
     secs: f64,
     pairs: usize,
     force: bool,
+    ungroup: bool,
     yes: bool,
     mic_test: bool,
     show: Option<String>,
@@ -1550,11 +1554,11 @@ fn measure_cmd(
     // lock while measuring, so none start, and don't measure while another sonostune runs them
     let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
     let st = sp.read()?;
-    if let Err(b) = preflight(&st, &sp.player().room, force) {
+    if let Err(b) = preflight(&st, &sp.player().room, force, ungroup) {
         let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };
         return Err(format!("{}{hint}", b.why).into());
     }
-    let o = Opts { vol: volume, secs, pairs, force, ..Opts::default() };
+    let o = Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() };
     let vol = measurement_volume(volume, st.volume);
     println!("This listens to the quiet room for {secs:.0} seconds, then plays pink noise (a steady hiss) through");
     println!(
@@ -1562,6 +1566,13 @@ fn measure_cmd(
         sp.player().room,
         noise_seconds(&o)
     );
+    if ungroup && !st.grouped_with.is_empty() {
+        println!(
+            "{} is grouped with {}. It leaves the group for the measurement and joins back at the end, also if you stop it.",
+            sp.player().room,
+            crate::app::grouping::names(&st.grouped_with)
+        );
+    }
     println!("Volume, Trueplay and the source are put back at the end. Put the computer where you sit and keep the room quiet.");
     if !yes && std::io::stdin().is_terminal() {
         print!("Press Enter to start, or Ctrl-C to cancel: ");

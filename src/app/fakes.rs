@@ -33,6 +33,10 @@ pub struct FakeSpeaker {
     after_join: Mutex<Vec<String>>,
     changes: Mutex<Vec<String>>,
     fail_group_change: AtomicBool,
+    /// Only joining fails; leaving works.
+    fail_join: AtomicBool,
+    /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
+    joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
     /// The rooms this speaker's layout lists; None: it can't say.
     layout: Mutex<Option<Vec<Player>>>,
@@ -116,6 +120,8 @@ impl FakeSpeaker {
             after_join: Mutex::new(Vec::new()),
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
+            fail_join: AtomicBool::new(false),
+            joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
             stay_grouped: AtomicBool::new(false),
@@ -224,6 +230,10 @@ impl FakeSpeaker {
     pub fn set_layout_rooms(&self, rooms: Vec<Player>) {
         *self.layout.lock().unwrap() = Some(rooms);
     }
+    /// The speaker can't tell what its layout lists.
+    pub fn no_layout(&self) {
+        *self.layout.lock().unwrap() = None;
+    }
     /// The group's coordinator can't be found in the layout.
     pub fn fail_coordinator(&self, on: bool) {
         self.fail_coordinator.store(on, Ordering::SeqCst)
@@ -235,6 +245,14 @@ impl FakeSpeaker {
     /// Joining and leaving fail.
     pub fn fail_group_change(&self, on: bool) {
         self.fail_group_change.store(on, Ordering::SeqCst)
+    }
+    /// Joining fails (this room and the rooms it joins for), leaving works.
+    pub fn fail_join(&self, on: bool) {
+        self.fail_join.store(on, Ordering::SeqCst)
+    }
+    /// (volume, Trueplay) at the moment of each join, in order.
+    pub fn joined_at(&self) -> Vec<(i64, Trueplay)> {
+        self.joined_at.lock().unwrap().clone()
     }
     /// The speaker answers no to the sleep timer (set and read).
     /// Every write to a setting fails.
@@ -342,6 +360,10 @@ impl FakeSpeaker {
     }
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
+    }
+    fn note_join(&self) {
+        let s = self.state();
+        self.joined_at.lock().unwrap().push((s.volume, s.trueplay));
     }
     pub fn edit(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap())
@@ -549,10 +571,12 @@ impl Speaker for FakeSpeaker {
         self.layout.lock().unwrap().clone().ok_or_else(|| "GetZoneGroupState failed (HTTP 500)".into())
     }
     fn join(&self, coordinator_uuid: &str) -> R<()> {
-        if self.fail_group_change.load(Ordering::SeqCst) {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
         self.changes.lock().unwrap().push(format!("join {coordinator_uuid}"));
+        self.note_join();
+        self.coordinators.lock().unwrap().insert(self.player.uuid.clone(), coordinator_uuid.into());
         let names = self.after_join.lock().unwrap().clone();
         self.edit(|s| s.grouped_with = names);
         Ok(())
@@ -564,6 +588,33 @@ impl Speaker for FakeSpeaker {
         self.changes.lock().unwrap().push("leave".into());
         if !self.stay_grouped.load(Ordering::SeqCst) {
             self.edit(|s| s.grouped_with = Vec::new());
+            // like a real group: when the leader leaves, the first follower leads the rest
+            let mut lead = self.coordinators.lock().unwrap();
+            let me = self.player.uuid.clone();
+            let followers: Vec<String> = lead.iter().filter(|(m, c)| **c == me && **m != me).map(|(m, _)| m.clone()).collect();
+            lead.remove(&me);
+            if let Some((new, rest)) = followers.split_first() {
+                lead.remove(new);
+                for m in rest {
+                    lead.insert(m.clone(), new.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+    fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
+            return Err("SetAVTransportURI failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("{} joins {coordinator_uuid}", room.uuid));
+        self.note_join();
+        self.coordinators.lock().unwrap().insert(room.uuid.clone(), coordinator_uuid.into());
+        if coordinator_uuid == self.player.uuid {
+            self.edit(|s| {
+                if !s.grouped_with.contains(&room.room) {
+                    s.grouped_with.push(room.room.clone())
+                }
+            });
         }
         Ok(())
     }
@@ -945,6 +996,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
+    fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }

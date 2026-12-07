@@ -517,6 +517,12 @@ impl Speaker for UpnpSpeaker {
         r
     }
 
+    fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        let r = UpnpSpeaker::new(room.clone()).join(coordinator_uuid);
+        self.forget_layout();
+        r
+    }
+
     fn leave(&self) -> R<()> {
         let r = self.call(AVT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>");
         self.forget_layout();
