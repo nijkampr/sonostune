@@ -179,3 +179,14 @@ fn compare_with_one_file_is_an_error_object_and_reads_no_speaker() {
     assert!(v["error"]["message"].as_str().unwrap().starts_with("Give two files"), "{v}");
     assert!(v["error"]["what_to_do"].as_str().unwrap().contains("sonostune compare before.csv after.csv"));
 }
+
+/// No home folder and no SONOSTUNE_CONFIG: `paths` says there is no settings folder, names the variable, and shows no made-up folder.
+#[test]
+fn paths_without_a_home_folder_says_so() {
+    let o = Command::new(env!("CARGO_BIN_EXE_sonostune")).arg("paths").env_clear().output().unwrap();
+    let text = stdout(&o);
+    assert!(text.contains("no settings folder") || text.contains("There is no settings folder"), "{text}");
+    assert!(text.contains("SONOSTUNE_CONFIG"), "{text}");
+    assert!(!text.contains("profiles"), "no folder is listed: {text}");
+    assert!(!std::path::Path::new("no-settings-folder").exists());
+}

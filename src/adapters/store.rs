@@ -20,26 +20,32 @@ use crate::domain::{profile, rooms, Player, Setting, Sound};
 use crate::R;
 
 pub struct FileStore {
-    dir: PathBuf,
+    /// `None` when there is no home folder and no SONOSTUNE_CONFIG: nothing is saved, nothing is found.
+    dir: Option<PathBuf>,
 }
 
-pub fn config_dir() -> PathBuf {
+/// Said when something needs the settings folder and there is none.
+pub const NO_FOLDER: &str = "sonostune can't find your home folder, so it has nowhere to keep its settings. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, then try again.";
+
+/// The settings folder, or `None` when there is no home folder to find it in.
+pub fn config_dir() -> Option<PathBuf> {
     match std::env::var_os("SONOSTUNE_CONFIG").filter(|v| !v.is_empty()) {
-        Some(d) => PathBuf::from(d),
+        Some(d) => Some(PathBuf::from(d)),
         None => platform_dir(std::env::consts::OS, |k| std::env::var_os(k)),
     }
 }
 
 /// The settings folder for `os`, given a way to read environment variables.
-pub fn platform_dir(os: &str, env: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+/// `None` when there is no home folder to find it in.
+pub fn platform_dir(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let var = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = || var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_else(|| PathBuf::from("."));
+    let home = || var("HOME").or_else(|| var("USERPROFILE"));
     let base = match os {
-        "macos" => home().join("Library").join("Application Support"),
-        "windows" => var("APPDATA").unwrap_or_else(|| home().join("AppData").join("Roaming")),
-        _ => var("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config")),
+        "macos" => home()?.join("Library").join("Application Support"),
+        "windows" => var("APPDATA").or_else(|| home().map(|h| h.join("AppData").join("Roaming")))?,
+        _ => var("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).or_else(|| home().map(|h| h.join(".config")))?,
     };
-    base.join("sonostune")
+    Some(base.join("sonostune"))
 }
 
 /// Profile text: one `key=value` per line, `#` starts a comment.
@@ -49,7 +55,9 @@ pub fn to_text(sound: &Sound) -> String {
 
 /// Lines that don't make sense (an unknown key, a garbled value) are skipped.
 pub fn from_text(txt: &str) -> Sound {
-    txt.lines()
+    // Notepad can save a file with an invisible mark at the start; it would hide the first line
+    txt.trim_start_matches('\u{feff}')
+        .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| {
@@ -62,20 +70,27 @@ pub fn from_text(txt: &str) -> Sound {
 
 impl FileStore {
     pub fn open() -> FileStore {
-        FileStore::at(config_dir())
+        FileStore { dir: config_dir() }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> FileStore {
-        FileStore { dir: dir.into() }
+        FileStore { dir: Some(dir.into()) }
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
+    /// The settings folder, `None` when there is no home folder.
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
+    /// A path inside the settings folder. Every use of the folder goes through
+    /// here, so nothing can forget there may be none.
+    fn file(&self, name: &str) -> R<PathBuf> {
+        Ok(self.dir.as_ref().ok_or(NO_FOLDER)?.join(name))
     }
 
     #[cfg(feature = "measure")]
     fn sub(&self, name: &str) -> R<PathBuf> {
-        let d = self.dir.join(name);
+        let d = self.file(name)?;
         fs::create_dir_all(&d).map_err(|e| format!("can't create the settings folder {}: {e}", d.display()))?;
         Ok(d)
     }
@@ -106,22 +121,22 @@ impl FileStore {
 
     /// One undo file per room, named by the room's Sonos unit id. The old single `undo.kv` is never read:
     /// it doesn't say which room it came from, and applying it to the wrong one would change that room's sound.
-    fn undo_path(&self, room: &str) -> PathBuf {
+    fn undo_path(&self, room: &str) -> R<PathBuf> {
         let safe: String = room.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c.to_string() } else { format!("~{:x}", c as u32) }).collect();
-        self.dir.join("undo").join(format!("{}.kv", if safe.is_empty() { "room".to_string() } else { safe }))
+        Ok(self.file("undo")?.join(format!("{}.kv", if safe.is_empty() { "room".to_string() } else { safe })))
     }
 
     fn profile_path(&self, name: &str) -> R<PathBuf> {
         profile::check_name(name)?;
-        Ok(self.dir.join("profiles").join(format!("{name}.kv")))
+        Ok(self.file("profiles")?.join(format!("{name}.kv")))
     }
 
-    pub fn curves_dir(&self) -> PathBuf {
-        self.dir.join("curves")
+    pub fn curves_dir(&self) -> Option<PathBuf> {
+        self.file("curves").ok()
     }
 
-    pub fn tuning_dir(&self) -> PathBuf {
-        self.dir.join("tuning")
+    pub fn tuning_dir(&self) -> Option<PathBuf> {
+        self.file("tuning").ok()
     }
 }
 
@@ -138,7 +153,7 @@ const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
-        let dir = self.tuning_dir();
+        let dir = self.tuning_dir().ok_or(NO_FOLDER)?;
         let stamp = tuning::stamp(t.saved_unix);
         // a second save in the same second gets its own file; an old one is never replaced
         let path = (1..1000)
@@ -162,11 +177,12 @@ impl TuningStore for FileStore {
 
 impl Store for FileStore {
     fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
-        self.write(self.undo_path(room), &to_text(sound))
+        self.write(self.undo_path(room)?, &to_text(sound))
     }
 
     fn load_undo(&self, room: &str) -> R<Option<Sound>> {
-        let path = self.undo_path(room);
+        // no settings folder: nothing was saved, and saving says why
+        let Ok(path) = self.undo_path(room) else { return Ok(None) };
         let text = match fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -180,7 +196,9 @@ impl Store for FileStore {
     }
 
     fn clear_undo(&self, room: &str) {
-        let _ = fs::remove_file(self.undo_path(room));
+        if let Ok(path) = self.undo_path(room) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
@@ -198,7 +216,8 @@ impl Store for FileStore {
     }
 
     fn saved_profiles(&self) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(self.dir.join("profiles"))
+        let mut v: Vec<String> = self.file("profiles")
+            .and_then(|d| Ok(fs::read_dir(d)?))
             .map(|rd| {
                 rd.flatten()
                     .map(|e| e.path())
@@ -214,11 +233,11 @@ impl Store for FileStore {
     fn remember(&self, p: &Player) {
         let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
         let line = format!("{}\t{}\t{}\n", clean(&p.address), clean(&p.uuid), clean(&p.room));
-        let _ = self.write(self.dir.join("speaker"), &line);
+        let _ = self.file("speaker").and_then(|p| self.write(p, &line));
     }
 
     fn load_auto(&self) -> R<AutoFile> {
-        let path = self.dir.join("auto.txt");
+        let Ok(path) = self.file("auto.txt") else { return Ok(AutoFile::default()) };
         match fs::read_to_string(&path) {
             Ok(t) => Ok(AutoFile::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AutoFile::default()),
@@ -228,12 +247,14 @@ impl Store for FileStore {
     }
 
     fn lock_auto(&self, room: &str) -> R<LockOutcome> {
-        super::lock::take(&self.dir, room)
+        super::lock::take(self.dir.as_deref().ok_or(NO_FOLDER)?, room)
     }
 
     fn auto_version(&self) -> u64 {
         // modified time and size: two quick edits in the same clock tick still differ in size or time
-        fs::metadata(self.dir.join("auto.txt"))
+        self.file("auto.txt")
+            .ok()
+            .and_then(|p| fs::metadata(p).ok())
             .map(|m| {
                 let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
                 t.wrapping_mul(31).wrapping_add(m.len())
@@ -242,7 +263,7 @@ impl Store for FileStore {
     }
 
     fn load_pins(&self) -> R<Vec<String>> {
-        let path = self.dir.join("pinned.txt");
+        let Ok(path) = self.file("pinned.txt") else { return Ok(Vec::new()) };
         let cant = |why: &str| format!("can't read {} ({why}). Pins are skipped for now. Delete that file to pin your rooms again, or fix it: it is a plain text file with one room name per line.", path.display());
         // the size first, so a huge file is never read into memory
         if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PINS_FILE) {
@@ -256,15 +277,15 @@ impl Store for FileStore {
     }
 
     fn save_pins(&self, pinned: &[String]) -> R<()> {
-        self.write(self.dir.join("pinned.txt"), &rooms::to_text(pinned))
+        self.write(self.file("pinned.txt")?, &rooms::to_text(pinned))
     }
 
     fn save_auto(&self, file: &AutoFile) -> R<()> {
-        self.write(self.dir.join("auto.txt"), &file.to_text())
+        self.write(self.file("auto.txt")?, &file.to_text())
     }
 
     fn remembered(&self) -> Option<Player> {
-        let txt = fs::read_to_string(self.dir.join("speaker")).ok()?;
+        let txt = fs::read_to_string(self.file("speaker").ok()?).ok()?;
         let mut f = txt.trim_end_matches('\n').splitn(3, '\t');
         let (address, uuid, room) = (f.next()?, f.next()?, f.next().unwrap_or(""));
         (!address.is_empty() && !uuid.is_empty()).then(|| Player { address: address.into(), uuid: uuid.into(), room: room.into() })
@@ -281,7 +302,7 @@ impl crate::app::ports::CurveStore for FileStore {
     }
 
     fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve> {
-        let mut files: Vec<PathBuf> = fs::read_dir(self.curves_dir())
+        let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
             .unwrap_or_default();
         files.sort();
@@ -290,7 +311,7 @@ impl crate::app::ports::CurveStore for FileStore {
     }
 
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
-        let mut files: Vec<PathBuf> = fs::read_dir(self.curves_dir())
+        let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
             .unwrap_or_default();
         files.sort();
@@ -652,18 +673,18 @@ mod tests {
         let pins = vec!["Office".to_string(), "Living Room".to_string()];
         store.save_pins(&pins).unwrap();
         assert_eq!(store.load_pins().unwrap(), pins);
-        assert_eq!(fs::read_to_string(store.dir().join("pinned.txt")).unwrap(), "Office\nLiving Room\n", "a plain text file a person can read");
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("pinned.txt")).unwrap(), "Office\nLiving Room\n", "a plain text file a person can read");
         store.save_pins(&[]).unwrap();
         assert_eq!(store.load_pins().unwrap(), Vec::<String>::new());
-        assert!(tmp_files(store.dir()).is_empty());
-        let _ = fs::remove_dir_all(store.dir());
+        assert!(tmp_files(store.dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
     fn a_broken_pinned_file_is_an_error_that_says_what_to_do_and_text_with_odd_lines_still_reads() {
         let store = temp_store("pins-broken");
-        fs::create_dir_all(store.dir()).unwrap();
-        let path = store.dir().join("pinned.txt");
+        fs::create_dir_all(store.dir().unwrap()).unwrap();
+        let path = store.dir().unwrap().join("pinned.txt");
         // not text at all
         fs::write(&path, [0xff, 0xfe, 0x00, 0x41]).unwrap();
         let e = store.load_pins().unwrap_err().to_string();
@@ -679,7 +700,7 @@ mod tests {
         // odd lines are skipped, the rest is kept
         fs::write(&path, "Den\n\n\x1b[2J\nden\nKitchen").unwrap();
         assert_eq!(store.load_pins().unwrap(), vec!["Den".to_string(), "Kitchen".to_string()]);
-        let _ = fs::remove_dir_all(store.dir());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
@@ -691,8 +712,8 @@ mod tests {
         assert!(first.ends_with("tuning/tuning-20010909-014640.txt"), "{first:?}");
         assert!(second.ends_with("tuning/tuning-20010909-014640-2.txt"), "{second:?}");
         assert_eq!(store.load_tuning(&first).unwrap(), t);
-        assert!(tmp_files(&store.tuning_dir()).is_empty());
-        let _ = fs::remove_dir_all(store.dir());
+        assert!(tmp_files(&store.tuning_dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
@@ -706,13 +727,13 @@ mod tests {
         let size = fs::metadata(&path).unwrap().len();
         assert!(size > 4 * 1024 * 1024 && size < MAX_TUNING_FILE, "{size}");
         assert_eq!(store.load_tuning(&path).unwrap(), t);
-        let _ = fs::remove_dir_all(store.dir());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
     fn a_tuning_file_that_cannot_be_used_is_named_and_explained() {
         let store = temp_store("tuning-bad");
-        let dir = store.tuning_dir();
+        let dir = store.tuning_dir().unwrap();
         fs::create_dir_all(&dir).unwrap();
         let junk = dir.join("junk.txt");
         fs::write(&junk, "room=x\n").unwrap();
@@ -724,7 +745,7 @@ mod tests {
         assert!(e1.contains("junk.txt") && e1.contains("Pick a file"), "{e1}");
         assert!(e2.contains("big.txt") && e2.contains("too big"), "{e2}");
         assert!(e3.contains("missing.txt") && e3.contains("Check the file name"), "{e3}");
-        let _ = fs::remove_dir_all(store.dir());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     fn tmp_files(d: &Path) -> Vec<PathBuf> {
@@ -734,7 +755,7 @@ mod tests {
     #[test]
     fn a_save_leaves_no_temp_file_behind() {
         let s = temp_store("tmp-ok");
-        let dir = s.dir().to_path_buf();
+        let dir = s.dir().unwrap().to_path_buf();
         s.write(dir.join("a.txt"), "one").unwrap();
         s.write(dir.join("a.txt"), "two").unwrap();
         assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "two");
@@ -745,7 +766,7 @@ mod tests {
     #[test]
     fn a_save_that_fails_says_what_to_do_and_leaves_no_temp_file() {
         let s = temp_store("tmp-fail");
-        let dir = s.dir().to_path_buf();
+        let dir = s.dir().unwrap().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
         // a folder (not empty) where the file should go: the copy is written,
         // then the swap fails, and the copy must be cleaned up
@@ -770,17 +791,53 @@ mod tests {
             move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
         };
         let home = &[("HOME", "/home/x")];
-        assert_eq!(platform_dir("macos", env(home)), Path::new("/home/x/Library/Application Support/sonostune"));
-        assert_eq!(platform_dir("linux", env(home)), Path::new("/home/x/.config/sonostune"));
+        assert_eq!(platform_dir("macos", env(home)), Some(PathBuf::from("/home/x/Library/Application Support/sonostune")));
+        assert_eq!(platform_dir("linux", env(home)), Some(PathBuf::from("/home/x/.config/sonostune")));
         // "/cfg" only counts as an absolute path on Unix, where XDG applies
         #[cfg(unix)]
-        assert_eq!(platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "/cfg")])), Path::new("/cfg/sonostune"));
+        assert_eq!(platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "/cfg")])), Some(PathBuf::from("/cfg/sonostune")));
         assert_eq!(
             platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "relative")])),
-            Path::new("/home/x/.config/sonostune"),
+            Some(PathBuf::from("/home/x/.config/sonostune")),
             "a relative XDG_CONFIG_HOME is ignored, as the spec says"
         );
-        assert_eq!(platform_dir("windows", env(&[("APPDATA", "C:/Users/x/AppData/Roaming")])), Path::new("C:/Users/x/AppData/Roaming/sonostune"));
+        assert_eq!(platform_dir("windows", env(&[("APPDATA", "C:/Users/x/AppData/Roaming")])), Some(PathBuf::from("C:/Users/x/AppData/Roaming/sonostune")));
+    }
+
+    #[test]
+    fn without_a_home_folder_there_is_no_folder_and_nothing_is_saved_in_the_current_one() {
+        let none = |_: &str| None::<OsString>;
+        for os in ["macos", "linux", "windows"] {
+            assert_eq!(platform_dir(os, none), None, "{os}");
+        }
+        assert_eq!(platform_dir("windows", |k: &str| (k == "USERPROFILE").then(|| OsString::from("C:/Users/x"))), Some(PathBuf::from("C:/Users/x/AppData/Roaming/sonostune")));
+        assert_eq!(platform_dir("linux", |k: &str| (k == "HOME").then(|| OsString::from(""))), None, "an empty HOME is no HOME");
+        let s = FileStore { dir: None };
+        let say = s.save_undo("RINCON_A", &vec![(Setting::Sub, Value::Level(1))]).unwrap_err().to_string();
+        assert!(say.contains("SONOSTUNE_CONFIG"), "{say}");
+        assert!(s.save_profile("mine", &vec![(Setting::Sub, Value::Level(1))]).is_err());
+        assert!(s.save_pins(&["Den".to_string()]).is_err());
+        assert!(s.save_auto(&AutoFile::default()).is_err());
+        assert!(s.lock_auto("Den").is_err());
+        assert!(s.dir().is_none() && s.curves_dir().is_none() && s.tuning_dir().is_none(), "no made-up folder to show");
+        // reading finds nothing, and nothing appears in the current folder
+        assert_eq!(s.load_undo("RINCON_A").unwrap(), None);
+        assert_eq!(s.load_auto().unwrap(), AutoFile::default());
+        assert!(s.load_pins().unwrap().is_empty());
+        assert!(s.saved_profiles().is_empty());
+        assert!(s.remembered().is_none());
+        assert_eq!(s.auto_version(), 0);
+        s.remember(&Player { address: "1.2.3.4".into(), uuid: "u".into(), room: "Den".into() });
+        assert!(!Path::new("no-settings-folder").exists());
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_line() {
+        let sound = vec![(Setting::Sub, Value::Level(4)), (Setting::Night, Value::On(true))];
+        assert_eq!(from_text(&format!("\u{feff}{}", to_text(&sound))), sound);
+        let f = AutoFile::from_text("\u{feff}switch on\ntv late\n");
+        assert!(f.on, "the first line counts");
+        assert_eq!(f.rules.len(), 1);
     }
 
     #[test]
@@ -797,12 +854,12 @@ mod tests {
         assert_eq!(s.load_undo("RINCON_K").unwrap(), None);
         assert!(s.load_undo("RINCON_L").unwrap().is_some(), "clearing one room leaves the others");
         // the single file an older version wrote doesn't say which room it was for
-        fs::write(s.dir().join("undo.kv"), "sub=+5\n").unwrap();
+        fs::write(s.dir().unwrap().join("undo.kv"), "sub=+5\n").unwrap();
         assert_eq!(s.load_undo("RINCON_X").unwrap(), None);
         // odd characters in an id can't climb out of the folder
         s.save_undo("../../x", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
         assert!(s.load_undo("../../x").unwrap().is_some());
-        assert!(!s.dir().join("x.kv").exists());
+        assert!(!s.dir().unwrap().join("x.kv").exists());
     }
 
     #[test]
@@ -810,7 +867,7 @@ mod tests {
         let s = temp_store("profile-read");
         assert_eq!(s.load_profile("nothing").unwrap(), None);
         // a folder where the file should be: it exists, and reading it fails
-        fs::create_dir_all(s.dir().join("profiles").join("broken.kv")).unwrap();
+        fs::create_dir_all(s.dir().unwrap().join("profiles").join("broken.kv")).unwrap();
         let e = s.load_profile("broken").unwrap_err().to_string();
         assert!(e.contains("can't read the profile 'broken'"), "{e}");
     }
@@ -819,8 +876,8 @@ mod tests {
     fn an_undo_file_that_is_there_but_unusable_is_reported() {
         use crate::app::coded::{code_of, Code};
         let s = temp_store("undo-broken");
-        fs::create_dir_all(s.dir().join("undo")).unwrap();
-        fs::write(s.dir().join("undo").join("RINCON_K.kv"), "this is not a sound\n").unwrap();
+        fs::create_dir_all(s.dir().unwrap().join("undo")).unwrap();
+        fs::write(s.dir().unwrap().join("undo").join("RINCON_K.kv"), "this is not a sound\n").unwrap();
         let e = s.load_undo("RINCON_K").unwrap_err();
         assert_eq!(code_of(&*e), Code::UndoUnreadable);
         assert!(e.to_string().contains("can't be read") && e.to_string().contains("RINCON_K.kv"), "{e}");
@@ -834,7 +891,7 @@ mod tests {
         s.save_undo("RINCON_A", &sound).unwrap();
         let p = Player { address: "192.0.2.49".into(), uuid: "RINCON_A".into(), room: "Living\tRoom\n".into() };
         s.remember(&p);
-        let again = FileStore::at(s.dir().to_path_buf());
+        let again = FileStore::at(s.dir().unwrap().to_path_buf());
         assert_eq!(again.load_profile("movie night").unwrap(), Some(sound.clone()));
         assert_eq!(again.load_undo("RINCON_A").unwrap(), Some(sound));
         assert_eq!(again.saved_profiles(), ["movie night"]);
@@ -846,10 +903,10 @@ mod tests {
         let louder = vec![(Setting::Sub, Value::Level(3))];
         again.save_profile("movie night", &louder).unwrap();
         assert_eq!(again.load_profile("movie night").unwrap(), Some(louder));
-        let left: Vec<_> = fs::read_dir(again.dir().join("profiles")).unwrap().flatten().map(|e| e.file_name()).collect();
+        let left: Vec<_> = fs::read_dir(again.dir().unwrap().join("profiles")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["movie night.kv"]);
         assert_eq!(again.load_profile("../escape").unwrap(), None);
-        let _ = fs::remove_dir_all(s.dir());
+        let _ = fs::remove_dir_all(s.dir().unwrap());
     }
 
     #[test]
@@ -859,11 +916,11 @@ mod tests {
         let mut f = AutoFile::from_text("switch on\ntv 22:00-07:00 Late\nmusic Movie night\n");
         f.unread.push("something by hand".into());
         s.save_auto(&f).unwrap();
-        let again = FileStore::at(s.dir().to_path_buf());
+        let again = FileStore::at(s.dir().unwrap().to_path_buf());
         assert_eq!(again.load_auto().unwrap(), f);
-        assert!(fs::read_to_string(s.dir().join("auto.txt")).unwrap().contains("something by hand"));
-        assert!(tmp_files(s.dir()).is_empty());
-        let _ = fs::remove_dir_all(s.dir());
+        assert!(fs::read_to_string(s.dir().unwrap().join("auto.txt")).unwrap().contains("something by hand"));
+        assert!(tmp_files(s.dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(s.dir().unwrap());
     }
 
     #[test]
@@ -876,16 +933,16 @@ mod tests {
         assert_eq!(s.auto_version(), one, "untouched, the same");
         s.save_auto(&AutoFile::from_text("tv late\nmusic film")).unwrap();
         assert_ne!(s.auto_version(), one);
-        let _ = fs::remove_dir_all(s.dir());
+        let _ = fs::remove_dir_all(s.dir().unwrap());
     }
 
     #[test]
     fn an_unreadable_rules_file_is_an_error_not_an_empty_list() {
         let s = temp_store("auto-bad");
         // a folder where the file should be: can't be read as text
-        fs::create_dir_all(s.dir().join("auto.txt")).unwrap();
+        fs::create_dir_all(s.dir().unwrap().join("auto.txt")).unwrap();
         let e = s.load_auto().unwrap_err().to_string();
         assert!(e.contains("can't read") && e.contains("try again"), "{e}");
-        let _ = fs::remove_dir_all(s.dir());
+        let _ = fs::remove_dir_all(s.dir().unwrap());
     }
 }

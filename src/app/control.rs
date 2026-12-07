@@ -40,7 +40,7 @@ pub fn change_text(sp: &dyn Speaker, store: &dyn Store, key: &str, raw: &str, un
 /// Put back the sound from before the last change.
 pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
     let sound = store.load_undo(&sp.player().uuid)?.ok_or_else(|| {
-        Coded::boxed(Code::NothingToUndo, format!("There is nothing to undo yet for {}. Undo works after you change a setting or apply a profile.", sp.player().room))
+        Coded::boxed(Code::NothingToUndo, format!("There is nothing to undo yet for {}. Undo puts back the sound from before your last change, so change something first.", sp.player().room))
     })?;
     let failed = write_all(sp, &sound);
     finish("put back the sound from before the last change".into(), "Undo only partly worked", "Run sonostune undo again to try once more.", &failed)
@@ -99,7 +99,7 @@ pub fn profiles(store: &dyn Store) -> Vec<(String, bool)> {
 pub fn select_tv(sp: &dyn Speaker) -> R<String> {
     let st = sp.read()?;
     if !st.caps.tv {
-        return Err("this speaker has no TV input".into());
+        return Err("This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.".into());
     }
     sp.set_media(&Media { uri: sp.player().tv_uri(), meta: String::new() })?;
     sp.play()?;
@@ -183,7 +183,7 @@ mod tests {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         let e = undo(&sp, &store).unwrap_err();
         assert_eq!(code_of(&*e), Code::NothingToUndo);
-        assert!(e.to_string().contains("nothing to undo yet for Fake Room") && e.to_string().contains("after you change a setting"), "{e}");
+        assert!(e.to_string().contains("nothing to undo yet for Fake Room") && e.to_string().contains("change something first"), "{e}");
     }
 
     #[test]
@@ -273,6 +273,6 @@ mod tests {
         assert!(select_tv(&sp).is_ok());
         assert!(sp.media().unwrap().uri.starts_with("x-sonos-htastream:"));
         sp.edit(|s| s.caps = Capabilities { tv: false, ..s.caps });
-        assert!(select_tv(&sp).unwrap_err().to_string().contains("no TV input"));
+        assert!(select_tv(&sp).unwrap_err().to_string().contains("choose the source in the Sonos app"));
     }
 }

@@ -42,6 +42,9 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **`-y` works wherever `--yes` does.** `play`, `library` and the `queue` changes all take it.
 - **Scripts can tell errors apart.** With `--json`, every error now has a `code` next to `message` and `what_to_do`, such as `no_speaker`, `duplicate_room` or `needs_yes`. The codes are a small fixed list in the README and stay the same within version 1.
 - **The README says which commands keep running** and which return at once, and the list of commands `--json` refuses now comes from one place in the program.
+- **Plainer messages with a next step.** Nothing to undo, a speaker with no TV input, a file that isn't there, a microphone whose sound format we can't read, a profile name that won't do, a speaker that never started the test noise, and `say` on a computer that isn't a Mac now say what to try next. `measure --secs` now says it takes 3 to 60 seconds (2 was accepted and then refused). `play --queue` with a web link no longer says "only work" for a single option.
+- **The microphone works in more sound formats.** Microphones that report 8, 24 or 32-bit sound, or whole-number sound that starts at zero, no longer stop a measurement.
+- **Windows and Linux notes in the README.** How to run commands from the download, a note on the firewall, the libraries Linux needs to run, and the folder that newer Macs don't have yet for the `sonostune` command.
 
 ### Fixed
 
@@ -51,6 +54,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A question nobody can answer is an error.** With no terminal (a script, cron) and no `--yes`, commands that ask now stop with an error and exit code 1 instead of saying "Nothing changed" and exiting 0. This includes a piped answer: `yes | sonostune ...` no longer works, use `--yes`.
 - **A profile or an undo that only partly worked is an error.** It says what failed and exits 1, so a script doesn't read half a change as a success.
 - **`auto list` no longer searches for speakers** and no longer changes which speaker is remembered.
+- **Your time zone is read by sonostune itself.** It used to start a helper program (`date` or PowerShell), which froze the window for a moment on Windows, and quietly used UTC if that failed. Now it asks the system directly, and if the system won't say, it tells you once on the terminal and uses UTC. This sets the times of automatic profiles and the clock in measurements.
+- **Colours in the old Windows console.** They showed as odd codes. Colours are now turned on properly, and left off when the console can't show them.
+- **Profiles and `auto.txt` saved in Notepad.** The invisible mark Notepad can add at the start of a file hid the first line. It is ignored now.
+- **No home folder.** Settings used to land in the folder you were in. Now sonostune says it has nowhere to keep them and to set `SONOSTUNE_CONFIG`.
 
 ## 0.2.0 (2026-12-07)
 

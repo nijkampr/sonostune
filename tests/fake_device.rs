@@ -2013,7 +2013,7 @@ mod tuning_save {
     }
 
     fn files_in(store: &FileStore) -> Vec<PathBuf> {
-        std::fs::read_dir(store.tuning_dir()).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+        std::fs::read_dir(store.tuning_dir().unwrap()).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
     }
 
     fn state_of(f: &Fake) -> HashMap<String, String> {
@@ -2056,7 +2056,7 @@ mod tuning_save {
         let methods: Vec<String> = f.events.lock().unwrap().seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect();
         assert_eq!(methods, ["SUBSCRIBE /MediaRenderer/RenderingControl/Event", "UNSUBSCRIBE /MediaRenderer/RenderingControl/Event"]);
         assert_eq!(f.live_subs(), 0, "and it said goodbye");
-        let _ = std::fs::remove_dir_all(store.dir());
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
@@ -2087,7 +2087,7 @@ mod tuning_save {
         assert_eq!(f.get("CalibrationMode"), "MADE_UP_MODE");
         let sent = f.get("body:SetRoomCalibrationX");
         assert!(sent.contains("<InstanceID>0</InstanceID>") && sent.contains("<CalibrationID>MADE-UP-ID-1</CalibrationID>"), "{sent}");
-        let _ = std::fs::remove_dir_all(store.dir());
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
     }
 
     /// MADE UP: like `notice`, but each value is the text exactly as written in the attribute.
@@ -2116,7 +2116,7 @@ mod tuning_save {
         let sent = f.get("body:SetRoomCalibrationX");
         assert!(sent.contains(&format!("<Coefficients>{raw}</Coefficients>")), "{sent}");
         assert!(sent.contains("<CalibrationMode>M&#x26;M</CalibrationMode>"), "{sent}");
-        let _ = std::fs::remove_dir_all(store.dir());
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]
@@ -2151,7 +2151,7 @@ mod tuning_save {
         let saved = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1_000_000_000, secs(5)).unwrap();
         let text = tuning::show(&store, &saved.path).unwrap();
         assert!(text.contains("Fake Room") && text.contains("MADE-UP-ID-1") && text.contains("2001-09-09T01:46:40Z") && text.contains("Made Up Bar"), "{text}");
-        let _ = std::fs::remove_dir_all(store.dir());
+        let _ = std::fs::remove_dir_all(store.dir().unwrap());
     }
 }
 
