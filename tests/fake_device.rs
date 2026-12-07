@@ -191,7 +191,8 @@ fn send_notice(callback: &str, sid: &str, body: &str) -> String {
     let (host, path) = url.split_once('/').unwrap();
     let mut c = TcpStream::connect(host).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    write!(c, "NOTIFY /{path} HTTP/1.1\r\nHOST: {host}\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: {sid}\r\nSEQ: 0\r\nCONTENT-LENGTH: {}\r\n\r\n{body}", body.len()).unwrap();
+    // the listener may close on a notice it turns away, so a failed write is not a failure here
+    let _ = write!(c, "NOTIFY /{path} HTTP/1.1\r\nHOST: {host}\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: {sid}\r\nSEQ: 0\r\nCONTENT-LENGTH: {}\r\n\r\n{body}", body.len());
     let mut out = String::new();
     let _ = c.read_to_string(&mut out);
     out.lines().next().unwrap_or("").to_string()
@@ -1825,9 +1826,10 @@ mod tuning_save {
         assert!(saved.path.ends_with("tuning-20010909-014640.txt"));
         let t = store.load_tuning(&saved.path).unwrap();
         assert_eq!((t.id(), t.coefficients(), t.mode()), (Some("MADE-UP-ID-1"), Some(COEFFICIENTS), Some("MADE_UP_MODE")));
-        assert!(t.event.contains(&("RoomCalibrationEnabled".into(), "1".into())));
+        assert!(t.event.iter().any(|f| f.name == "RoomCalibrationEnabled" && f.value == "1"));
         assert_eq!((t.room.as_str(), t.model.as_str(), t.software.as_str()), ("Fake Room", "Made Up Bar", "99.9-12345"));
-        assert_eq!(t.status, [("RoomCalibrationEnabled".to_string(), "1".to_string()), ("RoomCalibrationAvailable".to_string(), "1".to_string())]);
+        let status: Vec<(&str, &str)> = t.status.iter().map(|f| (f.name.as_str(), f.value.as_str())).collect();
+        assert_eq!(status, [("RoomCalibrationEnabled", "1"), ("RoomCalibrationAvailable", "1")]);
         assert_eq!(saved.tuning.summary(), format!("Calibration ID: yes. Coefficients: {} characters. Mode: MADE_UP_MODE.", COEFFICIENTS.chars().count()));
 
         // nothing else was sent: one question about the tuning status, and only RenderingControl notices were asked for
@@ -1870,10 +1872,54 @@ mod tuning_save {
         let _ = std::fs::remove_dir_all(store.dir());
     }
 
+    /// MADE UP: like `notice`, but each value is the text exactly as written in the attribute.
+    fn notice_raw(fields: &[(&str, &str)]) -> String {
+        let mut doc = String::from("<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/RCS/\"><InstanceID val=\"0\">");
+        for (k, v) in fields {
+            doc += &format!("<{k} val=\"{v}\"/>");
+        }
+        doc += "</InstanceID></Event>";
+        format!("<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>{}</LastChange></e:property></e:propertyset>", esc(&doc))
+    }
+
+    #[test]
+    fn numeric_references_survive_the_file_and_the_restore_byte_for_byte() {
+        let f = Fake::start();
+        let raw = "MADE_UP&#10;line two&#x41;&#65; &amp;lt; &quot;q&quot; end";
+        f.first_rendering_notice(&notice_raw(&[("RoomCalibrationID", "MADE-UP-ID-2"), ("RoomCalibrationCoefficients", raw), ("RoomCalibrationCalibrationMode", "M&#x26;M")]));
+        let store = temp("numeric");
+        let saved = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1_000_000_000, secs(5)).unwrap();
+        assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
+        let loaded = store.load_tuning(&saved.path).unwrap();
+        assert_eq!(loaded.coefficients(), Some("MADE_UP\nline twoAA &lt; \"q\" end"), "read for people");
+        assert_eq!(loaded, saved.tuning);
+
+        f.speaker().restore_room_calibration(&loaded).unwrap();
+        let sent = f.get("body:SetRoomCalibrationX");
+        assert!(sent.contains(&format!("<Coefficients>{raw}</Coefficients>")), "{sent}");
+        assert!(sent.contains("<CalibrationMode>M&#x26;M</CalibrationMode>"), "{sent}");
+        let _ = std::fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn a_notice_over_the_cap_is_reported_with_its_size_and_nothing_is_saved() {
+        let f = Fake::start();
+        let body = format!("<e:propertyset>{}</e:propertyset>", "a".repeat(1024 * 1024 + 5000));
+        let size = body.len();
+        f.first_rendering_notice(&body);
+        let store = temp("big");
+        let err = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1, Duration::from_millis(1500)).err().unwrap().to_string();
+        assert!(err.contains(&format!("a notice of {size} bytes, more than the 1048576 we accept")) && err.contains("issues/51"), "{err}");
+        assert!(!err.contains("firewall"));
+        assert!(files_in(&store).is_empty());
+        assert_eq!(f.live_subs(), 0);
+    }
+
     #[test]
     fn a_tuning_with_a_missing_value_sends_nothing() {
         let f = Fake::start();
-        let t = Tuning { event: vec![("RoomCalibrationID".into(), "MADE-UP".into()), ("RoomCalibrationCalibrationMode".into(), "M".into())], ..Tuning::default() };
+        let field = |name: &str, v: &str| sonostune::domain::tuning::Field { name: name.into(), value: v.into(), raw: v.into() };
+        let t = Tuning { event: vec![field("RoomCalibrationID", "MADE-UP"), field("RoomCalibrationCalibrationMode", "M")], ..Tuning::default() };
         assert!(f.speaker().restore_room_calibration(&t).is_err());
         assert!(!actions(&f).iter().any(|a| a.starts_with("Set")));
         assert_eq!(f.get("body:SetRoomCalibrationX"), "");

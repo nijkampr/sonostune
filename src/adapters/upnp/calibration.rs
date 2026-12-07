@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use super::http::{get, soap, RENDER};
 use super::speaker::UpnpSpeaker;
-use super::xml::{escape, tag};
+use super::xml::tag;
 use crate::app::ports::{About, RoomTuning, Speaker};
-use crate::domain::tuning::{calibration_fields, Tuning};
+use crate::domain::tuning::{calibration_fields, Field, Tuning};
 use crate::R;
 
 impl RoomTuning for UpnpSpeaker {
@@ -31,23 +31,21 @@ impl RoomTuning for UpnpSpeaker {
         Ok(About { model: text("modelName").unwrap_or_default(), software })
     }
 
-    fn calibration_status(&self) -> R<Vec<(String, String)>> {
+    fn calibration_status(&self) -> R<Vec<Field>> {
         let reply = soap(&Speaker::player(self).address, RENDER, "GetRoomCalibrationStatus", "<InstanceID>0</InstanceID>")?;
-        Ok(calibration_fields(&reply))
+        Ok(calibration_fields(&reply).0)
     }
 }
 
-/// The arguments of SetRoomCalibrationX for a saved tuning, exactly as saved.
-/// Refuses a tuning that is missing any of the three values.
+/// The arguments of SetRoomCalibrationX for a saved tuning, exactly as saved:
+/// each value is the speaker's own text, still escaped, so nothing is changed
+/// on the way. Refuses a tuning that is missing any of the three values.
 pub fn restore_args(saved: &Tuning) -> R<String> {
-    let Some((id, coefficients, mode)) = saved.restore_values() else {
+    let Some((id, coefficients, mode)) = saved.restore_raw() else {
         return Err("this saved tuning doesn't have all three values (ID, coefficients and mode), so nothing is sent".into());
     };
     Ok(format!(
-        "<InstanceID>0</InstanceID><CalibrationID>{}</CalibrationID><Coefficients>{}</Coefficients><CalibrationMode>{}</CalibrationMode>",
-        escape(id),
-        escape(coefficients),
-        escape(mode)
+        "<InstanceID>0</InstanceID><CalibrationID>{id}</CalibrationID><Coefficients>{coefficients}</Coefficients><CalibrationMode>{mode}</CalibrationMode>"
     ))
 }
 
@@ -65,26 +63,29 @@ impl UpnpSpeaker {
 mod tests {
     use super::*;
 
+    fn field(name: &str, raw: &str) -> Field {
+        Field { name: name.into(), value: crate::domain::tuning::unescape(raw), raw: raw.into() }
+    }
+
     #[test]
-    fn the_request_holds_the_saved_values_escaped_once() {
+    fn the_request_holds_the_speakers_own_text_untouched() {
         let t = Tuning {
             event: vec![
-                ("RoomCalibrationID".into(), "id<&>".into()),
-                ("RoomCalibrationCoefficients".into(), "a \"b\" 'c' &lt;".into()),
-                ("RoomCalibrationCalibrationMode".into(), "MADE_UP".into()),
+                field("RoomCalibrationID", "id&lt;&amp;&gt;"),
+                field("RoomCalibrationCoefficients", "a &quot;b&quot; &apos;c&apos; &amp;lt; line&#10;two &#x41;"),
+                field("RoomCalibrationCalibrationMode", "MADE_UP"),
             ],
             ..Tuning::default()
         };
-        let args = restore_args(&t).unwrap();
         assert_eq!(
-            args,
-            "<InstanceID>0</InstanceID><CalibrationID>id&lt;&amp;&gt;</CalibrationID><Coefficients>a &quot;b&quot; &apos;c&apos; &amp;lt;</Coefficients><CalibrationMode>MADE_UP</CalibrationMode>"
+            restore_args(&t).unwrap(),
+            "<InstanceID>0</InstanceID><CalibrationID>id&lt;&amp;&gt;</CalibrationID><Coefficients>a &quot;b&quot; &apos;c&apos; &amp;lt; line&#10;two &#x41;</Coefficients><CalibrationMode>MADE_UP</CalibrationMode>"
         );
     }
 
     #[test]
     fn nothing_is_built_from_a_tuning_with_a_missing_value() {
-        let t = Tuning { event: vec![("RoomCalibrationID".into(), "x".into())], ..Tuning::default() };
+        let t = Tuning { event: vec![field("RoomCalibrationID", "x")], ..Tuning::default() };
         assert!(restore_args(&t).err().unwrap().to_string().contains("nothing is sent"));
         assert!(restore_args(&Tuning::default()).is_err());
     }

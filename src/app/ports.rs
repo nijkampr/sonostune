@@ -8,7 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::alarm::{Alarm, AlarmList};
-use crate::domain::tuning::Tuning;
+use crate::domain::tuning::{Field, Tuning};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
@@ -108,6 +108,18 @@ pub enum EventService {
     Rendering,
 }
 
+/// The most a notice may hold (bytes). A bigger one is refused.
+pub const MAX_NOTICE: usize = 1024 * 1024;
+
+/// Why the text of a notice wasn't kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A notice with this many bytes, more than `MAX_NOTICE`. It was turned away.
+    TooBig(usize),
+    /// A notice that is not text (UTF-8). The wake-up still came.
+    NotText,
+}
+
 /// The speaker's own notices ("something changed"), for one speaker.
 pub trait Events: Send + Sync {
     /// Ask the speaker to send notices about these services. Fails when it
@@ -126,6 +138,8 @@ pub trait Subscription: Send {
     /// read it. Only the newest few are kept, so a reader that never looks
     /// costs nothing. The text arrives before its `()`.
     fn bodies(&self) -> &Receiver<String>;
+    /// A notice that was let in but not kept as text, and why.
+    fn refused(&self) -> Option<Refused>;
     /// How long the speaker keeps the subscription without a renewal.
     fn timeout(&self) -> Duration;
     /// Ask the speaker to keep it for another `timeout`.
@@ -146,7 +160,7 @@ pub trait RoomTuning: Send + Sync {
     fn player(&self) -> &Player;
     fn about(&self) -> R<About>;
     /// The answer to GetRoomCalibrationStatus, every `RoomCalibration*` value in it, as sent.
-    fn calibration_status(&self) -> R<Vec<(String, String)>>;
+    fn calibration_status(&self) -> R<Vec<Field>>;
 }
 
 /// Where saved room tunings are kept.

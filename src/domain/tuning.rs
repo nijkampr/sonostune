@@ -7,6 +7,17 @@
 //! The little readers below are our own, so a value is unescaped exactly as
 //! many times as the speaker escaped it.
 
+/// One value the speaker reported. `value` is the text a person would read;
+/// `raw` is the same text as the speaker wrote it (escaped, numeric
+/// references and all), which is what goes back to the speaker in a restore,
+/// so what comes back is exactly what was saved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    pub value: String,
+    pub raw: String,
+}
+
 /// What one run of `sonostune tuning save` keeps.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tuning {
@@ -16,9 +27,9 @@ pub struct Tuning {
     pub model: String,
     pub software: String,
     /// Every `RoomCalibration*` value in the speaker's notice, in order.
-    pub event: Vec<(String, String)>,
+    pub event: Vec<Field>,
     /// The same, from asking the speaker (GetRoomCalibrationStatus).
-    pub status: Vec<(String, String)>,
+    pub status: Vec<Field>,
     /// The notice's own document (unescaped once), to find out what we missed.
     pub raw: String,
 }
@@ -27,39 +38,48 @@ pub struct Tuning {
 const FORMAT: &str = "1";
 
 impl Tuning {
-    /// Read a notice from the speaker (the body of its NOTIFY).
-    pub fn from_notice(body: &str) -> Tuning {
-        let raw = between(body, "LastChange").map(|s| unescape(&s)).unwrap_or_default();
-        let event = calibration_fields(if raw.is_empty() { body } else { &raw });
-        Tuning { event, raw, ..Tuning::default() }
+    /// Read a notice from the speaker (the body of its NOTIFY), and the names
+    /// of the `RoomCalibration*` elements in it that had no value we could read.
+    pub fn from_notice(body: &str) -> (Tuning, Vec<String>) {
+        let raw = between(body, "LastChange").map(unescape).unwrap_or_default();
+        let (event, skipped) = calibration_fields(if raw.is_empty() { body } else { &raw });
+        (Tuning { event, raw, ..Tuning::default() }, skipped)
     }
 
-    fn first<'a>(&'a self, name: &str) -> Option<&'a str> {
-        self.event.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    fn first(&self, name: &str) -> Option<&Field> {
+        self.event.iter().find(|f| f.name == name)
     }
 
     pub fn id(&self) -> Option<&str> {
-        self.first("RoomCalibrationID")
+        self.first("RoomCalibrationID").map(|f| f.value.as_str())
     }
 
     pub fn coefficients(&self) -> Option<&str> {
-        self.first("RoomCalibrationCoefficients")
+        self.first("RoomCalibrationCoefficients").map(|f| f.value.as_str())
     }
 
     pub fn mode(&self) -> Option<&str> {
-        self.first("RoomCalibrationCalibrationMode")
+        self.first("RoomCalibrationCalibrationMode").map(|f| f.value.as_str())
     }
 
-    /// The three values a restore sends back, when all are there.
-    pub fn restore_values(&self) -> Option<(&str, &str, &str)> {
-        Some((self.id()?, self.coefficients()?, self.mode()?))
+    /// The three values a restore sends back, as the speaker wrote them
+    /// (still escaped, ready to go into the request), when all are there.
+    pub fn restore_raw(&self) -> Option<(&str, &str, &str)> {
+        Some((&self.first("RoomCalibrationID")?.raw, &self.first("RoomCalibrationCoefficients")?.raw, &self.first("RoomCalibrationCalibrationMode")?.raw))
     }
 
-    /// One line for the screen after a save.
+    /// Which of the three values a restore needs are missing, and which are there.
+    pub fn restore_gaps(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        let all = [("ID", self.id().is_some()), ("coefficients", self.coefficients().is_some()), ("mode", self.mode().is_some())];
+        (all.iter().filter(|(_, has)| *has).map(|(n, _)| *n).collect(), all.iter().filter(|(_, has)| !*has).map(|(n, _)| *n).collect())
+    }
+
+    /// One line for the screen after a save. "none reported" means the speaker didn't send it.
     pub fn summary(&self) -> String {
-        let id = if self.id().is_some() { "yes" } else { "no" };
-        let coefficients = self.coefficients().map_or("none".to_string(), |c| format!("{} characters", c.chars().count()));
-        let mode = self.mode().map_or("none".to_string(), clean);
+        const NONE: &str = "none reported";
+        let id = if self.id().is_some() { "yes" } else { NONE };
+        let coefficients = self.coefficients().map_or(NONE.to_string(), |c| format!("{} characters", c.chars().count()));
+        let mode = self.mode().map_or(NONE.to_string(), clean);
         format!("Calibration ID: {id}. Coefficients: {coefficients}. Mode: {mode}.")
     }
 
@@ -79,11 +99,12 @@ impl Tuning {
         put("room", &self.room);
         put("model", &self.model);
         put("software", &self.software);
-        for (k, v) in &self.event {
-            put(&format!("event.{k}"), v);
-        }
-        for (k, v) in &self.status {
-            put(&format!("status.{k}"), v);
+        // each value is followed by its raw text, as the speaker wrote it
+        for (kind, list) in [("event", &self.event), ("status", &self.status)] {
+            for f in list {
+                put(&format!("{kind}.{}", f.name), &f.value);
+                put(&format!("raw.{kind}.{}", f.name), &f.raw);
+            }
         }
         put("raw", &self.raw);
         s
@@ -109,10 +130,17 @@ impl Tuning {
                 "software" => t.software = v,
                 "raw" => t.raw = v,
                 _ => {
+                    // without a raw line (not written by us) the raw text is the value, escaped
+                    let field = |name: &str, v: String| Field { name: name.to_string(), raw: escape_xml(&v), value: v };
                     if let Some(name) = k.strip_prefix("event.") {
-                        t.event.push((name.to_string(), v));
+                        t.event.push(field(name, v));
                     } else if let Some(name) = k.strip_prefix("status.") {
-                        t.status.push((name.to_string(), v));
+                        t.status.push(field(name, v));
+                    } else if let Some((list, name)) = k.strip_prefix("raw.event.").map(|n| (&mut t.event, n)).or_else(|| k.strip_prefix("raw.status.").map(|n| (&mut t.status, n))) {
+                        match list.last_mut().filter(|f| f.name == name) {
+                            Some(f) => f.raw = v,
+                            None => return Err(format!("a raw value for {} with no value before it.", clean(name))),
+                        }
                     }
                 }
             }
@@ -131,14 +159,14 @@ impl Tuning {
         s += &format!("  room       {}\n", clean(&self.room));
         s += &format!("  model      {}\n", clean(&self.model));
         s += &format!("  software   {}\n", clean(&self.software));
-        let mut group = |title: &str, list: &[(String, String)]| {
+        let mut group = |title: &str, list: &[Field]| {
             if list.is_empty() {
                 s += &format!("\n{title}: nothing\n");
                 return;
             }
             s += &format!("\n{title}:\n");
-            for (k, v) in list {
-                s += &format!("  {k}  {}\n", preview(v));
+            for f in list {
+                s += &format!("  {}  {}\n", f.name, preview(&f.value));
             }
         };
         group("From the speaker's notice", &self.event);
@@ -166,30 +194,35 @@ fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// Every element whose name starts with `RoomCalibration`, as (name, value): the
-/// value of its `val` attribute (how a LastChange document writes it) or else its
-/// text. Values are unescaped once. Anything else in the document is skipped.
-pub fn calibration_fields(xml: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
+/// Every element whose name starts with `RoomCalibration`, as fields: the
+/// value of its `val` attribute (how a LastChange document writes it) or else
+/// its text. Anything else in the document is skipped. The second list names
+/// the elements that had no value we could read. One pass over the text.
+pub fn calibration_fields(xml: &str) -> (Vec<Field>, Vec<String>) {
+    let (mut out, mut skipped) = (Vec::new(), Vec::new());
     let mut from = 0;
     while let Some(i) = xml[from..].find("<RoomCalibration") {
         let start = from + i + 1;
         let rest = &xml[start..];
         let name_len = rest.find(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or(rest.len());
-        let Some(gt) = tag_end(rest) else { break };
+        let name = &rest[..name_len];
+        let Some(gt) = tag_end(rest) else {
+            skipped.push(name.to_string());
+            break;
+        };
         let head = &rest[name_len.min(gt)..gt];
         from = start + gt + 1;
-        let name = &rest[..name_len];
-        let value = match val_attribute(head) {
-            Some(v) => Some(unescape(v)),
+        let raw = match val_attribute(head) {
+            Some(v) => Some(v),
             None if head.trim_end().ends_with('/') => None,
-            None => rest[gt + 1..].find(&format!("</{name}>")).map(|end| unescape(&rest[gt + 1..gt + 1 + end])),
+            None => text_of(&rest[gt + 1..], name),
         };
-        if let Some(v) = value {
-            out.push((name.to_string(), v));
+        match raw {
+            Some(raw) => out.push(Field { name: name.to_string(), value: unescape(raw), raw: raw.to_string() }),
+            None => skipped.push(name.to_string()),
         }
     }
-    out
+    (out, skipped)
 }
 
 /// Where the tag that starts `s` ends: its ">" outside any quotes.
@@ -206,25 +239,79 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
-/// The text of the `val="..."` attribute in the attributes of a tag.
+/// The text of the `val="..."` (or `val='...'`) attribute in the attributes of a tag.
 fn val_attribute(head: &str) -> Option<&str> {
-    let (i, _) = head.match_indices("val=\"").find(|(i, _)| head[..*i].ends_with(char::is_whitespace))?;
-    let from = i + 5;
-    let end = head[from..].find('"')?;
-    Some(&head[from..from + end])
+    head.match_indices("val=").find_map(|(i, _)| {
+        if !head[..i].ends_with(char::is_whitespace) {
+            return None;
+        }
+        let after = &head[i + 4..];
+        let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+        let inner = &after[1..];
+        Some(&inner[..inner.find(quote)?])
+    })
+}
+
+/// The text of a plain element, up to its closing tag; None when something else comes first.
+fn text_of<'a>(after: &'a str, name: &str) -> Option<&'a str> {
+    let end = after.find('<')?;
+    let closing = after[end..].strip_prefix("</")?.strip_prefix(name)?;
+    closing.starts_with('>').then(|| &after[..end])
 }
 
 /// The text inside the first `<name>...</name>`, not yet unescaped.
-fn between(xml: &str, name: &str) -> Option<String> {
+fn between<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let open = format!("<{name}>");
     let a = xml.find(&open)? + open.len();
     let b = xml[a..].find(&format!("</{name}>"))? + a;
-    Some(xml[a..b].to_string())
+    Some(&xml[a..b])
 }
 
-/// One level of XML escaping undone.
-fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+/// One level of XML escaping undone: the five named references and numeric
+/// ones (`&#10;`, `&#x41;`). Anything else stays as it is. One pass.
+pub fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        // a reference is short: look for its ";" nearby only
+        let reference = rest.char_indices().take(12).find(|(_, c)| *c == ';').map(|(end, _)| &rest[1..end]);
+        let decoded = reference.and_then(|r| match r {
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "amp" => Some('&'),
+            _ => {
+                let digits = r.strip_prefix('#')?;
+                let code = match digits.strip_prefix(['x', 'X']) {
+                    Some(hex) if !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()) => u32::from_str_radix(hex, 16).ok()?,
+                    Some(_) => return None,
+                    None if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) => digits.parse().ok()?,
+                    None => return None,
+                };
+                char::from_u32(code).filter(|c| *c != '\0')
+            }
+        });
+        match (decoded, reference) {
+            (Some(c), Some(r)) => {
+                out.push(c);
+                rest = &rest[r.len() + 2..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One level of XML escaping done.
+pub fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
 fn escape_line(s: &str) -> String {
@@ -282,17 +369,33 @@ mod tests {
     use super::*;
 
     fn esc(s: &str) -> String {
-        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+        escape_xml(s)
     }
 
-    /// MADE UP for these tests: a notice shaped like the speaker's, with invented values.
-    fn made_up_notice(fields: &[(&str, &str)]) -> String {
+    /// MADE UP for these tests: a notice shaped like the speaker's. Each value
+    /// is the text as written inside the attribute (already escaped once).
+    fn made_up_raw(fields: &[(&str, &str)]) -> String {
         let mut doc = String::from("<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/RCS/\"><InstanceID val=\"0\"><Volume channel=\"Master\" val=\"33\"/>");
         for (k, v) in fields {
-            doc += &format!("<{k} val=\"{}\"/>", esc(v));
+            doc += &format!("<{k} val=\"{v}\"/>");
         }
         doc += "</InstanceID></Event>";
         format!("<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>{}</LastChange></e:property></e:propertyset>", esc(&doc))
+    }
+
+    /// The same, from the real text of each value.
+    fn made_up_notice(fields: &[(&str, &str)]) -> String {
+        let escaped: Vec<(&str, String)> = fields.iter().map(|(k, v)| (*k, esc(v))).collect();
+        let borrowed: Vec<(&str, &str)> = escaped.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        made_up_raw(&borrowed)
+    }
+
+    fn parse(body: &str) -> Tuning {
+        Tuning::from_notice(body).0
+    }
+
+    fn f(name: &str, value: &str) -> Field {
+        Field { name: name.into(), value: value.into(), raw: esc(value) }
     }
 
     const SAMPLE: [(&str, &str); 3] = [
@@ -303,18 +406,19 @@ mod tests {
 
     #[test]
     fn a_notice_gives_every_room_calibration_value_as_it_was() {
-        let t = Tuning::from_notice(&made_up_notice(&SAMPLE));
+        let (t, skipped) = Tuning::from_notice(&made_up_notice(&SAMPLE));
         assert_eq!(t.id(), Some("MADE-UP-ID-0001"));
         assert_eq!(t.coefficients(), Some("MADE_UP_COEFFICIENTS_1.0,-0.5,0.25;0.1,0.2"));
         assert_eq!(t.mode(), Some("MADE_UP_MODE"));
         assert_eq!(t.event.len(), 3, "the volume is not ours to keep: {:?}", t.event);
+        assert!(skipped.is_empty());
         assert!(t.raw.starts_with("<Event "), "the document is kept: {}", t.raw);
     }
 
     #[test]
     fn other_room_calibration_elements_are_kept_in_order_and_other_elements_are_not() {
-        let t = Tuning::from_notice(&made_up_notice(&[("RoomCalibrationEnabled", "1"), ("Mute", "0"), ("RoomCalibrationAvailable", "1"), ("RoomCalibrationSomethingNew", "x")]));
-        let names: Vec<&str> = t.event.iter().map(|(k, _)| k.as_str()).collect();
+        let t = parse(&made_up_notice(&[("RoomCalibrationEnabled", "1"), ("Mute", "0"), ("RoomCalibrationAvailable", "1"), ("RoomCalibrationSomethingNew", "x")]));
+        let names: Vec<&str> = t.event.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["RoomCalibrationEnabled", "RoomCalibrationAvailable", "RoomCalibrationSomethingNew"]);
     }
 
@@ -322,13 +426,52 @@ mod tests {
     fn a_value_is_unescaped_as_many_times_as_the_speaker_escaped_it() {
         // the real text is: a&b <c> "d" 'e' and the literal characters &lt;
         let value = "a&b <c> \"d\" 'e' &lt; &amp;";
-        let t = Tuning::from_notice(&made_up_notice(&[("RoomCalibrationCoefficients", value)]));
+        let t = parse(&made_up_notice(&[("RoomCalibrationCoefficients", value)]));
         assert_eq!(t.coefficients(), Some(value));
+        assert_eq!(t.event[0].raw, esc(value), "the raw text is what the speaker wrote");
+    }
+
+    #[test]
+    fn numeric_references_are_read_and_the_raw_text_keeps_them() {
+        let t = parse(&made_up_raw(&[("RoomCalibrationCoefficients", "a&#10;b&#x41;&#65;&#X42;c")]));
+        assert_eq!(t.coefficients(), Some("a\nbAABc"));
+        assert_eq!(t.event[0].raw, "a&#10;b&#x41;&#65;&#X42;c");
+        assert_eq!(t.restore_raw(), None, "one value is not enough");
+    }
+
+    #[test]
+    fn unescape_leaves_what_it_cannot_read_and_reads_once() {
+        assert_eq!(unescape("&amp;lt;"), "&lt;", "once, not twice");
+        assert_eq!(unescape("&amp;#65;"), "&#65;");
+        for odd in ["&#0;", "&#xD800;", "&#;", "&#x;", "&#xZZ;", "&#99999999999;", "&unknown;", "&", "a & b", "&amp", "&#-5;", "&&amp;"] {
+            let got = unescape(odd);
+            assert!(got == odd || got == "&&", "{odd} -> {got}");
+        }
+        assert_eq!(unescape("&&amp;"), "&&");
+        assert_eq!(unescape("é&lt;é"), "é<é");
+    }
+
+    #[test]
+    fn single_quoted_values_are_read_too() {
+        let doc = "<RoomCalibrationID val='a\"b'/><RoomCalibrationCalibrationMode  val = \"x\" other='y' val='m'/>";
+        let (fields, skipped) = calibration_fields(doc);
+        assert_eq!(fields.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(), ["a\"b", "m"]);
+        assert!(skipped.is_empty(), "{skipped:?}");
+    }
+
+    #[test]
+    fn an_element_with_no_readable_value_is_reported_by_name() {
+        let doc = "<RoomCalibrationID/><RoomCalibrationCoefficients>1,2</RoomCalibrationCoefficients><RoomCalibrationCalibrationMode>no end <b/></RoomCalibrationCalibrationMode><RoomCalibrationFoo val=bare/>";
+        let (fields, skipped) = calibration_fields(doc);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].name, "RoomCalibrationCoefficients");
+        assert_eq!(skipped, ["RoomCalibrationID", "RoomCalibrationCalibrationMode", "RoomCalibrationFoo"]);
+        assert_eq!(calibration_fields("<RoomCalibrationID val=\"x").1, ["RoomCalibrationID"]);
     }
 
     #[test]
     fn a_repeated_element_stays_repeated() {
-        let t = Tuning::from_notice(&made_up_notice(&[("RoomCalibrationID", "one"), ("RoomCalibrationID", "two")]));
+        let t = parse(&made_up_notice(&[("RoomCalibrationID", "one"), ("RoomCalibrationID", "two")]));
         assert_eq!(t.event.len(), 2);
         assert_eq!(t.id(), Some("one"));
     }
@@ -336,40 +479,60 @@ mod tests {
     #[test]
     fn the_values_of_a_status_reply_are_read_from_its_text() {
         let reply = "<s:Envelope><s:Body><u:GetRoomCalibrationStatusResponse xmlns:u=\"x\"><RoomCalibrationEnabled>1</RoomCalibrationEnabled><RoomCalibrationAvailable>0</RoomCalibrationAvailable><Other>z</Other></u:GetRoomCalibrationStatusResponse></s:Body></s:Envelope>";
-        assert_eq!(calibration_fields(reply), [("RoomCalibrationEnabled".to_string(), "1".to_string()), ("RoomCalibrationAvailable".to_string(), "0".to_string())]);
+        assert_eq!(calibration_fields(reply).0, [f("RoomCalibrationEnabled", "1"), f("RoomCalibrationAvailable", "0")]);
     }
 
     #[test]
     fn a_notice_without_tuning_or_with_garbage_gives_nothing_and_does_not_panic() {
-        assert!(Tuning::from_notice(&made_up_notice(&[])).event.is_empty());
+        assert!(parse(&made_up_notice(&[])).event.is_empty());
         for junk in ["", "x", "<LastChange>", "<RoomCalibrationID", "<RoomCalibrationID val=\"", "<LastChange>&lt;RoomCalibrationID val=&quot;a</LastChange>", "<RoomCalibrationID/>"] {
-            assert!(Tuning::from_notice(junk).event.is_empty(), "{junk}");
+            assert!(parse(junk).event.is_empty(), "{junk}");
         }
     }
 
     #[test]
     fn a_greater_than_sign_inside_a_value_does_not_end_the_tag() {
-        let doc = "<RoomCalibrationID val=\"a>b\"/>";
-        assert_eq!(calibration_fields(doc), [("RoomCalibrationID".to_string(), "a>b".to_string())]);
+        assert_eq!(calibration_fields("<RoomCalibrationID val=\"a>b\"/>").0, [Field { name: "RoomCalibrationID".into(), value: "a>b".into(), raw: "a>b".into() }]);
+    }
+
+    #[test]
+    fn many_elements_are_read_in_one_pass() {
+        // 20000 elements with no end tag would take minutes if each one searched to the end
+        let doc = "<RoomCalibrationX>".repeat(20_000);
+        let started = std::time::Instant::now();
+        let (fields, skipped) = calibration_fields(&doc);
+        assert!(fields.is_empty() && skipped.len() == 20_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+        let many = "<RoomCalibrationID val=\"x\"/>".repeat(20_000);
+        assert_eq!(calibration_fields(&many).0.len(), 20_000);
     }
 
     fn saved() -> Tuning {
-        let mut t = Tuning::from_notice(&made_up_notice(&SAMPLE));
+        let mut t = parse(&made_up_notice(&SAMPLE));
         t.saved_unix = 1_000_000_000;
         t.room = "Living Room".into();
         t.model = "Made Up Bar".into();
         t.software = "99.9-12345".into();
-        t.status = vec![("RoomCalibrationEnabled".into(), "1".into()), ("RoomCalibrationAvailable".into(), "1".into())];
+        t.status = vec![f("RoomCalibrationEnabled", "1"), f("RoomCalibrationAvailable", "1")];
         t
     }
 
     #[test]
-    fn the_file_round_trips_even_with_awkward_text() {
+    fn the_file_round_trips_even_with_awkward_text_and_keeps_the_raw_text() {
         let mut t = saved();
-        t.event.push(("RoomCalibrationCoefficients".into(), "a=b # c \\ d\nnext line\r\nend \\n literal  ".into()));
+        t.event.push(Field { name: "RoomCalibrationCoefficients".into(), value: "a=b # c \\ d\nnext line\r\nend \\n literal  ".into(), raw: "a=b # c \\ d&#10;next line&#13;&#10;end \\n literal  ".into() });
         t.room = "Kitchen = \"main\"".into();
         let back = Tuning::from_text(&t.to_text()).unwrap();
         assert_eq!(back, t);
+        assert_eq!(back.event.last().unwrap().raw, "a=b # c \\ d&#10;next line&#13;&#10;end \\n literal  ");
+    }
+
+    #[test]
+    fn a_file_without_raw_lines_uses_the_escaped_value() {
+        let t = Tuning::from_text("format=1\nevent.RoomCalibrationID=a<b\n").unwrap();
+        assert_eq!(t.event, [f("RoomCalibrationID", "a<b")]);
+        assert_eq!(t.event[0].raw, "a&lt;b");
+        assert!(Tuning::from_text("format=1\nraw.event.RoomCalibrationID=x\n").unwrap_err().contains("no value before"));
     }
 
     #[test]
@@ -391,26 +554,29 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_counts_characters_not_bytes() {
-        let t = Tuning::from_notice(&made_up_notice(&[("RoomCalibrationID", "x"), ("RoomCalibrationCoefficients", "ééé"), ("RoomCalibrationCalibrationMode", "M")]));
+    fn the_summary_counts_characters_and_says_what_was_not_reported() {
+        let t = parse(&made_up_notice(&[("RoomCalibrationID", "x"), ("RoomCalibrationCoefficients", "ééé"), ("RoomCalibrationCalibrationMode", "M")]));
         assert_eq!(t.summary(), "Calibration ID: yes. Coefficients: 3 characters. Mode: M.");
-        assert_eq!(Tuning::default().summary(), "Calibration ID: no. Coefficients: none. Mode: none.");
+        assert_eq!(Tuning::default().summary(), "Calibration ID: none reported. Coefficients: none reported. Mode: none reported.");
     }
 
     #[test]
-    fn a_restore_needs_all_three_values() {
-        assert_eq!(saved().restore_values(), Some(("MADE-UP-ID-0001", "MADE_UP_COEFFICIENTS_1.0,-0.5,0.25;0.1,0.2", "MADE_UP_MODE")));
+    fn a_restore_needs_all_three_values_and_uses_the_raw_text() {
+        assert_eq!(saved().restore_raw(), Some(("MADE-UP-ID-0001", "MADE_UP_COEFFICIENTS_1.0,-0.5,0.25;0.1,0.2", "MADE_UP_MODE")));
         for name in ["RoomCalibrationID", "RoomCalibrationCoefficients", "RoomCalibrationCalibrationMode"] {
             let mut t = saved();
-            t.event.retain(|(k, _)| k != name);
-            assert_eq!(t.restore_values(), None, "{name}");
+            t.event.retain(|f| f.name != name);
+            assert_eq!(t.restore_raw(), None, "{name}");
+            let (has, lacks) = t.restore_gaps();
+            assert_eq!((has.len(), lacks.len()), (2, 1));
         }
+        assert_eq!(Tuning::default().restore_gaps().0.len(), 0);
     }
 
     #[test]
     fn describe_cuts_long_values_and_prints_no_control_characters() {
         let mut t = saved();
-        t.event[1].1 = format!("{}\x1b[2J", "A".repeat(500));
+        t.event[1].value = format!("{}\x1b[2J", "A".repeat(500));
         t.room = "Den\x1b[2Jx".into();
         let text = t.describe();
         assert!(text.contains("... (504 characters)"), "{text}");

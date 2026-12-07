@@ -560,7 +560,7 @@ mod tests {
 
     fn some_tuning(at: u64) -> Tuning {
         // MADE UP values
-        Tuning { saved_unix: at, room: "Den".into(), event: vec![("RoomCalibrationID".into(), "MADE-UP".into())], ..Tuning::default() }
+        Tuning { saved_unix: at, room: "Den".into(), event: vec![crate::domain::tuning::Field { name: "RoomCalibrationID".into(), value: "MADE-UP".into(), raw: "MADE-UP".into() }], ..Tuning::default() }
     }
 
     #[test]

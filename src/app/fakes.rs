@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{About, AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{About, AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
@@ -503,7 +503,12 @@ impl AlarmClock for FakeSpeaker {
 pub struct FakeTuning {
     pub player: Player,
     pub about: Result<About, String>,
-    pub status: Result<Vec<(String, String)>, String>,
+    pub status: Result<Vec<crate::domain::tuning::Field>, String>,
+}
+
+/// A value as the speaker would report it, with nothing to escape.
+pub fn field(name: &str, value: &str) -> crate::domain::tuning::Field {
+    crate::domain::tuning::Field { name: name.into(), value: value.into(), raw: value.into() }
 }
 
 impl FakeTuning {
@@ -511,7 +516,7 @@ impl FakeTuning {
         FakeTuning {
             player: Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: "Living Room".into() },
             about: Ok(About { model: "Made Up Bar".into(), software: "99.9-12345".into() }),
-            status: Ok(vec![("RoomCalibrationEnabled".into(), "1".into()), ("RoomCalibrationAvailable".into(), "1".into())]),
+            status: Ok(vec![field("RoomCalibrationEnabled", "1"), field("RoomCalibrationAvailable", "1")]),
         }
     }
 }
@@ -523,7 +528,7 @@ impl RoomTuning for FakeTuning {
     fn about(&self) -> R<About> {
         self.about.clone().map_err(Into::into)
     }
-    fn calibration_status(&self) -> R<Vec<(String, String)>> {
+    fn calibration_status(&self) -> R<Vec<crate::domain::tuning::Field>> {
         self.status.clone().map_err(Into::into)
     }
 }
@@ -787,6 +792,8 @@ struct EventLog {
     senders: Vec<(Sender<()>, SyncSender<String>)>,
     /// A notice every new subscription gets at once, as a real speaker sends.
     first_notice: Option<String>,
+    /// What every subscription says about a notice it didn't keep.
+    refused: Option<Refused>,
 }
 
 /// A speaker that sends notices when a test says so. Clones share one log.
@@ -822,6 +829,10 @@ impl FakeEvents {
             let _ = text.try_send(body.to_string());
             let _ = tx.send(());
         });
+    }
+    /// Every subscription says it turned a notice away for this reason.
+    pub fn refused(&self, why: Refused) {
+        self.log.lock().unwrap().refused = Some(why);
     }
     /// Every subscription from now on starts with a notice with this text.
     pub fn first_notice(&self, body: &str) {
@@ -878,6 +889,9 @@ impl Subscription for FakeSubscription {
     }
     fn bodies(&self) -> &Receiver<String> {
         &self.bodies
+    }
+    fn refused(&self) -> Option<Refused> {
+        self.log.lock().unwrap().refused
     }
     fn timeout(&self) -> Duration {
         self.timeout

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::ports::{EventService, Events, RoomTuning, TuningStore};
+use super::ports::{EventService, Events, Refused, RoomTuning, Subscription, TuningStore, MAX_NOTICE};
 use crate::domain::tuning::Tuning;
 use crate::R;
 
@@ -18,6 +18,18 @@ pub struct Saved {
     pub path: PathBuf,
     pub tuning: Tuning,
     pub warnings: Vec<String>,
+}
+
+/// Where to tell us about something we didn't expect.
+const REPORT: &str = "Please report this at https://github.com/nijkampr/sonostune/issues/51";
+
+/// Says goodbye to the speaker however `save` ends, a panic included.
+struct Goodbye(Box<dyn Subscription>);
+
+impl Drop for Goodbye {
+    fn drop(&mut self) {
+        self.0.shutdown();
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -29,19 +41,34 @@ const ALLOW: &str = "A firewall may be blocking the speaker's notices. Allow inc
 /// for the tuning status, and keep it all in a new file. With no notice there
 /// is nothing worth keeping, so nothing is written.
 pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningStore, now_unix: u64, wait: Duration) -> R<Saved> {
-    let mut sub = events
-        .subscribe(&[EventService::Rendering], &AtomicBool::new(false))
-        .map_err(|e| format!("couldn't ask the speaker for its notices: {e}. {ALLOW}"))?;
-    let notice = sub.bodies().recv_timeout(wait);
-    sub.shutdown();
-    let Ok(body) = notice else {
-        return Err(format!("The speaker sent no notice within {} seconds, so there is nothing to save. {ALLOW}", wait.as_secs().max(1)).into());
+    let sub = Goodbye(
+        events
+            .subscribe(&[EventService::Rendering], &AtomicBool::new(false))
+            .map_err(|e| format!("couldn't ask the speaker for its notices: {e}. {ALLOW}"))?,
+    );
+    let Ok(body) = sub.0.bodies().recv_timeout(wait) else {
+        // a notice that came but couldn't be kept is not a firewall problem
+        return Err(match sub.0.refused() {
+            Some(Refused::TooBig(n)) => format!("The speaker sent a notice of {n} bytes, more than the {MAX_NOTICE} we accept. Nothing was saved. {REPORT}"),
+            Some(Refused::NotText) => format!("The speaker sent a notice that isn't text we can read. Nothing was saved. {REPORT}"),
+            None => format!("The speaker sent no notice within {} seconds, so there is nothing to save. {ALLOW}", wait.as_secs().max(1)),
+        }
+        .into());
     };
 
     let mut warnings = Vec::new();
-    let mut tuning = Tuning::from_notice(&body);
+    let (mut tuning, skipped) = Tuning::from_notice(&body);
     if tuning.event.is_empty() {
         warnings.push("The speaker's notice had no room tuning in it. The room may not be tuned, or this speaker doesn't report it. The notice is saved anyway.".to_string());
+    } else {
+        let (has, lacks) = tuning.restore_gaps();
+        if !lacks.is_empty() {
+            let said = if has.is_empty() { "none of the ID, coefficients or mode".to_string() } else { format!("the {}", has.join(" and the ")) };
+            warnings.push(format!("The speaker reported {said}, but not the {}. A copy without all three can't be sent back later.", lacks.join(" or the ")));
+        }
+    }
+    if !skipped.is_empty() {
+        warnings.push(format!("These parts of the notice had no value we could read: {}. They are left out of the list, and the notice itself is saved whole.", skipped.join(", ")));
     }
     match speaker.calibration_status() {
         Ok(status) => tuning.status = status,
@@ -68,7 +95,7 @@ pub fn show(store: &dyn TuningStore, file: &Path) -> R<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::fakes::{FakeEvents, FakeTuning, MemStore};
+    use crate::app::fakes::{field, FakeEvents, FakeTuning, MemStore};
     use std::sync::Arc;
 
     const QUICK: Duration = Duration::from_millis(150);
@@ -95,7 +122,7 @@ mod tests {
         let t = store.load_tuning(&saved.path).unwrap();
         assert_eq!((t.id(), t.coefficients(), t.mode()), (Some("MADE-UP-1"), Some("0.1,0.2"), Some("MADE_UP")));
         assert_eq!((t.room.as_str(), t.model.as_str(), t.software.as_str(), t.saved_unix), ("Living Room", "Made Up Bar", "99.9-12345", 1_000_000_000));
-        assert_eq!(t.status, [("RoomCalibrationEnabled".to_string(), "1".to_string()), ("RoomCalibrationAvailable".to_string(), "1".to_string())]);
+        assert_eq!(t.status, [field("RoomCalibrationEnabled", "1"), field("RoomCalibrationAvailable", "1")]);
         assert_eq!(store.tuning_count(), 1);
     }
 
@@ -145,6 +172,68 @@ mod tests {
         assert!(saved.warnings[0].contains("no room tuning"), "{:?}", saved.warnings);
         assert!(saved.tuning.raw.contains("<Volume"), "the notice is kept to look at: {}", saved.tuning.raw);
         assert_eq!(store.tuning_count(), 1);
+    }
+
+    #[test]
+    fn a_notice_that_was_too_big_is_reported_as_that_and_not_as_a_firewall() {
+        let (events, store, speaker) = (FakeEvents::new(Duration::from_secs(600)), MemStore::default(), FakeTuning::new());
+        events.refused(Refused::TooBig(2_000_000));
+        let err = save(&speaker, &events, &store, 1, QUICK).err().unwrap().to_string();
+        assert_eq!(
+            err,
+            "The speaker sent a notice of 2000000 bytes, more than the 1048576 we accept. Nothing was saved. Please report this at https://github.com/nijkampr/sonostune/issues/51"
+        );
+        assert!(!err.contains("firewall") && !err.contains("Allow incoming"));
+        assert_eq!(store.tuning_count(), 0);
+        assert_eq!(events.shutdowns(), 1);
+    }
+
+    #[test]
+    fn a_notice_that_was_not_text_is_reported_as_that() {
+        let (events, store, speaker) = (FakeEvents::new(Duration::from_secs(600)), MemStore::default(), FakeTuning::new());
+        events.refused(Refused::NotText);
+        let err = save(&speaker, &events, &store, 1, QUICK).err().unwrap().to_string();
+        assert!(err.contains("isn't text we can read") && err.contains("issues/51") && !err.contains("firewall"), "{err}");
+    }
+
+    #[test]
+    fn an_id_without_coefficients_is_a_warning_with_the_reason() {
+        let fields = "<RoomCalibrationID val=\"MADE-UP-1\"/><RoomCalibrationCalibrationMode val=\"MADE_UP\"/>";
+        let (events, store, speaker) = (events_with(&notice(fields)), MemStore::default(), FakeTuning::new());
+        let saved = save(&speaker, &events, &store, 1, QUICK).unwrap();
+        assert_eq!(saved.warnings, ["The speaker reported the ID and the mode, but not the coefficients. A copy without all three can't be sent back later."]);
+        assert!(saved.tuning.summary().contains("Coefficients: none reported"));
+        let only_flags = "<RoomCalibrationEnabled val=\"1\"/>";
+        let (events, store) = (events_with(&notice(only_flags)), MemStore::default());
+        let saved = save(&speaker, &events, &store, 1, QUICK).unwrap();
+        assert!(saved.warnings[0].contains("none of the ID, coefficients or mode"), "{:?}", saved.warnings);
+    }
+
+    #[test]
+    fn a_part_with_no_readable_value_is_named_in_a_warning() {
+        let fields = "<RoomCalibrationID val=\"MADE-UP-1\"/><RoomCalibrationCoefficients val=bare/><RoomCalibrationCalibrationMode val=\"M\"/>";
+        let (events, store, speaker) = (events_with(&notice(fields)), MemStore::default(), FakeTuning::new());
+        let saved = save(&speaker, &events, &store, 1, QUICK).unwrap();
+        assert!(saved.warnings.iter().any(|w| w.contains("no value we could read: RoomCalibrationCoefficients")), "{:?}", saved.warnings);
+    }
+
+    struct PanicStore;
+
+    impl TuningStore for PanicStore {
+        fn save_tuning(&self, _: &Tuning) -> R<PathBuf> {
+            panic!("the disk exploded")
+        }
+        fn load_tuning(&self, _: &Path) -> R<Tuning> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn the_speaker_gets_its_goodbye_even_when_the_save_panics() {
+        let (events, speaker) = (events_with(&notice(FIELDS)), FakeTuning::new());
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| save(&speaker, &events, &PanicStore, 1, QUICK)));
+        assert!(crashed.is_err());
+        assert_eq!(events.shutdowns(), 1);
     }
 
     #[test]
