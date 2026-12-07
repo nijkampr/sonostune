@@ -89,7 +89,7 @@ If nothing is found, check these:
 
 ## The command line
 
-Everything in the window also works from a terminal. Leave out the number and a setting shows its current value.
+Everything in the window also works from a terminal. Leave out the number and a setting shows its current value. Add `--json` for output a script can read ([more](#for-scripts-and-home-automation)).
 
 With the Mac app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with:
 
@@ -398,6 +398,88 @@ If no notice comes, nothing is saved. Allow incoming connections for sonostune (
 
 **Why it exists.** It is a first step towards keeping a Trueplay tuning safe and moving it between rooms or speakers ([#51](https://github.com/nijkampr/sonostune/issues/51)). Nobody has published what these values look like, so this first version only reads and keeps them, and we learn from real files what they hold. There is no command to send a saved file back to the speaker, on purpose: a wrong tuning could leave a room sounding bad, and only the Sonos app can make a new one. We don't know yet whether every speaker reports its tuning this way. If a file has no tuning in it, the command says so.
 
+## For scripts and home automation
+
+Add **--json** to a command that shows something and sonostune prints one line of JSON, with nothing else on the screen. Every answer has `"version": 1` first. **Field names won't change within version 1.** New fields can appear, so ignore the ones you don't know. A rename or a removal means version 2.
+
+```sh
+sonostune --room Living --json now | jq -r .title
+sonostune --json volume | jq .value
+```
+
+**Changes** (`volume 20`, `film`, `pause`, `group Kitchen`, `auto add ...` and the rest) answer with `ok` and the same sentence the plain output prints:
+
+```json
+{"version":1,"ok":true,"message":"volume is now 20"}
+```
+
+**Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it.
+
+```json
+{"version":1,"error":{"message":"The speaker couldn't say what alarms it has.","what_to_do":"Check the Sonos app, then try again."}}
+{"version":1,"error":{"message":"--secs takes 2 to 60 seconds","what_to_do":"--secs takes 2 to 60 seconds"}}
+```
+
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `tuning`, `measure`, `spectrum`, `auto` on its own, the window and the queue changes (`queue play`, `remove`, `move`, `clear`, `save`), because they keep running, ask questions or change the queue. Those stay plain text, and the refusal comes in the same error shape. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
+
+| Command | What you get |
+| --- | --- |
+| `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use` |
+| `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `transport`, `now_playing` |
+| `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message` |
+| `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
+| `profiles` | `profiles`: a list of `name`, `saved`, `about` |
+| `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
+| `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
+| `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
+| `auto list` | `rules`: a list of `number`, `when`, `between`, `profile`, `description`, `never_fires`, and `unreadable_lines` |
+| `sleep` (no time) | `active`, `seconds_left` |
+| `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
+
+**Examples**
+
+```sh
+$ sonostune --json rooms
+{"version":1,"rooms":[{"room":"Living","address":"192.168.1.20","uuid":"RINCON_000E58AAAAAA01400","in_use":true}]}
+
+$ sonostune --json status
+{"version":1,"room":"Living","address":"192.168.1.20","volume":33,"muted":false,"bass":0,"treble":0,"sub":2,"surround":null,"height":0,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":59,"name":"Dolby Atmos (DD+)","family":"atmos"},"transport":"playing","now_playing":"TV"}
+
+$ sonostune --json sub
+{"version":1,"setting":"sub","available":true,"value":2,"message":null}
+
+$ sonostune --json now
+{"version":1,"room":"Living","address":"192.168.1.20","source":"queue","state":"playing","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":null}
+
+$ sonostune --json favourites
+{"version":1,"favourites":[{"number":1,"id":"FV:2/1","title":"Jazz FM","kind":"radio","artist":null,"album":null,"service":"TuneIn Radio"}]}
+
+$ sonostune --json queue
+{"version":1,"room":"Living","update_id":7,"current":2,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Other song","artist":null,"album":null,"duration_s":null}]}
+
+$ sonostune --json alarm
+{"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","volume":20,"plays":"the Sonos chime","room":"Living","this_room":true}],"unreadable":0}
+
+$ sonostune --json auto list
+{"version":1,"rules":[{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":"when the TV is on, between 22:00 and 07:00, use Late","never_fires":null}],"unreadable_lines":[]}
+
+$ sonostune --json sleep
+{"version":1,"active":true,"seconds_left":5400}
+
+$ sonostune --json compare
+{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
+```
+
+**What the fields mean**
+
+- **Units are in the name** where there is one: `position_s`, `duration_s`, `seconds_left` are whole seconds, `_db` is decibels (two decimals), `hz` is hertz. `volume` is 0 to 100. `bass`, `treble`, `sub`, `surround`, `height` are the same steps the commands take (`bass` and `treble` -10 to 10, `sub` and `surround` -15 to 15, `height` -10 to 10).
+- **`status`** has null for what this speaker doesn't have: no sub means `"sub": null`. `trueplay` is `on`, `off` or `not_tuned`. `speech_enhancement` is `off`, `low`, `med`, `high` or `max`. `transport` is `playing`, `paused`, `stopped` or `starting`. `tv_input.family` is `atmos`, `dolby`, `pcm`, `silent` or `other`.
+- **A single setting** is `available: false` with the reason in `message` when the speaker doesn't have it (no sub, no TV input). `value` is a number, `true` or `false`, or a word for speech enhancement. It is null when the speaker doesn't say. The names are `volume`, `bass`, `treble`, `loudness`, `sub`, `surround`, `height`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_volume`.
+- **`now`**: `source` is `tv`, `line_in`, `queue`, `spotify`, `radio`, `file`, `stream`, `other_room` or `nothing`. `state` is `playing`, `paused`, `stopped` or `starting`. `controls` says which of `pause`, `next`, `previous`, `seek` this source allows. A radio station has no `duration_s`.
+- **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.
+- **Alarm times** are the speaker's own clock, as in the Sonos app. `number` in `favourites` and `playlists` is what `play --favourite` takes.
+- **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `compare` is only in builds with the measuring feature, like the plain command.
+
 ## Roadmap and known limitations
 
 **Done**
@@ -416,6 +498,7 @@ If no notice comes, nothing is saved. Allow incoming connections for sonostune (
 - **Playing in a group.** A file, a folder, a favourite or a queue sent to a room that plays together with others goes to the room that leads the group, so nobody is taken out of the group. We say what plays and where: "Playing song.flac in Living Room and Kitchen." The pause, next and seek buttons, and the track shown, also work from a room that plays together with another: they go to the room that leads ([#59](https://github.com/nijkampr/sonostune/issues/59)).
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
+- **Output for scripts.** `--json` on the commands that show or change something once, with documented field names and errors in JSON too ([#47](https://github.com/nijkampr/sonostune/issues/47)). See [For scripts and home automation](#for-scripts-and-home-automation).
 
 **Next**
 

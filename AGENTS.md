@@ -9,7 +9,7 @@ Ports and adapters. Dependencies point inwards only.
 - `src/domain`: pure logic and maths, no I/O. Settings, players, the measurement maths (Welch, bands, the confidence interval).
 - `src/app`: use cases (`connect`, `control`, `play`, `measure`), the ports in `ports.rs`, and in-memory stand-ins in `fakes.rs`.
 - `src/adapters`: the real world. UPnP in `upnp/`, the settings folder (`store.rs`), the file server, the microphone.
-- `src/ui`: `cli.rs` (clap) and `gui/` (egui). No logic here beyond showing things and calling use cases.
+- `src/ui`: `cli.rs` (clap), `json.rs` (the `--json` output: small serde structs, the field names are a documented contract) and `gui/` (egui). No logic here beyond showing things and calling use cases.
 
 Features: `gui` and `measure` are on by default, `spectrum` is optional. Code behind a feature must build with that feature off.
 

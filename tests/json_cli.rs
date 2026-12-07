@@ -1,0 +1,171 @@
+//! --json from the outside: the real program, on the commands that never ask a speaker anything
+//! (a refusal, a typing mistake, the saved profiles and rules). Nothing here touches the network:
+//! the settings folder is a fresh temporary one.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+struct Home(PathBuf);
+
+impl Home {
+    fn new(name: &str) -> Home {
+        let dir = std::env::temp_dir().join(format!("sonostune-json-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Home(dir)
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_sonostune")).args(args).env("SONOSTUNE_CONFIG", &self.0).env_remove("NO_COLOR").output().unwrap()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+/// The answer must be exactly one line of JSON with the version in it, and nothing on stderr.
+fn one_line(o: &Output) -> serde_json::Value {
+    let text = stdout(o);
+    assert_eq!(text.lines().count(), 1, "one line: {text:?}");
+    assert!(o.stderr.is_empty(), "nothing on stderr: {}", String::from_utf8_lossy(&o.stderr));
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["version"], 1);
+    v
+}
+
+fn failed(o: &Output, code: i32) -> serde_json::Value {
+    assert_eq!(o.status.code(), Some(code), "{}", stdout(o));
+    let v = one_line(o);
+    assert_eq!(v.as_object().unwrap().len(), 2, "{v}");
+    assert!(!v["error"]["message"].as_str().unwrap().is_empty());
+    assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
+    v
+}
+
+#[test]
+fn a_command_that_keeps_running_is_refused_as_json() {
+    let home = Home::new("refused");
+    #[allow(unused_mut)]
+    let mut cmds: Vec<&[&str]> = vec![
+        &["--json", "play", "song.mp3"],
+        &["--json", "watch"],
+        &["--json", "say", "hello"],
+        &["--json", "serve", "song.mp3"],
+        &["--json", "paths"],
+        &["--json", "auto"],
+        &["--json", "tuning", "save"],
+        &["--json", "window"],
+        &["--json", "queue", "clear"],
+        &["--json", "queue", "remove", "1"],
+        &["--json", "queue", "play", "2"],
+        &["--json", "queue", "move", "1", "to", "2"],
+        &["--json", "queue", "save", "mine"],
+        &["play", "song.mp3", "--json"],
+    ];
+    #[cfg(feature = "measure")]
+    cmds.push(&["--json", "measure", "--mic-test"]);
+    #[cfg(feature = "measure")]
+    cmds.push(&["--json", "measure"]);
+    #[cfg(feature = "spectrum")]
+    cmds.push(&["--json", "spectrum", "song.mp3"]);
+    for args in cmds {
+        let v = failed(&home.run(args), 1);
+        assert!(v["error"]["message"].as_str().unwrap().starts_with("--json doesn't work with "), "{args:?}: {v}");
+    }
+}
+
+#[test]
+fn a_reader_that_went_away_does_not_make_a_panic() {
+    use std::process::Stdio;
+    let home = Home::new("pipe");
+    for _ in 0..5 {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).args(["--json", "profiles"]).env("SONOSTUNE_CONFIG", &home.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        drop(child.stdout.take());
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(0));
+        assert!(o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
+#[test]
+fn a_json_flag_after_two_dashes_is_not_a_flag() {
+    // "--" ends the flags, so this is plain text with a clap error on stderr, not JSON
+    let o = Home::new("dashes").run(&["bogus", "--", "--json"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty() && !o.stderr.is_empty());
+}
+
+#[test]
+fn json_without_a_command_says_what_to_type() {
+    let v = failed(&Home::new("bare").run(&["--json"]), 1);
+    assert_eq!(v["error"]["message"], "--json needs a command.");
+    assert_eq!(v["error"]["what_to_do"], "Say what to show, for example: sonostune --json status");
+}
+
+#[test]
+fn a_mistake_in_what_was_typed_is_an_error_object_before_any_speaker_is_asked() {
+    let home = Home::new("typing");
+    let o = home.run(&["--json", "seek", "-5"]);
+    assert_eq!(stdout(&o), "{\"version\":1,\"error\":{\"message\":\"Use a time from the start of the track, like 1:23.\",\"what_to_do\":\"Use a time from the start of the track, like 1:23.\"}}\n");
+    assert_eq!(o.status.code(), Some(1));
+    failed(&home.run(&["--json", "seek", "soon"]), 1);
+}
+
+#[test]
+fn a_command_line_that_cannot_be_read_is_an_error_object_with_exit_code_2() {
+    let home = Home::new("clap");
+    let v = failed(&home.run(&["--json", "bogus"]), 2);
+    assert_eq!(v["error"]["message"], "unrecognized subcommand 'bogus'");
+    assert!(v["error"]["what_to_do"].as_str().unwrap().contains("--help"));
+    failed(&home.run(&["--json", "volume", "1", "2"]), 2);
+    // without --json the plain message stays on stderr
+    let plain = home.run(&["bogus"]);
+    assert_eq!(plain.status.code(), Some(2));
+    assert!(plain.stdout.is_empty() && !plain.stderr.is_empty());
+}
+
+#[test]
+fn help_and_the_version_are_still_text() {
+    let home = Home::new("help");
+    for args in [&["--json", "--help"][..], &["--json", "--version"]] {
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(0));
+        assert!(!stdout(&o).starts_with('{'), "{args:?}");
+    }
+}
+
+#[test]
+fn profiles_and_automatic_rules_work_without_a_speaker() {
+    let home = Home::new("local");
+    let v = one_line(&home.run(&["--json", "profiles"]));
+    let names: Vec<&str> = v["profiles"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["film", "music", "late", "party"]);
+
+    let o = home.run(&["--json", "auto", "add", "tv", "22:00-07:00", "late"]);
+    let v = one_line(&o);
+    assert_eq!(v["ok"], true);
+    assert!(v["message"].as_str().unwrap().contains("22:00"), "{v}");
+    assert_eq!(o.status.code(), Some(0));
+
+    let o = home.run(&["--json", "auto", "remove", "7"]);
+    assert_eq!(o.status.code(), Some(1));
+    failed(&o, 1);
+
+    let o = home.run(&["--json", "auto", "remove", "1"]);
+    assert_eq!(one_line(&o)["ok"], true);
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn compare_with_one_file_is_an_error_object_and_reads_no_speaker() {
+    let v = failed(&Home::new("compare").run(&["--json", "compare", "before.csv"]), 1);
+    assert!(v["error"]["message"].as_str().unwrap().starts_with("Give two files"), "{v}");
+    assert!(v["error"]["what_to_do"].as_str().unwrap().contains("sonostune compare before.csv after.csv"));
+}
