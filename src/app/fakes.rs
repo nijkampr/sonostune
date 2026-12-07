@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Served, ServedList, Speaker, Store, Subscription, Tags};
+use super::ports::{About, AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
@@ -564,8 +564,43 @@ impl AlarmClock for FakeSpeaker {
     }
 }
 
+/// A speaker whose tuning can be read. Nothing it does changes anything.
+pub struct FakeTuning {
+    pub player: Player,
+    pub about: Result<About, String>,
+    pub status: Result<Vec<crate::domain::tuning::Field>, String>,
+}
+
+/// A value as the speaker would report it, with nothing to escape.
+pub fn field(name: &str, value: &str) -> crate::domain::tuning::Field {
+    crate::domain::tuning::Field { name: name.into(), value: value.into(), raw: value.into() }
+}
+
+impl FakeTuning {
+    pub fn new() -> Self {
+        FakeTuning {
+            player: Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: "Living Room".into() },
+            about: Ok(About { model: "Made Up Bar".into(), software: "99.9-12345".into() }),
+            status: Ok(vec![field("RoomCalibrationEnabled", "1"), field("RoomCalibrationAvailable", "1")]),
+        }
+    }
+}
+
+impl RoomTuning for FakeTuning {
+    fn player(&self) -> &Player {
+        &self.player
+    }
+    fn about(&self) -> R<About> {
+        self.about.clone().map_err(Into::into)
+    }
+    fn calibration_status(&self) -> R<Vec<crate::domain::tuning::Field>> {
+        self.status.clone().map_err(Into::into)
+    }
+}
+
 #[derive(Default)]
 pub struct MemStore {
+    tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
     undo: Mutex<Option<Sound>>,
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
@@ -580,6 +615,24 @@ impl MemStore {
     #[cfg(feature = "measure")]
     pub fn curve_count(&self) -> usize {
         self.curves.lock().unwrap().len()
+    }
+}
+
+impl TuningStore for MemStore {
+    fn save_tuning(&self, tuning: &crate::domain::tuning::Tuning) -> R<std::path::PathBuf> {
+        let mut all = self.tunings.lock().unwrap();
+        all.push(tuning.clone());
+        Ok(format!("memory/tuning-{}.txt", all.len()).into())
+    }
+    fn load_tuning(&self, path: &Path) -> R<crate::domain::tuning::Tuning> {
+        let all = self.tunings.lock().unwrap();
+        (1..=all.len()).find(|n| Path::new(&format!("memory/tuning-{n}.txt")) == path).map(|n| all[n - 1].clone()).ok_or_else(|| format!("can't find {}", path.display()).into())
+    }
+}
+
+impl MemStore {
+    pub fn tuning_count(&self) -> usize {
+        self.tunings.lock().unwrap().len()
     }
 }
 
@@ -801,7 +854,11 @@ struct EventLog {
     shutdowns: usize,
     /// How long saying goodbye takes.
     goodbye: Duration,
-    senders: Vec<Sender<()>>,
+    senders: Vec<(Sender<()>, SyncSender<String>)>,
+    /// A notice every new subscription gets at once, as a real speaker sends.
+    first_notice: Option<String>,
+    /// What every subscription says about a notice it didn't keep.
+    refused: Option<Refused>,
 }
 
 /// A speaker that sends notices when a test says so. Clones share one log.
@@ -827,9 +884,24 @@ impl FakeEvents {
     }
     /// A notice to every subscription.
     pub fn notify(&self) {
-        self.log.lock().unwrap().senders.iter().for_each(|tx| {
+        self.log.lock().unwrap().senders.iter().for_each(|(tx, _)| {
             let _ = tx.send(());
         });
+    }
+    /// A notice with this text to every subscription.
+    pub fn notify_with(&self, body: &str) {
+        self.log.lock().unwrap().senders.iter().for_each(|(tx, text)| {
+            let _ = text.try_send(body.to_string());
+            let _ = tx.send(());
+        });
+    }
+    /// Every subscription says it turned a notice away for this reason.
+    pub fn refused(&self, why: Refused) {
+        self.log.lock().unwrap().refused = Some(why);
+    }
+    /// Every subscription from now on starts with a notice with this text.
+    pub fn first_notice(&self, body: &str) {
+        self.log.lock().unwrap().first_notice = Some(body.to_string());
     }
     /// The way a listener dies: no more notices, ever.
     pub fn hang_up(&self) {
@@ -858,14 +930,20 @@ impl Events for FakeEvents {
             return Err("the speaker said no".into());
         }
         let (tx, rx) = channel();
-        log.senders.push(tx);
-        Ok(Box::new(FakeSubscription { log: self.log.clone(), rx, timeout: self.timeout, ended: false }))
+        let (text, bodies) = sync_channel(4);
+        if let Some(first) = log.first_notice.clone() {
+            let _ = text.try_send(first);
+            let _ = tx.send(());
+        }
+        log.senders.push((tx, text));
+        Ok(Box::new(FakeSubscription { log: self.log.clone(), rx, bodies, timeout: self.timeout, ended: false }))
     }
 }
 
 struct FakeSubscription {
     log: Arc<Mutex<EventLog>>,
     rx: Receiver<()>,
+    bodies: Receiver<String>,
     timeout: Duration,
     ended: bool,
 }
@@ -873,6 +951,12 @@ struct FakeSubscription {
 impl Subscription for FakeSubscription {
     fn changes(&self) -> &Receiver<()> {
         &self.rx
+    }
+    fn bodies(&self) -> &Receiver<String> {
+        &self.bodies
+    }
+    fn refused(&self) -> Option<Refused> {
+        self.log.lock().unwrap().refused
     }
     fn timeout(&self) -> Duration {
         self.timeout
