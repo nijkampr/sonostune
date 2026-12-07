@@ -30,6 +30,7 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 - **Don't make noise on a real speaker** (measuring, `play`, `say`) without the person's say-so.
 - **Messages are for people who aren't technical:** short sentences, no jargon without an explanation, and an error always says what to do next.
 - **Docs and messages:** no em or en dashes, no marketing words. Plain and direct.
+- **No rustfmt.** The code isn't formatted with it and uses long lines on purpose. Don't run `cargo fmt`; it rewrites every file.
 - **Commit messages, tags and pull requests:** no session links or `Claude-Session:` lines.
 
 ## Releases
