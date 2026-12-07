@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::app::coded::{Code, Coded};
 use crate::app::ports::{LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::tuning::{self, Tuning};
@@ -118,6 +119,13 @@ impl FileStore {
             })
     }
 
+    /// One undo file per room, named by the room's Sonos unit id. The old single `undo.kv` is never read:
+    /// it doesn't say which room it came from, and applying it to the wrong one would change that room's sound.
+    fn undo_path(&self, room: &str) -> R<PathBuf> {
+        let safe: String = room.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c.to_string() } else { format!("~{:x}", c as u32) }).collect();
+        Ok(self.file("undo")?.join(format!("{}.kv", if safe.is_empty() { "room".to_string() } else { safe })))
+    }
+
     fn profile_path(&self, name: &str) -> R<PathBuf> {
         profile::check_name(name)?;
         Ok(self.file("profiles")?.join(format!("{name}.kv")))
@@ -130,6 +138,11 @@ impl FileStore {
     pub fn tuning_dir(&self) -> Option<PathBuf> {
         self.file("tuning").ok()
     }
+}
+
+/// The sentence for an undo file that is there but can't be used.
+fn unreadable_undo(path: &Path, why: &str) -> Box<dyn std::error::Error + Send + Sync> {
+    Coded::boxed(Code::UndoUnreadable, format!("The saved sound to go back to can't be read ({}: {why}). Delete that file, then change a setting again to start a new undo step.", path.display()))
 }
 
 /// A list of pinned rooms is a few lines. Anything much bigger is not one.
@@ -163,12 +176,29 @@ impl TuningStore for FileStore {
 }
 
 impl Store for FileStore {
-    fn save_undo(&self, sound: &Sound) -> R<()> {
-        self.write(self.file("undo.kv")?, &to_text(sound))
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+        self.write(self.undo_path(room)?, &to_text(sound))
     }
 
-    fn load_undo(&self) -> R<Option<Sound>> {
-        Ok(self.file("undo.kv").ok().and_then(|p| fs::read_to_string(p).ok()).map(|t| from_text(&t)).filter(|s| !s.is_empty()))
+    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
+        // no settings folder: nothing was saved, and saving says why
+        let Ok(path) = self.undo_path(room) else { return Ok(None) };
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unreadable_undo(&path, &e.to_string())),
+        };
+        let sound = from_text(&text);
+        if sound.is_empty() {
+            return Err(unreadable_undo(&path, "it holds no settings"));
+        }
+        Ok(Some(sound))
+    }
+
+    fn clear_undo(&self, room: &str) {
+        if let Ok(path) = self.undo_path(room) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
@@ -177,7 +207,12 @@ impl Store for FileStore {
 
     fn load_profile(&self, name: &str) -> R<Option<Sound>> {
         let Ok(path) = self.profile_path(name) else { return Ok(None) };
-        Ok(fs::read_to_string(path).ok().map(|t| from_text(&t)))
+        match fs::read_to_string(&path) {
+            Ok(t) => Ok(Some(from_text(&t))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            // not "no such profile": say the file is there and can't be read
+            Err(e) => Err(format!("can't read the profile '{name}' ({}: {e}). Check that you can read that file, then try again.", path.display()).into()),
+        }
     }
 
     fn saved_profiles(&self) -> Vec<String> {
@@ -778,7 +813,7 @@ mod tests {
         assert_eq!(platform_dir("windows", |k: &str| (k == "USERPROFILE").then(|| OsString::from("C:/Users/x"))), Some(PathBuf::from("C:/Users/x/AppData/Roaming/sonostune")));
         assert_eq!(platform_dir("linux", |k: &str| (k == "HOME").then(|| OsString::from(""))), None, "an empty HOME is no HOME");
         let s = FileStore { dir: None };
-        let say = s.save_undo(&vec![(Setting::Sub, Value::Level(1))]).unwrap_err().to_string();
+        let say = s.save_undo("RINCON_A", &vec![(Setting::Sub, Value::Level(1))]).unwrap_err().to_string();
         assert!(say.contains("SONOSTUNE_CONFIG"), "{say}");
         assert!(s.save_profile("mine", &vec![(Setting::Sub, Value::Level(1))]).is_err());
         assert!(s.save_pins(&["Den".to_string()]).is_err());
@@ -786,7 +821,7 @@ mod tests {
         assert!(s.lock_auto("Den").is_err());
         assert!(s.dir().is_none() && s.curves_dir().is_none() && s.tuning_dir().is_none(), "no made-up folder to show");
         // reading finds nothing, and nothing appears in the current folder
-        assert_eq!(s.load_undo().unwrap(), None);
+        assert_eq!(s.load_undo("RINCON_A").unwrap(), None);
         assert_eq!(s.load_auto().unwrap(), AutoFile::default());
         assert!(s.load_pins().unwrap().is_empty());
         assert!(s.saved_profiles().is_empty());
@@ -806,16 +841,59 @@ mod tests {
     }
 
     #[test]
+    fn undo_is_a_file_per_room_and_the_old_shared_file_is_never_used() {
+        let s = temp_store("undo-rooms");
+        let kitchen = vec![(Setting::Sub, Value::Level(9))];
+        let living = vec![(Setting::Sub, Value::Level(-2))];
+        s.save_undo("RINCON_K", &kitchen).unwrap();
+        s.save_undo("RINCON_L", &living).unwrap();
+        assert_eq!(s.load_undo("RINCON_K").unwrap(), Some(kitchen));
+        assert_eq!(s.load_undo("RINCON_L").unwrap(), Some(living));
+        assert_eq!(s.load_undo("RINCON_X").unwrap(), None, "a room with no step has none");
+        s.clear_undo("RINCON_K");
+        assert_eq!(s.load_undo("RINCON_K").unwrap(), None);
+        assert!(s.load_undo("RINCON_L").unwrap().is_some(), "clearing one room leaves the others");
+        // the single file an older version wrote doesn't say which room it was for
+        fs::write(s.dir().unwrap().join("undo.kv"), "sub=+5\n").unwrap();
+        assert_eq!(s.load_undo("RINCON_X").unwrap(), None);
+        // odd characters in an id can't climb out of the folder
+        s.save_undo("../../x", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert!(s.load_undo("../../x").unwrap().is_some());
+        assert!(!s.dir().unwrap().join("x.kv").exists());
+    }
+
+    #[test]
+    fn a_profile_that_cannot_be_read_is_an_error_and_a_missing_one_is_none() {
+        let s = temp_store("profile-read");
+        assert_eq!(s.load_profile("nothing").unwrap(), None);
+        // a folder where the file should be: it exists, and reading it fails
+        fs::create_dir_all(s.dir().unwrap().join("profiles").join("broken.kv")).unwrap();
+        let e = s.load_profile("broken").unwrap_err().to_string();
+        assert!(e.contains("can't read the profile 'broken'"), "{e}");
+    }
+
+    #[test]
+    fn an_undo_file_that_is_there_but_unusable_is_reported() {
+        use crate::app::coded::{code_of, Code};
+        let s = temp_store("undo-broken");
+        fs::create_dir_all(s.dir().unwrap().join("undo")).unwrap();
+        fs::write(s.dir().unwrap().join("undo").join("RINCON_K.kv"), "this is not a sound\n").unwrap();
+        let e = s.load_undo("RINCON_K").unwrap_err();
+        assert_eq!(code_of(&*e), Code::UndoUnreadable);
+        assert!(e.to_string().contains("can't be read") && e.to_string().contains("RINCON_K.kv"), "{e}");
+    }
+
+    #[test]
     fn profiles_undo_and_the_last_speaker_survive_a_restart() {
         let s = temp_store("restart");
         let sound = vec![(Setting::Sub, Value::Level(-2)), (Setting::Night, Value::On(true))];
         s.save_profile("movie night", &sound).unwrap();
-        s.save_undo(&sound).unwrap();
+        s.save_undo("RINCON_A", &sound).unwrap();
         let p = Player { address: "192.0.2.49".into(), uuid: "RINCON_A".into(), room: "Living\tRoom\n".into() };
         s.remember(&p);
         let again = FileStore::at(s.dir().unwrap().to_path_buf());
         assert_eq!(again.load_profile("movie night").unwrap(), Some(sound.clone()));
-        assert_eq!(again.load_undo().unwrap(), Some(sound));
+        assert_eq!(again.load_undo("RINCON_A").unwrap(), Some(sound));
         assert_eq!(again.saved_profiles(), ["movie night"]);
         let back = again.remembered().unwrap();
         assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.0.2.49", "RINCON_A", "LivingRoom"));

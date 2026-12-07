@@ -2,21 +2,29 @@
 
 use std::time::Duration;
 
+use super::coded::{Code, Coded};
 use super::ports::{Speaker, Store};
 use crate::domain::{profile, AudioFormat, Media, Setting, Sound, Value};
 use crate::R;
 
+/// Keep the sound from before a change as this room's undo step. With no sound (the read failed) or no
+/// way to save it, the room has no step at all: an older one would also undo an earlier change, which
+/// is not what `undo` promises. A step full of values we never read would be worse.
+fn keep_undo(store: &dyn Store, room: &str, before: Option<&Sound>) {
+    if !before.is_some_and(|s| store.save_undo(room, s).is_ok()) {
+        store.clear_undo(room);
+    }
+}
+
 /// Change one setting. With `undoable`, the sound from before is kept first
-/// so `undo` can put it back. If that read fails, the previous undo step is
-/// kept rather than one full of values we never read.
+/// so `undo` can put it back (for this room only). If that read fails, there is no undo step left.
 pub fn change(sp: &dyn Speaker, store: &dyn Store, setting: Setting, value: Value, undoable: bool) -> R<String> {
     if undoable {
-        if let Ok(st) = sp.read() {
-            if let Some(why) = st.missing(setting) {
-                return Err(why.into());
-            }
-            let _ = store.save_undo(&st.sound());
+        let read = sp.read().ok();
+        if let Some(why) = read.as_ref().and_then(|st| st.missing(setting)) {
+            return Err(why.into());
         }
+        keep_undo(store, &sp.player().uuid, read.map(|st| st.sound()).as_ref());
     }
     sp.write(setting, value)?;
     Ok(setting.describe(value))
@@ -31,24 +39,35 @@ pub fn change_text(sp: &dyn Speaker, store: &dyn Store, key: &str, raw: &str, un
 
 /// Put back the sound from before the last change.
 pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
-    let sound = store.load_undo()?.ok_or("There is nothing to undo yet. Undo puts back the sound from before your last change, so change something first.")?;
+    let sound = store.load_undo(&sp.player().uuid)?.ok_or_else(|| {
+        Coded::boxed(Code::NothingToUndo, format!("There is nothing to undo yet for {}. Undo puts back the sound from before your last change, so change something first.", sp.player().room))
+    })?;
     let failed = write_all(sp, &sound);
-    Ok(report("put back the sound from before the last change".into(), &failed))
+    finish("put back the sound from before the last change".into(), "Undo only partly worked", "Run sonostune undo again to try once more.", &failed)
 }
 
 /// Apply a built-in or saved profile. Undoable; settings for hardware the
 /// speaker lacks are skipped.
 pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
     let sound = profile_sound(store, name)?;
+    let room = &sp.player().uuid;
     let sound: Sound = match sp.read() {
         Ok(st) => {
-            let _ = store.save_undo(&st.sound());
+            keep_undo(store, room, Some(&st.sound()));
             sound.into_iter().filter(|(s, _)| st.supports(*s)).collect()
         }
-        Err(_) => sound,
+        Err(_) => {
+            keep_undo(store, room, None);
+            sound
+        }
     };
     let failed = write_all(sp, &sound);
-    Ok(report(format!("profile '{name}' applied ({} settings)", sound.len() - failed.len()), &failed))
+    finish(
+        format!("profile '{name}' applied ({} settings)", sound.len() - failed.len()),
+        &format!("Profile '{name}' was only partly applied"),
+        "Run it again, or run sonostune undo to put the sound back.",
+        &failed,
+    )
 }
 
 /// What a built-in or saved profile holds.
@@ -105,17 +124,19 @@ fn write_all(sp: &dyn Speaker, sound: &Sound) -> Vec<String> {
     sound.iter().filter_map(|&(s, v)| sp.write(s, v).err().map(|e| format!("{}: {e}", s.name()))).collect()
 }
 
-fn report(done: String, failed: &[String]) -> String {
+/// Everything went through, or an error that lists what didn't. A script must not read half a change as a success.
+fn finish(done: String, partly: &str, then: &str, failed: &[String]) -> R<String> {
     if failed.is_empty() {
-        done
+        Ok(done)
     } else {
-        format!("{done}, except {}", failed.join("; "))
+        Err(Coded::boxed(Code::PartlyDone, format!("{partly}: {}. {then}", failed.join("; "))))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::coded::code_of;
     use crate::app::fakes::{FakeSpeaker, MemStore};
     use crate::domain::{Capabilities, Speech};
 
@@ -140,20 +161,79 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_read_keeps_the_previous_undo_step() {
+    fn a_failed_read_leaves_no_undo_step_rather_than_an_old_one() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         change_text(&sp, &store, "sub", "9", true).unwrap();
         sp.fail_reads(true);
         change_text(&sp, &store, "sub", "7", true).unwrap();
         sp.fail_reads(false);
-        undo(&sp, &store).unwrap();
-        assert_eq!(sp.state().sub, 4, "undo goes back to the last sound we really read");
+        let e = undo(&sp, &store).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NothingToUndo, "{e}");
+        assert_eq!(sp.state().sub, 7, "an old step would have undone two changes at once; nothing was written");
+        // the same for a profile
+        change_text(&sp, &store, "sub", "2", true).unwrap();
+        sp.fail_reads(true);
+        apply_profile(&sp, &store, "party").unwrap();
+        sp.fail_reads(false);
+        assert_eq!(code_of(&*undo(&sp, &store).unwrap_err()), Code::NothingToUndo);
     }
 
     #[test]
-    fn nothing_to_undo_says_so() {
+    fn nothing_to_undo_says_so_and_what_to_do() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        assert!(undo(&sp, &store).unwrap_err().to_string().contains("change something first"));
+        let e = undo(&sp, &store).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NothingToUndo);
+        assert!(e.to_string().contains("nothing to undo yet for Fake Room") && e.to_string().contains("change something first"), "{e}");
+    }
+
+    #[test]
+    fn undo_is_kept_per_room_and_never_applied_to_another_room() {
+        use crate::domain::Player;
+        let store = MemStore::default();
+        let kitchen = FakeSpeaker::with_player(Player { address: "192.0.2.11".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() });
+        let living = FakeSpeaker::with_player(Player { address: "192.0.2.12".into(), uuid: "RINCON_L".into(), room: "Living Room".into() });
+        change_text(&kitchen, &store, "sub", "9", true).unwrap();
+        assert_eq!(code_of(&*undo(&living, &store).unwrap_err()), Code::NothingToUndo, "the living room has no step of its own");
+        assert_eq!(living.state().sub, 4, "and nothing from the kitchen was written to it");
+        change_text(&living, &store, "bass", "-3", true).unwrap();
+        undo(&kitchen, &store).unwrap();
+        assert_eq!((kitchen.state().sub, living.state().bass), (4, -3), "each undo touches only its own room");
+        undo(&living, &store).unwrap();
+        assert_eq!(living.state().bass, 1);
+    }
+
+    #[test]
+    fn an_undo_step_that_cannot_be_read_is_an_error_not_nothing_to_undo() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        change_text(&sp, &store, "sub", "9", true).unwrap();
+        store.fail_undo_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = undo(&sp, &store).unwrap_err().to_string();
+        assert!(e.contains("can't read the undo step") && !e.contains("nothing to undo"), "{e}");
+        assert_eq!(sp.state().sub, 9);
+    }
+
+    #[test]
+    fn a_profile_that_only_partly_applied_is_an_error_that_names_what_failed() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.fail_writes_of(Setting::Bass);
+        let e = apply_profile(&sp, &store, "party").unwrap_err();
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+        let said = e.to_string();
+        assert!(said.starts_with("Profile 'party' was only partly applied: bass") && said.contains("sonostune undo"), "{said}");
+        assert_eq!(sp.state().sub, 9, "the rest of the profile was still applied");
+        sp.clear_write_failures();
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().sub, 4, "and it can be undone");
+    }
+
+    #[test]
+    fn an_undo_that_only_partly_worked_says_so_too() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        change_text(&sp, &store, "bass", "-3", true).unwrap();
+        sp.fail_writes_of(Setting::Bass);
+        let e = undo(&sp, &store).unwrap_err();
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+        assert!(e.to_string().starts_with("Undo only partly worked: bass"), "{e}");
     }
 
     #[test]

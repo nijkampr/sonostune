@@ -1,0 +1,131 @@
+//! Errors a script can tell apart. The message is for a person; the code is for a program, and
+//! stays the same from one version to the next. The set is closed: a new code is a new feature.
+
+use super::ports::SaidNo;
+
+/// Why a command failed, in a word a script can switch on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// No speaker answered on the network.
+    NoSpeaker,
+    /// The room asked for isn't there.
+    NoSuchRoom,
+    /// Several rooms and none picked yet.
+    SeveralRooms,
+    /// Two rooms have the name asked for.
+    DuplicateRoom,
+    /// A question that needs a yes, and no one to ask.
+    NeedsYes,
+    /// Some of the changes were made and some were not.
+    PartlyDone,
+    /// There is no undo step for this room.
+    NothingToUndo,
+    /// The undo step for this room can't be read.
+    UndoUnreadable,
+    /// The speaker (or a music server) refused the request.
+    SpeakerSaidNo,
+    /// The command line could not be read.
+    Usage,
+    /// `--json` with a command that has no JSON answer.
+    NotForJson,
+    /// A bug in sonostune.
+    Bug,
+    /// Anything else.
+    Failed,
+}
+
+impl Code {
+    /// Every code, as the README lists them.
+    pub const ALL: [Code; 13] = [
+        Code::NoSpeaker,
+        Code::NoSuchRoom,
+        Code::SeveralRooms,
+        Code::DuplicateRoom,
+        Code::NeedsYes,
+        Code::PartlyDone,
+        Code::NothingToUndo,
+        Code::UndoUnreadable,
+        Code::SpeakerSaidNo,
+        Code::Usage,
+        Code::NotForJson,
+        Code::Bug,
+        Code::Failed,
+    ];
+
+    /// The word in `error.code`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Code::NoSpeaker => "no_speaker",
+            Code::NoSuchRoom => "no_such_room",
+            Code::SeveralRooms => "several_rooms",
+            Code::DuplicateRoom => "duplicate_room",
+            Code::NeedsYes => "needs_yes",
+            Code::PartlyDone => "partly_done",
+            Code::NothingToUndo => "nothing_to_undo",
+            Code::UndoUnreadable => "undo_unreadable",
+            Code::SpeakerSaidNo => "speaker_said_no",
+            Code::Usage => "usage",
+            Code::NotForJson => "not_for_json",
+            Code::Bug => "bug",
+            Code::Failed => "failed",
+        }
+    }
+}
+
+/// An error that carries its code. It prints as its message, like any other.
+#[derive(Debug)]
+pub struct Coded(pub Code, pub String);
+
+impl Coded {
+    /// Ready to return from a function that gives `R`.
+    pub fn boxed(code: Code, message: impl Into<String>) -> Box<dyn std::error::Error + Send + Sync> {
+        Box::new(Coded(code, message.into()))
+    }
+}
+
+impl std::fmt::Display for Coded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+impl std::error::Error for Coded {}
+
+/// The code of any error: the one it carries, or `speaker_said_no` for a refusal, or `failed`.
+pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
+    if let Some(c) = e.downcast_ref::<Coded>() {
+        c.0
+    } else if e.downcast_ref::<SaidNo>().is_some() {
+        Code::SpeakerSaidNo
+    } else {
+        Code::Failed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_coded_error_prints_as_its_message_and_keeps_its_code() {
+        let e = Coded::boxed(Code::NeedsYes, "Add --yes.");
+        assert_eq!(e.to_string(), "Add --yes.");
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+    }
+
+    #[test]
+    fn other_errors_are_a_refusal_or_plain_failure() {
+        assert_eq!(code_of(&SaidNo("no".into())), Code::SpeakerSaidNo);
+        let plain: Box<dyn std::error::Error + Send + Sync> = "boom".into();
+        assert_eq!(code_of(&*plain), Code::Failed);
+    }
+
+    #[test]
+    fn the_words_are_unique_and_lower_snake_case() {
+        let words: Vec<&str> = Code::ALL.iter().map(|c| c.word()).collect();
+        for (i, w) in words.iter().enumerate() {
+            assert!(w.chars().all(|c| c.is_ascii_lowercase() || c == '_'), "{w}");
+            assert!(!words[i + 1..].contains(w), "{w} twice");
+        }
+    }
+}
