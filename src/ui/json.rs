@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::app::alarms::Listing;
 use crate::app::queue_edit::Snapshot;
+use crate::app::rooms::Listed;
 use crate::domain::auto::AutoFile;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
@@ -128,6 +129,7 @@ struct RoomItem {
     address: String,
     uuid: String,
     in_use: bool,
+    pinned: bool,
 }
 
 #[derive(Serialize)]
@@ -135,11 +137,15 @@ struct Rooms {
     rooms: Vec<RoomItem>,
 }
 
-/// `rooms`: every room found; `in_use` marks the one sonostune controls from now on.
-pub fn rooms(found: &[Player], in_use_uuid: Option<&str>) -> String {
+/// `rooms`: every room found, pinned ones first as they are listed; `in_use` marks the one sonostune
+/// controls from now on, `pinned` the ones put at the top.
+pub fn rooms(found: &[Listed], in_use_uuid: Option<&str>) -> String {
     let rooms = found
         .iter()
-        .map(|p| RoomItem { room: text(&p.room), address: text(&p.address), uuid: text(&p.uuid), in_use: in_use_uuid == Some(p.uuid.as_str()) })
+        .map(|l| {
+            let p = &l.player;
+            RoomItem { room: text(&p.room), address: text(&p.address), uuid: text(&p.uuid), in_use: in_use_uuid == Some(p.uuid.as_str()), pinned: l.pinned }
+        })
         .collect();
     line(Rooms { rooms })
 }
@@ -709,14 +715,14 @@ mod tests {
     }
 
     #[test]
-    fn rooms_mark_the_one_in_use() {
+    fn rooms_mark_the_one_in_use_and_the_pinned_ones_in_the_order_given() {
         let kitchen = Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
         let den = Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den\x1b[2J".into() };
         assert_eq!(
-            rooms(&[kitchen.clone(), den.clone()], Some("RINCON_D")),
-            r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false},{"room":"Den[2J","address":"192.0.2.8","uuid":"RINCON_D","in_use":true}]}"#
+            rooms(&[Listed { player: kitchen.clone(), pinned: true }, Listed { player: den.clone(), pinned: false }], Some("RINCON_D")),
+            r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false,"pinned":true},{"room":"Den[2J","address":"192.0.2.8","uuid":"RINCON_D","in_use":true,"pinned":false}]}"#
         );
-        assert_eq!(rooms(&[kitchen], None), r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false}]}"#);
+        assert_eq!(rooms(&[Listed { player: kitchen, pinned: false }], None), r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false,"pinned":false}]}"#);
     }
 
     #[test]

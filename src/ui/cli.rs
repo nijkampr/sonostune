@@ -17,7 +17,7 @@ use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
-use crate::app::{auto, control, grouping};
+use crate::app::{auto, control, grouping, rooms};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
@@ -85,6 +85,10 @@ enum Cmd {
     Rooms,
     /// Control this room from now on (a room name or the speaker's address)
     Use { room: String },
+    /// Put a room at the top of the list of rooms (pinned rooms come first, in the order you pinned them)
+    Pin { room: String },
+    /// Take a room off the top of the list of rooms
+    Unpin { room: String },
     /// Show where sonostune keeps its settings, profiles and measurements
     Paths,
     /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
@@ -431,6 +435,15 @@ fn open_window(_room: Option<String>) {
 }
 
 /// The speaker to control, or a sentence on what to do about it.
+/// Every room on the network, or what to check when there are none.
+fn found_rooms() -> R<Vec<Player>> {
+    let found = UpnpNetwork.find()?;
+    if found.is_empty() {
+        return Err(NOT_FOUND.into());
+    }
+    Ok(found)
+}
+
 fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
     let store = FileStore::open();
     match connect(&UpnpNetwork, &store, room)? {
@@ -467,15 +480,26 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 return Err(NOT_FOUND.into());
             }
             let last = store.remembered().map(|p| p.uuid);
-            let width = found.iter().map(|p| p.room.chars().count()).max().unwrap_or(4).max(4);
-            for p in &found {
-                let mark = if last.as_deref() == Some(p.uuid.as_str()) { "  (in use)" } else { "" };
+            let (listed, warning) = rooms::list(&store, found);
+            if let Some(w) = warning {
+                eprintln!("{w}");
+            }
+            let width = listed.iter().map(|l| l.player.room.chars().count()).max().unwrap_or(4).max(4);
+            for l in &listed {
+                let p = &l.player;
+                let marks: Vec<&str> = [(l.pinned, "pinned"), (last.as_deref() == Some(p.uuid.as_str()), "in use")].iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect();
+                let mark = if marks.is_empty() { String::new() } else { format!("  ({})", marks.join(", ")) };
                 println!("  {:width$}  {}{}", p.room, paint.dim(&p.address), mark);
             }
-            if found.len() > 1 && last.is_none() {
-                println!("\n  pick one with: sonostune use \"{}\"", found[0].room);
+            if listed.len() > 1 && last.is_none() {
+                println!("\n  pick one with: sonostune use \"{}\"", listed[0].player.room);
+            }
+            if listed.len() > 1 && !listed.iter().any(|l| l.pinned) {
+                println!("  put the rooms you use most at the top with: sonostune pin \"{}\"", listed[0].player.room);
             }
         }
+        Cmd::Pin { room } => println!("{}", rooms::pin(&store, &found_rooms()?, &room)?),
+        Cmd::Unpin { room } => println!("{}", rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
             Connected::Ready(p) => println!("sonostune now controls {} ({})", p.room, p.address),
             Connected::Pick(list) => return Err(pick_message(&list).into()),
@@ -779,8 +803,12 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             if found.is_empty() {
                 return Err(NOT_FOUND.into());
             }
-            json::rooms(&found, store.remembered().map(|p| p.uuid).as_deref())
+            // a pin file that can't be read only costs the order, so the warning stays out of the JSON
+            let (listed, _) = rooms::list(&store, found);
+            json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
         }
+        Cmd::Pin { room } => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
+        Cmd::Unpin { room } => json::ok(&rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
             Connected::Ready(p) => json::ok(&format!("sonostune now controls {} ({})", p.room, p.address)),
             Connected::Pick(list) => return Err(pick_message(&list).into()),
@@ -1777,7 +1805,7 @@ mod tests {
     #[test]
     fn every_command_is_answered_in_json_or_refused_by_name() {
         let answered: &[&[&str]] = &[
-            &["rooms"], &["use", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
+            &["rooms"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
             &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
@@ -1917,6 +1945,14 @@ mod tests {
         assert!(matches!(cli.command, Some(Cmd::Compare { before: Some(_), after: Some(_), room_only: true, explain: false })));
         let cli = Cli::try_parse_from(["sonostune", "compare"]).unwrap();
         assert!(matches!(cli.command, Some(Cmd::Compare { before: None, after: None, room_only: false, explain: false })));
+    }
+
+    #[test]
+    fn pin_and_unpin_take_a_room_name() {
+        assert!(matches!(Cli::try_parse_from(["sonostune", "pin", "Living Room"]).unwrap().command, Some(Cmd::Pin { room }) if room == "Living Room"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "unpin", "Den"]).unwrap().command, Some(Cmd::Unpin { room }) if room == "Den"));
+        assert!(Cli::try_parse_from(["sonostune", "pin"]).is_err(), "pin needs a room");
+        assert!(Cli::try_parse_from(["sonostune", "unpin"]).is_err(), "unpin needs a room");
     }
 
     #[test]

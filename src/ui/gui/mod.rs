@@ -26,6 +26,7 @@ use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpNetwork;
 use crate::app::connect::{connect, pick, Connected, NOT_FOUND};
 use crate::app::ports::Network;
+use crate::app::rooms::{self, Listed};
 use crate::domain::strip::Status;
 use crate::domain::Player;
 use crate::R;
@@ -52,12 +53,14 @@ pub fn run(room: Option<String>) -> R<()> {
 
 enum Found {
     One(Player),
-    Several(Vec<Player>),
+    /// The rooms in the order to show them, and a sentence when the pinned rooms couldn't be read.
+    Several(Vec<Listed>, Option<String>),
 }
 
 enum Phase {
     Searching(Receiver<Result<Found, String>>),
-    Pick(Vec<Player>),
+    /// The rooms to pick from, and a sentence about the last pin that didn't work.
+    Pick(Vec<Listed>, Option<String>),
     Problem(String),
     Ready(Box<Session>),
 }
@@ -75,12 +78,17 @@ fn search(ctx: &egui::Context, wanted: Option<String>, list_all: bool) -> Phase 
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     thread::spawn(move || {
+        let store = FileStore::open();
+        let several = |v: Vec<Player>| {
+            let (list, warning) = rooms::list(&store, v);
+            Found::Several(list, warning)
+        };
         let found: R<Found> = if list_all {
-            UpnpNetwork.find().and_then(|v| if v.is_empty() { Err(NOT_FOUND.into()) } else { Ok(Found::Several(v)) })
+            UpnpNetwork.find().and_then(|v| if v.is_empty() { Err(NOT_FOUND.into()) } else { Ok(several(v)) })
         } else {
-            connect(&UpnpNetwork, &FileStore::open(), wanted.as_deref()).map(|c| match c {
+            connect(&UpnpNetwork, &store, wanted.as_deref()).map(|c| match c {
                 Connected::Ready(p) => Found::One(p),
-                Connected::Pick(list) => Found::Several(list),
+                Connected::Pick(list) => several(list),
             })
         };
         let _ = tx.send(found.map_err(|e| e.to_string()));
@@ -103,7 +111,7 @@ impl eframe::App for App {
             if let Ok(found) = rx.try_recv() {
                 self.phase = match found {
                     Ok(Found::One(p)) => Phase::Ready(Box::new(Session::start(&ctx, p))),
-                    Ok(Found::Several(list)) => Phase::Pick(list),
+                    Ok(Found::Several(list, warning)) => Phase::Pick(list, warning),
                     Err(e) => Phase::Problem(e),
                 };
             }
@@ -124,8 +132,8 @@ impl eframe::App for App {
         let mut next = None;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
             Phase::Searching(_) => searching(ui),
-            Phase::Pick(list) => {
-                if let Some(choice) = pick_screen(ui, list) {
+            Phase::Pick(list, notice) => {
+                if let Some(choice) = pick_screen(ui, list, notice) {
                     next = Some(match choice {
                         Some(p) => Phase::Ready(Box::new(Session::start(&ctx, pick(&FileStore::open(), p)))),
                         None => search(&ctx, None, true),
@@ -149,7 +157,7 @@ impl eframe::App for App {
 
         let ready = match &self.phase {
             Phase::Ready(s) => s.has_read(),
-            Phase::Pick(_) | Phase::Problem(_) => true,
+            Phase::Pick(..) | Phase::Problem(_) => true,
             Phase::Searching(_) => false,
         };
         self.shot.tick(&ctx, ready);
@@ -169,21 +177,48 @@ fn searching(ui: &mut egui::Ui) {
     });
 }
 
-/// `Some(Some(p))`: that room. `Some(None)`: look again.
-fn pick_screen(ui: &mut egui::Ui, list: &[Player]) -> Option<Option<Player>> {
+/// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)
+/// at once, so the list is changed in place.
+fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<String>) -> Option<Option<Player>> {
     title(ui);
     ui.label(mono("which room?").color(ACCENT));
     ui.add_space(4.0);
     ui.label(RichText::new("sonostune remembers your choice. You can switch rooms later from the top of the window.").color(PAPER));
     ui.add_space(10.0);
     let mut chosen = None;
-    for p in list {
-        let text = RichText::new(&p.room).size(16.0).color(PAPER);
-        let b = egui::Button::new(text).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
-        let r = ui.add_sized([ui.available_width(), 40.0], b).on_hover_text(&p.address);
-        if r.clicked() {
-            chosen = Some(Some(p.clone()));
+    let mut pin = None;
+    for l in list.iter() {
+        let p = &l.player;
+        ui.horizontal(|ui| {
+            let text = RichText::new(&p.room).size(16.0).color(PAPER);
+            let b = egui::Button::new(text).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
+            let room_width = (ui.available_width() - 84.0).max(120.0);
+            if ui.add_sized([room_width, 40.0], b).on_hover_text(&p.address).clicked() {
+                chosen = Some(Some(p.clone()));
+            }
+            let r = toggle(ui, if l.pinned { "pinned" } else { "pin" }, l.pinned)
+                .on_hover_text(if l.pinned { "Pinned rooms come first. Click to unpin." } else { "Pin this room to put it at the top of the list." });
+            if r.clicked() {
+                pin = Some(p.clone());
+            }
+        });
+    }
+    if let Some(p) = pin {
+        let store = FileStore::open();
+        match rooms::toggle(&store, &p) {
+            Ok(_) => {
+                *notice = None;
+                let all = std::mem::take(list).into_iter().map(|l| l.player).collect();
+                let (sorted, warning) = rooms::list(&store, all);
+                *list = sorted;
+                *notice = warning;
+            }
+            Err(e) => *notice = Some(e.to_string()),
         }
+    }
+    if let Some(n) = notice.as_deref() {
+        ui.add_space(6.0);
+        ui.label(RichText::new(n).color(PAPER));
     }
     ui.add_space(10.0);
     if toggle(ui, "look again", false).clicked() {

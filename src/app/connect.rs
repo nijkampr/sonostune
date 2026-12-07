@@ -1,6 +1,7 @@
 //! Finding the speaker to control.
 
 use super::ports::{Network, Store};
+use super::rooms;
 use crate::domain::player::{choose, looks_like_address, Choice};
 use crate::domain::Player;
 use crate::R;
@@ -53,11 +54,11 @@ pub fn connect(net: &dyn Network, store: &dyn Store, wanted: Option<&str>) -> R<
             store.remember(&p);
             Ok(Connected::Ready(p))
         }
-        Choice::Ask(list) => Ok(Connected::Pick(list)),
+        Choice::Ask(list) => Ok(Connected::Pick(rooms::ordered(store, list))),
         Choice::NoneFound => Err(NOT_FOUND.into()),
         Choice::NoMatch(_, list) if list.is_empty() => Err(NOT_FOUND.into()),
         Choice::NoMatch(w, list) => {
-            let names: Vec<String> = list.iter().map(|p| p.room.clone()).collect();
+            let names: Vec<String> = rooms::ordered(store, list).into_iter().map(|p| p.room).collect();
             Err(format!("there's no room called '{w}' here. Rooms: {}", names.join(", ")).into())
         }
     }
@@ -117,6 +118,20 @@ mod tests {
     fn nothing_found_explains_what_to_check() {
         let e = connect(&FakeNet::new(vec![]), &MemStore::default(), None).unwrap_err().to_string();
         assert!(e.contains("same Wi-Fi") && e.contains("Local Network") && e.contains("About My System"), "{e}");
+    }
+
+    #[test]
+    fn pinned_rooms_come_first_when_asking_which_room() {
+        let net = FakeNet::new(vec![p("Kitchen", "B", "192.0.2.11"), p("Den", "A", "192.0.2.10"), p("Attic", "C", "192.0.2.12")]);
+        let store = MemStore::default();
+        store.save_pins(&["Kitchen".to_string()]).unwrap();
+        let Connected::Pick(list) = connect(&net, &store, None).unwrap() else { panic!("should ask") };
+        assert_eq!(list.iter().map(|p| p.room.as_str()).collect::<Vec<_>>(), ["Kitchen", "Attic", "Den"]);
+        let e = connect(&net, &store, Some("Garage")).unwrap_err().to_string();
+        assert!(e.contains("Rooms: Kitchen, Attic, Den"), "{e}");
+        store.fail_pin_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let Connected::Pick(list) = connect(&net, &store, None).unwrap() else { panic!("should ask") };
+        assert_eq!(list[0].room, "Attic", "a broken pin file doesn't stop the app: A to Z");
     }
 
     #[test]

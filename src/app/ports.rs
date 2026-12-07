@@ -258,6 +258,10 @@ pub trait Store: Send + Sync {
     fn save_auto(&self, file: &AutoFile) -> R<()>;
     /// Take the lock for the automatic-profiles loop of this room (a Sonos unit id), or say who holds it.
     fn lock_auto(&self, room: &str) -> R<LockOutcome>;
+    /// The pinned room names, in the order they were pinned. None saved yet is an empty list.
+    /// An unreadable file is an error that says what to do; callers can carry on without pins.
+    fn load_pins(&self) -> R<Vec<String>>;
+    fn save_pins(&self, pinned: &[String]) -> R<()>;
     /// Changes whenever the rules file does, so it is read again only then.
     fn auto_version(&self) -> u64 {
         0
