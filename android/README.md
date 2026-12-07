@@ -24,7 +24,7 @@ Choices made for this spike:
 
 ## What works, and what is unknown
 
-- Works: the library builds in CI and the APK is produced.
+- Works: the library builds and the APK is produced. Run 47887838544 of the android-spike workflow was green and made one.
 - Not tried yet, so unknown: whether the window opens on a real phone, whether
   glow or wgpu is better there, and what TalkBack (the screen reader) reads.
 - Not built on purpose: finding speakers (needs the multicast lock, [#35]),
@@ -36,12 +36,15 @@ Choices made for this spike:
 
 ## Get the APK
 
-1. On GitHub, open the Actions tab, pick **android-spike** and press **Run workflow**
-   (it also runs on pushes to the spike branch).
-2. When it is green, open the run and download `sonostune-debug-apk`. Unzip it.
+1. On GitHub, open the Actions tab, pick **android-spike** and press **Run workflow**.
+   You need write access to the repository for that.
+2. When it is green, open the run and download `sonostune-debug-apk`. You need to be
+   logged in to GitHub for that, and the download is deleted after 14 days. Unzip it.
 3. Copy `app-debug.apk` to the phone and open it, or from a computer with the
    phone plugged in and USB debugging on: `adb install app-debug.apk`.
-   Android asks you to allow installing from that source first.
+   Android asks you to allow installing from that source first, and Play Protect
+   or an "unknown app" warning will probably show up, because the APK is not from a
+   store. That is expected for a debug build.
 
 The APK is signed with a throwaway debug key that changes with each build. To
 install a newer build, uninstall the old one first.
@@ -49,10 +52,10 @@ install a newer build, uninstall the old one first.
 ## Build it yourself
 
 You need the Android SDK and NDK, Java 17, `rustup target add aarch64-linux-android x86_64-linux-android`
-and `cargo install cargo-ndk`.
+and `cargo install cargo-ndk --locked --version 4.1.2`.
 
 ```bash
-cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p sonostune-android
+CARGO_PROFILE_DEV_STRIP=symbols cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p sonostune-android
 cd android && ./gradlew assembleDebug
 # the APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```

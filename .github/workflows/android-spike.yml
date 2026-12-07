@@ -1,12 +1,9 @@
 name: android-spike
 
 # A test build of the Android app, kept apart from the main checks: it is not
-# required and nothing waits for it. Run it by hand from the Actions tab, or it
-# runs on pushes to the spike branch while that is being worked on.
+# required and nothing waits for it. Run it by hand from the Actions tab.
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/33-android-build]
 
 permissions:
   contents: read
@@ -30,7 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # the wrapper jar is a binary in the repo: check it is Gradle's own
+      # the wrapper jar is a binary in the repo: check it is Gradle's own, twice:
+      # against Gradle's published checksum for 8.13, and with the validation action
+      - name: Gradle wrapper checksum
+        working-directory: android
+        run: echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -49,8 +50,11 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       # the runner image already has the Android SDK and NDK (ANDROID_HOME, ANDROID_NDK_HOME)
       - name: cargo-ndk
-        run: cargo install cargo-ndk --locked
+        run: cargo install cargo-ndk --locked --version 4.1.2
       - name: Rust library for the phone and the emulator
+        # without debug symbols the APK is a fraction of the size
+        env:
+          CARGO_PROFILE_DEV_STRIP: symbols
         run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
       - name: APK
         working-directory: android
