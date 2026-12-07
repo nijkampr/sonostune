@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::discovery::{group_mates, satellites, topology};
+use super::discovery::{coordinator_of, group_mates, satellites, topology};
 use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
 use super::xml::{didl, escape, tag};
@@ -60,6 +60,11 @@ impl UpnpSpeaker {
         };
         *cache = Some((Instant::now(), known.clone()));
         known
+    }
+
+    /// The layout is out of date once the group changes.
+    fn forget_layout(&self) {
+        *self.wired.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn call(&self, svc: Service, action: &str, args: &str) -> R<String> {
@@ -320,5 +325,22 @@ impl Speaker for UpnpSpeaker {
     fn grouped_with(&self) -> R<Vec<String>> {
         let layout = topology(&self.player.address)?;
         group_mates(&layout, &self.player.uuid).ok_or_else(|| "this speaker is not in the room layout".into())
+    }
+
+    fn coordinator_of(&self, uuid: &str) -> R<String> {
+        let layout = topology(&self.player.address)?;
+        coordinator_of(&layout, uuid).ok_or_else(|| "that speaker is not in the room layout".into())
+    }
+
+    fn join(&self, coordinator_uuid: &str) -> R<()> {
+        let r = self.set_media(&Media { uri: format!("x-rincon:{coordinator_uuid}"), meta: String::new() });
+        self.forget_layout();
+        r
+    }
+
+    fn leave(&self) -> R<()> {
+        let r = self.call(AVT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>");
+        self.forget_layout();
+        r.map(|_| ())
     }
 }

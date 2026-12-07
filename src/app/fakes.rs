@@ -23,6 +23,14 @@ pub struct FakeSpeaker {
     cut_buttons: AtomicBool,
     read_answers_no: AtomicBool,
     fail_group_check: AtomicBool,
+    /// member uuid -> the uuid of the coordinator of its group (alone when absent)
+    coordinators: Mutex<BTreeMap<String, String>>,
+    /// What the room reads as grouped with after the next join.
+    after_join: Mutex<Vec<String>>,
+    changes: Mutex<Vec<String>>,
+    fail_group_change: AtomicBool,
+    fail_coordinator: AtomicBool,
+    stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
 }
@@ -62,9 +70,39 @@ impl FakeSpeaker {
             cut_buttons: AtomicBool::new(false),
             read_answers_no: AtomicBool::new(false),
             fail_group_check: AtomicBool::new(false),
+            coordinators: Mutex::new(BTreeMap::new()),
+            after_join: Mutex::new(Vec::new()),
+            changes: Mutex::new(Vec::new()),
+            fail_group_change: AtomicBool::new(false),
+            fail_coordinator: AtomicBool::new(false),
+            stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
         }
+    }
+    /// Say which unit leads the group that room `member` is in.
+    pub fn set_coordinator(&self, member: &str, coordinator: &str) {
+        self.coordinators.lock().unwrap().insert(member.into(), coordinator.into());
+    }
+    /// What this room reads as grouped with once it has joined.
+    pub fn will_group_with(&self, names: &[&str]) {
+        *self.after_join.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
+    }
+    /// The group changes that were made, in order ("join RINCON_X", "leave").
+    pub fn changes(&self) -> Vec<String> {
+        self.changes.lock().unwrap().clone()
+    }
+    /// The group's coordinator can't be found in the layout.
+    pub fn fail_coordinator(&self, on: bool) {
+        self.fail_coordinator.store(on, Ordering::SeqCst)
+    }
+    /// Leaving is accepted but the room stays in its group.
+    pub fn stay_grouped(&self, on: bool) {
+        self.stay_grouped.store(on, Ordering::SeqCst)
+    }
+    /// Joining and leaving fail.
+    pub fn fail_group_change(&self, on: bool) {
+        self.fail_group_change.store(on, Ordering::SeqCst)
     }
     /// The speaker answers no to the sleep timer (set and read).
     pub fn refuse_sleep(&self, on: bool) {
@@ -115,7 +153,6 @@ impl FakeSpeaker {
         self.fail_reads.store(on, Ordering::SeqCst)
     }
     /// Make the question "who is this room grouped with?" fail.
-    #[cfg(feature = "measure")]
     pub fn fail_group_check(&self, on: bool) {
         self.fail_group_check.store(on, Ordering::SeqCst)
     }
@@ -253,6 +290,34 @@ impl Speaker for FakeSpeaker {
             return Err("GetZoneGroupState failed (HTTP 500)".into());
         }
         Ok(self.state().grouped_with)
+    }
+    fn coordinator_of(&self, uuid: &str) -> R<String> {
+        if self.fail_group_check.load(Ordering::SeqCst) {
+            return Err("GetZoneGroupState failed (HTTP 500)".into());
+        }
+        if self.fail_coordinator.load(Ordering::SeqCst) {
+            return Err("that speaker is not in the room layout".into());
+        }
+        Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
+    }
+    fn join(&self, coordinator_uuid: &str) -> R<()> {
+        if self.fail_group_change.load(Ordering::SeqCst) {
+            return Err("SetAVTransportURI failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("join {coordinator_uuid}"));
+        let names = self.after_join.lock().unwrap().clone();
+        self.edit(|s| s.grouped_with = names);
+        Ok(())
+    }
+    fn leave(&self) -> R<()> {
+        if self.fail_group_change.load(Ordering::SeqCst) {
+            return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push("leave".into());
+        if !self.stay_grouped.load(Ordering::SeqCst) {
+            self.edit(|s| s.grouped_with = Vec::new());
+        }
+        Ok(())
     }
 }
 

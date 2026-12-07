@@ -21,7 +21,9 @@ use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACC
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpSpeaker;
-use crate::app::control;
+use crate::adapters::upnp::discovery::rooms as rooms_on_network;
+use crate::app::{control, grouping};
+use crate::domain::now::clean_text;
 use crate::app::play::play_file;
 use crate::app::ports::{Served, Speaker};
 use crate::domain::strip::{show_read_problem, Status};
@@ -38,6 +40,9 @@ enum Cmd {
     Save(String),
     Undo,
     Play(PathBuf),
+    /// Join the room with this name.
+    Group(String),
+    Ungroup,
 }
 
 pub struct Session {
@@ -47,6 +52,9 @@ pub struct Session {
     lost: Option<String>,
     state_rx: Receiver<Result<State, String>>,
     status_rx: Receiver<Result<String, String>>,
+    /// Every room on the network, for the join menu.
+    rooms_rx: Receiver<Vec<Player>>,
+    rooms: Vec<Player>,
     cmd_tx: Sender<Cmd>,
     stop: Arc<AtomicBool>,
     status: Option<Status>,
@@ -83,12 +91,28 @@ impl Session {
         let stop = Arc::new(AtomicBool::new(false));
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
+        let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
             thread::spawn(move || {
+                let mut round = 0u32;
+                let looking = Arc::new(AtomicBool::new(false));
                 while !stop.load(Ordering::SeqCst) {
+                    // the rooms change rarely: look every 9 s, not every read. A lookup can take
+                    // seconds when the speaker is slow, so it runs on its own thread and a round
+                    // is skipped while the last one is still going.
+                    if round.is_multiple_of(6) && !looking.swap(true, Ordering::SeqCst) {
+                        let (addr, tx, looking) = (sp.player().address.clone(), rooms_tx.clone(), looking.clone());
+                        thread::spawn(move || {
+                            if let Ok(list) = rooms_on_network(&addr) {
+                                let _ = tx.send(list);
+                            }
+                            looking.store(false, Ordering::SeqCst);
+                        });
+                    }
+                    round = round.wrapping_add(1);
                     if state_tx.send(sp.read().map_err(|e| e.to_string())).is_err() {
                         break;
                     }
@@ -109,6 +133,10 @@ impl Session {
                         Cmd::Profile(n) => control::apply_profile(&*sp, &store, &n),
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
                         Cmd::Undo => control::undo(&*sp, &store),
+                        Cmd::Group(to) => rooms_on_network(&sp.player().address)
+                            .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
+                            .and_then(|list| grouping::group(&*sp, &list, &to)),
+                        Cmd::Ungroup => grouping::ungroup(&*sp),
                         Cmd::Play(path) => play_file(&*sp, &LocalServer, &path).map(|served| {
                             serving = Some(served);
                             format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
@@ -127,6 +155,8 @@ impl Session {
             lost: None,
             state_rx,
             status_rx,
+            rooms_rx,
+            rooms: Vec::new(),
             cmd_tx,
             stop,
             status: None,
@@ -204,6 +234,9 @@ impl Session {
                 Err(e) => self.lost = Some(e),
             }
         }
+        while let Ok(list) = self.rooms_rx.try_recv() {
+            self.rooms = list;
+        }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
@@ -264,6 +297,7 @@ impl Session {
             }
             // the buttons stay off while a measurement plays its noise
             ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui));
+            ui.add_enabled_ui(!busy, |ui| self.grouping(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
                 self.volume(ui);
@@ -301,6 +335,51 @@ impl Session {
         });
         ui.add_space(10.0);
         switch
+    }
+
+    /// Who this room plays together with, a button to leave, and a menu to
+    /// join another room (left out when there is no other room to join).
+    fn grouping(&mut self, ui: &mut egui::Ui) {
+        let Some(st) = &self.state else { return };
+        let mates = st.grouped_with.clone();
+        let me = self.sp.player();
+        // (the name to send, the name to show)
+        let others: Vec<(String, String)> = self
+            .rooms
+            .iter()
+            .filter(|p| p.uuid != me.uuid && p.room != me.room && !mates.contains(&p.room))
+            .map(|p| (p.room.clone(), clean_text(&p.room)))
+            .collect();
+        if mates.is_empty() && others.is_empty() {
+            return;
+        }
+        let mut cmd = None;
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if !mates.is_empty() {
+                ui.label(mono(format!("plays together with {}", mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>().join(", "))).color(PAPER));
+                if toggle(ui, "leave group", false).on_hover_text("Play on this room's own again.").clicked() {
+                    cmd = Some(Cmd::Ungroup);
+                }
+            }
+            if !others.is_empty() {
+                ui.menu_button(mono_sized("join...", 11.5).color(PAPER), |ui| {
+                    for (name, shown) in &others {
+                        if ui.button(shown).clicked() {
+                            cmd = Some(Cmd::Group(name.clone()));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.label(mono_sized("plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.", 10.0).color(MUTED));
+                })
+                .response
+                .on_hover_text("Play together with another room.");
+            }
+        });
+        if let Some(c) = cmd {
+            self.send(c);
+        }
     }
 
     fn hud(&mut self, ui: &mut egui::Ui) {
