@@ -29,6 +29,8 @@ pub struct Listing {
     pub web: usize,
     /// Folders inside a folder that couldn't be opened.
     pub unreadable: usize,
+    /// Links to folders: not followed, so nothing loops.
+    pub linked: usize,
 }
 
 impl Listing {
@@ -43,6 +45,9 @@ impl Listing {
         }
         if self.unreadable > 0 {
             parts.push(format!("{} {} that couldn't be opened", self.unreadable, if self.unreadable == 1 { "folder" } else { "folders" }));
+        }
+        if self.linked > 0 {
+            parts.push(format!("{} linked {} not opened", self.linked, if self.linked == 1 { "folder" } else { "folders" }));
         }
         if self.web > 0 {
             parts.push(format!("{} web {}", self.web, if self.web == 1 { "address" } else { "addresses" }));
@@ -153,7 +158,7 @@ pub fn parse_m3u(text: &str, base: &Path, exists: &dyn Fn(&Path) -> bool) -> Lis
     out
 }
 
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

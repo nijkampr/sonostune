@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use super::play::play_file_keeping_url;
 use super::ports::{MediaHost, Served, Speaker};
-use crate::domain::tracklist::{is_audio, is_playlist, parse_m3u, shuffle, sort_paths, Listing, AUDIO_EXTENSIONS};
+use crate::domain::tracklist::{is_audio, percent_decode, is_playlist, parse_m3u, shuffle, sort_paths, Listing, AUDIO_EXTENSIONS};
 use crate::R;
 
 /// Past this far into a track, "previous" starts the track again.
@@ -33,10 +33,10 @@ pub fn is_list(path: &Path) -> bool {
 /// order, shuffled once when asked. Says what to do when there is nothing to play.
 pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
     let mut found = if path.is_dir() {
-        let (mut files, mut unreadable) = (Vec::new(), 0);
-        walk(path, &mut files, &mut unreadable, true)?;
-        sort_paths(&mut files);
-        Listing { tracks: files, unreadable, ..Default::default() }
+        let mut found = Listing::default();
+        walk(path, &mut found, true)?;
+        sort_paths(&mut found.tracks);
+        found
     } else if is_playlist(path) {
         let bytes = std::fs::read(path).map_err(|e| format!("couldn't read the playlist {}: {e}. Check the file is there and try again.", path.display()))?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -65,30 +65,32 @@ pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
 
 /// Collect the songs under `dir`. A folder inside that can't be opened is
 /// skipped and counted; only the one we were given failing is an error.
-fn walk(dir: &Path, out: &mut Vec<PathBuf>, unreadable: &mut usize, top: bool) -> R<()> {
+fn walk(dir: &Path, found: &mut Listing, top: bool) -> R<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if top => return Err(format!("couldn't open the folder {}: {e}. Check it's there and you can read it.", dir.display()).into()),
         Err(_) => {
-            *unreadable += 1;
+            found.unreadable += 1;
             return Ok(());
         }
     };
     for entry in entries {
         let Ok(entry) = entry else {
-            *unreadable += 1;
+            found.unreadable += 1;
             continue;
         };
         let path = entry.path();
-        // a link is followed once as a file, never as a folder: no loops
         let Ok(kind) = entry.file_type() else {
-            *unreadable += 1;
+            found.unreadable += 1;
             continue;
         };
         if kind.is_dir() {
-            walk(&path, out, unreadable, false)?;
+            walk(&path, found, false)?;
+        } else if kind.is_symlink() && path.is_dir() {
+            // a link to a folder is not followed (no loops), and we say so
+            found.linked += 1;
         } else if is_audio(&path) && path.is_file() {
-            out.push(path);
+            found.tracks.push(path);
         }
     }
     Ok(())
@@ -103,12 +105,18 @@ pub enum Ending {
     TakenOver,
     /// The person asked to stop.
     Quit,
+    /// The person asked to stop, but we couldn't check the speaker first.
+    QuitUnchecked,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
     /// Nothing to report.
     Same,
+    /// The speaker didn't start the track (yet); we try again on the next poll.
+    Retrying { number: usize },
+    /// "Previous" onto a track whose file is gone: nothing changed.
+    Missing { number: usize, name: String, staying: usize },
     /// "Next" on the last track: nothing changed, it keeps playing.
     LastTrack,
     /// A track started: its place in the list (from 1), the size of the list and its name.
@@ -123,6 +131,8 @@ impl Step {
         match self {
             Step::Same => None,
             Step::LastTrack => Some("This is the last track.".into()),
+            Step::Retrying { number } => Some(format!("The speaker didn't start track {number}, trying again...")),
+            Step::Missing { number, name, staying } => Some(format!("Track {number} ({name}) isn't there any more, so it stays on track {staying}.")),
             Step::Started { number, of, name } => Some(format!("playing {number} of {of}: {name}")),
             Step::Over { ending, played } => {
                 let n = format!("Played {played} {}.", if *played == 1 { "track" } else { "tracks" });
@@ -130,6 +140,7 @@ impl Step {
                     Ending::Finished => n,
                     Ending::TakenOver => format!("Something else started playing on the speaker, so the list stopped. {n}"),
                     Ending::Quit => format!("Stopped. {n}"),
+                    Ending::QuitUnchecked => format!("Couldn't check the speaker, so it may still be playing. Check the Sonos app. {n}"),
                 })
             }
         }
@@ -147,9 +158,11 @@ struct Retry {
 
 /// The address without its scheme: a speaker may show our http address as
 /// x-rincon-mp3radio://... and it is still the same file on the same server.
+/// Both sides are percent-decoded first, so "%C3%AB" and "%c3%ab" and "ë" are one name.
 fn same_address(a: &str, b: &str) -> bool {
-    fn rest(s: &str) -> &str {
-        s.split_once("://").map(|(_, r)| r).unwrap_or(s)
+    fn rest(s: &str) -> String {
+        let s = s.split_once("://").map(|(_, r)| r).unwrap_or(s);
+        percent_decode(s)
     }
     rest(a) == rest(b)
 }
@@ -254,7 +267,8 @@ impl ListPlayer {
                         return Err(format!("Couldn't start track {} ({name}). The speaker said: {said}. Check the Sonos app, then play the list again.", i + 1).into());
                     }
                     self.retry = Some(Retry { index: i, said, url });
-                    return Ok(Step::Same);
+                    // say it once, not on every try
+                    return Ok(if self.start_failures == 1 { Step::Retrying { number: i + 1 } } else { Step::Same });
                 }
             }
         }
@@ -333,15 +347,25 @@ impl ListPlayer {
     pub fn previous(&mut self, sp: &dyn Speaker, host: &dyn MediaHost, now: Instant) -> R<Step> {
         let far_in = sp.now_playing().ok().and_then(|n| n.position).is_some_and(|p| p > RESTART_AFTER);
         let to = if far_in { self.index } else { self.index.saturating_sub(1) };
+        if to != self.index && !Self::readable(&self.tracks[to]) {
+            let name = self.tracks[to].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            return Ok(Step::Missing { number: to + 1, name, staying: self.index + 1 });
+        }
         self.begin_checked(sp, host, to, now)
     }
 
     /// Stop the list. The speaker is stopped only while it is still ours: if
     /// someone picked something else, it is left alone.
     pub fn quit(&mut self, sp: &dyn Speaker) -> R<Step> {
-        let still_ours = sp.media().map(|m| self.ours.iter().any(|o| same_address(o, &m.uri))).unwrap_or(false);
-        let stopped = if still_ours { sp.stop() } else { Ok(()) };
-        let step = self.over(Ending::Quit);
+        // a track the speaker was still being given counts as ours too
+        let attempted = self.retry.as_ref().and_then(|r| r.url.as_ref());
+        let (ending, stopped) = match sp.media() {
+            Ok(m) if self.ours.iter().chain(attempted).any(|o| same_address(o, &m.uri)) => (Ending::Quit, sp.stop()),
+            Ok(_) => (Ending::Quit, Ok(())),
+            // can't tell whose music it is: leave it, and don't claim it stopped
+            Err(_) => (Ending::QuitUnchecked, Ok(())),
+        };
+        let step = self.over(ending);
         stopped.map(|_| step)
     }
 }
@@ -650,7 +674,7 @@ mod tests {
     fn a_speaker_that_refuses_a_track_does_not_make_us_skip_it() {
         let (_d, sp, host, mut lp, t0) = setup(3);
         sp.cut_buttons(true);
-        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Same);
+        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Retrying { number: 2 });
         assert_eq!(lp.poll(&sp, &host, at(t0, 2)).unwrap(), Step::Same);
         assert_eq!(lp.poll(&sp, &host, at(t0, 3)).unwrap(), Step::Same);
         sp.cut_buttons(false);
@@ -664,7 +688,7 @@ mod tests {
     fn a_speaker_that_keeps_refusing_ends_the_list_as_lost_touch_not_as_played() {
         let (_d, sp, host, mut lp, t0) = setup(3);
         sp.cut_buttons(true);
-        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Same);
+        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Retrying { number: 2 });
         for i in 2..GIVE_UP_AFTER {
             assert_eq!(lp.poll(&sp, &host, at(t0, i as u64)).unwrap(), Step::Same);
         }
@@ -677,7 +701,7 @@ mod tests {
     fn a_speaker_that_answers_no_every_time_is_named_by_track_not_lost() {
         let (_d, sp, host, mut lp, t0) = setup(3);
         sp.fail_buttons(true); // the speaker answers, and the answer is no
-        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Same);
+        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Retrying { number: 2 });
         for i in 2..GIVE_UP_AFTER {
             assert_eq!(lp.poll(&sp, &host, at(t0, i as u64)).unwrap(), Step::Same);
         }
@@ -691,7 +715,7 @@ mod tests {
         let (_d, sp, host, mut lp, t0) = setup(3);
         lp.poll(&sp, &host, at(t0, 1)).unwrap(); // heard playing
         sp.cut_buttons(true);
-        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Same);
+        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Retrying { number: 2 });
         // the speaker already shows the track we tried: still ours
         assert_eq!(sp.media().unwrap().uri, url("2.mp3"));
         assert_eq!(lp.poll(&sp, &host, at(t0, 3)).unwrap(), Step::Same);
@@ -708,7 +732,7 @@ mod tests {
         let (_d, sp, host, mut lp, t0) = setup(3);
         lp.poll(&sp, &host, at(t0, 1)).unwrap();
         sp.cut_buttons(true);
-        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Same);
+        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Retrying { number: 2 });
         sp.set_media(&Media { uri: "x-rincon-mp3radio://192.0.2.9:5000/2.mp3".into(), meta: String::new() }).unwrap();
         assert_eq!(lp.poll(&sp, &host, at(t0, 3)).unwrap(), Step::Same);
         sp.cut_buttons(false);
@@ -761,6 +785,87 @@ mod tests {
         lp.poll(&sp, &host, at(t0, 1)).unwrap();
         sp.set_media(&Media { uri: "x-sonos-spotify:abc".into(), meta: String::new() }).unwrap();
         assert!(lp.poll(&sp, &host, at(t0, 2)).unwrap().is_over());
+    }
+
+    #[test]
+    fn the_retry_is_announced_once() {
+        let (_d, sp, host, mut lp, t0) = setup(3);
+        sp.cut_buttons(true);
+        let first = lp.next(&sp, &host, at(t0, 1)).unwrap();
+        assert_eq!(first.say().unwrap(), "The speaker didn't start track 2, trying again...");
+        assert_eq!(lp.poll(&sp, &host, at(t0, 2)).unwrap(), Step::Same);
+    }
+
+    #[test]
+    fn addresses_match_whatever_way_the_name_is_encoded() {
+        assert!(same_address("http://192.0.2.9:5000/t/Zo\u{eb} \u{2013} \u{e9}\u{e9}n.mp3", "x-rincon-mp3radio://192.0.2.9:5000/t/Zo%C3%AB%20%E2%80%93%20%C3%A9%C3%A9n.mp3"));
+        assert!(same_address("http://h:1/Zo%c3%ab.mp3", "http://h:1/Zo%C3%AB.mp3"));
+        assert!(!same_address("http://h:1/a.mp3", "http://h:1/b.mp3"));
+        assert!(!same_address("http://h:1/a%2Fb.mp3", "http://h:1/a-b.mp3"));
+    }
+
+    #[test]
+    fn a_track_with_an_accented_name_stays_ours_when_the_speaker_encodes_it() {
+        let d = Dir::new("accent");
+        let files = vec![d.file("Zo\u{eb} \u{2013} \u{e9}\u{e9}n.mp3"), d.file("2.mp3")];
+        let sp = FakeSpeaker::new();
+        let host = FakeHost::default();
+        let t0 = Instant::now();
+        let (mut lp, _) = ListPlayer::start(&sp, &host, files, t0).unwrap();
+        sp.set_media(&Media { uri: "http://192.0.2.9:5000/Zo%c3%ab%20%e2%80%93%20%c3%a9%c3%a9n.mp3".into(), meta: String::new() }).unwrap();
+        state(&sp, "PLAYING");
+        assert_eq!(lp.poll(&sp, &host, at(t0, 1)).unwrap(), Step::Same);
+        state(&sp, "STOPPED");
+        assert!(matches!(lp.poll(&sp, &host, at(t0, 2)).unwrap(), Step::Started { number: 2, .. }));
+    }
+
+    #[test]
+    fn quit_during_a_retry_counts_the_attempted_track_as_ours() {
+        let (_d, sp, host, mut lp, t0) = setup(3);
+        sp.cut_buttons(true);
+        lp.next(&sp, &host, at(t0, 1)).unwrap();
+        // the speaker shows the track we were handing it, and plays something
+        assert_eq!(sp.media().unwrap().uri, url("2.mp3"));
+        state(&sp, "PLAYING");
+        lp.quit(&sp).unwrap();
+        assert_eq!(sp.transport().unwrap(), "STOPPED");
+    }
+
+    #[test]
+    fn quit_that_cannot_check_the_speaker_does_not_say_stopped() {
+        let (_d, sp, _host, mut lp, _t0) = setup(2);
+        let gone = Wrap { inner: &sp, media_down: true, rewrite: false, lag: false };
+        let step = lp.quit(&gone).unwrap();
+        assert_eq!(step, Step::Over { ending: Ending::QuitUnchecked, played: 1 });
+        let said = step.say().unwrap();
+        assert!(said.starts_with("Couldn't check the speaker, so it may still be playing. Check the Sonos app.") && !said.contains("Stopped"), "{said}");
+        assert_eq!(sp.transport().unwrap(), "PLAYING");
+    }
+
+    #[test]
+    fn previous_onto_a_missing_file_says_so_and_stays_put() {
+        let (d, sp, host, mut lp, t0) = setup(3);
+        lp.next(&sp, &host, at(t0, 1)).unwrap();
+        lp.next(&sp, &host, at(t0, 2)).unwrap(); // on track 3
+        std::fs::remove_file(d.0.join("2.mp3")).unwrap();
+        sp.set_now(NowPlaying { position: Some(Duration::from_secs(1)), state: Play::Playing, ..Default::default() });
+        let step = lp.previous(&sp, &host, at(t0, 3)).unwrap();
+        assert_eq!(step, Step::Missing { number: 2, name: "2.mp3".into(), staying: 3 });
+        assert!(step.say().unwrap().contains("isn't there any more"));
+        assert_eq!(sp.media().unwrap().uri, url("3.mp3"));
+        assert_eq!(lp.poll(&sp, &host, at(t0, 4)).unwrap(), Step::Same);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_folder_is_not_followed_and_is_counted() {
+        let d = Dir::new("linked");
+        d.file("real/1.mp3");
+        std::os::unix::fs::symlink(d.0.join("real"), d.0.join("alias")).unwrap();
+        let found = load(&d.0, None).unwrap();
+        assert_eq!(names(&found), ["1.mp3"]);
+        assert_eq!(found.linked, 1);
+        assert_eq!(found.left_out().unwrap(), "Left out: 1 linked folder not opened.");
     }
 
     #[test]
