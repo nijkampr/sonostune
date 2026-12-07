@@ -19,6 +19,7 @@ pub struct FakeSpeaker {
     fail_reads: AtomicBool,
     now: Mutex<NowPlaying>,
     actions: Mutex<Vec<String>>,
+    fail_buttons: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -48,6 +49,7 @@ impl FakeSpeaker {
             fail_reads: AtomicBool::new(false),
             now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
             actions: Mutex::new(Vec::new()),
+            fail_buttons: AtomicBool::new(false),
         }
     }
     /// Change what the speaker says is playing.
@@ -59,8 +61,8 @@ impl FakeSpeaker {
         self.actions.lock().unwrap().clone()
     }
     fn press(&self, what: String) -> R<()> {
-        if self.fail_reads.load(Ordering::SeqCst) {
-            return Err("AVTransport failed (HTTP 500)".into());
+        if self.fail_buttons.load(Ordering::SeqCst) {
+            return Err("Pause failed (HTTP 500)".into());
         }
         self.actions.lock().unwrap().push(what);
         Ok(())
@@ -70,6 +72,10 @@ impl FakeSpeaker {
     }
     pub fn edit(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap())
+    }
+    /// Make the playback buttons fail while reads keep working.
+    pub fn fail_buttons(&self, on: bool) {
+        self.fail_buttons.store(on, Ordering::SeqCst)
     }
     pub fn fail_reads(&self, on: bool) {
         self.fail_reads.store(on, Ordering::SeqCst)
@@ -141,6 +147,9 @@ impl Speaker for FakeSpeaker {
         self.play()
     }
     fn play(&self) -> R<()> {
+        if self.fail_buttons.load(Ordering::SeqCst) {
+            return Err("Play failed (HTTP 500)".into());
+        }
         self.edit(|s| s.transport = "PLAYING".into());
         self.now.lock().unwrap().state = Play::Playing;
         self.actions.lock().unwrap().push("play".into());

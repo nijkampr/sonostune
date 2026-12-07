@@ -40,7 +40,7 @@ impl Source {
             Source::Queue
         } else if low.starts_with("x-rincon:") {
             Source::Following(uri["x-rincon:".len()..].to_string())
-        } else if low.starts_with("x-sonos-spotify:") || low.starts_with("x-sonosapi-radio:spotify") {
+        } else if low.starts_with("x-sonos-spotify:") || is_spotify_radio(&low) {
             Source::Spotify
         } else if ["x-rincon-mp3radio:", "x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "aac:", "hls-radio:"]
             .iter()
@@ -88,7 +88,9 @@ impl Source {
         match self {
             Source::Tv | Source::LineIn | Source::Following(_) | Source::Nothing => Controls::default(),
             Source::Radio => Controls { pause: true, ..Controls::default() },
-            Source::File | Source::Stream => Controls { pause: true, seek: true, ..Controls::default() },
+            // an address we know nothing about: only pause, never a promise it can seek
+            Source::Stream => Controls { pause: true, ..Controls::default() },
+            Source::File => Controls { pause: true, seek: true, ..Controls::default() },
             Source::Queue | Source::Spotify => Controls { pause: true, next: true, previous: true, seek: true },
         }
     }
@@ -236,7 +238,20 @@ pub fn clock_for_speaker(d: Duration) -> String {
 /// control characters, escape sequences included, are removed. Letters from
 /// any language stay.
 pub fn clean_text(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string()
+    s.chars().filter(|c| !c.is_control() && !is_spoofing(*c)).collect::<String>().trim().to_string()
+}
+
+/// Invisible characters that can reorder or hide text on screen: the
+/// left-to-right and right-to-left marks and overrides, isolates, zero-width
+/// spaces and joiners, the word joiner and the byte order mark.
+fn is_spoofing(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// Words of a source's address that say it is Spotify's radio: the scheme,
+/// then "spotify", then a separator (a colon, or its escaped form).
+fn is_spotify_radio(low: &str) -> bool {
+    low.strip_prefix("x-sonosapi-radio:spotify").is_some_and(|rest| rest.starts_with(':') || rest.starts_with("%3a"))
 }
 
 /// A web address for the album art. `base` is the speaker's own address
@@ -272,6 +287,11 @@ mod tests {
         assert_eq!(c("x-rincon-queue:RINCON_X#0"), Source::Queue);
         assert_eq!(c("x-sonos-spotify:spotify%3atrack%3a123?sid=9"), Source::Spotify);
         assert_eq!(c("x-sonosapi-radio:spotify%3aartistRadio%3a1"), Source::Spotify, "spotify radio is still spotify");
+        assert_eq!(c("x-sonosapi-radio:spotify:artistRadio:1"), Source::Spotify);
+        assert_eq!(c("X-SONOSAPI-RADIO:SPOTIFY%3Aartist"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-radio:spotifyfoo"), Source::Radio, "a word that merely starts with spotify");
+        assert_eq!(c("x-sonosapi-radio:spotify"), Source::Radio, "no delimiter, no id");
+        assert_eq!(c("x-sonos-spotifyfoo:1"), Source::Stream);
         assert_eq!(c("x-rincon-mp3radio://stream.example/live"), Source::Radio);
         assert_eq!(c("x-sonosapi-stream:s1234?sid=254"), Source::Radio);
         assert_eq!(c("x-sonosapi-radio:ST%3a1"), Source::Radio);
@@ -321,7 +341,7 @@ mod tests {
         assert_eq!(c(Source::Nothing), none);
         assert_eq!(c(Source::Radio), Controls { pause: true, next: false, previous: false, seek: false });
         assert_eq!(c(Source::File), Controls { pause: true, next: false, previous: false, seek: true });
-        assert_eq!(c(Source::Stream), Controls { pause: true, next: false, previous: false, seek: true });
+        assert_eq!(c(Source::Stream), Controls { pause: true, next: false, previous: false, seek: false });
         assert_eq!(c(Source::Queue), Controls { pause: true, next: true, previous: true, seek: true });
         assert_eq!(c(Source::Spotify), c(Source::Queue));
     }
@@ -352,6 +372,10 @@ mod tests {
         assert_eq!(clean_text("a\x07b\x00c\r\nd\u{9b}e\x7f"), "abcde");
         assert_eq!(clean_text("Beyoncé – Café del Mar 日本語 🎵"), "Beyoncé – Café del Mar 日本語 🎵");
         assert_eq!(clean_text("  padded \t"), "padded");
+        assert_eq!(clean_text("gnp\u{202E}.exe\u{202C} \u{2066}x\u{2069}"), "gnp.exe x", "bidi overrides and isolates");
+        assert_eq!(clean_text("a\u{200B}b\u{200C}c\u{200D}d\u{200E}e\u{200F}f\u{2060}g\u{FEFF}h"), "abcdefgh", "zero-width characters");
+        assert_eq!(clean_text("\u{202A}\u{202B}\u{202D}\u{2067}\u{2068}"), "");
+        assert_eq!(clean_text("\u{200B}\u{FEFF}"), "");
         let n = NowPlaying { title: "\x1b]0;pwned\x07Song".into(), artist: "A\x1b[2Jrtist".into(), album: "Älbum\n".into(), ..Default::default() }.sanitized();
         assert_eq!((n.title.as_str(), n.artist.as_str(), n.album.as_str()), ("]0;pwnedSong", "A[2Jrtist", "Älbum"));
         assert!(![&n.title, &n.artist, &n.album].iter().any(|t| t.chars().any(char::is_control)));

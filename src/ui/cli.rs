@@ -15,7 +15,7 @@ use crate::app::control;
 use crate::app::play::play_file;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
-use crate::domain::now::{clock, parse_clock};
+use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::player::is_tv;
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
@@ -322,7 +322,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let sp = speaker(room)?;
             let n = playback::now(&sp, ours(&sp).as_deref())?;
             println!();
-            println!("  {}  {}", paint.bold(&sp.player().room), paint.dim(&sp.player().address));
+            println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&sp.player().address));
             for (name, val) in now_lines(&n) {
                 println!("  {name:9} {val}");
             }
