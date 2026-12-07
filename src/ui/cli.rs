@@ -562,6 +562,15 @@ fn library_table(list: &[Entry], noun: &str) -> String {
     out
 }
 
+/// The answer to "no" to the replace question. With no one at the keyboard
+/// (a script, a pipe) the answer was never given, so say how to give it.
+fn nothing_changed() {
+    println!("Nothing changed.");
+    if !std::io::stdin().is_terminal() {
+        println!("Add --yes to replace the queue without asking.");
+    }
+}
+
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
 /// queue holds songs, ask first, the same way `play --queue` does.
 fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> R<()> {
@@ -570,7 +579,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
     let entry = library::pick(&list, noun, query)?;
     if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
         if !ask(&replacing.question()) {
-            println!("Nothing changed.");
+            nothing_changed();
             return Ok(());
         }
         favourites::start(&sp, entry, true)?;
@@ -760,7 +769,7 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
     }
     if let Some(replacing) = queue::prepare(&sp, mode, yes)? {
         if !ask(&replacing.question()) {
-            println!("Nothing changed.");
+            nothing_changed();
             return Ok(());
         }
     }

@@ -5,7 +5,7 @@
 //! them, because the speaker wants them back as they were to play it.
 
 use super::http::SoapError;
-use super::xml::{attr, tag};
+use super::xml::{attr, tag, tag_raw};
 use crate::app::ports::SaidNo;
 use crate::domain::library::{classify, Entry, Page};
 use crate::R;
@@ -87,7 +87,7 @@ fn entry(header: &str, block: &str) -> Option<Entry> {
         None if class.contains("sonos-favorite") || id.starts_with("FV:") => (String::new(), String::new()),
         None => (format!("{header}{block}</DIDL-Lite>"), class.clone()),
     };
-    let text = |name: &str| tag(block, name).map(|t| numeric(&t).trim().to_string()).unwrap_or_default();
+    let text = |name: &str| tag_raw(block, name).map(|t| decode(t).trim().to_string()).unwrap_or_default();
     let artist = Some(text("dc:creator")).filter(|a| !a.is_empty()).unwrap_or_else(|| text("upnp:artist"));
     Some(Entry {
         id,
@@ -114,28 +114,39 @@ fn res(block: &str) -> Option<String> {
     (!uri.is_empty()).then_some(uri)
 }
 
-/// Numbers written as entities (&#39; or &#x27;) that the speaker sometimes uses in names.
-fn numeric(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find("&#") {
+/// A name as the speaker wrote it, with its entities (&amp;, &#39;, &#x27;) read
+/// once, in one pass: what an entity turns into is never read again.
+fn decode(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
-        let after = &rest[i + 2..];
-        let decoded = after.find(';').filter(|&j| j <= 7).and_then(|j| {
-            let code = &after[..j];
-            let n = match code.strip_prefix(['x', 'X']) {
-                Some(h) => u32::from_str_radix(h, 16).ok()?,
-                None => code.parse().ok()?,
+        let after = &rest[i + 1..];
+        let found = after.find(';').filter(|&j| j <= 8).and_then(|j| {
+            let c = match &after[..j] {
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                "amp" => '&',
+                code => {
+                    let digits = code.strip_prefix('#')?;
+                    let n = match digits.strip_prefix(['x', 'X']) {
+                        Some(h) => u32::from_str_radix(h, 16).ok()?,
+                        None => digits.parse().ok()?,
+                    };
+                    char::from_u32(n)?
+                }
             };
-            Some((char::from_u32(n)?, j + 1))
+            Some((c, j + 1))
         });
-        match decoded {
+        match found {
             Some((c, used)) => {
                 out.push(c);
                 rest = &after[used..];
             }
             None => {
-                out.push_str("&#");
+                out.push('&');
                 rest = after;
             }
         }
@@ -242,7 +253,8 @@ mod tests {
         assert_eq!(es[0].title, "Rock & Roll's \"Best\"");
         assert_eq!(es[1].title, "<b>Café del Mar</b>", "markup in a name stays text, trimmed");
         assert_eq!(es[1].meta, "", "a favourite with no description sends none");
-        assert_eq!(numeric("a &#; b &#x110000; &#12345678; c &#65"), "a &#; b &#x110000; &#12345678; c &#65", "what isn't a character is left alone");
+        assert_eq!(decode("a &#; b &#x110000; &#12345678; c &#65 &bogus; &"), "a &#; b &#x110000; &#12345678; c &#65 &bogus; &", "what isn't an entity is left alone");
+        assert_eq!(decode("&amp;#38; &amp;amp; &#38;amp;"), "&#38; &amp; &amp;", "an entity is read once, never twice");
     }
 
     #[test]

@@ -1912,7 +1912,9 @@ fn a_refusal_says_what_to_do_and_a_dead_speaker_is_not_a_refusal() {
     fake.unset("refuse:Browse");
     let list = favourites::favourites(&sp).unwrap();
     fake.set("refuse:AddURIToQueue", "1");
-    assert_eq!(favourites::start(&sp, &list[1], false).unwrap_err().to_string(), sonostune::adapters::upnp::library::CANT_PLAY);
+    let e = favourites::start(&sp, &list[1], false).unwrap_err().to_string();
+    assert!(e.starts_with("The queue in Fake Room was emptied, but \"Today's Top Hits & more\" didn't go in: "), "{e}");
+    assert!(e.contains(sonostune::adapters::upnp::library::CANT_PLAY) && e.ends_with("Play it again to fill the queue."), "the sign-in hint is there: {e}");
     fake.unset("refuse:AddURIToQueue");
     fake.set("refuse:Play", "1");
     assert_eq!(favourites::start(&sp, &list[0], false).unwrap_err().to_string(), sonostune::adapters::upnp::library::CANT_PLAY);

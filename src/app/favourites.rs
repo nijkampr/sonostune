@@ -55,6 +55,12 @@ pub enum Started {
     Replaces(Replacing),
 }
 
+/// An error as a sentence that ends in a full stop.
+fn sentence<E: std::fmt::Display + ?Sized>(e: &E) -> String {
+    let t = e.to_string();
+    if t.ends_with('.') { t } else { format!("{t}.") }
+}
+
 /// Play `entry`. Something that goes in the queue replaces it, so unless
 /// `agreed` (the person already said yes) that is asked first: when the queue
 /// holds songs nothing is changed and the answer says so. The room checks of
@@ -66,9 +72,15 @@ pub fn start(sp: &dyn QueueSpeaker, entry: &Entry, agreed: bool) -> R<Started> {
             if let Some(replacing) = queue::prepare(sp, Mode::Replace, agreed)? {
                 return Ok(Started::Replaces(replacing));
             }
+            let room = &sp.player().room;
+            let name = &entry.title;
             sp.clear_queue()?;
-            sp.add_item_to_queue(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })?;
-            sp.play_queue()?;
+            // from here the old queue is gone: whatever fails, say so and what to do
+            sp.add_item_to_queue(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })
+                .map_err(|e| format!("The queue in {room} was emptied, but \"{name}\" didn't go in: {} Play it again to fill the queue.", sentence(&*e)))?;
+            sp.play_queue().map_err(|e| {
+                format!("\"{name}\" is in the queue in {room}, but it wouldn't start: {} Check the speaker is on, then play it again.", sentence(&*e))
+            })?;
         }
     }
     Ok(Started::Playing)
@@ -209,6 +221,35 @@ mod tests {
         sp.fill_queue(2);
         sp.fail_queue_size(true);
         assert!(start(&sp, &playlist(), false).is_err());
+        assert_eq!(sp.queue().len(), 2);
+    }
+
+    #[test]
+    fn a_playlist_that_will_not_go_in_after_the_queue_was_emptied_says_so() {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(4);
+        sp.refuse_queue(true);
+        let e = start(&sp, &playlist(), true).unwrap_err().to_string();
+        assert_eq!(e, "The queue in Fake Room was emptied, but \"Focus\" didn't go in: no. Play it again to fill the queue.");
+        assert_eq!(sp.queue().len(), 0, "the old songs really are gone, as the message says");
+    }
+
+    #[test]
+    fn a_playlist_that_is_in_but_will_not_start_says_so() {
+        let sp = FakeSpeaker::new();
+        sp.fail_buttons(true);
+        let e = start(&sp, &playlist(), false).unwrap_err().to_string();
+        assert!(e.starts_with("\"Focus\" is in the queue in Fake Room, but it wouldn't start: ") && e.ends_with(". Check the speaker is on, then play it again."), "{e}");
+        assert_eq!(sp.queue().len(), 1);
+    }
+
+    #[test]
+    fn a_failure_before_the_queue_is_emptied_is_not_called_that() {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(2);
+        sp.fail_queue_size(true);
+        let e = start(&sp, &playlist(), false).unwrap_err().to_string();
+        assert!(!e.contains("was emptied"), "{e}");
         assert_eq!(sp.queue().len(), 2);
     }
 
