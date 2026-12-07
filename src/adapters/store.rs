@@ -212,8 +212,11 @@ impl Store for FileStore {
     fn load_pins(&self) -> R<Vec<String>> {
         let path = self.dir.join("pinned.txt");
         let cant = |why: &str| format!("can't read {} ({why}). Pins are skipped for now. Delete that file to pin your rooms again, or fix it: it is a plain text file with one room name per line.", path.display());
+        // the size first, so a huge file is never read into memory
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PINS_FILE) {
+            return Err(cant("it is too big").into());
+        }
         match fs::read_to_string(&path) {
-            Ok(t) if t.len() as u64 > MAX_PINS_FILE => Err(cant("it is too big").into()),
             Ok(t) => Ok(rooms::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(cant(&e.to_string()).into()),

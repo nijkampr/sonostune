@@ -434,7 +434,6 @@ fn open_window(_room: Option<String>) {
     std::process::exit(2);
 }
 
-/// The speaker to control, or a sentence on what to do about it.
 /// Every room on the network, or what to check when there are none.
 fn found_rooms() -> R<Vec<Player>> {
     let found = UpnpNetwork.find()?;
@@ -444,6 +443,7 @@ fn found_rooms() -> R<Vec<Player>> {
     Ok(found)
 }
 
+/// The speaker to control, or a sentence on what to do about it.
 fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
     let store = FileStore::open();
     match connect(&UpnpNetwork, &store, room)? {
@@ -481,6 +481,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             let last = store.remembered().map(|p| p.uuid);
             let (listed, warning) = rooms::list(&store, found);
+            let unreadable = warning.is_some();
             if let Some(w) = warning {
                 eprintln!("{w}");
             }
@@ -494,7 +495,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             if listed.len() > 1 && last.is_none() {
                 println!("\n  pick one with: sonostune use \"{}\"", listed[0].player.room);
             }
-            if listed.len() > 1 && !listed.iter().any(|l| l.pinned) {
+            if listed.len() > 1 && !unreadable && !listed.iter().any(|l| l.pinned) {
                 println!("  put the rooms you use most at the top with: sonostune pin \"{}\"", listed[0].player.room);
             }
         }

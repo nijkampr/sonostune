@@ -34,11 +34,11 @@ pub fn pin(store: &dyn Store, found: &[Player], wanted: &str) -> R<String> {
     if w.is_empty() {
         return Err("Say which room to pin, for example: sonostune pin \"Kitchen\"".into());
     }
-    let Some(room) = found.iter().find(|p| p.room.trim().eq_ignore_ascii_case(w) || p.address == w || p.uuid == w) else {
+    let Some(room) = found.iter().find(|p| rooms::same(&p.room, w) || p.address == w || p.uuid == w) else {
         let shown: Vec<String> = ordered(store, found.to_vec()).into_iter().map(|p| p.room).collect();
         return Err(format!("there's no room called '{w}' here. Rooms: {}", shown.join(", ")).into());
     };
-    if room.room.chars().any(char::is_control) || room.room.trim().is_empty() {
+    if !rooms::can_pin(&room.room) {
         return Err(format!("{} has a name that can't be pinned. Rename the room in the Sonos app, then try again.", room.address).into());
     }
     let pins = store.load_pins()?;
@@ -77,7 +77,7 @@ pub fn toggle(store: &dyn Store, room: &Player) -> R<bool> {
     match rooms::without_pin(&pins, &room.room) {
         Some(list) => store.save_pins(&list).map(|_| false),
         None => {
-            if room.room.chars().any(char::is_control) || room.room.trim().is_empty() {
+            if !rooms::can_pin(&room.room) {
                 return Err("This room has a name that can't be pinned. Rename the room in the Sonos app, then try again.".into());
             }
             store.save_pins(&rooms::with_pin(&pins, &room.room).unwrap_or(pins))?;
@@ -125,6 +125,15 @@ mod tests {
         assert_eq!(store.load_pins().unwrap(), ["Den"]);
         assert!(pin(&store, &house(), "192.0.2.99").unwrap_err().to_string().contains("no room called"), "an address that isn't a room");
         assert_eq!(store.load_pins().unwrap(), ["Den"]);
+    }
+
+    #[test]
+    fn pinning_matches_a_name_with_accents_in_either_case() {
+        let store = MemStore::default();
+        let school = vec![p("école", "RINCON_E")];
+        assert_eq!(pin(&store, &school, "ÉCOLE").unwrap(), "Pinned école. Pinned rooms come first, in the order you pinned them.");
+        assert_eq!(pin(&store, &school, "École").unwrap(), "école is already pinned.");
+        assert_eq!(unpin(&store, "ÉCOLE").unwrap(), "Unpinned école. It is back among the rooms in A to Z order.");
     }
 
     #[test]

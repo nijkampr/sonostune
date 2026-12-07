@@ -3,8 +3,14 @@
 
 use super::Player;
 
-fn same(a: &str, b: &str) -> bool {
+/// Do these two names mean the same room? Capitals don't matter, for any letter (É and é match).
+pub fn same(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Can this room name be kept in the pinned file? Not when it is empty or has hidden characters.
+pub fn can_pin(name: &str) -> bool {
+    !name.trim().is_empty() && !name.chars().any(char::is_control)
 }
 
 /// Is this room in the pinned list?
@@ -50,7 +56,9 @@ pub fn to_text(pinned: &[String]) -> String {
 /// that comes twice are left out, so any text reads as some list.
 pub fn from_text(text: &str) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.chars().any(char::is_control)) {
+    // Notepad saves a byte order mark at the start of a text file
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for line in text.lines().map(str::trim).filter(|l| can_pin(l)) {
         if !is_pinned(&list, line) {
             list.push(line.to_string());
         }
@@ -101,6 +109,20 @@ mod tests {
     }
 
     #[test]
+    fn names_with_accents_match_in_either_case() {
+        let found = vec![p("Bedroom"), p("école")];
+        assert_eq!(names(&order(found, &list(&["ÉCOLE"]))), ["école", "Bedroom"]);
+        assert!(same("ÉCOLE", " école "));
+        assert!(is_pinned(&list(&["Zoë"]), "ZOË"));
+    }
+
+    #[test]
+    fn only_a_plain_name_can_be_pinned() {
+        assert!(can_pin("Living Room"));
+        assert!(!can_pin("  ") && !can_pin("") && !can_pin("Kit\x1b[2Jchen") && !can_pin("a\nb"));
+    }
+
+    #[test]
     fn pinning_adds_at_the_end_and_unpinning_takes_out() {
         let one = list(&["Den"]);
         assert_eq!(with_pin(&one, " Kitchen "), Some(list(&["Den", "Kitchen"])));
@@ -114,6 +136,8 @@ mod tests {
         let l = list(&["Den", "Living Room"]);
         assert_eq!(from_text(&to_text(&l)), l);
         assert_eq!(from_text(""), Vec::<String>::new());
+        assert_eq!(from_text("\u{feff}Den\nKitchen\n"), list(&["Den", "Kitchen"]), "a byte order mark is not part of the first name");
+        assert_eq!(from_text("Den\n\u{feff}Kitchen\n").len(), 2, "only one at the very start is a mark");
         assert_eq!(from_text("Den\n\n  \nden\nKit\x1b[2Jchen\r\n Office \n"), list(&["Den", "Office"]), "blank, repeated and hidden-character lines are left out");
     }
 }
