@@ -7,6 +7,7 @@ pub mod now;
 pub mod player;
 pub mod profile;
 pub mod setting;
+pub mod sleep;
 pub mod state;
 pub mod strip;
 

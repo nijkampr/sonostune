@@ -8,6 +8,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **Compare two measurements.** `sonostune compare` shows what changed between your two newest measurements, for example before and after you moved the sofa. Give it two files to pick which ones, or add `--room-only` to compare the room itself (Trueplay off). It says in one sentence what got louder or quieter, and only counts a difference that is bigger than the measurements' own wobble (how much a measurement differs from itself when nothing changes). Measure from the same seat, with the microphone at the same spot, both times. Bands too quiet to judge are counted and said. It only reads saved files, so it never plays a sound. Measurements from 0.1.1 work too.
 - **Compare in the window.** In the measure section, pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+- **A sleep timer.** `sonostune sleep 30m` stops the music after 30 minutes. Use `1h`, `1h30m` or `90` (minutes) for other lengths, `sonostune sleep` to see how much time is left and `sonostune sleep off` to cancel it. The longest is 23 hours and 59 minutes. In the window, the new sleep button under the track has a menu of 15, 30, 45, 60 and 90 minutes and Off, with the time left beside it. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app.
 
 ### Better
 
