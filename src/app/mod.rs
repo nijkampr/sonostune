@@ -11,6 +11,8 @@ pub mod ports;
 pub mod sleep;
 
 #[cfg(feature = "measure")]
+pub mod compare;
+#[cfg(feature = "measure")]
 pub mod measure;
 
 #[cfg(test)]

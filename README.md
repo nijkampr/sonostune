@@ -129,6 +129,7 @@ sonostune play song.flac      play a file from this computer
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
+sonostune compare             what changed between your two newest measurements (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
@@ -155,7 +156,18 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 
 The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
-The results are saved as CSV files, so you can compare runs or open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
+The results are saved as CSV files, so you can open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
+
+**Comparing two measurements.** Moved the sofa or the sub and want to know if it helped? Measure again, then run:
+
+```
+sonostune compare                      the newest measurement against the one before it
+sonostune compare before.csv after.csv two files, the first one is "before"
+sonostune compare --room-only          the room itself (Trueplay off) instead of what you hear now
+sonostune compare --explain            also explain what the numbers mean (it does so by itself when a band is marked or couldn't be judged)
+```
+
+It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other band changed enough to count." A **band** is a slice of the sound, from low to high. **dB** says how loud: 6 dB is clearly audible. The **wobble** is how much a measurement differs from itself when nothing changes. A band is marked when the difference is bigger than the wobble of both measurements together (the same wobble that decides whether Trueplay changed a band). A smaller difference can still be real, we just can't tell. The summary also says how many bands were too quiet to judge, had no noise check, or were in only one of the two files. **With this many bands, one or two can be marked by chance: trust a change that shows up in neighbouring bands, or again in a new measurement.** **For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.** Moving the microphone changes the result more than most things you would test. If one measurement was louder overall, because of the volume or where the microphone stood, that is left out so you see the room and not the knob. Comparing only reads saved files: it never plays a sound and never touches the speaker. Files from sonostune 0.1.1 work too. In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 
 ---
 
@@ -249,6 +261,7 @@ In the window, a line under the room name shows who the room plays together with
 - **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Run `sonostune ungroup` first, or press **leave group** in the window.
 - **Folders and playlists.** `play` takes a folder or an `.m3u` / `.m3u8` file, with `--shuffle`, in the command line and the window ([#2](https://github.com/nijkampr/sonostune/issues/2)).
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
+- **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 
@@ -260,7 +273,6 @@ In the window, a line under the room name shows who the room plays together with
 
 **Ideas**
 
-- **Compare two measurements.** Put two saved measurements side by side, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 - **Live updates.** The window and `now` change the moment the track does, instead of every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 

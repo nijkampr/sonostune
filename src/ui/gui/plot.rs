@@ -5,6 +5,7 @@
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind};
 
 use super::theme::{ACCENT, ACCENT_DEEP, DIM, LINE, MUTED, PAPER};
+use crate::domain::compare::{BandDiff, Comparison};
 use crate::domain::measurement::Curve;
 
 const RANGE_DB: f64 = 9.0;
@@ -96,6 +97,39 @@ pub fn curve(ui: &mut egui::Ui, cur: &Curve, ghosts: &[&Curve], height: f32) -> 
             painter.text(pos2(real.left() - 6.0, r.top()), Align2::RIGHT_TOP, "■", label, ACCENT);
         }
     }
+    resp
+}
+
+/// Two measurements of the same room on one chart: the older one faint, the
+/// newer one bright, with a filled square on the bands that really differ
+/// (more than the wobble of both). Both are centred on the older one's
+/// average, so only the shape is compared.
+pub fn compare(ui: &mut egui::Ui, cmp: &Comparison, height: f32) -> egui::Response {
+    let (resp, painter) = ui.allocate_painter(vec2(ui.available_width(), height), Sense::hover());
+    let r = resp.rect;
+    let ax = Axes { area: Rect::from_min_max(pos2(r.left() + 28.0, r.top() + 18.0), pos2(r.right() - 4.0, r.bottom() - 18.0)) };
+    let a = ax.area;
+    let small = FontId::monospace(9.5);
+    for db in [-6.0, -3.0, 3.0, 6.0] {
+        painter.hline(a.x_range(), ax.y(db), Stroke::new(1.0, LINE));
+    }
+    painter.hline(a.x_range(), ax.y(0.0), Stroke::new(1.0, DIM));
+    for (hz, s) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1e3, "1K"), (2e3, "2K"), (5e3, "5K"), (1e4, "10K")] {
+        let x = ax.x(hz);
+        painter.vline(x, a.y_range(), Stroke::new(1.0, LINE));
+        painter.text(pos2(x, a.bottom() + 5.0), Align2::CENTER_TOP, s, small.clone(), MUTED);
+    }
+    let mid = cmp.bands.iter().map(|b| b.before_db).sum::<f64>() / cmp.bands.len().max(1) as f64;
+    let line = |f: &dyn Fn(&BandDiff) -> f64| -> Vec<Pos2> { cmp.bands.iter().map(|b| pos2(ax.x(b.hz), ax.y(f(b) - mid))).collect() };
+    painter.line(line(&|b| b.before_db), Stroke::new(1.0, MUTED));
+    painter.line(line(&|b| b.after_db), Stroke::new(1.5, PAPER));
+    for b in cmp.bands.iter().filter(|b| b.counts) {
+        painter.rect_filled(Rect::from_center_size(pos2(ax.x(b.hz), ax.y(b.after_db - mid)), vec2(5.0, 5.0)), 0, ACCENT);
+    }
+    let label = FontId::monospace(10.5);
+    painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, "OLDER (GREY) AND NEWEST", label.clone(), MUTED);
+    let real = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, "MARKED AS DIFFERENT", label.clone(), MUTED);
+    painter.text(pos2(real.left() - 6.0, r.top()), Align2::RIGHT_TOP, "■", label, ACCENT);
     resp
 }
 
