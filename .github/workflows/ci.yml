@@ -1,13 +1,13 @@
 name: ci
 
 # main on push; everything else through its pull request, so a PR doesn't
-# run twice (macOS runners are scarce)
+# run twice (macOS runners are scarce). Pull requests always run, so the
+# required ci-ok check always reports, also for a change to the docs only.
 on:
   push:
     branches: [main]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
 # CI only needs to read the code, also for pull requests from forks
@@ -25,10 +25,41 @@ env:
   CARGO_NET_RETRY: 10
 
 jobs:
+  # Does this pull request touch anything but the docs? Reads the list of
+  # changed files only, never the code itself.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          # not a pull request, or GitHub can't list the files: check everything
+          if [ -z "$PR" ] || ! files=$(gh pr diff "$PR" --repo "$REPO" --name-only); then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$files"
+          if echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   # Linux goes first: it's quick and plentiful, and checks every build option.
   # Windows (and macOS on main) only start once it's green.
   linux:
     name: test (ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -106,3 +137,19 @@ jobs:
         with:
           tool: cargo-audit
       - run: cargo audit
+
+  # The one required check in the ruleset: green when every job above passed,
+  # or had nothing to check (a docs-only change). Anything else is red.
+  ci-ok:
+    if: always()
+    needs: [changes, linux, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done
