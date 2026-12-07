@@ -11,6 +11,7 @@ use crate::domain::measurement::{
     analyze, measurement_volume, needs_play, noise_seconds, offset_of, pink, restore_target, rms_db, wav_bytes, Curve,
     Opts, NFFT, WAV_SR,
 };
+use crate::domain::now::clean_text;
 use crate::domain::player::source_label;
 use crate::domain::{Family, Setting, State, Trueplay, Value};
 use crate::R;
@@ -129,11 +130,11 @@ pub fn measure(
     let source = if let Err(e) = set {
         format!("NOT restored ({e}): {fix}")
     } else if stuck {
-        format!("NOT restored (still on {}): {fix}", source_label(&now))
+        format!("NOT restored (still on {}): {fix}", clean_text(&source_label(&now)))
     } else if now.is_empty() {
-        format!("{} (unverified: couldn't read it back)", source_label(&target.uri))
+        format!("{} (unverified: couldn't read it back)", clean_text(&source_label(&target.uri)))
     } else {
-        source_label(&target.uri)
+        clean_text(&source_label(&target.uri))
     };
     let after = sp.read().ok();
     let check = |name: &str, want: String, got: Option<String>| match got {
@@ -484,6 +485,21 @@ mod tests {
             }
             fn transport(&self) -> R<String> {
                 self.0.transport()
+            }
+            fn now_playing(&self) -> R<crate::domain::NowPlaying> {
+                self.0.now_playing()
+            }
+            fn pause(&self) -> R<()> {
+                self.0.pause()
+            }
+            fn next(&self) -> R<()> {
+                self.0.next()
+            }
+            fn previous(&self) -> R<()> {
+                self.0.previous()
+            }
+            fn seek(&self, to: std::time::Duration) -> R<()> {
+                self.0.seek(to)
             }
             fn grouped_with(&self) -> R<Vec<String>> {
                 Ok(names(&["Kitchen", "Office"]))

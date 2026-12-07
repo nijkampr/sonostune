@@ -1,0 +1,336 @@
+//! What's playing, and the buttons: pause, resume, next, previous, seek.
+//! A button the source doesn't have is refused here, in plain words, before
+//! the speaker is asked.
+
+use std::time::Duration;
+
+use super::ports::{SaidNo, Speaker};
+use crate::domain::now::{clean_text, clock};
+use crate::domain::{NowPlaying, Player, Source};
+use crate::R;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Pause,
+    Resume,
+    Next,
+    Previous,
+    Seek(Duration),
+}
+
+/// What the speaker is playing. `ours` is how the addresses of our own file
+/// server start, so a file we serve reads as a file.
+pub fn now(sp: &dyn Speaker, ours: Option<&str>) -> R<NowPlaying> {
+    let n = sp.now_playing().map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
+        if e.downcast_ref::<SaidNo>().is_some() {
+            e
+        } else {
+            "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
+        }
+    })?;
+    Ok(n.with_ours(ours).sanitized())
+}
+
+/// Press a button, and say what happened.
+pub fn act(sp: &dyn Speaker, ours: Option<&str>, action: Action) -> R<String> {
+    act_with(sp, ours, &Vec::new, action)
+}
+
+/// Like `act`. `rooms` lists the rooms on the network; it is only asked when
+/// the room follows another one, to name that room.
+pub fn act_with(sp: &dyn Speaker, ours: Option<&str>, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
+    let playing = now(sp, ours)?;
+    if let Some(why) = refusal(&playing, action, rooms) {
+        return Err(why.into());
+    }
+    let room = &clean_text(&sp.player().room);
+    Ok(match action {
+        Action::Pause => {
+            sp.pause().map_err(next_step)?;
+            format!("paused {room}")
+        }
+        Action::Resume => {
+            sp.resume().map_err(next_step)?;
+            format!("playing on {room}")
+        }
+        Action::Next => {
+            sp.next().map_err(next_step)?;
+            format!("next track on {room}")
+        }
+        Action::Previous => {
+            sp.previous().map_err(next_step)?;
+            format!("previous track on {room}")
+        }
+        Action::Seek(to) => {
+            sp.seek(to).map_err(next_step)?;
+            format!("jumped to {} on {room}", clock(to))
+        }
+    })
+}
+
+/// A button that didn't work, in words for a person. A speaker that answered no
+/// has already said what to do; any other failure means it wasn't reached.
+/// Raw error text is never shown.
+fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if e.downcast_ref::<SaidNo>().is_some() {
+        return e;
+    }
+    "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
+}
+
+/// Why this can't be done with what's playing, if it can't.
+fn refusal(n: &NowPlaying, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> Option<String> {
+    let c = n.controls;
+    let allowed = match action {
+        Action::Pause | Action::Resume => c.pause,
+        Action::Next => c.next,
+        Action::Previous => c.previous,
+        Action::Seek(_) => c.seek,
+    };
+    if !allowed {
+        return Some(unavailable(&n.source, action, rooms));
+    }
+    if let (Action::Seek(to), Some(len)) = (action, n.duration) {
+        if to > len {
+            return Some(format!("That is past the end: this track is {} long. Try an earlier time.", clock(len)));
+        }
+    }
+    None
+}
+
+fn unavailable(source: &Source, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> String {
+    let what = match source {
+        Source::Tv => "The TV input",
+        Source::LineIn => "The line-in",
+        Source::Radio => "Radio",
+        Source::File => "A file from this computer",
+        Source::Stream => "A web stream",
+        Source::Queue => "The queue",
+        Source::Spotify => "Spotify",
+        Source::Following(id) => {
+            return match rooms().into_iter().find(|p| p.uuid == *id) {
+                Some(p) => {
+                    let room = clean_text(&p.room);
+                    format!("This room is playing what {room} plays. Use --room \"{room}\" to control that room instead.")
+                },
+                None => "This room is playing what another room plays. Use --room to control that room instead.".into(),
+            };
+        }
+        Source::Nothing => return "Nothing is playing. Start something first, then try again.".into(),
+    };
+    let instead = match source {
+        Source::Tv => "Use the TV remote or the Sonos app.",
+        Source::LineIn => "Use the device that plays into the line-in, or the Sonos app.",
+        _ => "Use the Sonos app.",
+    };
+    match action {
+        Action::Pause | Action::Resume => format!("{what} can't be paused or resumed from here. {instead}"),
+        Action::Next => format!("{what} has no next track."),
+        Action::Previous => format!("{what} has no previous track."),
+        Action::Seek(_) => format!("{what} can't jump to a time."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::FakeSpeaker;
+    use crate::domain::Play;
+
+    fn playing(source: Source) -> NowPlaying {
+        NowPlaying { title: "Song".into(), duration: Some(Duration::from_secs(296)), state: Play::Playing, ..Default::default() }.with_source(source)
+    }
+
+    fn on(source: Source) -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.set_now(playing(source));
+        sp
+    }
+
+    #[test]
+    fn what_is_playing_comes_from_the_speaker() {
+        let sp = on(Source::Spotify);
+        let n = now(&sp, None).unwrap();
+        assert_eq!((n.source, n.title.as_str()), (Source::Spotify, "Song"));
+        assert!(n.controls.next);
+    }
+
+    #[test]
+    fn a_file_we_serve_reads_as_a_file() {
+        let sp = FakeSpeaker::new();
+        sp.set_now(NowPlaying { uri: "http://192.0.2.9:5000/a.flac".into(), ..Default::default() }.with_source(Source::Stream));
+        assert_eq!(now(&sp, None).unwrap().source, Source::Stream);
+        assert_eq!(now(&sp, Some("http://192.0.2.9:5000/")).unwrap().source, Source::File);
+    }
+
+    #[test]
+    fn a_failed_read_is_an_error_and_presses_nothing() {
+        let sp = on(Source::Queue);
+        sp.fail_reads(true);
+        let wifi = "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.";
+        assert_eq!(now(&sp, None).unwrap_err().to_string(), wifi);
+        assert_eq!(act(&sp, None, Action::Next).unwrap_err().to_string(), wifi);
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_speaker_that_answers_a_read_with_an_error_keeps_its_own_sentence() {
+        let sp = FakeSpeaker::new();
+        sp.fail_read_answer(true);
+        let said = "The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.";
+        assert_eq!(now(&sp, None).unwrap_err().to_string(), said);
+        assert_eq!(act(&sp, None, Action::Pause).unwrap_err().to_string(), said);
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn each_button_reaches_the_speaker_when_the_source_has_it() {
+        let sp = on(Source::Queue);
+        assert_eq!(act(&sp, None, Action::Pause).unwrap(), "paused Fake Room");
+        assert_eq!(now(&sp, None).unwrap().state, Play::Paused);
+        assert_eq!(act(&sp, None, Action::Resume).unwrap(), "playing on Fake Room");
+        assert_eq!(act(&sp, None, Action::Next).unwrap(), "next track on Fake Room");
+        assert_eq!(act(&sp, None, Action::Previous).unwrap(), "previous track on Fake Room");
+        assert_eq!(act(&sp, None, Action::Seek(Duration::from_secs(83))).unwrap(), "jumped to 1:23 on Fake Room");
+        assert_eq!(sp.actions(), ["pause", "play", "next", "previous", "seek 83"]);
+        assert_eq!(now(&sp, None).unwrap().position, Some(Duration::from_secs(83)));
+    }
+
+    #[test]
+    fn the_tv_has_no_buttons_and_the_speaker_is_not_asked() {
+        let sp = on(Source::Tv);
+        let seek = Action::Seek(Duration::from_secs(5));
+        for a in [Action::Pause, Action::Resume, Action::Next, Action::Previous, seek] {
+            let e = act(&sp, None, a).unwrap_err().to_string();
+            assert!(e.starts_with("The TV input"), "{e}");
+        }
+        assert_eq!(act(&sp, None, Action::Next).unwrap_err().to_string(), "The TV input has no next track.");
+        assert!(sp.actions().is_empty(), "nothing was sent to the speaker");
+    }
+
+    #[test]
+    fn radio_can_pause_but_not_skip_or_seek() {
+        let sp = on(Source::Radio);
+        assert!(act(&sp, None, Action::Pause).is_ok());
+        assert_eq!(act(&sp, None, Action::Seek(Duration::from_secs(5))).unwrap_err().to_string(), "Radio can't jump to a time.");
+        assert_eq!(act(&sp, None, Action::Next).unwrap_err().to_string(), "Radio has no next track.");
+        assert_eq!(act(&sp, None, Action::Previous).unwrap_err().to_string(), "Radio has no previous track.");
+        assert_eq!(sp.actions(), ["pause"]);
+    }
+
+    #[test]
+    fn a_file_or_stream_can_seek_but_not_skip() {
+        let sp = on(Source::File);
+        assert!(act(&sp, None, Action::Seek(Duration::from_secs(5))).is_ok());
+        assert!(act(&sp, None, Action::Previous).is_err());
+        assert_eq!(sp.actions(), ["seek 5"]);
+    }
+
+    #[test]
+    fn an_unknown_web_address_can_pause_but_not_seek_or_skip() {
+        let sp = on(Source::Stream);
+        assert!(act(&sp, None, Action::Pause).is_ok());
+        assert_eq!(act(&sp, None, Action::Seek(Duration::from_secs(5))).unwrap_err().to_string(), "A web stream can't jump to a time.");
+        assert!(act(&sp, None, Action::Next).is_err());
+        assert_eq!(sp.actions(), ["pause"]);
+    }
+
+    #[test]
+    fn a_room_following_another_points_you_to_that_room() {
+        let sp = on(Source::Following("RINCON_OTHER".into()));
+        let e = act(&sp, None, Action::Pause).unwrap_err().to_string();
+        assert!(e.contains("another room") && e.contains("--room"), "{e}");
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn the_followed_room_is_named_when_it_is_known() {
+        let sp = on(Source::Following("RINCON_OTHER".into()));
+        let other = Player { address: "192.0.2.7".into(), uuid: "RINCON_OTHER".into(), room: "Kitchen".into() };
+        let e = act_with(&sp, None, &|| vec![other.clone()], Action::Next).unwrap_err().to_string();
+        assert_eq!(e, "This room is playing what Kitchen plays. Use --room \"Kitchen\" to control that room instead.");
+        let e = act_with(&sp, None, &|| vec![], Action::Next).unwrap_err().to_string();
+        assert!(e.contains("another room") && e.contains("--room"), "unknown room keeps the general wording: {e}");
+        let stranger = Player { uuid: "RINCON_ELSE".into(), ..other };
+        assert!(act_with(&sp, None, &|| vec![stranger.clone()], Action::Next).unwrap_err().to_string().contains("another room"));
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn control_characters_from_the_speaker_never_reach_the_caller() {
+        let sp = FakeSpeaker::new();
+        sp.set_now(NowPlaying { title: "\x1b[2JSong".into(), artist: "Band\x07".into(), ..playing(Source::Radio) });
+        let n = now(&sp, None).unwrap();
+        assert_eq!((n.title.as_str(), n.artist.as_str()), ("[2JSong", "Band"));
+    }
+
+    #[test]
+    fn nothing_playing_says_so() {
+        let sp = on(Source::Nothing);
+        let e = act(&sp, None, Action::Resume).unwrap_err().to_string();
+        assert!(e.starts_with("Nothing is playing"), "{e}");
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn seeking_past_the_end_is_refused_but_the_last_second_is_fine() {
+        let sp = on(Source::Queue);
+        let e = act(&sp, None, Action::Seek(Duration::from_secs(297))).unwrap_err().to_string();
+        assert!(e.contains("4:56"), "{e}");
+        assert!(sp.actions().is_empty());
+        assert!(act(&sp, None, Action::Seek(Duration::from_secs(296))).is_ok());
+        assert!(act(&sp, None, Action::Seek(Duration::ZERO)).is_ok());
+    }
+
+    #[test]
+    fn seeking_without_a_known_length_is_left_to_the_speaker() {
+        let sp = FakeSpeaker::new();
+        sp.set_now(NowPlaying { duration: None, ..playing(Source::Queue) });
+        assert!(act(&sp, None, Action::Seek(Duration::from_secs(9999))).is_ok());
+    }
+
+    #[test]
+    fn the_tv_and_line_in_say_whose_controls_to_use() {
+        let e = act(&on(Source::Tv), None, Action::Pause).unwrap_err().to_string();
+        assert_eq!(e, "The TV input can't be paused or resumed from here. Use the TV remote or the Sonos app.");
+        let e = act(&on(Source::LineIn), None, Action::Resume).unwrap_err().to_string();
+        assert!(e.contains("line-in") && e.ends_with("or the Sonos app."), "{e}");
+    }
+
+    #[test]
+    fn a_speaker_that_cannot_be_reached_says_to_check_the_wifi() {
+        for a in [Action::Pause, Action::Next, Action::Seek(Duration::from_secs(5))] {
+            let sp = on(Source::Queue);
+            sp.cut_buttons(true);
+            let e = act(&sp, None, a).unwrap_err().to_string();
+            assert_eq!(e, "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.");
+            assert!(!e.contains("timed out") && !e.contains("192.0.2"), "no raw text: {e}");
+        }
+    }
+
+    #[test]
+    fn a_rejected_button_says_what_to_do_next_while_reads_still_work() {
+        for a in [Action::Pause, Action::Resume, Action::Next, Action::Previous, Action::Seek(Duration::from_secs(5))] {
+            let sp = on(Source::Queue);
+            sp.fail_buttons(true);
+            assert!(now(&sp, None).is_ok(), "reading still works");
+            let e = act(&sp, None, a).unwrap_err().to_string();
+            assert_eq!(e, "The speaker said no to that button right now. Check the Sonos app, then try again.", "{a:?}");
+            assert!(!e.contains("Wi-Fi") && !e.contains("HTTP"), "{a:?}: a no is not a network problem: {e}");
+            assert!(sp.actions().is_empty(), "{a:?}: nothing was pressed");
+            assert_eq!(now(&sp, None).unwrap().state, Play::Playing, "{a:?}: the state did not change");
+        }
+        let sp = on(Source::Queue);
+        sp.fail_buttons(true);
+        sp.fail_buttons(false);
+        assert!(act(&sp, None, Action::Pause).is_ok(), "buttons work again");
+    }
+
+    #[test]
+    fn room_names_from_the_speaker_are_cleaned_before_they_are_shown() {
+        let sp = on(Source::Following("RINCON_OTHER".into()));
+        let other = Player { address: "192.0.2.7".into(), uuid: "RINCON_OTHER".into(), room: "Kit\x1b[2Jchen\u{202E}".into() };
+        let e = act_with(&sp, None, &|| vec![other.clone()], Action::Next).unwrap_err().to_string();
+        assert!(e.contains("what Kit[2Jchen plays") && !e.chars().any(|c| c.is_control() || c == '\u{202E}'), "{e:?}");
+    }
+}

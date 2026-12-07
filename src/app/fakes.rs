@@ -2,6 +2,7 @@
 //! network, a disk or a microphone.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -16,6 +17,11 @@ pub struct FakeSpeaker {
     media: Mutex<Media>,
     writes: Mutex<Vec<(Setting, Value)>>,
     fail_reads: AtomicBool,
+    now: Mutex<NowPlaying>,
+    actions: Mutex<Vec<String>>,
+    fail_buttons: AtomicBool,
+    cut_buttons: AtomicBool,
+    read_answers_no: AtomicBool,
     fail_group_check: AtomicBool,
 }
 
@@ -36,21 +42,62 @@ impl FakeSpeaker {
             now: "TV".into(),
             ..Default::default()
         };
-        let media = Media { uri: player.tv_uri(), meta: String::new() };
+        let tv = player.tv_uri();
+        let media = Media { uri: tv.clone(), meta: String::new() };
         FakeSpeaker {
             player,
             state: Mutex::new(state),
             media: Mutex::new(media),
             writes: Mutex::new(Vec::new()),
             fail_reads: AtomicBool::new(false),
+            now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
+            actions: Mutex::new(Vec::new()),
+            fail_buttons: AtomicBool::new(false),
+            cut_buttons: AtomicBool::new(false),
+            read_answers_no: AtomicBool::new(false),
             fail_group_check: AtomicBool::new(false),
         }
+    }
+    /// Change what the speaker says is playing.
+    pub fn set_now(&self, now: NowPlaying) {
+        *self.now.lock().unwrap() = now;
+    }
+    /// The playback buttons that were pressed, in order ("pause", "play", "next", "previous", "seek 83").
+    pub fn actions(&self) -> Vec<String> {
+        self.actions.lock().unwrap().clone()
+    }
+    fn press(&self, what: String) -> R<()> {
+        self.buttons_work()?;
+        self.actions.lock().unwrap().push(what);
+        Ok(())
     }
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
     }
     pub fn edit(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap())
+    }
+    /// The buttons can't be pressed: the speaker answers no, or can't be reached.
+    fn buttons_work(&self) -> R<()> {
+        if self.cut_buttons.load(Ordering::SeqCst) {
+            return Err("can't reach 192.0.2.49: timed out".into());
+        }
+        if self.fail_buttons.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("The speaker said no to that button right now. Check the Sonos app, then try again.".into())));
+        }
+        Ok(())
+    }
+    /// The speaker answers "what's playing" with an error.
+    pub fn fail_read_answer(&self, on: bool) {
+        self.read_answers_no.store(on, Ordering::SeqCst)
+    }
+    /// Make the speaker not answer the buttons at all (reads keep working).
+    pub fn cut_buttons(&self, on: bool) {
+        self.cut_buttons.store(on, Ordering::SeqCst)
+    }
+    /// Make the playback buttons fail while reads keep working.
+    pub fn fail_buttons(&self, on: bool) {
+        self.fail_buttons.store(on, Ordering::SeqCst)
     }
     pub fn fail_reads(&self, on: bool) {
         self.fail_reads.store(on, Ordering::SeqCst)
@@ -127,7 +174,10 @@ impl Speaker for FakeSpeaker {
         self.play()
     }
     fn play(&self) -> R<()> {
+        self.buttons_work()?;
         self.edit(|s| s.transport = "PLAYING".into());
+        self.now.lock().unwrap().state = Play::Playing;
+        self.actions.lock().unwrap().push("play".into());
         Ok(())
     }
     fn stop(&self) -> R<()> {
@@ -137,6 +187,34 @@ impl Speaker for FakeSpeaker {
     fn transport(&self) -> R<String> {
         Ok(self.state().transport)
     }
+    fn now_playing(&self) -> R<NowPlaying> {
+        if self.read_answers_no.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(
+                "The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.".into(),
+            )));
+        }
+        if self.fail_reads.load(Ordering::SeqCst) {
+            return Err("GetPositionInfo failed (HTTP 500)".into());
+        }
+        Ok(self.now.lock().unwrap().clone())
+    }
+    fn pause(&self) -> R<()> {
+        self.press("pause".into())?;
+        self.now.lock().unwrap().state = Play::Paused;
+        Ok(())
+    }
+    fn next(&self) -> R<()> {
+        self.press("next".into())
+    }
+    fn previous(&self) -> R<()> {
+        self.press("previous".into())
+    }
+    fn seek(&self, to: Duration) -> R<()> {
+        self.press(format!("seek {}", to.as_secs()))?;
+        self.now.lock().unwrap().position = Some(to);
+        Ok(())
+    }
+
     fn grouped_with(&self) -> R<Vec<String>> {
         if self.fail_group_check.load(Ordering::SeqCst) {
             return Err("GetZoneGroupState failed (HTTP 500)".into());

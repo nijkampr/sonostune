@@ -107,6 +107,8 @@ sonostune profiles            list them
 sonostune undo                put back the sound from before the last change
 
 sonostune watch               print each change of the TV audio format
+sonostune now                what's playing: track, source, time, album art address
+sonostune pause               also resume, next, previous and seek 1:23
 sonostune play song.flac      play a file from this computer
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
@@ -164,6 +166,21 @@ Sonos plays a file by fetching it from your computer over the network. For the f
 - **Only that file, only on your network.** The server listens only on the network that leads to the speaker, behind a link nobody can guess, and it stops when playback is replaced or sonostune closes.
 
 `sonostune play song.flac --timing` shows how many milliseconds the speaker took to start fetching.
+
+---
+
+## What's playing
+
+`sonostune now` asks the speaker what it is playing, whatever the source: Spotify, radio, the TV, the speaker's queue or a file from this computer. It shows the title, artist and album when the speaker knows them, how far into the track it is, and the address of the album art.
+
+```bash
+sonostune now
+sonostune pause          and sonostune resume
+sonostune next           and sonostune previous (or prev)
+sonostune seek 1:23      or seek 83, in seconds
+```
+
+A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows this in a later release.
 
 ---
 

@@ -4,7 +4,9 @@
 
 use std::path::Path;
 
-use crate::domain::{AudioFormat, Media, Player, Setting, Sound, State, Value};
+use std::time::Duration;
+
+use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
 
 /// One speaker (the main unit of a room).
@@ -21,13 +23,39 @@ pub trait Speaker: Send + Sync {
     /// Point the speaker at a URL and start it.
     fn play_url(&self, url: &str, title: &str) -> R<()>;
     fn play(&self) -> R<()>;
+    /// Carry on after a pause: the same as `play`, but a refusal is put in plain words.
+    fn resume(&self) -> R<()> {
+        self.play()
+    }
     fn stop(&self) -> R<()>;
     /// PLAYING, STOPPED, ...
     fn transport(&self) -> R<String>;
+    /// What's playing: the track, the source and how far in it is. A file from
+    /// sonostune reads as a plain web stream; the use case settles that.
+    fn now_playing(&self) -> R<NowPlaying>;
+    fn pause(&self) -> R<()>;
+    fn next(&self) -> R<()>;
+    fn previous(&self) -> R<()>;
+    /// Jump to a time in the track.
+    fn seek(&self, to: Duration) -> R<()>;
     /// The names of the other rooms in this room's group, asked fresh (never
     /// from a cache): noise plays in all of them. Fails when it can't tell.
     fn grouped_with(&self) -> R<Vec<String>>;
 }
+
+/// The speaker answered, and the answer was no (a button its source doesn't
+/// have right now). The text is for a person. A speaker that could not be
+/// reached at all is any other error.
+#[derive(Debug)]
+pub struct SaidNo(pub String);
+
+impl std::fmt::Display for SaidNo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SaidNo {}
 
 /// Finding speakers on the network.
 pub trait Network {
