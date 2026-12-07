@@ -2,6 +2,13 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### New
+
+- **Group and ungroup rooms.** `sonostune group Kitchen` makes the room you control play together with Kitchen, and `sonostune ungroup` takes it out of its group. Each command says what the group looks like afterwards. We refuse, and say why, when you name the room itself, a room that isn't there or a room you already play with.
+- **Groups in the window.** The window shows who the room plays together with, has a **leave group** button, and a **join...** menu with the other rooms. The menu is hidden when there are no other rooms.
+
 ## 0.2.0 (2026-12-07)
 
 ### New

@@ -508,6 +508,15 @@ mod tests {
             fn grouped_with(&self) -> R<Vec<String>> {
                 Ok(names(&["Kitchen", "Office"]))
             }
+            fn coordinator_of(&self, uuid: &str) -> R<String> {
+                self.0.coordinator_of(uuid)
+            }
+            fn join(&self, coordinator_uuid: &str) -> R<()> {
+                self.0.join(coordinator_uuid)
+            }
+            fn leave(&self) -> R<()> {
+                self.0.leave()
+            }
         }
         let (sp, store, host) = (JoinedSince(FakeSpeaker::new()), MemStore::default(), FakeHost::default());
         assert!(sp.read().unwrap().grouped_with.is_empty());

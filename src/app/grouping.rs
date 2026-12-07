@@ -1,0 +1,184 @@
+//! Grouping rooms: one room joins another, or leaves its group. Every refusal
+//! is made here, in plain words, before the speaker is asked to change anything.
+
+use super::ports::Speaker;
+use crate::domain::now::clean_text;
+use crate::domain::Player;
+use crate::R;
+
+/// Make the room of `sp` play together with the room called `target`. `rooms`
+/// is every room on the network. When the target is a member of a group, the
+/// group's coordinator is what gets joined, so the whole group comes along.
+pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
+    let me = sp.player();
+    let mine = clean_text(&me.room);
+    let others: Vec<&Player> = rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).collect();
+    let wanted = target.trim();
+    let list = || others.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>().join(", ");
+    if wanted.is_empty() {
+        return Err(format!("say which room {mine} should join. Rooms: {}", list()).into());
+    }
+    if wanted.eq_ignore_ascii_case(me.room.trim()) {
+        return Err(format!("{mine} can't join itself. Pick another room, for example one of: {}", list()).into());
+    }
+    let Some(other) = others.iter().find(|p| p.room.eq_ignore_ascii_case(wanted)) else {
+        return Err(if others.is_empty() {
+            format!("there's no room called '{wanted}' here, and no other room to group {mine} with. Check that the other speakers are on and on the same Wi-Fi.")
+        } else {
+            format!("there's no room called '{wanted}' here. Rooms: {}", list())
+        }
+        .into());
+    };
+    let theirs = clean_text(&other.room);
+    let cant_check = |_| -> Box<dyn std::error::Error + Send + Sync> {
+        format!("Couldn't check how {mine} is grouped. Check that it is on and on the same Wi-Fi, then try again.").into()
+    };
+    if sp.grouped_with().map_err(cant_check)?.iter().any(|n| n.eq_ignore_ascii_case(other.room.trim())) {
+        return Err(format!("{mine} already plays together with {theirs}. Nothing changed.").into());
+    }
+    let lead = sp.coordinator_of(&other.uuid).map_err(cant_check)?;
+    sp.join(&lead).map_err(|e| format!("Couldn't join {mine} to {theirs} ({e}). Check that both are on and on the same Wi-Fi, then try again."))?;
+    Ok(match sp.grouped_with() {
+        Ok(mates) if !mates.is_empty() => format!("{mine} now plays together with {}.", names(&mates)),
+        _ => format!("{mine} joined {theirs}."),
+    })
+}
+
+/// Take the room of `sp` out of its group.
+pub fn ungroup(sp: &dyn Speaker) -> R<String> {
+    let mine = clean_text(&sp.player().room);
+    let mates = sp.grouped_with().map_err(|_| format!("Couldn't check how {mine} is grouped. Check that it is on and on the same Wi-Fi, then try again."))?;
+    if mates.is_empty() {
+        return Ok(format!("{mine} isn't grouped with any other room. Nothing changed."));
+    }
+    sp.leave().map_err(|e| format!("Couldn't take {mine} out of its group ({e}). Check that it is on and on the same Wi-Fi, then try again."))?;
+    Ok(format!("{mine} now plays on its own."))
+}
+
+/// "A", "A and B", "A, B and C".
+fn names(list: &[String]) -> String {
+    let list: Vec<String> = list.iter().map(|n| clean_text(n)).collect();
+    match list.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::FakeSpeaker;
+
+    fn p(room: &str, uuid: &str) -> Player {
+        Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }
+    }
+
+    /// The fake is "Fake Room" (RINCON_FAKE01400); two other rooms exist.
+    fn rooms() -> Vec<Player> {
+        vec![p("Fake Room", "RINCON_FAKE01400"), p("Kitchen", "RINCON_K"), p("Office", "RINCON_O")]
+    }
+
+    fn err(r: R<String>) -> String {
+        r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn joining_a_room_says_who_it_plays_with_now() {
+        let sp = FakeSpeaker::new();
+        sp.will_group_with(&["Kitchen"]);
+        assert_eq!(group(&sp, &rooms(), "kitchen").unwrap(), "Fake Room now plays together with Kitchen.");
+        assert_eq!(sp.changes(), ["join RINCON_K"]);
+    }
+
+    #[test]
+    fn joining_a_member_joins_the_groups_coordinator() {
+        let sp = FakeSpeaker::new();
+        sp.set_coordinator("RINCON_O", "RINCON_K"); // Office follows Kitchen
+        sp.will_group_with(&["Kitchen", "Office"]);
+        assert_eq!(group(&sp, &rooms(), "Office").unwrap(), "Fake Room now plays together with Kitchen and Office.");
+        assert_eq!(sp.changes(), ["join RINCON_K"], "the coordinator, not the member we named");
+    }
+
+    #[test]
+    fn three_other_rooms_read_in_a_row() {
+        assert_eq!(names(&["A".into(), "B".into(), "C".into()]), "A, B and C");
+    }
+
+    #[test]
+    fn a_room_cannot_join_itself() {
+        let sp = FakeSpeaker::new();
+        let e = err(group(&sp, &rooms(), " fake room "));
+        assert!(e.contains("can't join itself") && e.contains("Kitchen, Office"), "{e}");
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_room_lists_the_rooms_there_are() {
+        let sp = FakeSpeaker::new();
+        let e = err(group(&sp, &rooms(), "Garage"));
+        assert_eq!(e, "there's no room called 'Garage' here. Rooms: Kitchen, Office");
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn no_other_rooms_says_so_and_what_to_check() {
+        let sp = FakeSpeaker::new();
+        let e = err(group(&sp, &rooms()[..1], "Kitchen"));
+        assert!(e.contains("no other room") && e.contains("Wi-Fi"), "{e}");
+        let e = err(group(&sp, &rooms(), "  "));
+        assert!(e.contains("say which room") && e.contains("Kitchen, Office"), "{e}");
+    }
+
+    #[test]
+    fn a_room_already_in_that_group_is_left_alone() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.grouped_with = vec!["Kitchen".into()]);
+        let e = err(group(&sp, &rooms(), "kitchen"));
+        assert_eq!(e, "Fake Room already plays together with Kitchen. Nothing changed.");
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn a_layout_we_cannot_read_changes_nothing() {
+        let sp = FakeSpeaker::new();
+        sp.fail_group_check(true);
+        let e = err(group(&sp, &rooms(), "Kitchen"));
+        assert!(e.contains("Couldn't check") && e.contains("try again"), "{e}");
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn a_refused_join_says_what_to_do() {
+        let sp = FakeSpeaker::new();
+        sp.fail_group_change(true);
+        let e = err(group(&sp, &rooms(), "Kitchen"));
+        assert!(e.contains("Couldn't join Fake Room to Kitchen") && e.contains("try again"), "{e}");
+    }
+
+    #[test]
+    fn ungrouping_a_grouped_room() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.grouped_with = vec!["Kitchen".into()]);
+        assert_eq!(ungroup(&sp).unwrap(), "Fake Room now plays on its own.");
+        assert_eq!(sp.changes(), ["leave"]);
+        assert!(sp.grouped_with().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ungrouping_a_room_that_is_alone_does_nothing() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(ungroup(&sp).unwrap(), "Fake Room isn't grouped with any other room. Nothing changed.");
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn ungrouping_failures_say_what_to_do() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.grouped_with = vec!["Kitchen".into()]);
+        sp.fail_group_change(true);
+        assert!(err(ungroup(&sp)).contains("Couldn't take Fake Room out of its group"));
+        sp.fail_group_check(true);
+        assert!(err(ungroup(&sp)).contains("Couldn't check"));
+    }
+}

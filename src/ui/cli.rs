@@ -11,7 +11,7 @@ use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
-use crate::app::control;
+use crate::app::{control, grouping};
 use crate::app::play::play_file;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
@@ -164,6 +164,14 @@ enum Cmd {
         #[arg(allow_hyphen_values = true)]
         time: String,
     },
+
+    /// Play together with another room: the selected room joins it
+    Group {
+        /// The room to join, for example "Kitchen"
+        other_room: String,
+    },
+    /// Leave the group and play on this room's own
+    Ungroup,
 
     /// Play an audio file from this computer on the speaker
     Play {
@@ -338,6 +346,14 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Seek { time } => {
             do_action(room, Action::Seek(seek_time(&time)?))?
         }
+
+        Cmd::Group { other_room } => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+            println!("{}", grouping::group(&sp, &rooms, &other_room)?);
+        }
+        Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
 
         Cmd::Play { file, timing } => {
             let sp = speaker(room)?;

@@ -154,6 +154,16 @@ pub fn group_mates(layout: &str, uuid: &str) -> Option<Vec<String>> {
     })
 }
 
+/// The main unit that leads the group the speaker `uuid` is in. None when the
+/// layout doesn't list that speaker.
+pub fn coordinator_of(layout: &str, uuid: &str) -> Option<String> {
+    layout.split("<ZoneGroup ").skip(1).find_map(|group| {
+        let listed = elements(group, "ZoneGroupMember").iter().any(|m| attr(m, "UUID").as_deref() == Some(uuid));
+        // the group's own attributes start the text, so the key needs the space an element would give it
+        if listed { attr(&format!(" {group}"), "Coordinator") } else { None }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +177,16 @@ mod tests {
 <ZoneGroupMember UUID="RINCON_L01400" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" ChannelMapSet="RINCON_L01400:LF,LF;RINCON_R01400:RF,RF"/>
 <ZoneGroupMember UUID="RINCON_R01400" Location="http://192.0.2.61:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" Invisible="1"/>
 </ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn the_coordinator_is_the_groups_own() {
+        let g = r#"<ZoneGroups><ZoneGroup Coordinator="RINCON_B" ID="RINCON_B:3"><ZoneGroupMember UUID="RINCON_A" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_B" ZoneName="Den"/></ZoneGroup><ZoneGroup Coordinator="RINCON_Z" ID="RINCON_Z:1"><ZoneGroupMember UUID="RINCON_Z" ZoneName="Office"/></ZoneGroup></ZoneGroups>"#;
+        assert_eq!(coordinator_of(g, "RINCON_A").as_deref(), Some("RINCON_B"), "a member is led by the other room");
+        assert_eq!(coordinator_of(g, "RINCON_B").as_deref(), Some("RINCON_B"));
+        assert_eq!(coordinator_of(g, "RINCON_Z").as_deref(), Some("RINCON_Z"), "alone: itself");
+        assert_eq!(coordinator_of(g, "RINCON_NOPE"), None);
+        assert_eq!(coordinator_of("", "RINCON_A"), None);
+    }
 
     #[test]
     fn rooms_are_main_units_only() {

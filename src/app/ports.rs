@@ -41,6 +41,14 @@ pub trait Speaker: Send + Sync {
     /// The names of the other rooms in this room's group, asked fresh (never
     /// from a cache): noise plays in all of them. Fails when it can't tell.
     fn grouped_with(&self) -> R<Vec<String>>;
+    /// The main unit that leads the group the room with main unit `uuid` is in
+    /// (that room's own unit when it is alone), asked fresh. Any speaker can
+    /// answer: every one reports the layout of the whole house.
+    fn coordinator_of(&self, uuid: &str) -> R<String>;
+    /// Make this room play together with the group led by `coordinator_uuid`.
+    fn join(&self, coordinator_uuid: &str) -> R<()>;
+    /// Take this room out of its group, so it plays on its own.
+    fn leave(&self) -> R<()>;
 }
 
 /// The speaker answered, and the answer was no (a button its source doesn't

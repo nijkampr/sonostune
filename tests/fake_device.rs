@@ -203,6 +203,21 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         ),
         "GetZoneGroupState" => format!("<ZoneGroupState>{}</ZoneGroupState>", escape(&get(s, "Layout")?)),
         "GetMediaInfo" => format!("<CurrentURI>{}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", escape(&get(s, "MediaURI")?)),
+        // joining a group: the layout changes to whatever the test said it becomes
+        "SetAVTransportURI" if arg("CurrentURI").is_ok_and(|u| u.starts_with("x-rincon:")) => {
+            s.insert("body:SetAVTransportURI".into(), body.to_string());
+            if let Some(after) = s.remove("after:join") {
+                s.insert("Layout".into(), after);
+            }
+            String::new()
+        }
+        "BecomeCoordinatorOfStandaloneGroup" => {
+            s.insert("body:BecomeCoordinatorOfStandaloneGroup".into(), body.to_string());
+            if let Some(after) = s.remove("after:leave") {
+                s.insert("Layout".into(), after);
+            }
+            String::new()
+        }
         "SetAVTransportURI" => {
             let uri = unescape(&arg("CurrentURI")?);
             s.insert("TrackURI".into(), uri.clone());
@@ -661,6 +676,80 @@ fn a_layout_that_does_not_list_the_speaker_is_not_an_answer() {
     f.set("Layout", &layout(&f.addr, true));
     f.set("fail:GetZoneGroupState", "1");
     assert!(sp.grouped_with().is_err());
+}
+
+/// Fake Room alone, and Kitchen leading a group with Den.
+fn two_groups(addr: &str) -> String {
+    layout(addr, true).replace(
+        "</ZoneGroups>",
+        r#"<ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_DEN" Location="http://192.0.2.61:1400/xml/device_description.xml" ZoneName="Den"/></ZoneGroup></ZoneGroups>"#,
+    )
+}
+
+/// Everyone in one group, led by Kitchen.
+fn all_together(addr: &str) -> String {
+    format!(
+        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_DEN" Location="http://192.0.2.61:1400/xml/device_description.xml" ZoneName="Den"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+    )
+}
+
+fn rooms_of(f: &Fake) -> Vec<Player> {
+    sonostune::adapters::upnp::discovery::rooms(&f.addr).unwrap()
+}
+
+#[test]
+fn joining_a_member_sends_the_coordinators_uuid_to_the_room_that_joins() {
+    let f = Fake::start();
+    f.set("Layout", &two_groups(&f.addr));
+    f.set("after:join", &all_together(&f.addr));
+    let sp = f.speaker();
+    assert_eq!(sonostune::app::grouping::group(&sp, &rooms_of(&f), "den").unwrap(), "Fake Room now plays together with Kitchen and Den.");
+    let body = f.get("body:SetAVTransportURI");
+    assert!(body.contains("<CurrentURI>x-rincon:RINCON_KITCHEN</CurrentURI>"), "Den is led by Kitchen: {body}");
+    assert!(body.contains("<CurrentURIMetaData></CurrentURIMetaData>") && body.contains("<InstanceID>0</InstanceID>"), "{body}");
+    // the group is read fresh, not from the layout cached by an earlier read
+    assert_eq!(sp.read().unwrap().grouped_with, ["Kitchen", "Den"]);
+}
+
+#[test]
+fn leaving_sends_become_coordinator_and_reads_the_new_layout() {
+    let f = Fake::start();
+    f.set("Layout", &all_together(&f.addr));
+    f.set("after:leave", &two_groups(&f.addr));
+    let sp = f.speaker();
+    assert_eq!(sp.read().unwrap().grouped_with, ["Kitchen", "Den"], "fills the layout cache");
+    assert_eq!(sonostune::app::grouping::ungroup(&sp).unwrap(), "Fake Room now plays on its own.");
+    assert!(f.get("body:BecomeCoordinatorOfStandaloneGroup").contains("<InstanceID>0</InstanceID>"));
+    assert!(sp.read().unwrap().grouped_with.is_empty(), "the cached layout was dropped");
+}
+
+#[test]
+fn a_room_that_is_alone_sends_nothing() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    assert!(sonostune::app::grouping::ungroup(&sp).unwrap().contains("Nothing changed"));
+    assert_eq!(f.get("body:BecomeCoordinatorOfStandaloneGroup"), "");
+    f.set("Layout", &two_groups(&f.addr));
+    assert!(sonostune::app::grouping::group(&sp, &rooms_of(&f), "Garage").unwrap_err().to_string().contains("Rooms: Kitchen, Den"));
+    assert_eq!(f.get("body:SetAVTransportURI"), "");
+}
+
+#[test]
+fn what_we_send_in_a_join_is_escaped() {
+    let f = Fake::start();
+    f.speaker().join("RINCON_A&B<c>").unwrap();
+    let body = f.get("body:SetAVTransportURI");
+    assert!(body.contains("x-rincon:RINCON_A&amp;B&lt;c&gt;"), "{body}");
+}
+
+#[test]
+fn a_refused_join_or_leave_is_an_error_and_the_cache_is_dropped() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    f.set("fail:SetAVTransportURI", "1");
+    f.set("fail:BecomeCoordinatorOfStandaloneGroup", "1");
+    assert!(sp.join("RINCON_KITCHEN").is_err());
+    assert!(sp.leave().is_err());
 }
 
 #[cfg(feature = "measure")]
