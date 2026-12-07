@@ -37,7 +37,7 @@ Download the file for your computer from the [latest release](https://github.com
 
 ### Checking your download
 
-Every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. If you have the [GitHub command line](https://cli.github.com), run `gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune` (use your own file's name). What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the release page shows the same notes.
+From 0.2.0 on, every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. If you have the [GitHub command line](https://cli.github.com), run `gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune` (use your own file's name). What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the release page shows the same notes for that version.
 
 ### Building it yourself
 
@@ -202,7 +202,7 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 
 **Ideas**
 
-- **Sleep timer.** Stop the music, or lower the volume, after a set time ([#19](https://github.com/nijkampr/sonostune/issues/19)).
+- **Sleep timer.** Stop the music by itself after a set time ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Compare two measurements.** Put two saved measurements side by side, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms** from sonostune, so measuring a grouped room doesn't need a trip to the Sonos app ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).

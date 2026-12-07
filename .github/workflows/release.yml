@@ -23,7 +23,42 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Fail a wrong tag or a missing changelog section before the three builds
+  # start. A manual run has no tag, so it only checks the changelog.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # only the changelog and the version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            CHANGELOG.md
+            Cargo.toml
+          sparse-checkout-cone-mode: false
+      - name: Tag, version and changelog agree
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          cargo_version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ -n "$TAG" ] && [ "$TAG" != "v$cargo_version" ]; then
+            echo "The tag is $TAG but Cargo.toml says version $cargo_version. Fix one of them and tag again." >&2
+            exit 1
+          fi
+          # at least one line of text under "## <version>", up to the next "## " heading
+          if ! awk -v want="$cargo_version" '
+            /^## / { if (found) exit; split(substr($0, 4), a, " "); if (a[1] == want) found = 1; next }
+            found && /[^[:space:]]/ { text = 1 }
+            END { exit !text }
+          ' CHANGELOG.md; then
+            echo "CHANGELOG.md has no text under \"## $cargo_version\". Write it, merge it and tag again." >&2
+            exit 1
+          fi
+
   macos:
+    needs: check
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -54,6 +89,7 @@ jobs:
           path: dist/sonostune-macos.zip
 
   windows:
+    needs: check
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -77,6 +113,7 @@ jobs:
           path: dist/sonostune-windows.zip
 
   linux:
+    needs: check
     # an older Ubuntu, so the binary also runs on older systems
     runs-on: ubuntu-22.04
     timeout-minutes: 45
@@ -102,7 +139,7 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [macos, windows, linux]
+    needs: [check, macos, windows, linux]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -129,27 +166,18 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
-      # The notes are the tag's section of CHANGELOG.md. The tag must match the
-      # version in Cargo.toml, and the section must exist and have text.
+      # The notes are the tag's section of CHANGELOG.md, and only that, so a
+      # first run and a re-run give the same text. The check job already made
+      # sure the section exists and has text.
       - name: Release notes from the changelog
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           cargo_version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "$TAG" != "v$cargo_version" ]; then
-            echo "The tag is $TAG but Cargo.toml says version $cargo_version. Fix one of them and tag again." >&2
-            exit 1
-          fi
           # everything under "## <version>" up to the next "## " heading
           awk -v want="$cargo_version" '
             /^## / { if (found) exit; split(substr($0, 4), a, " "); if (a[1] == want) { found = 1; next } }
             found { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
-            echo "CHANGELOG.md has no text under \"## $cargo_version\". Write it, merge it and tag again." >&2
-            exit 1
-          fi
           cat "$RUNNER_TEMP/notes.md"
       # The runner already has gh, so no third-party action needs to hold
       # contents: write. The tag and repo come in through env, never through
@@ -175,5 +203,5 @@ jobs:
             gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           else
             # --verify-tag: a typo can't create a new tag
-            gh release create "$TAG" "${files[@]}" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           fi
