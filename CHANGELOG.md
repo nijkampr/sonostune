@@ -6,7 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
-- **Compare two measurements.** `sonostune compare` shows what changed between your two newest measurements, for example before and after you moved the sofa. Give it two files to pick which ones, or add `--room-only` to compare the room itself (Trueplay off). It says in one sentence what got louder or quieter, and only counts a difference that is bigger than the measurements' own wobble (how much a measurement differs from itself when nothing changes). Measure from the same seat, with the microphone at the same spot, both times. It only reads saved files, so it never plays a sound. Measurements from 0.1.1 work too.
+- **Compare two measurements.** `sonostune compare` shows what changed between your two newest measurements, for example before and after you moved the sofa. Give it two files to pick which ones, or add `--room-only` to compare the room itself (Trueplay off). It says in one sentence what got louder or quieter, and only counts a difference that is bigger than the measurements' own wobble (how much a measurement differs from itself when nothing changes). Measure from the same seat, with the microphone at the same spot, both times. Bands too quiet to judge are counted and said. It only reads saved files, so it never plays a sound. Measurements from 0.1.1 work too.
 - **Compare in the window.** In the measure section, pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 
 ### Better
@@ -37,7 +37,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - Releases come with `SHA256SUMS.txt` and a signed proof of where the downloads were built. The release notes now come from this file.
 - Fewer automatic test runs, and every build option is checked on Linux first.
 - The tools used to build sonostune are pinned to exact versions, so a build can be repeated.
-- A newer library for reading audio files (symphonia).
+- A newer version of the part that reads audio files.
 
 ## 0.1.1 (2026-12-07)
 
