@@ -130,7 +130,13 @@ impl Room {
             let r = measure(&*sp, &LocalServer, &FileStore::open(), &mut open, &o, &cancel, &mut log);
             // the room is free again before the window hears we are done, so its loop can start
             drop(guard);
-            let _ = tx.send(Progress::Done(r.map_err(|e| e.to_string())));
+            let room = clean_text(&sp.player().room);
+            let said = r.map_err(|e| match e.downcast_ref::<crate::app::measure::StillGrouped>() {
+                // it joined a group after the question was asked: the box is the answer
+                Some(_) => format!("{room} is in a group now. Tick the box to take it out of the group for the measurement, then try again."),
+                None => e.to_string(),
+            });
+            let _ = tx.send(Progress::Done(said));
             ctx.request_repaint();
         });
     }
@@ -198,7 +204,8 @@ impl Room {
                         egui::Label::new(
                             RichText::new(format!(
                                 "{} is grouped with {}, and the noise would play in all of them. Take it out of the group for the \
-                                 measurement? It joins back when the measurement ends, also if you stop it.",
+                                 measurement? It joins back when the measurement ends, also if you stop it. If it led the group, the other rooms \
+                                 join it again, but the music they played may not come back.",
                                 clean_text(&sp.player().room),
                                 crate::app::grouping::names(&st.grouped_with)
                             ))

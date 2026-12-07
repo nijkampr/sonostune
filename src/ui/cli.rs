@@ -1584,7 +1584,7 @@ fn measure_cmd(
     );
     if ungroup && !st.grouped_with.is_empty() {
         println!(
-            "{} is grouped with {}. It leaves the group for the measurement and joins back at the end, also if you stop it.",
+            "{} is grouped with {}. It leaves the group for the measurement and joins back at the end, also if you stop it. If it led the group, the other rooms join it again, but the music they played may not come back.",
             sp.player().room,
             crate::app::grouping::names(&st.grouped_with)
         );
@@ -1600,19 +1600,37 @@ fn measure_cmd(
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
+    // said on the third press: when the room left its group, how to join it again
+    let group_hint = match st.grouped_with.first() {
+        Some(mate) if ungroup => format!(
+            "\n{room} may still be out of its group. To join again, run: sonostune --room \"{room}\" group \"{mate}\"",
+            room = clean_text(&sp.player().room),
+            mate = clean_text(mate)
+        ),
+        _ => String::new(),
+    };
     let _ = ctrlc::set_handler(move || {
         flag.store(true, Ordering::SeqCst);
         match presses.fetch_add(1, Ordering::SeqCst) {
             0 => eprintln!("\nstopping and putting your settings back, one moment"),
             1 => eprintln!("\nstill putting your settings back. Press Ctrl-C once more to quit without that."),
             _ => {
-                eprintln!("\nquitting without putting the settings back");
+                eprintln!("\nquitting without putting the settings back{group_hint}");
                 std::process::exit(130);
             }
         }
     });
     let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
-    let c = measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}"))?;
+    let c = match measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}")) {
+        Ok(c) => c,
+        Err(e) => {
+            // the group is not back, but a finished measurement is still the result they came for
+            if let Some(c) = e.downcast_ref::<crate::app::measure::GroupNotBack>().and_then(|g| g.curve.as_ref()) {
+                print_curve(c, paint);
+            }
+            return Err(e);
+        }
+    };
     print_curve(&c, paint);
     Ok(())
 }

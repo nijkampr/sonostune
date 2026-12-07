@@ -2,7 +2,7 @@
 //! The layout is remembered first; putting back checks what the speakers say,
 //! so a group that is already whole is left alone.
 
-use super::measure::retry;
+use super::retry::retry;
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
 use crate::domain::Player;
@@ -70,7 +70,7 @@ pub fn put_back(sp: &dyn Speaker, layout: &Layout) -> Result<String, String> {
             if leads(&me.uuid, &lead.uuid) {
                 Ok(format!("group back, {mine} plays with {theirs}"))
             } else {
-                Err(format!("Couldn't put {mine} back with {theirs}. To join again, run: {}", join_command(&mine, &theirs)))
+                Err(by_hand(&mine, layout, &[]))
             }
         }
         Layout::Leads(members) => {
@@ -86,15 +86,34 @@ pub fn put_back(sp: &dyn Speaker, layout: &Layout) -> Result<String, String> {
             if lost.is_empty() {
                 Ok(format!("group back, {} play with {mine}", super::grouping::names(&members.iter().map(|m| m.room.clone()).collect::<Vec<_>>())))
             } else {
-                let cmds: Vec<String> = lost.iter().map(|r| join_command(r, &mine)).collect();
-                Err(format!(
-                    "Couldn't put {} back with {mine}. To join again, run: {}",
-                    super::grouping::names(&lost),
-                    cmds.join(" and ")
-                ))
+                Err(by_hand(&mine, layout, &lost))
             }
         }
     }
+}
+
+/// What to say when the group is not back and we can't tell which rooms are (a crash in the joining).
+pub fn join_again(sp: &dyn Speaker, layout: &Layout) -> String {
+    let lost: Vec<String> = match layout {
+        Layout::Follows(_) => Vec::new(),
+        Layout::Leads(members) => members.iter().map(|m| clean_text(&m.room)).collect(),
+    };
+    by_hand(&clean_text(&sp.player().room), layout, &lost)
+}
+
+/// The rooms to join again and how, on the command line and in the window. `lost` is only read for a room that led.
+fn by_hand(mine: &str, layout: &Layout, lost: &[String]) -> String {
+    let (who, cmds) = match layout {
+        Layout::Follows(lead) => {
+            let theirs = clean_text(&lead.room);
+            (format!("{mine} back with {theirs}"), join_command(mine, &theirs))
+        }
+        Layout::Leads(_) => {
+            let cmds: Vec<String> = lost.iter().map(|r| join_command(r, mine)).collect();
+            (format!("{} back with {mine}", super::grouping::names(lost)), cmds.join(" and "))
+        }
+    };
+    format!("Couldn't put {who}. To join again, run: {cmds}, or use the join... menu in the window.")
 }
 
 /// The command that makes `room` join `other`.
