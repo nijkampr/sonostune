@@ -475,9 +475,12 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Now => {
             let sp = speaker(room)?;
             let rooms = || UpnpNetwork.find().unwrap_or_default();
-            let n = playback::now_following(&sp, &ours, &rooms, &open)?;
+            let (n, leader) = playback::now_with_leader(&sp, &ours, &rooms, &open)?;
             println!();
             println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
+            if let Some(leader) = leader {
+                println!("  plays together with {leader}");
+            }
             for (name, val) in now_lines(&n) {
                 println!("  {name:9} {val}");
             }

@@ -61,11 +61,17 @@ fn leader_of(sp: &dyn Speaker, n: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>, 
 /// another is what that other room (the leader) plays. If the leader can't be
 /// reached, what `sp` itself shows.
 pub fn now_following(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open) -> R<NowPlaying> {
+    now_with_leader(sp, ours, rooms, open).map(|(n, _)| n)
+}
+
+/// Like `now_following`, and the name of the room whose music it shows when that is the leader.
+pub fn now_with_leader(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open) -> R<(NowPlaying, Option<String>)> {
     let mine = now(sp, ours(sp).as_deref())?;
-    match leader_of(sp, &mine, rooms, open) {
-        Some(l) => Ok(now(&*l, ours(&*l).as_deref()).unwrap_or(mine)),
-        None => Ok(mine),
-    }
+    let Some(l) = leader_of(sp, &mine, rooms, open) else { return Ok((mine, None)) };
+    Ok(match now(&*l, ours(&*l).as_deref()) {
+        Ok(n) => (n, Some(clean_text(&l.player().room))),
+        Err(_) => (mine, None),
+    })
 }
 
 /// Like `act_with`, but a room that plays together with another gets the
@@ -336,6 +342,19 @@ mod tests {
         let n = now_following(&member, &no_ours, &Vec::new, &open).unwrap();
         assert_eq!((n.source, n.title.as_str()), (Source::Spotify, "Song"));
         assert!(n.controls.next, "so the window shows the buttons");
+    }
+
+    #[test]
+    fn now_names_the_leader_for_a_member_and_nobody_for_other_rooms() {
+        let (member, leader) = member_and_leader();
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        let (n, who) = now_with_leader(&member, &no_ours, &Vec::new, &open).unwrap();
+        assert_eq!((n.source, who.as_deref()), (Source::Spotify, Some("Kitchen")));
+        let alone = on(Source::Spotify);
+        assert_eq!(now_with_leader(&alone, &no_ours, &Vec::new, &open).unwrap().1, None);
+        // a leader that can't be read: what the member shows, and no claim about the leader
+        member.set_layout_rooms(vec![]);
+        assert_eq!(now_with_leader(&member, &no_ours, &Vec::new, &open).unwrap().1, None);
     }
 
     #[test]
