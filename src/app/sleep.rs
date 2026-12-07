@@ -9,6 +9,19 @@ use crate::R;
 
 /// What a person is told when the speaker answers no to the timer.
 pub const REFUSED: &str = "The speaker can't set a sleep timer for what is playing now. Use the Sonos app instead.";
+/// The speaker answered no to a sleep timer. Its own type, so callers tell it
+/// from other refusals without comparing text.
+#[derive(Debug)]
+pub struct SleepRefused;
+
+impl std::fmt::Display for SleepRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(REFUSED)
+    }
+}
+
+impl std::error::Error for SleepRefused {}
+
 /// What a person is told when the speaker answers no to the question.
 pub const CANT_SAY: &str = "The speaker couldn't say if a sleep timer is set. Check the Sonos app, then try again.";
 
@@ -37,7 +50,7 @@ pub fn status(sp: &dyn Speaker) -> R<String> {
 
 /// A speaker that answered no has already said what to do; any other failure means it wasn't reached.
 fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
-    if e.downcast_ref::<SaidNo>().is_some() {
+    if e.downcast_ref::<SaidNo>().is_some() || e.downcast_ref::<SleepRefused>().is_some() {
         return e;
     }
     "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
@@ -82,6 +95,7 @@ mod tests {
             let e = set(&sp, after).unwrap_err().to_string();
             assert_eq!(e, REFUSED);
             assert!(e.contains("Sonos app"));
+            assert!(set(&sp, after).unwrap_err().downcast_ref::<SleepRefused>().is_some(), "a refusal is its own type");
         }
         sp.refuse_sleep(false);
         assert_eq!(remaining(&sp).unwrap(), mins(30), "the refused calls changed nothing");

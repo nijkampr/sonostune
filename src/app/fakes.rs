@@ -229,7 +229,7 @@ impl Speaker for FakeSpeaker {
 
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> {
         if self.refuse_sleep.load(Ordering::SeqCst) {
-            return Err(Box::new(super::ports::SaidNo(super::sleep::REFUSED.into())));
+            return Err(Box::new(super::sleep::SleepRefused));
         }
         self.press(match after {
             Some(d) => format!("sleep {}", d.as_secs()),

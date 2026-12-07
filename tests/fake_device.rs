@@ -672,6 +672,7 @@ fn a_refused_sleep_timer_says_what_to_do_and_a_failed_read_is_never_a_no_timer()
     fake.set("refuse:ConfigureSleepTimer", "1");
     let e = sleep::set(&sp, Some(Duration::from_secs(60))).unwrap_err().to_string();
     assert_eq!(e, sleep::REFUSED);
+    assert!(sleep::set(&sp, Some(Duration::from_secs(60))).unwrap_err().downcast_ref::<sleep::SleepRefused>().is_some());
     assert_eq!(fake.get("SleepSent"), "00:10:00", "the refused call changed nothing");
     // an HTTP 500 with no UPnP code is a no as well
     fake.unset("refuse:ConfigureSleepTimer");

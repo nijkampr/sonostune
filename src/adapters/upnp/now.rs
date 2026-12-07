@@ -72,7 +72,7 @@ pub fn plain_sleep(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::
     if e.downcast_ref::<SoapError>().is_none() {
         return e;
     }
-    Box::new(SaidNo(crate::app::sleep::REFUSED.into()))
+    Box::new(crate::app::sleep::SleepRefused)
 }
 
 /// The same for asking how long is left.

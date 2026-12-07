@@ -122,7 +122,7 @@ sonostune undo                put back the sound from before the last change
 sonostune watch               print each change of the TV audio format
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
-sonostune sleep 30m          stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune play song.flac      play a file from this computer
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)

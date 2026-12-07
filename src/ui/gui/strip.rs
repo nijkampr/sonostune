@@ -119,7 +119,7 @@ impl Strip {
                             let res = sleep::set(&*sp, after);
                             let _ = answer_tx.send(match &res {
                                 Ok(_) => SleepAnswer::Set(after),
-                                Err(e) if e.to_string() == sleep::REFUSED => SleepAnswer::Refused,
+                                Err(e) if e.downcast_ref::<sleep::SleepRefused>().is_some() => SleepAnswer::Refused,
                                 // not reached: nothing changed, nothing to hide
                                 Err(_) => SleepAnswer::Failed,
                             });
@@ -270,18 +270,18 @@ impl Strip {
     fn sleep_menu(&self, ui: &mut egui::Ui, button: bool) -> Option<Option<Duration>> {
         let mut chosen = None;
         if button {
-        ui.menu_button(mono_sized("sleep", 11.5).color(if self.sleep.is_some() { ACCENT } else { PAPER }), |ui| {
-            for m in when::MENU_MINUTES {
-                if ui.button(when::menu_label(m)).clicked() {
-                    chosen = Some(Some(Duration::from_secs(m * 60)));
+            ui.menu_button(mono_sized("sleep", 11.5).color(if self.sleep.is_some() { ACCENT } else { PAPER }), |ui| {
+                for m in when::MENU_MINUTES {
+                    if ui.button(when::menu_label(m)).clicked() {
+                        chosen = Some(Some(Duration::from_secs(m * 60)));
+                        ui.close();
+                    }
+                }
+                if ui.button("Off").clicked() {
+                    chosen = Some(None);
                     ui.close();
                 }
-            }
-            if ui.button("Off").clicked() {
-                chosen = Some(None);
-                ui.close();
-            }
-        });
+            });
         }
         if let Some(left) = self.sleep {
             ui.label(mono_sized(format!("{} left", when::left(left)), 11.5));
