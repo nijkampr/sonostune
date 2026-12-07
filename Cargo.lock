@@ -3375,6 +3375,7 @@ dependencies = [
  "cpal",
  "ctrlc",
  "eframe",
+ "getrandom",
  "image",
  "rfd",
  "rustfft",

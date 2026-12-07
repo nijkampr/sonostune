@@ -4,6 +4,9 @@
 
 use std::cmp::Ordering;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use super::now::clean_text;
 
 /// The file types a speaker plays from this computer.
 pub const AUDIO_EXTENSIONS: &[&str] = &["flac", "mp3", "wav", "m4a", "aac", "aiff", "aif", "ogg"];
@@ -189,9 +192,68 @@ pub fn shuffle<T>(items: &mut [T], seed: u64) {
     }
 }
 
+/// What the speaker shows for a song: from the file's tags, or its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackInfo {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration: Option<Duration>,
+}
+
+impl TrackInfo {
+    /// Only the name of the file: the title is the name without its type, with
+    /// "_" read as a space.
+    pub fn from_file_name(path: &Path) -> TrackInfo {
+        let stem = path.file_stem().or_else(|| path.file_name()).map(|s| s.to_string_lossy().replace('_', " ")).unwrap_or_default();
+        let title = clean_text(&stem);
+        TrackInfo { title: if title.is_empty() { "audio".into() } else { title }, ..Default::default() }
+    }
+
+    /// The tags read from the file, cleaned of control characters; a title
+    /// that is missing or empty becomes the file's name.
+    pub fn with_tags(path: &Path, title: Option<&str>, artist: Option<&str>, album: Option<&str>, duration: Option<Duration>) -> TrackInfo {
+        let say = |s: Option<&str>| s.map(clean_text).unwrap_or_default();
+        let named = TrackInfo::from_file_name(path);
+        let title = say(title);
+        TrackInfo {
+            title: if title.is_empty() { named.title } else { title },
+            artist: say(artist),
+            album: say(album),
+            duration: duration.filter(|d| !d.is_zero()),
+        }
+    }
+}
+
+/// One song on its way into the speaker's queue: the address the speaker
+/// fetches it from, and how to show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueEntry {
+    pub uri: String,
+    pub info: TrackInfo,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_without_tags_is_shown_by_its_file_name() {
+        let i = TrackInfo::from_file_name(Path::new("/music/01_My_Song.flac"));
+        assert_eq!(i, TrackInfo { title: "01 My Song".into(), ..Default::default() });
+        assert_eq!(TrackInfo::from_file_name(Path::new("/music/.flac")).title, ".flac");
+        assert_eq!(TrackInfo::from_file_name(Path::new("")).title, "audio");
+    }
+
+    #[test]
+    fn tags_win_but_an_empty_title_falls_back_to_the_file_name() {
+        let p = Path::new("/m/a.mp3");
+        let i = TrackInfo::with_tags(p, Some(" Tom \u{1b}[31m& Jerry "), Some("The Band"), Some("Live"), Some(Duration::from_secs(201)));
+        assert_eq!((i.title.as_str(), i.artist.as_str(), i.album.as_str(), i.duration), ("Tom [31m& Jerry", "The Band", "Live", Some(Duration::from_secs(201))));
+        let blank = TrackInfo::with_tags(p, Some("   "), None, None, Some(Duration::ZERO));
+        assert_eq!(blank, TrackInfo { title: "a".into(), ..Default::default() });
+        assert_eq!(TrackInfo::with_tags(p, None, None, None, None).title, "a");
+    }
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)

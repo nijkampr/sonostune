@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 use std::time::Duration;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{AlarmClock, EventService, Events, MediaHost, Network, Served, Speaker, Store, Subscription};
+use super::ports::{AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Served, ServedList, Speaker, Store, Subscription, Tags};
+use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
 
@@ -35,6 +36,12 @@ pub struct FakeSpeaker {
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
+    queue: Mutex<Vec<QueueEntry>>,
+    /// What was done to the queue, in order ("clear", "add 3", "play queue").
+    queue_log: Mutex<Vec<String>>,
+    fail_add: AtomicBool,
+    fail_queue_size: AtomicBool,
+    fail_media: AtomicBool,
     alarms: Mutex<Vec<crate::domain::alarm::Alarm>>,
     alarm_rooms: Mutex<Vec<Player>>,
     alarm_unreadable: Mutex<usize>,
@@ -89,6 +96,11 @@ impl FakeSpeaker {
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
+            queue: Mutex::new(Vec::new()),
+            queue_log: Mutex::new(Vec::new()),
+            fail_add: AtomicBool::new(false),
+            fail_queue_size: AtomicBool::new(false),
+            fail_media: AtomicBool::new(false),
             alarms: Mutex::new(Vec::new()),
             alarm_rooms: Mutex::new(Vec::new()),
             alarm_unreadable: Mutex::new(0),
@@ -99,6 +111,30 @@ impl FakeSpeaker {
             cut_alarms: AtomicBool::new(false),
             fail_alarm_rooms: AtomicBool::new(false),
         }
+    }
+    /// Put `n` tracks of someone else's in the queue already.
+    pub fn fill_queue(&self, n: usize) {
+        *self.queue.lock().unwrap() = (0..n).map(|i| QueueEntry { uri: format!("x-file-cifs://nas/old/{i}.mp3"), info: TrackInfo { title: format!("Old {i}"), ..Default::default() } }).collect();
+    }
+    /// The queue as it is now.
+    pub fn queue(&self) -> Vec<QueueEntry> {
+        self.queue.lock().unwrap().clone()
+    }
+    /// What was done to the queue, in order.
+    pub fn queue_log(&self) -> Vec<String> {
+        self.queue_log.lock().unwrap().clone()
+    }
+    /// Adding to the queue fails.
+    pub fn fail_add(&self, on: bool) {
+        self.fail_add.store(on, Ordering::SeqCst)
+    }
+    /// Asking what is loaded fails, like a speaker that stopped answering.
+    pub fn fail_media(&self, on: bool) {
+        self.fail_media.store(on, Ordering::SeqCst)
+    }
+    /// Asking how big the queue is fails.
+    pub fn fail_queue_size(&self, on: bool) {
+        self.fail_queue_size.store(on, Ordering::SeqCst)
     }
     /// Say which unit leads the group that room `member` is in.
     pub fn set_coordinator(&self, member: &str, coordinator: &str) {
@@ -279,6 +315,9 @@ impl Speaker for FakeSpeaker {
         Ok(self.state().format)
     }
     fn media(&self) -> R<Media> {
+        if self.fail_media.load(Ordering::SeqCst) {
+            return Err("can't reach 192.0.2.49: timed out".into());
+        }
         Ok(self.media.lock().unwrap().clone())
     }
     fn set_media(&self, media: &Media) -> R<()> {
@@ -386,6 +425,33 @@ impl Speaker for FakeSpeaker {
             self.edit(|s| s.grouped_with = Vec::new());
         }
         Ok(())
+    }
+}
+
+impl QueueSpeaker for FakeSpeaker {
+    fn queue_size(&self) -> R<usize> {
+        if self.fail_queue_size.load(Ordering::SeqCst) {
+            return Err("Browse failed (HTTP 500)".into());
+        }
+        Ok(self.queue.lock().unwrap().len())
+    }
+    fn clear_queue(&self) -> R<()> {
+        self.queue.lock().unwrap().clear();
+        self.queue_log.lock().unwrap().push("clear".into());
+        Ok(())
+    }
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> {
+        if self.fail_add.load(Ordering::SeqCst) {
+            return Err("AddMultipleURIsToQueue failed (HTTP 500)".into());
+        }
+        self.queue.lock().unwrap().extend_from_slice(items);
+        self.queue_log.lock().unwrap().push(format!("add {}", items.len()));
+        Ok(())
+    }
+    fn play_queue(&self) -> R<()> {
+        self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
+        self.queue_log.lock().unwrap().push("play queue".into());
+        self.play()
     }
 }
 
@@ -501,11 +567,46 @@ impl Network for FakeNet {
 pub struct FakeHost {
     pub prefix: String,
     pub fail: bool,
+    /// Lists being served right now: one more for each `serve_list`, one fewer when it is dropped.
+    pub lists: Arc<AtomicUsize>,
+    /// Every file list that was served, in order.
+    pub served: Arc<Mutex<Vec<Vec<PathBuf>>>>,
 }
 
 impl Default for FakeHost {
     fn default() -> Self {
-        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false }
+        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false, lists: Arc::default(), served: Arc::default() }
+    }
+}
+
+impl FakeHost {
+    /// How many lists are being served right now.
+    pub fn lists_live(&self) -> usize {
+        self.lists.load(Ordering::SeqCst)
+    }
+}
+
+struct FakeServedList(Vec<String>, Arc<AtomicUsize>);
+
+impl ServedList for FakeServedList {
+    fn urls(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl Drop for FakeServedList {
+    fn drop(&mut self) {
+        self.1.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Tags made from the file name: "Artist of <name>" and a 3 minute length.
+pub struct FakeTags;
+
+impl Tags for FakeTags {
+    fn read(&self, file: &Path) -> TrackInfo {
+        let named = TrackInfo::from_file_name(file);
+        TrackInfo { artist: format!("Artist of {}", named.title), album: "Fake Album".into(), duration: Some(Duration::from_secs(180)), ..named }
     }
 }
 
@@ -530,6 +631,15 @@ impl FakeHost {
 }
 
 impl MediaHost for FakeHost {
+    fn serve_list(&self, files: &[PathBuf], _speaker: &str) -> R<Box<dyn ServedList>> {
+        if self.fail {
+            return Err("couldn't serve the file: no free port".into());
+        }
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        self.served.lock().unwrap().push(files.to_vec());
+        let urls = (0..files.len()).map(|i| format!("{}5000/secret/{i}.mp3", self.prefix)).collect();
+        Ok(Box::new(FakeServedList(urls, self.lists.clone())))
+    }
     fn serve_file(&self, file: &Path, _speaker: &str) -> R<Box<dyn Served>> {
         self.serve(&file.file_name().unwrap().to_string_lossy())
     }
