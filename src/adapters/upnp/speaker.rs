@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::discovery::{coordinator_of, group_mates, rooms_in, satellites, topology};
-use super::http::{soap, soap_error, Service, AVT, DEVICE, DIRECTORY, RENDER};
+use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, RENDER};
 use super::library;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
 use super::xml::{didl, didl_track, escape, tag};
@@ -24,6 +24,8 @@ pub struct UpnpSpeaker {
     /// What the room layout said about this room, and when we last asked. The
     /// layout is a large document and rarely changes, so it isn't fetched on every read.
     wired: Mutex<Option<(Instant, Layout)>>,
+    /// Whether the speaker has a line-in: asked once, the answer does not change.
+    line_in: Mutex<Option<bool>>,
 }
 
 /// What we take from the room layout: the satellites and the other rooms in
@@ -56,7 +58,7 @@ pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)>
 
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None) }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None) }
     }
 
     /// The room layout, from the cache when it's recent.
@@ -73,6 +75,22 @@ impl UpnpSpeaker {
         };
         *cache = Some((Instant::now(), known.clone()));
         known
+    }
+
+    /// Does this speaker have a line-in? A speaker that answers no (it has no such
+    /// service) does not. If it can't be reached we say yes for now and ask again
+    /// next time: hiding a rule for hardware someone has is worse than showing one they don't.
+    fn has_line_in(&self) -> bool {
+        let mut known = self.line_in.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = *known {
+            return k;
+        }
+        match self.call(AUDIO_IN, "GetAudioInputAttributes", "") {
+            Ok(_) => *known = Some(true),
+            Err(e) if soap_error(e.as_ref()).is_some() => *known = Some(false),
+            Err(_) => return true,
+        }
+        known.unwrap_or(true)
     }
 
     /// The layout is out of date once the group changes.
@@ -246,6 +264,7 @@ impl Speaker for UpnpSpeaker {
             surrounds: surround.is_some() && has_surrounds,
             height: height.is_some(),
             tv: night.is_some(),
+            line_in: self.has_line_in(),
         };
 
         if let Ok(b) = self.call(RENDER, "GetRoomCalibrationStatus", zero) {

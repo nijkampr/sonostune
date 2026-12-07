@@ -280,6 +280,8 @@ impl Live {
     /// Send `()` to `tx` whenever something changed.
     pub fn wake_on(&self, tx: Sender<()>) {
         if let Ok(mut list) = self.wakers.lock() {
+            // a window that went away leaves a sender nobody listens to: drop those now
+            list.retain(|old| old.send(()).is_ok());
             list.push(tx);
         }
     }

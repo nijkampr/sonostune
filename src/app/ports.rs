@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use crate::domain::auto::AutoFile;
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
 use crate::domain::tuning::{Field, Tuning};
@@ -118,6 +119,25 @@ impl std::fmt::Display for SaidNo {
 
 impl std::error::Error for SaidNo {}
 
+/// The answer when the loop for a room asks for its lock.
+pub enum LockOutcome {
+    /// Ours; dropping this lets go of it.
+    Got(Box<dyn Send>),
+    /// Something else in this very sonostune holds it (a measurement, or a loop still putting the sound back).
+    HeldHere,
+    /// Another sonostune holds it.
+    HeldElsewhere,
+}
+
+impl LockOutcome {
+    pub fn got(self) -> Option<Box<dyn Send>> {
+        match self {
+            LockOutcome::Got(g) => Some(g),
+            _ => None,
+        }
+    }
+}
+
 /// What the speaker can tell us about, without being asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventService {
@@ -207,6 +227,15 @@ pub trait Store: Send + Sync {
     fn saved_profiles(&self) -> Vec<String>;
     fn remember(&self, player: &Player);
     fn remembered(&self) -> Option<Player>;
+    /// The rules for switching profiles by themselves. None saved yet reads as no rules.
+    fn load_auto(&self) -> R<AutoFile>;
+    fn save_auto(&self, file: &AutoFile) -> R<()>;
+    /// Take the lock for the automatic-profiles loop of this room (a Sonos unit id), or say who holds it.
+    fn lock_auto(&self, room: &str) -> R<LockOutcome>;
+    /// Changes whenever the rules file does, so it is read again only then.
+    fn auto_version(&self) -> u64 {
+        0
+    }
 }
 
 /// Where measurements are kept (only with the `measure` feature).

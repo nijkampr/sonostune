@@ -109,9 +109,14 @@ impl eframe::App for App {
         }
         // closing mid-measurement: stop it, put the settings back, then close
         if let Phase::Ready(s) = &mut self.phase {
-            if ctx.input(|i| i.viewport().close_requested()) && s.measuring() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                s.stop_measuring_then_close();
+            if ctx.input(|i| i.viewport().close_requested()) {
+                if s.measuring() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    s.stop_measuring_then_close();
+                } else {
+                    // the sound from before an automatic switch comes back before the window goes
+                    s.finish_automatic();
+                }
             }
         }
 

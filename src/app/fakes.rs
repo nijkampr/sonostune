@@ -9,7 +9,8 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{About, AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use crate::domain::auto::AutoFile;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
@@ -38,6 +39,9 @@ pub struct FakeSpeaker {
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
+    fail_next_reads: AtomicUsize,
+    fail_all_writes: AtomicBool,
+    fail_writes_of: Mutex<Vec<Setting>>,
     queue: Mutex<Vec<QueueEntry>>,
     /// What was done to the queue, in order ("clear", "add 3", "play queue").
     queue_log: Mutex<Vec<String>>,
@@ -112,6 +116,9 @@ impl FakeSpeaker {
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
+            fail_next_reads: AtomicUsize::new(0),
+            fail_all_writes: AtomicBool::new(false),
+            fail_writes_of: Mutex::new(Vec::new()),
             queue: Mutex::new(Vec::new()),
             queue_log: Mutex::new(Vec::new()),
             fail_add: AtomicBool::new(false),
@@ -187,6 +194,22 @@ impl FakeSpeaker {
         self.fail_group_change.store(on, Ordering::SeqCst)
     }
     /// The speaker answers no to the sleep timer (set and read).
+    /// Every write to a setting fails.
+    pub fn fail_all_writes(&self, on: bool) {
+        self.fail_all_writes.store(on, Ordering::SeqCst)
+    }
+    /// Writes to this one setting fail.
+    pub fn clear_write_failures(&self) {
+        self.fail_all_writes.store(false, Ordering::SeqCst);
+        self.fail_writes_of.lock().unwrap().clear();
+    }
+    /// The next `n` reads of the whole state fail, then they work again.
+    pub fn fail_next_reads(&self, n: usize) {
+        self.fail_next_reads.store(n, Ordering::SeqCst);
+    }
+    pub fn fail_writes_of(&self, setting: Setting) {
+        self.fail_writes_of.lock().unwrap().push(setting);
+    }
     pub fn refuse_sleep(&self, on: bool) {
         self.refuse_sleep.store(on, Ordering::SeqCst)
     }
@@ -348,12 +371,18 @@ impl Speaker for FakeSpeaker {
         self.play()
     }
     fn read(&self) -> R<State> {
+        if self.fail_next_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return Err("GetBass failed (HTTP 500)".into());
+        }
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetBass failed (HTTP 500)".into());
         }
         Ok(self.state())
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {
+            return Err(format!("Set{} failed (HTTP 500)", setting.name()).into());
+        }
         let mut st = self.state.lock().unwrap();
         match (setting, value) {
             (Setting::Volume, Value::Level(v)) => st.volume = v,
@@ -617,6 +646,14 @@ pub struct MemStore {
     undo: Mutex<Option<Sound>>,
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
+    auto: Mutex<AutoFile>,
+    auto_saves: std::sync::atomic::AtomicU64,
+    pub auto_loads: std::sync::atomic::AtomicU64,
+    /// Reading the rules fails while this is set.
+    pub fail_auto_loads: AtomicBool,
+    locks: Arc<Mutex<Vec<String>>>,
+    /// Rooms another sonostune is pretending to hold.
+    pub foreign: Mutex<Vec<String>>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
     /// Sentences for saved files that can't be read, as the real store reports them.
@@ -672,6 +709,38 @@ impl Store for MemStore {
     }
     fn remembered(&self) -> Option<Player> {
         self.remembered.lock().unwrap().clone()
+    }
+    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        if self.foreign.lock().unwrap().iter().any(|r| r == room) {
+            return Ok(LockOutcome::HeldElsewhere);
+        }
+        let mut held = self.locks.lock().unwrap();
+        if held.iter().any(|r| r == room) {
+            return Ok(LockOutcome::HeldHere);
+        }
+        held.push(room.to_string());
+        struct Guard(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(LockOutcome::Got(Box::new(Guard(self.locks.clone(), room.to_string()))))
+    }
+    fn auto_version(&self) -> u64 {
+        self.auto_saves.load(Ordering::SeqCst)
+    }
+    fn load_auto(&self) -> R<AutoFile> {
+        self.auto_loads.fetch_add(1, Ordering::SeqCst);
+        if self.fail_auto_loads.load(Ordering::SeqCst) {
+            return Err("can't read auto.txt".into());
+        }
+        Ok(self.auto.lock().unwrap().clone())
+    }
+    fn save_auto(&self, file: &AutoFile) -> R<()> {
+        self.auto_saves.fetch_add(1, Ordering::SeqCst);
+        *self.auto.lock().unwrap() = file.clone();
+        Ok(())
     }
 }
 
@@ -864,6 +933,44 @@ impl super::ports::CurveStore for MemStore {
     fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
         let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();
         found.ok_or_else(|| format!("can't find the measurement {}", path.display()).into())
+    }
+}
+
+/// The time of day, fixed by a test.
+pub struct FixedWall(std::sync::atomic::AtomicU16);
+
+impl FixedWall {
+    pub fn at(minute: u16) -> Self {
+        FixedWall(std::sync::atomic::AtomicU16::new(minute))
+    }
+}
+
+impl super::auto::Wall for FixedWall {
+    fn minute(&self) -> u16 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// A wake-up that always says "something changed" after a moment, and can move a
+/// clock along each time, so a test lets minutes pass without waiting for them.
+#[derive(Default)]
+pub struct FakeWake {
+    pub clock: Option<(FakeClock, Duration)>,
+}
+
+impl FakeWake {
+    pub fn advancing(clock: &FakeClock, step: Duration) -> Self {
+        FakeWake { clock: Some((clock.clone(), step)) }
+    }
+}
+
+impl super::auto::Wake for FakeWake {
+    fn wait(&mut self, _max: Duration) -> bool {
+        if let Some((clock, step)) = &self.clock {
+            clock.advance(*step);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        true
     }
 }
 

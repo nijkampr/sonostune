@@ -170,30 +170,6 @@ pub fn when_label(unix: u64, offset_s: i64) -> String {
     format!("{d:02} {} {:02}:{:02}", MON[(m - 1) as usize], secs / 3600, secs % 3600 / 60)
 }
 
-/// The local UTC offset in seconds, from `date +%z` (e.g. +0100). 0 if that fails.
-pub fn local_offset() -> i64 {
-    std::process::Command::new("date")
-        .arg("+%z")
-        .output()
-        .ok()
-        .and_then(|o| parse_offset(String::from_utf8_lossy(&o.stdout).trim()))
-        .unwrap_or(0)
-}
-
-fn parse_offset(s: &str) -> Option<i64> {
-    let (sign, rest) = match s.as_bytes().first()? {
-        b'+' => (1, &s[1..]),
-        b'-' => (-1, &s[1..]),
-        _ => return None,
-    };
-    if rest.len() != 4 {
-        return None;
-    }
-    let h: i64 = rest[..2].parse().ok()?;
-    let m: i64 = rest[2..].parse().ok()?;
-    Some(sign * (h * 3600 + m * 60))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,14 +181,6 @@ mod tests {
         assert_eq!(when_label(1_796_632_800, 3600), "07 DEC 09:40");
         // leap day
         assert_eq!(when_label(1_709_164_800, 0), "29 FEB 00:00");
-    }
-
-    #[test]
-    fn offsets_parse() {
-        assert_eq!(parse_offset("+0100"), Some(3600));
-        assert_eq!(parse_offset("-0530"), Some(-(5 * 3600 + 30 * 60)));
-        assert_eq!(parse_offset("CET"), None);
-        assert_eq!(parse_offset(""), None);
     }
 
     #[test]
