@@ -20,8 +20,13 @@ use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
 use sonostune::app::live::{Clock, Watcher, NO_LIVE, SAFETY};
 use sonostune::app::playback::{self, Action};
+use sonostune::adapters::fileserver::LocalServer;
+use sonostune::adapters::tags::FileTags;
+use sonostune::app::alarms;
+use sonostune::app::queue::{self, Mode};
 use sonostune::app::sleep;
-use sonostune::app::ports::{EventService, Events, Network, Speaker, Subscription};
+use sonostune::domain::tracklist::TrackInfo;
+use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
@@ -157,6 +162,8 @@ fn defaults() -> HashMap<String, String> {
         ("RelTime", "NOT_IMPLEMENTED"),
         ("TrackDuration", "NOT_IMPLEMENTED"),
         ("SleepTimer", ""),
+        ("Alarms", "<Alarms></Alarms>"),
+        ("NextAlarm", "40"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -229,7 +236,7 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     if r.read_line(&mut line).is_err() {
         return;
     }
-    let (mut len, mut action) = (0usize, String::new());
+    let (mut len, mut action, mut soap_header) = (0usize, String::new(), String::new());
     let mut heads: HashMap<String, String> = HashMap::new();
     loop {
         let mut h = String::new();
@@ -245,12 +252,17 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
         }
         if low.starts_with("soapaction:") {
             action = h.rsplit('#').next().unwrap_or("").trim().trim_matches('"').to_string();
+            soap_header = h.trim().to_string();
         }
     }
     let mut body = vec![0u8; len];
     let _ = r.read_exact(&mut body);
     let body = String::from_utf8_lossy(&body).to_string();
 
+    // the request line and SOAP header of each alarm call, so a test can see the control path and service used
+    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm") {
+        store.lock().unwrap().insert(format!("req:{action}"), format!("{} | {}", line.trim(), soap_header));
+    }
     let mut parts = line.split_whitespace();
     let (verb, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     if verb == "SUBSCRIBE" || verb == "UNSUBSCRIBE" {
@@ -260,7 +272,9 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     }
 
     let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
-        (200, "<root><device><roomName>Fake Room</roomName><UDN>uuid:RINCON_FAKE01400</UDN></device></root>".to_string())
+        // which unit answers can be changed: a test can ask the sub (or any other unit of the room) instead of the main one
+        let udn = store.lock().unwrap().get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into());
+        (200, format!("<root><device><roomName>Fake Room</roomName><UDN>uuid:{udn}</UDN></device></root>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -356,6 +370,11 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "Pause" | "Next" | "Previous" | "Seek" if s.get("TrackURI").is_some_and(|u| u.starts_with("x-sonos-htastream:")) => return Err(701),
         "Pause" => put(s, "TransportState", "PAUSED_PLAYBACK".into()),
         "Next" | "Previous" => put(s, "Pressed", action.to_lowercase()),
+        "Seek" if arg("Unit")? == "TRACK_NR" => {
+            let target = arg("Target")?;
+            s.insert("QueueCalls".into(), format!("{},SeekTrack:{target}", s.get("QueueCalls").cloned().unwrap_or_default()));
+            String::new()
+        }
         "Seek" => {
             if arg("Unit")? != "REL_TIME" {
                 return Err(710);
@@ -371,6 +390,67 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             put(s, "SleepTimer", wanted)
         }
         "GetRemainingSleepTimerDuration" => format!("<RemainingSleepTimerDuration>{}</RemainingSleepTimerDuration>", get(s, "SleepTimer")?),
+        // the speaker's queue: sizes and calls are kept for the tests to read
+        "Browse" => {
+            s.insert("body:Browse".into(), body.to_string());
+            format!(
+            "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
+            s.get("QueueSize").cloned().unwrap_or_else(|| "0".into())
+            )
+        }
+        "RemoveAllTracksFromQueue" => {
+            log_queue(s, action, body, 0);
+            put(s, "QueueSize", "0".into())
+        }
+        "AddURIToQueue" | "AddMultipleURIsToQueue" => {
+            let n: usize = if action == "AddURIToQueue" { 1 } else { arg("NumberOfURIs")?.parse().map_err(|_| 402u16)? };
+            log_queue(s, action, body, n);
+            let size: usize = s.get("QueueSize").and_then(|v| v.parse().ok()).unwrap_or(0);
+            put(s, "QueueSize", (size + n).to_string())
+        }
+        "ListAlarms" if s.contains_key("refuse:ListAlarms") => return Err(701),
+        "ListAlarms" => format!(
+            "<CurrentAlarmList>{}</CurrentAlarmList><CurrentAlarmListVersion>RINCON_FAKE01400:7</CurrentAlarmListVersion>",
+            escape(&get(s, "Alarms")?)
+        ),
+        "CreateAlarm" | "UpdateAlarm" if s.contains_key(&format!("refuse:{action}")) => return Err(701),
+        // every field must be there, as on the speaker; text is unescaped once from the request and escaped once into the attribute
+        "CreateAlarm" | "UpdateAlarm" => {
+            s.insert(format!("body:{action}"), body.to_string());
+            let id = if action == "CreateAlarm" { s.get("NextAlarm").cloned().ok_or(402u16)? } else { arg("ID")? };
+            let field = |name: &str| -> Result<String, u16> { Ok(escape(&unescape(&arg(name)?))) };
+            let element = format!(
+                r#"<Alarm ID="{id}" StartTime="{}" Duration="{}" Recurrence="{}" Enabled="{}" RoomUUID="{}" ProgramURI="{}" ProgramMetaData="{}" PlayMode="{}" Volume="{}" IncludeLinkedZones="{}"/>"#,
+                field("StartLocalTime")?,
+                field("Duration")?,
+                field("Recurrence")?,
+                field("Enabled")?,
+                field("RoomUUID")?,
+                field("ProgramURI")?,
+                field("ProgramMetaData")?,
+                field("PlayMode")?,
+                field("Volume")?,
+                field("IncludeLinkedZones")?
+            );
+            let mut list = get(s, "Alarms")?;
+            if action == "CreateAlarm" {
+                list = list.replace("</Alarms>", &format!("{element}</Alarms>"));
+                s.insert("NextAlarm".into(), (id.parse::<u64>().unwrap_or(0) + 1).to_string());
+                s.insert("Alarms".into(), list);
+                format!("<AssignedID>{id}</AssignedID>")
+            } else {
+                let (a, b) = alarm_span(&list, &id).ok_or(804u16)?;
+                list.replace_range(a..b, &element);
+                put(s, "Alarms", list)
+            }
+        }
+        "DestroyAlarm" => {
+            s.insert("body:DestroyAlarm".into(), body.to_string());
+            let mut list = get(s, "Alarms")?;
+            let (a, b) = alarm_span(&list, &arg("ID")?).ok_or(804u16)?;
+            list.replace_range(a..b, "");
+            put(s, "Alarms", list)
+        }
         "Stop" => put(s, "TransportState", "STOPPED".into()),
         "SetVolume" => put(s, "Volume", arg("DesiredVolume")?),
         "SetBass" => put(s, "Bass", arg("DesiredBass")?),
@@ -395,12 +475,26 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
     })
 }
 
+/// Remember a queue action: "Action:count" in order, and every body sent.
+fn log_queue(s: &mut HashMap<String, String>, action: &str, body: &str, n: usize) {
+    let calls = s.get("QueueCalls").cloned().unwrap_or_default();
+    s.insert("QueueCalls".into(), format!("{calls},{action}:{n}"));
+    let bodies = s.get("QueueBodies").cloned().unwrap_or_default();
+    s.insert("QueueBodies".into(), format!("{bodies}\n{body}"));
+}
+
+/// Where the alarm with this number sits in the fake's list.
+fn alarm_span(list: &str, id: &str) -> Option<(usize, usize)> {
+    let a = list.find(&format!("<Alarm ID=\"{id}\" "))?;
+    Some((a, a + list[a..].find("/>")? + 2))
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }
 
 fn put(s: &mut HashMap<String, String>, k: &str, v: String) -> String {
@@ -967,6 +1061,9 @@ mod measuring {
         fn serve_bytes(&self, _: &str, _: Vec<u8>, _: &str) -> sonostune::R<Box<dyn Served>> {
             panic!("nothing should be served")
         }
+        fn serve_list(&self, _: &[PathBuf], _: &str) -> sonostune::R<Box<dyn sonostune::app::ports::ServedList>> {
+            panic!("nothing should be served")
+        }
         fn url_prefix(&self, _: &str) -> Option<String> {
             None
         }
@@ -1024,6 +1121,397 @@ mod measuring {
         assert_eq!(e, "Couldn't check whether Fake Room is grouped with other rooms. Check the network, then try again.");
         assert_eq!(*f.store.lock().unwrap(), before);
     }
+}
+
+// the speaker's own queue, over real SOAP, with the real file server on this computer
+
+struct Songs(PathBuf);
+
+impl Songs {
+    fn new(name: &str, n: usize) -> Songs {
+        let dir = std::env::temp_dir().join(format!("sonostune-queue-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..n {
+            std::fs::write(dir.join(format!("{:02} Song {i}.mp3", i + 1)), format!("not really music {i}")).unwrap();
+        }
+        Songs(dir)
+    }
+    fn files(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().path()).collect();
+        v.sort();
+        v
+    }
+}
+
+impl Drop for Songs {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn calls(fake: &Fake) -> Vec<String> {
+    fake.get("QueueCalls").split(',').filter(|c| !c.is_empty()).map(String::from).collect()
+}
+
+/// The addresses in the first AddMultipleURIsToQueue (or the one AddURIToQueue) the speaker was sent.
+fn sent_uris(fake: &Fake) -> Vec<String> {
+    let bodies = fake.get("QueueBodies");
+    let body = bodies.split('\n').find(|b| b.contains("EnqueuedURI")).unwrap();
+    let raw = inner(body, "EnqueuedURIs").or_else(|| inner(body, "EnqueuedURI")).unwrap();
+    unescape(&raw).split(' ').map(String::from).collect()
+}
+
+/// A plain GET to our own file server, the way the speaker fetches a song.
+fn fetch(url: &str) -> (u16, Vec<u8>) {
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host, path) = rest.split_once('/').unwrap();
+    let mut s = TcpStream::connect(host).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    let code = String::from_utf8_lossy(&out).split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4).unwrap_or(out.len());
+    (code, out[at..].to_vec())
+}
+
+#[test]
+fn replacing_the_queue_sends_remove_all_then_the_songs_then_the_queue_source_then_play() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("replace", 3), fake.speaker());
+    fake.set("QueueSize", "7");
+    let ask = queue::prepare(&sp, Mode::Replace, false).unwrap().expect("a question for a queue with 7 tracks");
+    let browse = fake.get("body:Browse");
+    assert!(browse.contains("<ObjectID>Q:0</ObjectID>") && browse.contains("<Filter>*</Filter>"), "the same Browse SoCo sends for the queue: {browse}");
+    assert_eq!(ask.question(), "This replaces the queue in Fake Room (7 tracks). Go on? [y/N]");
+    assert!(fake.get("QueueCalls").is_empty(), "asking changes nothing");
+
+    let player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Replace).unwrap();
+    assert_eq!(calls(&fake), ["RemoveAllTracksFromQueue:0", "AddMultipleURIsToQueue:3", "SeekTrack:1"]);
+    assert_eq!(fake.get("QueueSize"), "3");
+    assert_eq!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(player.started(), "Put 3 tracks in the queue in Fake Room and started it.");
+
+    let body = fake.get("QueueBodies");
+    assert!(body.contains("<NumberOfURIs>3</NumberOfURIs>") && body.contains("<EnqueueAsNext>0</EnqueueAsNext>"), "{body}");
+    assert!(body.contains("<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>"), "{body}");
+    // the names the Sonos app shows come from the files (these have no tags: the file name)
+    let metas = unescape(&inner(body.split('\n').find(|b| b.contains("AddMultiple") || b.contains("EnqueuedURIs")).unwrap(), "EnqueuedURIsMetaData").unwrap());
+    assert!(metas.contains("<dc:title>01 Song 0</dc:title>") && metas.contains("<dc:title>03 Song 2</dc:title>"), "{metas}");
+
+    // the speaker can fetch each song from this computer, and only by the address it was given
+    let uris = sent_uris(&fake);
+    assert_eq!(uris.len(), 3);
+    assert_eq!(fetch(&uris[0]), (200, b"not really music 0".to_vec()));
+    assert_eq!(fetch(&uris[2]), (200, b"not really music 2".to_vec()));
+    assert_eq!(fetch(&uris[0].replace("/0.mp3", "/1.mp3")).1, b"not really music 1");
+    assert_eq!(fetch(&uris[0].replace("/0.mp3", "/9.mp3")).0, 404);
+    let token = uris[0].rsplit('/').nth(1).unwrap();
+    assert_eq!(fetch(&uris[0].replace(token, &"0".repeat(32))).0, 404);
+
+    // and stops when we do
+    drop(player);
+    let host = uris[0].strip_prefix("http://").unwrap().split('/').next().unwrap().to_string();
+    let gone = (0..50).any(|_| {
+        thread::sleep(Duration::from_millis(50));
+        TcpStream::connect(&host).is_err()
+    });
+    assert!(gone, "the file server must stop with the player");
+}
+
+#[test]
+fn songs_go_in_batches_of_sixteen() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("batches", 40), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddMultipleURIsToQueue:16", "AddMultipleURIsToQueue:16", "AddMultipleURIsToQueue:8"]);
+    assert_eq!(fake.get("QueueSize"), "40");
+
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("batches17", 17), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddMultipleURIsToQueue:16", "AddURIToQueue:1"]);
+
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("one", 1), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddURIToQueue:1"]);
+    assert!(fake.get("QueueBodies").contains("<EnqueuedURI>http://127.0.0.1:"), "{}", fake.get("QueueBodies"));
+}
+
+#[test]
+fn adding_changes_nothing_but_the_end_of_the_queue() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("add", 2), fake.speaker());
+    fake.set("QueueSize", "4");
+    fake.set("MediaURI", "x-sonos-htastream:RINCON_FAKE01400:spdif");
+    fake.set("TransportState", "PLAYING");
+    assert_eq!(queue::prepare(&sp, Mode::Add, false).unwrap(), None);
+    let player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddMultipleURIsToQueue:2"], "no remove, no source change, no play");
+    assert_eq!(fake.get("QueueSize"), "6");
+    assert_eq!(fake.get("MediaURI"), "x-sonos-htastream:RINCON_FAKE01400:spdif");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(player.started(), "Added 2 tracks to the end of the queue in Fake Room. What was playing carries on.");
+}
+
+#[test]
+fn an_empty_queue_is_replaced_without_a_question() {
+    let fake = Fake::start();
+    assert_eq!(queue::prepare(&fake.speaker(), Mode::Replace, false).unwrap(), None);
+}
+
+/// Tags that try to break out of the metadata.
+struct Mischief;
+
+impl Tags for Mischief {
+    fn read(&self, _file: &std::path::Path) -> TrackInfo {
+        TrackInfo { title: "a</dc:title><evil/> & \"b\"".into(), artist: "R&B <x>".into(), album: "it's".into(), duration: Some(Duration::from_secs(61)) }
+    }
+}
+
+#[test]
+fn markup_in_a_title_is_escaped_in_the_metadata_and_again_in_the_envelope() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("escape", 1), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &Mischief, &songs.files(), Mode::Add).unwrap();
+    let body = fake.get("QueueBodies");
+    assert!(!body.contains("<evil/>") && !body.contains("<DIDL-Lite") && !body.contains("<x>"), "raw markup reached the envelope: {body}");
+    let once = unescape(&inner(&body, "EnqueuedURIMetaData").unwrap());
+    assert!(once.starts_with("<DIDL-Lite ") && !once.contains("<evil/>") && !once.contains("<x>"), "raw markup reached the DIDL: {once}");
+    assert!(once.contains("duration=\"0:01:01\"") && once.contains("protocolInfo=\"http-get:*:audio/mpeg:*\""), "{once}");
+    // every text is back as it was written
+    let title = once.split("<dc:title>").nth(1).unwrap().split("</dc:title>").next().unwrap();
+    assert_eq!(unescape(title), "a</dc:title><evil/> & \"b\"");
+    assert!(once.contains("<dc:creator>R&amp;B &lt;x&gt;</dc:creator>"), "{once}");
+}
+
+#[test]
+fn a_speaker_that_says_no_to_the_queue_is_put_in_plain_words() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("no", 2), fake.speaker());
+    fake.set("fail:AddMultipleURIsToQueue", "1");
+    let e = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Replace).err().unwrap().to_string();
+    assert!(e.contains("emptied") && e.contains("said no to adding songs") && e.contains("Sonos app"), "{e}");
+    assert_ne!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0", "the speaker was not switched to a queue with nothing in it");
+
+    fake.unset("fail:AddMultipleURIsToQueue");
+    fake.set("fail:Browse", "1");
+    let e = queue::prepare(&sp, Mode::Replace, false).unwrap_err().to_string();
+    assert!(e.contains("Couldn't see what is in the queue") && e.contains("try again"), "{e}");
+    assert!(queue::prepare(&sp, Mode::Replace, true).unwrap().is_none(), "--yes doesn't need the size");
+}
+
+#[test]
+fn the_takeover_check_reads_the_source_over_soap() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("watch", 2), fake.speaker());
+    let mut player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Replace).unwrap();
+    assert_eq!(player.poll(&sp).unwrap(), queue::QStep::Same);
+    fake.set("MediaURI", "x-sonos-spotify:abc");
+    assert_eq!(player.poll(&sp).unwrap(), queue::QStep::Same);
+    assert!(player.poll(&sp).unwrap().is_over());
+    assert_eq!(fake.get("TransportState"), "PLAYING", "their music is left alone");
+}
+
+// ---- alarms ----
+
+/// A chime alarm, and a playlist the Sonos app made (its metadata is XML with an & in the title).
+fn app_alarms() -> (String, String) {
+    let meta = r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="1006206cplaylist%3a3" parentID="" restricted="true"><dc:title>Rise &amp; Shine</dc:title></item></DIDL-Lite>"#;
+    let list = format!(
+        r#"<Alarms><Alarm ID="14" StartTime="07:00:00" Duration="02:00:00" Recurrence="DAILY" Enabled="1" RoomUUID="RINCON_FAKE01400" ProgramURI="x-rincon-buzzer:0" ProgramMetaData="" PlayMode="SHUFFLE_NOREPEAT" Volume="25" IncludeLinkedZones="0"/><Alarm ID="3" StartTime="06:45:00" Duration="00:30:00" Recurrence="ON_12345" Enabled="1" RoomUUID="RINCON_KITCHEN" ProgramURI="x-rincon-cpcontainer:1006206cplaylist%3a3" ProgramMetaData="{}" PlayMode="NORMAL" Volume="12" IncludeLinkedZones="1"/></Alarms>"#,
+        escape(meta)
+    );
+    (list, meta.to_string())
+}
+
+#[test]
+fn alarms_are_listed_from_the_speakers_own_escaped_list_with_room_names() {
+    let f = Fake::start();
+    f.set("Layout", &grouped_layout(&f.addr));
+    f.set("Alarms", &app_alarms().0);
+    let sp = f.speaker();
+    // the fake answers every second connection chunked: both encodings must read the same
+    for _ in 0..2 {
+        let l = alarms::list(&sp, sp.player()).unwrap();
+        assert_eq!(l.unreadable, 0);
+        let shown: Vec<(&str, Option<&str>, String)> = l.rows.iter().map(|r| (r.alarm.id.as_str(), r.room.as_deref(), r.summary())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("14", None, "07:00, Every day, the Sonos chime at volume 25".to_string()),
+                ("3", Some("Kitchen"), "06:45, Mon to Fri, Rise & Shine at volume 12, in Kitchen".to_string()),
+            ]
+        );
+    }
+    let req = f.get("req:ListAlarms");
+    assert!(req.starts_with("POST /AlarmClock/Control HTTP/1.1"), "{req}");
+    assert!(req.contains(r#""urn:schemas-upnp-org:service:AlarmClock:1#ListAlarms""#), "{req}");
+}
+
+#[test]
+fn an_odd_list_never_stops_the_good_alarms_showing() {
+    let f = Fake::start();
+    f.set("Alarms", r#"<Alarms><Alarm StartTime="07:00:00"/><Alarm ID="9" StartTime="soon" Recurrence="ON_9" Volume="loud" RoomUUID="RINCON_FAKE01400"/></Alarms>"#);
+    let l = alarms::list(&f.speaker(), &f.player()).unwrap();
+    assert_eq!(l.unreadable, 1);
+    assert_eq!(l.rows.len(), 1);
+    assert_eq!(l.rows[0].summary(), "soon, On its own schedule (ON_9), nothing we can name");
+    f.set("Alarms", "");
+    assert_eq!(alarms::list(&f.speaker(), &f.player()).unwrap().rows.len(), 0);
+}
+
+#[test]
+fn an_alarm_is_created_with_every_field_and_shows_up_in_the_list() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    let days = sonostune::domain::alarm::Recurrence::parse_typed("mon,wed,fri").unwrap();
+    let time = sonostune::domain::alarm::TimeOfDay::parse_typed("7:30").unwrap();
+    let said = alarms::add(&sp, sp.player(), time, &days, 20).unwrap();
+    assert_eq!(said, "added alarm 40: 07:30, Mon, Wed and Fri, the Sonos chime at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
+    let body = f.get("body:CreateAlarm");
+    for (tag, want) in [
+        ("StartLocalTime", "07:30:00"),
+        ("Duration", "01:00:00"),
+        ("Recurrence", "ON_135"),
+        ("Enabled", "1"),
+        ("RoomUUID", "RINCON_FAKE01400"),
+        ("ProgramURI", "x-rincon-buzzer:0"),
+        ("ProgramMetaData", ""),
+        ("PlayMode", "NORMAL"),
+        ("Volume", "20"),
+        ("IncludeLinkedZones", "0"),
+    ] {
+        assert_eq!(inner(&body, tag).as_deref(), Some(want), "{tag} in {body}");
+    }
+    assert!(!body.contains("<ID>"), "a new alarm has no number yet");
+    let req = f.get("req:CreateAlarm");
+    assert!(req.starts_with("POST /AlarmClock/Control HTTP/1.1") && req.contains("AlarmClock:1#CreateAlarm"), "{req}");
+    let l = alarms::list(&sp, sp.player()).unwrap();
+    assert_eq!(l.rows.len(), 1);
+    assert_eq!(l.rows[0].alarm.id, "40");
+    assert_eq!(l.rows[0].summary(), "07:30, Mon, Wed and Fri, the Sonos chime at volume 20");
+    // the next one gets the next number
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Once, 5).unwrap();
+    assert_eq!(alarms::list(&sp, sp.player()).unwrap().rows.len(), 2);
+    assert!(f.get("Alarms").contains(r#"ID="41""#));
+}
+
+#[test]
+fn turning_an_alarm_off_sends_everything_else_back_as_it_was() {
+    let f = Fake::start();
+    f.set("Layout", &grouped_layout(&f.addr));
+    let (list, meta) = app_alarms();
+    f.set("Alarms", &list);
+    let sp = f.speaker();
+    assert_eq!(alarms::set_enabled(&sp, "3", false).unwrap(), "alarm 3 (06:45, Mon to Fri) is now off.");
+    let body = f.get("body:UpdateAlarm");
+    assert_eq!(inner(&body, "ID").as_deref(), Some("3"));
+    assert_eq!(inner(&body, "Enabled").as_deref(), Some("0"));
+    assert_eq!(unescape(&inner(&body, "ProgramMetaData").unwrap()), meta, "the metadata comes back byte for byte");
+    assert_eq!(inner(&body, "ProgramURI").as_deref(), Some("x-rincon-cpcontainer:1006206cplaylist%3a3"));
+    assert_eq!(inner(&body, "IncludeLinkedZones").as_deref(), Some("1"));
+    assert_eq!(inner(&body, "Recurrence").as_deref(), Some("ON_12345"));
+    assert_eq!(inner(&body, "RoomUUID").as_deref(), Some("RINCON_KITCHEN"));
+    assert_eq!(inner(&body, "StartLocalTime").as_deref(), Some("06:45:00"));
+    assert_eq!(f.get("Alarms"), list.replacen(r#"ID="3" StartTime="06:45:00" Duration="00:30:00" Recurrence="ON_12345" Enabled="1""#, r#"ID="3" StartTime="06:45:00" Duration="00:30:00" Recurrence="ON_12345" Enabled="0""#, 1));
+    assert!(f.get("req:UpdateAlarm").starts_with("POST /AlarmClock/Control HTTP/1.1"));
+    assert_eq!(alarms::set_enabled(&sp, "3", true).unwrap(), "alarm 3 (06:45, Mon to Fri) is now on.");
+    assert_eq!(f.get("Alarms"), list, "on again is exactly what it was");
+}
+
+#[test]
+fn an_alarm_is_removed_and_only_that_one() {
+    let f = Fake::start();
+    f.set("Alarms", &app_alarms().0);
+    let sp = f.speaker();
+    assert_eq!(alarms::remove(&sp, "14").unwrap(), "removed alarm 14 (07:00, Every day)");
+    assert_eq!(inner(&f.get("body:DestroyAlarm"), "ID").as_deref(), Some("14"));
+    assert!(f.get("req:DestroyAlarm").contains("AlarmClock:1#DestroyAlarm"));
+    let ids: Vec<String> = alarms::list(&sp, sp.player()).unwrap().rows.iter().map(|r| r.alarm.id.clone()).collect();
+    assert_eq!(ids, ["3"]);
+}
+
+#[test]
+fn an_unknown_alarm_number_is_refused_before_anything_is_sent() {
+    let f = Fake::start();
+    f.set("Alarms", &app_alarms().0);
+    let sp = f.speaker();
+    let e = alarms::remove(&sp, "99").unwrap_err().to_string();
+    assert_eq!(e, "There is no alarm 99. Run sonostune alarm list to see the alarms.");
+    assert!(alarms::set_enabled(&sp, "99", true).is_err());
+    assert_eq!(f.get("body:DestroyAlarm"), "");
+    assert_eq!(f.get("body:UpdateAlarm"), "");
+}
+
+#[test]
+fn a_speaker_that_says_no_to_alarms_changes_nothing_and_says_what_to_do() {
+    let f = Fake::start();
+    let (list, _) = app_alarms();
+    f.set("Alarms", &list);
+    let sp = f.speaker();
+    let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
+    f.set("refuse:CreateAlarm", "1");
+    f.set("refuse:UpdateAlarm", "1");
+    for e in [
+        alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap_err(),
+        alarms::set_enabled(&sp, "14", false).unwrap_err(),
+    ] {
+        assert_eq!(e.to_string(), alarms::CANT_CHANGE);
+    }
+    // a flaky moment (HTTP 500 with no UPnP code) is also a no, not a silent success
+    f.unset("refuse:CreateAlarm");
+    f.set("fail:DestroyAlarm", "1");
+    assert_eq!(alarms::remove(&sp, "14").unwrap_err().to_string(), alarms::CANT_CHANGE);
+    assert_eq!(f.get("Alarms"), list, "no alarm was made, changed or removed");
+    f.set("refuse:ListAlarms", "1");
+    assert_eq!(alarms::list(&sp, sp.player()).unwrap_err().to_string(), alarms::CANT_LIST);
+    assert!(sp.alarms().is_err());
+}
+
+#[test]
+fn a_speaker_that_cannot_be_reached_says_to_check_the_wifi_for_alarms() {
+    let dead = UpnpSpeaker::new(Player { address: "127.0.0.1:1".into(), uuid: "RINCON_X".into(), room: "Den".into() });
+    let wifi = "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.";
+    assert_eq!(alarms::list(&dead, dead.player()).unwrap_err().to_string(), wifi);
+    assert_eq!(alarms::remove(&dead, "1").unwrap_err().to_string(), wifi);
+    let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
+    assert_eq!(alarms::add(&dead, dead.player(), time, &sonostune::domain::alarm::Recurrence::Once, 20).unwrap_err().to_string(), wifi);
+}
+
+#[test]
+fn an_alarm_belongs_to_the_rooms_main_unit_even_when_the_sub_answered() {
+    let f = Fake::start();
+    // the address we were given is the sub's: it describes itself as RINCON_SUB, a hidden part of the room
+    f.set("UDN", "RINCON_SUB");
+    let sp = f.speaker();
+    assert_eq!((sp.player().uuid.as_str(), sp.player().room.as_str()), ("RINCON_FAKE01400", "Fake Room"), "connect picks the visible main unit");
+    let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap();
+    assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "not RINCON_SUB");
+    let l = alarms::list(&sp, sp.player()).unwrap();
+    assert_eq!(l.rows[0].room, None, "it is this room's alarm");
+}
+
+#[test]
+fn a_room_playing_in_a_group_gets_its_own_alarm_not_the_group_leaders() {
+    let f = Fake::start();
+    let addr = &f.addr;
+    f.set(
+        "Layout",
+        &format!(
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+        ),
+    );
+    let sp = f.speaker();
+    assert_eq!(sp.player().uuid, "RINCON_FAKE01400");
+    let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Weekdays, 20).unwrap();
+    assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "the alarm is for this room, the group leader is Kitchen");
+    assert_eq!(inner(&f.get("body:CreateAlarm"), "IncludeLinkedZones").as_deref(), Some("0"));
 }
 
 mod live_updates {

@@ -18,17 +18,21 @@ ctrlc = { version = "3", features = ["termination"] }
 # album art in the window: only the two picture kinds Sonos serves
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 rfd = { version = "0.18.0", optional = true }
+getrandom = "0.4"
 rustfft = { version = "6.4.1", optional = true }
+# song tags and lengths for the speaker's queue; the spectrum view decodes with it too
 symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac", "wav"], optional = true }
 
 [features]
-default = ["gui", "measure"]
+# song titles, artists and lengths read from the files for the speaker's queue (without it, the file name is shown)
+tags = ["dep:symphonia"]
+default = ["gui", "measure", "tags"]
 # the window (egui) and its file picker
 gui = ["dep:eframe", "dep:rfd", "dep:image"]
 # measuring what Trueplay changed: microphone capture and the spectrum maths
 measure = ["dep:cpal", "dep:rustfft"]
 # `sonostune spectrum`: a scrolling spectrum of an audio file in the terminal
-spectrum = ["dep:symphonia", "dep:rustfft"]
+spectrum = ["tags", "dep:rustfft"]
 
 [profile.release]
 opt-level = 3

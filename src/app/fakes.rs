@@ -3,14 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::time::Duration;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{EventService, Events, MediaHost, Network, Served, Speaker, Store, Subscription};
+use super::ports::{AlarmClock, EventService, Events, MediaHost, Network, QueueSpeaker, Served, ServedList, Speaker, Store, Subscription, Tags};
 use crate::domain::auto::AutoFile;
+use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
 
@@ -36,6 +37,21 @@ pub struct FakeSpeaker {
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
+    queue: Mutex<Vec<QueueEntry>>,
+    /// What was done to the queue, in order ("clear", "add 3", "play queue").
+    queue_log: Mutex<Vec<String>>,
+    fail_add: AtomicBool,
+    fail_queue_size: AtomicBool,
+    fail_media: AtomicBool,
+    alarms: Mutex<Vec<crate::domain::alarm::Alarm>>,
+    alarm_rooms: Mutex<Vec<Player>>,
+    alarm_unreadable: Mutex<usize>,
+    alarm_calls: Mutex<Vec<String>>,
+    next_alarm: Mutex<u64>,
+    refuse_alarms: AtomicBool,
+    refuse_alarm_changes: AtomicBool,
+    cut_alarms: AtomicBool,
+    fail_alarm_rooms: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -81,7 +97,45 @@ impl FakeSpeaker {
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
+            queue: Mutex::new(Vec::new()),
+            queue_log: Mutex::new(Vec::new()),
+            fail_add: AtomicBool::new(false),
+            fail_queue_size: AtomicBool::new(false),
+            fail_media: AtomicBool::new(false),
+            alarms: Mutex::new(Vec::new()),
+            alarm_rooms: Mutex::new(Vec::new()),
+            alarm_unreadable: Mutex::new(0),
+            alarm_calls: Mutex::new(Vec::new()),
+            next_alarm: Mutex::new(1),
+            refuse_alarms: AtomicBool::new(false),
+            refuse_alarm_changes: AtomicBool::new(false),
+            cut_alarms: AtomicBool::new(false),
+            fail_alarm_rooms: AtomicBool::new(false),
         }
+    }
+    /// Put `n` tracks of someone else's in the queue already.
+    pub fn fill_queue(&self, n: usize) {
+        *self.queue.lock().unwrap() = (0..n).map(|i| QueueEntry { uri: format!("x-file-cifs://nas/old/{i}.mp3"), info: TrackInfo { title: format!("Old {i}"), ..Default::default() } }).collect();
+    }
+    /// The queue as it is now.
+    pub fn queue(&self) -> Vec<QueueEntry> {
+        self.queue.lock().unwrap().clone()
+    }
+    /// What was done to the queue, in order.
+    pub fn queue_log(&self) -> Vec<String> {
+        self.queue_log.lock().unwrap().clone()
+    }
+    /// Adding to the queue fails.
+    pub fn fail_add(&self, on: bool) {
+        self.fail_add.store(on, Ordering::SeqCst)
+    }
+    /// Asking what is loaded fails, like a speaker that stopped answering.
+    pub fn fail_media(&self, on: bool) {
+        self.fail_media.store(on, Ordering::SeqCst)
+    }
+    /// Asking how big the queue is fails.
+    pub fn fail_queue_size(&self, on: bool) {
+        self.fail_queue_size.store(on, Ordering::SeqCst)
     }
     /// Say which unit leads the group that room `member` is in.
     pub fn set_coordinator(&self, member: &str, coordinator: &str) {
@@ -110,6 +164,54 @@ impl FakeSpeaker {
     /// The speaker answers no to the sleep timer (set and read).
     pub fn refuse_sleep(&self, on: bool) {
         self.refuse_sleep.store(on, Ordering::SeqCst)
+    }
+    /// An alarm the speaker already had (made in the Sonos app, say).
+    pub fn put_alarm(&self, alarm: crate::domain::alarm::Alarm) {
+        self.alarms.lock().unwrap().push(alarm);
+    }
+    pub fn stored_alarms(&self) -> Vec<crate::domain::alarm::Alarm> {
+        self.alarms.lock().unwrap().clone()
+    }
+    /// The alarm changes that were sent, in order ("create", "update 14", "destroy 14").
+    pub fn alarm_calls(&self) -> Vec<String> {
+        self.alarm_calls.lock().unwrap().clone()
+    }
+    /// The other rooms the speaker knows by (uuid, name).
+    pub fn set_rooms(&self, rooms: &[(&str, &str)]) {
+        *self.alarm_rooms.lock().unwrap() = rooms.iter().map(|(u, r)| Player { address: "192.0.2.77".into(), uuid: u.to_string(), room: r.to_string() }).collect();
+    }
+    /// How many alarms the list says it couldn't read.
+    pub fn set_unreadable(&self, n: usize) {
+        *self.alarm_unreadable.lock().unwrap() = n;
+    }
+    /// The speaker answers no to listing alarms.
+    pub fn refuse_alarms(&self, on: bool) {
+        self.refuse_alarms.store(on, Ordering::SeqCst)
+    }
+    /// The speaker lists alarms but answers no to making, changing or removing one.
+    pub fn refuse_alarm_changes(&self, on: bool) {
+        self.refuse_alarm_changes.store(on, Ordering::SeqCst)
+    }
+    /// The speaker can't be reached for alarms at all.
+    pub fn cut_alarms(&self, on: bool) {
+        self.cut_alarms.store(on, Ordering::SeqCst)
+    }
+    /// Looking up the room names fails.
+    pub fn fail_alarm_rooms(&self, on: bool) {
+        self.fail_alarm_rooms.store(on, Ordering::SeqCst)
+    }
+    fn alarms_reachable(&self) -> R<()> {
+        if self.cut_alarms.load(Ordering::SeqCst) {
+            return Err("can't reach 192.0.2.49: timed out".into());
+        }
+        Ok(())
+    }
+    fn alarm_change_allowed(&self) -> R<()> {
+        self.alarms_reachable()?;
+        if self.refuse_alarm_changes.load(Ordering::SeqCst) || self.refuse_alarms.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(super::alarms::CANT_CHANGE.into())));
+        }
+        Ok(())
     }
     /// Change what the speaker says is playing.
     pub fn set_now(&self, now: NowPlaying) {
@@ -214,6 +316,9 @@ impl Speaker for FakeSpeaker {
         Ok(self.state().format)
     }
     fn media(&self) -> R<Media> {
+        if self.fail_media.load(Ordering::SeqCst) {
+            return Err("can't reach 192.0.2.49: timed out".into());
+        }
         Ok(self.media.lock().unwrap().clone())
     }
     fn set_media(&self, media: &Media) -> R<()> {
@@ -324,6 +429,77 @@ impl Speaker for FakeSpeaker {
     }
 }
 
+impl QueueSpeaker for FakeSpeaker {
+    fn queue_size(&self) -> R<usize> {
+        if self.fail_queue_size.load(Ordering::SeqCst) {
+            return Err("Browse failed (HTTP 500)".into());
+        }
+        Ok(self.queue.lock().unwrap().len())
+    }
+    fn clear_queue(&self) -> R<()> {
+        self.queue.lock().unwrap().clear();
+        self.queue_log.lock().unwrap().push("clear".into());
+        Ok(())
+    }
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> {
+        if self.fail_add.load(Ordering::SeqCst) {
+            return Err("AddMultipleURIsToQueue failed (HTTP 500)".into());
+        }
+        self.queue.lock().unwrap().extend_from_slice(items);
+        self.queue_log.lock().unwrap().push(format!("add {}", items.len()));
+        Ok(())
+    }
+    fn play_queue(&self) -> R<()> {
+        self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
+        self.queue_log.lock().unwrap().push("play queue".into());
+        self.play()
+    }
+}
+
+impl AlarmClock for FakeSpeaker {
+    fn alarms(&self) -> R<crate::domain::alarm::AlarmList> {
+        self.alarms_reachable()?;
+        if self.refuse_alarms.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(super::alarms::CANT_LIST.into())));
+        }
+        Ok(crate::domain::alarm::AlarmList { alarms: self.stored_alarms(), unreadable: *self.alarm_unreadable.lock().unwrap() })
+    }
+    fn rooms(&self) -> R<Vec<Player>> {
+        if self.fail_alarm_rooms.load(Ordering::SeqCst) {
+            return Err("GetZoneGroupState failed (HTTP 500)".into());
+        }
+        Ok(self.alarm_rooms.lock().unwrap().clone())
+    }
+    fn create(&self, alarm: &crate::domain::alarm::Alarm) -> R<String> {
+        self.alarm_change_allowed()?;
+        let mut next = self.next_alarm.lock().unwrap();
+        let id = next.to_string();
+        *next += 1;
+        self.alarm_calls.lock().unwrap().push("create".into());
+        self.alarms.lock().unwrap().push(crate::domain::alarm::Alarm { id: id.clone(), ..alarm.clone() });
+        Ok(id)
+    }
+    fn update(&self, alarm: &crate::domain::alarm::Alarm) -> R<()> {
+        self.alarm_change_allowed()?;
+        let mut all = self.alarms.lock().unwrap();
+        let slot = all.iter_mut().find(|a| a.id == alarm.id).ok_or("UpdateAlarm failed (HTTP 500, UPnP 804)")?;
+        *slot = alarm.clone();
+        self.alarm_calls.lock().unwrap().push(format!("update {}", alarm.id));
+        Ok(())
+    }
+    fn destroy(&self, id: &str) -> R<()> {
+        self.alarm_change_allowed()?;
+        let mut all = self.alarms.lock().unwrap();
+        let before = all.len();
+        all.retain(|a| a.id != id);
+        if all.len() == before {
+            return Err("DestroyAlarm failed (HTTP 500, UPnP 804)".into());
+        }
+        self.alarm_calls.lock().unwrap().push(format!("destroy {id}"));
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct MemStore {
     undo: Mutex<Option<Sound>>,
@@ -407,11 +583,46 @@ impl Network for FakeNet {
 pub struct FakeHost {
     pub prefix: String,
     pub fail: bool,
+    /// Lists being served right now: one more for each `serve_list`, one fewer when it is dropped.
+    pub lists: Arc<AtomicUsize>,
+    /// Every file list that was served, in order.
+    pub served: Arc<Mutex<Vec<Vec<PathBuf>>>>,
 }
 
 impl Default for FakeHost {
     fn default() -> Self {
-        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false }
+        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false, lists: Arc::default(), served: Arc::default() }
+    }
+}
+
+impl FakeHost {
+    /// How many lists are being served right now.
+    pub fn lists_live(&self) -> usize {
+        self.lists.load(Ordering::SeqCst)
+    }
+}
+
+struct FakeServedList(Vec<String>, Arc<AtomicUsize>);
+
+impl ServedList for FakeServedList {
+    fn urls(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl Drop for FakeServedList {
+    fn drop(&mut self) {
+        self.1.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Tags made from the file name: "Artist of <name>" and a 3 minute length.
+pub struct FakeTags;
+
+impl Tags for FakeTags {
+    fn read(&self, file: &Path) -> TrackInfo {
+        let named = TrackInfo::from_file_name(file);
+        TrackInfo { artist: format!("Artist of {}", named.title), album: "Fake Album".into(), duration: Some(Duration::from_secs(180)), ..named }
     }
 }
 
@@ -436,6 +647,15 @@ impl FakeHost {
 }
 
 impl MediaHost for FakeHost {
+    fn serve_list(&self, files: &[PathBuf], _speaker: &str) -> R<Box<dyn ServedList>> {
+        if self.fail {
+            return Err("couldn't serve the file: no free port".into());
+        }
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        self.served.lock().unwrap().push(files.to_vec());
+        let urls = (0..files.len()).map(|i| format!("{}5000/secret/{i}.mp3", self.prefix)).collect();
+        Ok(Box::new(FakeServedList(urls, self.lists.clone())))
+    }
     fn serve_file(&self, file: &Path, _speaker: &str) -> R<Box<dyn Served>> {
         self.serve(&file.file_name().unwrap().to_string_lossy())
     }

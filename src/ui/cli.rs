@@ -12,16 +12,21 @@ use clap::{Parser, Subcommand};
 use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
 use crate::adapters::clock::LocalWall;
+use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::{auto, control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
+use crate::app::queue::{self, Mode, QStep};
+use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
 use crate::app::live::{SystemClock, Watcher};
 use crate::app::sleep;
+use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
+use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
 use crate::domain::player::is_tv;
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
@@ -221,6 +226,12 @@ enum Cmd {
         cmd: Option<AutoCmd>,
     },
 
+    /// See and set the speaker's alarms (the Sonos app shows the same ones). Alone, it lists them
+    Alarm {
+        #[command(subcommand)]
+        action: Option<AlarmCmd>,
+    },
+
     /// Play an audio file from this computer on the speaker
     Play {
         /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
@@ -231,6 +242,15 @@ enum Cmd {
         /// Play a folder or playlist in a random order
         #[arg(long)]
         shuffle: bool,
+        /// Put the songs in the speaker's own queue (the Sonos app shows them) and play from the first. Replaces what is in the queue
+        #[arg(long, conflicts_with = "add")]
+        queue: bool,
+        /// Put the songs at the end of the speaker's queue instead, and leave what plays alone
+        #[arg(long)]
+        add: bool,
+        /// With --queue: replace the queue without asking
+        #[arg(long)]
+        yes: bool,
     },
     /// Share an audio file on the network without playing it
     Serve { file: PathBuf },
@@ -249,6 +269,29 @@ enum Cmd {
     /// Open the window (the same as running sonostune on its own)
     #[command(alias = "gui")]
     Window,
+}
+
+#[derive(Subcommand)]
+enum AlarmCmd {
+    /// Show every alarm, in every room
+    List,
+    /// Add an alarm in this room that plays the Sonos chime, for example: alarm add 07:30 --days weekdays
+    Add {
+        /// The time on the speaker's own clock, 24 hours: 07:30
+        time: String,
+        /// once, daily, weekdays, weekends, or days like mon,wed,fri
+        #[arg(long, default_value = "once")]
+        days: String,
+        /// 1 to 100
+        #[arg(long, default_value = "20", allow_negative_numbers = true)]
+        volume: String,
+    },
+    /// Turn an alarm on (the number is in alarm list)
+    On { id: String },
+    /// Turn an alarm off without removing it
+    Off { id: String },
+    /// Remove an alarm for good
+    Remove { id: String },
 }
 
 pub fn main() {
@@ -433,8 +476,34 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(AutoCmd::List) => auto_list(room, &store)?,
             None => auto_run(room, &store)?,
         },
+        Cmd::Alarm { action } => {
+            let sp = speaker(room)?;
+            match action.unwrap_or(AlarmCmd::List) {
+                AlarmCmd::List => print!("{}", alarm_table(&alarms::list(&sp, sp.player())?)),
+                AlarmCmd::Add { time, days, volume } => {
+                    // read what was typed before the speaker is asked anything
+                    let (time, days, volume) = (TimeOfDay::parse_typed(&time)?, Recurrence::parse_typed(&days)?, parse_volume(&volume)?);
+                    println!("{}", alarms::add(&sp, sp.player(), time, &days, volume)?);
+                }
+                AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
+                AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::Remove { id } => println!("{}", alarms::remove(&sp, &id)?),
+            }
+        }
 
-        Cmd::Play { file, timing, shuffle } => {
+        Cmd::Play { file, timing, shuffle, queue, add, yes } => {
+            if queue || add {
+                if yes && add {
+                    return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
+                }
+                if timing {
+                    return Err("--timing only works with one song played on its own. Drop --timing, or drop --queue and --add.".into());
+                }
+                return queue_list(room, &file, shuffle, if add { Mode::Add } else { Mode::Replace }, yes, &paint);
+            }
+            if yes {
+                return Err("--yes goes with --queue, to replace the queue without asking. Add --queue, or drop --yes.".into());
+            }
             if is_list(&file) {
                 if timing {
                     return Err("--timing only works with one song. Drop --timing, or give a single file.".into());
@@ -476,6 +545,32 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Window => unreachable!("handled in main"),
     }
     Ok(())
+}
+
+/// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
+fn alarm_table(l: &alarms::Listing) -> String {
+    let mut out = String::new();
+    if l.rows.is_empty() {
+        out += "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n";
+    }
+    let id_w = l.rows.iter().map(|r| r.alarm.id.chars().count()).max().unwrap_or(1);
+    let time_w = l.rows.iter().map(|r| r.alarm.time_words().chars().count()).max().unwrap_or(5);
+    let days_w = l.rows.iter().map(|r| r.alarm.days().words().chars().count()).max().unwrap_or(4);
+    for r in &l.rows {
+        let a = &r.alarm;
+        let volume = a.volume_percent().map(|v| format!(", volume {v}")).unwrap_or_default();
+        let room = r.room.as_ref().map(|n| format!("   in {n}")).unwrap_or_default();
+        let state = if a.enabled { "on " } else { "off" };
+        out += &format!("  {:>id_w$}  {state}  {:time_w$}  {:days_w$}  {}{volume}{room}\n", a.id, a.time_words(), a.days().words(), a.plays());
+    }
+    if l.unreadable > 0 {
+        let (n, them) = if l.unreadable == 1 { ("1 alarm", "it") } else { (&*format!("{} alarms", l.unreadable), "them") };
+        out += &format!("\n  {n} couldn't be read here. Use the Sonos app to see {them}.\n");
+    }
+    if !l.rows.is_empty() {
+        out += "\n  Times are the speaker's own clock. Change one with: sonostune alarm on|off|remove <number>\n";
+    }
+    out
 }
 
 /// The time `seek` was given, or a sentence on what to type instead.
@@ -676,6 +771,76 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
                 Step::Same
             }
         };
+    }
+}
+
+/// Ask a yes or no question on the terminal. Anything but yes is a no.
+fn ask(question: &str) -> bool {
+    use std::io::Write;
+    print!("{question} ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).is_ok() && queue::answered_yes(&line)
+}
+
+/// Put a folder, a playlist or one song in the speaker's own queue, then keep
+/// serving the files until the queue has moved on to something else, q and
+/// Enter, or Ctrl-C. Ctrl-C ends the program and with it the serving; the
+/// speaker is left as it is.
+fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: bool, paint: &Paint) -> R<()> {
+    let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
+    let found = if path.is_file() && is_audio(path) {
+        Listing { tracks: vec![path.to_path_buf()], ..Default::default() }
+    } else {
+        playlist::load(path, seed)?
+    };
+    let sp = speaker(room)?;
+    println!("{} for the queue in {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(left) = found.left_out() {
+        println!("{left}");
+    }
+    if let Some(replacing) = queue::prepare(&sp, mode, yes)? {
+        if !ask(&replacing.question()) {
+            println!("Nothing changed.");
+            return Ok(());
+        }
+    }
+    let mut list = queue::load(&sp, &LocalServer, &FileTags, &found.tracks, mode)?;
+    println!("{}", list.started());
+    println!("{}", paint.dim(queue::KEEP_OPEN));
+    let (tx, keys) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        let line = match keys.recv_timeout(Duration::from_secs(1)) {
+            Ok(l) => Some(l),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // no keyboard (input closed): keep serving
+                std::thread::sleep(Duration::from_secs(1));
+                None
+            }
+        };
+        let step = match line.as_deref().map(|l| l.trim().to_lowercase()) {
+            None => list.poll(&sp)?,
+            Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
+            Some(k) if k.is_empty() => QStep::Same,
+            Some(_) => {
+                println!("{}", paint.dim("Type q and Enter to stop sharing your songs. Skip tracks in the Sonos app."));
+                QStep::Same
+            }
+        };
+        if let Some(said) = list.say(&step) {
+            println!("{said}");
+        }
+        if step.is_over() {
+            return Ok(());
+        }
     }
 }
 
@@ -1250,6 +1415,16 @@ mod tests {
     }
 
     #[test]
+    fn play_takes_queue_add_and_yes() {
+        let play = |args: &[&str]| Cli::try_parse_from(["sonostune", "play"].into_iter().chain(args.iter().copied()));
+        assert!(matches!(play(&["Music"]).unwrap().command, Some(Cmd::Play { queue: false, add: false, yes: false, .. })));
+        assert!(matches!(play(&["Music", "--queue"]).unwrap().command, Some(Cmd::Play { queue: true, add: false, yes: false, .. })));
+        assert!(matches!(play(&["Music", "--queue", "--yes", "--shuffle"]).unwrap().command, Some(Cmd::Play { queue: true, yes: true, shuffle: true, .. })));
+        assert!(matches!(play(&["Music", "--add"]).unwrap().command, Some(Cmd::Play { queue: false, add: true, .. })));
+        assert!(play(&["Music", "--queue", "--add"]).is_err(), "replace or add, not both");
+    }
+
+    #[test]
     fn the_command_line_parses() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
@@ -1297,5 +1472,59 @@ mod tests {
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }
+    }
+
+    #[test]
+    fn alarm_commands_parse() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap().command;
+        assert!(matches!(p(&["alarm"]), Some(Cmd::Alarm { action: None })));
+        assert!(matches!(p(&["alarm", "list"]), Some(Cmd::Alarm { action: Some(AlarmCmd::List) })));
+        match p(&["alarm", "add", "07:30"]) {
+            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { time, days, volume }) }) => assert_eq!((time.as_str(), days.as_str(), volume.as_str()), ("07:30", "once", "20")),
+            _ => panic!("not an add"),
+        }
+        match p(&["--room", "Kitchen", "alarm", "add", "6:45", "--days", "mon,wed", "--volume", "-3"]) {
+            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { time, days, volume }) }) => assert_eq!((time.as_str(), days.as_str(), volume.as_str()), ("6:45", "mon,wed", "-3"), "-3 reaches our own message"),
+            _ => panic!("not an add"),
+        }
+        assert!(matches!(p(&["alarm", "on", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::On { ref id }) }) if id == "14"));
+        assert!(matches!(p(&["alarm", "off", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::Off { .. }) })));
+        assert!(matches!(p(&["alarm", "remove", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::Remove { .. }) })));
+        for bad in [&["alarm", "add"][..], &["alarm", "on"], &["alarm", "remove"], &["alarm", "wake"]] {
+            assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_alarm_list_reads_as_a_table() {
+        use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+        let mk = |id: &str, h, on: bool, days: Recurrence, room: Option<&str>| alarms::Row {
+            alarm: Alarm { id: id.into(), ..Alarm::new(TimeOfDay { hour: h, minute: 30 }, &days, "RINCON_A", 25).with_enabled(on) },
+            room: room.map(Into::into),
+        };
+        let l = alarms::Listing {
+            rows: vec![mk("4", 7, true, Recurrence::Weekdays, None), mk("12", 9, false, Recurrence::Once, Some("Kitchen"))],
+            unreadable: 0,
+        };
+        let want = [
+            "   4  on   07:30  Mon to Fri  the Sonos chime, volume 25",
+            "  12  off  09:30  Once        the Sonos chime, volume 25   in Kitchen",
+            "",
+            "  Times are the speaker's own clock. Change one with: sonostune alarm on|off|remove <number>",
+            "",
+        ];
+        assert_eq!(alarm_table(&l), want.join("\n"));
+    }
+
+    #[test]
+    fn an_empty_list_says_how_to_add_one_and_unreadable_ones_are_counted() {
+        let t = alarm_table(&alarms::Listing::default());
+        assert_eq!(t, "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n");
+        let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 2 });
+        assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
+        let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1 });
+        assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
     }
 }

@@ -2,6 +2,7 @@
 //! ports so they run the same over the network, in the window and in tests.
 
 pub mod auto;
+pub mod alarms;
 pub mod connect;
 pub mod control;
 pub mod live;
@@ -10,6 +11,7 @@ pub mod play;
 pub mod playlist;
 pub mod playback;
 pub mod ports;
+pub mod queue;
 pub mod sleep;
 
 #[cfg(feature = "measure")]

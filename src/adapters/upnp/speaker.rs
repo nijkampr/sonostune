@@ -4,10 +4,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::discovery::{coordinator_of, group_mates, satellites, topology};
-use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, RENDER};
+use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, RENDER};
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
-use super::xml::{didl, escape, tag};
-use crate::app::ports::Speaker;
+use super::xml::{didl, didl_track, escape, tag};
+use crate::adapters::fileserver::mime_for;
+use crate::app::ports::{QueueSpeaker, Speaker};
+use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
 use crate::domain::sleep;
@@ -129,6 +131,44 @@ fn absent_is_none<T>(r: R<T>) -> R<Option<T>> {
     }
 }
 
+/// How many songs go to the speaker in one call.
+const QUEUE_BATCH: usize = 16;
+
+/// The arguments that put `items` at the end of the queue: one song, or up to
+/// `QUEUE_BATCH` (their addresses and descriptions each joined by spaces).
+/// `first` counts the songs already sent, so each gets its own id.
+fn add_action(items: &[QueueEntry], first: usize) -> (&'static str, String) {
+    let didl_of = |(i, e): (usize, &QueueEntry)| didl_track(e, mime_for(e.uri.rsplit('/').next().unwrap_or("")), first + i + 1);
+    if let [one] = items {
+        let args = format!(
+            "<InstanceID>0</InstanceID><EnqueuedURI>{}</EnqueuedURI><EnqueuedURIMetaData>{}</EnqueuedURIMetaData>\
+<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+            escape(&one.uri),
+            escape(&didl_of((0, one)))
+        );
+        return ("AddURIToQueue", args);
+    }
+    let uris: Vec<&str> = items.iter().map(|e| e.uri.as_str()).collect();
+    let metas: Vec<String> = items.iter().enumerate().map(didl_of).collect();
+    let args = format!(
+        "<InstanceID>0</InstanceID><UpdateID>0</UpdateID><NumberOfURIs>{}</NumberOfURIs><EnqueuedURIs>{}</EnqueuedURIs>\
+<EnqueuedURIsMetaData>{}</EnqueuedURIsMetaData><ContainerURI></ContainerURI><ContainerMetaData></ContainerMetaData>\
+<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+        items.len(),
+        escape(&uris.join(" ")),
+        escape(&metas.join(" "))
+    );
+    ("AddMultipleURIsToQueue", args)
+}
+
+/// A queue action the speaker turned down, in words a person can act on.
+fn queue_refused(what: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if soap_error(e.as_ref()).is_none() {
+        return e;
+    }
+    format!("The speaker said no to {what} ({e}). Check the Sonos app, then try again.").into()
+}
+
 /// A refused write in words a person can act on.
 fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(s) = soap_error(e.as_ref()) else { return e };
@@ -140,6 +180,33 @@ fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<d
             format!("{why}{code}").into()
         }
         _ => e,
+    }
+}
+
+impl QueueSpeaker for UpnpSpeaker {
+    fn queue_size(&self) -> R<usize> {
+        let args = "<ObjectID>Q:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>";
+        let b = self.call(DIRECTORY, "Browse", args).map_err(|e| queue_refused("saying what is in its queue", e))?;
+        tag(&b, "TotalMatches").and_then(|v| v.trim().parse().ok()).ok_or_else(|| "no <TotalMatches> in the Browse reply".into())
+    }
+
+    fn clear_queue(&self) -> R<()> {
+        self.call(AVT, "RemoveAllTracksFromQueue", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(|e| queue_refused("emptying its queue", e))
+    }
+
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> {
+        for (n, batch) in items.chunks(QUEUE_BATCH).enumerate() {
+            let (action, args) = add_action(batch, n * QUEUE_BATCH);
+            self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
+        }
+        Ok(())
+    }
+
+    fn play_queue(&self) -> R<()> {
+        self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
+        // a queue just filled starts at its first track anyway: a speaker that won't seek still plays
+        let _ = self.call(AVT, "Seek", "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>1</Target>");
+        self.play()
     }
 }
 
@@ -361,5 +428,41 @@ impl Speaker for UpnpSpeaker {
         let r = self.call(AVT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>");
         self.forget_layout();
         r.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::tracklist::TrackInfo;
+
+    fn entry(n: usize) -> QueueEntry {
+        QueueEntry { uri: format!("http://192.0.2.9:5000/s/{n}.flac"), info: TrackInfo { title: format!("Song {n} & more"), ..Default::default() } }
+    }
+
+    #[test]
+    fn one_song_goes_in_with_add_uri_to_queue_and_is_escaped_for_the_envelope() {
+        let (action, args) = add_action(&[entry(0)], 0);
+        assert_eq!(action, "AddURIToQueue");
+        assert_eq!(tag(&args, "EnqueuedURI").as_deref(), Some("http://192.0.2.9:5000/s/0.flac"));
+        assert!(!args.contains("<DIDL-Lite"), "the metadata is escaped text, not markup: {args}");
+        let meta = tag(&args, "EnqueuedURIMetaData").unwrap();
+        assert_eq!(tag(&meta, "dc:title").as_deref(), Some("Song 0 & more"));
+        assert!(meta.contains("audio/flac"));
+        assert_eq!(tag(&args, "EnqueueAsNext").as_deref(), Some("0"));
+        assert_eq!(tag(&args, "DesiredFirstTrackNumberEnqueued").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn several_songs_go_in_with_add_multiple_with_matching_counts_and_ids() {
+        let items: Vec<_> = (0..3).map(entry).collect();
+        let (action, args) = add_action(&items, 16);
+        assert_eq!(action, "AddMultipleURIsToQueue");
+        assert_eq!(tag(&args, "NumberOfURIs").as_deref(), Some("3"));
+        let uris = tag(&args, "EnqueuedURIs").unwrap();
+        assert_eq!(uris.split(' ').count(), 3);
+        let metas = tag(&args, "EnqueuedURIsMetaData").unwrap();
+        assert_eq!(metas.matches("<DIDL-Lite ").count(), 3);
+        assert!(metas.contains("id=\"sonostune-17\"") && metas.contains("id=\"sonostune-19\""), "{metas}");
     }
 }
