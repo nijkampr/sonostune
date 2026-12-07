@@ -2,7 +2,9 @@
 //! that holds one. The link is checked before the speaker is asked anything.
 //! Nothing on the speaker changes except what it plays.
 
-use super::ports::{Speaker, Web};
+use std::time::{Duration, Instant};
+
+use super::ports::{Speaker, Web, SLOW};
 use crate::domain::link::{self, Content, Link, Shape};
 use crate::R;
 
@@ -14,19 +16,36 @@ pub struct Ready {
     pub live: bool,
 }
 
+/// The longest the checks of one link take in all, a playlist and the stream inside it together.
+pub const DEADLINE: Duration = Duration::from_secs(8);
+
 /// Check what was typed or pasted: the scheme, then what the server says it is (a web page is refused),
-/// and for a playlist the first stream inside it. Asks the speaker nothing.
+/// and for a playlist the first stream inside it. Asks the speaker nothing, and is done within `DEADLINE`.
 pub fn prepare(web: &dyn Web, input: &str) -> R<Ready> {
+    prepare_within(web, input, DEADLINE)
+}
+
+/// What is left of the time; none left is the same answer as a server that is too slow.
+fn left(end: Instant) -> R<Duration> {
+    let left = end.saturating_duration_since(Instant::now());
+    if left < Duration::from_millis(50) {
+        return Err(SLOW.into());
+    }
+    Ok(left)
+}
+
+fn prepare_within(web: &dyn Web, input: &str, total: Duration) -> R<Ready> {
+    let end = Instant::now() + total;
     let mut link = link::parse(input)?;
     // a playlist can be named by its end or by what the server says, and holds one stream, not another list
     for hop in 0..2 {
         if link.shape() == Shape::Playlist {
-            link = inside(web, &link)?;
+            link = inside(web, &link, end)?;
             continue;
         }
-        let probe = web.probe(&link)?;
+        let probe = web.probe(&link, left(end)?)?;
         match probe.content_type.as_deref().map(link::content_of).transpose()? {
-            Some(Content::Playlist) if hop == 0 => link = inside(web, &link)?,
+            Some(Content::Playlist) if hop == 0 => link = inside(web, &link, end)?,
             Some(Content::Playlist) => return Err("That playlist points to another playlist. Open it and look for a link that ends in .mp3 or .aac, or the station's stream link.".into()),
             _ => return Ok(Ready { uri: link.speaker_uri(), title: link.title(probe.station.as_deref()), live: link.is_live() }),
         }
@@ -35,8 +54,8 @@ pub fn prepare(web: &dyn Web, input: &str) -> R<Ready> {
 }
 
 /// The stream in a playlist. A "playlist" the server says is a web page (or a picture) is not read as one.
-fn inside(web: &dyn Web, playlist: &Link) -> R<Link> {
-    let page = web.read_playlist(playlist)?;
+fn inside(web: &dyn Web, playlist: &Link, end: Instant) -> R<Link> {
+    let page = web.read_playlist(playlist, left(end)?)?;
     if let Some(kind) = &page.content_type {
         link::content_of(kind)?;
     }
@@ -63,6 +82,38 @@ mod tests {
 
     fn audio() -> Probe {
         Probe { content_type: Some("audio/mpeg".into()), station: Some("Jazz FM".into()) }
+    }
+
+    #[test]
+    fn a_playlist_and_the_stream_in_it_share_one_deadline() {
+        // the playlist takes 300 ms and the stream 400 ms, but the whole check is allowed 500 ms
+        let web = FakeWeb::default()
+            .text("http://s.example/jazz.pls", "[playlist]\nFile1=http://s.example:9000/jazz\n")
+            .slow("http://s.example/jazz.pls", Duration::from_millis(300))
+            .probing("http://s.example:9000/jazz", audio())
+            .slow("http://s.example:9000/jazz", Duration::from_millis(400));
+        let t = Instant::now();
+        let e = prepare_within(&web, "http://s.example/jazz.pls", Duration::from_millis(500)).unwrap_err().to_string();
+        assert_eq!(e, SLOW);
+        assert!(t.elapsed() < Duration::from_millis(700), "{:?}", t.elapsed());
+        // each call was given only what was left, never the whole time again
+        let given = web.given();
+        assert_eq!(given.len(), 2);
+        assert!(given[0] <= Duration::from_millis(500) && given[1] < Duration::from_millis(250), "{given:?}");
+        // with enough time the same links pass
+        assert!(prepare_within(&web, "http://s.example/jazz.pls", Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn a_check_with_no_time_left_asks_nothing_more() {
+        let web = FakeWeb::default()
+            .probing("http://s.example/listen", Probe { content_type: Some("audio/x-mpegurl".into()), station: None })
+            .slow("http://s.example/listen", Duration::from_millis(120))
+            .text("http://s.example/listen", "http://s.example/jazz\n")
+            .probing("http://s.example/jazz", audio());
+        let e = prepare_within(&web, "http://s.example/listen", Duration::from_millis(100)).unwrap_err().to_string();
+        assert_eq!(e, SLOW);
+        assert_eq!(web.asked(), ["probe http://s.example/listen"], "the playlist was not read: no time was left");
     }
 
     #[test]

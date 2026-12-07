@@ -1,7 +1,7 @@
 //! Looking at web links: ask a server for its headers (and for a small
-//! playlist, its text) before the speaker is given the link. One deadline
-//! covers the whole check, redirects and reading included, so a server that
-//! never finishes can't hold us up.
+//! playlist, its text) before the speaker is given the link. Each call
+//! gets the time that is left of the whole check (redirects and reading
+//! included), so a server that never finishes can't hold us up.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,35 +9,25 @@ use std::time::Duration;
 use ureq::tls::{TlsConfig, TlsProvider};
 use ureq::{Agent, Error};
 
-use crate::app::ports::{Probe, Web, WebPage};
+use crate::app::ports::{Probe, Web, WebPage, SLOW};
 use crate::domain::link::Link;
 use crate::R;
 
-/// The longest a check may take in all: finding the server, connecting, redirects and the answer.
-pub const DEADLINE: Duration = Duration::from_secs(8);
 const REDIRECTS: u32 = 4;
 /// The most of a playlist we read.
 const MAX_PLAYLIST: u64 = 256 * 1024;
 
-pub struct WebLinks {
-    pub deadline: Duration,
-}
-
-impl Default for WebLinks {
-    fn default() -> Self {
-        WebLinks { deadline: DEADLINE }
-    }
-}
+pub struct WebLinks;
 
 impl WebLinks {
-    fn agent(&self) -> Agent {
+    fn agent(&self, within: Duration) -> Agent {
         // ring (plain C, builds the same everywhere) instead of aws-lc-rs (needs cmake); rustls marks it deprecated
         // for lacking post-quantum key exchange, which a radio link doesn't need
         #[allow(deprecated)]
         let provider = rustls::crypto::ring::default_provider();
         let tls = TlsConfig::builder().provider(TlsProvider::Rustls).unversioned_rustls_crypto_provider(Arc::new(provider)).build();
         Agent::config_builder()
-            .timeout_global(Some(self.deadline))
+            .timeout_global(Some(within))
             .max_redirects(REDIRECTS)
             .http_status_as_error(false)
             .user_agent("sonostune")
@@ -47,8 +37,8 @@ impl WebLinks {
     }
 
     /// One GET. The body is not read here: a stream never ends, so it is dropped (and the connection closed) unharmed.
-    fn get(&self, link: &Link) -> R<ureq::http::Response<ureq::Body>> {
-        let answer = self.agent().get(&link.url).call().map_err(|e| said(link, e))?;
+    fn get(&self, link: &Link, within: Duration) -> R<ureq::http::Response<ureq::Body>> {
+        let answer = self.agent(within).get(&link.url).call().map_err(|e| said(link, e))?;
         match answer.status().as_u16() {
             200..=299 => Ok(answer),
             404 | 410 => Err("There is nothing at that link (404). Check it is copied whole, or look for the station's current stream link, then try again.".into()),
@@ -61,12 +51,13 @@ impl WebLinks {
 /// What went wrong in words that don't blame the wrong thing.
 fn said(link: &Link, e: Error) -> String {
     match e {
-        Error::Timeout(_) => "That link didn't answer in time. Check that this computer is online, then try again, or look for another stream link.".into(),
+        Error::Timeout(_) => SLOW.into(),
         // the link we parsed ourselves is fine, so a bad address here came from a redirect
         Error::TooManyRedirects | Error::RedirectFailed | Error::BadUri(_) | Error::RequireHttpsOnly(_) => "That link sends us somewhere we can't follow. Try the station's direct stream link.".into(),
         Error::HostNotFound => format!("Couldn't find {} on the internet. Check the link is copied right and that this computer is online, then try again.", link.host),
         Error::Tls(_) | Error::Rustls(_) | Error::Pem(_) => format!("Couldn't make a safe connection to {}. Its security certificate may be wrong or out of date. Try the station's other stream link, or one that starts with http://.", link.host),
-        Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => format!("{} didn't answer like a web server. Check the link is right, or look for the station's direct stream link.", link.host),
+        // Shoutcast version 1 answers "ICY 200 OK", which is not HTTP
+        Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => "That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.".into(),
         e => format!("Couldn't open {}: {e}. Check the link is right and that this computer is online, then try again.", link.host),
     }
 }
@@ -76,13 +67,13 @@ fn header(answer: &ureq::http::Response<ureq::Body>, name: &str) -> Option<Strin
 }
 
 impl Web for WebLinks {
-    fn probe(&self, link: &Link) -> R<Probe> {
-        let answer = self.get(link)?;
+    fn probe(&self, link: &Link, within: Duration) -> R<Probe> {
+        let answer = self.get(link, within)?;
         Ok(Probe { content_type: header(&answer, "content-type"), station: header(&answer, "icy-name") })
     }
 
-    fn read_playlist(&self, link: &Link) -> R<WebPage> {
-        let mut answer = self.get(link)?;
+    fn read_playlist(&self, link: &Link, within: Duration) -> R<WebPage> {
+        let mut answer = self.get(link, within)?;
         let content_type = header(&answer, "content-type");
         let body = answer.body_mut().with_config().limit(MAX_PLAYLIST).read_to_vec().map_err(|e| match e {
             Error::BodyExceedsLimit(_) => "That playlist is far bigger than a list of stations. Look for the station's direct stream link instead.".to_string(),
@@ -119,9 +110,8 @@ mod tests {
         link::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap()
     }
 
-    fn web() -> WebLinks {
-        WebLinks::default()
-    }
+    /// Longer than any test needs.
+    const LONG: Duration = Duration::from_secs(8);
 
     #[test]
     fn the_headers_of_a_stream_say_its_type_and_name_and_the_stream_is_not_read() {
@@ -138,7 +128,7 @@ mod tests {
             }
         });
         let t = Instant::now();
-        let p = web().probe(&at(port, "/live")).unwrap();
+        let p = WebLinks.probe(&at(port, "/live"), LONG).unwrap();
         assert_eq!((p.content_type.as_deref(), p.station.as_deref()), (Some("audio/mpeg"), Some("Jazz FM")));
         assert!(t.elapsed() < Duration::from_secs(3));
     }
@@ -146,33 +136,33 @@ mod tests {
     #[test]
     fn a_web_page_shows_as_html() {
         let port = serve(vec!["HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 6\r\n\r\n<html>".into()]);
-        let p = web().probe(&at(port, "/")).unwrap();
+        let p = WebLinks.probe(&at(port, "/"), LONG).unwrap();
         assert!(link::content_of(p.content_type.as_deref().unwrap()).is_err());
     }
 
     #[test]
     fn a_redirect_is_followed_and_a_playlist_is_read_with_its_type() {
         let port = serve(vec!["HTTP/1.1 302 Found\r\nLocation: /real.m3u\r\nContent-Length: 0\r\n\r\n".into(), "HTTP/1.0 200 OK\r\nContent-Type: audio/x-mpegurl\r\n\r\n#EXTM3U\nhttp://s.example/live\n".into()]);
-        let page = web().read_playlist(&at(port, "/go")).unwrap();
+        let page = WebLinks.read_playlist(&at(port, "/go"), LONG).unwrap();
         assert_eq!((page.content_type.as_deref(), page.text.as_str()), (Some("audio/x-mpegurl"), "#EXTM3U\nhttp://s.example/live\n"));
     }
 
     #[test]
     fn a_missing_page_and_a_locked_one_say_what_to_do() {
         let port = serve(vec!["HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into(), "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".into(), "HTTP/1.1 500 Oops\r\nContent-Length: 0\r\n\r\n".into()]);
-        let e = web().probe(&at(port, "/a")).unwrap_err().to_string();
+        let e = WebLinks.probe(&at(port, "/a"), LONG).unwrap_err().to_string();
         assert!(e.contains("nothing at that link") && e.contains("try again"), "{e}");
-        let e = web().probe(&at(port, "/a")).unwrap_err().to_string();
+        let e = WebLinks.probe(&at(port, "/a"), LONG).unwrap_err().to_string();
         assert!(e.contains("wouldn't let us in"), "{e}");
-        let e = web().probe(&at(port, "/a")).unwrap_err().to_string();
+        let e = WebLinks.probe(&at(port, "/a"), LONG).unwrap_err().to_string();
         assert!(e.contains("error (500)"), "{e}");
     }
 
     #[test]
     fn something_that_is_not_a_web_server_does_not_blame_the_link_text() {
         let port = serve(vec!["hello there\r\n\r\n".into()]);
-        let e = web().probe(&at(port, "/")).unwrap_err().to_string();
-        assert!(e.contains("didn't answer like a web server") && e.contains("direct stream link"), "{e}");
+        let e = WebLinks.probe(&at(port, "/"), LONG).unwrap_err().to_string();
+        assert_eq!(e, "That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.");
     }
 
     #[test]
@@ -180,23 +170,21 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         drop(l);
-        let e = web().probe(&at(port, "/")).unwrap_err().to_string();
+        let e = WebLinks.probe(&at(port, "/"), LONG).unwrap_err().to_string();
         assert!(e.starts_with("Couldn't open 127.0.0.1") && e.contains("try again"), "{e}");
     }
 
     #[test]
     fn endless_redirects_end_with_a_sentence_that_does_not_blame_the_link() {
         let port = serve(vec!["HTTP/1.1 302 Found\r\nLocation: /a\r\nContent-Length: 0\r\n\r\n".into(); 8]);
-        assert_eq!(web().probe(&at(port, "/a")).unwrap_err().to_string(), "That link sends us somewhere we can't follow. Try the station's direct stream link.");
+        assert_eq!(WebLinks.probe(&at(port, "/a"), LONG).unwrap_err().to_string(), "That link sends us somewhere we can't follow. Try the station's direct stream link.");
     }
 
     #[test]
     fn a_redirect_to_something_unusable_does_not_blame_the_link_either() {
         let port = serve(vec!["HTTP/1.1 302 Found\r\nLocation: ftp://s.example/x\r\nContent-Length: 0\r\n\r\n".into()]);
-        for _ in 0..1 {
-            let e = web().probe(&at(port, "/a")).unwrap_err().to_string();
-            assert_eq!(e, "That link sends us somewhere we can't follow. Try the station's direct stream link.");
-        }
+        let e = WebLinks.probe(&at(port, "/a"), LONG).unwrap_err().to_string();
+        assert_eq!(e, "That link sends us somewhere we can't follow. Try the station's direct stream link.");
     }
 
     #[test]
@@ -214,7 +202,7 @@ mod tests {
             }
         });
         let t = Instant::now();
-        let e = WebLinks { deadline: Duration::from_millis(700) }.probe(&at(port, "/")).unwrap_err().to_string();
+        let e = WebLinks.probe(&at(port, "/"), Duration::from_millis(700)).unwrap_err().to_string();
         assert!(e.starts_with("That link didn't answer in time.") && e.contains("try again"), "{e}");
         assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
     }
@@ -232,12 +220,12 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(100));
             }
         });
-        let e = WebLinks { deadline: Duration::from_millis(700) }.read_playlist(&at(port, "/a.m3u")).unwrap_err().to_string();
+        let e = WebLinks.read_playlist(&at(port, "/a.m3u"), Duration::from_millis(700)).unwrap_err().to_string();
         assert!(e.starts_with("That link didn't answer in time."), "{e}");
 
         let big = format!("HTTP/1.0 200 OK\r\nContent-Type: audio/x-mpegurl\r\n\r\n{}", "#".repeat(300 * 1024));
         let port = serve(vec![big]);
-        let e = web().read_playlist(&at(port, "/a.m3u")).unwrap_err().to_string();
+        let e = WebLinks.read_playlist(&at(port, "/a.m3u"), LONG).unwrap_err().to_string();
         assert!(e.contains("far bigger than a list of stations") && e.contains("direct stream link"), "{e}");
     }
 
@@ -245,7 +233,7 @@ mod tests {
     fn a_secure_link_to_a_server_that_does_not_speak_tls_says_so() {
         let port = serve(vec!["HTTP/1.1 200 OK\r\n\r\n".into()]);
         let l = link::parse(&format!("https://127.0.0.1:{port}/live")).unwrap();
-        let e = web().probe(&l).unwrap_err().to_string();
+        let e = WebLinks.probe(&l, LONG).unwrap_err().to_string();
         assert!(!e.is_empty() && e.contains("127.0.0.1"), "{e}");
     }
 }

@@ -257,12 +257,16 @@ pub struct WebPage {
     pub text: String,
 }
 
-/// Looking at web links before they are sent to a speaker. Read-only, and each check ends by itself after a few seconds.
+/// What a web check says when it runs out of time.
+pub const SLOW: &str = "That link didn't answer in time. Check that this computer is online, then try again, or look for another stream link.";
+
+/// Looking at web links before they are sent to a speaker. Read-only. Each call ends by itself
+/// within `within`, which is what is left of the time for the whole check.
 pub trait Web: Send + Sync {
     /// Ask the server for the headers of the link, and nothing more. A link that fails says what to do next.
-    fn probe(&self, link: &Link) -> R<Probe>;
+    fn probe(&self, link: &Link, within: Duration) -> R<Probe>;
     /// The text of a small playlist file, with what the server says it is.
-    fn read_playlist(&self, link: &Link) -> R<WebPage>;
+    fn read_playlist(&self, link: &Link, within: Duration) -> R<WebPage>;
 }
 
 /// Finding speakers on the network.

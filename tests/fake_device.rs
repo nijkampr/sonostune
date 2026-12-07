@@ -2410,10 +2410,10 @@ mod group_leader {
     /// A web with a few links in it, so no test touches the network.
     struct Pages(Vec<(&'static str, Probe)>, Vec<(&'static str, &'static str)>);
     impl Web for Pages {
-        fn probe(&self, link: &sonostune::domain::link::Link) -> sonostune::R<Probe> {
+        fn probe(&self, link: &sonostune::domain::link::Link, _: std::time::Duration) -> sonostune::R<Probe> {
             self.0.iter().find(|(u, _)| *u == link.url).map(|(_, p)| p.clone()).ok_or_else(|| "nothing there".into())
         }
-        fn read_playlist(&self, link: &sonostune::domain::link::Link) -> sonostune::R<WebPage> {
+        fn read_playlist(&self, link: &sonostune::domain::link::Link, _: std::time::Duration) -> sonostune::R<WebPage> {
             self.1.iter().find(|(u, _)| *u == link.url).map(|(_, t)| WebPage { content_type: Some("audio/x-scpls".into()), text: t.to_string() }).ok_or_else(|| "nothing there".into())
         }
     }

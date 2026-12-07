@@ -666,7 +666,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                     return Err(format!("{} only work with files and folders from this computer. Drop {}, or play a file instead.", used.join(", "), if used.len() == 1 { "it" } else { "them" }).into());
                 }
                 // checked before the speaker is asked anything
-                let ready = web::prepare(&WebLinks::default(), &file.to_string_lossy())?;
+                let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
                 let (sp, lead) = playing_speaker(room)?;
                 web::start(&sp, &ready)?;
                 println!("{}", lead.playing(&ready.title).unwrap_or_else(|| format!("playing {} on {}", ready.title, sp.player().room)));

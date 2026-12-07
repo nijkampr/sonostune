@@ -895,7 +895,11 @@ impl Network for FakeNet {
 pub struct FakeWeb {
     probes: BTreeMap<String, Probe>,
     texts: BTreeMap<String, (Option<String>, String)>,
+    /// How long a link takes to answer.
+    delays: BTreeMap<String, Duration>,
     asked: Mutex<Vec<String>>,
+    /// The time each call was given, in order.
+    given: Mutex<Vec<Duration>>,
 }
 
 impl FakeWeb {
@@ -911,6 +915,24 @@ impl FakeWeb {
         self.texts.insert(url.into(), (content_type.map(Into::into), text.into()));
         self
     }
+    pub fn slow(mut self, url: &str, delay: Duration) -> Self {
+        self.delays.insert(url.into(), delay);
+        self
+    }
+    /// The time each call was given, in order.
+    pub fn given(&self) -> Vec<Duration> {
+        self.given.lock().unwrap().clone()
+    }
+    /// Takes its time like a slow server: gives up with the same sentence when given less than that.
+    fn wait(&self, url: &str, within: Duration) -> R<()> {
+        self.given.lock().unwrap().push(within);
+        let delay = self.delays.get(url).copied().unwrap_or_default();
+        std::thread::sleep(delay.min(within));
+        if delay > within {
+            return Err(super::ports::SLOW.into());
+        }
+        Ok(())
+    }
     /// "probe URL" or "text URL", in the order asked.
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
@@ -918,12 +940,14 @@ impl FakeWeb {
 }
 
 impl Web for FakeWeb {
-    fn probe(&self, link: &crate::domain::link::Link) -> R<Probe> {
+    fn probe(&self, link: &crate::domain::link::Link, within: Duration) -> R<Probe> {
         self.asked.lock().unwrap().push(format!("probe {}", link.url));
+        self.wait(&link.url, within)?;
         self.probes.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
     }
-    fn read_playlist(&self, link: &crate::domain::link::Link) -> R<WebPage> {
+    fn read_playlist(&self, link: &crate::domain::link::Link, within: Duration) -> R<WebPage> {
         self.asked.lock().unwrap().push(format!("text {}", link.url));
+        self.wait(&link.url, within)?;
         self.texts.get(&link.url).cloned().map(|(content_type, text)| WebPage { content_type, text }).ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
     }
 }
