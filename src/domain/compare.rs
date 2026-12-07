@@ -80,6 +80,8 @@ pub struct Comparison {
     pub bands: Vec<BandDiff>,
     /// How much louder the whole sound is in the second measurement (not a change of the room).
     pub overall_db: f64,
+    /// False when no trusted band between 100 Hz and 10 kHz was there to work the overall level out from.
+    pub level_corrected: bool,
     /// Bands in both measurements that are too close to the room's own noise to judge.
     pub too_quiet: usize,
     /// Bands where one of the files has no wobble to judge by (they can't count).
@@ -122,6 +124,7 @@ pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
     // the overall level comes from the bands that can be trusted
     let mut mid: Vec<f64> =
         pairs.iter().filter(|(b, a)| (100.0..=10_000.0).contains(&b.hz) && !quiet(b, a)).map(|(b, a)| which.level(a) - which.level(b)).collect();
+    let level_corrected = mid.iter().any(|x| x.is_finite());
     let overall_db = median(&mut mid);
     let too_quiet = pairs.iter().filter(|(b, a)| quiet(b, a)).count();
     let no_wobble = pairs.iter().filter(|(b, a)| !b.ci_db.hypot(a.ci_db).is_finite()).count();
@@ -139,7 +142,7 @@ pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
             BandDiff { hz: b.hz, before_db, after_db, diff_db, wobble_db, counts: counts(diff_db, wobble_db, b.snr_db, a.snr_db) }
         })
         .collect();
-    Comparison { which, bands, overall_db, too_quiet, no_wobble, only_in_one, judged }
+    Comparison { which, bands, overall_db, level_corrected, too_quiet, no_wobble, only_in_one, judged }
 }
 
 impl Comparison {
@@ -174,6 +177,9 @@ impl Comparison {
 
     /// A note when the whole sound is louder or quieter in the second measurement (1 dB or more).
     pub fn overall_note(&self) -> Option<String> {
+        if !self.level_corrected && !self.bands.is_empty() {
+            return Some("No overall level correction was made: no band between 100 Hz and 10 kHz could be trusted. If one measurement was louder overall, that can show up as a change.".into());
+        }
         (self.overall_db.abs() >= 1.0).then(|| {
             let how = if self.overall_db > 0.0 { "louder" } else { "quieter" };
             format!("The whole sound is {:.0} dB {how} in the second one. That is left out: it comes from the volume or where the microphone stood, not the room.", self.overall_db.abs())
@@ -407,6 +413,18 @@ mod tests {
         assert!(compare(&before, &room(|_| 0.9), Which::TrueplayOn).overall_note().is_none());
         assert!(compare(&before, &room(|_| 3.0), Which::TrueplayOn).overall_note().unwrap().contains("3 dB louder"));
         assert!(compare(&room(|_| 3.0), &before, Which::TrueplayOn).overall_note().unwrap().contains("3 dB quieter"));
+    }
+
+    #[test]
+    fn without_a_trusted_middle_band_the_level_is_not_corrected_and_it_is_said() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 5.0);
+        // only 63 Hz (outside 100 Hz to 10 kHz) stays trusted
+        after.bands.iter_mut().filter(|b| b.hz >= 100.0).for_each(|b| b.snr_db = 1.0);
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert!(!c.level_corrected);
+        assert!(c.overall_note().unwrap().starts_with("No overall level correction was made"));
+        assert!(compare(&before, &room(|_| 5.0), Which::TrueplayOn).level_corrected);
     }
 
     #[test]

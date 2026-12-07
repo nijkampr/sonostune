@@ -43,7 +43,7 @@ fn grouped_why(room: &str, mates: &[String]) -> String {
         [one] => one.clone(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     };
-    format!("{room} is grouped with {names}. Ungroup it in the Sonos app first, then try again.")
+    format!("{room} is grouped with {names}. Run sonostune ungroup (or press leave group in the window) first, then try again.")
 }
 
 /// Don't play noise over something someone is listening to, or measure
@@ -428,7 +428,7 @@ mod tests {
         for force in [false, true] {
             let b = preflight(&grouped(&["Kitchen"]), room, force).unwrap_err();
             assert!(!b.can_force, "--force can't play noise in other people's rooms");
-            assert_eq!(b.why, "Living Room is grouped with Kitchen. Ungroup it in the Sonos app first, then try again.");
+            assert_eq!(b.why, "Living Room is grouped with Kitchen. Run sonostune ungroup (or press leave group in the window) first, then try again.");
         }
         assert!(preflight(&grouped(&["Kitchen", "Office"]), room, false).unwrap_err().why.contains("grouped with Kitchen and Office."));
         assert!(preflight(&grouped(&["Kitchen", "Office", "Den"]), room, false).unwrap_err().why.contains("grouped with Kitchen, Office and Den."));
@@ -451,7 +451,7 @@ mod tests {
         let mut mic = mic;
         let o = Opts { force: true, ..quick() };
         let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert_eq!(e, "Fake Room is grouped with Kitchen. Ungroup it in the Sonos app first, then try again.");
+        assert_eq!(e, "Fake Room is grouped with Kitchen. Run sonostune ungroup (or press leave group in the window) first, then try again.");
         assert_untouched(&sp, &store, &uri);
     }
 
@@ -513,6 +513,15 @@ mod tests {
             }
             fn grouped_with(&self) -> R<Vec<String>> {
                 Ok(names(&["Kitchen", "Office"]))
+            }
+            fn coordinator_of(&self, uuid: &str) -> R<String> {
+                self.0.coordinator_of(uuid)
+            }
+            fn join(&self, coordinator_uuid: &str) -> R<()> {
+                self.0.join(coordinator_uuid)
+            }
+            fn leave(&self) -> R<()> {
+                self.0.leave()
             }
         }
         let (sp, store, host) = (JoinedSince(FakeSpeaker::new()), MemStore::default(), FakeHost::default());

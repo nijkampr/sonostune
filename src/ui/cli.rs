@@ -11,7 +11,7 @@ use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
-use crate::app::control;
+use crate::app::{control, grouping};
 use crate::app::play::play_file;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
@@ -160,6 +160,9 @@ enum Cmd {
         /// Compare the room itself (Trueplay off) instead of what you hear now (Trueplay on)
         #[arg(long)]
         room_only: bool,
+        /// Always explain what the numbers mean (otherwise only when something is marked or couldn't be judged)
+        #[arg(long)]
+        explain: bool,
     },
 
     /// Show what's playing: the track, where it comes from and how far in it is
@@ -179,6 +182,13 @@ enum Cmd {
         time: String,
     },
 
+    /// Play together with another room: the selected room joins it
+    Group {
+        /// The room to join, for example "Kitchen"
+        other_room: String,
+    },
+    /// Leave the group and play on this room's own
+    Ungroup,
     /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
     Sleep {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
@@ -343,13 +353,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         }
 
         #[cfg(feature = "measure")]
-        Cmd::Compare { before, after, room_only } => {
+        Cmd::Compare { before, after, room_only, explain } => {
             let files = match (before, after) {
                 (Some(a), Some(b)) => Some((a, b)),
                 (None, None) => None,
                 _ => return Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
             };
-            print!("{}", compare_text(&store, files, room_only, &paint)?);
+            print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
         }
 
         Cmd::Now => {
@@ -370,6 +380,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             do_action(room, Action::Seek(seek_time(&time)?))?
         }
 
+        Cmd::Group { other_room } => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+            println!("{}", grouping::group(&sp, &rooms, &other_room)?);
+        }
+        Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
             println!(
@@ -762,7 +779,7 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
 
 /// What `sonostune compare` prints. Only reads saved files.
 #[cfg(feature = "measure")]
-fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBuf, PathBuf)>, room_only: bool, paint: &Paint) -> R<String> {
+fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBuf, PathBuf)>, room_only: bool, explain: bool, paint: &Paint) -> R<String> {
     use crate::app::compare::compare_saved;
     use crate::domain::compare::Which;
 
@@ -797,8 +814,14 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     if c.before.vol != c.after.vol {
         s += &format!("  They were measured at volume {} and {}.\n", c.before.vol, c.after.vol);
     }
-    for line in crate::domain::compare::WOBBLE_LINES {
-        s += &format!("  {}\n", paint.dim(line));
+    // the long explanation is for when it is needed: something is marked, or something couldn't be judged
+    let r = &c.result;
+    if explain || r.bands.iter().any(|b| b.counts) || r.bands.is_empty() || r.judged < r.bands.len() {
+        for line in crate::domain::compare::WOBBLE_LINES {
+            s += &format!("  {}\n", paint.dim(line));
+        }
+    } else {
+        s += &format!("  {}\n", paint.dim("Run sonostune compare --explain for what the numbers mean."));
     }
     s += "\n";
     Ok(s)
@@ -892,14 +915,44 @@ mod tests {
         saved(&store, 1, 0.0);
         saved(&store, 2, 0.0);
         saved(&store, 3, 4.0);
-        let text = compare_text(&store, None, false, &Paint { on: false }).unwrap();
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
         assert!(text.contains("Bass around 63 Hz is 4 dB louder, and no other band changed enough to count."), "{text}");
         assert!(text.contains("before  measurement 2") && text.contains("after   measurement 3"), "{text}");
         assert!(text.contains("Trueplay on"), "{text}");
         assert!(text.contains("how much a measurement differs from itself") && text.contains("same seat"), "{text}");
         assert!(!text.contains('\x1b'), "no colour codes when not on a terminal");
-        let room = compare_text(&store, None, true, &Paint { on: false }).unwrap();
+        let room = compare_text(&store, None, true, false, &Paint { on: false }).unwrap();
         assert!(room.contains("Trueplay off (the room itself)"), "{room}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_explains_only_when_it_matters_or_when_asked() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 0.0);
+        let plain = Paint { on: false };
+        let short = compare_text(&store, None, false, false, &plain).unwrap();
+        assert!(short.contains("Run sonostune compare --explain for what the numbers mean."), "{short}");
+        assert!(!short.contains("Wobble:") && !short.contains("same seat"), "{short}");
+        let asked = compare_text(&store, None, false, true, &plain).unwrap();
+        assert!(asked.contains("Wobble:") && asked.contains("same seat") && !asked.contains("--explain"), "{asked}");
+        // something marked: explained without asking
+        saved(&store, 3, 4.0);
+        let marked = compare_text(&store, None, false, false, &plain).unwrap();
+        assert!(marked.contains("Wobble:") && !marked.contains("--explain"), "{marked}");
+        // something that couldn't be judged: explained too
+        let quiet = crate::app::fakes::MemStore::default();
+        saved(&quiet, 1, 0.0);
+        saved(&quiet, 2, 0.0);
+        let mut c = crate::app::ports::CurveStore::curves(&quiet, 1).remove(0);
+        c.bands[0].snr_db = 1.0;
+        c.when = 3;
+        crate::app::ports::CurveStore::save_curve(&quiet, &c).unwrap();
+        let text = compare_text(&quiet, None, false, false, &plain).unwrap();
+        assert!(text.contains("too quiet") && text.contains("Wobble:"), "{text}");
+        let cli = <Cli as clap::Parser>::try_parse_from(["sonostune", "compare", "--explain"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Compare { explain: true, .. })));
     }
 
     #[cfg(feature = "measure")]
@@ -909,7 +962,7 @@ mod tests {
         saved(&store, 1, 0.0);
         saved(&store, 2, 4.0);
         store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: it is broken.".into());
-        let text = compare_text(&store, None, false, &Paint { on: false }).unwrap();
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
         assert!(text.contains("Skipped trueplay-9.csv: it is broken."), "{text}");
     }
 
@@ -917,13 +970,13 @@ mod tests {
     #[test]
     fn compare_with_two_files_and_with_too_few() {
         let store = crate::app::fakes::MemStore::default();
-        let empty = compare_text(&store, None, false, &Paint { on: false }).unwrap_err().to_string();
+        let empty = compare_text(&store, None, false, false, &Paint { on: false }).unwrap_err().to_string();
         assert!(empty.contains("sonostune measure"), "{empty}");
         let a = saved(&store, 1, 4.0);
         let b = saved(&store, 2, 0.0);
-        let text = compare_text(&store, Some((a, b)), false, &Paint { on: false }).unwrap();
+        let text = compare_text(&store, Some((a, b)), false, false, &Paint { on: false }).unwrap();
         assert!(text.contains("is 4 dB quieter"), "{text}");
-        let missing = compare_text(&store, Some((PathBuf::from("nope.csv"), PathBuf::from("memory/2.csv"))), false, &Paint { on: false });
+        let missing = compare_text(&store, Some((PathBuf::from("nope.csv"), PathBuf::from("memory/2.csv"))), false, false, &Paint { on: false });
         assert!(missing.unwrap_err().to_string().contains("nope.csv"));
     }
 
@@ -932,9 +985,9 @@ mod tests {
     fn compare_is_its_own_command_that_takes_files_and_a_flag() {
         use clap::Parser;
         let cli = Cli::try_parse_from(["sonostune", "compare", "a.csv", "b.csv", "--room-only"]).unwrap();
-        assert!(matches!(cli.command, Some(Cmd::Compare { before: Some(_), after: Some(_), room_only: true })));
+        assert!(matches!(cli.command, Some(Cmd::Compare { before: Some(_), after: Some(_), room_only: true, explain: false })));
         let cli = Cli::try_parse_from(["sonostune", "compare"]).unwrap();
-        assert!(matches!(cli.command, Some(Cmd::Compare { before: None, after: None, room_only: false })));
+        assert!(matches!(cli.command, Some(Cmd::Compare { before: None, after: None, room_only: false, explain: false })));
     }
 
     #[test]
