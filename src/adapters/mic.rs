@@ -28,41 +28,44 @@ impl CpalMic {
         let rate = cfg.sample_rate();
         let ch = (cfg.channels() as usize).max(1);
         let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
-        let err = |e| eprintln!("microphone error: {e}");
+        let config = cfg.config();
         let stream = match cfg.sample_format() {
-            cpal::SampleFormat::F32 => {
-                let b = buf.clone();
-                dev.build_input_stream::<f32, _, _>(
-                    cfg.config(),
-                    move |d: &[f32], _: &_| {
-                        if let Ok(mut g) = b.lock() {
-                            g.extend(d.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
-                        }
-                    },
-                    err,
-                    None,
-                )?
-            }
-            cpal::SampleFormat::I16 => {
-                let b = buf.clone();
-                dev.build_input_stream::<i16, _, _>(
-                    cfg.config(),
-                    move |d: &[i16], _: &_| {
-                        if let Ok(mut g) = b.lock() {
-                            g.extend(d.chunks(ch).map(|f| f.iter().map(|&x| x as f32 / 32768.0).sum::<f32>() / ch as f32));
-                        }
-                    },
-                    err,
-                    None,
-                )?
-            }
-            f => return Err(format!("the microphone {name} sends {f:?} samples, which sonostune can't read").into()),
+            cpal::SampleFormat::F32 => input::<f32>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::F64 => input::<f64>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::I8 => input::<i8>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::I16 => input::<i16>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::I24 => input::<cpal::I24>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::I32 => input::<i32>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::U8 => input::<u8>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::U16 => input::<u16>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::U24 => input::<cpal::U24>(&dev, &config, &buf, ch)?,
+            cpal::SampleFormat::U32 => input::<u32>(&dev, &config, &buf, ch)?,
+            f => return Err(format!("the microphone {name} sends {f:?} samples, which sonostune can't read. Pick another microphone in your system's sound settings, or set this one to 16-bit or 24-bit audio there, then try again.").into()),
         };
         stream.play()?;
         // the first moments after opening are often silent or clicky
         sleep(Duration::from_millis(600));
         Ok(CpalMic { _stream: stream, buf, rate, name })
     }
+}
+
+/// Listen to the input in whatever sample type the device uses, mixed down to mono f32.
+fn input<T>(dev: &cpal::Device, config: &cpal::StreamConfig, buf: &Arc<Mutex<Vec<f32>>>, ch: usize) -> Result<cpal::Stream, cpal::Error>
+where
+    T: cpal::SizedSample,
+    f32: cpal::FromSample<T>,
+{
+    let b = buf.clone();
+    dev.build_input_stream::<T, _, _>(
+        *config,
+        move |d: &[T], _: &_| {
+            if let Ok(mut g) = b.lock() {
+                g.extend(d.chunks(ch).map(|f| f.iter().map(|&x| cpal::Sample::to_sample::<f32>(x)).sum::<f32>() / ch as f32));
+            }
+        },
+        |e| eprintln!("microphone error: {e}"),
+        None,
+    )
 }
 
 impl Microphone for CpalMic {
