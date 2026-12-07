@@ -2618,3 +2618,231 @@ mod group_leader {
         only_asked(&member);
     }
 }
+
+// ---------------------------------------------------------------- a music server (a NAS) on localhost
+
+mod nas {
+    use super::*;
+    use sonostune::adapters::upnp::http::{get, CONNECT};
+    use sonostune::adapters::upnp::mediaserver::{describe, split_location, UpnpMediaServer};
+    use sonostune::app::library as music;
+    use sonostune::app::ports::{MediaServer, SaidNo};
+    use sonostune::domain::musicserver::{Node, Server};
+
+    /// The most things it puts in one answer, whatever is asked.
+    const CAP: usize = 7;
+    const ALBUM: usize = 40;
+
+    pub struct Nas {
+        pub addr: String,
+        /// Every Browse it was asked: "id start count".
+        pub asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn song(n: usize) -> String {
+        format!(
+            "<item id=\"a1/{n}\" parentID=\"a1\" restricted=\"1\"><dc:title>Song {n:02} &amp; more</dc:title><dc:creator>The Band</dc:creator><upnp:album>Live</upnp:album>\
+<upnp:originalTrackNumber>{n}</upnp:originalTrackNumber><upnp:class>object.item.audioItem.musicTrack</upnp:class>\
+<res protocolInfo=\"http-get:*:audio/flac:DLNA.ORG_PN=FLAC\" duration=\"0:03:{n:02}.000\">http://NAS/music/track{n:02}.flac</res></item>"
+        )
+    }
+
+    /// The children of an id, as DIDL items and containers.
+    fn children(id: &str, addr: &str) -> Option<Vec<String>> {
+        Some(match id {
+            "0" => vec!["<container id=\"albums\" parentID=\"0\" childCount=\"1\"><dc:title>Albums</dc:title><upnp:class>object.container</upnp:class></container>".into()],
+            "albums" => vec!["<container id=\"a1\" parentID=\"albums\" childCount=\"40\"><dc:title>Live at the Fake</dc:title><upnp:class>object.container.album.musicAlbum</upnp:class></container>".into()],
+            "a1" => {
+                let mut v: Vec<String> = (1..=ALBUM).map(|n| song(n).replace("http://NAS", &format!("http://{addr}"))).collect();
+                // a picture in the middle of the album is left out, and doesn't shift the order
+                v.insert(5, "<item id=\"a1/pic\" parentID=\"a1\"><dc:title>Cover</dc:title><upnp:class>object.item.imageItem.photo</upnp:class><res protocolInfo=\"http-get:*:image/jpeg:*\">http://x/c.jpg</res></item>".into());
+                v
+            }
+            _ => return None,
+        })
+    }
+
+    impl Nas {
+        pub fn start() -> Nas {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap().to_string();
+            let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+            let (a2, k2) = (addr.clone(), asked.clone());
+            thread::spawn(move || {
+                for (n, conn) in listener.incoming().flatten().enumerate() {
+                    let (a, k) = (a2.clone(), k2.clone());
+                    thread::spawn(move || serve(conn, &a, &k, n % 2 == 1));
+                }
+            });
+            Nas { addr, asked }
+        }
+
+        /// What the network search would do after an answer: read the description and open the server.
+        pub fn open(&self) -> (Server, UpnpMediaServer) {
+            let (address, path) = split_location(&format!("http://{}/desc.xml", self.addr)).unwrap();
+            let xml = get(&address, &path, CONNECT).unwrap();
+            let server = describe(&address, &path, &xml).expect("a music server");
+            (server.clone(), UpnpMediaServer::new(server))
+        }
+    }
+
+    fn serve(conn: TcpStream, addr: &str, asked: &Arc<Mutex<Vec<String>>>, chunked: bool) {
+        let mut r = BufReader::new(conn.try_clone().unwrap());
+        let mut line = String::new();
+        if r.read_line(&mut line).is_err() {
+            return;
+        }
+        let mut len = 0usize;
+        loop {
+            let mut h = String::new();
+            if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+                break;
+            }
+            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                len = v.trim().parse().unwrap_or(0);
+            }
+        }
+        let mut body = vec![0u8; len];
+        let _ = r.read_exact(&mut body);
+        let body = String::from_utf8_lossy(&body).to_string();
+        let (code, xml) = if line.starts_with("GET /desc.xml") {
+            (200, String::from(
+                "<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType><friendlyName>Fake NAS</friendlyName>\
+<manufacturer>Made Up</manufacturer><UDN>uuid:nas-1</UDN><serviceList><service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>ctl/CM</controlURL></service>\
+<service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>ctl/ContentDir</controlURL></service></serviceList></device></root>"
+            ))
+        } else if line.starts_with("POST /ctl/ContentDir") {
+            let id = unescape(&inner(&body, "ObjectID").unwrap_or_default());
+            let start: usize = inner(&body, "StartingIndex").and_then(|v| v.parse().ok()).unwrap_or(0);
+            let want: usize = inner(&body, "RequestedCount").and_then(|v| v.parse().ok()).unwrap_or(0);
+            asked.lock().unwrap().push(format!("{id} {start} {want}"));
+            match children(&id, addr) {
+                None => (500, "<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>701</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>".to_string()),
+                Some(all) => {
+                    let page: Vec<&String> = all.iter().skip(start).take(want.min(CAP)).collect();
+                    let didl = format!(
+                        "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">{}</DIDL-Lite>",
+                        page.iter().map(|s| s.as_str()).collect::<String>()
+                    );
+                    (200, format!(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body><u:BrowseResponse xmlns:u=\"urn:x\"><Result>{}</Result><NumberReturned>{}</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID></u:BrowseResponse></s:Body></s:Envelope>",
+                        escape(&didl),
+                        page.len(),
+                        all.len()
+                    ))
+                }
+            }
+        } else {
+            (404, String::new())
+        };
+        let mut w = conn;
+        let status = match code { 200 => "200 OK", 404 => "404 Not Found", _ => "500 Internal Server Error" };
+        if chunked {
+            let mut out = format!("HTTP/1.1 {status}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").into_bytes();
+            for piece in xml.as_bytes().chunks(37) {
+                out.extend(format!("{:x}\r\n", piece.len()).into_bytes());
+                out.extend_from_slice(piece);
+                out.extend_from_slice(b"\r\n");
+            }
+            out.extend_from_slice(b"0\r\n\r\n");
+            let _ = w.write_all(&out);
+        } else {
+            let _ = w.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}", xml.len()).as_bytes());
+        }
+    }
+
+    #[test]
+    fn the_description_gives_the_name_and_where_to_ask_even_with_a_relative_address() {
+        let nas = Nas::start();
+        let (server, _) = nas.open();
+        assert_eq!((server.name.as_str(), server.id.as_str(), server.control.as_str()), ("Fake NAS", "uuid:nas-1", "/ctl/ContentDir"));
+        assert_eq!(server.address, nas.addr);
+    }
+
+    #[test]
+    fn an_album_is_read_page_by_page_in_order_with_the_picture_left_out() {
+        let nas = Nas::start();
+        let (_, ms) = nas.open();
+        let target = music::resolve(&ms, "Albums/Live at the Fake").unwrap();
+        let what = music::prepare(&ms, target).unwrap();
+        assert_eq!(what.tracks.len(), ALBUM);
+        assert_eq!(what.left_out, 1, "the picture");
+        assert_eq!(what.tracks.iter().map(|t| t.number.unwrap()).collect::<Vec<_>>(), (1..=40).map(|n| n as u32).collect::<Vec<_>>());
+        assert_eq!(what.tracks[0].title, "Song 01 & more");
+        let asked = nas.asked.lock().unwrap().clone();
+        let album: Vec<&String> = asked.iter().filter(|a| a.starts_with("a1 ")).collect();
+        assert_eq!(album.len(), 6, "41 things in answers of 7: {album:?}");
+        assert!(album[0].starts_with("a1 0 ") && album[1].starts_with("a1 7 ") && album[5].starts_with("a1 35 "), "each page starts where the last stopped: {album:?}");
+    }
+
+    #[test]
+    fn a_whole_album_reaches_the_speakers_queue_in_batches_and_in_order() {
+        let nas = Nas::start();
+        let (_, ms) = nas.open();
+        let what = music::prepare(&ms, music::resolve(&ms, "Albums/1").unwrap()).unwrap();
+        let fake = Fake::start();
+        let sp = fake.speaker();
+        fake.set("QueueSize", "5");
+        let music::Started::Replaces(r) = music::start(&sp, &what, Mode::Replace, false).unwrap() else { panic!("a queue with songs asks first") };
+        assert_eq!(r.tracks, 5);
+        assert!(fake.get("QueueCalls").is_empty(), "asking changes nothing");
+        let music::Started::Done(d) = music::start(&sp, &what, Mode::Replace, true).unwrap() else { panic!() };
+        assert_eq!(calls(&fake), ["RemoveAllTracksFromQueue:0", "AddMultipleURIsToQueue:16", "AddMultipleURIsToQueue:16", "AddMultipleURIsToQueue:8", "SeekTrack:1"]);
+        assert_eq!(fake.get("QueueSize"), "40");
+        assert_eq!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0");
+        assert_eq!(fake.get("TransportState"), "PLAYING");
+        assert!(d.words().contains("Put 40 songs from \"Live at the Fake\" in the queue"), "{}", d.words());
+        // the addresses the speaker is given, over all the calls, are the songs in album order
+        let mut sent = Vec::new();
+        let mut metas = Vec::new();
+        for body in fake.get("QueueBodies").split('\n').filter(|b| b.contains("EnqueuedURIs")) {
+            sent.extend(unescape(&inner(body, "EnqueuedURIs").unwrap()).split(' ').map(String::from));
+            metas.push(unescape(&inner(body, "EnqueuedURIsMetaData").unwrap()));
+        }
+        let want: Vec<String> = (1..=40).map(|n| format!("http://{}/music/track{n:02}.flac", nas.addr)).collect();
+        assert_eq!(sent, want);
+        // each song goes with its own names and the kind of file the server said it is
+        assert!(metas[0].contains("<dc:title>Song 01 &amp; more</dc:title>") && metas[0].contains("protocolInfo=\"http-get:*:audio/flac:DLNA.ORG_PN=FLAC\""), "{}", metas[0]);
+        assert!(metas[2].contains("<dc:title>Song 40 &amp; more</dc:title>"), "{}", metas[2]);
+    }
+
+    #[test]
+    fn one_song_is_pointed_at_directly_and_the_queue_is_left_alone() {
+        let nas = Nas::start();
+        let (_, ms) = nas.open();
+        let what = music::prepare(&ms, music::resolve(&ms, "Albums/1/3").unwrap()).unwrap();
+        assert!(what.one);
+        let fake = Fake::start();
+        fake.set("QueueSize", "5");
+        let music::Started::Done(d) = music::start(&fake.speaker(), &what, Mode::Replace, false).unwrap() else { panic!("one song never asks") };
+        assert!(d.direct);
+        assert!(fake.get("QueueCalls").is_empty());
+        assert_eq!(fake.get("QueueSize"), "5");
+        assert_eq!(fake.get("MediaURI"), format!("http://{}/music/track03.flac", nas.addr));
+    }
+
+    #[test]
+    fn a_server_that_is_gone_is_told_in_plain_words() {
+        let nas = Nas::start();
+        let (server, _) = nas.open();
+        // the same server, but nothing listens on its port any more
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let ms = UpnpMediaServer::new(Server { address: closed.local_addr().unwrap().to_string(), ..server });
+        drop(closed);
+        let e = music::children(&ms, "0").unwrap_err();
+        assert!(e.downcast_ref::<SaidNo>().is_none());
+        let e = e.to_string();
+        assert!(e.contains("Couldn't reach Fake NAS") && e.contains("same network") && e.contains("try again"), "{e}");
+    }
+
+    #[test]
+    fn a_folder_the_server_no_longer_has_is_a_no_with_a_next_step() {
+        let nas = Nas::start();
+        let (_, ms) = nas.open();
+        let e = ms.browse("gone", 0, 10).unwrap_err();
+        let said = e.downcast_ref::<SaidNo>().expect("the server answered");
+        assert!(said.0.contains("Fake NAS no longer has that folder") && said.0.contains("look again"), "{}", said.0);
+        let nodes = ms.browse("0", 0, 10).unwrap().nodes;
+        assert!(matches!(&nodes[0], Node::Folder(f) if f.title == "Albums"));
+    }
+}

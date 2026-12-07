@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::domain::auto::AutoFile;
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
+use crate::domain::musicserver::{Listing, Server};
 use crate::domain::link::Link;
 use crate::domain::tuning::{Field, Tuning};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
@@ -117,6 +118,9 @@ pub trait QueueSpeaker: Speaker {
     fn play_track(&self, number: usize) -> R<()>;
     /// Keep the queue as a Sonos playlist with this name.
     fn save_queue(&self, name: &str) -> R<()>;
+    /// Put these at the end of the queue, in order: each an address the speaker fetches by itself
+    /// (from a music server) with the description that came with it.
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()>;
 }
 
 /// One read of the queue.
@@ -280,6 +284,22 @@ pub trait Network {
     fn find(&self) -> R<Vec<Player>>;
     /// The main player of the room the speaker at `address` belongs to.
     fn resolve(&self, address: &str) -> R<Player>;
+}
+
+/// Finding music servers on the network (a NAS, a media server app).
+pub trait Servers: Send + Sync {
+    /// Every music server that answers. An empty list is not an error.
+    fn find(&self) -> R<Vec<Server>>;
+    /// Talk to one of them.
+    fn open(&self, server: &Server) -> Box<dyn MediaServer>;
+}
+
+/// One music server. Read-only: nothing here changes the server.
+pub trait MediaServer: Send + Sync {
+    fn server(&self) -> &Server;
+    /// The things in folder `id` ("0" is the top), `count` of them from number `start` (counted from 0).
+    /// An answer from the server that says no is a `SaidNo`; a server that can't be reached is any other error.
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing>;
 }
 
 /// What sonostune keeps between runs.
