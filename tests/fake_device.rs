@@ -320,29 +320,29 @@ fn trueplay_reads_off_and_not_tuned() {
 fn changes_land_and_out_of_range_numbers_are_pulled_in() {
     let f = Fake::start();
     let (sp, st) = (f.speaker(), store("set"));
-    set(&sp, &*st, "sub", "7");
+    set(&sp, &st, "sub", "7");
     assert_eq!(f.get("SubGain"), "7");
-    set(&sp, &*st, "sub", "99");
+    set(&sp, &st, "sub", "99");
     assert_eq!(f.get("SubGain"), "15", "sub stops at +15");
-    set(&sp, &*st, "volume", "150");
+    set(&sp, &st, "volume", "150");
     assert_eq!(f.get("Volume"), "100", "volume stops at 100");
-    set(&sp, &*st, "bass", "-4");
+    set(&sp, &st, "bass", "-4");
     assert_eq!(f.get("Bass"), "-4");
-    set(&sp, &*st, "height", "-3");
+    set(&sp, &st, "height", "-3");
     assert_eq!(f.get("HeightChannelLevel"), "-3");
-    set(&sp, &*st, "loudness", "off");
+    set(&sp, &st, "loudness", "off");
     assert_eq!(f.get("Loudness"), "0");
-    set(&sp, &*st, "night", "on");
+    set(&sp, &st, "night", "on");
     assert_eq!(f.get("NightMode"), "1");
-    set(&sp, &*st, "speech", "high");
+    set(&sp, &st, "speech", "high");
     assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("1", "3"));
-    set(&sp, &*st, "speech", "off");
+    set(&sp, &st, "speech", "off");
     assert_eq!(f.get("SpeechEnhanceEnabled"), "0");
-    set(&sp, &*st, "trueplay", "off");
+    set(&sp, &st, "trueplay", "off");
     assert_eq!(f.get("RoomCalibrationEnabled"), "0");
-    set(&sp, &*st, "light", "on");
+    set(&sp, &st, "light", "on");
     assert_eq!(f.get("LEDState"), "On");
-    set(&sp, &*st, "lock", "on");
+    set(&sp, &st, "lock", "on");
     assert_eq!(f.get("ButtonLockState"), "On");
 }
 
