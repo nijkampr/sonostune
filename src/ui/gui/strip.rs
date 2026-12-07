@@ -24,7 +24,7 @@ use crate::app::ports::{MediaHost, Network, Speaker};
 use crate::app::sleep;
 use crate::domain::sleep as when;
 use crate::domain::strip;
-use crate::domain::{NowPlaying, Source};
+use crate::domain::{NowPlaying, Player, Source};
 
 const EVERY: Duration = Duration::from_secs(2);
 const ART: f32 = 64.0;
@@ -80,6 +80,16 @@ struct ArtCache {
     rx: Receiver<(String, Option<art::Picture>)>,
 }
 
+/// How our own file server's addresses start, as this speaker sees them.
+fn ours_of(sp: &dyn Speaker) -> Option<String> {
+    LocalServer.url_prefix(&sp.player().address)
+}
+
+/// The speaker of another room: a room that plays together with it shows and does what that room does.
+fn open(p: Player) -> Box<dyn Speaker> {
+    Box::new(UpnpSpeaker::new(p))
+}
+
 impl Strip {
     pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>, live: &Live) -> Strip {
         let (now_tx, now_rx) = channel();
@@ -94,9 +104,9 @@ impl Strip {
         {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             thread::spawn(move || {
-                let ours = LocalServer.url_prefix(&sp.player().address);
+                let rooms = || UpnpNetwork.find().unwrap_or_default();
                 loop {
-                    if now_tx.send(playback::now(&*sp, ours.as_deref()).map_err(|e| e.to_string())).is_err() {
+                    if now_tx.send(playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string())).is_err() {
                         break;
                     }
                     // a failed read leaves what is shown as it was
@@ -116,11 +126,10 @@ impl Strip {
         {
             let ctx = ctx.clone();
             thread::spawn(move || {
-                let ours = LocalServer.url_prefix(&sp.player().address);
                 let rooms = || UpnpNetwork.find().unwrap_or_default();
                 while let Ok(job) = act_rx.recv() {
                     let res = match job {
-                        Job::Press(action) => playback::act_with(&*sp, ours.as_deref(), &rooms, action),
+                        Job::Press(action) => playback::act_following(&*sp, &ours_of, &rooms, &open, action),
                         Job::Sleep(after) => {
                             let res = sleep::set(&*sp, after);
                             let _ = answer_tx.send(match &res {

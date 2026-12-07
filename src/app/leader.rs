@@ -9,18 +9,41 @@ use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::R;
 
-/// Who to ask to play, and what to tell the person about it.
+/// Who to ask to play, and who plays with it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Lead {
     /// The room that leads the group: the room we picked itself when it leads or plays alone.
     pub player: Player,
-    /// "Playing in Living Room and Kitchen." when more than one room will play it; None for a room on its own.
-    pub together: Option<String>,
+    /// The rooms that play it, the leader first. Empty for a room on its own.
+    rooms: Vec<String>,
+    /// The room we picked is a member of the group, not its leader.
+    follows: bool,
+    picked: String,
+}
+
+impl Lead {
+    /// "Playing song.flac in Living Room and Kitchen." (without `what`: "Playing in Living Room and Kitchen.").
+    /// None for a room on its own, where nothing needs saying.
+    pub fn playing(&self, what: &str) -> Option<String> {
+        if self.rooms.is_empty() {
+            return None;
+        }
+        let what = clean_text(what);
+        let what = if what.is_empty() { String::new() } else { format!(" {what}") };
+        Some(format!("Playing{what} in {}.", names(&self.rooms)))
+    }
+
+    /// For a queue, when the room we picked is a member: it has no queue of its own, so say whose is used.
+    /// "Using Kitchen's queue, because Living Room plays together with Kitchen." None for a leader or a room on its own.
+    pub fn queue(&self) -> Option<String> {
+        self.follows.then(|| format!("Using {0}'s queue, because {1} plays together with {0}.", self.rooms[0], self.picked))
+    }
 }
 
 /// The room to send a direct play to (a file, a list one track at a time, a
 /// favourite, a queue), asked fresh. When the room of `sp` is a member of a
-/// group that is the room leading the group, found among the rooms of `net`.
+/// group that is the room leading the group, found first in the layout `sp`
+/// itself reports, and only when that fails by searching the network (`net`).
 /// A room we can't check is refused: guessing could take it out of its group.
 pub fn lead(net: &dyn Network, sp: &dyn Speaker) -> R<Lead> {
     let me = sp.player();
@@ -30,19 +53,22 @@ pub fn lead(net: &dyn Network, sp: &dyn Speaker) -> R<Lead> {
     if leader == me.uuid {
         // a room that can't say who is with it still plays; it just says less
         let mates = sp.grouped_with().unwrap_or_default();
-        let together = (!mates.is_empty()).then(|| playing_in(std::iter::once(me.room.clone()).chain(mates)));
-        return Ok(Lead { player: me.clone(), together });
+        let rooms = if mates.is_empty() { Vec::new() } else { room_list(std::iter::once(me.room.clone()).chain(mates)) };
+        return Ok(Lead { player: me.clone(), rooms, follows: false, picked: mine });
     }
     let lost = || format!("Couldn't find the room that leads the group {mine} is in. Check the other speakers are on and on the same Wi-Fi, then try again.");
-    let rooms = net.find().map_err(|_| lost())?;
-    let player = rooms.into_iter().find(|p| p.uuid == leader).ok_or_else(lost)?;
+    let from_layout = sp.layout_rooms().ok().and_then(|r| r.into_iter().find(|p| p.uuid == leader));
+    let player = match from_layout {
+        Some(p) => p,
+        None => net.find().map_err(|_| lost())?.into_iter().find(|p| p.uuid == leader).ok_or_else(lost)?,
+    };
     let mates = sp.grouped_with().map_err(|e| cant(&*e))?;
     // the leader first, then this room, then the rest
-    let all = std::iter::once(player.room.clone()).chain(std::iter::once(me.room.clone())).chain(mates);
-    Ok(Lead { together: Some(playing_in(all)), player })
+    let rooms = room_list(std::iter::once(player.room.clone()).chain(std::iter::once(me.room.clone())).chain(mates));
+    Ok(Lead { player, rooms, follows: true, picked: mine })
 }
 
-fn playing_in(rooms: impl Iterator<Item = String>) -> String {
+fn room_list(rooms: impl Iterator<Item = String>) -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
     for r in rooms {
         let r = clean_text(&r);
@@ -50,7 +76,7 @@ fn playing_in(rooms: impl Iterator<Item = String>) -> String {
             list.push(r);
         }
     }
-    format!("Playing in {}.", names(&list))
+    list
 }
 
 #[cfg(test)]
@@ -103,7 +129,9 @@ mod tests {
         let (net, k, l) = group();
         let lead = lead(&net, &k).unwrap();
         assert_eq!(lead.player, *l.player());
-        assert_eq!(lead.together.as_deref(), Some("Playing in Living Room, Kitchen and Den."));
+        assert_eq!(lead.playing("song.flac").as_deref(), Some("Playing song.flac in Living Room, Kitchen and Den."));
+        assert_eq!(lead.playing("").as_deref(), Some("Playing in Living Room, Kitchen and Den."));
+        assert_eq!(lead.queue().as_deref(), Some("Using Living Room's queue, because Kitchen plays together with Living Room."));
     }
 
     #[test]
@@ -111,21 +139,54 @@ mod tests {
         let (net, _, l) = group();
         let lead = lead(&net, &l).unwrap();
         assert_eq!(lead.player, *l.player());
-        assert_eq!(lead.together.as_deref(), Some("Playing in Living Room, Kitchen and Den."));
+        assert_eq!(lead.playing("Jazz").as_deref(), Some("Playing Jazz in Living Room, Kitchen and Den."));
+        assert_eq!(lead.queue(), None, "the leader's own queue: no one's queue to explain");
     }
 
     #[test]
     fn two_rooms_read_as_a_and_b() {
         let (net, k, _) = group();
         k.edit(|s| s.grouped_with = vec!["Living Room".into()]);
-        assert_eq!(lead(&net, &k).unwrap().together.as_deref(), Some("Playing in Living Room and Kitchen."));
+        assert_eq!(lead(&net, &k).unwrap().playing("a.flac").as_deref(), Some("Playing a.flac in Living Room and Kitchen."));
+    }
+
+    /// A network that must not be searched.
+    struct NoSearch;
+    impl Network for NoSearch {
+        fn find(&self) -> R<Vec<Player>> {
+            panic!("the layout of the room itself was enough")
+        }
+        fn resolve(&self, _: &str) -> R<Player> {
+            panic!("not used")
+        }
+    }
+
+    #[test]
+    fn the_leader_comes_from_the_rooms_own_layout_without_searching_the_network() {
+        let (net, k, l) = group();
+        k.set_layout_rooms(net.find().unwrap());
+        assert_eq!(lead(&NoSearch, &k).unwrap().player, *l.player());
+    }
+
+    #[test]
+    fn the_network_is_searched_when_the_layout_fails_or_does_not_list_the_leader() {
+        let (net, k, l) = group();
+        // can't say (the default): searched
+        assert_eq!(lead(&net, &k).unwrap().player, *l.player());
+        // says, but without the leader: searched
+        k.set_layout_rooms(vec![k.player().clone()]);
+        assert_eq!(lead(&net, &k).unwrap().player, *l.player());
+        // neither knows the leader: refused
+        let e = lead(&FakeNet::new(vec![]), &k).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains("Couldn't find the room that leads the group"), "{e}");
     }
 
     #[test]
     fn a_room_on_its_own_says_nothing_and_stays_itself() {
         let sp = FakeSpeaker::new();
         let lead = lead(&FakeNet::new(vec![sp.player().clone()]), &sp).unwrap();
-        assert_eq!((lead.player, lead.together), (sp.player().clone(), None));
+        assert_eq!(lead.player, *sp.player());
+        assert_eq!((lead.playing("x"), lead.queue()), (None, None));
     }
 
     #[test]

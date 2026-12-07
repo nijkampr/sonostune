@@ -69,9 +69,15 @@ impl Favourites {
                     Job::Play(entry, agreed) => {
                         let entry = *entry;
                         let name = clean_text(&entry.title);
-                        let said = match direct(&sp).and_then(|(lead, together)| Ok((favourites::start(&*lead, &entry, agreed)?, together))) {
-                            Ok((Started::Replaces(r), _)) => Said::Ask(Box::new(entry), r),
-                            Ok((Started::Playing, together)) => Said::Note(Ok(together.unwrap_or_else(|| format!("playing {name}")))),
+                        let said = match direct(&sp).and_then(|(lead, who)| Ok((favourites::start(&*lead, &entry, agreed)?, who))) {
+                            // the question names the leader's room; say whose queue that is
+                            Ok((Started::Replaces(r), who)) => {
+                                if let Some(note) = who.queue() {
+                                    let _ = said_tx.send(Said::Note(Ok(note)));
+                                }
+                                Said::Ask(Box::new(entry), r)
+                            }
+                            Ok((Started::Playing, who)) => Said::Note(Ok(who.playing(&name).unwrap_or_else(|| format!("playing {name}")))),
                             Err(e) => Said::Note(Err(e.to_string())),
                         };
                         let _ = said_tx.send(said);

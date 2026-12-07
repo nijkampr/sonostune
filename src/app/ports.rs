@@ -50,6 +50,11 @@ pub trait Speaker: Send + Sync {
     /// (that room's own unit when it is alone), asked fresh. Any speaker can
     /// answer: every one reports the layout of the whole house.
     fn coordinator_of(&self, uuid: &str) -> R<String>;
+    /// Every room's main player, from the room layout this speaker reports,
+    /// asked fresh. Much quicker than searching the network. Fails when it can't tell.
+    fn layout_rooms(&self) -> R<Vec<Player>> {
+        Err("this speaker can't list the rooms".into())
+    }
     /// Make this room play together with the group led by `coordinator_uuid`.
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.

@@ -13,6 +13,7 @@ use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::favourites::{self, Started};
+use crate::app::leader::Lead;
 use crate::app::{control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
@@ -343,7 +344,7 @@ fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
 /// The speaker to ask to play something directly: the room that leads the
 /// group when the room we picked plays together with others (asking a member
 /// takes it out of the group), and the line to say when a group plays it.
-fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Option<String>)> {
+fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
     leading(&UpnpNetwork, speaker(room)?)
 }
 
@@ -450,7 +451,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::Now => {
             let sp = speaker(room)?;
-            let n = playback::now(&sp, ours(&sp).as_deref())?;
+            let rooms = || UpnpNetwork.find().unwrap_or_default();
+            let n = playback::now_following(&sp, &ours, &rooms, &open)?;
             println!();
             println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
             for (name, val) in now_lines(&n) {
@@ -546,9 +548,9 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             if shuffle {
                 return Err("--shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.".into());
             }
-            let (sp, together) = playing_speaker(room)?;
+            let (sp, lead) = playing_speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
-            println!("{}", together.unwrap_or_else(|| format!("playing {} on {}", name_of(&file), sp.player().room)));
+            println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| format!("playing {} on {}", name_of(&file), sp.player().room)));
             println!("{}", paint.dim("Keep this window open while it plays. Ctrl-C stops it."));
             if timing {
                 let t0 = Instant::now();
@@ -611,9 +613,14 @@ fn nothing_changed() {
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
 /// queue holds songs, ask first, the same way `play --queue` does.
 fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> R<()> {
-    let (sp, together) = playing_speaker(room)?;
+    let (sp, lead) = playing_speaker(room)?;
     let (noun, list) = if favourite { ("favourite", favourites::favourites(&sp)?) } else { ("playlist", favourites::playlists(&sp)?) };
     let entry = library::pick(&list, noun, query)?;
+    if matches!(entry.how(), library::How::Queue) {
+        if let Some(note) = lead.queue() {
+            println!("{note}");
+        }
+    }
     if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
         if !ask(&replacing.question()) {
             nothing_changed();
@@ -621,7 +628,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
         }
         favourites::start(&sp, entry, true)?;
     }
-    println!("{}", together.unwrap_or_else(|| format!("playing {} on {}", clean_text(&entry.title), sp.player().room)));
+    println!("{}", lead.playing(&entry.title).unwrap_or_else(|| format!("playing {} on {}", clean_text(&entry.title), sp.player().room)));
     Ok(())
 }
 
@@ -667,8 +674,13 @@ fn ours(sp: &dyn Speaker) -> Option<String> {
 fn do_action(room: Option<&str>, action: Action) -> R<()> {
     let sp = speaker(room)?;
     let rooms = || UpnpNetwork.find().unwrap_or_default();
-    println!("{}", playback::act_with(&sp, ours(&sp).as_deref(), &rooms, action)?);
+    println!("{}", playback::act_following(&sp, &ours, &rooms, &open, action)?);
     Ok(())
+}
+
+/// The speaker of another room, for what a room that plays together with it shows and does.
+fn open(p: Player) -> Box<dyn Speaker> {
+    Box::new(UpnpSpeaker::new(p))
 }
 
 /// What `sonostune now` prints: only what the speaker said and the source allows.
@@ -732,8 +744,9 @@ fn name_of(file: &Path) -> String {
 fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R<()> {
     let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
     let found = playlist::load(path, seed)?;
-    let (sp, together) = playing_speaker(room)?;
-    println!("{} to play{}{}", plural(found.tracks.len(), "track"), at(&sp, &together), if shuffle { " (shuffled)" } else { "" });
+    let (sp, lead) = playing_speaker(room)?;
+    let shown = name_of(path);
+    println!("{} to play{}{}", plural(found.tracks.len(), "track"), at(&sp, lead.playing(&shown)), if shuffle { " (shuffled)" } else { "" });
     if let Some(left) = found.left_out() {
         println!("{left}");
     }
@@ -800,8 +813,11 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
     } else {
         playlist::load(path, seed)?
     };
-    let (sp, together) = playing_speaker(room)?;
-    println!("{} for the queue in {}{}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" }, together.map(|t| format!(". {t}")).unwrap_or_default());
+    let (sp, lead) = playing_speaker(room)?;
+    println!("{} for the queue in {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(line) = lead.queue().or_else(|| lead.playing(&name_of(path))) {
+        println!("{line}");
+    }
     if let Some(left) = found.left_out() {
         println!("{left}");
     }
@@ -851,7 +867,7 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
 }
 
 /// " on Kitchen", or when a group plays it, the sentence that names the rooms.
-fn at(sp: &UpnpSpeaker, together: &Option<String>) -> String {
+fn at(sp: &UpnpSpeaker, together: Option<String>) -> String {
     match together {
         Some(t) => format!(". {t}"),
         None => format!(" on {}", sp.player().room),
@@ -883,11 +899,11 @@ fn say(room: Option<&str>, text: &str) -> R<()> {
         Ok(_) => return Err("macOS couldn't turn that text into speech".into()),
         Err(_) => return Err("this needs the macOS `say` command, so it only works on a Mac".into()),
     }
-    let (sp, together) = playing_speaker(room)?;
+    let (sp, lead) = playing_speaker(room)?;
     let before = sp.media().ok();
     let served = play_file(&sp, &LocalServer, &aiff);
     let result = served.map(|served| {
-        println!("{}", together.map(|t| t.replacen("Playing", "Speaking", 1)).unwrap_or_else(|| format!("speaking on {}", sp.player().room)));
+        println!("{}", lead.playing("").map(|t| t.replacen("Playing", "Speaking", 1)).unwrap_or_else(|| format!("speaking on {}", sp.player().room)));
         let t0 = Instant::now();
         let mut started = false;
         while t0.elapsed() < Duration::from_secs(120) {

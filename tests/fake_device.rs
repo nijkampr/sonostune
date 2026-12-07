@@ -19,6 +19,7 @@ use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
 use sonostune::app::favourites::{self, Started};
+use sonostune::app::leader::Lead;
 use sonostune::app::live::{Clock, Watcher, NO_LIVE, SAFETY};
 use sonostune::app::playback::{self, Action};
 use sonostune::adapters::fileserver::LocalServer;
@@ -2130,10 +2131,11 @@ mod group_leader {
     use sonostune::app::playlist::{ListPlayer, Step};
     use std::time::Instant;
 
-    /// Fake Room follows Kitchen, which leads.
-    fn kitchen_leads(member_addr: &str) -> String {
+    /// Fake Room follows Kitchen, which leads. `kitchen` is where Kitchen's own Location says it is (None: it says nothing).
+    fn kitchen_leads(member_addr: &str, kitchen: Option<&str>) -> String {
+        let at = kitchen.map(|a| format!(r#" Location="http://{a}/xml/device_description.xml""#)).unwrap_or_default();
         format!(
-            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{member_addr}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN"{at} ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{member_addr}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
         )
     }
 
@@ -2147,12 +2149,33 @@ mod group_leader {
         }
     }
 
-    /// The member's own fake, the fake that stands in for Kitchen (the leader) and the rooms on the network.
-    fn grouped(leader: Fake) -> (Fake, Fake, Rooms) {
+    /// A network that must not be searched: the layout of the room itself names the leader.
+    struct NoSearch;
+    impl Network for NoSearch {
+        fn find(&self) -> sonostune::R<Vec<Player>> {
+            panic!("the layout of the room itself was enough")
+        }
+        fn resolve(&self, _: &str) -> sonostune::R<Player> {
+            panic!("not used")
+        }
+    }
+
+    /// The member's own fake, the fake that stands in for Kitchen (the leader) and the network, which is never searched
+    /// because both layouts say where Kitchen is.
+    fn grouped(leader: Fake) -> (Fake, Fake, NoSearch) {
+        let member = Fake::start();
+        for f in [&member, &leader] {
+            f.set("Layout", &kitchen_leads(&member.addr, Some(&leader.addr)));
+        }
+        (member, leader, NoSearch)
+    }
+
+    /// Like `grouped`, but the layout doesn't say where Kitchen is, so the network is searched.
+    fn grouped_unlocated(leader: Fake) -> (Fake, Fake, Rooms) {
         let member = Fake::start();
         let kitchen = Player { address: leader.addr.clone(), uuid: "RINCON_KITCHEN".into(), room: "Kitchen".into() };
         for f in [&member, &leader] {
-            f.set("Layout", &kitchen_leads(&member.addr));
+            f.set("Layout", &kitchen_leads(&member.addr, None));
         }
         let rooms = Rooms(vec![member.player(), kitchen]);
         (member, leader, rooms)
@@ -2165,16 +2188,28 @@ mod group_leader {
         assert_eq!(f.get("last:SetAVTransportURI"), "");
     }
 
-    fn the_leader(rooms: &Rooms, member: &Fake) -> (UpnpSpeaker, String) {
-        let (sp, together) = leading(rooms, member.speaker()).unwrap();
+    fn the_leader(rooms: &dyn Network, member: &Fake) -> (UpnpSpeaker, Lead) {
+        let (sp, lead) = leading(rooms, member.speaker()).unwrap();
         assert_eq!(sp.player().room, "Kitchen");
-        (sp, together.expect("two rooms play it, so it says so"))
+        (sp, lead)
     }
 
     #[test]
-    fn the_line_names_the_leader_first_then_the_room_we_picked() {
+    fn the_line_names_what_plays_and_the_leader_first_then_the_room_we_picked() {
         let (member, _, rooms) = grouped(Fake::start());
-        assert_eq!(the_leader(&rooms, &member).1, "Playing in Kitchen and Fake Room.");
+        let lead = the_leader(&rooms, &member).1;
+        assert_eq!(lead.playing("song.flac").as_deref(), Some("Playing song.flac in Kitchen and Fake Room."));
+        assert_eq!(lead.queue().as_deref(), Some("Using Kitchen's queue, because Fake Room plays together with Kitchen."));
+        only_asked(&member);
+    }
+
+    #[test]
+    fn the_leader_is_found_in_the_layout_and_the_network_is_searched_only_when_that_does_not_say() {
+        // grouped() panics if the network is searched
+        let (member, _, rooms) = grouped(Fake::start());
+        the_leader(&rooms, &member);
+        let (member, _, rooms) = grouped_unlocated(Fake::start());
+        the_leader(&rooms, &member);
         only_asked(&member);
     }
 
@@ -2182,11 +2217,12 @@ mod group_leader {
     fn a_room_that_leads_or_is_alone_keeps_its_own_speaker() {
         let f = Fake::start();
         let rooms = Rooms(vec![f.player()]);
-        let (sp, together) = leading(&rooms, f.speaker()).unwrap();
-        assert_eq!((sp.player().room.as_str(), together), ("Fake Room", None), "alone: nothing to say");
+        let (sp, lead) = leading(&rooms, f.speaker()).unwrap();
+        assert_eq!((sp.player().room.as_str(), lead.playing("x")), ("Fake Room", None), "alone: nothing to say");
         f.set("Layout", &grouped_layout(&f.addr));
-        let (sp, together) = leading(&rooms, f.speaker()).unwrap();
-        assert_eq!((sp.player().room.as_str(), together.as_deref()), ("Fake Room", Some("Playing in Fake Room and Kitchen.")), "leading a group: the whole group plays");
+        let (sp, lead) = leading(&rooms, f.speaker()).unwrap();
+        assert_eq!((sp.player().room.as_str(), lead.playing("x").as_deref()), ("Fake Room", Some("Playing x in Fake Room and Kitchen.")), "leading a group: the whole group plays");
+        assert_eq!(lead.queue(), None);
     }
 
     #[test]
@@ -2304,6 +2340,10 @@ mod group_leader {
     #[test]
     fn a_leader_that_cannot_be_found_is_refused_and_nothing_is_sent() {
         let (member, kitchen, _) = grouped(Fake::start());
+        // the layout has no address for Kitchen and the network doesn't know it either
+        for f in [&member, &kitchen] {
+            f.set("Layout", &kitchen_leads(&member.addr, None));
+        }
         let nobody = Rooms(vec![member.player()]);
         let e = leading(&nobody, member.speaker()).map(|_| ()).unwrap_err().to_string();
         assert!(e.contains("Couldn't find the room that leads the group Fake Room is in") && e.contains("try again"), "{e}");
@@ -2312,5 +2352,30 @@ mod group_leader {
         assert!(e.contains("Couldn't check whether Fake Room plays together with another room"), "{e}");
         only_asked(&member);
         assert_eq!(kitchen.get("last:SetAVTransportURI"), "");
+    }
+
+    #[test]
+    fn a_member_shows_and_presses_what_the_leader_plays() {
+        let (member, kitchen, _) = grouped(Fake::start());
+        spotify_playing(&kitchen);
+        member.set("MediaURI", "x-rincon:RINCON_KITCHEN");
+        member.set("TrackURI", "x-rincon:RINCON_KITCHEN");
+        let sp = member.speaker();
+        let open = |p: Player| -> Box<dyn Speaker> { Box::new(UpnpSpeaker::new(p)) };
+        let ours = |_: &dyn Speaker| None;
+        let nobody = || -> Vec<Player> { panic!("the layout of the room itself was enough") };
+        // alone, the member has nothing to press
+        assert_eq!(playback::now(&sp, None).unwrap().source, Source::Following("RINCON_KITCHEN".into()));
+        let n = playback::now_following(&sp, &ours, &nobody, &open).unwrap();
+        assert_eq!((n.source, n.title.as_str()), (Source::Spotify, "Tom & Jerry"));
+        assert!(n.controls.pause && n.controls.next && n.controls.seek, "the window shows the buttons");
+        let said = playback::act_following(&sp, &ours, &nobody, &open, Action::Pause).unwrap();
+        assert_eq!(said, "paused Kitchen. Fake Room plays together with it.");
+        assert_eq!(kitchen.get("TransportState"), "PAUSED_PLAYBACK");
+        playback::act_following(&sp, &ours, &nobody, &open, Action::Next).unwrap();
+        assert_eq!(kitchen.get("Pressed"), "next");
+        playback::act_following(&sp, &ours, &nobody, &open, Action::Seek(Duration::from_secs(95))).unwrap();
+        assert_eq!(kitchen.get("Pressed"), "seek 0:01:35");
+        only_asked(&member);
     }
 }

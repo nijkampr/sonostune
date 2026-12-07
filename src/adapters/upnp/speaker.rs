@@ -3,12 +3,13 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::discovery::{coordinator_of, group_mates, satellites, topology};
+use super::discovery::{coordinator_of, group_mates, rooms_in, satellites, topology};
 use super::http::{soap, soap_error, Service, AVT, DEVICE, DIRECTORY, RENDER};
 use super::library;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
 use super::xml::{didl, didl_track, escape, tag};
 use crate::adapters::fileserver::mime_for;
+use crate::app::leader::Lead;
 use crate::app::ports::{Network, QueueSpeaker, Speaker};
 use crate::domain::library::Page;
 use crate::domain::tracklist::QueueEntry;
@@ -47,10 +48,10 @@ const LAYOUT_FOR: Duration = Duration::from_secs(30);
 
 /// The speaker to ask to play something directly: the room that leads the
 /// group when `picked` plays together with others, else `picked` itself. With
-/// the sentence to say when more than one room will play it. See `app::leader`.
-pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Option<String>)> {
+/// what to tell people about who plays it. See `app::leader`.
+pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)> {
     let l = crate::app::leader::lead(net, &picked)?;
-    Ok(if l.player == picked.player { (picked, l.together) } else { (UpnpSpeaker::new(l.player), l.together) })
+    Ok(if l.player == picked.player { (picked, l) } else { (UpnpSpeaker::new(l.player.clone()), l) })
 }
 
 impl UpnpSpeaker {
@@ -430,6 +431,10 @@ impl Speaker for UpnpSpeaker {
     fn coordinator_of(&self, uuid: &str) -> R<String> {
         let layout = topology(&self.player.address)?;
         coordinator_of(&layout, uuid).ok_or_else(|| "that speaker is not in the room layout".into())
+    }
+
+    fn layout_rooms(&self) -> R<Vec<Player>> {
+        Ok(rooms_in(&topology(&self.player.address)?))
     }
 
     fn join(&self, coordinator_uuid: &str) -> R<()> {

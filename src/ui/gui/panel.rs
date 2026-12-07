@@ -26,6 +26,7 @@ use crate::adapters::store::FileStore;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
+use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
@@ -215,7 +216,8 @@ impl Session {
                             listing.store(false, Ordering::SeqCst);
                             let started = playlist::load(&path, None).and_then(|found| {
                                 let left = found.left_out();
-                                let (lead, together) = direct(&sp)?;
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
                                 ListPlayer::start(&*lead, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left, lead, together))
                             });
                             started.map(|(l, first, left, lead, together)| {
@@ -227,7 +229,8 @@ impl Session {
                         }
                         Cmd::Queue(path, mode, agreed) => playlist::load(&path, None)
                             .and_then(|found| {
-                                let (lead, together) = direct(&sp)?;
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.queue().or_else(|| who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
                                 if mode == Mode::Replace && !agreed {
                                     if let Some(replacing) = queue::prepare(&*lead, mode, false)? {
                                         let _ = ask_tx.send(QueueAsk { path: path.clone(), notice: replacing.notice() });
@@ -272,12 +275,13 @@ impl Session {
                             .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
-                        Cmd::Play(path) => direct(&sp).and_then(|(lead, together)| {
+                        Cmd::Play(path) => direct(&sp).and_then(|(lead, who)| {
                             play_file(&*lead, &LocalServer, &path).map(|served| {
                                 list = None;
                                 listing.store(false, Ordering::SeqCst);
                                 serving = Some(served);
-                                together.unwrap_or_else(|| format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()))
+                                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                who.playing(&name).unwrap_or_else(|| format!("playing {name}"))
                             })
                         }),
                     };
@@ -828,10 +832,10 @@ impl Session {
 
 /// The speaker to ask to play something directly: the room that leads the
 /// group when `sp` plays together with others (asking a member would take it
-/// out of the group), else `sp` itself. With the line to say when a group plays it.
-pub(super) fn direct(sp: &Arc<UpnpSpeaker>) -> crate::R<(Arc<UpnpSpeaker>, Option<String>)> {
-    let (lead, together) = leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?;
-    Ok(if lead.player() == sp.player() { (sp.clone(), together) } else { (Arc::new(lead), together) })
+/// out of the group), else `sp` itself. With who plays, for the line to say.
+pub(super) fn direct(sp: &Arc<UpnpSpeaker>) -> crate::R<(Arc<UpnpSpeaker>, Lead)> {
+    let (lead, who) = leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?;
+    Ok(if lead.player() == sp.player() { (sp.clone(), who) } else { (Arc::new(lead), who) })
 }
 
 /// Ask each list in the speaker's queue what it sees; one that is over is dropped (and stops being served).
