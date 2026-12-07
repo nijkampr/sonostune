@@ -23,10 +23,24 @@ sonostune is not made by or affiliated with Sonos. Sonos and Trueplay are tradem
 
 ## Getting it
 
-There are no ready-made downloads yet, so for now we build it on your computer. You need a terminal (on a Mac, open the **Terminal** app), and the first build takes about ten minutes.
+Download the file for your computer from the [latest release](https://github.com/nijkampr/sonostune/releases/latest).
+
+**Mac** (`sonostune-macos.zip`, for both Apple Silicon and Intel Macs):
+
+1. Open the zip and drag **sonostune** into your **Applications** folder.
+2. Open it. We don't pay Apple to sign the app yet, so the first time macOS says it can't check it. Click **Done**, then go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to sonostune. You only do this once.
+3. macOS asks whether sonostune may find devices on your local network. Click **Allow**, or we can't find your speakers.
+
+**Windows** (`sonostune-windows.zip`): unzip it and double-click `sonostune.exe`. If Windows SmartScreen warns about an unknown app, click **More info**, then **Run anyway**. A black console window opens next to the app; leave it open, it closes with the app.
+
+**Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`.
+
+### Building it yourself
+
+If you'd rather build it, or your computer isn't covered above, you need a terminal and about ten minutes for the first build.
 
 1. Install Rust from [rustup.rs](https://rustup.rs). It explains each step as it goes. On Windows it also asks for the Visual Studio C++ build tools; say yes. Close and reopen the terminal afterwards.
-2. On this page, choose **Code > Download ZIP**, unzip it, and open a terminal in the unzipped folder. On a Mac: type `cd ` (with a space) in Terminal, drag the folder onto the window, and press Enter.
+2. On this page, choose **Code > Download ZIP**, unzip it, and open a terminal in the unzipped folder.
 3. Run this and wait until it finishes. Lots of scrolling text is normal.
 
 ```bash
@@ -38,16 +52,14 @@ That puts the `sonostune` command on your computer. Type `sonostune` and press E
 **On Linux** a few system packages are needed first. On Debian and Ubuntu:
 
 ```bash
-sudo apt install libasound2-dev pkg-config
+sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
 ```
-
-If the window still doesn't build, the [eframe README](https://github.com/emilk/egui/tree/master/crates/eframe) lists the packages for other distributions.
 
 ---
 
 ## First run
 
-Open the window with `sonostune`. We look for Sonos speakers on your network, which takes a few seconds, and then:
+Open sonostune. We look for Sonos speakers on your network, which takes a few seconds, and then:
 
 - **one room found:** the window opens straight on that speaker.
 - **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later.
@@ -65,6 +77,12 @@ If nothing is found, check these:
 ## The command line
 
 Everything in the window also works from a terminal. Leave out the number and a setting shows its current value.
+
+With the Mac app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with:
+
+```bash
+sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/sonostune
+```
 
 ```text
 sonostune                     open the window
@@ -181,6 +199,10 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 | `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal | no |
 
 `cargo install --path . --no-default-features` gives a command-line-only build with no window or audio libraries.
+
+### Releases
+
+Push a tag like `v0.1.0` and `.github/workflows/release.yml` builds the Mac app, the Windows and Linux downloads, and attaches them to a GitHub release.
 
 ### Testing
 
