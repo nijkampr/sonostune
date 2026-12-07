@@ -2,6 +2,7 @@
 //! to control them. Pure `std`: no async runtime, no crates.
 
 pub mod alarms;
+pub mod calibration;
 pub mod discovery;
 pub mod events;
 pub mod http;

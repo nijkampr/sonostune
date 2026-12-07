@@ -45,6 +45,10 @@ struct Subs {
     no_sid: bool,
     /// How long it thinks about a SUBSCRIBE.
     think: Duration,
+    /// A notice (its body) it sends right after it says yes to a RenderingControl SUBSCRIBE, as a real speaker does.
+    first_rendering: Option<String>,
+    /// Every SOAP action it was asked, in order.
+    actions: Vec<String>,
 }
 
 type EventLog = Arc<Mutex<Subs>>;
@@ -84,7 +88,7 @@ impl Fake {
             let ev = self.events.lock().unwrap();
             ev.live.get(sid).map(|(_, c)| c.clone()).or_else(|| ev.live.values().next().map(|(_, c)| c.clone())).expect("a subscriber")
         };
-        send_notice(&callback, sid)
+        send_notice(&callback, sid, PLAIN_BODY)
     }
     fn subs(&self, method: &str) -> Vec<(String, HashMap<String, String>)> {
         let ev = self.events.lock().unwrap();
@@ -99,6 +103,9 @@ impl Fake {
     }
     fn think_for(&self, d: Duration) {
         self.events.lock().unwrap().think = d;
+    }
+    fn first_rendering_notice(&self, body: &str) {
+        self.events.lock().unwrap().first_rendering = Some(body.to_string());
     }
     fn answer_without_sid(&self) {
         self.events.lock().unwrap().no_sid = true;
@@ -176,14 +183,16 @@ fn inner(xml: &str, name: &str) -> Option<String> {
     Some(xml[a..b].to_string())
 }
 
+const PLAIN_BODY: &str = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>x</LastChange></e:property></e:propertyset>";
+
 /// A NOTIFY like the speaker's, to a `<http://host:port/path>` callback; the status line it got.
-fn send_notice(callback: &str, sid: &str) -> String {
+fn send_notice(callback: &str, sid: &str, body: &str) -> String {
     let url = callback.trim_matches(|c| c == '<' || c == '>').trim_start_matches("http://");
     let (host, path) = url.split_once('/').unwrap();
-    let body = "<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>x</LastChange></e:property></e:propertyset>";
     let mut c = TcpStream::connect(host).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    write!(c, "NOTIFY /{path} HTTP/1.1\r\nHOST: {host}\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: {sid}\r\nSEQ: 0\r\nCONTENT-LENGTH: {}\r\n\r\n{body}", body.len()).unwrap();
+    // the listener may close on a notice it turns away, so a failed write is not a failure here
+    let _ = write!(c, "NOTIFY /{path} HTTP/1.1\r\nHOST: {host}\r\nCONTENT-TYPE: text/xml; charset=\"utf-8\"\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: {sid}\r\nSEQ: 0\r\nCONTENT-LENGTH: {}\r\n\r\n{body}", body.len());
     let mut out = String::new();
     let _ = c.read_to_string(&mut out);
     out.lines().next().unwrap_or("").to_string()
@@ -224,6 +233,13 @@ fn subscribe(method: &str, path: &str, h: &HashMap<String, String>, ev: &EventLo
             ev.made += 1;
             let sid = format!("uuid:RINCON_FAKE01400_sub{}", ev.made);
             ev.live.insert(sid.clone(), (path.to_string(), cb.clone()));
+            if let Some(body) = ev.first_rendering.clone().filter(|_| path.contains("RenderingControl")) {
+                let (cb, sid) = (cb.clone(), sid.clone());
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_millis(100));
+                    send_notice(&cb, &sid, &body);
+                });
+            }
             format!("HTTP/1.1 200 OK\r\nSID: {sid}\r\nTIMEOUT: Second-600\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         }
         _ => no("400 Bad Request"),
@@ -263,6 +279,9 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm") {
         store.lock().unwrap().insert(format!("req:{action}"), format!("{} | {}", line.trim(), soap_header));
     }
+    if !action.is_empty() {
+        events.lock().unwrap().actions.push(action.clone());
+    }
     let mut parts = line.split_whitespace();
     let (verb, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     if verb == "SUBSCRIBE" || verb == "UNSUBSCRIBE" {
@@ -274,7 +293,7 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
         // which unit answers can be changed: a test can ask the sub (or any other unit of the room) instead of the main one
         let udn = store.lock().unwrap().get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into());
-        (200, format!("<root><device><roomName>Fake Room</roomName><UDN>uuid:{udn}</UDN></device></root>"))
+        (200, format!("<root><device><roomName>Fake Room</roomName><modelName>Made Up Bar</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -466,6 +485,13 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
                 return Err(800);
             }
             put(s, "RoomCalibrationEnabled", arg("RoomCalibrationEnabled")?)
+        }
+        "SetRoomCalibrationX" => {
+            s.insert("body:SetRoomCalibrationX".into(), body.to_string());
+            for (name, key) in [("CalibrationID", "CalibrationID"), ("Coefficients", "CalibrationCoefficients"), ("CalibrationMode", "CalibrationMode")] {
+                s.insert(key.into(), unescape(&arg(name)?));
+            }
+            String::new()
         }
         "SetLEDState" => put(s, "LEDState", arg("DesiredLEDState")?),
         "SetButtonLockState" => put(s, "ButtonLockState", arg("DesiredButtonLockState")?),
@@ -1735,5 +1761,178 @@ mod live_updates {
         assert!(!w.wait(Duration::ZERO));
         assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
         assert_eq!(f.live_subs(), 0, "and it says goodbye");
+    }
+}
+
+mod tuning_save {
+    use super::*;
+    use sonostune::app::ports::TuningStore;
+    use sonostune::app::tuning;
+    use sonostune::domain::tuning::Tuning;
+
+    fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+
+    /// MADE UP: a RenderingControl notice like the speaker's, with invented tuning values.
+    fn notice(fields: &[(&str, &str)]) -> String {
+        let mut doc = String::from("<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/RCS/\"><InstanceID val=\"0\"><Volume channel=\"Master\" val=\"33\"/>");
+        for (k, v) in fields {
+            doc += &format!("<{k} val=\"{}\"/>", esc(v));
+        }
+        doc += "</InstanceID></Event>";
+        format!("<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>{}</LastChange></e:property></e:propertyset>", esc(&doc))
+    }
+
+    const COEFFICIENTS: &str = "MADE_UP 0.1,-0.2;a&b <c> \"d\" 'e' &lt;";
+
+    fn made_up() -> Vec<(&'static str, &'static str)> {
+        vec![("RoomCalibrationID", "MADE-UP-ID-1"), ("RoomCalibrationCoefficients", COEFFICIENTS), ("RoomCalibrationCalibrationMode", "MADE_UP_MODE"), ("RoomCalibrationEnabled", "1")]
+    }
+
+    fn files_in(store: &FileStore) -> Vec<PathBuf> {
+        std::fs::read_dir(store.tuning_dir()).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+    }
+
+    fn state_of(f: &Fake) -> HashMap<String, String> {
+        f.store.lock().unwrap().clone()
+    }
+
+    fn actions(f: &Fake) -> Vec<String> {
+        f.events.lock().unwrap().actions.clone()
+    }
+
+    fn temp(tag: &str) -> FileStore {
+        let d = std::env::temp_dir().join(format!("sonostune-it-tuning-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        FileStore::at(d)
+    }
+
+    #[test]
+    fn a_save_writes_one_dated_file_and_changes_nothing_on_the_speaker() {
+        let f = Fake::start();
+        f.first_rendering_notice(&notice(&made_up()));
+        let (store, speaker) = (temp("save"), f.speaker());
+        f.events.lock().unwrap().actions.clear();
+        let before = state_of(&f);
+        let saved = tuning::save(&speaker, &UpnpEvents::new(&f.addr), &store, 1_000_000_000, secs(5)).unwrap();
+
+        assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
+        assert_eq!(files_in(&store), std::slice::from_ref(&saved.path));
+        assert!(saved.path.ends_with("tuning-20010909-014640.txt"));
+        let t = store.load_tuning(&saved.path).unwrap();
+        assert_eq!((t.id(), t.coefficients(), t.mode()), (Some("MADE-UP-ID-1"), Some(COEFFICIENTS), Some("MADE_UP_MODE")));
+        assert!(t.event.iter().any(|f| f.name == "RoomCalibrationEnabled" && f.value == "1"));
+        assert_eq!((t.room.as_str(), t.model.as_str(), t.software.as_str()), ("Fake Room", "Made Up Bar", "99.9-12345"));
+        let status: Vec<(&str, &str)> = t.status.iter().map(|f| (f.name.as_str(), f.value.as_str())).collect();
+        assert_eq!(status, [("RoomCalibrationEnabled", "1"), ("RoomCalibrationAvailable", "1")]);
+        assert_eq!(saved.tuning.summary(), format!("Calibration ID: yes. Coefficients: {} characters. Mode: MADE_UP_MODE.", COEFFICIENTS.chars().count()));
+
+        // nothing else was sent: one question about the tuning status, and only RenderingControl notices were asked for
+        assert_eq!(actions(&f), ["GetRoomCalibrationStatus"]);
+        assert_eq!(state_of(&f), before, "no setting moved");
+        let methods: Vec<String> = f.events.lock().unwrap().seen.iter().map(|(m, p, _)| format!("{m} {p}")).collect();
+        assert_eq!(methods, ["SUBSCRIBE /MediaRenderer/RenderingControl/Event", "UNSUBSCRIBE /MediaRenderer/RenderingControl/Event"]);
+        assert_eq!(f.live_subs(), 0, "and it said goodbye");
+        let _ = std::fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn with_no_notice_nothing_is_saved_and_the_advice_is_given() {
+        let f = Fake::start();
+        let store = temp("silent");
+        let started = std::time::Instant::now();
+        let err = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1, Duration::from_millis(400)).err().unwrap().to_string();
+        assert!(err.contains("no notice") && err.contains("Allow incoming connections"), "{err}");
+        assert!(started.elapsed() < secs(4));
+        assert!(files_in(&store).is_empty());
+        assert_eq!(f.live_subs(), 0);
+    }
+
+    #[test]
+    fn a_saved_file_goes_back_exactly_as_saved() {
+        let f = Fake::start();
+        f.first_rendering_notice(&notice(&made_up()));
+        let store = temp("restore");
+        let saved = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1_000_000_000, secs(5)).unwrap();
+        // through the file, not from memory
+        let loaded = store.load_tuning(&saved.path).unwrap();
+        assert!(f.store.lock().unwrap().get("CalibrationID").is_none());
+
+        f.speaker().restore_room_calibration(&loaded).unwrap();
+        assert_eq!(f.get("CalibrationID"), "MADE-UP-ID-1");
+        assert_eq!(f.get("CalibrationCoefficients"), COEFFICIENTS);
+        assert_eq!(f.get("CalibrationMode"), "MADE_UP_MODE");
+        let sent = f.get("body:SetRoomCalibrationX");
+        assert!(sent.contains("<InstanceID>0</InstanceID>") && sent.contains("<CalibrationID>MADE-UP-ID-1</CalibrationID>"), "{sent}");
+        let _ = std::fs::remove_dir_all(store.dir());
+    }
+
+    /// MADE UP: like `notice`, but each value is the text exactly as written in the attribute.
+    fn notice_raw(fields: &[(&str, &str)]) -> String {
+        let mut doc = String::from("<Event xmlns=\"urn:schemas-upnp-org:metadata-1-0/RCS/\"><InstanceID val=\"0\">");
+        for (k, v) in fields {
+            doc += &format!("<{k} val=\"{v}\"/>");
+        }
+        doc += "</InstanceID></Event>";
+        format!("<e:propertyset xmlns:e=\"urn:schemas-upnp-org:event-1-0\"><e:property><LastChange>{}</LastChange></e:property></e:propertyset>", esc(&doc))
+    }
+
+    #[test]
+    fn numeric_references_survive_the_file_and_the_restore_byte_for_byte() {
+        let f = Fake::start();
+        let raw = "MADE_UP&#10;line two&#x41;&#65; &amp;lt; &quot;q&quot; end";
+        f.first_rendering_notice(&notice_raw(&[("RoomCalibrationID", "MADE-UP-ID-2"), ("RoomCalibrationCoefficients", raw), ("RoomCalibrationCalibrationMode", "M&#x26;M")]));
+        let store = temp("numeric");
+        let saved = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1_000_000_000, secs(5)).unwrap();
+        assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
+        let loaded = store.load_tuning(&saved.path).unwrap();
+        assert_eq!(loaded.coefficients(), Some("MADE_UP\nline twoAA &lt; \"q\" end"), "read for people");
+        assert_eq!(loaded, saved.tuning);
+
+        f.speaker().restore_room_calibration(&loaded).unwrap();
+        let sent = f.get("body:SetRoomCalibrationX");
+        assert!(sent.contains(&format!("<Coefficients>{raw}</Coefficients>")), "{sent}");
+        assert!(sent.contains("<CalibrationMode>M&#x26;M</CalibrationMode>"), "{sent}");
+        let _ = std::fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn a_notice_over_the_cap_is_reported_with_its_size_and_nothing_is_saved() {
+        let f = Fake::start();
+        let body = format!("<e:propertyset>{}</e:propertyset>", "a".repeat(1024 * 1024 + 5000));
+        let size = body.len();
+        f.first_rendering_notice(&body);
+        let store = temp("big");
+        let err = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1, Duration::from_millis(1500)).err().unwrap().to_string();
+        assert!(err.contains(&format!("a notice of {} KB, more than the 1024 KB we accept", size.div_ceil(1024))) && err.contains("issues/51"), "{err}");
+        assert!(!err.contains("firewall"));
+        assert!(files_in(&store).is_empty());
+        assert_eq!(f.live_subs(), 0);
+    }
+
+    #[test]
+    fn a_tuning_with_a_missing_value_sends_nothing() {
+        let f = Fake::start();
+        let field = |name: &str, v: &str| sonostune::domain::tuning::Field { name: name.into(), value: v.into(), raw: v.into() };
+        let t = Tuning { event: vec![field("RoomCalibrationID", "MADE-UP"), field("RoomCalibrationCalibrationMode", "M")], ..Tuning::default() };
+        assert!(f.speaker().restore_room_calibration(&t).is_err());
+        assert!(!actions(&f).iter().any(|a| a.starts_with("Set")));
+        assert_eq!(f.get("body:SetRoomCalibrationX"), "");
+    }
+
+    #[test]
+    fn show_reads_a_saved_file_back_in_plain_words() {
+        let f = Fake::start();
+        f.first_rendering_notice(&notice(&made_up()));
+        let store = temp("show");
+        let saved = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1_000_000_000, secs(5)).unwrap();
+        let text = tuning::show(&store, &saved.path).unwrap();
+        assert!(text.contains("Fake Room") && text.contains("MADE-UP-ID-1") && text.contains("2001-09-09T01:46:40Z") && text.contains("Made Up Bar"), "{text}");
+        let _ = std::fs::remove_dir_all(store.dir());
     }
 }
