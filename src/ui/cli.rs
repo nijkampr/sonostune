@@ -782,12 +782,12 @@ fn queue_plan(action: QueueCmd) -> R<QueuePlan> {
 /// The speaker whose queue it is: this room's, or the room that leads its group.
 fn queue_speaker(room: Option<&str>) -> R<UpnpSpeaker> {
     let sp = speaker(room)?;
-    let lead = crate::app::leader::lead(&UpnpNetwork, &sp)?;
-    Ok(match lead.queue() {
+    let t = queue_edit::target(&UpnpNetwork, &sp)?;
+    Ok(match t.note {
         None => sp,
         Some(note) => {
             println!("{note}");
-            UpnpSpeaker::new(lead.player)
+            UpnpSpeaker::new(t.player)
         }
     })
 }

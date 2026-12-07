@@ -2243,7 +2243,7 @@ fn a_queue_changed_in_the_sonos_app_is_refused_by_the_speaker_and_we_say_so() {
     let seen = queue_edit::read(&sp).unwrap();
     fake.set("QueueUpdateID", "8"); // someone used the Sonos app
     for e in [queue_edit::remove(&sp, &seen, parse_block("2").unwrap()).unwrap_err(), queue_edit::move_track(&sp, &seen, 4, 1).unwrap_err()] {
-        assert_eq!(e.to_string(), "The queue changed in the Sonos app. Look again and retry.");
+        assert_eq!(e.to_string(), "The queue changed in the Sonos app. Run sonostune queue to look again, then retry.");
     }
     assert!(fake.get("QueueEdits").is_empty(), "the speaker changed nothing");
     // the speaker was sent the old number; looking again and retrying works

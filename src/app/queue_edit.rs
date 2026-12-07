@@ -10,14 +10,16 @@
 //! queue is the one of the room that leads the group (see `leader::lead`).
 
 use super::favourites;
-use super::ports::{QueueSpeaker, SaidNo};
+use super::leader;
+use super::ports::{Network, QueueSpeaker, SaidNo, Speaker};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::TrackInfo;
+use crate::domain::Player;
 use crate::R;
 
 /// What a person is told when the queue is not the one they looked at.
-pub const CHANGED: &str = "The queue changed in the Sonos app. Look again and retry.";
+pub const CHANGED: &str = "The queue changed in the Sonos app. Run sonostune queue to look again, then retry.";
 
 /// What a person is told when the track they clicked is not the one at that number any more.
 pub const CHANGED_PLAY: &str = "The queue changed. Look again.";
@@ -54,7 +56,11 @@ impl Snapshot {
 
     /// An edit is only safe against a queue version the speaker has named: 0
     /// means "whatever it is now", which would switch the check off.
-    fn editable(&self) -> R<()> {
+    fn editable(&self, sp: &dyn QueueSpeaker) -> R<()> {
+        // read from one room's queue, edited on another's (the group changed in between): the number would mean nothing there
+        if self.room != clean_text(&sp.player().room) {
+            return Err(Box::new(SaidNo(CHANGED.into())));
+        }
         if self.update_id == 0 {
             return Err(Box::new(SaidNo(NO_VERSION.into())));
         }
@@ -64,6 +70,22 @@ impl Snapshot {
     fn named(&self, n: usize) -> String {
         format!("track {n} (\"{}\")", pq::label(&self.tracks[n - 1]))
     }
+}
+
+/// Whose queue to work on: the room itself, or the room that leads its group.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Target {
+    pub player: Player,
+    /// Says whose queue it is, when it is not the room that was picked.
+    pub note: Option<String>,
+}
+
+/// The room to read and edit the queue of. A member of a group has no queue of
+/// its own; its queue is the leader's (see `leader::lead`).
+pub fn target(net: &dyn Network, sp: &dyn Speaker) -> R<Target> {
+    let lead = leader::lead(net, sp)?;
+    let note = lead.queue();
+    Ok(Target { player: lead.player, note })
 }
 
 /// The speaker said no (it says what to do), or could not be reached.
@@ -128,6 +150,9 @@ fn clean(t: TrackInfo) -> TrackInfo {
 /// number must still be the one that was shown, or nothing plays.
 pub fn play(sp: &dyn QueueSpeaker, snap: &Snapshot, n: usize) -> R<String> {
     snap.check(n)?;
+    if snap.room != clean_text(&sp.player().room) {
+        return Err(Box::new(SaidNo(CHANGED_PLAY.into())));
+    }
     let fresh = read(sp)?;
     if fresh.tracks.get(n - 1) != snap.tracks.get(n - 1) {
         return Err(Box::new(SaidNo(CHANGED_PLAY.into())));
@@ -140,7 +165,7 @@ pub fn play(sp: &dyn QueueSpeaker, snap: &Snapshot, n: usize) -> R<String> {
 pub fn remove(sp: &dyn QueueSpeaker, snap: &Snapshot, block: Block) -> R<String> {
     snap.check(block.first)?;
     snap.check(block.last)?;
-    snap.editable()?;
+    snap.editable(sp)?;
     sp.remove_tracks(block.first, block.count(), snap.update_id).map_err(|e| refused(sp, snap.update_id, e))?;
     Ok(if block.count() == 1 {
         format!("Removed {} from the queue in {}.", snap.named(block.first), snap.room)
@@ -153,7 +178,7 @@ pub fn remove(sp: &dyn QueueSpeaker, snap: &Snapshot, block: Block) -> R<String>
 pub fn move_track(sp: &dyn QueueSpeaker, snap: &Snapshot, from: usize, to: usize) -> R<String> {
     snap.check(from)?;
     snap.check(to)?;
-    snap.editable()?;
+    snap.editable(sp)?;
     let Some(before) = pq::insert_before(from, to) else {
         return Ok(format!("Track {from} is already in place {to}. Nothing changed."));
     };
@@ -272,6 +297,7 @@ pub fn save(sp: &dyn QueueSpeaker, name: &str) -> R<String> {
 mod tests {
     use super::*;
     use crate::app::fakes::FakeSpeaker;
+    use crate::app::fakes::FakeNet;
     use crate::app::ports::Speaker;
     use crate::domain::playqueue::parse_block;
 
@@ -509,4 +535,46 @@ mod tests {
         assert!(sp.queue_log().is_empty());
     }
 
+
+    #[test]
+    fn an_edit_started_from_a_group_member_lands_on_the_leaders_queue_and_says_so() {
+        let (living, kitchen) = (Player { address: "192.0.2.10".into(), uuid: "RINCON_LIVING".into(), room: "Living Room".into() }, Player { address: "192.0.2.11".into(), uuid: "RINCON_KITCHEN".into(), room: "Kitchen".into() });
+        let net = FakeNet::new(vec![kitchen.clone(), living.clone()]);
+        let k = FakeSpeaker::with_player(kitchen);
+        k.set_coordinator("RINCON_KITCHEN", "RINCON_LIVING");
+        k.edit(|s| s.grouped_with = vec!["Living Room".into()]);
+        let t = target(&net, &k).unwrap();
+        assert_eq!(t.player, living, "the leader's queue, not Kitchen's");
+        assert_eq!(t.note.as_deref(), Some("Using Living Room's queue, because Kitchen plays together with Living Room."));
+        // the UIs build their speaker from that player: an edit through it lands on the leader's queue
+        let l = FakeSpeaker::with_player(t.player);
+        l.fill_queue(3);
+        k.fill_queue(3);
+        let s = read(&l).unwrap();
+        assert_eq!(s.room, "Living Room");
+        remove(&l, &s, block("2")).unwrap();
+        assert_eq!(l.queue().len(), 2);
+        assert_eq!(k.queue().len(), 3, "Kitchen's own queue was not touched");
+        // a room on its own works on itself, with nothing to say
+        let alone = FakeSpeaker::with_player(Player { address: "192.0.2.12".into(), uuid: "RINCON_DEN".into(), room: "Den".into() });
+        let t = target(&net, &alone).unwrap();
+        assert_eq!((t.player.room.as_str(), t.note), ("Den", None));
+    }
+
+    #[test]
+    fn a_snapshot_of_another_rooms_queue_is_never_edited_with_its_old_update_id() {
+        let (a, b) = (FakeSpeaker::with_room("Living Room"), FakeSpeaker::with_room("Kitchen"));
+        a.fill_queue(4);
+        b.fill_queue(4);
+        // the numbers are the same on purpose: only the room tells them apart
+        assert_eq!(a.queue_update_id(), b.queue_update_id());
+        let from_living = read(&a).unwrap();
+        for e in [remove(&b, &from_living, block("2")).unwrap_err(), move_track(&b, &from_living, 3, 1).unwrap_err()] {
+            assert_eq!(e.to_string(), CHANGED);
+            assert!(e.downcast_ref::<SaidNo>().is_some());
+        }
+        assert_eq!(play(&b, &from_living, 2).unwrap_err().to_string(), CHANGED_PLAY);
+        assert!(b.queue_log().is_empty() && a.queue_log().is_empty());
+        assert_eq!(b.queue().len(), 4);
+    }
 }

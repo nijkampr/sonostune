@@ -17,8 +17,6 @@ use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
-use crate::app::ports::Speaker;
-use crate::app::leader;
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::playqueue::{self as pq, Block};
 use crate::R;
@@ -67,11 +65,17 @@ pub struct QueuePanel {
 
 /// The queue to work on: this room's, or the room that leads its group.
 fn target(sp: &UpnpSpeaker) -> R<(UpnpSpeaker, Option<String>)> {
-    let lead = leader::lead(&UpnpNetwork, sp)?;
-    Ok(match lead.queue() {
-        None => (UpnpSpeaker::new(sp.player().clone()), None),
-        Some(note) => (UpnpSpeaker::new(lead.player), Some(note)),
-    })
+    let t = queue_edit::target(&UpnpNetwork, sp)?;
+    Ok((UpnpSpeaker::new(t.player), t.note))
+}
+
+/// The window reads the list again by itself, so it need not name a command.
+fn in_words(e: Box<dyn std::error::Error + Send + Sync>) -> String {
+    let said = e.to_string();
+    if said == queue_edit::CHANGED {
+        return "The queue changed in the Sonos app. The list is up to date now. Try again.".into();
+    }
+    said
 }
 
 impl QueuePanel {
@@ -108,10 +112,10 @@ impl QueuePanel {
                     },
                 };
                 if let Some(r) = edit {
-                    let _ = said_tx.send(Said::Done(r.map_err(|e| e.to_string())));
+                    let _ = said_tx.send(Said::Done(r.map_err(in_words)));
                 }
                 // the list is read again after every change: its update id is old now
-                let read = queue_edit::read(&q).map(|snap| Shown { snap, lead }).map_err(|e| e.to_string());
+                let read = queue_edit::read(&q).map(|snap| Shown { snap, lead }).map_err(in_words);
                 if said_tx.send(Said::Read(read)).is_err() {
                     break;
                 }
