@@ -323,7 +323,7 @@ enum Cmd {
     },
     /// Share an audio file on the network without playing it
     Serve { file: PathBuf },
-    /// Say something through the speaker (macOS only)
+    /// Say something through the speaker (needs a Mac, which has the voice)
     Say { text: Vec<String> },
 
     /// Show a scrolling spectrum of an audio file in the terminal
@@ -690,7 +690,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             if link::looks_like_link(&file.to_string_lossy()) {
                 let used: Vec<&str> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
                 if !used.is_empty() {
-                    return Err(format!("{} only work with files and folders from this computer. Drop {}, or play a file instead.", used.join(", "), if used.len() == 1 { "it" } else { "them" }).into());
+                    let (verb, them) = if used.len() == 1 { ("works", "it") } else { ("work", "them") };
+                    return Err(format!("{} only {verb} with files and folders from this computer. Drop {them}, or play a file instead.", used.join(", ")).into());
                 }
                 // checked before the speaker is asked anything
                 let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
@@ -1612,7 +1613,7 @@ fn say(room: Option<&str>, text: &str) -> R<()> {
     match made {
         Ok(s) if s.success() => {}
         Ok(_) => return Err("macOS couldn't turn that text into speech".into()),
-        Err(_) => return Err("this needs the macOS `say` command, so it only works on a Mac".into()),
+        Err(_) => return Err("Saying a message only works on a Mac, because it uses the Mac's built-in voice. To get a spoken message from another computer, record it as an audio file and play that with: sonostune play message.mp3".into()),
     }
     let (sp, lead) = playing_speaker(room)?;
     let before = sp.media().ok();
@@ -1704,8 +1705,8 @@ fn measure_cmd(
         print_curve(&c, paint);
         return Ok(());
     }
-    if !(2.0..=60.0).contains(&secs) {
-        return Err("--secs takes 2 to 60 seconds".into());
+    if !(3.0..=60.0).contains(&secs) {
+        return Err("--secs takes 3 to 60 seconds".into());
     }
     if !(2..=10).contains(&pairs) {
         return Err("--pairs takes 2 to 10 (the result needs at least 2 to check itself)".into());
@@ -1792,7 +1793,7 @@ struct Paint {
 
 impl Paint {
     fn stdout() -> Paint {
-        Paint { on: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() }
+        Paint { on: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() && crate::adapters::console::colours_work() }
     }
     fn c(&self, code: &str, s: &str) -> String {
         if self.on {

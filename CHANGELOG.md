@@ -39,6 +39,16 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **Playing to a room in a group.** If the room you pick plays together with others, `play` (a file, a folder, a favourite, a playlist, `--queue` and `--add`) and `say` now go to the room that leads the group, so the whole group plays it and nobody is taken out of the group. That includes `say`: it now speaks in every room of the group, not just the one you picked. We say what plays and where: "Playing song.flac in Living Room and Kitchen." `--queue` uses the leader's queue instead of refusing, says so ("Using Kitchen's queue, because Living Room plays together with Kitchen.") and the question names the leader's room. `now`, `pause`, `resume`, `next`, `previous` and `seek` also work from a room that plays together with another: they show and press what the leader plays, instead of sending you to `--room`, and `now` says "plays together with" and the leader's name. The window does the same, including the now playing strip and its buttons.
 - **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next. A file with something that isn't a number in it, or that is far too big, is refused instead of read.
+- **Plainer messages with a next step.** Nothing to undo, a speaker with no TV input, a file that isn't there, a microphone whose sound format we can't read, a profile name that won't do, a speaker that never started the test noise, and `say` on a computer that isn't a Mac now say what to try next. `measure --secs` now says it takes 3 to 60 seconds (2 was accepted and then refused). `play --queue` with a web link no longer says "only work" for a single option.
+- **The microphone works in more sound formats.** Microphones that report 8, 24 or 32-bit sound, or whole-number sound that starts at zero, no longer stop a measurement.
+- **Windows and Linux notes in the README.** How to run commands from the download, a note on the firewall, the libraries Linux needs to run, and the folder that newer Macs don't have yet for the `sonostune` command.
+
+### Fixed
+
+- **Your time zone is read by sonostune itself.** It used to start a helper program (`date` or PowerShell), which froze the window for a moment on Windows, and quietly used UTC if that failed. Now it asks the system directly, and if the system won't say, it tells you once on the terminal and uses UTC. This sets the times of automatic profiles and the clock in measurements.
+- **Colours in the old Windows console.** They showed as odd codes. Colours are now turned on properly, and left off when the console can't show them.
+- **Profiles and `auto.txt` saved in Notepad.** The invisible mark Notepad can add at the start of a file hid the first line. It is ignored now.
+- **No home folder.** Settings used to land in the folder you were in. Now sonostune says it has nowhere to keep them and to set `SONOSTUNE_CONFIG`.
 
 ## 0.2.0 (2026-12-07)
 

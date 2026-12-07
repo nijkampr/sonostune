@@ -22,23 +22,28 @@ pub struct FileStore {
     dir: PathBuf,
 }
 
+/// Stands in for the settings folder when there is no home folder to put it in.
+/// Nothing is ever written there (`FileStore::check_folder` says why); reading it finds nothing.
+const NO_HOME: &str = "no-settings-folder";
+
 pub fn config_dir() -> PathBuf {
     match std::env::var_os("SONOSTUNE_CONFIG").filter(|v| !v.is_empty()) {
         Some(d) => PathBuf::from(d),
-        None => platform_dir(std::env::consts::OS, |k| std::env::var_os(k)),
+        None => platform_dir(std::env::consts::OS, |k| std::env::var_os(k)).unwrap_or_else(|| PathBuf::from(NO_HOME)),
     }
 }
 
 /// The settings folder for `os`, given a way to read environment variables.
-pub fn platform_dir(os: &str, env: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+/// `None` when there is no home folder to find it in.
+pub fn platform_dir(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let var = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let home = || var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_else(|| PathBuf::from("."));
+    let home = || var("HOME").or_else(|| var("USERPROFILE"));
     let base = match os {
-        "macos" => home().join("Library").join("Application Support"),
-        "windows" => var("APPDATA").unwrap_or_else(|| home().join("AppData").join("Roaming")),
-        _ => var("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config")),
+        "macos" => home()?.join("Library").join("Application Support"),
+        "windows" => var("APPDATA").or_else(|| home().map(|h| h.join("AppData").join("Roaming")))?,
+        _ => var("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).or_else(|| home().map(|h| h.join(".config")))?,
     };
-    base.join("sonostune")
+    Some(base.join("sonostune"))
 }
 
 /// Profile text: one `key=value` per line, `#` starts a comment.
@@ -48,7 +53,9 @@ pub fn to_text(sound: &Sound) -> String {
 
 /// Lines that don't make sense (an unknown key, a garbled value) are skipped.
 pub fn from_text(txt: &str) -> Sound {
-    txt.lines()
+    // Notepad can save a file with an invisible mark at the start; it would hide the first line
+    txt.trim_start_matches('\u{feff}')
+        .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| {
@@ -72,14 +79,24 @@ impl FileStore {
         &self.dir
     }
 
+    /// Nothing is saved when there was no home folder to keep it in.
+    fn check_folder(&self) -> R<()> {
+        if self.dir == Path::new(NO_HOME) {
+            return Err("sonostune can't find your home folder, so it has nowhere to keep its settings. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, then try again.".into());
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "measure")]
     fn sub(&self, name: &str) -> R<PathBuf> {
+        self.check_folder()?;
         let d = self.dir.join(name);
         fs::create_dir_all(&d).map_err(|e| format!("can't create the settings folder {}: {e}", d.display()))?;
         Ok(d)
     }
 
     fn write(&self, path: PathBuf, text: &str) -> R<()> {
+        self.check_folder()?;
         // write a copy next to it, then swap it in: a crash or a full disk
         // halfway never leaves a saved profile empty or cut short
         // (named per process, so two running copies don't share one)
@@ -196,6 +213,7 @@ impl Store for FileStore {
     }
 
     fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        self.check_folder()?;
         super::lock::take(&self.dir, room)
     }
 
@@ -738,17 +756,43 @@ mod tests {
             move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
         };
         let home = &[("HOME", "/home/x")];
-        assert_eq!(platform_dir("macos", env(home)), Path::new("/home/x/Library/Application Support/sonostune"));
-        assert_eq!(platform_dir("linux", env(home)), Path::new("/home/x/.config/sonostune"));
+        assert_eq!(platform_dir("macos", env(home)), Some(PathBuf::from("/home/x/Library/Application Support/sonostune")));
+        assert_eq!(platform_dir("linux", env(home)), Some(PathBuf::from("/home/x/.config/sonostune")));
         // "/cfg" only counts as an absolute path on Unix, where XDG applies
         #[cfg(unix)]
-        assert_eq!(platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "/cfg")])), Path::new("/cfg/sonostune"));
+        assert_eq!(platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "/cfg")])), Some(PathBuf::from("/cfg/sonostune")));
         assert_eq!(
             platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "relative")])),
-            Path::new("/home/x/.config/sonostune"),
+            Some(PathBuf::from("/home/x/.config/sonostune")),
             "a relative XDG_CONFIG_HOME is ignored, as the spec says"
         );
-        assert_eq!(platform_dir("windows", env(&[("APPDATA", "C:/Users/x/AppData/Roaming")])), Path::new("C:/Users/x/AppData/Roaming/sonostune"));
+        assert_eq!(platform_dir("windows", env(&[("APPDATA", "C:/Users/x/AppData/Roaming")])), Some(PathBuf::from("C:/Users/x/AppData/Roaming/sonostune")));
+    }
+
+    #[test]
+    fn without_a_home_folder_there_is_no_folder_and_nothing_is_saved_in_the_current_one() {
+        let none = |_: &str| None::<OsString>;
+        for os in ["macos", "linux", "windows"] {
+            assert_eq!(platform_dir(os, none), None, "{os}");
+        }
+        assert_eq!(platform_dir("windows", |k: &str| (k == "USERPROFILE").then(|| OsString::from("C:/Users/x"))), Some(PathBuf::from("C:/Users/x/AppData/Roaming/sonostune")));
+        assert_eq!(platform_dir("linux", |k: &str| (k == "HOME").then(|| OsString::from(""))), None, "an empty HOME is no HOME");
+        let s = FileStore::at(NO_HOME);
+        let say = s.save_undo(&vec![(Setting::Sub, Value::Level(1))]).unwrap_err().to_string();
+        assert!(say.contains("SONOSTUNE_CONFIG"), "{say}");
+        assert!(s.save_profile("mine", &vec![(Setting::Sub, Value::Level(1))]).is_err());
+        assert!(s.lock_auto("Den").is_err());
+        assert!(!Path::new(NO_HOME).exists(), "nothing was created in the current folder");
+        assert_eq!(s.load_undo().unwrap(), None);
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_line() {
+        let sound = vec![(Setting::Sub, Value::Level(4)), (Setting::Night, Value::On(true))];
+        assert_eq!(from_text(&format!("\u{feff}{}", to_text(&sound))), sound);
+        let f = AutoFile::from_text("\u{feff}switch on\ntv late\n");
+        assert!(f.on, "the first line counts");
+        assert_eq!(f.rules.len(), 1);
     }
 
     #[test]

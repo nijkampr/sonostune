@@ -3478,6 +3478,7 @@ dependencies = [
  "eframe",
  "getrandom 0.4.3",
  "image",
+ "libc",
  "rfd",
  "rustfft",
  "rustls",
@@ -3485,6 +3486,7 @@ dependencies = [
  "serde_json",
  "symphonia",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

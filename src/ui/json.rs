@@ -722,8 +722,8 @@ mod tests {
         );
         // one sentence says it for both
         assert_eq!(
-            error_from("--secs takes 2 to 60 seconds"),
-            r#"{"version":1,"error":{"message":"--secs takes 2 to 60 seconds","what_to_do":"--secs takes 2 to 60 seconds"}}"#
+            error_from("--secs takes 3 to 60 seconds"),
+            r#"{"version":1,"error":{"message":"--secs takes 3 to 60 seconds","what_to_do":"--secs takes 3 to 60 seconds"}}"#
         );
         // an address is not the end of a sentence
         assert_eq!(
