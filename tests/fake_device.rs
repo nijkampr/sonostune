@@ -703,7 +703,7 @@ fn joining_a_member_sends_the_coordinators_uuid_to_the_room_that_joins() {
     f.set("Layout", &two_groups(&f.addr));
     f.set("after:join", &all_together(&f.addr));
     let sp = f.speaker();
-    assert_eq!(sonostune::app::grouping::group(&sp, &rooms_of(&f), "den").unwrap(), format!("Fake Room now plays together with Kitchen and Den. {}", sonostune::app::grouping::TV_GONE)); // the fake idles on the TV
+    assert_eq!(sonostune::app::grouping::group(&sp, &rooms_of(&f), "den").unwrap(), format!("Fake Room now plays together with Kitchen and Den. {}", sonostune::app::grouping::tv_gone("Fake Room")); // the fake idles on the TV
     let body = f.get("body:SetAVTransportURI");
     assert!(body.contains("<CurrentURI>x-rincon:RINCON_KITCHEN</CurrentURI>"), "Den is led by Kitchen: {body}");
     assert!(body.contains("<CurrentURIMetaData></CurrentURIMetaData>") && body.contains("<InstanceID>0</InstanceID>"), "{body}");

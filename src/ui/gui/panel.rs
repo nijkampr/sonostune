@@ -98,12 +98,19 @@ impl Session {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
             thread::spawn(move || {
                 let mut round = 0u32;
+                let looking = Arc::new(AtomicBool::new(false));
                 while !stop.load(Ordering::SeqCst) {
-                    // the rooms change rarely: look every 9 s, not every read
-                    if round.is_multiple_of(6) {
-                        if let Ok(list) = rooms_on_network(&sp.player().address) {
-                            let _ = rooms_tx.send(list);
-                        }
+                    // the rooms change rarely: look every 9 s, not every read. A lookup can take
+                    // seconds when the speaker is slow, so it runs on its own thread and a round
+                    // is skipped while the last one is still going.
+                    if round.is_multiple_of(6) && !looking.swap(true, Ordering::SeqCst) {
+                        let (addr, tx, looking) = (sp.player().address.clone(), rooms_tx.clone(), looking.clone());
+                        thread::spawn(move || {
+                            if let Ok(list) = rooms_on_network(&addr) {
+                                let _ = tx.send(list);
+                            }
+                            looking.store(false, Ordering::SeqCst);
+                        });
                     }
                     round = round.wrapping_add(1);
                     if state_tx.send(sp.read().map_err(|e| e.to_string())).is_err() {
