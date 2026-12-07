@@ -150,6 +150,9 @@ pub trait Store: Send + Sync {
     /// The rules for switching profiles by themselves. None saved yet reads as no rules.
     fn load_auto(&self) -> R<AutoFile>;
     fn save_auto(&self, file: &AutoFile) -> R<()>;
+    /// Take the lock for the automatic-profiles loop of this room (a Sonos unit id). None when
+    /// another sonostune already holds it. Dropping what is returned lets go of it.
+    fn lock_auto(&self, room: &str) -> R<Option<Box<dyn Send>>>;
     /// Changes whenever the rules file does, so it is read again only then.
     fn auto_version(&self) -> u64 {
         0

@@ -508,6 +508,9 @@ pub struct MemStore {
     auto: Mutex<AutoFile>,
     auto_saves: std::sync::atomic::AtomicU64,
     pub auto_loads: std::sync::atomic::AtomicU64,
+    /// Reading the rules fails while this is set.
+    pub fail_auto_loads: AtomicBool,
+    locks: Arc<Mutex<Vec<String>>>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
     /// Sentences for saved files that can't be read, as the real store reports them.
@@ -546,11 +549,28 @@ impl Store for MemStore {
     fn remembered(&self) -> Option<Player> {
         self.remembered.lock().unwrap().clone()
     }
+    fn lock_auto(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        let mut held = self.locks.lock().unwrap();
+        if held.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        held.push(room.to_string());
+        struct Guard(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Guard(self.locks.clone(), room.to_string()))))
+    }
     fn auto_version(&self) -> u64 {
         self.auto_saves.load(Ordering::SeqCst)
     }
     fn load_auto(&self) -> R<AutoFile> {
         self.auto_loads.fetch_add(1, Ordering::SeqCst);
+        if self.fail_auto_loads.load(Ordering::SeqCst) {
+            return Err("can't read auto.txt".into());
+        }
         Ok(self.auto.lock().unwrap().clone())
     }
     fn save_auto(&self, file: &AutoFile) -> R<()> {

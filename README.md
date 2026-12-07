@@ -328,6 +328,8 @@ A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window 
 
 **Only what the speaker has.** A `tv` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
 
+**One at a time per room.** Only one sonostune on this computer runs the rules for a room. A second one says "Automatic profiles already run for <room> in another sonostune. Close that one first." and doesn't start (in the window its switch stays off). A lock file in the settings folder keeps track. One left behind by a crash is noticed and taken over.
+
 **It only works while sonostune runs.** `sonostune auto` runs in the terminal and prints each switch. The sound is put back as it was before the first switch when you press Ctrl-C, when the terminal is closed (the stop signals SIGTERM and SIGHUP), when you close the window or switch room, when it hits an error, and when a bug makes it panic. It can't be put back when sonostune is killed hard (`kill -9`, a crash of the whole program) or the power goes. Then use `sonostune undo` or the profile you had. In the window, the **automatic profiles** section lists the rules, adds and removes them, and has an on/off switch for the whole thing. The switch starts off, and while it is off nothing runs and nothing is said. Each switch shows in the line under the controls. The command line ignores that switch.
 
 **Where the rules live.** In `auto.txt` in your settings folder, one rule per line, written the same way as on the command line. `switch on` or `switch off` is the window's switch, and `#` starts a comment. A line sonostune can't read is kept as it is, and `auto list` points it out.

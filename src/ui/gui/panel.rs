@@ -129,9 +129,17 @@ pub struct Session {
     room: super::room::Room,
 }
 
+/// The loop of a room we left: the next window waits for it to finish putting the sound back.
+static LAST_LOOP: std::sync::Mutex<Option<Receiver<()>>> = std::sync::Mutex::new(None);
+
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // the window stays free: the loop puts the sound back on its own thread
+        let leaving = self.autopilot.take().map(Handle::release).or_else(|| self.retiring.take());
+        if let (Some(rx), Ok(mut last)) = (leaving, LAST_LOOP.lock()) {
+            *last = Some(rx);
+        }
     }
 }
 
@@ -151,7 +159,13 @@ impl Session {
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
         let auto_say = status_tx.clone();
         // nothing runs, and nothing is said, for someone who never switched it on
-        let autopilot = launch_autopilot(&sp, &live, &auto_say, ctx);
+        // a loop from the room we just left may still be putting its sound back: wait for it first
+        let after = LAST_LOOP.lock().ok().and_then(|mut l| l.take());
+        let (autopilot, retiring) = if FileStore::open().load_auto().is_ok_and(|f| f.on) {
+            (launch_autopilot(&sp, &live, &auto_say, ctx, after), None)
+        } else {
+            (None, after)
+        };
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
@@ -336,7 +350,7 @@ impl Session {
             auto_to: String::new(),
             auto_profile: String::new(),
             autopilot,
-            retiring: None,
+            retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
@@ -784,6 +798,14 @@ impl Session {
             self.auto_version = version;
             self.auto_file = self.auto_store.load_auto().unwrap_or_default();
         }
+        // another sonostune runs the loop for this room: say so (the loop did) and leave the switch off
+        if self.autopilot.as_ref().is_some_and(|h| h.refused()) {
+            let _ = auto::set_switch(&self.auto_store, false);
+            self.autopilot = None;
+            self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+            self.auto_version = self.auto_store.auto_version();
+            return;
+        }
         // the old loop is still putting the sound back: wait for it before a new one switches anything
         if let Some(r) = &self.retiring {
             match r.try_recv() {
@@ -795,7 +817,7 @@ impl Session {
             }
         }
         match (self.auto_file.on, self.autopilot.is_some()) {
-            (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx),
+            (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx, None),
             (false, true) => {
                 if let Some(h) = self.autopilot.take() {
                     // the loop puts the sound back on its own thread; the window stays free
@@ -1024,7 +1046,7 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
 }
 
 /// The loop that switches profiles, if the switch is on.
-fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context) -> Option<Handle> {
+fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
     let (wake_tx, wake_rx) = channel::<()>();
     live.wake_on(wake_tx);
     let (say, ctx) = (say.clone(), ctx.clone());
@@ -1037,6 +1059,7 @@ fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<Stri
             let _ = say.send(Ok(m));
             ctx.request_repaint();
         }),
+        after,
     )
 }
 

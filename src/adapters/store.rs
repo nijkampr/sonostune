@@ -160,6 +160,10 @@ impl Store for FileStore {
         }
     }
 
+    fn lock_auto(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(super::lock::take(&self.dir, room)?.map(|l| Box::new(l) as Box<dyn Send>))
+    }
+
     fn auto_version(&self) -> u64 {
         // modified time and size: two quick edits in the same clock tick still differ in size or time
         fs::metadata(self.dir.join("auto.txt"))

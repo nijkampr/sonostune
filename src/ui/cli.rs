@@ -1,7 +1,7 @@
 //! The command line. Each command finds the speaker, calls one use case and
 //! prints the answer in plain words.
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -690,19 +690,25 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
         return Err("There are no rules yet. Add one first, for example: sonostune auto add tv 22:00-07:00 Late".into());
     }
     let sp = speaker(room)?;
+    // one loop per room on this computer: held until the sound is back
+    let _lock = store
+        .lock_auto(&sp.player().uuid)?
+        .ok_or_else(|| auto::already_running(&clean_text(&sp.player().room)))?;
     let caps = sp.read().ok().map(|st| st.caps);
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
     // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): all of them end it the same way
-    let _ = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
         Signal::Stopping => eprintln!("\nstopping and putting the sound back, one moment"),
         Signal::Waiting => eprintln!("\nstill putting the sound back. Press Ctrl-C once more to quit without that."),
         Signal::Quit => {
             eprintln!("\nquitting without putting the sound back");
             std::process::exit(130);
         }
-    });
+    }) {
+        return Err(format!("Couldn't set up Ctrl-C, so automatic profiles couldn't promise to put the sound back, and didn't start ({e}). Try again, or use the window.").into());
+    }
     println!("Automatic profiles for {}. The rules, first to last:", clean_text(&sp.player().room));
     for line in auto::list(&file, caps.as_ref()) {
         println!("  {line}");
@@ -713,7 +719,8 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None };
     let res = auto::run(&env, &mut watcher, &mut |m| {
         let now = auto::Wall::minute(&wall);
-        println!("  {:02}:{:02}  {m}", now / 60, now % 60);
+        // a closed pipe must not end the loop before the sound is put back
+        let _ = writeln!(std::io::stdout(), "  {:02}:{:02}  {m}", now / 60, now % 60);
     });
     watcher.finish();
     res
