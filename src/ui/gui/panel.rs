@@ -97,6 +97,8 @@ pub struct Session {
     auto_profile: String,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
+    /// A loop that was switched off and is still putting the sound back on its own thread.
+    retiring: Option<Receiver<()>>,
     auto_say: Sender<Result<String, String>>,
     auto_store: FileStore,
     /// Of the rules file when we last read it, and when we last looked.
@@ -276,6 +278,7 @@ impl Session {
             auto_to: String::new(),
             auto_profile: String::new(),
             autopilot,
+            retiring: None,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
@@ -297,6 +300,9 @@ impl Session {
     pub fn finish_automatic(&self) {
         if let Some(h) = &self.autopilot {
             h.finish();
+        }
+        if let Some(r) = &self.retiring {
+            let _ = r.recv_timeout(Duration::from_secs(4));
         }
     }
 
@@ -698,7 +704,7 @@ impl Session {
     }
 
     /// Read the rules again when the file changed (looking once a second), and run the loop
-    /// exactly while the switch is on. Turning it off puts the sound back before this returns.
+    /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
     fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
         if !force && self.auto_checked.elapsed() < Duration::from_secs(1) {
             return;
@@ -709,9 +715,28 @@ impl Session {
             self.auto_version = version;
             self.auto_file = self.auto_store.load_auto().unwrap_or_default();
         }
+        // the old loop is still putting the sound back: wait for it before a new one switches anything
+        if let Some(r) = &self.retiring {
+            match r.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                    return;
+                }
+                _ => self.retiring = None,
+            }
+        }
         match (self.auto_file.on, self.autopilot.is_some()) {
             (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx),
-            (false, true) => self.autopilot = None,
+            (false, true) => {
+                if let Some(h) = self.autopilot.take() {
+                    // the loop puts the sound back on its own thread; the window stays free
+                    if h.switched() {
+                        self.status = Some(Status::action(Ok("Putting the sound back...".into())));
+                    }
+                    self.retiring = Some(h.release());
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }
             _ => {}
         }
     }

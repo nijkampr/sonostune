@@ -255,6 +255,8 @@ pub struct Env<'a> {
     pub tick: Duration,
     /// Obey the switch in the window (the command line doesn't).
     pub gated: bool,
+    /// Kept up to date with whether anything is switched (so the window can say it is putting the sound back).
+    pub switched: Option<&'a AtomicBool>,
 }
 
 /// Run until `stop` is set, saying what happens. Whatever way it ends, including a
@@ -276,6 +278,9 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
     let (mut told, mut told_file): (Option<String>, Option<String>) = (None, None);
     let mut notice = true;
     while !env.stop.load(Ordering::SeqCst) {
+        if let Some(s) = env.switched {
+            s.store(auto.switched(), Ordering::SeqCst);
+        }
         // read again only when the file changed, so a rule added elsewhere counts at once
         let version = env.store.auto_version();
         let mut changed = false;
@@ -336,7 +341,8 @@ fn once(last: &mut Option<String>, text: String, say: &mut dyn FnMut(String)) {
 /// the loop and waits a moment for the sound to be put back.
 pub struct Handle {
     stop: Arc<AtomicBool>,
-    done: Receiver<()>,
+    done: Option<Receiver<()>>,
+    switched: Arc<AtomicBool>,
 }
 
 impl Handle {
@@ -350,14 +356,28 @@ impl Handle {
         let stop = Arc::new(AtomicBool::new(false));
         let (done_tx, done) = channel();
         let flag = stop.clone();
+        let switched = Arc::new(AtomicBool::new(false));
+        let on_air = switched.clone();
         thread::spawn(move || {
-            let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true };
+            let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true, switched: Some(&on_air) };
             if let Err(e) = run(&env, &mut *wake, &mut *say) {
                 say(e.to_string());
             }
             let _ = done_tx.send(());
         });
-        Handle { stop, done }
+        Handle { stop, done: Some(done), switched }
+    }
+
+    /// Has a rule changed the sound, so there is something to put back?
+    pub fn switched(&self) -> bool {
+        self.switched.load(Ordering::SeqCst)
+    }
+
+    /// Stop without waiting: the loop puts the sound back on its own thread and says so.
+    /// The receiver gets a message when that is done.
+    pub fn release(mut self) -> Receiver<()> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.done.take().unwrap_or_else(|| channel().1)
     }
 
     /// Start only if the switch is on: someone who never turned it on gets no loop and no messages.
@@ -374,13 +394,17 @@ impl Handle {
     /// Stop, and wait (not for ever) until the sound is back.
     pub fn finish(&self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _ = self.done.recv_timeout(FINISH_WAIT);
+        if let Some(d) = &self.done {
+            let _ = d.recv_timeout(FINISH_WAIT);
+        }
     }
 }
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.finish();
+        if self.done.is_some() {
+            self.finish();
+        }
     }
 }
 
@@ -725,7 +749,7 @@ mod tests {
     // ---------------------------------------------------------- every way out of the loop
 
     fn env<'a>(sp: &'a FakeSpeaker, store: &'a MemStore, wall: &'a FixedWall, clock: &'a FakeClock, stop: &'a AtomicBool) -> Env<'a> {
-        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false }
+        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None }
     }
     fn with_rules(store: &MemStore, lines: &[&str]) {
         store.save_auto(&AutoFile { on: true, rules: rules(lines), unread: vec![] }).unwrap();
@@ -891,6 +915,26 @@ mod tests {
         let (_tx, rx) = channel();
         let h = Handle::start_when_on(sp, store, Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(|_| {}));
         assert!(h.is_some());
+    }
+
+    #[test]
+    fn releasing_the_loop_does_not_wait_and_the_loop_thread_puts_the_sound_back() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let (_tx, rx) = channel();
+        let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = said.clone();
+        let handle = Handle::start(sp.clone(), store, Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(move |m| log.lock().unwrap().push(m)));
+        let t = Instant::now();
+        while !handle.switched() && t.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(5));
+        }
+        assert!(handle.switched());
+        let done = handle.release();
+        done.recv_timeout(Duration::from_secs(5)).expect("the loop thread finished");
+        assert_eq!(sp.state().sub, 4);
+        assert!(said.lock().unwrap().iter().any(|m| m.starts_with("Put the sound back")), "{:?}", said.lock().unwrap());
     }
 
     #[test]

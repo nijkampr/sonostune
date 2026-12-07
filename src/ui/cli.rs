@@ -615,7 +615,7 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     println!("Each switch is printed here. Ctrl-C stops it and puts the sound back as it was before the first switch.\n");
     let wall = LocalWall::new();
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
-    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false };
+    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None };
     let res = auto::run(&env, &mut watcher, &mut |m| {
         let now = auto::Wall::minute(&wall);
         println!("  {:02}:{:02}  {m}", now / 60, now % 60);
