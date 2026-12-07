@@ -3,8 +3,10 @@
 //! gets the time that is left of the whole check (redirects and reading
 //! included), so a server that never finishes can't hold us up.
 
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ureq::tls::{TlsConfig, TlsProvider};
 use ureq::{Agent, Error};
@@ -16,6 +18,9 @@ use crate::R;
 const REDIRECTS: u32 = 4;
 /// The most of a playlist we read.
 const MAX_PLAYLIST: u64 = 256 * 1024;
+/// The most of an old radio server's answer we read: its headers, never the sound.
+const MAX_ICY_HEADERS: usize = 16 * 1024;
+const OLD_SERVER: &str = "That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.";
 
 pub struct WebLinks;
 
@@ -39,6 +44,10 @@ impl WebLinks {
     /// One GET. The body is not read here: a stream never ends, so it is dropped (and the connection closed) unharmed.
     fn get(&self, link: &Link, within: Duration) -> R<ureq::http::Response<ureq::Body>> {
         let answer = self.agent(within).get(&link.url).call().map_err(|e| said(link, e))?;
+        self.checked(answer)
+    }
+
+    fn checked(&self, answer: ureq::http::Response<ureq::Body>) -> R<ureq::http::Response<ureq::Body>> {
         match answer.status().as_u16() {
             200..=299 => Ok(answer),
             404 | 410 => Err("There is nothing at that link (404). Check it is copied whole, or look for the station's current stream link, then try again.".into()),
@@ -56,9 +65,72 @@ fn said(link: &Link, e: Error) -> String {
         Error::TooManyRedirects | Error::RedirectFailed | Error::BadUri(_) | Error::RequireHttpsOnly(_) => "That link sends us somewhere we can't follow. Try the station's direct stream link.".into(),
         Error::HostNotFound => format!("Couldn't find {} on the internet. Check the link is copied right and that this computer is online, then try again.", link.host),
         Error::Tls(_) | Error::Rustls(_) | Error::Pem(_) => format!("Couldn't make a safe connection to {}. Its security certificate may be wrong or out of date. Try the station's other stream link, or one that starts with http://.", link.host),
-        // Shoutcast version 1 answers "ICY 200 OK", which is not HTTP
-        Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => "That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.".into(),
+        Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => OLD_SERVER.into(),
         e => format!("Couldn't open {}: {e}. Check the link is right and that this computer is online, then try again.", link.host),
+    }
+}
+
+/// Whether ureq gave up because the answer wasn't HTTP (Shoutcast version 1 answers "ICY 200 OK").
+fn not_http(e: &Error) -> bool {
+    matches!(e, Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..))
+}
+
+/// The headers of an "ICY 200 OK" answer, read by hand: ureq refuses them. One GET over plain TCP, headers only (at most
+/// 16 KB), inside what is left of the check's time. A secure link keeps the refusal: no station is known to do this over TLS.
+fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
+    if link.https {
+        return Err(OLD_SERVER.into());
+    }
+    let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| SLOW.to_string());
+    let open = |e: std::io::Error| format!("Couldn't open {}: {e}. Check the link is right and that this computer is online, then try again.", link.host);
+    let addrs = (link.host.as_str(), link.port).to_socket_addrs().map_err(open)?;
+    let mut last = None;
+    let mut stream = None;
+    for a in addrs {
+        match TcpStream::connect_timeout(&a, left()?) {
+            Ok(s) => {
+                stream = Some(s);
+                break;
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    let mut stream = stream.ok_or_else(|| last.map(open).unwrap_or_else(|| OLD_SERVER.into()))?;
+    let host = if link.host.contains(':') { format!("[{}]:{}", link.host, link.port) } else { format!("{}:{}", link.host, link.port) };
+    stream.set_write_timeout(Some(left()?))?;
+    stream.write_all(format!("GET {} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: sonostune\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n", link.path).as_bytes()).map_err(|_| SLOW.to_string())?;
+    let mut got = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !got.windows(4).any(|w| w == b"\r\n\r\n") && !got.windows(2).any(|w| w == b"\n\n") {
+        if got.len() >= MAX_ICY_HEADERS {
+            return Err(OLD_SERVER.into());
+        }
+        // each wait is cut to what is left, so a server that drips can't hold us past the deadline
+        stream.set_read_timeout(Some(left()?))?;
+        match stream.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => got.extend_from_slice(&buf[..n]),
+            Err(_) => return Err(SLOW.into()),
+        }
+    }
+    let text = String::from_utf8_lossy(&got);
+    let mut lines = text.lines();
+    let status = lines.next().unwrap_or("").trim();
+    if !(status.starts_with("ICY 2") || status.starts_with("icy 2")) {
+        return Err(OLD_SERVER.into());
+    }
+    let header = |name: &str| {
+        lines.clone().take_while(|l| !l.trim().is_empty()).find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+        })
+    };
+    let (content_type, station, bitrate) = (header("content-type"), header("icy-name"), header("icy-br"));
+    // many version 1 servers send no content type at all: a name or a bitrate is how a stream announces itself
+    let content_type = content_type.filter(|c| !c.is_empty()).or_else(|| (station.is_some() || bitrate.is_some()).then(|| "audio/mpeg".to_string()));
+    match content_type {
+        Some(_) => Ok(Probe { content_type, station }),
+        None => Err("That link answered, but not with a sound stream. Look for the station's stream link, or one that ends in .mp3, .aac or .m3u.".into()),
     }
 }
 
@@ -68,7 +140,12 @@ fn header(answer: &ureq::http::Response<ureq::Body>, name: &str) -> Option<Strin
 
 impl Web for WebLinks {
     fn probe(&self, link: &Link, within: Duration) -> R<Probe> {
-        let answer = self.get(link, within)?;
+        let end = Instant::now() + within;
+        let answer = match self.agent(within).get(&link.url).call() {
+            Err(e) if not_http(&e) => return icy_probe(link, end),
+            Err(e) => return Err(said(link, e).into()),
+            Ok(answer) => self.checked(answer)?,
+        };
         Ok(Probe { content_type: header(&answer, "content-type"), station: header(&answer, "icy-name") })
     }
 
@@ -158,9 +235,95 @@ mod tests {
         assert!(e.contains("error (500)"), "{e}");
     }
 
+    const ICY_NAME: &str = "icy-name: Old Jazz\r\n";
+
+    fn icy(headers: &str) -> String {
+        format!("ICY 200 OK\r\n{headers}\r\n")
+    }
+
+    /// ureq turns the first connection away, so the hand-made check needs the answer a second time.
+    fn icy_port(reply: String) -> u16 {
+        serve(vec![reply.clone(), reply])
+    }
+
+    #[test]
+    fn an_icy_answer_with_an_audio_type_passes_and_names_the_station() {
+        let port = icy_port(icy(&format!("{ICY_NAME}Content-Type: audio/mpeg\r\nicy-br: 128\r\n")));
+        let p = WebLinks.probe(&at(port, "/live"), LONG).unwrap();
+        assert_eq!((p.content_type.as_deref(), p.station.as_deref()), (Some("audio/mpeg"), Some("Old Jazz")));
+    }
+
+    #[test]
+    fn an_icy_answer_with_no_type_but_a_name_or_bitrate_is_taken_as_mp3() {
+        let p = WebLinks.probe(&at(icy_port(icy(ICY_NAME)), "/"), LONG).unwrap();
+        assert_eq!((p.content_type.as_deref(), p.station.as_deref()), (Some("audio/mpeg"), Some("Old Jazz")));
+        let p = WebLinks.probe(&at(icy_port(icy("icy-br: 64\r\n")), "/"), LONG).unwrap();
+        assert_eq!((p.content_type.as_deref(), p.station), (Some("audio/mpeg"), None));
+    }
+
+    #[test]
+    fn an_icy_answer_that_is_not_audio_is_still_refused() {
+        let p = WebLinks.probe(&at(icy_port(icy("Content-Type: text/html\r\n")), "/"), LONG).unwrap();
+        assert!(link::content_of(p.content_type.as_deref().unwrap()).is_err());
+        let e = WebLinks.probe(&at(icy_port(icy("")), "/"), LONG).unwrap_err().to_string();
+        assert!(e.contains("not with a sound stream") && e.contains("Look for"), "{e}");
+    }
+
+    #[test]
+    fn an_icy_stream_is_not_read_past_its_headers() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut c, _)) = l.accept() else { return };
+                std::thread::spawn(move || {
+                    let mut req = [0u8; 2048];
+                    let _ = c.read(&mut req);
+                    let _ = c.write_all(b"ICY 200 OK\r\nicy-name: Old Jazz\r\nContent-Type: audio/mpeg\r\n\r\n");
+                    while c.write_all(&[0u8; 1024]).is_ok() {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                });
+            }
+        });
+        let t = Instant::now();
+        assert!(WebLinks.probe(&at(port, "/live"), LONG).is_ok());
+        assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn an_icy_server_that_drips_ends_at_the_one_deadline() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut c, _)) = l.accept() else { return };
+                std::thread::spawn(move || {
+                    let mut req = [0u8; 2048];
+                    let _ = c.read(&mut req);
+                    let _ = c.write_all(b"ICY 200 OK\r\n");
+                    while c.write_all(b"X-Slow: a\r\n").is_ok() {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                });
+            }
+        });
+        let t = Instant::now();
+        let e = WebLinks.probe(&at(port, "/"), Duration::from_millis(700)).unwrap_err().to_string();
+        assert!(e.starts_with("That link didn't answer in time.") && e.contains("try again"), "{e}");
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_huge_icy_header_is_cut_off() {
+        let port = icy_port(format!("ICY 200 OK\r\n{}", "x-a: b\r\n".repeat(4000)));
+        let e = WebLinks.probe(&at(port, "/"), LONG).unwrap_err().to_string();
+        assert!(e.contains("old kind of radio server"), "{e}");
+    }
+
     #[test]
     fn something_that_is_not_a_web_server_does_not_blame_the_link_text() {
-        let port = serve(vec!["hello there\r\n\r\n".into()]);
+        let port = serve(vec!["hello there\r\n\r\n".into(); 2]);
         let e = WebLinks.probe(&at(port, "/"), LONG).unwrap_err().to_string();
         assert_eq!(e, "That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.");
     }
