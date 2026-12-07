@@ -71,7 +71,7 @@ impl UpnpSpeaker {
         Ok(match (title.is_empty(), artist.is_empty()) {
             (false, false) => format!("{artist} · {title}"),
             (false, true) => title,
-            _ => source_label(&tag(&b, "TrackURI").unwrap_or_default()),
+            _ => clean_text(&source_label(&tag(&b, "TrackURI").unwrap_or_default())),
         })
     }
 }
@@ -238,6 +238,10 @@ impl Speaker for UpnpSpeaker {
     fn play(&self) -> R<()> {
         self.call(AVT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")?;
         Ok(())
+    }
+
+    fn resume(&self) -> R<()> {
+        self.play().map_err(plain_button)
     }
 
     fn stop(&self) -> R<()> {

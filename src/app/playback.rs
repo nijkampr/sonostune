@@ -43,7 +43,7 @@ pub fn act_with(sp: &dyn Speaker, ours: Option<&str>, rooms: &dyn Fn() -> Vec<Pl
             format!("paused {room}")
         }
         Action::Resume => {
-            sp.play().map_err(next_step)?;
+            sp.resume().map_err(next_step)?;
             format!("playing on {room}")
         }
         Action::Next => {
@@ -111,8 +111,13 @@ fn unavailable(source: &Source, action: Action, rooms: &dyn Fn() -> Vec<Player>)
         }
         Source::Nothing => return "Nothing is playing. Start something first, then try again.".into(),
     };
+    let instead = match source {
+        Source::Tv => "Use the TV remote or the Sonos app.",
+        Source::LineIn => "Use the device that plays into the line-in, or the Sonos app.",
+        _ => "Use the Sonos app.",
+    };
     match action {
-        Action::Pause | Action::Resume => format!("{what} can't be paused or resumed from here. Use its own controls."),
+        Action::Pause | Action::Resume => format!("{what} can't be paused or resumed from here. {instead}"),
         Action::Next => format!("{what} has no next track."),
         Action::Previous => format!("{what} has no previous track."),
         Action::Seek(_) => format!("{what} can't jump to a time."),
@@ -264,6 +269,14 @@ mod tests {
         let sp = FakeSpeaker::new();
         sp.set_now(NowPlaying { duration: None, ..playing(Source::Queue) });
         assert!(act(&sp, None, Action::Seek(Duration::from_secs(9999))).is_ok());
+    }
+
+    #[test]
+    fn the_tv_and_line_in_say_whose_controls_to_use() {
+        let e = act(&on(Source::Tv), None, Action::Pause).unwrap_err().to_string();
+        assert_eq!(e, "The TV input can't be paused or resumed from here. Use the TV remote or the Sonos app.");
+        let e = act(&on(Source::LineIn), None, Action::Resume).unwrap_err().to_string();
+        assert!(e.contains("line-in") && e.ends_with("or the Sonos app."), "{e}");
     }
 
     #[test]

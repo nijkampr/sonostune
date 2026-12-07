@@ -209,6 +209,7 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             s.insert("TransportState".into(), "STOPPED".into());
             put(s, "MediaURI", uri)
         }
+        "Play" if s.contains_key("refuse:Play") => return Err(701),
         "Play" => put(s, "TransportState", "PLAYING".into()),
         // the real speaker refuses these when the source has no such button (UPnP 701)
         "Pause" | "Next" | "Previous" | "Seek" if s.get("TrackURI").is_some_and(|u| u.starts_with("x-sonos-htastream:")) => return Err(701),
@@ -567,6 +568,30 @@ fn a_speaker_that_says_no_for_another_reason_is_never_quoted_raw() {
     fake.set("fail:Pause", "1");
     let e = playback::act(&fake.speaker(), None, Action::Pause).unwrap_err().to_string();
     assert_eq!(e, "The speaker said no to that button right now. Check the Sonos app, then try again.");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+}
+
+#[test]
+fn resume_is_put_in_plain_words_but_play_is_left_alone() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let sp = fake.speaker();
+    playback::act(&sp, None, Action::Pause).unwrap();
+    // the speaker refuses with a UPnP 701 (the fake's own errorCode path)
+    fake.set("refuse:Play", "1");
+    let e = playback::act(&sp, None, Action::Resume).unwrap_err().to_string();
+    assert_eq!(e, "The speaker can't do that with what's playing right now. Check the Sonos app, then try again.");
+    // an HTTP 500 with no UPnP code
+    fake.unset("refuse:Play");
+    fake.set("fail:Play", "1");
+    let e = playback::act(&sp, None, Action::Resume).unwrap_err().to_string();
+    assert_eq!(e, "The speaker said no to that button right now. Check the Sonos app, then try again.");
+    // play() itself, used by play_url and the measurement, keeps its raw error
+    let raw = sp.play().unwrap_err().to_string();
+    assert!(raw.contains("Play failed"), "{raw}");
+    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
+    fake.unset("fail:Play");
+    playback::act(&sp, None, Action::Resume).unwrap();
     assert_eq!(fake.get("TransportState"), "PLAYING");
 }
 

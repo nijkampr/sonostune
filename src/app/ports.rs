@@ -23,6 +23,10 @@ pub trait Speaker: Send + Sync {
     /// Point the speaker at a URL and start it.
     fn play_url(&self, url: &str, title: &str) -> R<()>;
     fn play(&self) -> R<()>;
+    /// Carry on after a pause: the same as `play`, but a refusal is put in plain words.
+    fn resume(&self) -> R<()> {
+        self.play()
+    }
     fn stop(&self) -> R<()>;
     /// PLAYING, STOPPED, ...
     fn transport(&self) -> R<String>;
