@@ -68,9 +68,10 @@ pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence,
     alarm.id = ac.create(&alarm).map_err(|e| next_step(e))?;
     let row = Row { alarm, room: Some(clean_text(&me.room)) };
     let once = if *days == Recurrence::Once { " It rings once. Add --days daily or --days mon,wed to repeat it." } else { "" };
+    let stop = " It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.";
     Ok(match row.alarm.id.as_str() {
-        "" => format!("added an alarm: {}. It is on.{once}", row.summary()),
-        id => format!("added alarm {id}: {}. It is on.{once}", row.summary()),
+        "" => format!("added an alarm: {}. It is on.{stop}{once}", row.summary()),
+        id => format!("added alarm {id}: {}. It is on.{stop}{once}", row.summary()),
     })
 }
 
@@ -133,7 +134,7 @@ mod tests {
     fn an_added_alarm_is_in_this_room_and_plays_the_chime() {
         let sp = FakeSpeaker::new();
         let said = add(&sp, sp.player(), at(7, 30), &Recurrence::Weekdays, 20).unwrap();
-        assert_eq!(said, "added alarm 1: 07:30, Mon to Fri, the Sonos chime at volume 20, in Fake Room. It is on.");
+        assert_eq!(said, "added alarm 1: 07:30, Mon to Fri, the Sonos chime at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
         let l = list(&sp, sp.player()).unwrap();
         assert_eq!(l.rows.len(), 1);
         assert_eq!(l.rows[0].room, None, "this room is not named");
@@ -148,7 +149,7 @@ mod tests {
     fn a_one_off_alarm_says_it_rings_once() {
         let sp = FakeSpeaker::new();
         let said = add(&sp, sp.player(), at(6, 0), &Recurrence::Once, 20).unwrap();
-        assert!(said.contains("Once") && said.ends_with("It rings once. Add --days daily or --days mon,wed to repeat it."), "{said}");
+        assert!(said.contains("Once") && said.contains("up to an hour") && said.ends_with("It rings once. Add --days daily or --days mon,wed to repeat it."), "{said}");
     }
 
     #[test]
@@ -274,6 +275,6 @@ mod tests {
     fn the_room_name_is_cleaned() {
         let sp = FakeSpeaker::with_room("Kit\x1b[2Jchen");
         let said = add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20).unwrap();
-        assert!(said.ends_with("in Kit[2Jchen. It is on."), "{said}");
+        assert!(said.contains("in Kit[2Jchen. It is on."), "{said}");
     }
 }

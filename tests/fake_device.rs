@@ -147,7 +147,9 @@ fn serve(conn: TcpStream, store: &Store, chunked: bool) {
     }
 
     let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
-        (200, "<root><device><roomName>Fake Room</roomName><UDN>uuid:RINCON_FAKE01400</UDN></device></root>".to_string())
+        // which unit answers can be changed: a test can ask the sub (or any other unit of the room) instead of the main one
+        let udn = store.lock().unwrap().get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into());
+        (200, format!("<root><device><roomName>Fake Room</roomName><UDN>uuid:{udn}</UDN></device></root>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -1001,7 +1003,7 @@ fn an_alarm_is_created_with_every_field_and_shows_up_in_the_list() {
     let days = sonostune::domain::alarm::Recurrence::parse_typed("mon,wed,fri").unwrap();
     let time = sonostune::domain::alarm::TimeOfDay::parse_typed("7:30").unwrap();
     let said = alarms::add(&sp, sp.player(), time, &days, 20).unwrap();
-    assert_eq!(said, "added alarm 40: 07:30, Mon, Wed and Fri, the Sonos chime at volume 20, in Fake Room. It is on.");
+    assert_eq!(said, "added alarm 40: 07:30, Mon, Wed and Fri, the Sonos chime at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
     let body = f.get("body:CreateAlarm");
     for (tag, want) in [
         ("StartLocalTime", "07:30:00"),
@@ -1110,4 +1112,36 @@ fn a_speaker_that_cannot_be_reached_says_to_check_the_wifi_for_alarms() {
     assert_eq!(alarms::remove(&dead, "1").unwrap_err().to_string(), wifi);
     let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
     assert_eq!(alarms::add(&dead, dead.player(), time, &sonostune::domain::alarm::Recurrence::Once, 20).unwrap_err().to_string(), wifi);
+}
+
+#[test]
+fn an_alarm_belongs_to_the_rooms_main_unit_even_when_the_sub_answered() {
+    let f = Fake::start();
+    // the address we were given is the sub's: it describes itself as RINCON_SUB, a hidden part of the room
+    f.set("UDN", "RINCON_SUB");
+    let sp = f.speaker();
+    assert_eq!((sp.player().uuid.as_str(), sp.player().room.as_str()), ("RINCON_FAKE01400", "Fake Room"), "connect picks the visible main unit");
+    let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap();
+    assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "not RINCON_SUB");
+    let l = alarms::list(&sp, sp.player()).unwrap();
+    assert_eq!(l.rows[0].room, None, "it is this room's alarm");
+}
+
+#[test]
+fn a_room_playing_in_a_group_gets_its_own_alarm_not_the_group_leaders() {
+    let f = Fake::start();
+    let addr = &f.addr;
+    f.set(
+        "Layout",
+        &format!(
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+        ),
+    );
+    let sp = f.speaker();
+    assert_eq!(sp.player().uuid, "RINCON_FAKE01400");
+    let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Weekdays, 20).unwrap();
+    assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "the alarm is for this room, the group leader is Kitchen");
+    assert_eq!(inner(&f.get("body:CreateAlarm"), "IncludeLinkedZones").as_deref(), Some("0"));
 }

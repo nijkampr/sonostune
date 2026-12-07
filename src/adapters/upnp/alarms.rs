@@ -237,6 +237,17 @@ mod tests {
     }
 
     #[test]
+    fn the_bodies_have_the_fields_in_the_speakers_order() {
+        let mut a = alarm_of(CHIME).unwrap();
+        let order = "<StartLocalTime>07:00:00</StartLocalTime><Duration>02:00:00</Duration><Recurrence>DAILY</Recurrence><Enabled>1</Enabled>\
+<RoomUUID>RINCON_000E58FE3AEA01400</RoomUUID><ProgramURI>x-rincon-buzzer:0</ProgramURI><ProgramMetaData></ProgramMetaData>\
+<PlayMode>SHUFFLE_NOREPEAT</PlayMode><Volume>25</Volume><IncludeLinkedZones>0</IncludeLinkedZones>";
+        assert_eq!(args(&a), format!("<ID>14</ID>{order}"), "UpdateAlarm");
+        a.id = String::new();
+        assert_eq!(args(&a), order, "CreateAlarm");
+    }
+
+    #[test]
     fn create_and_update_send_the_same_fields_and_only_update_has_the_number() {
         let mut a = alarm_of(CHIME).unwrap();
         let update = args(&a);

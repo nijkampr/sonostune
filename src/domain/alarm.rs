@@ -173,7 +173,9 @@ impl Recurrence {
             Recurrence::Weekdays => "Mon to Fri".into(),
             Recurrence::Weekends => "Sat and Sun".into(),
             Recurrence::Days(mask) => days_in_words(*mask),
+            // no days at all is how the speaker (and SoCo) write a one-off alarm
             Recurrence::Other(t) => match clean_text(t).as_str() {
+                "ON_" => "Once".into(),
                 "" => "On its own schedule".into(),
                 t => format!("On its own schedule ({t})"),
             },
@@ -348,6 +350,7 @@ mod tests {
 
     #[test]
     fn odd_schedules_are_kept_as_they_came() {
+        assert_eq!(Recurrence::from_speaker("ON_").words(), "Once", "no days is a one-off, as the speaker writes it");
         for odd in ["ON_", "ON_7", "ON_1x", "on_12", "", "SOMETIMES", "ON_-1"] {
             assert_eq!(Recurrence::from_speaker(odd), Recurrence::Other(odd.into()), "{odd:?}");
             assert_eq!(Recurrence::from_speaker(odd).for_speaker(), odd, "sent back unchanged");

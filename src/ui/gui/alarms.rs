@@ -133,7 +133,10 @@ impl Alarms {
             ui.add_space(4.0);
         }
         if listing.unreadable > 0 {
-            ui.label(mono_sized(format!("{} alarm(s) can't be shown here. use the sonos app.", listing.unreadable), 10.0).color(MUTED));
+            ui.label(mono_sized(format!(
+                    "{} can't be shown here, see sonostune alarm list or the sonos app.",
+                    if listing.unreadable == 1 { "1 alarm".to_string() } else { format!("{} alarms", listing.unreadable) }
+                ), 10.0).color(MUTED));
         }
 
         let mut said = None;
