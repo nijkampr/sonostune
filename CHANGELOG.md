@@ -45,10 +45,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
-- **Two rooms with the same name.** `--room`, `use` and `pin` used to pick whichever room answered first. Now they say there are two, list each one's address and id, and ask for one of those. The room list also offers duplicates by address.
+- **Two rooms with the same name.** `--room`, `use`, `pin` and `group` used to pick whichever room answered first. Now they say there are two, list each one's address and id, and ask for one of those. The room list also offers duplicates by address.
 - **`--room` no longer changes your default speaker.** It is for that one command. `sonostune use` changes the default, and `--room` only sets it when none was chosen yet.
 - **Undo is kept for each room.** Before, one undo step was shared, so undo in the kitchen could put the living room's sound on the kitchen. An old shared undo step is ignored. If a change can't read the speaker first, there is no undo step left instead of an older one. An undo file that can't be read is reported, not shown as "nothing to undo".
-- **A question nobody can answer is an error.** With no terminal (a script, cron) and no `--yes`, commands that ask now stop with an error and exit code 1 instead of saying "Nothing changed" and exiting 0.
+- **A question nobody can answer is an error.** With no terminal (a script, cron) and no `--yes`, commands that ask now stop with an error and exit code 1 instead of saying "Nothing changed" and exiting 0. This includes a piped answer: `yes | sonostune ...` no longer works, use `--yes`.
 - **A profile or an undo that only partly worked is an error.** It says what failed and exits 1, so a script doesn't read half a change as a success.
 - **`auto list` no longer searches for speakers** and no longer changes which speaker is remembered.
 

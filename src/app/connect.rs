@@ -18,6 +18,11 @@ pub const NOT_FOUND: &str = "We could not find a Sonos speaker on this network.
   * Or type the speaker's address, for example 192.168.1.20. The Sonos app shows
     it under Settings > System > About My System.";
 
+/// Nothing answered on the network: the `no_speaker` error, with `NOT_FOUND` as its text.
+pub fn not_found() -> Box<dyn std::error::Error + Send + Sync> {
+    Coded::boxed(Code::NoSpeaker, NOT_FOUND)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Connected {
     Ready(Player),
@@ -49,7 +54,7 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         }
     };
     if let Some(w) = wanted.filter(|w| looks_like_address(w)) {
-        let p = net.resolve(w).map_err(|e| format!("no Sonos speaker answered at {w} ({e})"))?;
+        let p = net.resolve(w).map_err(|e| Coded::boxed(Code::NoSpeaker, format!("no Sonos speaker answered at {w} ({e})")))?;
         remember(&p);
         return Ok(Connected::Ready(p));
     }
@@ -74,8 +79,8 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
             Ok(Connected::Ready(p))
         }
         Choice::Ask(list) => Ok(Connected::Pick(rooms::ordered(store, list))),
-        Choice::NoneFound => Err(NOT_FOUND.into()),
-        Choice::NoMatch(_, list) if list.is_empty() => Err(NOT_FOUND.into()),
+        Choice::NoneFound => Err(not_found()),
+        Choice::NoMatch(_, list) if list.is_empty() => Err(not_found()),
         Choice::NoMatch(w, list) => {
             let names: Vec<String> = rooms::ordered(store, list).into_iter().map(|p| p.room).collect();
             Err(Coded::boxed(Code::NoSuchRoom, format!("there's no room called '{w}' here. Rooms: {}", names.join(", "))))
@@ -145,6 +150,14 @@ mod tests {
         let store = MemStore::default();
         store.remember(&p("Den", "A", "192.0.2.10"));
         assert_eq!(connect(&net, &store, None).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.12")));
+    }
+
+    #[test]
+    fn no_speaker_has_its_own_code_whatever_the_text_says() {
+        let net = FakeNet::new(vec![]);
+        assert_eq!(code_of(&*connect(&net, &MemStore::default(), None).unwrap_err()), Code::NoSpeaker);
+        assert_eq!(code_of(&*connect(&net, &MemStore::default(), Some("Den")).unwrap_err()), Code::NoSpeaker);
+        assert_eq!(code_of(&*connect(&net, &MemStore::default(), Some("192.0.2.99")).unwrap_err()), Code::NoSpeaker, "a typed address nobody answers at");
     }
 
     #[test]

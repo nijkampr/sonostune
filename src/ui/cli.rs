@@ -19,7 +19,7 @@ use crate::app::library::{self as music, Started as MusicStarted, Target};
 use crate::app::ports::Servers;
 use crate::domain::musicserver::{self, Node, Server};
 use crate::app::coded::{code_of, Code, Coded};
-use crate::app::connect::{connect, connect_once, Connected, NOT_FOUND};
+use crate::app::connect::{connect, connect_once, not_found, Connected, NOT_FOUND};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
 use crate::app::{auto, control, grouping, rooms};
@@ -40,7 +40,7 @@ use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
 use crate::domain::library::{self, Entry};
-use crate::domain::player::{is_tv, looks_like_address};
+use crate::domain::player::{find_room, is_tv, looks_like_address, Found};
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
 
@@ -468,7 +468,7 @@ fn open_window(_room: Option<String>) {
 fn found_rooms() -> R<Vec<Player>> {
     let found = UpnpNetwork.find()?;
     if found.is_empty() {
-        return Err(NOT_FOUND.into());
+        return Err(not_found());
     }
     Ok(found)
 }
@@ -491,7 +491,7 @@ fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
 
 fn pick_message(list: &[Player]) -> String {
     // rooms that share a name can only be told apart by address
-    let arg = |p: &Player| if list.iter().filter(|o| rooms_same_name(o, p)).count() > 1 { clean_text(&p.address) } else { p.room_arg() };
+    let arg = |p: &Player| if matches!(find_room(list, &p.room), Found::Several(_)) { clean_text(&p.address) } else { p.room_arg() };
     let mut s = String::from("There's more than one room. Pick the one to control (sonostune remembers it):");
     for p in list {
         s += &format!("\n  sonostune use {}", arg(p));
@@ -502,10 +502,6 @@ fn pick_message(list: &[Player]) -> String {
     s
 }
 
-fn rooms_same_name(a: &Player, b: &Player) -> bool {
-    crate::domain::rooms::same(&a.room, &b.room)
-}
-
 fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
     let store = FileStore::open();
     let paint = Paint::stdout();
@@ -513,7 +509,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Rooms => {
             let found = UpnpNetwork.find()?;
             if found.is_empty() {
-                return Err(NOT_FOUND.into());
+                return Err(not_found());
             }
             let last = store.remembered().map(|p| p.uuid);
             let (listed, warning) = rooms::list(&store, found);
@@ -807,14 +803,6 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     }
 }
 
-/// The code a script sees for a failure. Running out of speakers is a plain string in the use case, so it is told by its text.
-fn failure_code(e: &(dyn std::error::Error + 'static)) -> Code {
-    match code_of(e) {
-        Code::Failed if e.to_string() == NOT_FOUND => Code::NoSpeaker,
-        c => c,
-    }
-}
-
 /// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
 fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
     // a bug must not leave a script with a Rust backtrace: it gets the error object like any other failure
@@ -830,7 +818,7 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
         None => Err(json::error(Code::Usage, "--json needs a command.", "Say what to show, for example: sonostune --json status")),
         Some(cmd) => match not_for_json(&cmd) {
             Some(name) => Err(json::not_for_json(name)),
-            None => json_answer(cmd, room).map_err(|e| json::error_from(failure_code(&*e), &e.to_string())),
+            None => json_answer(cmd, room).map_err(|e| json::error_from(code_of(&*e), &e.to_string())),
         },
     };
     match out {
@@ -864,7 +852,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Rooms => {
             let found = UpnpNetwork.find()?;
             if found.is_empty() {
-                return Err(NOT_FOUND.into());
+                return Err(not_found());
             }
             // a pin file that can't be read only costs the order, so the warning stays out of the JSON
             let (listed, _) = rooms::list(&store, found);
@@ -1530,7 +1518,7 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
 }
 
 /// What to say when a question needs a yes and nobody is at the keyboard.
-const NEEDS_YES: &str = "This needs a yes, and there is no one here to ask. Add --yes (or -y) to go ahead without asking.";
+const NEEDS_YES: &str = "This needs a yes, and there is no one here to ask. Add --yes (or -y). sonostune doesn't read answers from a pipe.";
 
 /// Ask a yes or no question on the terminal. Anything but yes is a no. With no terminal (a script, a
 /// pipe, cron) it is an error instead, so a script never reads "nothing changed" as success.
