@@ -24,6 +24,13 @@ android {
     // The debug build is signed with Android's debug key by default.
 }
 
+// Kotlin 1.8 folded the jdk7 and jdk8 add-ons into the main library, and one
+// of the androidx libraries still asks for the old ones: they would clash.
+configurations.all {
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+}
+
 dependencies {
     // GameActivity 4.4.0 is the version android-activity 0.6 supports.
     // Do not turn on prefab: android-activity builds the C glue itself.
