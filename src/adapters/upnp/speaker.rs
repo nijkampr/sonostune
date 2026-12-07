@@ -5,8 +5,10 @@ use std::time::{Duration, Instant};
 
 use super::discovery::{satellites, topology};
 use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
+use super::now::{base_url, now_playing, plain as plain_button};
 use super::xml::{didl, escape, tag};
 use crate::app::ports::Speaker;
+use crate::domain::now::clock_for_speaker;
 use crate::domain::player::source_label;
 use crate::domain::*;
 use crate::R;
@@ -61,7 +63,7 @@ impl UpnpSpeaker {
         self.call(RENDER, "SetEQ", &format!("<InstanceID>0</InstanceID><EQType>{eqtype}</EQType><DesiredValue>{v}</DesiredValue>"))
     }
 
-    fn now_playing(&self) -> R<String> {
+    fn now_text(&self) -> R<String> {
         let b = self.call(AVT, "GetPositionInfo", "<InstanceID>0</InstanceID>")?;
         let meta = tag(&b, "TrackMetaData").unwrap_or_default();
         let title = tag(&meta, "dc:title").unwrap_or_default();
@@ -149,7 +151,7 @@ impl Speaker for UpnpSpeaker {
         st.light = on_off(self.call(DEVICE, "GetLEDState", ""), "CurrentLEDState");
         st.lock = on_off(self.call(DEVICE, "GetButtonLockState", ""), "CurrentButtonLockState");
         st.transport = self.transport().unwrap_or_default();
-        st.now = self.now_playing().unwrap_or_default();
+        st.now = self.now_text().unwrap_or_default();
         Ok(st)
     }
 
@@ -246,5 +248,30 @@ impl Speaker for UpnpSpeaker {
     fn transport(&self) -> R<String> {
         let b = self.call(AVT, "GetTransportInfo", "<InstanceID>0</InstanceID>")?;
         Ok(tag(&b, "CurrentTransportState").unwrap_or_default())
+    }
+
+    fn now_playing(&self) -> R<NowPlaying> {
+        let zero = "<InstanceID>0</InstanceID>";
+        let position = self.call(AVT, "GetPositionInfo", zero)?;
+        let transport = self.transport()?;
+        let media = self.call(AVT, "GetMediaInfo", zero)?;
+        Ok(now_playing(&position, &transport, &media, &base_url(&self.player.address)))
+    }
+
+    fn pause(&self) -> R<()> {
+        self.call(AVT, "Pause", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(plain_button)
+    }
+
+    fn next(&self) -> R<()> {
+        self.call(AVT, "Next", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(plain_button)
+    }
+
+    fn previous(&self) -> R<()> {
+        self.call(AVT, "Previous", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(plain_button)
+    }
+
+    fn seek(&self, to: Duration) -> R<()> {
+        let args = format!("<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>{}</Target>", clock_for_speaker(to));
+        self.call(AVT, "Seek", &args).map(|_| ()).map_err(plain_button)
     }
 }

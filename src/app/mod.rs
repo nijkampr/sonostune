@@ -4,6 +4,7 @@
 pub mod connect;
 pub mod control;
 pub mod play;
+pub mod playback;
 pub mod ports;
 
 #[cfg(feature = "measure")]

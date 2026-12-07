@@ -2,6 +2,7 @@
 //! network, a disk or a microphone.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -16,6 +17,8 @@ pub struct FakeSpeaker {
     media: Mutex<Media>,
     writes: Mutex<Vec<(Setting, Value)>>,
     fail_reads: AtomicBool,
+    now: Mutex<NowPlaying>,
+    actions: Mutex<Vec<String>>,
 }
 
 impl FakeSpeaker {
@@ -35,14 +38,32 @@ impl FakeSpeaker {
             now: "TV".into(),
             ..Default::default()
         };
-        let media = Media { uri: player.tv_uri(), meta: String::new() };
+        let tv = player.tv_uri();
+        let media = Media { uri: tv.clone(), meta: String::new() };
         FakeSpeaker {
             player,
             state: Mutex::new(state),
             media: Mutex::new(media),
             writes: Mutex::new(Vec::new()),
             fail_reads: AtomicBool::new(false),
+            now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
+            actions: Mutex::new(Vec::new()),
         }
+    }
+    /// Change what the speaker says is playing.
+    pub fn set_now(&self, now: NowPlaying) {
+        *self.now.lock().unwrap() = now;
+    }
+    /// The playback buttons that were pressed, in order ("pause", "play", "next", "previous", "seek 83").
+    pub fn actions(&self) -> Vec<String> {
+        self.actions.lock().unwrap().clone()
+    }
+    fn press(&self, what: String) -> R<()> {
+        if self.fail_reads.load(Ordering::SeqCst) {
+            return Err("AVTransport failed (HTTP 500)".into());
+        }
+        self.actions.lock().unwrap().push(what);
+        Ok(())
     }
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
@@ -121,6 +142,8 @@ impl Speaker for FakeSpeaker {
     }
     fn play(&self) -> R<()> {
         self.edit(|s| s.transport = "PLAYING".into());
+        self.now.lock().unwrap().state = Play::Playing;
+        self.actions.lock().unwrap().push("play".into());
         Ok(())
     }
     fn stop(&self) -> R<()> {
@@ -129,6 +152,28 @@ impl Speaker for FakeSpeaker {
     }
     fn transport(&self) -> R<String> {
         Ok(self.state().transport)
+    }
+    fn now_playing(&self) -> R<NowPlaying> {
+        if self.fail_reads.load(Ordering::SeqCst) {
+            return Err("GetPositionInfo failed (HTTP 500)".into());
+        }
+        Ok(self.now.lock().unwrap().clone())
+    }
+    fn pause(&self) -> R<()> {
+        self.press("pause".into())?;
+        self.now.lock().unwrap().state = Play::Paused;
+        Ok(())
+    }
+    fn next(&self) -> R<()> {
+        self.press("next".into())
+    }
+    fn previous(&self) -> R<()> {
+        self.press("previous".into())
+    }
+    fn seek(&self, to: Duration) -> R<()> {
+        self.press(format!("seek {}", to.as_secs()))?;
+        self.now.lock().unwrap().position = Some(to);
+        Ok(())
     }
 }
 

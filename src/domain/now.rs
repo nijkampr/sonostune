@@ -1,0 +1,380 @@
+//! What a speaker is playing right now, and which controls make sense for it.
+//! Pure: the adapter reads the speaker and hands the pieces to this.
+
+use std::time::Duration;
+
+/// Where the sound comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    Tv,
+    LineIn,
+    /// The speaker's own play queue (a playlist, an album, your music library).
+    Queue,
+    Spotify,
+    Radio,
+    /// A file that sonostune serves from this computer.
+    File,
+    /// Any other web address.
+    Stream,
+    /// This room plays what another room plays. Holds that room's id.
+    Following(String),
+    #[default]
+    Nothing,
+}
+
+impl Source {
+    /// What one address means. `ours` is how our own file server's addresses start.
+    pub fn classify(uri: &str, ours: Option<&str>) -> Source {
+        let uri = uri.trim();
+        let low = uri.to_ascii_lowercase();
+        if uri.is_empty() {
+            Source::Nothing
+        } else if low.starts_with("x-sonos-htastream:") {
+            Source::Tv
+        } else if low.starts_with("x-rincon-stream:") {
+            Source::LineIn
+        } else if low.starts_with("x-rincon-queue:") {
+            Source::Queue
+        } else if low.starts_with("x-rincon:") {
+            Source::Following(uri["x-rincon:".len()..].to_string())
+        } else if low.contains("spotify") {
+            Source::Spotify
+        } else if ["x-rincon-mp3radio:", "x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "aac:", "hls-radio:"]
+            .iter()
+            .any(|p| low.starts_with(p))
+        {
+            Source::Radio
+        } else if ours.is_some_and(|o| !o.is_empty() && uri.starts_with(o)) {
+            Source::File
+        } else if low.starts_with("x-file-cifs:") || low.starts_with("x-sonos-http:") {
+            // a track out of the queue: the library on a computer or a music service
+            Source::Queue
+        } else {
+            Source::Stream
+        }
+    }
+
+    /// The source from what the speaker reports: the transport's address says
+    /// what is loaded, the track's address says what is playing inside it.
+    pub fn from_uris(current: &str, track: &str, ours: Option<&str>) -> Source {
+        match Source::classify(current, ours) {
+            Source::Queue => match Source::classify(track, ours) {
+                Source::Spotify => Source::Spotify,
+                _ => Source::Queue,
+            },
+            Source::Nothing => Source::classify(track, ours),
+            other => other,
+        }
+    }
+
+    /// A short name for a person to read.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Source::Tv => "TV",
+            Source::LineIn => "line-in",
+            Source::Queue => "queue",
+            Source::Spotify => "Spotify",
+            Source::Radio => "radio",
+            Source::File => "a file from this computer",
+            Source::Stream => "a web stream",
+            Source::Following(_) => "another room",
+            Source::Nothing => "nothing",
+        }
+    }
+
+    /// What can be done with this source.
+    pub fn controls(&self) -> Controls {
+        match self {
+            Source::Tv | Source::LineIn | Source::Following(_) | Source::Nothing => Controls::default(),
+            Source::Radio => Controls { pause: true, ..Controls::default() },
+            Source::File | Source::Stream => Controls { pause: true, seek: true, ..Controls::default() },
+            Source::Queue | Source::Spotify => Controls { pause: true, next: true, previous: true, seek: true },
+        }
+    }
+}
+
+/// Which buttons make sense. A source that can't do something hides it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Controls {
+    pub pause: bool,
+    pub next: bool,
+    pub previous: bool,
+    pub seek: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Play {
+    Playing,
+    Paused,
+    #[default]
+    Stopped,
+    /// Starting up or switching track.
+    Busy,
+}
+
+impl Play {
+    /// From the speaker's transport state (PLAYING, PAUSED_PLAYBACK, ...).
+    pub fn from_transport(s: &str) -> Play {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "PLAYING" => Play::Playing,
+            "PAUSED_PLAYBACK" => Play::Paused,
+            "TRANSITIONING" => Play::Busy,
+            _ => Play::Stopped,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Play::Playing => "playing",
+            Play::Paused => "paused",
+            Play::Stopped => "stopped",
+            Play::Busy => "starting",
+        }
+    }
+}
+
+/// Everything the speaker says about what it plays. Text the speaker didn't
+/// give is empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NowPlaying {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    /// A full web address, ready to fetch.
+    pub art: Option<String>,
+    /// The address of what's playing, as the speaker holds it.
+    pub uri: String,
+    pub source: Source,
+    pub state: Play,
+    pub position: Option<Duration>,
+    pub duration: Option<Duration>,
+    pub controls: Controls,
+}
+
+impl NowPlaying {
+    /// Settle the source once the controls are known to depend on it.
+    pub fn with_source(mut self, source: Source) -> NowPlaying {
+        self.controls = source.controls();
+        self.source = source;
+        self
+    }
+
+    /// Our own file server's addresses are files, not just any stream.
+    pub fn with_ours(self, ours: Option<&str>) -> NowPlaying {
+        if self.source == Source::Stream && Source::classify(&self.uri, ours) == Source::File {
+            return self.with_source(Source::File);
+        }
+        self
+    }
+}
+
+/// "1:23", "1:02:03", "83" or "0:01:23.500" as a length of time. The speaker's
+/// "NOT_IMPLEMENTED", an empty text, a negative number or a minute over 59
+/// give None.
+pub fn parse_clock(s: &str) -> Option<Duration> {
+    let s = s.trim();
+    let parts: Vec<&str> = s.split(':').collect();
+    if s.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let number = |p: &str| -> Option<u64> {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        p.parse().ok()
+    };
+    let (last, rest) = parts.split_last()?;
+    let (whole, fraction) = last.split_once('.').unwrap_or((last, ""));
+    if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut secs = number(whole)?;
+    if parts.len() > 1 && secs > 59 {
+        return None;
+    }
+    let mut unit = 60;
+    for p in rest.iter().rev() {
+        let n = number(p)?;
+        if unit == 60 && parts.len() == 3 && n > 59 {
+            return None;
+        }
+        secs = secs.checked_add(n.checked_mul(unit)?)?;
+        unit = 3600;
+    }
+    Some(Duration::from_secs(secs))
+}
+
+/// "1:23", or "1:02:03" from an hour on.
+pub fn clock(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// "H:MM:SS", the way the speaker wants a time.
+pub fn clock_for_speaker(d: Duration) -> String {
+    let s = d.as_secs();
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+/// A web address for the album art. `base` is the speaker's own address
+/// ("http://192.168.1.20:1400"), for art given as a path on the speaker.
+/// Anything that isn't a web address or such a path gives None.
+pub fn art_url(raw: &str, base: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let low = raw.to_ascii_lowercase();
+    if low.starts_with("http://") || low.starts_with("https://") {
+        let rest = &raw[low.find("://")? + 3..];
+        return (!rest.is_empty() && !rest.starts_with('/')).then(|| raw.to_string());
+    }
+    if raw.starts_with('/') && !raw.starts_with("//") {
+        return Some(format!("{}{raw}", base.trim_end_matches('/')));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OURS: Option<&str> = Some("http://192.0.2.9:5000/");
+
+    #[test]
+    fn every_address_has_a_source() {
+        let c = |u| Source::classify(u, OURS);
+        assert_eq!(c("x-sonos-htastream:RINCON_X:spdif"), Source::Tv);
+        assert_eq!(c("x-rincon-stream:RINCON_X"), Source::LineIn);
+        assert_eq!(c("x-rincon-queue:RINCON_X#0"), Source::Queue);
+        assert_eq!(c("x-sonos-spotify:spotify%3atrack%3a123?sid=9"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-radio:spotify%3aartistRadio%3a1"), Source::Spotify, "spotify radio is still spotify");
+        assert_eq!(c("x-rincon-mp3radio://stream.example/live"), Source::Radio);
+        assert_eq!(c("x-sonosapi-stream:s1234?sid=254"), Source::Radio);
+        assert_eq!(c("x-sonosapi-radio:ST%3a1"), Source::Radio);
+        assert_eq!(c("aac://stream.example/live"), Source::Radio);
+        assert_eq!(c("hls-radio://stream.example/live.m3u8"), Source::Radio);
+        assert_eq!(c("http://192.0.2.9:5000/song.flac"), Source::File);
+        assert_eq!(c("http://stream.example/live.mp3"), Source::Stream);
+        assert_eq!(c("https://stream.example/live.mp3"), Source::Stream);
+        assert_eq!(c("x-rincon:RINCON_OTHER01400"), Source::Following("RINCON_OTHER01400".into()));
+        assert_eq!(c("x-file-cifs://nas/music/a.flac"), Source::Queue);
+        assert_eq!(c(""), Source::Nothing);
+        assert_eq!(c("   "), Source::Nothing);
+    }
+
+    #[test]
+    fn weird_addresses_do_not_panic_or_match_by_accident() {
+        assert_eq!(Source::classify("X-SONOS-HTASTREAM:RINCON_X:spdif", None), Source::Tv, "case does not matter");
+        assert_eq!(Source::classify("http://192.0.2.9:5000/song.flac", None), Source::Stream, "no file server known");
+        assert_eq!(Source::classify("http://192.0.2.9:5000/song.flac", Some("")), Source::Stream, "an empty prefix matches nothing");
+        assert_eq!(Source::classify("http://192.0.2.99:5000/song.flac", OURS), Source::Stream, "another computer's server");
+        assert_eq!(Source::classify("x-rincon:", None), Source::Following(String::new()));
+        assert_eq!(Source::classify("ünïcode://日本語", None), Source::Stream);
+    }
+
+    #[test]
+    fn a_queue_holding_spotify_is_spotify() {
+        let from = |cur, track| Source::from_uris(cur, track, OURS);
+        assert_eq!(from("x-rincon-queue:RINCON_X#0", "x-sonos-spotify:spotify%3atrack%3a1"), Source::Spotify);
+        assert_eq!(from("x-rincon-queue:RINCON_X#0", "x-file-cifs://nas/a.flac"), Source::Queue);
+        assert_eq!(from("x-rincon-queue:RINCON_X#0", ""), Source::Queue);
+        assert_eq!(from("x-sonos-htastream:RINCON_X:spdif", "x-sonos-htastream:RINCON_X:spdif"), Source::Tv);
+        assert_eq!(from("", "http://192.0.2.9:5000/a.flac"), Source::File, "the track's own address when nothing is loaded");
+        assert_eq!(from("", ""), Source::Nothing);
+    }
+
+    #[test]
+    fn controls_follow_the_source() {
+        let c = |s: Source| s.controls();
+        let none = Controls::default();
+        assert_eq!(c(Source::Tv), none);
+        assert_eq!(c(Source::LineIn), none);
+        assert_eq!(c(Source::Following("X".into())), none);
+        assert_eq!(c(Source::Nothing), none);
+        assert_eq!(c(Source::Radio), Controls { pause: true, next: false, previous: false, seek: false });
+        assert_eq!(c(Source::File), Controls { pause: true, next: false, previous: false, seek: true });
+        assert_eq!(c(Source::Stream), Controls { pause: true, next: false, previous: false, seek: true });
+        assert_eq!(c(Source::Queue), Controls { pause: true, next: true, previous: true, seek: true });
+        assert_eq!(c(Source::Spotify), c(Source::Queue));
+    }
+
+    #[test]
+    fn the_transport_state_becomes_a_word() {
+        assert_eq!(Play::from_transport("PLAYING"), Play::Playing);
+        assert_eq!(Play::from_transport(" paused_playback "), Play::Paused);
+        assert_eq!(Play::from_transport("TRANSITIONING"), Play::Busy);
+        assert_eq!(Play::from_transport("STOPPED"), Play::Stopped);
+        assert_eq!(Play::from_transport("NO_MEDIA_PRESENT"), Play::Stopped);
+        assert_eq!(Play::from_transport(""), Play::Stopped);
+    }
+
+    #[test]
+    fn a_stream_on_our_own_server_turns_into_a_file() {
+        let n = NowPlaying { uri: "http://192.0.2.9:5000/a.flac".into(), ..Default::default() }.with_source(Source::Stream);
+        assert_eq!(n.clone().with_ours(None).source, Source::Stream);
+        assert_eq!(n.clone().with_ours(OURS).source, Source::File);
+        assert_eq!(n.with_ours(OURS).controls, Source::File.controls());
+        let tv = NowPlaying { uri: "x-sonos-htastream:X:spdif".into(), ..Default::default() }.with_source(Source::Tv);
+        assert_eq!(tv.with_ours(OURS).source, Source::Tv);
+    }
+
+    #[test]
+    fn times_are_read_the_way_people_and_speakers_write_them() {
+        let s = Duration::from_secs;
+        assert_eq!(parse_clock("0:01:23"), Some(s(83)));
+        assert_eq!(parse_clock("1:23"), Some(s(83)));
+        assert_eq!(parse_clock("83"), Some(s(83)));
+        assert_eq!(parse_clock("1:02:03"), Some(s(3723)));
+        assert_eq!(parse_clock(" 0:00:00 "), Some(s(0)));
+        assert_eq!(parse_clock("0:01:23.500"), Some(s(83)));
+        assert_eq!(parse_clock("120"), Some(s(120)), "plain seconds may pass a minute");
+        assert_eq!(parse_clock("NOT_IMPLEMENTED"), None);
+        assert_eq!(parse_clock(""), None);
+        assert_eq!(parse_clock("  "), None);
+        assert_eq!(parse_clock("1:75"), None);
+        assert_eq!(parse_clock("1:61:00"), None);
+        assert_eq!(parse_clock("-5"), None);
+        assert_eq!(parse_clock("1:-5"), None);
+        assert_eq!(parse_clock("1::5"), None);
+        assert_eq!(parse_clock(":30"), None);
+        assert_eq!(parse_clock("1:2:3:4"), None);
+        assert_eq!(parse_clock("1.5.5"), None);
+        assert_eq!(parse_clock("one"), None);
+        assert_eq!(parse_clock("99999999999999999999"), None, "too big for a number");
+    }
+
+    #[test]
+    fn times_are_written_for_people_and_for_the_speaker() {
+        let s = Duration::from_secs;
+        assert_eq!(clock(s(0)), "0:00");
+        assert_eq!(clock(s(83)), "1:23");
+        assert_eq!(clock(s(3599)), "59:59");
+        assert_eq!(clock(s(3723)), "1:02:03");
+        assert_eq!(clock_for_speaker(s(83)), "0:01:23");
+        assert_eq!(clock_for_speaker(s(3723)), "1:02:03");
+        assert_eq!(parse_clock(&clock_for_speaker(s(4000))), Some(s(4000)));
+    }
+
+    #[test]
+    fn album_art_is_resolved_against_the_speaker() {
+        let base = "http://192.168.1.20:1400";
+        assert_eq!(art_url("/getaa?s=1&u=x-sonos-spotify%3a1", base).as_deref(), Some("http://192.168.1.20:1400/getaa?s=1&u=x-sonos-spotify%3a1"));
+        assert_eq!(art_url("/getaa?s=1", "http://192.168.1.20:1400/").as_deref(), Some("http://192.168.1.20:1400/getaa?s=1"));
+        assert_eq!(art_url("https://i.scdn.co/image/abc", base).as_deref(), Some("https://i.scdn.co/image/abc"));
+        assert_eq!(art_url("HTTP://cdn.example/a.jpg", base).as_deref(), Some("HTTP://cdn.example/a.jpg"));
+        assert_eq!(art_url("", base), None);
+        assert_eq!(art_url("   ", base), None);
+        assert_eq!(art_url("getaa?s=1", base), None, "a bare relative path is not a speaker path");
+        assert_eq!(art_url("//evil.example/a.jpg", base), None, "no borrowing another host");
+        assert_eq!(art_url("javascript:alert(1)", base), None);
+        assert_eq!(art_url("file:///etc/passwd", base), None);
+        assert_eq!(art_url("http://", base), None);
+        assert_eq!(art_url("http:///x", base), None);
+        assert_eq!(art_url("/a b", base), None, "spaces can't be in an address");
+    }
+}

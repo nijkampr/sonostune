@@ -1,5 +1,7 @@
 //! Players (one per room), what they are playing, and which one to control.
 
+use super::now::Source;
+
 /// The speaker that runs a room. Satellites (a sub, surrounds, the second
 /// speaker of a stereo pair) are never players here: settings go to the main
 /// unit, which passes them on.
@@ -37,14 +39,9 @@ pub fn is_tv(uri: &str) -> bool {
 
 /// A name for a source a person can read: the TV input, line-in, or the file name.
 pub fn source_label(uri: &str) -> String {
-    if is_tv(uri) {
-        "TV".into()
-    } else if uri.starts_with("x-rincon-stream:") {
-        "line-in".into()
-    } else if uri.starts_with("x-rincon-queue:") {
-        "queue".into()
-    } else {
-        uri.rsplit('/').next().unwrap_or(uri).to_string()
+    match Source::classify(uri, None) {
+        s @ (Source::Tv | Source::LineIn | Source::Queue) => s.word().into(),
+        _ => uri.rsplit('/').next().unwrap_or(uri).to_string(),
     }
 }
 

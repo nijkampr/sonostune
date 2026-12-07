@@ -1,0 +1,226 @@
+//! What's playing, and the buttons: pause, resume, next, previous, seek.
+//! A button the source doesn't have is refused here, in plain words, before
+//! the speaker is asked.
+
+use std::time::Duration;
+
+use super::ports::Speaker;
+use crate::domain::now::clock;
+use crate::domain::{NowPlaying, Source};
+use crate::R;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Pause,
+    Resume,
+    Next,
+    Previous,
+    Seek(Duration),
+}
+
+/// What the speaker is playing. `ours` is how the addresses of our own file
+/// server start, so a file we serve reads as a file.
+pub fn now(sp: &dyn Speaker, ours: Option<&str>) -> R<NowPlaying> {
+    Ok(sp.now_playing()?.with_ours(ours))
+}
+
+/// Press a button, and say what happened.
+pub fn act(sp: &dyn Speaker, ours: Option<&str>, action: Action) -> R<String> {
+    let playing = now(sp, ours)?;
+    if let Some(why) = refusal(&playing, action) {
+        return Err(why.into());
+    }
+    let room = &sp.player().room;
+    Ok(match action {
+        Action::Pause => {
+            sp.pause()?;
+            format!("paused {room}")
+        }
+        Action::Resume => {
+            sp.play()?;
+            format!("playing on {room}")
+        }
+        Action::Next => {
+            sp.next()?;
+            format!("next track on {room}")
+        }
+        Action::Previous => {
+            sp.previous()?;
+            format!("previous track on {room}")
+        }
+        Action::Seek(to) => {
+            sp.seek(to)?;
+            format!("jumped to {} on {room}", clock(to))
+        }
+    })
+}
+
+/// Why this can't be done with what's playing, if it can't.
+fn refusal(n: &NowPlaying, action: Action) -> Option<String> {
+    let c = n.controls;
+    let allowed = match action {
+        Action::Pause | Action::Resume => c.pause,
+        Action::Next => c.next,
+        Action::Previous => c.previous,
+        Action::Seek(_) => c.seek,
+    };
+    if !allowed {
+        return Some(unavailable(&n.source, action));
+    }
+    if let (Action::Seek(to), Some(len)) = (action, n.duration) {
+        if to > len {
+            return Some(format!("That is past the end: this track is {} long. Try an earlier time.", clock(len)));
+        }
+    }
+    None
+}
+
+fn unavailable(source: &Source, action: Action) -> String {
+    let what = match source {
+        Source::Tv => "The TV input",
+        Source::LineIn => "The line-in",
+        Source::Radio => "Radio",
+        Source::File => "A file from this computer",
+        Source::Stream => "A web stream",
+        Source::Queue => "The queue",
+        Source::Spotify => "Spotify",
+        Source::Following(_) => {
+            return "This room is playing what another room plays. Use --room to control that room instead.".into();
+        }
+        Source::Nothing => return "Nothing is playing. Start something first, then try again.".into(),
+    };
+    match action {
+        Action::Pause | Action::Resume => format!("{what} can't be paused or resumed from here. Use its own controls."),
+        Action::Next => format!("{what} has no next track."),
+        Action::Previous => format!("{what} has no previous track."),
+        Action::Seek(_) => format!("{what} can't jump to a time."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::FakeSpeaker;
+    use crate::domain::Play;
+
+    fn playing(source: Source) -> NowPlaying {
+        NowPlaying { title: "Song".into(), duration: Some(Duration::from_secs(296)), state: Play::Playing, ..Default::default() }.with_source(source)
+    }
+
+    fn on(source: Source) -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.set_now(playing(source));
+        sp
+    }
+
+    #[test]
+    fn what_is_playing_comes_from_the_speaker() {
+        let sp = on(Source::Spotify);
+        let n = now(&sp, None).unwrap();
+        assert_eq!((n.source, n.title.as_str()), (Source::Spotify, "Song"));
+        assert!(n.controls.next);
+    }
+
+    #[test]
+    fn a_file_we_serve_reads_as_a_file() {
+        let sp = FakeSpeaker::new();
+        sp.set_now(NowPlaying { uri: "http://192.0.2.9:5000/a.flac".into(), ..Default::default() }.with_source(Source::Stream));
+        assert_eq!(now(&sp, None).unwrap().source, Source::Stream);
+        assert_eq!(now(&sp, Some("http://192.0.2.9:5000/")).unwrap().source, Source::File);
+    }
+
+    #[test]
+    fn a_failed_read_is_an_error_and_presses_nothing() {
+        let sp = on(Source::Queue);
+        sp.fail_reads(true);
+        assert!(now(&sp, None).is_err());
+        assert!(act(&sp, None, Action::Next).is_err());
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn each_button_reaches_the_speaker_when_the_source_has_it() {
+        let sp = on(Source::Queue);
+        assert_eq!(act(&sp, None, Action::Pause).unwrap(), "paused Fake Room");
+        assert_eq!(now(&sp, None).unwrap().state, Play::Paused);
+        assert_eq!(act(&sp, None, Action::Resume).unwrap(), "playing on Fake Room");
+        assert_eq!(act(&sp, None, Action::Next).unwrap(), "next track on Fake Room");
+        assert_eq!(act(&sp, None, Action::Previous).unwrap(), "previous track on Fake Room");
+        assert_eq!(act(&sp, None, Action::Seek(Duration::from_secs(83))).unwrap(), "jumped to 1:23 on Fake Room");
+        assert_eq!(sp.actions(), ["pause", "play", "next", "previous", "seek 83"]);
+        assert_eq!(now(&sp, None).unwrap().position, Some(Duration::from_secs(83)));
+    }
+
+    #[test]
+    fn the_tv_has_no_buttons_and_the_speaker_is_not_asked() {
+        let sp = on(Source::Tv);
+        let seek = Action::Seek(Duration::from_secs(5));
+        for a in [Action::Pause, Action::Resume, Action::Next, Action::Previous, seek] {
+            let e = act(&sp, None, a).unwrap_err().to_string();
+            assert!(e.starts_with("The TV input"), "{e}");
+        }
+        assert_eq!(act(&sp, None, Action::Next).unwrap_err().to_string(), "The TV input has no next track.");
+        assert!(sp.actions().is_empty(), "nothing was sent to the speaker");
+    }
+
+    #[test]
+    fn radio_can_pause_but_not_skip_or_seek() {
+        let sp = on(Source::Radio);
+        assert!(act(&sp, None, Action::Pause).is_ok());
+        assert_eq!(act(&sp, None, Action::Seek(Duration::from_secs(5))).unwrap_err().to_string(), "Radio can't jump to a time.");
+        assert_eq!(act(&sp, None, Action::Next).unwrap_err().to_string(), "Radio has no next track.");
+        assert_eq!(act(&sp, None, Action::Previous).unwrap_err().to_string(), "Radio has no previous track.");
+        assert_eq!(sp.actions(), ["pause"]);
+    }
+
+    #[test]
+    fn a_file_or_stream_can_seek_but_not_skip() {
+        for s in [Source::File, Source::Stream] {
+            let sp = on(s);
+            assert!(act(&sp, None, Action::Seek(Duration::from_secs(5))).is_ok());
+            assert!(act(&sp, None, Action::Previous).is_err());
+            assert_eq!(sp.actions(), ["seek 5"]);
+        }
+    }
+
+    #[test]
+    fn a_room_following_another_points_you_to_that_room() {
+        let sp = on(Source::Following("RINCON_OTHER".into()));
+        let e = act(&sp, None, Action::Pause).unwrap_err().to_string();
+        assert!(e.contains("another room") && e.contains("--room"), "{e}");
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn nothing_playing_says_so() {
+        let sp = on(Source::Nothing);
+        let e = act(&sp, None, Action::Resume).unwrap_err().to_string();
+        assert!(e.starts_with("Nothing is playing"), "{e}");
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn seeking_past_the_end_is_refused_but_the_last_second_is_fine() {
+        let sp = on(Source::Queue);
+        let e = act(&sp, None, Action::Seek(Duration::from_secs(297))).unwrap_err().to_string();
+        assert!(e.contains("4:56"), "{e}");
+        assert!(sp.actions().is_empty());
+        assert!(act(&sp, None, Action::Seek(Duration::from_secs(296))).is_ok());
+        assert!(act(&sp, None, Action::Seek(Duration::ZERO)).is_ok());
+    }
+
+    #[test]
+    fn seeking_without_a_known_length_is_left_to_the_speaker() {
+        let sp = FakeSpeaker::new();
+        sp.set_now(NowPlaying { duration: None, ..playing(Source::Queue) });
+        assert!(act(&sp, None, Action::Seek(Duration::from_secs(9999))).is_ok());
+    }
+
+    #[test]
+    fn a_speaker_that_fails_the_button_gives_an_error() {
+        let sp = on(Source::Queue);
+        sp.set_now(playing(Source::Queue));
+        sp.fail_reads(true);
+        assert!(act(&sp, None, Action::Pause).is_err());
+    }
+}

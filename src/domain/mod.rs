@@ -3,6 +3,7 @@
 //! rules and maths, all of it tested without a network.
 
 pub mod format;
+pub mod now;
 pub mod player;
 pub mod profile;
 pub mod setting;
@@ -12,6 +13,7 @@ pub mod state;
 pub mod measurement;
 
 pub use format::{AudioFormat, Family};
+pub use now::{Controls, NowPlaying, Play, Source};
 pub use player::{choose, Choice, Media, Player};
 pub use profile::Sound;
 pub use setting::{Kind, Needs, Setting, Speech, Value};

@@ -17,8 +17,9 @@ use std::time::Duration;
 use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
+use sonostune::app::playback::{self, Action};
 use sonostune::app::ports::{Network, Speaker};
-use sonostune::domain::{Family, Player, Speech, Trueplay};
+use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
 
@@ -95,6 +96,9 @@ fn defaults() -> HashMap<String, String> {
         ("TransportState", "PLAYING"),
         ("TrackURI", "x-sonos-htastream:RINCON_FAKE01400:spdif"),
         ("MediaURI", "x-sonos-htastream:RINCON_FAKE01400:spdif"),
+        ("TrackMeta", ""),
+        ("RelTime", "NOT_IMPLEMENTED"),
+        ("TrackDuration", "NOT_IMPLEMENTED"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -189,7 +193,14 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "GetLEDState" => format!("<CurrentLEDState>{}</CurrentLEDState>", get(s, "LEDState")?),
         "GetButtonLockState" => format!("<CurrentButtonLockState>{}</CurrentButtonLockState>", get(s, "ButtonLockState")?),
         "GetTransportInfo" => format!("<CurrentTransportState>{}</CurrentTransportState>", get(s, "TransportState")?),
-        "GetPositionInfo" => format!("<TrackURI>{}</TrackURI><TrackMetaData></TrackMetaData>", get(s, "TrackURI")?),
+        // like the real speaker: the track's DIDL is escaped once inside the reply, and its own text is escaped again inside that
+        "GetPositionInfo" => format!(
+            "<Track>1</Track><TrackDuration>{}</TrackDuration><TrackMetaData>{}</TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
+            get(s, "TrackDuration")?,
+            escape(&get(s, "TrackMeta")?),
+            escape(&get(s, "TrackURI")?),
+            get(s, "RelTime")?
+        ),
         "GetZoneGroupState" => format!("<ZoneGroupState>{}</ZoneGroupState>", escape(&get(s, "Layout")?)),
         "GetMediaInfo" => format!("<CurrentURI>{}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", escape(&get(s, "MediaURI")?)),
         "SetAVTransportURI" => {
@@ -199,6 +210,18 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             put(s, "MediaURI", uri)
         }
         "Play" => put(s, "TransportState", "PLAYING".into()),
+        // the real speaker refuses these when the source has no such button (UPnP 701)
+        "Pause" | "Next" | "Previous" | "Seek" if s.get("TrackURI").is_some_and(|u| u.starts_with("x-sonos-htastream:")) => return Err(701),
+        "Pause" => put(s, "TransportState", "PAUSED_PLAYBACK".into()),
+        "Next" | "Previous" => put(s, "Pressed", action.to_lowercase()),
+        "Seek" => {
+            if arg("Unit")? != "REL_TIME" {
+                return Err(710);
+            }
+            let target = arg("Target")?;
+            s.insert("Pressed".into(), format!("seek {target}"));
+            put(s, "RelTime", target)
+        }
         "Stop" => put(s, "TransportState", "STOPPED".into()),
         "SetVolume" => put(s, "Volume", arg("DesiredVolume")?),
         "SetBass" => put(s, "Bass", arg("DesiredBass")?),
@@ -454,4 +477,105 @@ fn garbage_numbers_are_refused_not_read_as_zero() {
     assert_eq!(f.get("Volume"), "12", "a typo must not mute the room");
     assert!(control::change_text(&sp, &*st, "sub", "lots", false).is_err());
     assert_eq!(f.get("SubGain"), "4");
+}
+
+/// Put the fake on a Spotify track in its queue, 1:23 into 4:56.
+fn spotify_playing(fake: &Fake) {
+    fake.set("MediaURI", "x-rincon-queue:RINCON_FAKE01400#0");
+    fake.set("TrackURI", "x-sonos-spotify:spotify%3atrack%3a1?sid=9");
+    fake.set("TrackMeta", "<DIDL-Lite><item><dc:title>Tom &amp; Jerry</dc:title><dc:creator>The Band</dc:creator><upnp:album>Cartoons</upnp:album><upnp:albumArtURI>/getaa?s=1&u=x-sonos-spotify%3aspotify%3atrack%3a1</upnp:albumArtURI></item></DIDL-Lite>");
+    fake.set("RelTime", "0:01:23");
+    fake.set("TrackDuration", "0:04:56");
+}
+
+#[test]
+fn now_playing_reads_the_track_its_source_and_its_art() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    let tv = playback::now(&sp, None).unwrap();
+    assert_eq!(tv.source, Source::Tv);
+    assert_eq!((tv.title.as_str(), tv.position, tv.duration, tv.art), ("", None, None, None));
+    assert_eq!(tv.controls, Controls::default());
+
+    spotify_playing(&fake);
+    let n = playback::now(&sp, None).unwrap();
+    assert_eq!(n.source, Source::Spotify);
+    assert_eq!((n.title.as_str(), n.artist.as_str(), n.album.as_str()), ("Tom & Jerry", "The Band", "Cartoons"));
+    assert_eq!(n.state, Play::Playing);
+    assert_eq!((n.position, n.duration), (Some(Duration::from_secs(83)), Some(Duration::from_secs(296))));
+    // the art is a path on the speaker: it is resolved against the speaker's own address, port included
+    assert_eq!(n.art, Some(format!("http://{}/getaa?s=1&u=x-sonos-spotify%3aspotify%3atrack%3a1", fake.addr)));
+    assert!(n.controls.pause && n.controls.next && n.controls.previous && n.controls.seek);
+}
+
+#[test]
+fn a_file_from_sonostune_reads_as_a_file() {
+    let fake = Fake::start();
+    fake.set("MediaURI", "http://192.0.2.9:5000/song.flac");
+    fake.set("TrackURI", "http://192.0.2.9:5000/song.flac");
+    let sp = fake.speaker();
+    assert_eq!(playback::now(&sp, None).unwrap().source, Source::Stream);
+    assert_eq!(playback::now(&sp, Some("http://192.0.2.9:5000/")).unwrap().source, Source::File);
+}
+
+#[test]
+fn every_button_reaches_the_speaker() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let sp = fake.speaker();
+    playback::act(&sp, None, Action::Pause).unwrap();
+    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
+    assert_eq!(playback::now(&sp, None).unwrap().state, Play::Paused);
+    playback::act(&sp, None, Action::Resume).unwrap();
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    playback::act(&sp, None, Action::Next).unwrap();
+    assert_eq!(fake.get("Pressed"), "next");
+    playback::act(&sp, None, Action::Previous).unwrap();
+    assert_eq!(fake.get("Pressed"), "previous");
+    playback::act(&sp, None, Action::Seek(Duration::from_secs(95))).unwrap();
+    assert_eq!(fake.get("Pressed"), "seek 0:01:35", "the speaker is asked in H:MM:SS");
+    assert_eq!(playback::now(&sp, None).unwrap().position, Some(Duration::from_secs(95)));
+}
+
+#[test]
+fn a_button_the_source_lacks_is_refused_before_the_speaker_hears_of_it() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    let e = playback::act(&sp, None, Action::Next).unwrap_err().to_string();
+    assert_eq!(e, "The TV input has no next track.");
+    assert_eq!(fake.get("Pressed"), "");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    let e = playback::act(&sp, None, Action::Pause).unwrap_err().to_string();
+    assert!(e.starts_with("The TV input"), "{e}");
+    assert_eq!(fake.get("TransportState"), "PLAYING", "the TV was not paused");
+}
+
+#[test]
+fn a_refusal_from_the_speaker_itself_says_what_to_do() {
+    // the sonostune side thinks it can, the speaker disagrees (UPnP 701)
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    let e = sp.next().unwrap_err().to_string();
+    assert!(e.contains("Sonos app"), "{e}");
+    assert!(!e.contains("701"), "{e}");
+}
+
+#[test]
+fn a_seek_past_the_end_is_refused_and_a_failed_read_presses_nothing() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let sp = fake.speaker();
+    let e = playback::act(&sp, None, Action::Seek(Duration::from_secs(400))).unwrap_err().to_string();
+    assert!(e.contains("4:56"), "{e}");
+    assert_eq!(fake.get("RelTime"), "0:01:23");
+    fake.set("fail:GetMediaInfo", "1");
+    assert!(playback::act(&sp, None, Action::Next).is_err());
+    assert_eq!(fake.get("Pressed"), "");
+}
+
+#[test]
+fn status_still_shows_what_is_playing() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    assert_eq!(fake.speaker().read().unwrap().now, "The Band · Tom & Jerry");
 }

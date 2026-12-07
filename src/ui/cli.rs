@@ -13,9 +13,11 @@ use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::control;
 use crate::app::play::play_file;
-use crate::app::ports::{Network, Served, Speaker, Store};
+use crate::app::playback::{self, Action};
+use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
+use crate::domain::now::{clock, parse_clock};
 use crate::domain::player::is_tv;
-use crate::domain::{profile, Family, Player, Setting, State};
+use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
 
 #[derive(Parser)]
@@ -145,6 +147,20 @@ enum Cmd {
         #[arg(long, value_name = "WHICH")]
         show: Option<String>,
     },
+
+    /// Show what's playing: the track, where it comes from and how far in it is
+    Now,
+    /// Pause what's playing
+    Pause,
+    /// Carry on playing after a pause
+    Resume,
+    /// Skip to the next track
+    Next,
+    /// Go back to the previous track
+    #[command(alias = "prev")]
+    Previous,
+    /// Jump to a time in the track: seconds (83) or minutes and seconds (1:23)
+    Seek { time: String },
 
     /// Play an audio file from this computer on the speaker
     Play {
@@ -302,6 +318,25 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             measure_cmd(room, &store, &paint, volume, secs, pairs, force, yes, mic_test, show)?
         }
 
+        Cmd::Now => {
+            let sp = speaker(room)?;
+            let n = playback::now(&sp, ours(&sp).as_deref())?;
+            println!();
+            println!("  {}  {}", paint.bold(&sp.player().room), paint.dim(&sp.player().address));
+            for (name, val) in now_lines(&n) {
+                println!("  {name:9} {val}");
+            }
+            println!();
+        }
+        Cmd::Pause => do_action(room, Action::Pause)?,
+        Cmd::Resume => do_action(room, Action::Resume)?,
+        Cmd::Next => do_action(room, Action::Next)?,
+        Cmd::Previous => do_action(room, Action::Previous)?,
+        Cmd::Seek { time } => {
+            let to = parse_clock(&time).ok_or_else(|| format!("Couldn't read \"{time}\" as a time. Use seconds (83) or minutes and seconds (1:23)."))?;
+            do_action(room, Action::Seek(to))?
+        }
+
         Cmd::Play { file, timing } => {
             let sp = speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
@@ -335,6 +370,41 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Window => unreachable!("handled in main"),
     }
     Ok(())
+}
+
+/// How our own file server's addresses start, as this speaker sees them.
+fn ours(sp: &dyn Speaker) -> Option<String> {
+    LocalServer.url_prefix(&sp.player().address)
+}
+
+fn do_action(room: Option<&str>, action: Action) -> R<()> {
+    let sp = speaker(room)?;
+    println!("{}", playback::act(&sp, ours(&sp).as_deref(), action)?);
+    Ok(())
+}
+
+/// What `sonostune now` prints: only what the speaker said and the source allows.
+fn now_lines(n: &NowPlaying) -> Vec<(&'static str, String)> {
+    let mut out = vec![("source", n.source.word().to_string())];
+    for (name, v) in [("title", &n.title), ("artist", &n.artist), ("album", &n.album)] {
+        if !v.is_empty() {
+            out.push((name, v.clone()));
+        }
+    }
+    match (n.position, n.duration) {
+        (Some(p), Some(d)) => out.push(("time", format!("{} / {}", clock(p), clock(d)))),
+        (Some(p), None) if !p.is_zero() => out.push(("time", clock(p))),
+        _ => {}
+    }
+    out.push(("state", n.state.word().to_string()));
+    let c = n.controls;
+    let buttons: Vec<&str> =
+        [(c.pause, "pause"), (c.next, "next"), (c.previous, "previous"), (c.seek, "seek")].into_iter().filter(|b| b.0).map(|b| b.1).collect();
+    out.push(("controls", if buttons.is_empty() { "none for this source".into() } else { buttons.join(", ") }));
+    if let Some(art) = &n.art {
+        out.push(("art", art.clone()));
+    }
+    out
 }
 
 /// Show a setting, or change it.
@@ -706,6 +776,37 @@ mod tests {
     }
 
     #[test]
+    fn now_shows_what_the_speaker_said_and_the_buttons_that_work() {
+        use crate::domain::{Play, Source};
+        use std::time::Duration;
+        let s = Duration::from_secs;
+        let n = NowPlaying {
+            title: "Song".into(),
+            artist: "Band".into(),
+            art: Some("http://192.0.2.1:1400/getaa?s=1".into()),
+            position: Some(s(83)),
+            duration: Some(s(296)),
+            state: Play::Paused,
+            ..Default::default()
+        }
+        .with_source(Source::Spotify);
+        let l = now_lines(&n);
+        let get = |k: &str| l.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("source"), Some("Spotify"));
+        assert_eq!(get("time"), Some("1:23 / 4:56"));
+        assert_eq!(get("state"), Some("paused"));
+        assert_eq!(get("controls"), Some("pause, next, previous, seek"));
+        assert_eq!(get("art"), Some("http://192.0.2.1:1400/getaa?s=1"));
+        assert_eq!(get("album"), None, "an album the speaker didn't give is not shown");
+        let tv = now_lines(&NowPlaying::default().with_source(Source::Tv));
+        assert!(tv.iter().any(|(k, v)| *k == "controls" && v == "none for this source"));
+        assert!(!tv.iter().any(|(k, _)| matches!(*k, "title" | "time" | "art")));
+        let radio = now_lines(&NowPlaying { position: Some(s(720)), ..Default::default() }.with_source(Source::Radio));
+        assert!(radio.iter().any(|(k, v)| *k == "time" && v == "12:00"), "radio shows how long you've listened");
+        assert!(radio.iter().any(|(k, v)| *k == "controls" && v == "pause"));
+    }
+
+    #[test]
     fn bars_stay_inside() {
         assert_eq!(bar(-99, -10, 10).find('●'), Some(0));
         assert!(bar(99, -10, 10).ends_with('●'));
@@ -721,5 +822,11 @@ mod tests {
         assert!(matches!(c.command, Some(Cmd::Sub { value: Some(ref v) }) if v == "-3"));
         assert!(Cli::try_parse_from(["sonostune", "vol", "20"]).is_ok());
         assert!(Cli::try_parse_from(["sonostune"]).unwrap().command.is_none());
+        assert!(matches!(Cli::try_parse_from(["sonostune", "prev"]).unwrap().command, Some(Cmd::Previous)));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "seek", "1:23"]).unwrap().command, Some(Cmd::Seek { ref time }) if time == "1:23"));
+        assert!(Cli::try_parse_from(["sonostune", "seek"]).is_err(), "seek needs a time");
+        for word in ["now", "pause", "resume", "next", "previous"] {
+            assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
+        }
     }
 }

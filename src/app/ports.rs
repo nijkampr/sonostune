@@ -4,7 +4,9 @@
 
 use std::path::Path;
 
-use crate::domain::{AudioFormat, Media, Player, Setting, Sound, State, Value};
+use std::time::Duration;
+
+use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
 
 /// One speaker (the main unit of a room).
@@ -24,6 +26,14 @@ pub trait Speaker: Send + Sync {
     fn stop(&self) -> R<()>;
     /// PLAYING, STOPPED, ...
     fn transport(&self) -> R<String>;
+    /// What's playing: the track, the source and how far in it is. A file from
+    /// sonostune reads as a plain web stream; the use case settles that.
+    fn now_playing(&self) -> R<NowPlaying>;
+    fn pause(&self) -> R<()>;
+    fn next(&self) -> R<()>;
+    fn previous(&self) -> R<()>;
+    /// Jump to a time in the track.
+    fn seek(&self, to: Duration) -> R<()>;
 }
 
 /// Finding speakers on the network.
