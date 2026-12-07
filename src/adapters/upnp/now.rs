@@ -57,7 +57,6 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
     .with_source(source)
 }
 
-/// A refused button in words a person can act on.
 /// An answer from the speaker becomes `SaidNo`; anything else (it couldn't be
 /// reached) stays as it is.
 pub fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
@@ -66,6 +65,14 @@ pub fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
         Some(701 | 711 | 712 | 713 | 714 | 715) => "The speaker can't do that with what's playing right now. Check the Sonos app, then try again.".into(),
         _ => "The speaker said no to that button right now. Check the Sonos app, then try again.".into(),
     }))
+}
+
+/// A failed read: if the speaker answered, say that it couldn't tell.
+pub fn plain_read(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if e.downcast_ref::<SoapError>().is_none() {
+        return e;
+    }
+    Box::new(SaidNo("The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.".into()))
 }
 
 #[cfg(test)]
@@ -173,6 +180,9 @@ mod tests {
         assert_eq!(said.to_string(), "The speaker said no to that button right now. Check the Sonos app, then try again.");
         let busy = plain(Box::new(SoapError { action: "Pause".into(), http: 500, upnp: None }));
         assert!(busy.downcast_ref::<SaidNo>().is_some() && !busy.to_string().contains("HTTP"), "{busy}");
+        let read = plain_read(Box::new(SoapError { action: "GetPositionInfo".into(), http: 500, upnp: None }));
+        assert_eq!(read.to_string(), "The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.");
+        assert!(plain_read("can't reach 10.0.0.2: timed out".into()).downcast_ref::<SaidNo>().is_none());
         let down = plain("can't reach 10.0.0.2: timed out".into());
         assert!(down.downcast_ref::<SaidNo>().is_none(), "no answer is not a no");
         assert_eq!(down.to_string(), "can't reach 10.0.0.2: timed out");

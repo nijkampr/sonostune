@@ -21,6 +21,7 @@ pub struct FakeSpeaker {
     actions: Mutex<Vec<String>>,
     fail_buttons: AtomicBool,
     cut_buttons: AtomicBool,
+    read_answers_no: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -52,6 +53,7 @@ impl FakeSpeaker {
             actions: Mutex::new(Vec::new()),
             fail_buttons: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
+            read_answers_no: AtomicBool::new(false),
         }
     }
     /// Change what the speaker says is playing.
@@ -82,6 +84,10 @@ impl FakeSpeaker {
             return Err(Box::new(super::ports::SaidNo("The speaker said no to that button right now. Check the Sonos app, then try again.".into())));
         }
         Ok(())
+    }
+    /// The speaker answers "what's playing" with an error.
+    pub fn fail_read_answer(&self, on: bool) {
+        self.read_answers_no.store(on, Ordering::SeqCst)
     }
     /// Make the speaker not answer the buttons at all (reads keep working).
     pub fn cut_buttons(&self, on: bool) {
@@ -175,6 +181,11 @@ impl Speaker for FakeSpeaker {
         Ok(self.state().transport)
     }
     fn now_playing(&self) -> R<NowPlaying> {
+        if self.read_answers_no.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(
+                "The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.".into(),
+            )));
+        }
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetPositionInfo failed (HTTP 500)".into());
         }

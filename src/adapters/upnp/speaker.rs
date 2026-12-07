@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::discovery::{satellites, topology};
 use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
-use super::now::{base_url, now_playing, plain as plain_button};
+use super::now::{base_url, now_playing, plain as plain_button, plain_read};
 use super::xml::{didl, escape, tag};
 use crate::app::ports::Speaker;
 use crate::domain::now::{clean_text, clock_for_speaker};
@@ -256,10 +256,13 @@ impl Speaker for UpnpSpeaker {
 
     fn now_playing(&self) -> R<NowPlaying> {
         let zero = "<InstanceID>0</InstanceID>";
-        let position = self.call(AVT, "GetPositionInfo", zero)?;
-        let transport = self.transport()?;
-        let media = self.call(AVT, "GetMediaInfo", zero)?;
-        Ok(now_playing(&position, &transport, &media, &base_url(&self.player.address)))
+        let read = || -> R<NowPlaying> {
+            let position = self.call(AVT, "GetPositionInfo", zero)?;
+            let transport = self.transport()?;
+            let media = self.call(AVT, "GetMediaInfo", zero)?;
+            Ok(now_playing(&position, &transport, &media, &base_url(&self.player.address)))
+        };
+        read().map_err(plain_read)
     }
 
     fn pause(&self) -> R<()> {

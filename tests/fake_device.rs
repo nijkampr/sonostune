@@ -596,6 +596,21 @@ fn resume_is_put_in_plain_words_but_play_is_left_alone() {
 }
 
 #[test]
+fn a_failed_read_reaches_the_person_in_plain_words() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    fake.set("fail:GetPositionInfo", "1");
+    let said = "The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.";
+    assert_eq!(playback::now(&sp, None).unwrap_err().to_string(), said);
+    assert_eq!(playback::act(&sp, None, Action::Pause).unwrap_err().to_string(), said);
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    // nobody home: not an answer, so the Wi-Fi advice
+    let gone = UpnpSpeaker::new(Player { address: "127.0.0.1:1".into(), uuid: "X".into(), room: "Gone".into() });
+    let e = playback::now(&gone, None).unwrap_err().to_string();
+    assert_eq!(e, "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.");
+}
+
+#[test]
 fn a_seek_past_the_end_is_refused_and_a_failed_read_presses_nothing() {
     let fake = Fake::start();
     spotify_playing(&fake);

@@ -21,7 +21,14 @@ pub enum Action {
 /// What the speaker is playing. `ours` is how the addresses of our own file
 /// server start, so a file we serve reads as a file.
 pub fn now(sp: &dyn Speaker, ours: Option<&str>) -> R<NowPlaying> {
-    Ok(sp.now_playing()?.with_ours(ours).sanitized())
+    let n = sp.now_playing().map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
+        if e.downcast_ref::<SaidNo>().is_some() {
+            e
+        } else {
+            "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
+        }
+    })?;
+    Ok(n.with_ours(ours).sanitized())
 }
 
 /// Press a button, and say what happened.
@@ -160,8 +167,19 @@ mod tests {
     fn a_failed_read_is_an_error_and_presses_nothing() {
         let sp = on(Source::Queue);
         sp.fail_reads(true);
-        assert!(now(&sp, None).is_err());
-        assert!(act(&sp, None, Action::Next).is_err());
+        let wifi = "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.";
+        assert_eq!(now(&sp, None).unwrap_err().to_string(), wifi);
+        assert_eq!(act(&sp, None, Action::Next).unwrap_err().to_string(), wifi);
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_speaker_that_answers_a_read_with_an_error_keeps_its_own_sentence() {
+        let sp = FakeSpeaker::new();
+        sp.fail_read_answer(true);
+        let said = "The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.";
+        assert_eq!(now(&sp, None).unwrap_err().to_string(), said);
+        assert_eq!(act(&sp, None, Action::Pause).unwrap_err().to_string(), said);
         assert!(sp.actions().is_empty());
     }
 
