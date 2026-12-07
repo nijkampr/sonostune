@@ -16,8 +16,15 @@ use crate::R;
 
 const FFT_SIZE: usize = 2048;
 
-/// Decode a file to mono f32 samples + sample rate.
-pub fn decode_mono(path: &Path) -> R<(Vec<f32>, u32)> {
+/// The terminal shows at most this many lines (FFT frames).
+const MAX_FRAMES: usize = 400;
+
+/// How much of a file `terminal_spectrum` reads: enough for MAX_FRAMES at
+/// 30 lines a second, so a four-hour mix doesn't get decoded in full.
+const READ_SECS: f64 = 30.0;
+
+/// Decode up to `max_secs` of a file to mono f32 samples + sample rate.
+pub fn decode_mono(path: &Path, max_secs: f64) -> R<(Vec<f32>, u32)> {
     let file = std::fs::File::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -40,12 +47,14 @@ pub fn decode_mono(path: &Path) -> R<(Vec<f32>, u32)> {
         .and_then(|p| p.audio())
         .ok_or("there is no audio in that file")?;
     let sr = params.sample_rate.unwrap_or(44100);
+    let limit = (max_secs * f64::from(sr)) as usize;
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())?;
 
     let mut out: Vec<f32> = Vec::new();
     let mut frame_buf: Vec<f32> = Vec::new();
-    while let Ok(Some(packet)) = format.next_packet() {
+    while out.len() < limit {
+        let Ok(Some(packet)) = format.next_packet() else { break };
         if packet.track_id != track_id {
             continue;
         }
@@ -64,6 +73,7 @@ pub fn decode_mono(path: &Path) -> R<(Vec<f32>, u32)> {
     if out.is_empty() {
         return Err("couldn't read any audio from that file".into());
     }
+    out.truncate(limit);
     Ok((out, sr))
 }
 
@@ -98,22 +108,23 @@ pub fn spectrum(window: &[f32], bands: usize) -> Vec<f32> {
 
 /// Scrolling terminal spectrogram. Each printed line is one FFT frame.
 pub fn terminal_spectrum(path: &Path, bands: usize) -> R<()> {
-    let (samples, sr) = decode_mono(path)?;
+    let (samples, sr) = decode_mono(path, READ_SECS)?;
     if samples.len() < FFT_SIZE {
         return Err("that file is too short to show a spectrum".into());
     }
     let hop = (sr as usize / 30).max(256);
     let blocks = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let shown = samples.len().min((MAX_FRAMES - 1) * hop + FFT_SIZE);
     println!(
-        "spectrum of {}: {} Hz, {:.1} s, {} bands",
+        "spectrum of {}: {} Hz, the first {:.1} s, {} bands",
         path.display(),
         sr,
-        samples.len() as f32 / sr as f32,
+        shown as f32 / sr as f32,
         bands
     );
     let mut pos = 0usize;
     let mut frames = 0usize;
-    while pos + FFT_SIZE <= samples.len() && frames < 400 {
+    while pos + FFT_SIZE <= samples.len() && frames < MAX_FRAMES {
         let mags = spectrum(&samples[pos..pos + FFT_SIZE], bands);
         let max = mags.iter().copied().fold(1e-9f32, f32::max);
         let row: String = mags
@@ -162,10 +173,12 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("sonostune-spectrum-{}.wav", std::process::id()));
         std::fs::write(&path, stereo_wav(22050, 5000, 16384, 0)).unwrap();
-        let decoded = decode_mono(&path);
+        let decoded = decode_mono(&path, 60.0);
+        let short = decode_mono(&path, 0.1);
         std::fs::remove_file(&path).ok();
 
         let (samples, sr) = decoded.unwrap();
+        assert_eq!(short.unwrap().0.len(), 2205, "stops at the limit, not the end of the file");
         assert_eq!(sr, 22050);
         assert_eq!(samples.len(), 5000);
         // left at half scale, right silent: the mono mix sits at a quarter
@@ -181,7 +194,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("sonostune-not-audio-{}.wav", std::process::id()));
         std::fs::write(&path, b"this is not a wav file at all").unwrap();
-        let decoded = decode_mono(&path);
+        let decoded = decode_mono(&path, 60.0);
         std::fs::remove_file(&path).ok();
         assert!(decoded.is_err());
     }
