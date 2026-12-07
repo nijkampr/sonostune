@@ -87,6 +87,14 @@ If nothing is found, check these:
 
 ---
 
+### If sonostune can't find your speaker
+
+- Check the speaker is on, and that this computer is on the same Wi-Fi or cable network. A guest network or a VPN keeps them apart.
+- Check your firewall. On a Mac, allow sonostune under System Settings > Privacy & Security > Local Network. On Windows, choose **Allow** when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
+- Give the address yourself: `sonostune --room 192.168.1.20 status`. The Sonos app shows it under Settings > System > About My System. If you named a room and the search misses it, sonostune also tries the address it used last time.
+- sonostune searches on every network connection of this computer, so a VPN or a virtual network doesn't hide the speaker. It only talks to addresses on your own network.
+- If you play a file and the speaker doesn't ask for it within 6 seconds, sonostune says so and points to the firewall. The speaker fetches the file from this computer, so the firewall has to let it in.
+
 ## The command line
 
 Everything in the window also works from a terminal. Leave out the number and a setting shows its current value. Add `--json` for output a script can read ([more](#for-scripts-and-home-automation)).
@@ -555,6 +563,7 @@ $ sonostune --json compare
 - **Output for scripts.** `--json` on the commands that show or change something once, with documented field names and errors in JSON too ([#47](https://github.com/nijkampr/sonostune/issues/47)). See [For scripts and home automation](#for-scripts-and-home-automation).
 - **Music from a NAS or media server.** Browse a music server on your network and put an album or a song on the speaker, from the command line and the window, with nothing to sign in to ([#46](https://github.com/nijkampr/sonostune/issues/46)).
 - **Pin rooms.** `sonostune pin Kitchen` puts a room at the top of the list, in the order you pinned them; the rest follow from A to Z. `unpin` takes it off. The window's room picker has a **pin** button next to each room, and `--json rooms` has a `pinned` field ([#49](https://github.com/nijkampr/sonostune/issues/49)). A pinned room that is switched off stays pinned and shows up again when it is back.
+- **Safer on the network.** The file server only answers the speaker, with one time limit for each request. Searching uses every network connection and only trusts addresses on your own network. Album art only comes from the speaker. An answer that is cut off is an error, and the "can't find a speaker" message has Mac, Windows and Linux steps ([#72](https://github.com/nijkampr/sonostune/issues/72)).
 
 **Next**
 

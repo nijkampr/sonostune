@@ -30,6 +30,10 @@ symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
+# one search per network connection: the interface a search leaves by, and the list of interfaces (already in the tree through other crates)
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 # song titles, artists and lengths read from the files for the speaker's queue (without it, the file name is shown)
 tags = ["dep:symphonia"]

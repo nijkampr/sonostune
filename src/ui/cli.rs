@@ -725,15 +725,15 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let served = play_file(&sp, &LocalServer, &file)?;
             println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| format!("playing {} on {}", name_of(&file), sp.player().room)));
             println!("{}", paint.dim("Keep this window open while it plays. Ctrl-C stops it."));
+            let hint = crate::app::play::firewall_hint(&*served, crate::app::play::FETCH_WAIT);
             if timing {
-                let t0 = Instant::now();
-                while served.first_fetch_ms() == 0 && t0.elapsed() < Duration::from_secs(6) {
-                    std::thread::sleep(Duration::from_millis(40));
-                }
                 match served.first_fetch_ms() {
                     0 => println!("the speaker hadn't asked for the file after 6 seconds"),
                     ms => println!("the speaker started fetching after {ms} ms"),
                 }
+            }
+            if let Some(h) = hint {
+                eprintln!("{h}");
             }
             hold(&*served);
         }

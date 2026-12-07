@@ -246,6 +246,27 @@ struct Shared {
     hits: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     busy: AtomicU64,
+    /// The most time the speaker gets to send its request (the first line and the headers), in all.
+    head_wait: Duration,
+}
+
+/// How long a connection may take to say what it wants. A speaker takes a moment, not seconds.
+const HEAD_WAIT: Duration = Duration::from_secs(5);
+
+/// A reader over the connection that gives every read what is left of one deadline, so a device that sends a
+/// byte now and then can't keep the request open for ever.
+struct Until {
+    sock: TcpStream,
+    end: Instant,
+}
+
+impl Read for Until {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero());
+        let Some(left) = left else { return Err(std::io::ErrorKind::TimedOut.into()) };
+        self.sock.set_read_timeout(Some(left))?;
+        self.sock.read(buf)
+    }
 }
 
 /// More than this many open connections at once and we turn new ones away:
@@ -261,9 +282,8 @@ pub(crate) fn secret() -> R<String> {
 }
 
 fn handle(mut sock: TcpStream, s: &Shared) -> R<()> {
-    sock.set_read_timeout(Some(Duration::from_secs(10)))?;
     sock.set_write_timeout(Some(Duration::from_secs(10)))?;
-    let mut reader = BufReader::new(sock.try_clone()?.take(64 * 1024));
+    let mut reader = BufReader::new(Until { sock: sock.try_clone()?, end: Instant::now() + s.head_wait }.take(64 * 1024));
     let mut req_line = String::new();
     reader.read_line(&mut req_line)?;
     let mut parts = req_line.split_whitespace();
@@ -345,6 +365,10 @@ fn handle(mut sock: TcpStream, s: &Shared) -> R<()> {
 /// under). `exact` is for a list: see `Shared`.
 /// `only_from` turns away every connection that doesn't come from that address.
 fn start(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, speaker: &str) -> R<FileServer> {
+    start_waiting(items, exact, only_from, speaker, HEAD_WAIT)
+}
+
+fn start_waiting(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, speaker: &str, head_wait: Duration) -> R<FileServer> {
     let ip = lan_ip_toward(speaker)?;
     // only on the network that leads to the speaker, not on every interface
     let listener = TcpListener::bind(SocketAddr::new(ip, 0))
@@ -364,13 +388,19 @@ fn start(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, spe
         hits: hits.clone(),
         stop: stop.clone(),
         busy: AtomicU64::new(0),
+        head_wait,
     });
     let quit = stop.clone();
     thread::spawn(move || {
-        for conn in listener.incoming().flatten() {
+        for conn in listener.incoming() {
             if quit.load(Ordering::SeqCst) {
                 break;
             }
+            // a failing accept (out of descriptors, say) must not turn this into a busy loop
+            let Ok(conn) = conn else {
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            };
             if only_from.is_some_and(|from| !conn.peer_addr().is_ok_and(|p| p.ip().to_canonical() == from.to_canonical())) {
                 continue;
             }
@@ -388,13 +418,9 @@ fn start(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, spe
     Ok(FileServer { ip, port, url: urls.first().cloned().unwrap_or_default(), urls, first_fetch_ms: first, hits, stop })
 }
 
-/// Serve `file` to the speaker at `speaker`.
+/// Serve `file` to the speaker at `speaker`, and to anyone else who has the address (for `serve`).
 pub fn start_file_server(file: &Path, speaker: &str) -> R<FileServer> {
-    if !file.is_file() {
-        return Err(format!("can't find the file {}", file.display()).into());
-    }
-    let name = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());
-    start(vec![(Body::File(file.to_path_buf()), name)], false, None, speaker)
+    start_file_to(file, speaker, None)
 }
 
 /// Serve every file in `files` to the speaker at `speaker`, one address
@@ -422,9 +448,23 @@ fn list_extension(file: &Path) -> String {
     }
 }
 
-/// Serve bytes made in memory (the test noise) under `name`.
+/// Serve `file` to the speaker at `speaker` only: a request from any other address is dropped.
+pub fn start_file_server_for_speaker(file: &Path, speaker: &str) -> R<FileServer> {
+    let only = speaker_ip(speaker)?;
+    start_file_to(file, speaker, Some(only))
+}
+
+fn start_file_to(file: &Path, speaker: &str, only_from: Option<IpAddr>) -> R<FileServer> {
+    if !file.is_file() {
+        return Err(format!("can't find the file {}", file.display()).into());
+    }
+    let name = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());
+    start(vec![(Body::File(file.to_path_buf()), name)], false, only_from, speaker)
+}
+
+/// Serve bytes made in memory (the test noise) under `name`, to the speaker only.
 pub fn start_memory_server(name: &str, bytes: Vec<u8>, speaker: &str) -> R<FileServer> {
-    start(vec![(Body::Memory(Arc::new(bytes)), name.to_string())], false, None, speaker)
+    start(vec![(Body::Memory(Arc::new(bytes)), name.to_string())], false, Some(speaker_ip(speaker)?), speaker)
 }
 
 /// The `MediaHost` the app uses.
@@ -442,7 +482,7 @@ impl MediaHost for LocalServer {
     }
 
     fn serve_file(&self, file: &Path, speaker: &str) -> R<Box<dyn Served>> {
-        Ok(Box::new(start_file_server(file, speaker)?))
+        Ok(Box::new(start_file_server_for_speaker(file, speaker)?))
     }
 
     fn serve_bytes(&self, name: &str, bytes: Vec<u8>, speaker: &str) -> R<Box<dyn Served>> {
@@ -603,6 +643,60 @@ mod tests {
         let other = start(vec![(Body::File(files.0[0].clone()), "0.flac".into())], true, Some("192.0.2.77".parse().unwrap()), "127.0.0.1").unwrap();
         assert_eq!(get(&other, &path_of(&other.url)), (0, Vec::new()));
         assert_eq!(other.hits(), 0);
+    }
+
+    fn speaking(srv: &FileServer, bytes: &[u8], pause: Duration) -> (Instant, bool) {
+        let mut s = TcpStream::connect((srv.ip, srv.port)).unwrap();
+        let t = Instant::now();
+        for b in bytes {
+            if s.write_all(&[*b]).is_err() {
+                return (t, true);
+            }
+            thread::sleep(pause);
+        }
+        // does the server hang up on us?
+        s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut sink = [0u8; 16];
+        (t, matches!(s.read(&mut sink), Ok(0) | Err(_)))
+    }
+
+    #[test]
+    fn a_request_that_trickles_in_is_cut_off_at_one_deadline() {
+        let files = Files::new("trickle", &[("a.flac", b"aaa")]);
+        let srv = start_waiting(vec![(Body::File(files.0[0].clone()), "0.flac".into())], true, None, "127.0.0.1", Duration::from_millis(400)).unwrap();
+        // a byte every 100 ms never finishes a request line: each read alone would be in time
+        let (t, hung_up) = speaking(&srv, &b"GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"[..], Duration::from_millis(100));
+        assert!(hung_up, "the server gave up on the slow request");
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        assert_eq!(srv.hits(), 0);
+        // a normal request still works
+        assert_eq!(get(&srv, &path_of(&srv.url)).0, 200);
+    }
+
+    #[test]
+    fn a_quick_request_is_not_held_to_the_deadline() {
+        let files = Files::new("quick", &[("a.flac", b"aaa")]);
+        let srv = start_list_server(&files.0, "127.0.0.1").unwrap();
+        let t = Instant::now();
+        assert_eq!(get(&srv, &path_of(&srv.url)).0, 200);
+        assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_single_file_and_a_sound_are_for_the_speaker_only() {
+        let files = Files::new("single-only", &[("a.flac", b"aaa")]);
+        // the speaker is this computer: answered
+        let srv = start_file_server_for_speaker(&files.0[0], "127.0.0.1").unwrap();
+        assert_eq!(get(&srv, &path_of(&srv.url)).0, 200);
+        let mem = start_memory_server("noise.wav", b"RIFF".to_vec(), "127.0.0.1").unwrap();
+        assert_eq!(get(&mem, &path_of(&mem.url)), (200, b"RIFF".to_vec()));
+        // another speaker's address: a connection from here is dropped without an answer, and doesn't count
+        let other = start_file_to(&files.0[0], "127.0.0.1", Some("192.0.2.77".parse().unwrap())).unwrap();
+        assert_eq!(get(&other, &path_of(&other.url)), (0, Vec::new()));
+        assert_eq!(other.hits(), 0);
+        // `serve` is for sharing with anyone
+        let open = start_file_server(&files.0[0], "127.0.0.1").unwrap();
+        assert_eq!(get(&open, &path_of(&open.url)).0, 200);
     }
 
     #[test]
