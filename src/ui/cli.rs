@@ -13,6 +13,7 @@ use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
 use crate::adapters::clock::LocalWall;
 use crate::adapters::tags::FileTags;
+use crate::adapters::web::WebLinks;
 use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::favourites::{self, Started};
@@ -28,6 +29,8 @@ use crate::app::playback::{self, Action};
 use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
 use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
 use crate::app::sleep;
+use crate::app::web;
+use crate::domain::link;
 use crate::app::tuning;
 use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
@@ -268,9 +271,9 @@ enum Cmd {
         action: TuningCmd,
     },
 
-    /// Play an audio file from this computer on the speaker, or a Sonos favourite or playlist
+    /// Play an audio file from this computer on the speaker, a web radio link, or a Sonos favourite or playlist
     Play {
-        /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
+        /// A file, a folder of songs, a playlist file (.m3u or .m3u8), or a web link (http:// or https://) to a radio stream or an audio file
         #[arg(required_unless_present_any = ["favourite", "playlist"])]
         file: Option<PathBuf>,
         /// Show how long the speaker took to start fetching it
@@ -659,7 +662,20 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Play { favourite: Some(q), yes, .. } => play_library(room, true, &q, yes)?,
         Cmd::Play { playlist: Some(q), yes, .. } => play_library(room, false, &q, yes)?,
         Cmd::Play { file, timing, shuffle, queue, add, yes, .. } => {
-            let file = file.ok_or("Say what to play: a file, a folder, or --favourite or --playlist with a name.")?;
+            let file = file.ok_or("Say what to play: a file, a folder, a web link, or --favourite or --playlist with a name.")?;
+            if link::looks_like_link(&file.to_string_lossy()) {
+                let used: Vec<&str> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
+                if !used.is_empty() {
+                    return Err(format!("{} only work with files and folders from this computer. Drop {}, or play a file instead.", used.join(", "), if used.len() == 1 { "it" } else { "them" }).into());
+                }
+                // checked before the speaker is asked anything
+                let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
+                let (sp, lead) = playing_speaker(room)?;
+                web::start(&sp, &ready)?;
+                println!("{}", lead.playing(&ready.title).unwrap_or_else(|| format!("playing {} on {}", ready.title, sp.player().room)));
+                println!("{}", paint.dim("The speaker plays it from the internet, so you can close this window. To stop it: sonostune pause."));
+                return Ok(());
+            }
             if queue || add {
                 if yes && add {
                     return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
@@ -1827,7 +1843,7 @@ mod tests {
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"),

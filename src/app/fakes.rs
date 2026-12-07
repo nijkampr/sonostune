@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
@@ -489,6 +489,10 @@ impl Speaker for FakeSpeaker {
         *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
         self.play()
     }
+    fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
+        self.actions.lock().unwrap().push(format!("web {}", if live { "stream" } else { "file" }));
+        self.play_url(uri, title)
+    }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
         self.edit(|s| s.transport = "PLAYING".into());
@@ -937,6 +941,68 @@ impl Network for FakeNet {
     }
 }
 
+/// Web links with the answers they were given, and a log of what was asked. A link nobody set up can't be reached.
+#[derive(Default)]
+pub struct FakeWeb {
+    probes: BTreeMap<String, Probe>,
+    texts: BTreeMap<String, (Option<String>, String)>,
+    /// How long a link takes to answer.
+    delays: BTreeMap<String, Duration>,
+    asked: Mutex<Vec<String>>,
+    /// The time each call was given, in order.
+    given: Mutex<Vec<Duration>>,
+}
+
+impl FakeWeb {
+    pub fn probing(mut self, url: &str, probe: Probe) -> Self {
+        self.probes.insert(url.into(), probe);
+        self
+    }
+    /// A playlist the server calls a playlist (or, with no type, says nothing about).
+    pub fn text(self, url: &str, text: &str) -> Self {
+        self.page(url, None, text)
+    }
+    pub fn page(mut self, url: &str, content_type: Option<&str>, text: &str) -> Self {
+        self.texts.insert(url.into(), (content_type.map(Into::into), text.into()));
+        self
+    }
+    pub fn slow(mut self, url: &str, delay: Duration) -> Self {
+        self.delays.insert(url.into(), delay);
+        self
+    }
+    /// The time each call was given, in order.
+    pub fn given(&self) -> Vec<Duration> {
+        self.given.lock().unwrap().clone()
+    }
+    /// Takes its time like a slow server: gives up with the same sentence when given less than that.
+    fn wait(&self, url: &str, within: Duration) -> R<()> {
+        self.given.lock().unwrap().push(within);
+        let delay = self.delays.get(url).copied().unwrap_or_default();
+        std::thread::sleep(delay.min(within));
+        if delay > within {
+            return Err(super::ports::SLOW.into());
+        }
+        Ok(())
+    }
+    /// "probe URL" or "text URL", in the order asked.
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Web for FakeWeb {
+    fn probe(&self, link: &crate::domain::link::Link, within: Duration) -> R<Probe> {
+        self.asked.lock().unwrap().push(format!("probe {}", link.url));
+        self.wait(&link.url, within)?;
+        self.probes.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+    }
+    fn read_playlist(&self, link: &crate::domain::link::Link, within: Duration) -> R<WebPage> {
+        self.asked.lock().unwrap().push(format!("text {}", link.url));
+        self.wait(&link.url, within)?;
+        self.texts.get(&link.url).cloned().map(|(content_type, text)| WebPage { content_type, text }).ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+    }
+}
+
 pub struct FakeHost {
     pub prefix: String,
     pub fail: bool,
@@ -983,6 +1049,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
+    fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
     fn play(&self) -> R<()> { (**self).play() }
     fn resume(&self) -> R<()> { (**self).resume() }
     fn stop(&self) -> R<()> { (**self).stop() }

@@ -10,3 +10,4 @@ pub mod mic;
 pub mod store;
 pub mod tags;
 pub mod upnp;
+pub mod web;
