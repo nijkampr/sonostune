@@ -1,0 +1,282 @@
+//! The window (egui). It never waits on the network: finding the speaker,
+//! reading it and every change happen on worker threads.
+//!
+//! It opens on whatever it can find: the speaker from last time, the only
+//! one on the network, a list of rooms to pick from, or a page that says what
+//! to check and lets you type the speaker's address.
+
+mod panel;
+#[cfg(feature = "measure")]
+mod plot;
+#[cfg(feature = "measure")]
+mod room;
+mod theme;
+
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
+use std::thread;
+
+use eframe::egui::{self, RichText};
+
+use crate::adapters::store::FileStore;
+use crate::adapters::upnp::UpnpNetwork;
+use crate::app::connect::{connect, pick, Connected, NOT_FOUND};
+use crate::app::ports::Network;
+use crate::domain::Player;
+use crate::R;
+use panel::{Leave, Session};
+use theme::{big, mono, mono_sized, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
+
+pub fn run(room: Option<String>) -> R<()> {
+    // SONOSTUNE_SIZE=480x1200 for a tall screenshot; otherwise a phone-ish column
+    let size = std::env::var("SONOSTUNE_SIZE")
+        .ok()
+        .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
+        .unwrap_or([480.0, 860.0]);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size(size)
+            .with_min_inner_size([400.0, 560.0])
+            .with_title("sonostune"),
+        ..Default::default()
+    };
+    eframe::run_native("sonostune", options, Box::new(move |cc| Ok(Box::new(App::new(cc, room)))))
+        .map_err(|e| format!("couldn't open the window: {e}"))?;
+    Ok(())
+}
+
+enum Found {
+    One(Player),
+    Several(Vec<Player>),
+}
+
+enum Phase {
+    Searching(Receiver<Result<Found, String>>),
+    Pick(Vec<Player>),
+    Problem(String),
+    Ready(Box<Session>),
+}
+
+struct App {
+    phase: Phase,
+    /// What someone typed on the problem page.
+    address: String,
+    shot: Shot,
+}
+
+/// Look for the speaker in the background. `list_all` shows every room even
+/// when there's only one (for "switch room").
+fn search(ctx: &egui::Context, wanted: Option<String>, list_all: bool) -> Phase {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    thread::spawn(move || {
+        let found: R<Found> = if list_all {
+            UpnpNetwork.find().and_then(|v| if v.is_empty() { Err(NOT_FOUND.into()) } else { Ok(Found::Several(v)) })
+        } else {
+            connect(&UpnpNetwork, &FileStore::open(), wanted.as_deref()).map(|c| match c {
+                Connected::Ready(p) => Found::One(p),
+                Connected::Pick(list) => Found::Several(list),
+            })
+        };
+        let _ = tx.send(found.map_err(|e| e.to_string()));
+        ctx.request_repaint();
+    });
+    Phase::Searching(rx)
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>, room: Option<String>) -> Self {
+        theme::install(&cc.egui_ctx);
+        App { phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if let Phase::Searching(rx) = &self.phase {
+            if let Ok(found) = rx.try_recv() {
+                self.phase = match found {
+                    Ok(Found::One(p)) => Phase::Ready(Box::new(Session::start(&ctx, p))),
+                    Ok(Found::Several(list)) => Phase::Pick(list),
+                    Err(e) => Phase::Problem(e),
+                };
+            }
+        }
+        // closing mid-measurement: stop it, put the settings back, then close
+        if let Phase::Ready(s) = &mut self.phase {
+            if ctx.input(|i| i.viewport().close_requested()) && s.measuring() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                s.stop_measuring_then_close();
+            }
+        }
+
+        let mut next = None;
+        egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
+            Phase::Searching(_) => searching(ui),
+            Phase::Pick(list) => {
+                if let Some(choice) = pick_screen(ui, list) {
+                    next = Some(match choice {
+                        Some(p) => Phase::Ready(Box::new(Session::start(&ctx, pick(&FileStore::open(), p)))),
+                        None => search(&ctx, None, true),
+                    });
+                }
+            }
+            Phase::Problem(msg) => {
+                if let Some(wanted) = problem_screen(ui, msg, &mut self.address) {
+                    next = Some(search(&ctx, wanted, false));
+                }
+            }
+            Phase::Ready(s) => {
+                if let Some(Leave::SwitchRoom) = s.ui(ui) {
+                    next = Some(search(&ctx, None, true));
+                }
+            }
+        });
+        if let Some(n) = next {
+            self.phase = n;
+        }
+
+        let ready = match &self.phase {
+            Phase::Ready(s) => s.has_read(),
+            Phase::Pick(_) | Phase::Problem(_) => true,
+            Phase::Searching(_) => false,
+        };
+        self.shot.tick(&ctx, ready);
+    }
+}
+
+fn title(ui: &mut egui::Ui) {
+    ui.label(big("sonostune", 18.0));
+    ui.add_space(18.0);
+}
+
+fn searching(ui: &mut egui::Ui) {
+    title(ui);
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(RichText::new("Looking for Sonos speakers on this network. This takes a few seconds.").color(PAPER));
+    });
+}
+
+/// `Some(Some(p))`: that room. `Some(None)`: look again.
+fn pick_screen(ui: &mut egui::Ui, list: &[Player]) -> Option<Option<Player>> {
+    title(ui);
+    ui.label(mono("which room?").color(ACCENT));
+    ui.add_space(4.0);
+    ui.label(RichText::new("sonostune remembers your choice. You can switch rooms later from the top of the window.").color(PAPER));
+    ui.add_space(10.0);
+    let mut chosen = None;
+    for p in list {
+        let text = RichText::new(&p.room).size(16.0).color(PAPER);
+        let b = egui::Button::new(text).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
+        let r = ui.add_sized([ui.available_width(), 40.0], b).on_hover_text(&p.address);
+        if r.clicked() {
+            chosen = Some(Some(p.clone()));
+        }
+    }
+    ui.add_space(10.0);
+    if toggle(ui, "look again", false).clicked() {
+        chosen = Some(None);
+    }
+    chosen
+}
+
+/// What to try next: `Some(None)` searches again, `Some(Some(x))` tries that room or address.
+fn problem_screen(ui: &mut egui::Ui, msg: &str, address: &mut String) -> Option<Option<String>> {
+    title(ui);
+    ui.label(mono("no speaker yet").color(ACCENT));
+    ui.add_space(4.0);
+    ui.label(RichText::new(msg).color(PAPER));
+    ui.add_space(14.0);
+    ui.label(mono("room name or speaker address, like 192.168.1.20"));
+    let mut go = None;
+    ui.horizontal(|ui| {
+        let field = ui.add(
+            egui::TextEdit::singleline(address).hint_text("192.168.1.20").desired_width((ui.available_width() - 110.0).max(120.0)),
+        );
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if (primary(ui, "connect", true).clicked() || entered) && !address.trim().is_empty() {
+            go = Some(Some(address.trim().to_string()));
+        }
+    });
+    ui.add_space(6.0);
+    if toggle(ui, "look again", false).clicked() {
+        go = Some(None);
+    }
+    go
+}
+
+/// `SONOSTUNE_SHOT=/path.bmp`: draw a few frames, save a screenshot, close.
+/// For checking the layout without a person at the screen.
+struct Shot {
+    path: Option<PathBuf>,
+    frames: u32,
+    sent: bool,
+}
+
+impl Shot {
+    fn from_env() -> Shot {
+        Shot { path: std::env::var_os("SONOSTUNE_SHOT").map(PathBuf::from), frames: 0, sent: false }
+    }
+
+    fn tick(&mut self, ctx: &egui::Context, ready: bool) {
+        let Some(path) = self.path.clone() else { return };
+        if ready && !self.sent {
+            self.frames += 1;
+            if self.frames >= 4 {
+                self.sent = true;
+                let c2 = ctx.clone();
+                ctx.request_screenshot(move |img| {
+                    match write_bmp(&path, &img) {
+                        Ok(()) => eprintln!("screenshot: {} ({}x{})", path.display(), img.width(), img.height()),
+                        Err(e) => eprintln!("screenshot failed: {e}"),
+                    }
+                    c2.send_viewport_cmd(egui::ViewportCommand::Close);
+                    c2.request_repaint();
+                });
+            }
+        }
+        ctx.request_repaint();
+    }
+}
+
+/// An egui screenshot as a 24-bit BMP (std only; `sips` turns it into a PNG).
+fn write_bmp(path: &std::path::Path, img: &egui::ColorImage) -> std::io::Result<()> {
+    let (w, h) = (img.width(), img.height());
+    let row = (w * 3 + 3) & !3;
+    let size = 54 + row * h;
+    let mut b = Vec::with_capacity(size);
+    b.extend_from_slice(b"BM");
+    b.extend_from_slice(&(size as u32).to_le_bytes());
+    b.extend_from_slice(&[0; 4]);
+    b.extend_from_slice(&54u32.to_le_bytes());
+    b.extend_from_slice(&40u32.to_le_bytes());
+    b.extend_from_slice(&(w as i32).to_le_bytes());
+    b.extend_from_slice(&(h as i32).to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&24u16.to_le_bytes());
+    b.extend_from_slice(&[0; 24]);
+    let px = img.pixels();
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let c = px[y * w + x];
+            b.extend_from_slice(&[c.b(), c.g(), c.r()]);
+        }
+        b.resize(b.len() + (row - w * 3), 0);
+    }
+    std::fs::write(path, b)
+}
+
+/// Small text under the controls; problems in full white.
+fn status_line(ui: &mut egui::Ui, status: &Option<Result<String, String>>) {
+    match status {
+        Some(Ok(m)) => {
+            ui.label(mono_sized(m, 10.5));
+        }
+        Some(Err(e)) => {
+            ui.label(RichText::new(e).color(PAPER));
+        }
+        None => {}
+    }
+}

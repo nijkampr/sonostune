@@ -1,0 +1,288 @@
+//! In-memory stand-ins for the ports, so the use cases are tested without a
+//! network, a disk or a microphone.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use super::ports::{MediaHost, Network, Served, Speaker, Store};
+use crate::domain::*;
+use crate::R;
+
+pub struct FakeSpeaker {
+    player: Player,
+    state: Mutex<State>,
+    media: Mutex<Media>,
+    writes: Mutex<Vec<(Setting, Value)>>,
+    fail_reads: AtomicBool,
+}
+
+impl FakeSpeaker {
+    /// A soundbar with a sub, surrounds and height, tuned, idling on the TV input.
+    pub fn new() -> Self {
+        let player = Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: "Fake Room".into() };
+        let state = State {
+            volume: 12,
+            bass: 1,
+            loudness: true,
+            sub: 4,
+            height: 2,
+            light: Some(false),
+            lock: Some(false),
+            trueplay: Trueplay::On,
+            transport: "PLAYING".into(),
+            now: "TV".into(),
+            ..Default::default()
+        };
+        let media = Media { uri: player.tv_uri(), meta: String::new() };
+        FakeSpeaker {
+            player,
+            state: Mutex::new(state),
+            media: Mutex::new(media),
+            writes: Mutex::new(Vec::new()),
+            fail_reads: AtomicBool::new(false),
+        }
+    }
+    pub fn state(&self) -> State {
+        self.state.lock().unwrap().clone()
+    }
+    pub fn edit(&self, f: impl FnOnce(&mut State)) {
+        f(&mut self.state.lock().unwrap())
+    }
+    pub fn fail_reads(&self, on: bool) {
+        self.fail_reads.store(on, Ordering::SeqCst)
+    }
+    pub fn writes(&self) -> Vec<Setting> {
+        self.writes.lock().unwrap().iter().map(|(s, _)| *s).collect()
+    }
+    #[cfg(feature = "measure")]
+    pub fn volumes_written(&self) -> Vec<i64> {
+        self.writes
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|w| match w {
+                (Setting::Volume, Value::Level(v)) => Some(*v),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Speaker for FakeSpeaker {
+    fn player(&self) -> &Player {
+        &self.player
+    }
+    fn read(&self) -> R<State> {
+        if self.fail_reads.load(Ordering::SeqCst) {
+            return Err("GetBass failed (HTTP 500)".into());
+        }
+        Ok(self.state())
+    }
+    fn write(&self, setting: Setting, value: Value) -> R<()> {
+        let mut st = self.state.lock().unwrap();
+        match (setting, value) {
+            (Setting::Volume, Value::Level(v)) => st.volume = v,
+            (Setting::Bass, Value::Level(v)) => st.bass = v,
+            (Setting::Treble, Value::Level(v)) => st.treble = v,
+            (Setting::Sub, Value::Level(v)) => st.sub = v,
+            (Setting::Surround, Value::Level(v)) => st.surround = v,
+            (Setting::Height, Value::Level(v)) => st.height = v,
+            (Setting::Loudness, Value::On(b)) => st.loudness = b,
+            (Setting::Night, Value::On(b)) => st.night = b,
+            (Setting::Light, Value::On(b)) => st.light = Some(b),
+            (Setting::Lock, Value::On(b)) => st.lock = Some(b),
+            (Setting::Speech, Value::Speech(s)) => st.speech = s,
+            (Setting::Trueplay, Value::On(_)) if st.trueplay == Trueplay::NotTuned => {
+                return Err("SetRoomCalibrationStatus failed (HTTP 500, UPnP 800)".into())
+            }
+            (Setting::Trueplay, Value::On(b)) => st.trueplay = if b { Trueplay::On } else { Trueplay::Off },
+            (Setting::TvVolume, Value::TvVolume(_)) => {}
+            (s, v) => return Err(format!("fake speaker: {s:?} can't take {v:?}").into()),
+        }
+        self.writes.lock().unwrap().push((setting, value));
+        Ok(())
+    }
+    fn input_format(&self) -> R<AudioFormat> {
+        Ok(self.state().format)
+    }
+    fn media(&self) -> R<Media> {
+        Ok(self.media.lock().unwrap().clone())
+    }
+    fn set_media(&self, media: &Media) -> R<()> {
+        *self.media.lock().unwrap() = media.clone();
+        self.edit(|s| s.transport = "STOPPED".into());
+        Ok(())
+    }
+    fn play_url(&self, url: &str, title: &str) -> R<()> {
+        *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
+        self.play()
+    }
+    fn play(&self) -> R<()> {
+        self.edit(|s| s.transport = "PLAYING".into());
+        Ok(())
+    }
+    fn stop(&self) -> R<()> {
+        self.edit(|s| s.transport = "STOPPED".into());
+        Ok(())
+    }
+    fn transport(&self) -> R<String> {
+        Ok(self.state().transport)
+    }
+}
+
+#[derive(Default)]
+pub struct MemStore {
+    undo: Mutex<Option<Sound>>,
+    profiles: Mutex<BTreeMap<String, Sound>>,
+    remembered: Mutex<Option<Player>>,
+    #[cfg(feature = "measure")]
+    curves: Mutex<Vec<crate::domain::measurement::Curve>>,
+}
+
+impl MemStore {
+    #[cfg(feature = "measure")]
+    pub fn curve_count(&self) -> usize {
+        self.curves.lock().unwrap().len()
+    }
+}
+
+impl Store for MemStore {
+    fn save_undo(&self, sound: &Sound) -> R<()> {
+        *self.undo.lock().unwrap() = Some(sound.clone());
+        Ok(())
+    }
+    fn load_undo(&self) -> R<Option<Sound>> {
+        Ok(self.undo.lock().unwrap().clone())
+    }
+    fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
+        self.profiles.lock().unwrap().insert(name.into(), sound.clone());
+        Ok(())
+    }
+    fn load_profile(&self, name: &str) -> R<Option<Sound>> {
+        Ok(self.profiles.lock().unwrap().get(name).cloned())
+    }
+    fn saved_profiles(&self) -> Vec<String> {
+        self.profiles.lock().unwrap().keys().cloned().collect()
+    }
+    fn remember(&self, player: &Player) {
+        *self.remembered.lock().unwrap() = Some(player.clone());
+    }
+    fn remembered(&self) -> Option<Player> {
+        self.remembered.lock().unwrap().clone()
+    }
+}
+
+
+pub struct FakeNet {
+    players: Vec<Player>,
+}
+
+impl FakeNet {
+    pub fn new(players: Vec<Player>) -> Self {
+        FakeNet { players }
+    }
+}
+
+impl Network for FakeNet {
+    fn find(&self) -> R<Vec<Player>> {
+        Ok(self.players.clone())
+    }
+    fn resolve(&self, address: &str) -> R<Player> {
+        self.players.iter().find(|p| p.address == address).cloned().ok_or_else(|| "connection refused".into())
+    }
+}
+
+pub struct FakeHost {
+    pub prefix: String,
+    pub fail: bool,
+}
+
+impl Default for FakeHost {
+    fn default() -> Self {
+        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false }
+    }
+}
+
+struct FakeServed(String);
+
+impl Served for FakeServed {
+    fn url(&self) -> &str {
+        &self.0
+    }
+    fn first_fetch_ms(&self) -> u64 {
+        1
+    }
+}
+
+impl FakeHost {
+    fn serve(&self, name: &str) -> R<Box<dyn Served>> {
+        if self.fail {
+            return Err("couldn't serve the file: no free port".into());
+        }
+        Ok(Box::new(FakeServed(format!("{}5000/{name}", self.prefix))))
+    }
+}
+
+impl MediaHost for FakeHost {
+    fn serve_file(&self, file: &Path, _speaker: &str) -> R<Box<dyn Served>> {
+        self.serve(&file.file_name().unwrap().to_string_lossy())
+    }
+    fn serve_bytes(&self, name: &str, _bytes: Vec<u8>, _speaker: &str) -> R<Box<dyn Served>> {
+        self.serve(name)
+    }
+    fn url_prefix(&self, _speaker: &str) -> Option<String> {
+        Some(self.prefix.clone())
+    }
+}
+
+/// White noise at 48 kHz, or pure silence (a microphone the system blocks).
+/// The first recording is the quiet room, 20 dB below what follows, like a
+/// real room before the test noise starts.
+#[cfg(feature = "measure")]
+#[derive(Default)]
+pub struct FakeMic {
+    pub silent: bool,
+    pub seed: u64,
+    pub takes: usize,
+}
+
+#[cfg(feature = "measure")]
+impl super::ports::Microphone for FakeMic {
+    fn name(&self) -> &str {
+        "Fake Mic"
+    }
+    fn rate(&self) -> u32 {
+        48_000
+    }
+    fn capture(&mut self, secs: f64) -> Vec<f32> {
+        let n = (secs * 48_000.0) as usize;
+        if self.silent {
+            return vec![0.0; n];
+        }
+        let gain = if self.takes == 0 { 0.01 } else { 0.1 };
+        self.takes += 1;
+        let mut s = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15) | 1;
+        self.seed = s;
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                ((s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32 * gain
+            })
+            .collect()
+    }
+}
+
+#[cfg(feature = "measure")]
+impl super::ports::CurveStore for MemStore {
+    fn save_curve(&self, curve: &crate::domain::measurement::Curve) -> R<std::path::PathBuf> {
+        self.curves.lock().unwrap().push(curve.clone());
+        Ok(format!("memory/{}.csv", curve.when).into())
+    }
+    fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve> {
+        self.curves.lock().unwrap().iter().rev().take(max).cloned().collect()
+    }
+}

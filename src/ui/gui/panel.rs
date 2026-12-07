@@ -1,0 +1,565 @@
+//! The controls for one speaker.
+//!
+//! The speaker is read every 1.5 s and the controls follow it. A change you
+//! make wins: it is sent once the control goes quiet (so a drag doesn't flood
+//! the speaker, but a click or a typed value still lands), and the reads
+//! can't snap it back until a moment after the last touch. Controls for
+//! hardware the speaker doesn't have are left out.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, RichText};
+
+use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
+use crate::adapters::fileserver::LocalServer;
+use crate::adapters::store::FileStore;
+use crate::adapters::upnp::UpnpSpeaker;
+use crate::app::control;
+use crate::app::play::play_file;
+use crate::app::ports::{Served, Speaker};
+use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
+
+pub enum Leave {
+    SwitchRoom,
+}
+
+enum Cmd {
+    /// The change, and whether to keep an undo step first.
+    Set(Setting, Value, bool),
+    Profile(String),
+    Save(String),
+    Undo,
+    Play(PathBuf),
+}
+
+pub struct Session {
+    pub sp: Arc<UpnpSpeaker>,
+    state: Option<State>,
+    /// Why the last read failed, while it keeps failing.
+    lost: Option<String>,
+    state_rx: Receiver<Result<State, String>>,
+    status_rx: Receiver<Result<String, String>>,
+    cmd_tx: Sender<Cmd>,
+    stop: Arc<AtomicBool>,
+    status: Option<Result<String, String>>,
+
+    /// What the controls show; follows the speaker unless you're touching it.
+    mirror: State,
+    /// Changes waiting for their control to go quiet; the newest per setting wins.
+    pending: BTreeMap<Setting, (Value, Instant)>,
+    /// When the last change went out: decides where an undo step begins.
+    last_sent: Option<Instant>,
+    last_edit: Instant,
+    synced: bool,
+
+    saved: Vec<String>,
+    new_name: String,
+    scroll: Option<f32>,
+    #[cfg(feature = "measure")]
+    room: super::room::Room,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Session {
+    pub fn start(ctx: &egui::Context, player: Player) -> Session {
+        let sp = Arc::new(UpnpSpeaker::new(player));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (state_tx, state_rx) = channel();
+        let (status_tx, status_rx) = channel();
+        let (cmd_tx, cmd_rx) = channel::<Cmd>();
+
+        {
+            let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
+            thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    if state_tx.send(sp.read().map_err(|e| e.to_string())).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                    thread::sleep(Duration::from_millis(1500));
+                }
+            });
+        }
+        {
+            let (sp, ctx) = (sp.clone(), ctx.clone());
+            thread::spawn(move || {
+                let store = FileStore::open();
+                // whatever file is playing; replacing it stops the old one
+                let mut serving: Option<Box<dyn Served>> = None;
+                while let Ok(cmd) = cmd_rx.recv() {
+                    let res = match cmd {
+                        Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
+                        Cmd::Profile(n) => control::apply_profile(&*sp, &store, &n),
+                        Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
+                        Cmd::Undo => control::undo(&*sp, &store),
+                        Cmd::Play(path) => play_file(&*sp, &LocalServer, &path).map(|served| {
+                            serving = Some(served);
+                            format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+                        }),
+                    };
+                    let _ = status_tx.send(res.map_err(|e| e.to_string()));
+                    ctx.request_repaint();
+                }
+            });
+        }
+
+        let shot = std::env::var_os("SONOSTUNE_SHOT").is_some();
+        Session {
+            sp,
+            state: None,
+            lost: None,
+            state_rx,
+            status_rx,
+            cmd_tx,
+            stop,
+            status: None,
+            mirror: State::default(),
+            pending: BTreeMap::new(),
+            last_sent: None,
+            last_edit: Instant::now() - Duration::from_secs(10),
+            synced: false,
+            saved: saved_profiles(),
+            new_name: String::new(),
+            scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
+            #[cfg(feature = "measure")]
+            room: super::room::Room::load(),
+        }
+    }
+
+    pub fn has_read(&self) -> bool {
+        self.state.is_some()
+    }
+
+    pub fn measuring(&self) -> bool {
+        #[cfg(feature = "measure")]
+        return self.room.running();
+        #[cfg(not(feature = "measure"))]
+        false
+    }
+
+    pub fn stop_measuring_then_close(&mut self) {
+        #[cfg(feature = "measure")]
+        self.room.stop(true);
+    }
+
+    fn edit(&mut self, s: Setting, v: Value) {
+        let now = Instant::now();
+        self.last_edit = now;
+        self.pending.insert(s, (v, now));
+    }
+
+    fn flush(&mut self, ctx: &egui::Context) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let (now, down) = (Instant::now(), ctx.input(|i| i.pointer.any_down()));
+        let ready: Vec<Setting> = self.pending.iter().filter(|(_, (_, t))| due(*t, now, down)).map(|(s, _)| *s).collect();
+        for s in ready {
+            if let Some((v, _)) = self.pending.remove(&s) {
+                let undoable = starts_burst(self.last_sent, now);
+                self.last_sent = Some(now);
+                let _ = self.cmd_tx.send(Cmd::Set(s, v, undoable));
+            }
+        }
+        if !self.pending.is_empty() {
+            // nothing else may wake us before the quiet period ends
+            ctx.request_repaint_after(Duration::from_millis(60));
+        }
+    }
+
+    fn send(&mut self, cmd: Cmd) {
+        self.last_sent = None; // these keep their own undo step; the next change starts fresh
+        let _ = self.cmd_tx.send(cmd);
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
+        let ctx = ui.ctx().clone();
+        let mut fresh = false;
+        while let Ok(r) = self.state_rx.try_recv() {
+            match r {
+                Ok(st) => {
+                    self.state = Some(st);
+                    self.lost = None;
+                    fresh = true;
+                }
+                Err(e) => self.lost = Some(e),
+            }
+        }
+        while let Ok(m) = self.status_rx.try_recv() {
+            self.status = Some(m);
+            self.saved = saved_profiles();
+        }
+        #[cfg(feature = "measure")]
+        if let Some(m) = self.room.drain(&ctx) {
+            self.status = Some(m);
+        }
+
+        let first = fresh && !self.synced;
+        let quiet = self.pending.is_empty()
+            && !ctx.input(|i| i.pointer.any_down())
+            && self.last_edit.elapsed() > Duration::from_millis(2500);
+        if fresh && (first || quiet) {
+            if let Some(st) = &self.state {
+                self.mirror = st.clone();
+                self.synced = true;
+            }
+        }
+
+        let busy = self.measuring();
+        let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
+        if let Some(path) = dropped {
+            if busy {
+                self.status = Some(Err("measuring right now; drop the file again when the noise stops".into()));
+            } else {
+                self.send(Cmd::Play(path));
+            }
+        }
+
+        let mut leave = None;
+        let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if let Some(y) = self.scroll {
+            area = area.vertical_scroll_offset(y);
+        }
+        area.show(ui, |ui| {
+            if self.header(ui, busy) {
+                leave = Some(Leave::SwitchRoom);
+            }
+            if let Some(e) = &self.lost {
+                ui.label(
+                    RichText::new("We can't reach the speaker right now. Check that it's on and on the same Wi-Fi. We keep trying.")
+                        .color(PAPER),
+                )
+                .on_hover_text(e.to_string());
+                ui.add_space(6.0);
+            }
+            if self.state.is_none() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(mono("reading the speaker"));
+                });
+                return;
+            }
+            self.hud(ui);
+            ui.add_enabled_ui(!busy, |ui| {
+                self.volume(ui);
+                self.eq(ui);
+                self.modes(ui);
+                self.profiles(ui);
+            });
+            #[cfg(feature = "measure")]
+            if let Some(st) = &self.state {
+                self.room.ui(ui, &self.sp, st);
+            }
+            ui.add_enabled_ui(!busy, |ui| self.footer(ui));
+        });
+
+        self.flush(&ctx);
+        leave
+    }
+
+    /// Returns true when "switch room" was pressed.
+    fn header(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
+        let mut switch = false;
+        ui.horizontal(|ui| {
+            ui.label(big("sonostune", 18.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, "switch room", false)).inner;
+                switch = r.on_hover_text("Pick another Sonos room on this network.").clicked();
+                ui.label(mono(&self.sp.player().room).color(PAPER));
+            });
+        });
+        ui.add_space(10.0);
+        switch
+    }
+
+    fn hud(&mut self, ui: &mut egui::Ui) {
+        let Some(st) = &self.state else { return };
+        let (word, col, line) = if st.caps.tv {
+            let line = if st.format.family() == Family::Silent { "no sound from the tv".to_string() } else { st.format.name() };
+            match st.format.family() {
+                Family::Atmos => ("atmos", ACCENT, line),
+                Family::Dolby => ("dolby", PAPER, line),
+                Family::Pcm => ("pcm", PAPER, line),
+                Family::Silent => ("idle", MUTED, line),
+                Family::Other => ("signal", PAPER, line),
+            }
+        } else {
+            let word = match st.transport.as_str() {
+                "PLAYING" => "playing",
+                "PAUSED_PLAYBACK" => "paused",
+                "TRANSITIONING" => "loading",
+                _ => "stopped",
+            };
+            (word, if word == "playing" { ACCENT } else { MUTED }, String::new())
+        };
+        let live = st.caps.tv && st.format.family() == Family::Atmos;
+        egui::Frame::new()
+            .fill(INK_2)
+            .stroke(egui::Stroke::new(1.0, if live { ACCENT_DEEP } else { LINE }))
+            .corner_radius(2)
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(mono(if st.caps.tv { "tv input" } else { "now" }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let tp = match st.trueplay {
+                            Trueplay::On => mono("trueplay on").color(ACCENT),
+                            Trueplay::Off => mono("trueplay off"),
+                            Trueplay::NotTuned => mono("room not tuned"),
+                        };
+                        ui.label(tp);
+                        if st.mute {
+                            ui.label(mono("muted").color(PAPER)).on_hover_text("Unmute it in the Sonos app or on the speaker.");
+                        }
+                    });
+                });
+                ui.add_space(2.0);
+                ui.label(big(word, 54.0).color(col));
+                if !line.is_empty() {
+                    ui.label(mono(&line));
+                }
+                if !st.now.is_empty() {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label(mono("playing"));
+                        ui.label(RichText::new(&st.now).color(PAPER));
+                    });
+                }
+            });
+    }
+
+    fn volume(&mut self, ui: &mut egui::Ui) {
+        section(ui, "volume", None);
+        let full = ui.available_width();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = (full - 84.0).max(140.0);
+            let r = ui.add(egui::Slider::new(&mut self.mirror.volume, 0..=100).show_value(false).trailing_fill(true));
+            ui.add_space(6.0);
+            ui.label(big(self.mirror.volume.to_string(), 30.0).color(if r.dragged() { ACCENT } else { PAPER }));
+            if r.changed() {
+                self.edit(Setting::Volume, Value::Level(self.mirror.volume));
+            }
+        });
+    }
+
+    fn eq(&mut self, ui: &mut egui::Ui) {
+        section(ui, "eq", Some(mono("0 = flat")));
+        let caps = self.mirror.caps;
+        let full = ui.available_width();
+        let mut changed = None;
+        egui::Grid::new("eq").num_columns(3).spacing([12.0, 8.0]).show(ui, |ui| {
+            ui.spacing_mut().slider_width = (full - 140.0).max(120.0);
+            let m = &mut self.mirror;
+            let rows: [(Setting, &mut i64, bool); 5] = [
+                (Setting::Sub, &mut m.sub, caps.sub),
+                (Setting::Bass, &mut m.bass, true),
+                (Setting::Treble, &mut m.treble, true),
+                (Setting::Surround, &mut m.surround, caps.surrounds),
+                (Setting::Height, &mut m.height, caps.height),
+            ];
+            for (s, val, present) in rows {
+                if !present {
+                    continue;
+                }
+                let Kind::Level { min, max } = s.kind() else { continue };
+                ui.label(mono_sized(s.key(), 11.5).color(PAPER));
+                let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
+                ui.label(mono_sized(signed(*val), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
+                if r.changed() {
+                    changed = Some((s, *val));
+                }
+                ui.end_row();
+            }
+        });
+        if let Some((s, v)) = changed {
+            self.edit(s, Value::Level(v));
+        }
+    }
+
+    fn modes(&mut self, ui: &mut egui::Ui) {
+        section(ui, "modes", None);
+        let tv = self.mirror.caps.tv;
+        ui.horizontal_wrapped(|ui| {
+            if toggle(ui, "loudness", self.mirror.loudness).on_hover_text("Fuller bass and treble at low volume.").clicked() {
+                self.mirror.loudness = !self.mirror.loudness;
+                self.edit(Setting::Loudness, Value::On(self.mirror.loudness));
+            }
+            if tv
+                && toggle(ui, "night", self.mirror.night)
+                    .on_hover_text("Quiet sounds louder and loud ones softer, for late evenings.")
+                    .clicked()
+            {
+                self.mirror.night = !self.mirror.night;
+                self.edit(Setting::Night, Value::On(self.mirror.night));
+            }
+            let tuned = self.mirror.trueplay != Trueplay::NotTuned;
+            let on = self.mirror.trueplay == Trueplay::On;
+            let r = ui.add_enabled_ui(tuned, |ui| toggle(ui, "trueplay", on)).inner;
+            let r = r.on_hover_text(if tuned {
+                "Sonos room tuning. Switch it off and on to hear what it does."
+            } else {
+                crate::domain::setting::NOT_TUNED
+            });
+            if r.clicked() {
+                self.mirror.trueplay = if on { Trueplay::Off } else { Trueplay::On };
+                self.edit(Setting::Trueplay, Value::On(!on));
+            }
+        });
+        if tv {
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono("speech")).on_hover_text("Makes voices easier to follow.");
+                ui.add_space(4.0);
+                for opt in Speech::ALL {
+                    if toggle(ui, opt.word(), self.mirror.speech == opt).clicked() && self.mirror.speech != opt {
+                        self.mirror.speech = opt;
+                        self.edit(Setting::Speech, Value::Speech(opt));
+                    }
+                }
+            });
+        }
+    }
+
+    fn profiles(&mut self, ui: &mut egui::Ui) {
+        section(ui, "profiles", Some(mono("undo puts the sound back")));
+        let mut apply = None;
+        ui.horizontal_wrapped(|ui| {
+            for name in profile::BUILT_IN {
+                if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or("")).clicked() {
+                    apply = Some(name.to_string());
+                }
+            }
+        });
+        if !self.saved.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono("yours"));
+                ui.add_space(4.0);
+                for name in &self.saved {
+                    if toggle(ui, name, false).clicked() {
+                        apply = Some(name.clone());
+                    }
+                }
+            });
+        }
+        if let Some(n) = apply {
+            self.send(Cmd::Profile(n));
+        }
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.new_name)
+                    .hint_text("name for the current sound")
+                    .desired_width((ui.available_width() - 90.0).max(120.0)),
+            );
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (toggle(ui, "save", false).clicked() || entered) && !self.new_name.trim().is_empty() {
+                let name = self.new_name.trim().to_string();
+                self.new_name.clear();
+                self.send(Cmd::Save(name));
+            }
+        });
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(14.0);
+        hairline(ui);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if toggle(ui, "undo", false).on_hover_text("Put back the sound from before the last change.").clicked() {
+                self.send(Cmd::Undo);
+            }
+            if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("audio", &["flac", "mp3", "wav", "m4a", "aac", "aiff", "aif", "ogg"])
+                    .pick_file()
+                {
+                    self.send(Cmd::Play(path));
+                }
+            }
+            ui.label(mono("or drop one on the window"));
+        });
+        ui.add_space(6.0);
+        super::status_line(ui, &self.status);
+    }
+}
+
+fn saved_profiles() -> Vec<String> {
+    control::profiles(&FileStore::open()).into_iter().filter(|(_, saved)| *saved).map(|(n, _)| n).collect()
+}
+
+/// Send a change once its control has been still long enough: a short pause
+/// after a click or key press, a longer one mid-drag, so holding a slider in
+/// place applies without waiting for the release.
+fn due(changed: Instant, now: Instant, pointer_down: bool) -> bool {
+    let quiet = now.saturating_duration_since(changed);
+    quiet >= if pointer_down { Duration::from_millis(400) } else { Duration::from_millis(120) }
+}
+
+/// Keep an undo step only at the start of a burst of changes, so one drag
+/// (sent in several steps) is one undo, not just its last moment.
+fn starts_burst(last_sent: Option<Instant>, now: Instant) -> bool {
+    last_sent.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(2500))
+}
+
+/// `+4`, `-2`, `0`: the way a mixing desk shows them.
+fn signed(v: i64) -> String {
+    if v == 0 {
+        "0".into()
+    } else {
+        format!("{v:+}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_wait_for_the_control_to_go_quiet() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        // a click or an arrow key: sent almost at once
+        assert!(!due(t, at(50), false));
+        assert!(due(t, at(120), false));
+        // mid-drag: only once the hand holds still
+        assert!(!due(t, at(200), true));
+        assert!(due(t, at(400), true));
+        // a clock that runs backwards (it happens) never panics or fires early
+        assert!(!due(at(500), t, false));
+    }
+
+    #[test]
+    fn one_drag_is_one_undo_step() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut last = None;
+        let steps: Vec<bool> = [0, 450, 900]
+            .into_iter()
+            .map(|ms| {
+                let s = starts_burst(last, at(ms));
+                last = Some(at(ms));
+                s
+            })
+            .collect();
+        assert_eq!(steps, [true, false, false]);
+        assert!(starts_burst(last, at(900 + 2500)), "coming back later is a new undo step");
+    }
+
+    #[test]
+    fn eq_values_read_like_a_desk() {
+        assert_eq!(signed(0), "0");
+        assert_eq!(signed(4), "+4");
+        assert_eq!(signed(-2), "-2");
+    }
+}

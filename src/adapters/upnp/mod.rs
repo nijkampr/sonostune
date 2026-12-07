@@ -1,0 +1,10 @@
+//! Talking to real Sonos speakers: SSDP to find them, UPnP/SOAP on port 1400
+//! to control them. Pure `std`: no async runtime, no crates.
+
+pub mod discovery;
+pub mod http;
+pub mod speaker;
+pub mod xml;
+
+pub use discovery::UpnpNetwork;
+pub use speaker::UpnpSpeaker;

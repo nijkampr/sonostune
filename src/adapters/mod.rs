@@ -1,0 +1,8 @@
+//! The outside world: the speaker over UPnP, the settings folder, the local
+//! file server and the microphone. Each one implements a port from `app`.
+
+pub mod fileserver;
+#[cfg(feature = "measure")]
+pub mod mic;
+pub mod store;
+pub mod upnp;

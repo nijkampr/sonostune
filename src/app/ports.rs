@@ -1,0 +1,84 @@
+//! The ports: what the use cases need from the outside world. The UPnP
+//! speaker, the settings folder, the file server and the microphone each
+//! implement one; the use-case tests run against in-memory fakes.
+
+use std::path::Path;
+
+use crate::domain::{AudioFormat, Media, Player, Setting, Sound, State, Value};
+use crate::R;
+
+/// One speaker (the main unit of a room).
+pub trait Speaker: Send + Sync {
+    fn player(&self) -> &Player;
+    /// Everything in one go. A setting the speaker doesn't have reads as its
+    /// default; a setting we failed to read fails the whole read.
+    fn read(&self) -> R<State>;
+    fn write(&self, setting: Setting, value: Value) -> R<()>;
+    /// Just the TV audio format: cheap enough to poll.
+    fn input_format(&self) -> R<AudioFormat>;
+    fn media(&self) -> R<Media>;
+    fn set_media(&self, media: &Media) -> R<()>;
+    /// Point the speaker at a URL and start it.
+    fn play_url(&self, url: &str, title: &str) -> R<()>;
+    fn play(&self) -> R<()>;
+    fn stop(&self) -> R<()>;
+    /// PLAYING, STOPPED, ...
+    fn transport(&self) -> R<String>;
+}
+
+/// Finding speakers on the network.
+pub trait Network {
+    /// Every room's main player.
+    fn find(&self) -> R<Vec<Player>>;
+    /// The main player of the room the speaker at `address` belongs to.
+    fn resolve(&self, address: &str) -> R<Player>;
+}
+
+/// What sonostune keeps between runs.
+pub trait Store: Send + Sync {
+    fn save_undo(&self, sound: &Sound) -> R<()>;
+    fn load_undo(&self) -> R<Option<Sound>>;
+    fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
+    fn load_profile(&self, name: &str) -> R<Option<Sound>>;
+    fn saved_profiles(&self) -> Vec<String>;
+    fn remember(&self, player: &Player);
+    fn remembered(&self) -> Option<Player>;
+}
+
+/// Where measurements are kept (only with the `measure` feature).
+#[cfg(feature = "measure")]
+pub trait CurveStore: Send + Sync {
+    /// Save one, and say where it went.
+    fn save_curve(&self, curve: &crate::domain::measurement::Curve) -> R<std::path::PathBuf>;
+    /// Saved measurements, newest first.
+    fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve>;
+}
+
+/// Something the speaker can fetch from us; serving stops when it's dropped.
+pub trait Served: Send {
+    fn url(&self) -> &str;
+    /// Milliseconds until the speaker's first request, 0 until it comes.
+    fn first_fetch_ms(&self) -> u64;
+}
+
+/// The local file server.
+pub trait MediaHost: Send + Sync {
+    fn serve_file(&self, file: &Path, speaker: &str) -> R<Box<dyn Served>>;
+    fn serve_bytes(&self, name: &str, bytes: Vec<u8>, speaker: &str) -> R<Box<dyn Served>>;
+    /// How our own URLs start, as the speaker sees them, if we can tell.
+    fn url_prefix(&self, speaker: &str) -> Option<String>;
+}
+
+#[cfg(feature = "measure")]
+pub trait Microphone {
+    fn name(&self) -> &str;
+    fn rate(&self) -> u32;
+    /// Record `secs` seconds, mono.
+    fn capture(&mut self, secs: f64) -> Vec<f32>;
+    /// Like `capture`, but gives up early (returning what it has) once
+    /// `cancel` is set, so a stop button acts within a fraction of a second.
+    fn capture_or_stop(&mut self, secs: f64, cancel: &std::sync::atomic::AtomicBool) -> Vec<f32> {
+        let _ = cancel;
+        self.capture(secs)
+    }
+}

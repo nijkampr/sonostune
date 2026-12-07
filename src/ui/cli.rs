@@ -1,0 +1,725 @@
+//! The command line. Each command finds the speaker, calls one use case and
+//! prints the answer in plain words.
+
+use std::io::IsTerminal;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use clap::{Parser, Subcommand};
+
+use crate::adapters::fileserver::{start_file_server, LocalServer};
+use crate::adapters::store::FileStore;
+use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use crate::app::connect::{connect, Connected, NOT_FOUND};
+use crate::app::control;
+use crate::app::play::play_file;
+use crate::app::ports::{Network, Served, Speaker, Store};
+use crate::domain::player::is_tv;
+use crate::domain::{profile, Family, Player, Setting, State};
+use crate::R;
+
+#[derive(Parser)]
+#[command(
+    name = "sonostune",
+    version,
+    about = "Control a Sonos speaker from your computer: volume, EQ, sub and surround levels, speech enhancement, \
+undo, profiles, the TV audio format, playing local files, and measuring what Trueplay changed.",
+    after_help = "Run sonostune without a command to open the window.\n\
+Examples:\n  sonostune status\n  sonostune sub 4\n  sonostune film\n  sonostune undo\n  sonostune --room Kitchen volume 20"
+)]
+pub struct Cli {
+    /// Which room to control: its name, or the speaker's address. Without it,
+    /// sonostune uses the speaker from last time, or the only one it finds.
+    #[arg(long, global = true, value_name = "ROOM")]
+    room: Option<String>,
+
+    #[command(subcommand)]
+    command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Show everything: volume, EQ, the TV audio format, what's playing
+    Status,
+    /// List the rooms sonostune can see on the network
+    #[command(alias = "discover")]
+    Rooms,
+    /// Control this room from now on (a room name or the speaker's address)
+    Use { room: String },
+    /// Show where sonostune keeps its settings, profiles and measurements
+    Paths,
+    /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
+    Watch {
+        /// Seconds between checks
+        #[arg(short, long, default_value_t = 2)]
+        interval: u64,
+    },
+
+    /// Volume, 0 to 100 (no number: show it)
+    #[command(alias = "vol")]
+    Volume { value: Option<String> },
+    /// Bass, -10 to 10
+    Bass {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Treble, -10 to 10
+    Treble {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Sub level, -15 to 15 (needs a Sonos Sub)
+    Sub {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Surround level, -15 to 15 (needs surround speakers)
+    Surround {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Height (Atmos) level, -10 to 10 (needs a speaker with up-firing drivers)
+    Height {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Loudness: on or off
+    Loudness { value: Option<String> },
+    /// Night sound (quiet sounds louder, loud ones softer): on or off
+    Night { value: Option<String> },
+    /// Speech enhancement: off, low, med, high or max
+    Speech { value: Option<String> },
+    /// The status light on the speaker: on or off
+    Light { value: Option<String> },
+    /// Lock the buttons on the speaker: on or off
+    Lock { value: Option<String> },
+    /// Trueplay room tuning: on or off (to hear the difference)
+    Trueplay { value: Option<String> },
+    /// The volume the speaker jumps to when the TV turns on, 0 to 100, or off
+    #[command(name = "tv-volume", alias = "tvvol")]
+    TvVolume { value: String },
+    /// Switch the speaker back to the TV
+    Tv,
+
+    /// Film profile: more sub and height
+    Film,
+    /// Music profile: close to flat, a little sub
+    Music,
+    /// Late profile: night sound and clearer speech
+    Late,
+    /// Party profile: more sub and bass
+    Party,
+    /// Apply a profile by name (built in or one you saved)
+    Profile { name: String },
+    /// Save the current sound as a profile
+    Save { name: String },
+    /// List the profiles
+    #[command(alias = "ls")]
+    Profiles,
+    /// Put back the sound from before the last change
+    Undo,
+
+    /// Measure what Trueplay changed: plays pink noise, switches Trueplay on and off, and listens with this
+    /// computer's microphone. Everything is put back at the end.
+    #[cfg(feature = "measure")]
+    Measure {
+        /// Volume to measure at (default: the current volume; never above 40)
+        #[arg(long)]
+        volume: Option<i64>,
+        /// Seconds of noise per pass
+        #[arg(long, default_value_t = 10.0)]
+        secs: f64,
+        /// How many on/off pairs (at least 2)
+        #[arg(long, default_value_t = 3)]
+        pairs: usize,
+        /// Measure even though the TV or music is playing
+        #[arg(long)]
+        force: bool,
+        /// Start without asking first
+        #[arg(long, short)]
+        yes: bool,
+        /// Only check the microphone; nothing plays
+        #[arg(long)]
+        mic_test: bool,
+        /// Show a saved measurement instead ("last", or the path of a .csv)
+        #[arg(long, value_name = "WHICH")]
+        show: Option<String>,
+    },
+
+    /// Play an audio file from this computer on the speaker
+    Play {
+        file: PathBuf,
+        /// Show how long the speaker took to start fetching it
+        #[arg(long)]
+        timing: bool,
+    },
+    /// Share an audio file on the network without playing it
+    Serve { file: PathBuf },
+    /// Say something through the speaker (macOS only)
+    Say { text: Vec<String> },
+
+    /// Show a scrolling spectrum of an audio file in the terminal
+    #[cfg(feature = "spectrum")]
+    Spectrum {
+        file: PathBuf,
+        /// How many frequency bands
+        #[arg(short, long, default_value_t = 32)]
+        bands: usize,
+    },
+
+    /// Open the window (the same as running sonostune on its own)
+    #[command(alias = "gui")]
+    Window,
+}
+
+pub fn main() {
+    let cli = Cli::parse();
+    let room = cli.room.clone();
+    match cli.command {
+        None | Some(Cmd::Window) => open_window(room),
+        Some(cmd) => {
+            if let Err(e) = run(cmd, room.as_deref()) {
+                eprintln!("sonostune: {e}");
+                if e.to_string() == NOT_FOUND {
+                    eprintln!("\nTo use an address: sonostune use 192.168.1.20");
+                }
+                std::process::exit(1);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "gui")]
+fn open_window(room: Option<String>) {
+    if let Err(e) = super::gui::run(room) {
+        eprintln!("sonostune: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+fn open_window(_room: Option<String>) {
+    eprintln!("This copy of sonostune was built without its window. Try `sonostune status`, or `sonostune --help` for every command.");
+    std::process::exit(2);
+}
+
+/// The speaker to control, or a sentence on what to do about it.
+fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
+    let store = FileStore::open();
+    match connect(&UpnpNetwork, &store, room)? {
+        Connected::Ready(p) => Ok(UpnpSpeaker::new(p)),
+        Connected::Pick(list) => Err(pick_message(&list).into()),
+    }
+}
+
+fn pick_message(list: &[Player]) -> String {
+    let mut s = String::from("there's more than one room. Pick the one to control (sonostune remembers it):");
+    for p in list {
+        s += &format!("\n  sonostune use \"{}\"", p.room);
+    }
+    s += "\nOr add --room to a single command, for example: sonostune --room \"";
+    s += list.first().map(|p| p.room.as_str()).unwrap_or("Kitchen");
+    s += "\" status";
+    s
+}
+
+fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
+    let store = FileStore::open();
+    let paint = Paint::stdout();
+    match cmd {
+        Cmd::Rooms => {
+            let found = UpnpNetwork.find()?;
+            if found.is_empty() {
+                return Err(NOT_FOUND.into());
+            }
+            let last = store.remembered().map(|p| p.uuid);
+            let width = found.iter().map(|p| p.room.chars().count()).max().unwrap_or(4).max(4);
+            for p in &found {
+                let mark = if last.as_deref() == Some(p.uuid.as_str()) { "  (in use)" } else { "" };
+                println!("  {:width$}  {}{}", p.room, paint.dim(&p.address), mark);
+            }
+            if found.len() > 1 && last.is_none() {
+                println!("\n  pick one with: sonostune use \"{}\"", found[0].room);
+            }
+        }
+        Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
+            Connected::Ready(p) => println!("sonostune now controls {} ({})", p.room, p.address),
+            Connected::Pick(list) => return Err(pick_message(&list).into()),
+        },
+        Cmd::Paths => {
+            println!("  settings     {}", store.dir().display());
+            println!("  profiles     {}", store.dir().join("profiles").display());
+            println!("  measurements {}", store.curves_dir().display());
+            println!("\n  Everything sonostune keeps is in that one folder. Delete it to start over.");
+        }
+        Cmd::Status => {
+            let sp = speaker(room)?;
+            let st = sp.read()?;
+            show_status(sp.player(), &st, &paint);
+        }
+        Cmd::Watch { interval } => {
+            let sp = speaker(room)?;
+            println!("watching the TV audio format on {}. Ctrl-C stops it.", sp.player().room);
+            let t0 = Instant::now();
+            control::watch(&sp, Duration::from_secs(interval.max(1)), |f| {
+                let s = t0.elapsed().as_secs();
+                println!("  after {}:{:02}:{:02}  {}", s / 3600, s / 60 % 60, s % 60, f.name());
+            })?;
+        }
+
+        Cmd::Volume { value } => setting(room, &store, Setting::Volume, value)?,
+        Cmd::Bass { value } => setting(room, &store, Setting::Bass, value)?,
+        Cmd::Treble { value } => setting(room, &store, Setting::Treble, value)?,
+        Cmd::Sub { value } => setting(room, &store, Setting::Sub, value)?,
+        Cmd::Surround { value } => setting(room, &store, Setting::Surround, value)?,
+        Cmd::Height { value } => setting(room, &store, Setting::Height, value)?,
+        Cmd::Loudness { value } => setting(room, &store, Setting::Loudness, value)?,
+        Cmd::Night { value } => setting(room, &store, Setting::Night, value)?,
+        Cmd::Speech { value } => setting(room, &store, Setting::Speech, value)?,
+        Cmd::Light { value } => setting(room, &store, Setting::Light, value)?,
+        Cmd::Lock { value } => setting(room, &store, Setting::Lock, value)?,
+        Cmd::Trueplay { value } => setting(room, &store, Setting::Trueplay, value)?,
+        Cmd::TvVolume { value } => setting(room, &store, Setting::TvVolume, Some(value))?,
+        Cmd::Tv => println!("{}", control::select_tv(&speaker(room)?)?),
+
+        Cmd::Film => apply(room, &store, "film")?,
+        Cmd::Music => apply(room, &store, "music")?,
+        Cmd::Late => apply(room, &store, "late")?,
+        Cmd::Party => apply(room, &store, "party")?,
+        Cmd::Profile { name } => apply(room, &store, &name)?,
+        Cmd::Save { name } => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Profiles => {
+            for (name, saved) in control::profiles(&store) {
+                let about = if saved { "saved by you".to_string() } else { profile::about(&name).unwrap_or("").to_string() };
+                println!("  {name:14} {}", paint.dim(&about));
+            }
+            println!("\n  apply one with: sonostune profile <name>    save your own: sonostune save <name>");
+        }
+        Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure { volume, secs, pairs, force, yes, mic_test, show } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, yes, mic_test, show)?
+        }
+
+        Cmd::Play { file, timing } => {
+            let sp = speaker(room)?;
+            let served = play_file(&sp, &LocalServer, &file)?;
+            println!("playing {} on {}", name_of(&file), sp.player().room);
+            println!("{}", paint.dim("Keep this window open while it plays. Ctrl-C stops it."));
+            if timing {
+                let t0 = Instant::now();
+                while served.first_fetch_ms() == 0 && t0.elapsed() < Duration::from_secs(6) {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+                match served.first_fetch_ms() {
+                    0 => println!("the speaker hadn't asked for the file after 6 seconds"),
+                    ms => println!("the speaker started fetching after {ms} ms"),
+                }
+            }
+            hold(&*served);
+        }
+        Cmd::Serve { file } => {
+            // only used to pick the right network; nothing is sent
+            let toward = speaker(room).map(|s| s.player().address.clone()).unwrap_or_else(|_| "1.1.1.1".into());
+            let srv = start_file_server(&file, &toward)?;
+            println!("sharing {} at {}", name_of(&file), srv.url);
+            println!("{}", paint.dim("Anyone on this network can play that address while this runs. Ctrl-C stops it."));
+            hold(&srv);
+        }
+        Cmd::Say { text } => say(room, &text.join(" "))?,
+
+        #[cfg(feature = "spectrum")]
+        Cmd::Spectrum { file, bands } => super::spectrum::terminal_spectrum(&file, bands.clamp(4, 200))?,
+
+        Cmd::Window => unreachable!("handled in main"),
+    }
+    Ok(())
+}
+
+/// Show a setting, or change it.
+fn setting(room: Option<&str>, store: &FileStore, s: Setting, value: Option<String>) -> R<()> {
+    let sp = speaker(room)?;
+    let Some(raw) = value else {
+        let st = sp.read()?;
+        if let Some(why) = st.missing(s) {
+            println!("{why}");
+        } else {
+            match st.value(s) {
+                Some(v) => println!("{} is {}", s.name(), v.text()),
+                None => println!("{}: the speaker doesn't say", s.name()),
+            }
+        }
+        return Ok(());
+    };
+    let msg = control::change(&sp, store, s, s.parse(&raw)?, true)?;
+    println!("{msg}   (sonostune undo puts it back)");
+    Ok(())
+}
+
+fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
+    let msg = control::apply_profile(&speaker(room)?, store, name)?;
+    println!("{msg}   (sonostune undo puts it back)");
+    Ok(())
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.display().to_string())
+}
+
+/// Keep serving until Ctrl-C.
+fn hold(_served: &dyn Served) -> ! {
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Speak with macOS `say`, then put the speaker back on what it was playing.
+fn say(room: Option<&str>, text: &str) -> R<()> {
+    if text.trim().is_empty() {
+        return Err("say what? Add some words, for example: sonostune say dinner is ready".into());
+    }
+    let tmp = Scratch::new()?;
+    let (txt, aiff) = (tmp.0.join("text.txt"), tmp.0.join("speech.aiff"));
+    std::fs::write(&txt, text)?;
+    let made = std::process::Command::new("say").arg("-o").arg(&aiff).arg("-f").arg(&txt).status();
+    match made {
+        Ok(s) if s.success() => {}
+        Ok(_) => return Err("macOS couldn't turn that text into speech".into()),
+        Err(_) => return Err("this needs the macOS `say` command, so it only works on a Mac".into()),
+    }
+    let sp = speaker(room)?;
+    let before = sp.media().ok();
+    let served = play_file(&sp, &LocalServer, &aiff);
+    let result = served.map(|served| {
+        println!("speaking on {}", sp.player().room);
+        let t0 = Instant::now();
+        let mut started = false;
+        while t0.elapsed() < Duration::from_secs(120) {
+            let playing = sp.transport().is_ok_and(|t| t == "PLAYING");
+            if started && !playing {
+                break;
+            }
+            started |= playing && served.first_fetch_ms() > 0;
+            if !started && t0.elapsed() > Duration::from_secs(10) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
+    if let Some(m) = before.filter(|m| !m.uri.is_empty()) {
+        if sp.set_media(&m).is_ok() && is_tv(&m.uri) {
+            let _ = sp.play();
+        }
+    }
+    result
+}
+
+/// A fresh private folder for `say`'s files, removed again however we leave.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> R<Scratch> {
+        let base = std::env::temp_dir();
+        for n in 0..100u32 {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+            let dir = base.join(format!("sonostune-{}-{nanos:x}-{n}", std::process::id()));
+            // create_dir fails if anything, including a planted link, is already there
+            if std::fs::create_dir(&dir).is_ok() {
+                return Ok(Scratch(dir));
+            }
+        }
+        Err("couldn't make a temporary folder".into())
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(feature = "measure")]
+#[allow(clippy::too_many_arguments)]
+fn measure_cmd(
+    room: Option<&str>,
+    store: &FileStore,
+    paint: &Paint,
+    volume: Option<i64>,
+    secs: f64,
+    pairs: usize,
+    force: bool,
+    yes: bool,
+    mic_test: bool,
+    show: Option<String>,
+) -> R<()> {
+    use std::io::{BufRead, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use crate::adapters::mic::CpalMic;
+    use crate::adapters::store::curve_csv;
+    use crate::app::measure::{measure, mic_check, preflight};
+    use crate::app::ports::{CurveStore, Microphone};
+    use crate::domain::measurement::{measurement_volume, noise_seconds, Opts};
+
+    if mic_test {
+        println!("listening for 3 seconds (nothing plays)");
+        println!("{}", mic_check(&mut CpalMic::open()?, 3.0)?);
+        return Ok(());
+    }
+    if let Some(which) = show {
+        let c = if which == "last" {
+            store.curves(1).into_iter().next().ok_or("there are no saved measurements yet")?
+        } else {
+            curve_csv::load(Path::new(&which))?
+        };
+        print_curve(&c, paint);
+        return Ok(());
+    }
+    if !(2.0..=60.0).contains(&secs) {
+        return Err("--secs takes 2 to 60 seconds".into());
+    }
+    if !(2..=10).contains(&pairs) {
+        return Err("--pairs takes 2 to 10 (the result needs at least 2 to check itself)".into());
+    }
+    let sp = speaker(room)?;
+    let st = sp.read()?;
+    if let Err(b) = preflight(&st, force) {
+        let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };
+        return Err(format!("{}{hint}", b.why).into());
+    }
+    let o = Opts { vol: volume, secs, pairs, force, ..Opts::default() };
+    let vol = measurement_volume(volume, st.volume);
+    println!("This listens to the quiet room for {secs:.0} seconds, then plays pink noise (a steady hiss) through");
+    println!(
+        "{} for about {:.0} seconds at volume {vol}, switching Trueplay on and off while this computer's microphone listens.",
+        sp.player().room,
+        noise_seconds(&o)
+    );
+    println!("Volume, Trueplay and the source are put back at the end. Put the computer where you sit and keep the room quiet.");
+    if !yes && std::io::stdin().is_terminal() {
+        print!("Press Enter to start, or Ctrl-C to cancel: ");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    let _ = ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        match presses.fetch_add(1, Ordering::SeqCst) {
+            0 => eprintln!("\nstopping and putting your settings back, one moment"),
+            1 => eprintln!("\nstill putting your settings back. Press Ctrl-C once more to quit without that."),
+            _ => {
+                eprintln!("\nquitting without putting the settings back");
+                std::process::exit(130);
+            }
+        }
+    });
+    let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
+    let c = measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}"))?;
+    print_curve(&c, paint);
+    Ok(())
+}
+
+// ------------------------------------------------------------------ printing
+
+/// Colour only when printing to a terminal.
+struct Paint {
+    on: bool,
+}
+
+impl Paint {
+    fn stdout() -> Paint {
+        Paint { on: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() }
+    }
+    fn c(&self, code: &str, s: &str) -> String {
+        if self.on {
+            format!("\x1b[{code}m{s}\x1b[0m")
+        } else {
+            s.to_string()
+        }
+    }
+    fn dim(&self, s: &str) -> String {
+        self.c("2", s)
+    }
+    fn bold(&self, s: &str) -> String {
+        self.c("1", s)
+    }
+    #[cfg(feature = "measure")]
+    fn accent(&self, s: &str) -> String {
+        self.c("38;2;77;214;255", s)
+    }
+}
+
+/// A little slider: `─────●───────`.
+fn bar(v: i64, lo: i64, hi: i64) -> String {
+    let width = 17i64;
+    let pos = (((v - lo) as f64 / (hi - lo).max(1) as f64) * (width - 1) as f64).round() as i64;
+    let pos = pos.clamp(0, width - 1);
+    (0..width).map(|i| if i == pos { '●' } else { '─' }).collect()
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+/// Status lines, hiding what this speaker doesn't have.
+fn status_lines(st: &State) -> Vec<(&'static str, String)> {
+    let mut v = Vec::new();
+    v.push(("volume", format!("{:>3}{}", st.volume, if st.mute { "  (muted)" } else { "" })));
+    let level = |s: Setting, x: i64| {
+        let (lo, hi) = match s.kind() {
+            crate::domain::Kind::Level { min, max } => (min, max),
+            _ => (-10, 10),
+        };
+        let shown = if x == 0 { "0".to_string() } else { format!("{x:+}") };
+        format!("{}  {shown}", bar(x, lo, hi))
+    };
+    v.push(("bass", level(Setting::Bass, st.bass)));
+    v.push(("treble", level(Setting::Treble, st.treble)));
+    if st.caps.sub {
+        v.push(("sub", level(Setting::Sub, st.sub)));
+    }
+    if st.caps.surrounds {
+        v.push(("surround", level(Setting::Surround, st.surround)));
+    }
+    if st.caps.height {
+        v.push(("height", level(Setting::Height, st.height)));
+    }
+    v.push(("loudness", on_off(st.loudness).into()));
+    if st.caps.tv {
+        v.push(("night", on_off(st.night).into()));
+        v.push(("speech", st.speech.word().into()));
+    }
+    if let Some(l) = st.light {
+        v.push(("light", on_off(l).into()));
+    }
+    if let Some(l) = st.lock {
+        v.push(("lock", on_off(l).into()));
+    }
+    v.push(("trueplay", st.trueplay.word().into()));
+    v
+}
+
+fn show_status(p: &Player, st: &State, paint: &Paint) {
+    println!();
+    println!("  {}  {}", paint.bold(&p.room), paint.dim(&p.address));
+    if st.caps.tv {
+        let (code, label) = match st.format.family() {
+            Family::Atmos => ("33", "ATMOS"),
+            Family::Dolby => ("32", "DOLBY"),
+            Family::Pcm => ("36", "PCM"),
+            Family::Silent => ("2", "QUIET"),
+            Family::Other => ("37", "OTHER"),
+        };
+        println!("  {:9} {}  {}", "tv input", paint.c(code, &format!("{label:<6}")), st.format.name());
+    }
+    for (name, val) in status_lines(st) {
+        println!("  {name:9} {val}");
+    }
+    if !st.transport.is_empty() {
+        let now = if st.now.is_empty() { "nothing" } else { st.now.as_str() };
+        let how = match st.transport.as_str() {
+            "PLAYING" => String::new(),
+            "PAUSED_PLAYBACK" => format!("  {}", paint.dim("(paused)")),
+            other => format!("  {}", paint.dim(&format!("({})", other.to_lowercase().replace('_', " ")))),
+        };
+        println!("  {:9} {now}{how}", "playing");
+    }
+    println!();
+}
+
+/// The measurement as a terminal chart: cuts to the left, boosts to the right.
+#[cfg(feature = "measure")]
+fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
+    let half = 22usize;
+    let scale = 9.0;
+    println!();
+    println!(
+        "  {}   {}",
+        paint.bold("WHAT TRUEPLAY CHANGED IN YOUR ROOM"),
+        paint.dim(&format!("cut ◀ │ ▶ boost, up to {scale:.0} dB, ~ means within the measurement's own noise"))
+    );
+    println!();
+    for b in c.bands.iter().step_by(2) {
+        let d = c.shape(b);
+        let d = if d.abs() < 0.05 { 0.0 } else { d }; // no "-0.0"
+        let sig = b.significant(c.offset_db);
+        let n = ((d.abs() / scale) * half as f64).round().min(half as f64) as usize;
+        let blocks = if sig { "█" } else { "░" }.repeat(n);
+        let blocks = if sig { paint.accent(&blocks) } else { paint.dim(&blocks) };
+        let label = if b.hz >= 1000.0 { format!("{:.1}k", b.hz / 1000.0) } else { format!("{:.0}", b.hz) };
+        let (l, r) = if d < 0.0 {
+            (format!("{}{blocks}", " ".repeat(half - n)), " ".repeat(half))
+        } else {
+            (" ".repeat(half), format!("{blocks}{}", " ".repeat(half - n)))
+        };
+        let ci = if b.ci_db.is_finite() { format!("±{:.1}", b.ci_db) } else { String::new() };
+        let mark = if sig { " " } else { "~" };
+        let low = if b.snr_db < 6.0 { format!(" {}", paint.dim("too quiet to tell")) } else { String::new() };
+        println!("  {label:>6} Hz {l}│{r} {mark}{d:+5.1} {}{low}", paint.dim(&format!("{ci:>5}")));
+    }
+    let sig = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
+    println!();
+    println!(
+        "  {sig} of {} bands changed by more than the measurement's own noise (±{:.1} dB, from playing the same setting twice)",
+        c.bands.len(),
+        c.typical_null_db()
+    );
+    println!("  overall level change {:+.1} dB {}", c.offset_db, paint.dim("(left out of the chart so you see the shape)"));
+    println!("  {} pairs of {:.0} s at volume {}, microphone: {} at {} Hz", c.pairs, c.secs, c.vol, c.mic, c.mic_sr);
+    if let Some(p) = &c.file {
+        println!("  {}", paint.dim(&format!("the numbers: {}", p.display())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::Capabilities;
+
+    #[test]
+    fn status_hides_hardware_the_speaker_lacks() {
+        let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false }, ..Default::default() };
+        let names: Vec<&str> = status_lines(&st).into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"sub"));
+        assert!(!names.contains(&"surround") && !names.contains(&"height"));
+        assert!(!names.contains(&"night"), "night sound is a TV feature");
+    }
+
+    #[test]
+    fn several_rooms_say_how_to_pick() {
+        let list = vec![
+            Player { address: "192.0.2.10".into(), uuid: "A".into(), room: "Den".into() },
+            Player { address: "192.0.2.11".into(), uuid: "B".into(), room: "Kitchen".into() },
+        ];
+        let m = pick_message(&list);
+        assert!(m.contains("sonostune use \"Den\"") && m.contains("sonostune use \"Kitchen\"") && m.contains("--room"), "{m}");
+    }
+
+    #[test]
+    fn bars_stay_inside() {
+        assert_eq!(bar(-99, -10, 10).find('●'), Some(0));
+        assert!(bar(99, -10, 10).ends_with('●'));
+        assert_eq!(bar(0, -10, 10).chars().position(|c| c == '●'), Some(8));
+    }
+
+    #[test]
+    fn the_command_line_parses() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let c = Cli::try_parse_from(["sonostune", "--room", "Den", "sub", "-3"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"));
+        assert!(matches!(c.command, Some(Cmd::Sub { value: Some(ref v) }) if v == "-3"));
+        assert!(Cli::try_parse_from(["sonostune", "vol", "20"]).is_ok());
+        assert!(Cli::try_parse_from(["sonostune"]).unwrap().command.is_none());
+    }
+}

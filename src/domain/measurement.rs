@@ -1,0 +1,483 @@
+//! The maths of measuring what Trueplay changes. No speaker and no
+//! microphone in here, only signals and statistics, so all of it is tested
+//! on synthetic rooms.
+//!
+//! The method: one continuous pink-noise stream through the speaker, Trueplay
+//! switched ON/OFF/ON/OFF underneath it, any microphone (a laptop's own is
+//! fine) recording from the listening spot. The mic's colouring, the room and
+//! the position are the same in every pass, so they cancel in the ON minus
+//! OFF difference. What is left is the correction.
+//!
+//! Honesty built in:
+//! * passes are interleaved, so slow drift (a fridge, traffic, a mic settling)
+//!   hits both settings equally;
+//! * same-setting passes are compared with each other (ON vs ON, OFF vs OFF):
+//!   that null test is the method's own noise, and a band only counts as a
+//!   real Trueplay change when it clearly beats it;
+//! * room noise is measured for as long as a pass and subtracted per band;
+//! * nothing below 50 Hz is reported: a laptop mic can't hear it honestly.
+
+use std::path::PathBuf;
+
+use rustfft::{num_complex::Complex, FftPlanner};
+
+use super::player::{is_tv, Media};
+
+pub const WAV_SR: u32 = 44_100;
+pub const NFFT: usize = 32_768;
+pub const LOWEST_HZ: f64 = 50.0;
+pub const HIGHEST_HZ: f64 = 16_500.0;
+/// The loudest a measurement plays, whatever the volume was left at.
+pub const MAX_VOLUME: i64 = 40;
+/// Quieter than this and the noise drowns in the room.
+pub const MIN_VOLUME: i64 = 5;
+
+/// One 1/6-octave band of the result.
+#[derive(Clone, Debug)]
+pub struct Band {
+    pub hz: f64,
+    /// Mean level with Trueplay on / off (dB, room noise subtracted).
+    pub on_db: f64,
+    pub off_db: f64,
+    /// Mean ON−OFF difference over the pairs.
+    pub diff_db: f64,
+    /// Null test: RMS difference between same-setting passes.
+    pub null_db: f64,
+    /// 95 % interval half-width of `diff_db` (2 × null / √pairs).
+    pub ci_db: f64,
+    /// Worst signal-over-room-noise of any pass in this band.
+    pub snr_db: f64,
+}
+
+impl Band {
+    /// A change we'd put our name to, judged on the same number the chart
+    /// shows (the shape: diff minus the broadband offset): above the room
+    /// noise, beyond the null test's interval, and big enough to matter.
+    pub fn significant(&self, offset_db: f64) -> bool {
+        let d = (self.diff_db - offset_db).abs();
+        self.snr_db >= 6.0 && d > self.ci_db && d >= 0.5
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Curve {
+    pub bands: Vec<Band>,
+    /// Broadband level change (median diff, 100 Hz to 10 kHz); removed from the chart.
+    pub offset_db: f64,
+    pub pairs: usize,
+    pub secs: f64,
+    pub vol: i64,
+    pub mic: String,
+    pub mic_sr: u32,
+    pub when: u64,
+    /// Where it was saved, once it was.
+    pub file: Option<PathBuf>,
+}
+
+impl Curve {
+    pub fn shape(&self, b: &Band) -> f64 {
+        b.diff_db - self.offset_db
+    }
+    /// Median null-test error across bands with usable signal.
+    pub fn typical_null_db(&self) -> f64 {
+        let mut v: Vec<f64> = self.bands.iter().filter(|b| b.snr_db >= 6.0).map(|b| b.null_db).collect();
+        median(&mut v)
+    }
+}
+
+fn median(v: &mut [f64]) -> f64 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    v[v.len() / 2]
+}
+
+// ------------------------------------------------------------------ signal
+
+/// Pink noise, mono: Paul Kellet's filter over xorshift white noise, ~-20 dBFS RMS,
+/// 100 ms fades so the start and end don't click.
+pub fn pink(n: usize, sr: u32) -> Vec<f32> {
+    let fade = ((0.1 * sr as f64) as usize).max(1);
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut b = [0f64; 7];
+    (0..n)
+        .map(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let w = (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0;
+            b[0] = 0.99886 * b[0] + w * 0.0555179;
+            b[1] = 0.99332 * b[1] + w * 0.0750759;
+            b[2] = 0.96900 * b[2] + w * 0.1538520;
+            b[3] = 0.86650 * b[3] + w * 0.3104856;
+            b[4] = 0.55000 * b[4] + w * 0.5329522;
+            b[5] = -0.7616 * b[5] - w * 0.0168980;
+            let p = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362;
+            b[6] = w * 0.115926;
+            let env = (i.min(n - 1 - i) as f64 / fade as f64).min(1.0);
+            (p * 0.06 * env).clamp(-1.0, 1.0) as f32
+        })
+        .collect()
+}
+
+/// 16-bit stereo PCM WAV, the same signal on both channels.
+pub fn wav_bytes(mono: &[f32], sr: u32) -> Vec<u8> {
+    let data_len = (mono.len() * 4) as u32;
+    let mut w = Vec::with_capacity(44 + data_len as usize);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + data_len).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    w.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    w.extend_from_slice(&sr.to_le_bytes());
+    w.extend_from_slice(&(sr * 4).to_le_bytes());
+    w.extend_from_slice(&4u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&data_len.to_le_bytes());
+    for &s in mono {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        w.extend_from_slice(&v.to_le_bytes());
+        w.extend_from_slice(&v.to_le_bytes());
+    }
+    w
+}
+
+// ---------------------------------------------------------------- analysis
+
+/// Welch power spectrum: Hann windows of `nfft`, 50 % overlap, averaged.
+pub fn welch(x: &[f32], nfft: usize) -> Vec<f64> {
+    let mut planner = FftPlanner::<f64>::new();
+    let fft = planner.plan_fft_forward(nfft);
+    let win: Vec<f64> = (0..nfft)
+        .map(|i| 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (nfft as f64 - 1.0)).cos())
+        .collect();
+    let mut acc = vec![0f64; nfft / 2 + 1];
+    let mut frames = 0;
+    let mut start = 0;
+    while start + nfft <= x.len() {
+        let mut buf: Vec<Complex<f64>> =
+            (0..nfft).map(|i| Complex { re: x[start + i] as f64 * win[i], im: 0.0 }).collect();
+        fft.process(&mut buf);
+        for (a, c) in acc.iter_mut().zip(&buf[..nfft / 2 + 1]) {
+            *a += c.norm_sqr();
+        }
+        frames += 1;
+        start += nfft / 2;
+    }
+    if frames > 0 {
+        acc.iter_mut().for_each(|a| *a /= frames as f64);
+    }
+    acc
+}
+
+/// Mean power in the 1/6-octave band around `hz` (linear).
+pub fn band_power(psd: &[f64], sr: u32, nfft: usize, hz: f64) -> f64 {
+    let lo = hz / 2f64.powf(1.0 / 12.0);
+    let hi = hz * 2f64.powf(1.0 / 12.0);
+    let bin = |f: f64| ((f * nfft as f64 / sr as f64).round() as usize).min(psd.len() - 1);
+    let (a, b) = (bin(lo), bin(hi).max(bin(lo) + 1));
+    psd[a..b].iter().sum::<f64>() / (b - a) as f64
+}
+
+pub fn db(p: f64) -> f64 {
+    10.0 * (p + 1e-30).log10()
+}
+
+/// 1/6-octave band centres from 50 Hz up to `HIGHEST_HZ` (and below Nyquist).
+pub fn band_centres(sr: u32) -> Vec<f64> {
+    (-26..=30)
+        .map(|k| 1000.0 * 2f64.powf(k as f64 / 6.0))
+        .filter(|&hz| (LOWEST_HZ * 0.99..=HIGHEST_HZ).contains(&hz) && hz * 2f64.powf(1.0 / 12.0) < sr as f64 / 2.0)
+        .collect()
+}
+
+/// The statistics, separated from the hardware so it can be tested.
+/// `on[i]` and `off[i]` are the i-th interleaved passes; `floor` is room noise.
+pub fn analyze(on: &[Vec<f32>], off: &[Vec<f32>], floor: &[f32], sr: u32) -> Vec<Band> {
+    let pairs = on.len().min(off.len());
+    let spec = |x: &[f32]| welch(x, NFFT);
+    let on_s: Vec<Vec<f64>> = on[..pairs].iter().map(|x| spec(x)).collect();
+    let off_s: Vec<Vec<f64>> = off[..pairs].iter().map(|x| spec(x)).collect();
+    let fl_s = spec(floor);
+
+    band_centres(sr)
+        .into_iter()
+        .map(|hz| {
+            let pf = band_power(&fl_s, sr, NFFT, hz);
+            let mut snr = f64::INFINITY;
+            // level of one pass in dB with the room noise taken out
+            let mut clean = |psd: &[f64]| {
+                let p = band_power(psd, sr, NFFT, hz);
+                snr = snr.min(db(p) - db(pf));
+                db((p - pf).max(p * 0.01))
+            };
+            let on_db: Vec<f64> = on_s.iter().map(|s| clean(s)).collect();
+            let off_db: Vec<f64> = off_s.iter().map(|s| clean(s)).collect();
+            let diffs: Vec<f64> = on_db.iter().zip(&off_db).map(|(a, b)| a - b).collect();
+            let diff = diffs.iter().sum::<f64>() / pairs as f64;
+            // null test: consecutive same-setting passes
+            let mut nulls = Vec::new();
+            for w in on_db.windows(2).chain(off_db.windows(2)) {
+                nulls.push(w[1] - w[0]);
+            }
+            let null = if nulls.is_empty() {
+                f64::NAN
+            } else {
+                (nulls.iter().map(|d| d * d).sum::<f64>() / nulls.len() as f64).sqrt()
+            };
+            Band {
+                hz,
+                on_db: on_db.iter().sum::<f64>() / pairs as f64,
+                off_db: off_db.iter().sum::<f64>() / pairs as f64,
+                diff_db: diff,
+                null_db: null,
+                // a same-setting difference has the spread of an ON-OFF one,
+                // so the mean of `pairs` diffs has standard error null/sqrt(pairs)
+                ci_db: t95(nulls.len()) * null / (pairs as f64).sqrt(),
+                snr_db: snr,
+            }
+        })
+        .collect()
+}
+
+/// Two-sided 95% Student t quantile for `df` degrees of freedom: with only a
+/// few passes the interval has to be much wider than the usual 2.
+pub fn t95(df: usize) -> f64 {
+    const T: [f64; 12] = [f64::NAN, 12.71, 4.30, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.20];
+    match df {
+        0 => f64::NAN,
+        1..=11 => T[df],
+        12..=19 => 2.15,
+        20..=39 => 2.06,
+        _ => 2.0,
+    }
+}
+
+/// The broadband level change (median difference, 100 Hz to 10 kHz).
+pub fn offset_of(bands: &[Band]) -> f64 {
+    let mut mid: Vec<f64> = bands.iter().filter(|b| b.hz >= 100.0 && b.hz <= 10_000.0).map(|b| b.diff_db).collect();
+    median(&mut mid)
+}
+
+
+pub fn rms_db(x: &[f32]) -> f64 {
+    db(x.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / x.len().max(1) as f64)
+}
+
+/// How a measurement runs.
+#[derive(Clone, Debug)]
+pub struct Opts {
+    /// Volume to measure at; capped to `MIN_VOLUME..=MAX_VOLUME`. None: the current one, capped.
+    pub vol: Option<i64>,
+    /// Seconds of noise per pass.
+    pub secs: f64,
+    /// ON/OFF pairs; at least 2, the null test needs repeats.
+    pub pairs: usize,
+    /// Measure even if the TV is sending audio or music is playing.
+    pub force: bool,
+    /// Seconds to wait after each Trueplay switch.
+    pub settle: f64,
+    /// Seconds of noise before the first pass, while the speaker gets going.
+    pub lead: f64,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts { vol: None, secs: 10.0, pairs: 3, force: false, settle: 0.8, lead: 2.5 }
+    }
+}
+
+/// How long the noise plays, for the confirm prompt.
+pub fn noise_seconds(o: &Opts) -> f64 {
+    o.lead + o.pairs as f64 * 2.0 * (o.secs + o.settle) + 0.5
+}
+
+/// The volume a measurement plays at: what was asked, else the current
+/// volume, always inside the safe range.
+pub fn measurement_volume(asked: Option<i64>, current: i64) -> i64 {
+    asked.unwrap_or(current).clamp(MIN_VOLUME, MAX_VOLUME)
+}
+
+/// Where the source goes back to after a measurement: whatever was on before
+/// (with its metadata), unless that was one of our own file URLs, whose
+/// server is gone by then. Then `fallback`: the TV input on a speaker that has
+/// one, the speaker's own queue otherwise.
+pub fn restore_target(prev: Option<Media>, ours: Option<&str>, fallback: String) -> Media {
+    match prev {
+        Some(m) if !m.uri.is_empty() && !ours.is_some_and(|o| m.uri.starts_with(o)) => m,
+        _ => Media { uri: fallback, meta: String::new() },
+    }
+}
+
+/// Does `uri` resume by itself after being set, or does it need a Play?
+pub fn needs_play(uri: &str) -> bool {
+    // the TV input idles in PLAYING and stays silent until the TV talks
+    is_tv(uri)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn few_passes_get_a_wide_interval() {
+        assert!((t95(2) - 4.30).abs() < 0.01);
+        assert!(t95(4) > 2.7);
+        assert!((t95(100) - 2.0).abs() < 1e-9);
+        assert!(t95(0).is_nan());
+    }
+
+    use super::*;
+
+    fn white(n: usize, seed: u64, amp: f32) -> Vec<f32> {
+        let mut s = seed.max(1);
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                ((s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32 * amp
+            })
+            .collect()
+    }
+
+    fn one_pole_lp(x: &[f32], fc: f64, sr: u32) -> (Vec<f32>, f64) {
+        let a = (-2.0 * std::f64::consts::PI * fc / sr as f64).exp();
+        let mut prev = 0f64;
+        let y = x
+            .iter()
+            .map(|&s| {
+                prev = (1.0 - a) * s as f64 + a * prev;
+                prev as f32
+            })
+            .collect();
+        (y, a)
+    }
+
+    #[test]
+    fn welch_band_diff_recovers_a_known_filter() {
+        let sr = 48_000u32;
+        let x = white(sr as usize * 8, 1, 0.3);
+        let (y, a) = one_pole_lp(&x, 1000.0, sr);
+        let (px, py) = (welch(&x, NFFT), welch(&y, NFFT));
+        for hz in [100.0, 500.0, 1000.0, 2000.0, 4000.0] {
+            let w = 2.0 * std::f64::consts::PI * hz / sr as f64;
+            let h = (1.0 - a) / ((1.0 - a * w.cos()).powi(2) + (a * w.sin()).powi(2)).sqrt();
+            let want = 20.0 * h.log10();
+            let got = db(band_power(&py, sr, NFFT, hz)) - db(band_power(&px, sr, NFFT, hz));
+            assert!((got - want).abs() < 0.5, "{hz} Hz: got {got:.2} dB, want {want:.2} dB");
+        }
+    }
+
+    #[test]
+    fn pink_noise_falls_3db_per_octave() {
+        let sr = 48_000;
+        let p = pink(sr as usize * 10, sr);
+        let psd = welch(&p, NFFT);
+        let lvl = |hz| db(band_power(&psd, sr, NFFT, hz));
+        for (lo, hi) in [(125.0, 250.0), (500.0, 1000.0), (2000.0, 4000.0)] {
+            let slope = lvl(hi) - lvl(lo);
+            assert!((slope + 3.0).abs() < 1.0, "{lo}->{hi} Hz: {slope:.2} dB/oct, want -3");
+        }
+        let peak = p.iter().fold(0f32, |m, &s| m.max(s.abs()));
+        assert!(peak < 1.0, "pink noise clips: peak {peak}");
+        assert!(p[0].abs() < 1e-3 && p[p.len() - 1].abs() < 1e-3, "fades missing");
+    }
+
+    #[test]
+    fn wav_header_is_valid_pcm() {
+        let w = wav_bytes(&[0.0, 0.5, -0.5, 1.5], 44_100);
+        assert_eq!(&w[0..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(w[4..8].try_into().unwrap()) as usize, w.len() - 8);
+        assert_eq!(&w[8..16], b"WAVEfmt ");
+        assert_eq!(u16::from_le_bytes([w[22], w[23]]), 2); // stereo
+        assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 44_100);
+        assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 16); // 4 frames × 4 bytes
+        let s = |i: usize| i16::from_le_bytes([w[44 + i * 2], w[45 + i * 2]]);
+        assert_eq!(s(2), 16383); // 0.5, left
+        assert_eq!(s(3), 16383); // 0.5, right
+        assert_eq!(s(4), -16383); // -0.5, left
+        assert_eq!(s(5), -16383); // -0.5, right
+        assert_eq!(s(6), 32767); // 1.5 clamps to full scale
+        assert_eq!(s(7), 32767);
+    }
+
+    /// Simulated room: a known "Trueplay" filter applied to the ON passes, room
+    /// noise added to everything. The analysis must find the filter, call it
+    /// significant, and call an identical ON/OFF (null) insignificant.
+    #[test]
+    fn analyze_finds_a_real_change_and_ignores_a_null() {
+        let sr = 48_000u32;
+        let n = sr as usize * 6;
+        let room = |seed| white(n, seed, 0.002);
+        let mix = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x + y).collect::<Vec<f32>>();
+        let mut on = Vec::new();
+        let mut off = Vec::new();
+        let mut on_null = Vec::new();
+        for i in 0..3u64 {
+            let src = pink(n, sr);
+            let src: Vec<f32> = src.iter().zip(white(n, 100 + i, 0.02)).map(|(a, b)| a + b).collect();
+            let (filtered, _) = one_pole_lp(&src, 2000.0, sr);
+            on.push(mix(&filtered, &room(10 + i)));
+            off.push(mix(&src, &room(20 + i)));
+            on_null.push(mix(&src, &room(30 + i)));
+        }
+        let floor = room(99);
+
+        let real = analyze(&on, &off, &floor, sr);
+        let at = |bands: &[Band], hz: f64| bands.iter().min_by(|a, b| (a.hz - hz).abs().partial_cmp(&(b.hz - hz).abs()).unwrap()).unwrap().clone();
+        let b8k = at(&real, 8000.0);
+        let real_off = offset_of(&real);
+        assert!(b8k.diff_db < -8.0 && b8k.significant(real_off), "8 kHz should be a big significant cut: {b8k:?}");
+        let b100 = at(&real, 100.0);
+        assert!(b100.diff_db.abs() < 1.0, "100 Hz should be untouched: {b100:?}");
+
+        let null = analyze(&on_null, &off, &floor, sr);
+        let null_off = offset_of(&null);
+        let fake = null.iter().filter(|b| b.significant(null_off)).count();
+        assert!(fake <= 2, "null test flagged {fake} bands as changed");
+    }
+
+    #[test]
+    fn bands_start_at_50hz_and_respect_nyquist() {
+        let b = band_centres(48_000);
+        assert!((b[0] - 49.6).abs() < 0.5, "first band {}", b[0]);
+        assert!(*b.last().unwrap() <= HIGHEST_HZ);
+        assert!(band_centres(16_000).last().unwrap() * 2f64.powf(1.0 / 12.0) < 8_000.0);
+    }
+
+    #[test]
+    fn restore_never_points_the_speaker_at_our_own_dead_file_server() {
+        let tv = || "x-sonos-htastream:RINCON_X01400:spdif".to_string();
+        let m = |u: &str, meta: &str| Media { uri: u.into(), meta: meta.into() };
+        let tv_media = m(&tv(), "");
+        let ours = Some("http://192.0.2.38:");
+        let mine = Some(m("http://192.0.2.38:60441/pink.wav", "<DIDL/>"));
+        assert_eq!(restore_target(mine.clone(), ours, tv()), tv_media);
+        let sp = m("x-sonos-spotify:track", "<DIDL>meta</DIDL>");
+        assert_eq!(restore_target(Some(sp.clone()), ours, tv()), sp);
+        assert_eq!(restore_target(None, ours, tv()), tv_media);
+        assert_eq!(restore_target(Some(m("", "")), ours, tv()), tv_media);
+        // no LAN address known: keep what was there rather than guess
+        assert_eq!(restore_target(Some(sp.clone()), None, tv()), sp);
+        // a speaker without a TV input goes back to its own queue
+        let queue = "x-rincon-queue:RINCON_X01400#0".to_string();
+        assert_eq!(restore_target(mine, ours, queue.clone()).uri, queue);
+    }
+
+    #[test]
+    fn the_measurement_volume_is_capped_both_ways() {
+        assert_eq!(measurement_volume(None, 12), 12);
+        assert_eq!(measurement_volume(None, 60), MAX_VOLUME, "left at 60 must not mean noise at 60");
+        assert_eq!(measurement_volume(Some(90), 12), MAX_VOLUME);
+        assert_eq!(measurement_volume(None, 0), MIN_VOLUME);
+        assert_eq!(measurement_volume(Some(20), 60), 20);
+    }
+
+    #[test]
+    fn noise_time_counts_every_pass() {
+        let o = Opts::default();
+        assert!((noise_seconds(&o) - (2.5 + 3.0 * 2.0 * 10.8 + 0.5)).abs() < 1e-9);
+    }
+}

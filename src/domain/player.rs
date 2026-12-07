@@ -1,0 +1,134 @@
+//! Players (one per room), what they are playing, and which one to control.
+
+/// The speaker that runs a room. Satellites (a sub, surrounds, the second
+/// speaker of a stereo pair) are never players here: settings go to the main
+/// unit, which passes them on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Player {
+    /// IP address, or `host:port` when not on Sonos's port 1400.
+    pub address: String,
+    pub uuid: String,
+    pub room: String,
+}
+
+impl Player {
+    /// The speaker's own TV input, as a source.
+    pub fn tv_uri(&self) -> String {
+        format!("x-sonos-htastream:{}:spdif", self.uuid)
+    }
+
+    /// The speaker's own play queue, as a source.
+    pub fn queue_uri(&self) -> String {
+        format!("x-rincon-queue:{}#0", self.uuid)
+    }
+}
+
+/// A source as the speaker holds it: the URI plus its metadata, kept opaque so
+/// it can be put back exactly.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Media {
+    pub uri: String,
+    pub meta: String,
+}
+
+pub fn is_tv(uri: &str) -> bool {
+    uri.starts_with("x-sonos-htastream:")
+}
+
+/// A name for a source a person can read: the TV input, line-in, or the file name.
+pub fn source_label(uri: &str) -> String {
+    if is_tv(uri) {
+        "TV".into()
+    } else if uri.starts_with("x-rincon-stream:") {
+        "line-in".into()
+    } else if uri.starts_with("x-rincon-queue:") {
+        "queue".into()
+    } else {
+        uri.rsplit('/').next().unwrap_or(uri).to_string()
+    }
+}
+
+/// The outcome of looking for a speaker to control.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Choice {
+    Use(Player),
+    /// Several rooms and nothing to go on: the person picks.
+    Ask(Vec<Player>),
+    NoneFound,
+    /// A room was asked for by name and isn't there.
+    NoMatch(String, Vec<Player>),
+}
+
+/// Which room to control: the one asked for (by name or address), else the
+/// one used last time, else the only one there is.
+pub fn choose(mut found: Vec<Player>, wanted: Option<&str>, last_uuid: Option<&str>) -> Choice {
+    found.sort_by_key(|p| p.room.to_lowercase());
+    if let Some(w) = wanted.map(str::trim).filter(|w| !w.is_empty()) {
+        let hit = found.iter().find(|p| p.room.eq_ignore_ascii_case(w) || p.address == w || p.uuid == w);
+        return match hit {
+            Some(p) => Choice::Use(p.clone()),
+            None => Choice::NoMatch(w.to_string(), found),
+        };
+    }
+    if let Some(p) = last_uuid.and_then(|u| found.iter().find(|p| p.uuid == u)) {
+        return Choice::Use(p.clone());
+    }
+    match found.len() {
+        0 => Choice::NoneFound,
+        1 => Choice::Use(found.remove(0)),
+        _ => Choice::Ask(found),
+    }
+}
+
+/// Does this look like an address rather than a room name?
+pub fn looks_like_address(s: &str) -> bool {
+    let s = s.trim();
+    let hostname = s.contains('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
+    s.parse::<std::net::IpAddr>().is_ok() || s.parse::<std::net::SocketAddr>().is_ok() || hostname
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(room: &str, uuid: &str) -> Player {
+        Player { address: format!("192.0.2.{}", uuid.len()), uuid: uuid.into(), room: room.into() }
+    }
+
+    #[test]
+    fn source_labels() {
+        assert_eq!(source_label("x-sonos-htastream:RINCON_X:spdif"), "TV");
+        assert_eq!(source_label("x-rincon-stream:RINCON_X"), "line-in");
+        assert_eq!(source_label("http://10.0.0.2:5000/My%20Song.flac"), "My%20Song.flac");
+        assert!(is_tv(&p("Den", "RINCON_A").tv_uri()));
+        assert_eq!(source_label(&p("Den", "RINCON_A").queue_uri()), "queue");
+    }
+
+    #[test]
+    fn one_room_is_used_several_are_asked_about() {
+        assert_eq!(choose(vec![], None, None), Choice::NoneFound);
+        assert_eq!(choose(vec![p("Den", "A")], None, None), Choice::Use(p("Den", "A")));
+        let both = vec![p("Kitchen", "B"), p("Den", "A")];
+        assert_eq!(choose(both.clone(), None, None), Choice::Ask(vec![p("Den", "A"), p("Kitchen", "B")]));
+        assert_eq!(choose(both.clone(), None, Some("B")), Choice::Use(p("Kitchen", "B")), "last used wins");
+        assert_eq!(choose(both.clone(), None, Some("GONE")), Choice::Ask(vec![p("Den", "A"), p("Kitchen", "B")]));
+    }
+
+    #[test]
+    fn a_room_can_be_asked_for_by_name_or_address() {
+        let both = vec![p("Kitchen", "B"), p("Living Room", "AAAA")];
+        assert_eq!(choose(both.clone(), Some("living room"), Some("B")), Choice::Use(p("Living Room", "AAAA")));
+        assert_eq!(choose(both.clone(), Some("192.0.2.1"), None), Choice::Use(p("Kitchen", "B")));
+        assert!(matches!(choose(both, Some("Garage"), None), Choice::NoMatch(w, l) if w == "Garage" && l.len() == 2));
+    }
+
+    #[test]
+    fn addresses_are_told_apart_from_room_names() {
+        assert!(looks_like_address("192.168.1.20"));
+        assert!(looks_like_address("127.0.0.1:5555"));
+        assert!(looks_like_address("fe80::1"));
+        assert!(looks_like_address("living-room.local"));
+        assert!(!looks_like_address("Living Room"));
+        assert!(!looks_like_address("Kitchen:2"));
+    }
+}

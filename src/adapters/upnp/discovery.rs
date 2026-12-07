@@ -1,0 +1,172 @@
+//! Finding speakers: an SSDP search, then the room layout from the first
+//! speaker that answers. Sonos lists every room's main unit there and marks
+//! satellites (a sub, surrounds, the second half of a stereo pair) as
+//! invisible, so we never end up controlling a sub by accident.
+
+use std::net::UdpSocket;
+use std::time::{Duration, Instant};
+
+use super::http::{get, soap, PORT, TOPOLOGY};
+use super::xml::{attr, elements, tag};
+use crate::app::ports::Network;
+use crate::domain::Player;
+use crate::R;
+
+pub struct UpnpNetwork;
+
+impl Network for UpnpNetwork {
+    fn find(&self) -> R<Vec<Player>> {
+        let answered = ssdp(Duration::from_secs(2))?;
+        for addr in &answered {
+            if let Ok(rooms) = rooms(addr) {
+                if !rooms.is_empty() {
+                    return Ok(rooms);
+                }
+            }
+        }
+        // no room layout to go on: every speaker that answered, as itself
+        Ok(answered.iter().filter_map(|a| describe(a).ok()).collect())
+    }
+
+    fn resolve(&self, address: &str) -> R<Player> {
+        let own = describe(address)?;
+        let rooms = rooms(address).unwrap_or_default();
+        let main = rooms.iter().find(|p| p.uuid == own.uuid).or_else(|| rooms.iter().find(|p| p.room == own.room));
+        Ok(main.cloned().unwrap_or(own))
+    }
+}
+
+/// Addresses of the Sonos speakers that answer a search. Other UPnP devices
+/// (a TV, a light bridge) answer too and are left out.
+fn ssdp(wait: Duration) -> R<Vec<String>> {
+    let sock = UdpSocket::bind("0.0.0.0:0")?;
+    sock.set_read_timeout(Some(Duration::from_millis(300)))?;
+    let msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n\
+MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n";
+    for _ in 0..2 {
+        let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
+    }
+    let mut found: Vec<String> = Vec::new();
+    let mut buf = [0u8; 2048];
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        if let Ok((n, src)) = sock.recv_from(&mut buf) {
+            let text = String::from_utf8_lossy(&buf[..n]);
+            if !text.to_lowercase().contains("sonos") {
+                continue;
+            }
+            let addr = text
+                .lines()
+                .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim()))
+                .and_then(address_of)
+                // only trust a Location that points back at the device that answered
+                .filter(|a| crate::adapters::upnp::http::endpoint(a).0 == src.ip().to_string())
+                .unwrap_or_else(|| src.ip().to_string());
+            if !found.contains(&addr) {
+                found.push(addr);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// `http://192.168.1.20:1400/xml/...` to `192.168.1.20`; another port is kept.
+pub fn address_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("http://")?;
+    let hostport = rest.split('/').next()?;
+    if hostport.is_empty() {
+        return None;
+    }
+    Some(match hostport.rsplit_once(':') {
+        Some((h, p)) if p == PORT.to_string() && !h.contains(':') => h.to_string(),
+        _ => hostport.to_string(),
+    })
+}
+
+/// A speaker's own identity, from its device description.
+pub fn describe(address: &str) -> R<Player> {
+    let body = get(address, "/xml/device_description.xml", Duration::from_millis(1500))?;
+    let uuid = tag(&body, "UDN").unwrap_or_default().replace("uuid:", "");
+    if uuid.is_empty() {
+        return Err(format!("{address} doesn't look like a Sonos speaker").into());
+    }
+    let room = tag(&body, "roomName")
+        .filter(|s| !s.is_empty())
+        .or_else(|| tag(&body, "friendlyName"))
+        .unwrap_or_else(|| address.to_string());
+    Ok(Player { address: address.to_string(), uuid, room })
+}
+
+/// The room layout as one speaker reports it.
+pub fn topology(address: &str) -> R<String> {
+    let b = soap(address, TOPOLOGY, "GetZoneGroupState", "")?;
+    tag(&b, "ZoneGroupState").ok_or_else(|| "no room layout in the reply".into())
+}
+
+/// Every room's main unit, from the room layout.
+pub fn rooms(address: &str) -> R<Vec<Player>> {
+    Ok(rooms_in(&topology(address)?))
+}
+
+pub fn rooms_in(layout: &str) -> Vec<Player> {
+    elements(layout, "ZoneGroupMember")
+        .into_iter()
+        .filter(|m| attr(m, "Invisible").as_deref() != Some("1"))
+        .filter_map(|m| {
+            Some(Player {
+                address: address_of(&attr(m, "Location")?)?,
+                uuid: attr(m, "UUID")?,
+                room: attr(m, "ZoneName").unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// Which satellites a room's main unit has: (a sub, surround speakers).
+/// None when the layout doesn't list that speaker.
+pub fn satellites(layout: &str, uuid: &str) -> Option<(bool, bool)> {
+    let me = elements(layout, "ZoneGroupMember").into_iter().find(|m| attr(m, "UUID").as_deref() == Some(uuid))?;
+    // "RINCON_A:LF,RF;RINCON_B:SW;RINCON_C:LR;RINCON_D:RR"
+    let map = attr(me, "HTSatChanMapSet").or_else(|| attr(me, "ChannelMapSet")).unwrap_or_default();
+    let chans: Vec<&str> = map.split(';').filter_map(|e| e.split_once(':')).flat_map(|(_, c)| c.split(',')).collect();
+    Some((chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAYOUT: &str = r#"<ZoneGroupState><ZoneGroups>
+<ZoneGroup Coordinator="RINCON_BAR01400" ID="RINCON_BAR01400:1">
+<ZoneGroupMember UUID="RINCON_BAR01400" Location="http://192.0.2.49:1400/xml/device_description.xml" ZoneName="Living Room" HTSatChanMapSet="RINCON_BAR01400:LF,RF;RINCON_SUB01400:SW">
+<Satellite UUID="RINCON_SUB01400" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+</ZoneGroupMember></ZoneGroup>
+<ZoneGroup Coordinator="RINCON_L01400" ID="RINCON_L01400:2">
+<ZoneGroupMember UUID="RINCON_L01400" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" ChannelMapSet="RINCON_L01400:LF,LF;RINCON_R01400:RF,RF"/>
+<ZoneGroupMember UUID="RINCON_R01400" Location="http://192.0.2.61:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" Invisible="1"/>
+</ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn rooms_are_main_units_only() {
+        let r = rooms_in(LAYOUT);
+        let names: Vec<(&str, &str)> = r.iter().map(|p| (p.room.as_str(), p.address.as_str())).collect();
+        assert_eq!(names, [("Living Room", "192.0.2.49"), ("Kitchen & Dining", "192.0.2.60")]);
+    }
+
+    #[test]
+    fn satellites_come_from_the_channel_map() {
+        assert_eq!(satellites(LAYOUT, "RINCON_BAR01400"), Some((true, false)));
+        assert_eq!(satellites(LAYOUT, "RINCON_L01400"), Some((false, false)), "a stereo pair is not surrounds");
+        assert_eq!(satellites(LAYOUT, "RINCON_NOPE"), None);
+        let full = r#"<ZoneGroupMember UUID="X" HTSatChanMapSet="X:LF,RF;S:SW;L:LR;R:RR"/>"#;
+        assert_eq!(satellites(full, "X"), Some((true, true)));
+    }
+
+    #[test]
+    fn addresses_from_locations() {
+        assert_eq!(address_of("http://192.0.2.49:1400/xml/device_description.xml").as_deref(), Some("192.0.2.49"));
+        assert_eq!(address_of("http://127.0.0.1:5555/xml/d.xml").as_deref(), Some("127.0.0.1:5555"));
+        assert_eq!(address_of("ftp://x/"), None);
+        assert_eq!(address_of("http:///x"), None);
+    }
+}

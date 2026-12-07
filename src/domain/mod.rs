@@ -1,0 +1,18 @@
+//! The domain: what a speaker's sound is made of and the rules around it,
+//! independent of how we talk to the speaker. No I/O in here: plain data,
+//! rules and maths, all of it tested without a network.
+
+pub mod format;
+pub mod player;
+pub mod profile;
+pub mod setting;
+pub mod state;
+
+#[cfg(feature = "measure")]
+pub mod measurement;
+
+pub use format::{AudioFormat, Family};
+pub use player::{choose, Choice, Media, Player};
+pub use profile::Sound;
+pub use setting::{Kind, Needs, Setting, Speech, Value};
+pub use state::{Capabilities, State, Trueplay};

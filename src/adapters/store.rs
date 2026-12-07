@@ -1,0 +1,362 @@
+//! The settings folder: the undo step, saved profiles, measurements and the
+//! speaker used last time, as small text files a person can read.
+//!
+//! Where it lives (`sonostune paths` prints it):
+//! * macOS: `~/Library/Application Support/sonostune`
+//! * Windows: `%APPDATA%\sonostune`
+//! * Linux and others: `$XDG_CONFIG_HOME/sonostune`, else `~/.config/sonostune`
+//!
+//! `SONOSTUNE_CONFIG` points it somewhere else (the tests use that).
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::app::ports::Store;
+use crate::domain::{profile, Player, Setting, Sound};
+use crate::R;
+
+pub struct FileStore {
+    dir: PathBuf,
+}
+
+pub fn config_dir() -> PathBuf {
+    match std::env::var_os("SONOSTUNE_CONFIG").filter(|v| !v.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => platform_dir(std::env::consts::OS, |k| std::env::var_os(k)),
+    }
+}
+
+/// The settings folder for `os`, given a way to read environment variables.
+pub fn platform_dir(os: &str, env: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    let var = |k: &str| env(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = || var("HOME").or_else(|| var("USERPROFILE")).unwrap_or_else(|| PathBuf::from("."));
+    let base = match os {
+        "macos" => home().join("Library").join("Application Support"),
+        "windows" => var("APPDATA").unwrap_or_else(|| home().join("AppData").join("Roaming")),
+        _ => var("XDG_CONFIG_HOME").filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config")),
+    };
+    base.join("sonostune")
+}
+
+/// Profile text: one `key=value` per line, `#` starts a comment.
+pub fn to_text(sound: &Sound) -> String {
+    sound.iter().map(|(s, v)| format!("{}={}\n", s.key(), v.text())).collect()
+}
+
+/// Lines that don't make sense (an unknown key, a garbled value) are skipped.
+pub fn from_text(txt: &str) -> Sound {
+    txt.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            let s = Setting::from_key(k)?;
+            Some((s, s.parse(v).ok()?))
+        })
+        .collect()
+}
+
+impl FileStore {
+    pub fn open() -> FileStore {
+        FileStore::at(config_dir())
+    }
+
+    pub fn at(dir: impl Into<PathBuf>) -> FileStore {
+        FileStore { dir: dir.into() }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    #[cfg(feature = "measure")]
+    fn sub(&self, name: &str) -> R<PathBuf> {
+        let d = self.dir.join(name);
+        fs::create_dir_all(&d).map_err(|e| format!("can't create the settings folder {}: {e}", d.display()))?;
+        Ok(d)
+    }
+
+    fn write(&self, path: PathBuf, text: &str) -> R<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()).into())
+    }
+
+    fn profile_path(&self, name: &str) -> R<PathBuf> {
+        profile::check_name(name)?;
+        Ok(self.dir.join("profiles").join(format!("{name}.kv")))
+    }
+
+    pub fn curves_dir(&self) -> PathBuf {
+        self.dir.join("curves")
+    }
+}
+
+impl Store for FileStore {
+    fn save_undo(&self, sound: &Sound) -> R<()> {
+        self.write(self.dir.join("undo.kv"), &to_text(sound))
+    }
+
+    fn load_undo(&self) -> R<Option<Sound>> {
+        Ok(fs::read_to_string(self.dir.join("undo.kv")).ok().map(|t| from_text(&t)).filter(|s| !s.is_empty()))
+    }
+
+    fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
+        self.write(self.profile_path(name)?, &to_text(sound))
+    }
+
+    fn load_profile(&self, name: &str) -> R<Option<Sound>> {
+        let Ok(path) = self.profile_path(name) else { return Ok(None) };
+        Ok(fs::read_to_string(path).ok().map(|t| from_text(&t)))
+    }
+
+    fn saved_profiles(&self) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(self.dir.join("profiles"))
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|e| e == "kv"))
+                    .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_by_key(|n| n.to_lowercase());
+        v
+    }
+
+    fn remember(&self, p: &Player) {
+        let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+        let line = format!("{}\t{}\t{}\n", clean(&p.address), clean(&p.uuid), clean(&p.room));
+        let _ = self.write(self.dir.join("speaker"), &line);
+    }
+
+    fn remembered(&self) -> Option<Player> {
+        let txt = fs::read_to_string(self.dir.join("speaker")).ok()?;
+        let mut f = txt.trim_end_matches('\n').splitn(3, '\t');
+        let (address, uuid, room) = (f.next()?, f.next()?, f.next().unwrap_or(""));
+        (!address.is_empty() && !uuid.is_empty()).then(|| Player { address: address.into(), uuid: uuid.into(), room: room.into() })
+    }
+}
+
+
+#[cfg(feature = "measure")]
+impl crate::app::ports::CurveStore for FileStore {
+    fn save_curve(&self, c: &crate::domain::measurement::Curve) -> R<PathBuf> {
+        let path = self.sub("curves")?.join(format!("trueplay-{}.csv", c.when));
+        self.write(path.clone(), &curve_csv::to_csv(c))?;
+        Ok(path)
+    }
+
+    fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve> {
+        let mut files: Vec<PathBuf> = fs::read_dir(self.curves_dir())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
+            .unwrap_or_default();
+        files.sort();
+        files.reverse();
+        files.iter().filter_map(|p| curve_csv::load(p).ok()).take(max).collect()
+    }
+}
+
+/// Measurements as CSV: comment lines for the conditions, then one row per band.
+#[cfg(feature = "measure")]
+pub mod curve_csv {
+    use std::collections::HashMap;
+    use std::fs;
+    use std::path::Path;
+
+    use crate::domain::measurement::{offset_of, Band, Curve};
+    use crate::R;
+
+    pub fn to_csv(c: &Curve) -> String {
+        let mut s = format!(
+            "# sonostune trueplay curve\n# when={}\n# vol={}\n# secs={}\n# pairs={}\n# mic={}\n# mic_sr={}\n# offset_db={:.2}\n",
+            c.when,
+            c.vol,
+            c.secs,
+            c.pairs,
+            c.mic.replace(['\n', '\r'], " "),
+            c.mic_sr,
+            c.offset_db
+        );
+        s += "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant\n";
+        for b in &c.bands {
+            s += &format!(
+                "{:.1},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{}\n",
+                b.hz,
+                b.on_db,
+                b.off_db,
+                b.diff_db,
+                c.shape(b),
+                b.ci_db,
+                b.null_db,
+                b.snr_db,
+                b.significant(c.offset_db) as u8
+            );
+        }
+        s
+    }
+
+    /// Read a saved curve (older one-pass files load too, without statistics).
+    pub fn load(path: &Path) -> R<Curve> {
+        let txt = fs::read_to_string(path)?;
+        let mut meta = HashMap::new();
+        let mut header: Vec<String> = Vec::new();
+        let mut bands = Vec::new();
+        for line in txt.lines() {
+            if let Some(m) = line.strip_prefix("# ") {
+                if let Some((k, v)) = m.split_once('=') {
+                    meta.insert(k.to_string(), v.to_string());
+                }
+                continue;
+            }
+            if header.is_empty() {
+                header = line.split(',').map(str::to_string).collect();
+                continue;
+            }
+            let cols: Vec<f64> = line.split(',').map(|v| v.parse().unwrap_or(f64::NAN)).collect();
+            let get = |name: &str| header.iter().position(|h| h == name).and_then(|i| cols.get(i).copied());
+            let (Some(hz), Some(on), Some(off)) =
+                (get("hz"), get("on_db").or(get("trueplay_on_db")), get("off_db").or(get("trueplay_off_db")))
+            else {
+                continue;
+            };
+            bands.push(Band {
+                hz,
+                on_db: on,
+                off_db: off,
+                diff_db: get("diff_db").unwrap_or(on - off),
+                null_db: get("null_db").unwrap_or(f64::NAN),
+                ci_db: get("ci95_db").unwrap_or(f64::NAN),
+                snr_db: get("snr_db").unwrap_or(f64::NAN),
+            });
+        }
+        if bands.is_empty() {
+            return Err(format!("no curve data in {}", path.display()).into());
+        }
+        let num = |k: &str| meta.get(k).and_then(|v| v.parse::<f64>().ok());
+        let when = num("when").map(|v| v as u64).unwrap_or_else(|| {
+            // older files: trueplay-<unix time>.csv
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.rsplit('-').next())
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0)
+        });
+        let offset_db = num("offset_db").unwrap_or_else(|| offset_of(&bands));
+        Ok(Curve {
+            bands,
+            offset_db,
+            pairs: num("pairs").unwrap_or(1.0) as usize,
+            secs: num("secs").unwrap_or(0.0),
+            vol: num("vol").unwrap_or(0.0) as i64,
+            mic: meta.get("mic").cloned().unwrap_or_else(|| "?".into()),
+            mic_sr: num("mic_sr").unwrap_or(0.0) as u32,
+            when,
+            file: Some(path.to_path_buf()),
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn csv_round_trips() {
+            let c = Curve {
+                bands: vec![
+                    Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 },
+                    Band { hz: 4000.0, on_db: -50.0, off_db: -53.0, diff_db: 3.0, null_db: 0.2, ci_db: 0.23, snr_db: 25.0 },
+                ],
+                offset_db: 0.5,
+                pairs: 3,
+                secs: 10.0,
+                vol: 12,
+                mic: "Test Mic".into(),
+                mic_sr: 48_000,
+                when: 1_700_000_000,
+                file: None,
+            };
+            let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
+            fs::write(&path, to_csv(&c)).unwrap();
+            let back = load(&path).unwrap();
+            let _ = fs::remove_file(&path);
+            assert_eq!(back.bands.len(), 2);
+            assert_eq!(back.pairs, 3);
+            assert_eq!(back.vol, 12);
+            assert_eq!(back.when, 1_700_000_000);
+            assert_eq!(back.mic, "Test Mic");
+            assert!((back.offset_db - 0.5).abs() < 1e-9);
+            assert!((back.bands[0].diff_db + 4.0).abs() < 1e-9);
+            assert!(back.bands[0].significant(back.offset_db));
+        }
+
+        #[test]
+        fn loads_the_old_single_pass_format() {
+            let path = std::env::temp_dir().join(format!("trueplay-1796640806-{}.csv", std::process::id()));
+            fs::write(&path, "hz,trueplay_on_db,trueplay_off_db,diff_db,shape_db,snr_db\n99.2,-50.0,-45.7,-4.3,-5.2,12.0\n")
+                .unwrap();
+            let c = load(&path).unwrap();
+            let _ = fs::remove_file(&path);
+            assert_eq!(c.bands.len(), 1);
+            assert!((c.bands[0].diff_db + 4.3).abs() < 1e-9);
+            assert!(!c.bands[0].significant(c.offset_db), "no null test = never significant");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{Speech, Value};
+
+    fn temp_store(tag: &str) -> FileStore {
+        let d = std::env::temp_dir().join(format!("sonostune-store-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        FileStore::at(d)
+    }
+
+    #[test]
+    fn profile_text_round_trips_and_skips_nonsense() {
+        let sound = vec![(Setting::Sub, Value::Level(4)), (Setting::Speech, Value::Speech(Speech::Off))];
+        let txt = format!("# a comment\n\n{}musicsurround=3\nbass=loud\n", to_text(&sound));
+        assert_eq!(from_text(&txt), sound);
+    }
+
+    #[test]
+    fn the_folder_follows_each_platforms_custom() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
+        };
+        let home = &[("HOME", "/home/x")];
+        assert_eq!(platform_dir("macos", env(home)), Path::new("/home/x/Library/Application Support/sonostune"));
+        assert_eq!(platform_dir("linux", env(home)), Path::new("/home/x/.config/sonostune"));
+        assert_eq!(platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "/cfg")])), Path::new("/cfg/sonostune"));
+        assert_eq!(
+            platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "relative")])),
+            Path::new("/home/x/.config/sonostune"),
+            "a relative XDG_CONFIG_HOME is ignored, as the spec says"
+        );
+        assert_eq!(platform_dir("windows", env(&[("APPDATA", "C:/Users/x/AppData/Roaming")])), Path::new("C:/Users/x/AppData/Roaming/sonostune"));
+    }
+
+    #[test]
+    fn profiles_undo_and_the_last_speaker_survive_a_restart() {
+        let s = temp_store("restart");
+        let sound = vec![(Setting::Sub, Value::Level(-2)), (Setting::Night, Value::On(true))];
+        s.save_profile("movie night", &sound).unwrap();
+        s.save_undo(&sound).unwrap();
+        let p = Player { address: "192.0.2.49".into(), uuid: "RINCON_A".into(), room: "Living\tRoom\n".into() };
+        s.remember(&p);
+        let again = FileStore::at(s.dir().to_path_buf());
+        assert_eq!(again.load_profile("movie night").unwrap(), Some(sound.clone()));
+        assert_eq!(again.load_undo().unwrap(), Some(sound));
+        assert_eq!(again.saved_profiles(), ["movie night"]);
+        let back = again.remembered().unwrap();
+        assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.0.2.49", "RINCON_A", "LivingRoom"));
+        assert!(again.save_profile("../escape", &vec![]).is_err());
+        assert_eq!(again.load_profile("../escape").unwrap(), None);
+        let _ = fs::remove_dir_all(s.dir());
+    }
+}

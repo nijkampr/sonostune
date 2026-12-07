@@ -1,0 +1,250 @@
+//! A real speaker over UPnP/SOAP on port 1400.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use super::discovery::{satellites, topology};
+use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
+use super::xml::{didl, escape, tag};
+use crate::app::ports::Speaker;
+use crate::domain::player::source_label;
+use crate::domain::*;
+use crate::R;
+
+pub struct UpnpSpeaker {
+    player: Player,
+    /// Which satellites the room has, and when we last asked. The layout is
+    /// a large document and rarely changes, so it isn't fetched on every read.
+    wired: Mutex<Option<(Instant, Option<Wired>)>>,
+}
+
+/// (a sub, surround speakers).
+type Wired = (bool, bool);
+
+/// How long a room layout is trusted before asking again.
+const LAYOUT_FOR: Duration = Duration::from_secs(30);
+
+impl UpnpSpeaker {
+    pub fn new(player: Player) -> Self {
+        UpnpSpeaker { player, wired: Mutex::new(None) }
+    }
+
+    /// (a sub, surrounds) from the room layout; None when it can't tell.
+    fn satellites(&self) -> Option<Wired> {
+        let mut cache = self.wired.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, known)) = *cache {
+            if at.elapsed() < LAYOUT_FOR {
+                return known;
+            }
+        }
+        let known = topology(&self.player.address).ok().and_then(|l| satellites(&l, &self.player.uuid));
+        *cache = Some((Instant::now(), known));
+        known
+    }
+
+    fn call(&self, svc: Service, action: &str, args: &str) -> R<String> {
+        soap(&self.player.address, svc, action, args)
+    }
+
+    fn int(&self, svc: Service, action: &str, args: &str, want: &str) -> R<i64> {
+        let b = self.call(svc, action, args)?;
+        tag(&b, want).and_then(|v| v.trim().parse().ok()).ok_or_else(|| format!("no <{want}> in the {action} reply").into())
+    }
+
+    /// One of the GetEQ settings; None when this speaker doesn't have it.
+    fn eq(&self, eqtype: &str) -> R<Option<i64>> {
+        let r = self.int(RENDER, "GetEQ", &format!("<InstanceID>0</InstanceID><EQType>{eqtype}</EQType>"), "CurrentValue");
+        absent_is_none(r)
+    }
+
+    fn set_eq(&self, eqtype: &str, v: i64) -> R<String> {
+        self.call(RENDER, "SetEQ", &format!("<InstanceID>0</InstanceID><EQType>{eqtype}</EQType><DesiredValue>{v}</DesiredValue>"))
+    }
+
+    fn now_playing(&self) -> R<String> {
+        let b = self.call(AVT, "GetPositionInfo", "<InstanceID>0</InstanceID>")?;
+        let meta = tag(&b, "TrackMetaData").unwrap_or_default();
+        let title = tag(&meta, "dc:title").unwrap_or_default();
+        let artist = tag(&meta, "dc:creator").or_else(|| tag(&meta, "r:streamContent")).unwrap_or_default();
+        Ok(match (title.is_empty(), artist.is_empty()) {
+            (false, false) => format!("{artist} · {title}"),
+            (false, true) => title,
+            _ => source_label(&tag(&b, "TrackURI").unwrap_or_default()),
+        })
+    }
+}
+
+/// A setting this speaker doesn't have (it answers a UPnP 401 or 402 fault)
+/// becomes None. Anything else (a timeout, a refused connection, a 501, a
+/// garbled reply) stays an error, so nobody ever shows, saves or undoes to a
+/// 0 that really meant "couldn't ask".
+fn absent_is_none<T>(r: R<T>) -> R<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if soap_error(e.as_ref()).is_some_and(|s| s.is_absent()) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// A refused write in words a person can act on.
+fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    let Some(s) = soap_error(e.as_ref()) else { return e };
+    let code = s.upnp.map(|c| format!(" (the speaker answered with error {c})")).unwrap_or_default();
+    match (setting, s.upnp) {
+        (Setting::Trueplay, Some(800)) => format!("{}{code}", setting.missing_hardware().unwrap_or_default()).into(),
+        _ if s.is_absent() => {
+            let why = setting.missing_hardware().unwrap_or_else(|| format!("this speaker has no {} setting", setting.name()));
+            format!("{why}{code}").into()
+        }
+        _ => e,
+    }
+}
+
+impl Speaker for UpnpSpeaker {
+    fn player(&self) -> &Player {
+        &self.player
+    }
+
+    fn read(&self) -> R<State> {
+        let master = "<InstanceID>0</InstanceID><Channel>Master</Channel>";
+        let zero = "<InstanceID>0</InstanceID>";
+        let mut st = State { volume: self.int(RENDER, "GetVolume", master, "CurrentVolume")?, ..Default::default() };
+        st.mute = absent_is_none(self.int(RENDER, "GetMute", master, "CurrentMute"))? == Some(1);
+        st.bass = absent_is_none(self.int(RENDER, "GetBass", zero, "CurrentBass"))?.unwrap_or(0);
+        st.treble = absent_is_none(self.int(RENDER, "GetTreble", zero, "CurrentTreble"))?.unwrap_or(0);
+        st.loudness = absent_is_none(self.int(RENDER, "GetLoudness", master, "CurrentLoudness"))? == Some(1);
+        let sub = self.eq("SubGain")?;
+        let surround = self.eq("SurroundLevel")?;
+        let height = self.eq("HeightChannelLevel")?;
+        let night = self.eq("NightMode")?;
+        let speech_on = self.eq("SpeechEnhanceEnabled")? == Some(1);
+        let dialog = self.eq("DialogLevel")?.unwrap_or(0);
+        st.sub = sub.unwrap_or(0);
+        st.surround = surround.unwrap_or(0);
+        st.height = height.unwrap_or(0);
+        st.night = night == Some(1);
+        st.speech = Speech::from_device(speech_on, dialog);
+
+        // a sub or surrounds count when they're really there; the room layout
+        // says so. Without a layout, a setting that answers is enough.
+        let (has_sub, has_surrounds) = self.satellites().unwrap_or((true, true));
+        st.caps = Capabilities {
+            sub: sub.is_some() && has_sub,
+            surrounds: surround.is_some() && has_surrounds,
+            height: height.is_some(),
+            tv: night.is_some(),
+        };
+
+        if let Ok(b) = self.call(RENDER, "GetRoomCalibrationStatus", zero) {
+            let avail = tag(&b, "RoomCalibrationAvailable").is_some_and(|v| v.trim() == "1");
+            let on = tag(&b, "RoomCalibrationEnabled").is_some_and(|v| v.trim() == "1");
+            st.trueplay = match (avail, on) {
+                (false, _) => Trueplay::NotTuned,
+                (true, true) => Trueplay::On,
+                (true, false) => Trueplay::Off,
+            };
+        }
+        st.format = self.input_format()?;
+        let on_off = |b: R<String>, t: &str| b.ok().and_then(|b| tag(&b, t)).map(|v| v.trim().eq_ignore_ascii_case("on"));
+        st.light = on_off(self.call(DEVICE, "GetLEDState", ""), "CurrentLEDState");
+        st.lock = on_off(self.call(DEVICE, "GetButtonLockState", ""), "CurrentButtonLockState");
+        st.transport = self.transport().unwrap_or_default();
+        st.now = self.now_playing().unwrap_or_default();
+        Ok(st)
+    }
+
+    fn write(&self, setting: Setting, value: Value) -> R<()> {
+        let uuid = &self.player.uuid;
+        let on = |b: bool| if b { "On" } else { "Off" };
+        let r = match (setting, value) {
+            (Setting::Volume, Value::Level(v)) => self.call(
+                RENDER,
+                "SetVolume",
+                &format!("<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>{v}</DesiredVolume>"),
+            ),
+            (Setting::Bass, Value::Level(v)) => {
+                self.call(RENDER, "SetBass", &format!("<InstanceID>0</InstanceID><DesiredBass>{v}</DesiredBass>"))
+            }
+            (Setting::Treble, Value::Level(v)) => {
+                self.call(RENDER, "SetTreble", &format!("<InstanceID>0</InstanceID><DesiredTreble>{v}</DesiredTreble>"))
+            }
+            (Setting::Loudness, Value::On(b)) => self.call(
+                RENDER,
+                "SetLoudness",
+                &format!("<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredLoudness>{}</DesiredLoudness>", b as u8),
+            ),
+            (Setting::Sub, Value::Level(v)) => self.set_eq("SubGain", v),
+            (Setting::Surround, Value::Level(v)) => self.set_eq("SurroundLevel", v),
+            (Setting::Height, Value::Level(v)) => self.set_eq("HeightChannelLevel", v),
+            (Setting::Night, Value::On(b)) => self.set_eq("NightMode", b as i64),
+            (Setting::Speech, Value::Speech(s)) => match s.dialog_level() {
+                None => self.set_eq("SpeechEnhanceEnabled", 0),
+                Some(level) => self.set_eq("DialogLevel", level).and_then(|_| self.set_eq("SpeechEnhanceEnabled", 1)),
+            },
+            (Setting::Light, Value::On(b)) => {
+                self.call(DEVICE, "SetLEDState", &format!("<DesiredLEDState>{}</DesiredLEDState>", on(b)))
+            }
+            (Setting::Lock, Value::On(b)) => self.call(
+                DEVICE,
+                "SetButtonLockState",
+                &format!("<DesiredButtonLockState>{}</DesiredButtonLockState>", on(b)),
+            ),
+            (Setting::Trueplay, Value::On(b)) => self.call(
+                RENDER,
+                "SetRoomCalibrationStatus",
+                &format!("<InstanceID>0</InstanceID><RoomCalibrationEnabled>{}</RoomCalibrationEnabled>", b as u8),
+            ),
+            (Setting::TvVolume, Value::TvVolume(None)) => {
+                self.call(DEVICE, "SetUseAutoplayVolume", &format!("<UseVolume>0</UseVolume><Source>{uuid}</Source>"))
+            }
+            (Setting::TvVolume, Value::TvVolume(Some(v))) => self
+                .call(DEVICE, "SetAutoplayVolume", &format!("<Volume>{v}</Volume><Source>{uuid}</Source>"))
+                .and_then(|_| self.call(DEVICE, "SetUseAutoplayVolume", &format!("<UseVolume>1</UseVolume><Source>{uuid}</Source>"))),
+            (s, v) => return Err(format!("{} can't be set to {}", s.name(), v.text()).into()),
+        };
+        r.map(|_| ()).map_err(|e| plain(setting, e))
+    }
+
+    fn input_format(&self) -> R<AudioFormat> {
+        let zi = self.call(DEVICE, "GetZoneInfo", "")?;
+        Ok(AudioFormat(tag(&zi, "HTAudioIn").and_then(|v| v.trim().parse().ok()).unwrap_or(0)))
+    }
+
+    fn media(&self) -> R<Media> {
+        let b = self.call(AVT, "GetMediaInfo", "<InstanceID>0</InstanceID>")?;
+        Ok(Media { uri: tag(&b, "CurrentURI").unwrap_or_default(), meta: tag(&b, "CurrentURIMetaData").unwrap_or_default() })
+    }
+
+    fn set_media(&self, m: &Media) -> R<()> {
+        self.call(
+            AVT,
+            "SetAVTransportURI",
+            &format!(
+                "<InstanceID>0</InstanceID><CurrentURI>{}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>",
+                escape(&m.uri),
+                escape(&m.meta)
+            ),
+        )?;
+        Ok(())
+    }
+
+    fn play_url(&self, url: &str, title: &str) -> R<()> {
+        self.set_media(&Media { uri: url.into(), meta: didl(title) })?;
+        self.play()
+    }
+
+    fn play(&self) -> R<()> {
+        self.call(AVT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")?;
+        Ok(())
+    }
+
+    fn stop(&self) -> R<()> {
+        self.call(AVT, "Stop", "<InstanceID>0</InstanceID>")?;
+        Ok(())
+    }
+
+    fn transport(&self) -> R<String> {
+        let b = self.call(AVT, "GetTransportInfo", "<InstanceID>0</InstanceID>")?;
+        Ok(tag(&b, "CurrentTransportState").unwrap_or_default())
+    }
+}

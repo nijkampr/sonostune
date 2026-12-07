@@ -1,0 +1,8 @@
+//! What a person touches: the command line and the window. Both call the
+//! same use cases in `app`.
+
+pub mod cli;
+#[cfg(feature = "gui")]
+pub mod gui;
+#[cfg(feature = "spectrum")]
+pub mod spectrum;

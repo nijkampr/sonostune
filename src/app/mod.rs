@@ -1,0 +1,13 @@
+//! The use cases: what a person can do with a speaker, written against the
+//! ports so they run the same over the network, in the window and in tests.
+
+pub mod connect;
+pub mod control;
+pub mod play;
+pub mod ports;
+
+#[cfg(feature = "measure")]
+pub mod measure;
+
+#[cfg(test)]
+pub(crate) mod fakes;

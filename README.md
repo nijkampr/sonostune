@@ -1,0 +1,203 @@
+<p align="center"><img src="docs/hero.svg" alt="sonostune: tune a Sonos speaker from your computer, and see what Trueplay changed in your room" width="880"></p>
+
+sonostune is a small Sonos client for your computer. It talks to the speaker directly on your own network, with no account, no cloud and no app store. You get one program with a window and a command line.
+
+What it does:
+
+- **Every sound setting** the speaker has. Settings for hardware you don't have stay hidden: if there is no sub, we hide the sub slider. The full list:
+  - volume, bass, treble and loudness
+  - sub level, surround level, and height level (the up-firing speakers for Dolby Atmos)
+  - night sound and speech enhancement
+  - the status light and the button lock
+  - Trueplay on or off
+  - the volume the speaker jumps to when the TV turns on
+- **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back.
+- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
+- **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this.
+- **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
+- **Play a file from this computer** on the speaker. It starts quickly because we serve it the way Sonos likes it.
+
+sonostune is not made by or affiliated with Sonos. Sonos and Trueplay are trademarks of Sonos, Inc.
+
+---
+
+## Getting it
+
+There are no ready-made downloads yet, so for now we build it on your computer. You need a terminal (on a Mac, open the **Terminal** app), and the first build takes about ten minutes.
+
+1. Install Rust from [rustup.rs](https://rustup.rs). It explains each step as it goes. On Windows it also asks for the Visual Studio C++ build tools; say yes. Close and reopen the terminal afterwards.
+2. On this page, choose **Code > Download ZIP**, unzip it, and open a terminal in the unzipped folder. On a Mac: type `cd ` (with a space) in Terminal, drag the folder onto the window, and press Enter.
+3. Run this and wait until it finishes. Lots of scrolling text is normal.
+
+```bash
+cargo install --path .
+```
+
+That puts the `sonostune` command on your computer. Type `sonostune` and press Enter to open the window.
+
+**On Linux** a few system packages are needed first. On Debian and Ubuntu:
+
+```bash
+sudo apt install libasound2-dev pkg-config
+```
+
+If the window still doesn't build, the [eframe README](https://github.com/emilk/egui/tree/master/crates/eframe) lists the packages for other distributions.
+
+---
+
+## First run
+
+Open the window with `sonostune`. We look for Sonos speakers on your network, which takes a few seconds, and then:
+
+- **one room found:** the window opens straight on that speaker.
+- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later.
+- **nothing found:** we say what to check, and you can type the speaker's address.
+
+If nothing is found, check these:
+
+1. **The speaker is on** and plugged in.
+2. **Same network.** Your computer has to be on the same Wi-Fi as the speaker. A guest network or a VPN keeps them apart.
+3. **Mac permission.** The first time, macOS asks whether sonostune may find devices on your local network. Click **Allow**. If you missed it: **System Settings > Privacy & Security > Local Network**, and switch on sonostune (or your terminal app).
+4. **Type the address.** The Sonos app shows it under **Settings > System > About My System**, something like `192.168.1.20`. Type it in the window, or run `sonostune use 192.168.1.20`.
+
+---
+
+## The command line
+
+Everything in the window also works from a terminal. Leave out the number and a setting shows its current value.
+
+```text
+sonostune                     open the window
+sonostune status              everything at once
+sonostune rooms               the rooms we can see
+sonostune use Kitchen         control this room from now on (a name or an address)
+sonostune --room Kitchen ...  one command for another room
+
+sonostune volume 20           0 to 100
+sonostune bass -2             -10 to 10, the same for treble and height
+sonostune sub 4               -15 to 15, the same for surround
+sonostune loudness on         on or off, the same for night, light and lock
+sonostune speech high         off, low, med, high or max
+sonostune trueplay off        switch Trueplay off and on to hear what it does
+sonostune tv-volume 30        the volume when the TV turns on, or off
+sonostune tv                  switch back to the TV
+
+sonostune film                a profile; also music, late and party
+sonostune save evening        save the current sound as a profile
+sonostune profile evening     apply it
+sonostune profiles            list them
+sonostune undo                put back the sound from before the last change
+
+sonostune watch               print each change of the TV audio format
+sonostune play song.flac      play a file from this computer
+sonostune say dinner is ready speak through the speaker (Mac only)
+sonostune measure             measure what Trueplay changed (see below)
+sonostune paths               where sonostune keeps its files
+```
+
+`sonostune --help` and `sonostune <command> --help` explain the rest.
+
+---
+
+## What did Trueplay change?
+
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit.
+
+<p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
+
+1. We listen to the quiet room for a few seconds, so we know its background noise.
+2. The speaker plays a steady soft hiss (pink noise).
+3. Underneath it, Trueplay switches **on, off, on, off**, 10 seconds each, while the microphone listens.
+4. Each pass is split into narrow frequency bands, from the deepest bass (50 Hz) to the highest treble (16.5 kHz), with the room's own noise taken out.
+5. **On minus off**, band by band, is the curve. The microphone colours the sound the same way in both, so that cancels out, and a laptop microphone does the job.
+6. **Real or noise.** Two passes with the same setting show how much the measurement wobbles by itself. A band only counts as a real change when it clearly beats that wobble, rises above the room noise, and is at least half a decibel. Those are drawn solid, the rest hollow. With around 50 bands, the odd band can still look real by chance, so trust the shape more than a single dot.
+
+(The curve in the picture is an illustration, not a real room.)
+
+**Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway.
+
+The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
+
+The results are saved as CSV files, so you can compare runs or open them in a spreadsheet. `sonostune paths` shows where.
+
+---
+
+## Where your settings live
+
+One folder holds everything we keep: the undo step, your profiles, your measurements and the room you picked.
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/sonostune` |
+| Windows | `%APPDATA%\sonostune` |
+| Linux | `~/.config/sonostune` |
+
+Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else.
+
+---
+
+## Playing files
+
+Sonos plays a file by fetching it from your computer over the network. For the file you pick, we run a tiny web server built for what Sonos is picky about:
+
+- **The size up front.** We always send the file's length, never in pieces, so the speaker starts sooner.
+- **Seeking works.** Requests for part of the file get exactly that part.
+- **The file as it is.** FLAC, MP3, WAV, AAC and AIFF go out untouched, nothing re-encoded.
+- **Only that file, only on your network.** The server listens only on the network that leads to the speaker, behind a link nobody can guess, and it stops when playback is replaced or sonostune closes.
+
+`sonostune play song.flac --timing` shows how many milliseconds the speaker took to start fetching.
+
+---
+
+## For developers
+
+### How it's built
+
+<p align="center"><img src="docs/architecture.svg" alt="Ports and adapters: the window and command line call the use cases in app; the domain sits inside; the speaker, settings folder, file server and microphone plug into the app's ports" width="880"></p>
+
+The code follows ports and adapters:
+
+```text
+src/
+  domain/      the settings catalogue, profiles, a speaker's state and hardware,
+               choosing a room, the measurement maths. No network, no files.
+  app/         the use cases: connect, change, undo, profiles, play, measure.
+               Written against the ports in app/ports.rs.
+  adapters/    the real world behind those ports: UPnP to the speaker, the
+               settings folder, the file server, the microphone.
+  ui/          the command line and the window. Both call the same use cases.
+```
+
+We borrow the domain-driven design vocabulary where it fits: value objects for settings, values and states, and use cases as application services. We leave out what a device client doesn't need, such as aggregates, repositories and domain events.
+
+The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1400 to talk to them, no async runtime and no XML library.
+
+### Build options
+
+| Feature | What it adds | On by default |
+|---|---|---|
+| `gui` | the window | yes |
+| `measure` | `sonostune measure` and the measure section in the window | yes |
+| `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal | no |
+
+`cargo install --path . --no-default-features` gives a command-line-only build with no window or audio libraries.
+
+### Testing
+
+```bash
+cargo test --all-features
+```
+
+- **The use cases** run against in-memory stand-ins for the speaker, the microphone and the settings folder. That covers undo, profiles, hidden hardware, picking a room, and every way a measurement can end: finished, stopped halfway, failed halfway, a crash inside, a silent microphone. Each one has to leave the speaker the way it found it.
+- **A fake Sonos speaker** (`tests/fake_device.rs`) runs on your own computer and speaks enough UPnP to stand in for a real one. It sends half its answers chunked and can be told to fail a single call. It checks that a missing setting is hidden, that a setting that fails to read fails the whole read (so undo never writes a value it never read), and that nonsense from the speaker is refused instead of read as 0.
+- **The file server** (`tests/streamer.rs`) over real sockets: never chunked, exact byte ranges, the right errors for other paths and methods, and the port freed when it stops.
+
+None of the tests touch a real speaker or your real settings folder.
+
+The pictures in `docs/` are drawn with the bundled fonts turned into outlines, so they look the same everywhere.
+
+---
+
+## License
+
+MIT, see [LICENSE](LICENSE). The fonts in `assets/fonts` are under the SIL Open Font License; their licences sit next to them.

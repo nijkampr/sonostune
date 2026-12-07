@@ -1,0 +1,441 @@
+//! End-to-end tests against a fake Sonos player on localhost.
+//!
+//! The fake speaks just enough UPnP/SOAP to stand in for a soundbar: it keeps
+//! state in a map, answers Get*/Set* actions, faults on unknown ones (like the
+//! real thing, with a UPnP errorCode), and sends some replies chunked, which is
+//! where an early version leaked hex chunk sizes into room names.
+//! Nothing here touches a real speaker or your real config.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use sonostune::adapters::store::FileStore;
+use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use sonostune::app::control;
+use sonostune::app::ports::{Network, Speaker};
+use sonostune::domain::{Family, Player, Speech, Trueplay};
+
+type Store = Arc<Mutex<HashMap<String, String>>>;
+
+struct Fake {
+    addr: String,
+    store: Store,
+}
+
+impl Fake {
+    fn start() -> Fake {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let mut map = defaults();
+        map.insert("Layout".into(), layout(&addr, true));
+        let store: Store = Arc::new(Mutex::new(map));
+        let s2 = store.clone();
+        thread::spawn(move || {
+            for (n, conn) in listener.incoming().flatten().enumerate() {
+                let st = s2.clone();
+                thread::spawn(move || serve(conn, &st, n % 2 == 1));
+            }
+        });
+        Fake { addr, store }
+    }
+    fn player(&self) -> Player {
+        UpnpNetwork.resolve(&self.addr).expect("find the fake")
+    }
+    fn speaker(&self) -> UpnpSpeaker {
+        UpnpSpeaker::new(self.player())
+    }
+    fn get(&self, k: &str) -> String {
+        self.store.lock().unwrap().get(k).cloned().unwrap_or_default()
+    }
+    fn set(&self, k: &str, v: &str) {
+        self.store.lock().unwrap().insert(k.into(), v.into());
+    }
+    fn unset(&self, k: &str) {
+        self.store.lock().unwrap().remove(k);
+    }
+}
+
+/// The room layout the fake reports: itself as the main unit, with a sub and
+/// two surrounds as hidden satellites (or none).
+fn layout(addr: &str, satellites: bool) -> String {
+    let map = if satellites { r#" HTSatChanMapSet="RINCON_FAKE01400:LF,RF;RINCON_SUB:SW;RINCON_L:LR;RINCON_R:RR""# } else { "" };
+    let sats = if satellites {
+        r#"<Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/>"#
+    } else {
+        ""
+    };
+    format!(
+        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"{map}>{sats}</ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+    )
+}
+
+fn defaults() -> HashMap<String, String> {
+    [
+        ("Volume", "12"),
+        ("Mute", "0"),
+        ("Bass", "1"),
+        ("Treble", "0"),
+        ("Loudness", "1"),
+        ("SubGain", "4"),
+        ("SurroundLevel", "0"),
+        ("HeightChannelLevel", "2"),
+        ("NightMode", "0"),
+        ("SpeechEnhanceEnabled", "0"),
+        ("DialogLevel", "2"),
+        ("RoomCalibrationEnabled", "1"),
+        ("RoomCalibrationAvailable", "1"),
+        ("HTAudioIn", "59"),
+        ("LEDState", "Off"),
+        ("ButtonLockState", "Off"),
+        ("TransportState", "PLAYING"),
+        ("TrackURI", "x-sonos-htastream:RINCON_FAKE01400:spdif"),
+        ("MediaURI", "x-sonos-htastream:RINCON_FAKE01400:spdif"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect()
+}
+
+fn inner(xml: &str, name: &str) -> Option<String> {
+    let a = xml.find(&format!("<{name}>"))? + name.len() + 2;
+    let b = xml[a..].find(&format!("</{name}>"))? + a;
+    Some(xml[a..b].to_string())
+}
+
+fn serve(conn: TcpStream, store: &Store, chunked: bool) {
+    let mut r = BufReader::new(conn.try_clone().unwrap());
+    let mut line = String::new();
+    if r.read_line(&mut line).is_err() {
+        return;
+    }
+    let (mut len, mut action) = (0usize, String::new());
+    loop {
+        let mut h = String::new();
+        if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
+            break;
+        }
+        let low = h.to_ascii_lowercase();
+        if let Some(v) = low.strip_prefix("content-length:") {
+            len = v.trim().parse().unwrap_or(0);
+        }
+        if low.starts_with("soapaction:") {
+            action = h.rsplit('#').next().unwrap_or("").trim().trim_matches('"').to_string();
+        }
+    }
+    let mut body = vec![0u8; len];
+    let _ = r.read_exact(&mut body);
+    let body = String::from_utf8_lossy(&body).to_string();
+
+    let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
+        (200, "<root><device><roomName>Fake Room</roomName><UDN>uuid:RINCON_FAKE01400</UDN></device></root>".to_string())
+    } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
+        // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
+        (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
+    } else {
+        match answer(&action, &body, &mut store.lock().unwrap()) {
+            Ok(inner) => (
+                200,
+                format!(
+                    r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:{action}Response xmlns:u="urn:x">{inner}</u:{action}Response></s:Body></s:Envelope>"#
+                ),
+            ),
+            Err(ec) => (
+                500,
+                format!(
+                    r#"<s:Envelope><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError><errorCode>{ec}</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>"#
+                ),
+            ),
+        }
+    };
+    let mut w = conn;
+    let status = if code == 200 { "200 OK" } else { "500 Internal Server Error" };
+    if chunked {
+        // split into small uneven chunks to exercise the de-chunker
+        let mut out = format!("HTTP/1.1 {status}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").into_bytes();
+        for piece in xml.as_bytes().chunks(23) {
+            out.extend(format!("{:x}\r\n", piece.len()).into_bytes());
+            out.extend_from_slice(piece);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+        let _ = w.write_all(&out);
+    } else {
+        let _ = w.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}", xml.len()).as_bytes());
+    }
+}
+
+/// The fake's brain: (action, request body) -> response inner XML, or a UPnP error code.
+fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<String, u16> {
+    let get = |s: &HashMap<String, String>, k: &str| s.get(k).cloned().ok_or(402u16);
+    let arg = |k: &str| inner(body, k).ok_or(402u16);
+    Ok(match action {
+        "GetVolume" => format!("<CurrentVolume>{}</CurrentVolume>", get(s, "Volume")?),
+        "GetMute" => format!("<CurrentMute>{}</CurrentMute>", get(s, "Mute")?),
+        "GetBass" => format!("<CurrentBass>{}</CurrentBass>", get(s, "Bass")?),
+        "GetTreble" => format!("<CurrentTreble>{}</CurrentTreble>", get(s, "Treble")?),
+        "GetLoudness" => format!("<CurrentLoudness>{}</CurrentLoudness>", get(s, "Loudness")?),
+        "GetEQ" => format!("<CurrentValue>{}</CurrentValue>", get(s, &arg("EQType")?)?),
+        "GetRoomCalibrationStatus" => format!(
+            "<RoomCalibrationEnabled>{}</RoomCalibrationEnabled><RoomCalibrationAvailable>{}</RoomCalibrationAvailable>",
+            get(s, "RoomCalibrationEnabled")?,
+            get(s, "RoomCalibrationAvailable")?
+        ),
+        "GetZoneInfo" => format!("<HTAudioIn>{}</HTAudioIn>", get(s, "HTAudioIn")?),
+        "GetLEDState" => format!("<CurrentLEDState>{}</CurrentLEDState>", get(s, "LEDState")?),
+        "GetButtonLockState" => format!("<CurrentButtonLockState>{}</CurrentButtonLockState>", get(s, "ButtonLockState")?),
+        "GetTransportInfo" => format!("<CurrentTransportState>{}</CurrentTransportState>", get(s, "TransportState")?),
+        "GetPositionInfo" => format!("<TrackURI>{}</TrackURI><TrackMetaData></TrackMetaData>", get(s, "TrackURI")?),
+        "GetZoneGroupState" => format!("<ZoneGroupState>{}</ZoneGroupState>", escape(&get(s, "Layout")?)),
+        "GetMediaInfo" => format!("<CurrentURI>{}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", escape(&get(s, "MediaURI")?)),
+        "SetAVTransportURI" => {
+            let uri = unescape(&arg("CurrentURI")?);
+            s.insert("TrackURI".into(), uri.clone());
+            s.insert("TransportState".into(), "STOPPED".into());
+            put(s, "MediaURI", uri)
+        }
+        "Play" => put(s, "TransportState", "PLAYING".into()),
+        "Stop" => put(s, "TransportState", "STOPPED".into()),
+        "SetVolume" => put(s, "Volume", arg("DesiredVolume")?),
+        "SetBass" => put(s, "Bass", arg("DesiredBass")?),
+        "SetTreble" => put(s, "Treble", arg("DesiredTreble")?),
+        "SetLoudness" => put(s, "Loudness", arg("DesiredLoudness")?),
+        "SetEQ" => {
+            let t = arg("EQType")?;
+            if !s.contains_key(&t) {
+                return Err(402);
+            }
+            put(s, &t, arg("DesiredValue")?)
+        }
+        "SetRoomCalibrationStatus" => {
+            if s.get("RoomCalibrationAvailable").map(String::as_str) != Some("1") {
+                return Err(800);
+            }
+            put(s, "RoomCalibrationEnabled", arg("RoomCalibrationEnabled")?)
+        }
+        "SetLEDState" => put(s, "LEDState", arg("DesiredLEDState")?),
+        "SetButtonLockState" => put(s, "ButtonLockState", arg("DesiredButtonLockState")?),
+        _ => return Err(401),
+    })
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+}
+
+fn put(s: &mut HashMap<String, String>, k: &str, v: String) -> String {
+    s.insert(k.to_string(), v);
+    String::new()
+}
+
+/// A settings folder of its own per test, so nothing touches your real one.
+fn store(tag: &str) -> FileStore {
+    let d: PathBuf = std::env::temp_dir().join(format!("sonostune-it-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    FileStore::at(d)
+}
+
+fn set(sp: &UpnpSpeaker, st: &FileStore, key: &str, raw: &str) {
+    control::change_text(sp, st, key, raw, false).unwrap_or_else(|e| panic!("{key} {raw}: {e}"));
+}
+
+#[test]
+fn the_fake_is_found_through_either_encoding() {
+    let f = Fake::start();
+    // every second connection is answered chunked; make sure we hit both
+    for _ in 0..2 {
+        let p = f.player();
+        assert_eq!(p.room, "Fake Room");
+        assert_eq!(p.uuid, "RINCON_FAKE01400");
+        assert_eq!(p.address, f.addr);
+    }
+}
+
+#[test]
+fn a_read_gets_every_setting() {
+    let f = Fake::start();
+    let st = f.speaker().read().unwrap();
+    assert_eq!(st.volume, 12);
+    assert_eq!(st.bass, 1);
+    assert_eq!(st.sub, 4);
+    assert_eq!(st.height, 2);
+    assert!(st.loudness);
+    assert!(!st.night);
+    assert_eq!(st.speech, Speech::Off);
+    assert_eq!(st.trueplay, Trueplay::On);
+    assert_eq!(st.format.family(), Family::Atmos);
+    assert_eq!(st.light, Some(false));
+    assert_eq!(st.transport, "PLAYING");
+    assert_eq!(st.now, "TV");
+    assert!(st.caps.sub && st.caps.surrounds && st.caps.height && st.caps.tv);
+}
+
+#[test]
+fn hardware_that_is_not_there_is_hidden_and_refused() {
+    let f = Fake::start();
+    f.set("Layout", &layout(&f.addr, false)); // no sub, no surrounds in the room
+    f.unset("HeightChannelLevel"); // and no up-firing drivers
+    let sp = f.speaker();
+    let st = sp.read().unwrap();
+    assert!(!st.caps.sub && !st.caps.surrounds && !st.caps.height);
+    let e = control::change_text(&sp, &store("hidden"), "sub", "5", true).unwrap_err().to_string();
+    assert!(e.contains("no sub"), "{e}");
+    assert_eq!(f.get("SubGain"), "4", "nothing written");
+}
+
+#[test]
+fn trueplay_reads_off_and_not_tuned() {
+    let f = Fake::start();
+    f.set("RoomCalibrationEnabled", "0");
+    assert_eq!(f.speaker().read().unwrap().trueplay, Trueplay::Off);
+    f.set("RoomCalibrationAvailable", "0");
+    assert_eq!(f.speaker().read().unwrap().trueplay, Trueplay::NotTuned);
+}
+
+#[test]
+fn changes_land_and_out_of_range_numbers_are_pulled_in() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("set"));
+    set(&sp, &st, "sub", "7");
+    assert_eq!(f.get("SubGain"), "7");
+    set(&sp, &st, "sub", "99");
+    assert_eq!(f.get("SubGain"), "15", "sub stops at +15");
+    set(&sp, &st, "volume", "150");
+    assert_eq!(f.get("Volume"), "100", "volume stops at 100");
+    set(&sp, &st, "bass", "-4");
+    assert_eq!(f.get("Bass"), "-4");
+    set(&sp, &st, "height", "-3");
+    assert_eq!(f.get("HeightChannelLevel"), "-3");
+    set(&sp, &st, "loudness", "off");
+    assert_eq!(f.get("Loudness"), "0");
+    set(&sp, &st, "night", "on");
+    assert_eq!(f.get("NightMode"), "1");
+    set(&sp, &st, "speech", "high");
+    assert_eq!((f.get("SpeechEnhanceEnabled").as_str(), f.get("DialogLevel").as_str()), ("1", "3"));
+    set(&sp, &st, "speech", "off");
+    assert_eq!(f.get("SpeechEnhanceEnabled"), "0");
+    set(&sp, &st, "trueplay", "off");
+    assert_eq!(f.get("RoomCalibrationEnabled"), "0");
+    set(&sp, &st, "light", "on");
+    assert_eq!(f.get("LEDState"), "On");
+    set(&sp, &st, "lock", "on");
+    assert_eq!(f.get("ButtonLockState"), "On");
+}
+
+#[test]
+fn refusals_explain_themselves() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("refuse"));
+    f.set("RoomCalibrationAvailable", "0");
+    let e = control::change_text(&sp, &st, "trueplay", "on", false).unwrap_err().to_string();
+    assert!(e.contains("Trueplay") && e.contains("800"), "{e}");
+    let e = control::change_text(&sp, &st, "speech", "loud", false).unwrap_err().to_string();
+    assert!(e.contains("off | low"), "{e}");
+}
+
+#[test]
+fn undo_puts_the_whole_previous_sound_back() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("undo"));
+    control::change_text(&sp, &st, "sub", "9", true).unwrap();
+    assert_eq!(f.get("SubGain"), "9");
+    control::undo(&sp, &st).unwrap();
+    assert_eq!(f.get("SubGain"), "4");
+    assert_eq!(f.get("Bass"), "1");
+    assert_eq!(f.get("HeightChannelLevel"), "2");
+    assert_eq!(f.get("RoomCalibrationEnabled"), "1");
+    assert_eq!(f.get("Volume"), "12");
+}
+
+#[test]
+fn profiles_built_in_and_saved() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("profiles"));
+    control::apply_profile(&sp, &st, "party").unwrap();
+    assert_eq!(f.get("SubGain"), "9");
+    assert_eq!(f.get("Bass"), "3");
+    control::undo(&sp, &st).unwrap();
+    assert_eq!(f.get("SubGain"), "4", "a profile is undoable too");
+
+    f.set("SubGain", "-2");
+    f.set("Treble", "3");
+    control::save_profile(&sp, &st, "test saved").unwrap();
+    f.set("SubGain", "0");
+    f.set("Treble", "0");
+    control::apply_profile(&sp, &st, "test saved").unwrap();
+    assert_eq!(f.get("SubGain"), "-2");
+    assert_eq!(f.get("Treble"), "3");
+    assert!(control::profiles(&st).contains(&("test saved".to_string(), true)));
+    assert!(control::apply_profile(&sp, &st, "does-not-exist").is_err());
+}
+
+#[test]
+fn switching_to_the_tv_and_reading_the_source_back() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    f.set("MediaURI", "x-rincon-queue:RINCON_FAKE01400#0");
+    control::select_tv(&sp).unwrap();
+    assert_eq!(f.get("MediaURI"), "x-sonos-htastream:RINCON_FAKE01400:spdif");
+    assert_eq!(f.get("TransportState"), "PLAYING");
+    assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri());
+}
+
+#[test]
+fn a_dead_address_fails_fast_instead_of_hanging() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    drop(l);
+    let t = std::time::Instant::now();
+    assert!(UpnpNetwork.resolve(&addr).is_err());
+    assert!(t.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_setting_that_cannot_be_read_fails_the_read_instead_of_reading_zero() {
+    let f = Fake::start();
+    f.set("fail:GetBass", "1");
+    let e = f.speaker().read().unwrap_err().to_string();
+    assert!(e.contains("GetBass"), "the failing read names itself: {e}");
+}
+
+#[test]
+fn a_setting_the_speaker_does_not_have_reads_as_absent() {
+    let f = Fake::start();
+    f.unset("HeightChannelLevel"); // GetEQ now faults 402, like a speaker without up-firing drivers
+    let st = f.speaker().read().expect("a missing setting is not a failed read");
+    assert_eq!(st.height, 0);
+    assert!(!st.caps.height);
+    assert_eq!(st.sub, 4);
+}
+
+#[test]
+fn a_flaky_read_never_turns_into_an_undo_full_of_zeros() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("flaky"));
+    control::change_text(&sp, &st, "sub", "9", true).unwrap(); // good undo step: sub 4, bass 1
+    f.set("fail:GetBass", "1");
+    control::change_text(&sp, &st, "sub", "7", true).unwrap(); // can't read bass: keeps the old step
+    f.unset("fail:GetBass");
+    control::undo(&sp, &st).unwrap();
+    assert_eq!(f.get("SubGain"), "4");
+    assert_eq!(f.get("Bass"), "1", "undo must not write a bass of 0 it never read");
+}
+
+#[test]
+fn garbage_numbers_are_refused_not_read_as_zero() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("garbage"));
+    let e = control::change_text(&sp, &st, "volume", "loud", false).unwrap_err().to_string();
+    assert!(e.contains("number"), "{e}");
+    assert_eq!(f.get("Volume"), "12", "a typo must not mute the room");
+    assert!(control::change_text(&sp, &st, "sub", "lots", false).is_err());
+    assert_eq!(f.get("SubGain"), "4");
+}
