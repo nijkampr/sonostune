@@ -1,16 +1,23 @@
 version: 2
 updates:
+  # a new release waits a week before we take it: most hijacked packages are
+  # caught and pulled within days
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       crates:
         patterns: ["*"]
+  # actions are pinned to a commit; Dependabot moves the pin and the comment
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

@@ -81,7 +81,16 @@ impl FileStore {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()).into())
+        // write a copy next to it, then swap it in: a crash or a full disk
+        // halfway never leaves a saved profile empty or cut short
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, text)
+            .and_then(|_| fs::rename(&tmp, &path))
+            .map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                let folder = path.parent().unwrap_or(&path).display();
+                format!("can't save {}: {e}. Check that you can write to {folder} and that the disk isn't full, then try again.", path.display()).into()
+            })
     }
 
     fn profile_path(&self, name: &str) -> R<PathBuf> {
@@ -166,7 +175,7 @@ pub mod curve_csv {
     use std::fs;
     use std::path::Path;
 
-    use crate::domain::measurement::{offset_of, Band, Curve};
+    use crate::domain::measurement::{offset_of, room_db, Band, Curve};
     use crate::R;
 
     pub fn to_csv(c: &Curve) -> String {
@@ -180,10 +189,12 @@ pub mod curve_csv {
             c.mic_sr,
             c.offset_db
         );
-        s += "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant\n";
+        s += "# on_db and off_db are band averages, so with pink noise they fall about 3 dB per octave.\n";
+        s += "# room_on_db and room_off_db add that back (relative to 1 kHz): the room's response, flat when the room is.\n";
+        s += "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant,room_on_db,room_off_db\n";
         for b in &c.bands {
             s += &format!(
-                "{:.1},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{}\n",
+                "{:.1},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.1},{},{:.2},{:.2}\n",
                 b.hz,
                 b.on_db,
                 b.off_db,
@@ -192,7 +203,9 @@ pub mod curve_csv {
                 b.ci_db,
                 b.null_db,
                 b.snr_db,
-                b.significant(c.offset_db) as u8
+                b.significant(c.offset_db) as u8,
+                room_db(b.hz, b.on_db),
+                room_db(b.hz, b.off_db)
             );
         }
         s
@@ -279,7 +292,10 @@ pub mod curve_csv {
                 file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
-            fs::write(&path, to_csv(&c)).unwrap();
+            let csv = to_csv(&c);
+            // 4 kHz is two octaves up: +6.02 dB, so -53 reads as -46.98
+            assert!(csv.lines().any(|l| l.starts_with("4000.0,") && l.ends_with(",-43.98,-46.98")), "{csv}");
+            fs::write(&path, csv).unwrap();
             let back = load(&path).unwrap();
             let _ = fs::remove_file(&path);
             assert_eq!(back.bands.len(), 2);
@@ -358,6 +374,13 @@ mod tests {
         let back = again.remembered().unwrap();
         assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.0.2.49", "RINCON_A", "LivingRoom"));
         assert!(again.save_profile("../escape", &vec![]).is_err());
+
+        // saving again replaces the file whole and leaves no scraps behind
+        let louder = vec![(Setting::Sub, Value::Level(3))];
+        again.save_profile("movie night", &louder).unwrap();
+        assert_eq!(again.load_profile("movie night").unwrap(), Some(louder));
+        let left: Vec<_> = fs::read_dir(again.dir().join("profiles")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["movie night.kv"]);
         assert_eq!(again.load_profile("../escape").unwrap(), None);
         let _ = fs::remove_dir_all(s.dir());
     }
