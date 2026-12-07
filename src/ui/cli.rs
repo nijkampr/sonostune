@@ -1004,12 +1004,7 @@ fn measure_cmd(
     let sp = speaker(room)?;
     // automatic profiles would change the sound in the middle of the measurement: hold the room's
     // lock while measuring, so none start, and don't measure while another sonostune runs them
-    let _auto_lock = store.lock_auto(&sp.player().uuid)?.ok_or_else(|| {
-        format!(
-            "Automatic profiles are running for {} in another sonostune, and they would change the sound during the measurement. Close that one (Ctrl-C), then measure.",
-            clean_text(&sp.player().room)
-        )
-    })?;
+    let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room), false)?;
     let st = sp.read()?;
     if let Err(b) = preflight(&st, &sp.player().room, force) {
         let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };

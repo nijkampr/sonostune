@@ -441,6 +441,25 @@ pub fn already_running(room: &str) -> String {
     format!("Another sonostune is already running automatic profiles for {room}. Close it, then try again.")
 }
 
+/// What a person is told when a measurement can't start because automatic profiles run elsewhere.
+pub fn cant_measure(room: &str) -> String {
+    format!("Automatic profiles are running for {room} in another sonostune, and they would change the sound during the measurement. Close that one (Ctrl-C there, or switch it off in its window), then measure.")
+}
+
+/// Before a measurement: keep automatic profiles out of it. With our own loop running in this
+/// window (`own_loop`), that loop pauses and no lock is needed (None). Otherwise the room's lock is
+/// taken, so no loop can start during the measurement, and is held until the guard is dropped. If
+/// another sonostune holds it, that one would change the sound mid-measurement: refuse, in plain words.
+pub fn measure_guard(store: &dyn Store, uuid: &str, room: &str, own_loop: bool) -> R<Option<Box<dyn Send>>> {
+    if own_loop {
+        return Ok(None);
+    }
+    match store.lock_auto(uuid)? {
+        Some(guard) => Ok(Some(guard)),
+        None => Err(cant_measure(room).into()),
+    }
+}
+
 /// The loop on a thread of its own, for the window. Dropping it, or `finish`, stops
 /// the loop and waits a moment for the sound to be put back.
 pub struct Handle {
@@ -1021,6 +1040,37 @@ mod tests {
         assert_eq!(w.during, Some(0), "not a single write while it was paused");
         assert!(said.iter().any(|m| m.starts_with("Switched")), "it carried on afterwards: {said:?}");
         assert_eq!(sp.state().sub, 4, "and put back on the way out");
+    }
+
+    #[test]
+    fn a_measurement_keeps_automatic_profiles_out_and_is_refused_while_another_sonostune_runs_them() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        let (uuid, room) = (sp.player().uuid.clone(), "Fake Room");
+        // nothing runs: the measurement holds the room, so a loop that starts meanwhile is turned away
+        let guard = measure_guard(&*store, &uuid, room, false).unwrap().expect("the lock is taken");
+        with_rules(&store, &["tv film"]);
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let during = loop_for(&sp, &store, None, said.clone());
+        let t = Instant::now();
+        while !during.refused() && t.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(5));
+        }
+        assert!(during.refused(), "no loop starts while a measurement runs");
+        drop(during);
+        drop(guard);
+        // another sonostune runs the rules: this one must not measure
+        let other = loop_for(&sp, &store, None, Arc::default());
+        let t = Instant::now();
+        while store.lock_auto(&uuid).unwrap().is_some() && t.elapsed() < Duration::from_secs(2) {
+            sleep(Duration::from_millis(2));
+        }
+        let e = measure_guard(&*store, &uuid, room, false).err().expect("refused").to_string();
+        assert_eq!(e, cant_measure(room));
+        assert!(e.contains("another sonostune") && e.contains("then measure"), "{e}");
+        // with this window's own loop running, it just pauses (no lock needed)
+        assert!(measure_guard(&*store, &uuid, room, true).unwrap().is_none());
+        drop(other);
+        assert!(measure_guard(&*store, &uuid, room, false).unwrap().is_some(), "free again");
     }
 
     #[test]

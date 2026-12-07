@@ -21,6 +21,7 @@ use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
 use crate::domain::compare::{Comparison, Which, WOBBLE_LINES};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
+use crate::domain::now::clean_text;
 use crate::domain::State;
 use crate::R;
 
@@ -45,6 +46,8 @@ pub struct Room {
     rx: Option<Receiver<Progress>>,
     cancel: Option<Arc<AtomicBool>>,
     close_after: bool,
+    /// Why a measurement didn't start (automatic profiles run in another sonostune).
+    refusal: Option<String>,
     log: String,
     tz: i64,
 }
@@ -90,7 +93,16 @@ impl Room {
         })
     }
 
-    fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>) {
+    fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, own_loop: bool) {
+        // keep automatic profiles out of the noise: pause our own loop, or hold the room's lock
+        let guard = match crate::app::auto::measure_guard(&FileStore::open(), &sp.player().uuid, &clean_text(&sp.player().room), own_loop) {
+            Ok(g) => g,
+            Err(e) => {
+                self.refusal = Some(e.to_string());
+                return;
+            }
+        };
+        self.refusal = None;
         let o = Opts { force: self.force, ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -101,6 +113,7 @@ impl Room {
         self.log = "starting".into();
         let (sp, ctx) = (sp.clone(), ctx.clone());
         thread::spawn(move || {
+            let _guard = guard;
             let (tx2, c2) = (tx.clone(), ctx.clone());
             let mut log = move |m: &str| {
                 let _ = tx2.send(Progress::Log(m.to_string()));
@@ -113,7 +126,7 @@ impl Room {
         });
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<UpnpSpeaker>, st: &State) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<UpnpSpeaker>, st: &State, own_loop: bool) {
         let ctx = ui.ctx().clone();
         section(ui, "room", Some(mono("what trueplay changed")));
         self.chart(ui);
@@ -141,6 +154,7 @@ impl Room {
             if primary(ui, "measure the room", false).clicked() {
                 self.confirm = true;
                 self.force = false;
+                self.refusal = None;
             }
             return;
         }
@@ -176,13 +190,18 @@ impl Room {
                         ui.checkbox(&mut self.force, "measure anyway");
                     }
                 }
+                if let Some(why) = &self.refusal {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
+                }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.add_enabled_ui(blocked.is_none(), |ui| primary(ui, "play the noise", true)).inner.clicked() {
-                        self.start(&ctx, sp);
+                        self.start(&ctx, sp, own_loop);
                     }
                     if toggle(ui, "cancel", false).clicked() {
                         self.confirm = false;
+                        self.refusal = None;
                     }
                 });
             });

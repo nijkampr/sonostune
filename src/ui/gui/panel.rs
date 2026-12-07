@@ -526,7 +526,7 @@ impl Session {
             });
             #[cfg(feature = "measure")]
             if let Some(st) = &self.state {
-                self.room.ui(ui, &self.sp, st);
+                self.room.ui(ui, &self.sp, st, self.autopilot.is_some());
             }
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
