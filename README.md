@@ -122,6 +122,8 @@ sonostune undo                put back the sound from before the last change
 sonostune watch               print each change of the TV audio format
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
+sonostune group Kitchen       this room plays together with Kitchen
+sonostune ungroup             this room plays on its own again
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune play song.flac      play a file from this computer
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
@@ -136,7 +138,7 @@ sonostune paths               where sonostune keeps its files
 
 ## What did Trueplay change?
 
-Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start, because the noise would play in all of them. Ungroup it in the Sonos app first.
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start, because the noise would play in all of them. Run `sonostune ungroup` first, or press **leave group** in the window.
 
 <p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
 
@@ -225,24 +227,40 @@ The longest is 23 hours and 59 minutes. Setting a new time replaces the old one.
 
 ---
 
+## Grouping rooms
+
+`sonostune group Kitchen` makes the room you control play together with Kitchen. If Kitchen is already in a group, you join that group. `sonostune ungroup` takes the room out of its group again. Each command says what the group looks like afterwards, for example "Living Room now plays together with Kitchen."
+
+```
+sonostune --room "Living Room" group Kitchen
+sonostune ungroup
+```
+
+We refuse and say why when you name the room itself, a room that isn't on the network, or a room you already play with. `ungroup` on a room that is alone does nothing and says so. If a change fails, we say we aren't sure and tell you how the room is grouped now.
+
+Joining makes a room play what the other room plays. A soundbar that was on the TV loses the TV sound while it is grouped. Run `sonostune ungroup`, then `sonostune tv`, to get it back.
+
+In the window, a line under the room name shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
+
 ## Roadmap and known limitations
 
 **Done**
 
-- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Ungroup it in the Sonos app first.
+- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Run `sonostune ungroup` first, or press **leave group** in the window.
 - **Folders and playlists.** `play` takes a folder or an `.m3u` / `.m3u8` file, with `--shuffle`, in the command line and the window ([#2](https://github.com/nijkampr/sonostune/issues/2)).
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
+- **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 
 **Next**
 
+- **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't ungroup and regroup by hand ([#29](https://github.com/nijkampr/sonostune/issues/29)).
 - **The speaker's own queue.** `play` already plays a folder or `.m3u` playlist track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)). Next comes loading the same list into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
 
 **Ideas**
 
 - **Compare two measurements.** Put two saved measurements side by side, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
-- **Group and ungroup rooms** from sonostune, so measuring a grouped room doesn't need a trip to the Sonos app ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 - **Live updates.** The window and `now` change the moment the track does, instead of every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 

@@ -11,7 +11,7 @@ use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
-use crate::app::control;
+use crate::app::{control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::playback::{self, Action};
@@ -167,6 +167,13 @@ enum Cmd {
         time: String,
     },
 
+    /// Play together with another room: the selected room joins it
+    Group {
+        /// The room to join, for example "Kitchen"
+        other_room: String,
+    },
+    /// Leave the group and play on this room's own
+    Ungroup,
     /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
     Sleep {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
@@ -352,6 +359,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             do_action(room, Action::Seek(seek_time(&time)?))?
         }
 
+        Cmd::Group { other_room } => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+            println!("{}", grouping::group(&sp, &rooms, &other_room)?);
+        }
+        Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
             println!(
