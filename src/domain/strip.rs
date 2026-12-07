@@ -87,6 +87,13 @@ pub fn track_key(n: &NowPlaying) -> (String, String) {
     (n.uri.clone(), n.title.clone())
 }
 
+/// The source a speaker refused a sleep timer for, kept only while that source
+/// still plays: the sleep button stays hidden until the source changes, then
+/// comes back (and the speaker is asked again).
+pub fn still_refused(refused: Option<Source>, now: &Source) -> Option<Source> {
+    refused.filter(|s| s == now)
+}
+
 /// What the strip shows right after a seek, before the speaker confirms it:
 /// the track at that time, never past its end.
 pub fn after_seek(n: &NowPlaying, to: Duration) -> NowPlaying {
@@ -360,6 +367,22 @@ mod tests {
         // a different problem replaces the old one
         show_read_problem(&mut status, &mut said, Some("still can't"));
         assert_eq!(status, Some(Status::read_problem("still can't")));
+    }
+
+    #[test]
+    fn a_refused_sleep_timer_hides_the_button_until_the_source_changes() {
+        // nothing refused: the button shows
+        assert_eq!(still_refused(None, &Source::Tv), None);
+        // refused for the TV: still hidden while the TV plays
+        assert_eq!(still_refused(Some(Source::Tv), &Source::Tv), Some(Source::Tv));
+        // the source changed: it is back, and stays back if the TV returns
+        let back = still_refused(Some(Source::Tv), &Source::Spotify);
+        assert_eq!(back, None);
+        assert_eq!(still_refused(back, &Source::Tv), None);
+        // a room following another is its own source per room
+        let kitchen = Source::Following("RINCON_K".into());
+        assert_eq!(still_refused(Some(kitchen.clone()), &Source::Following("RINCON_O".into())), None);
+        assert_eq!(still_refused(Some(kitchen.clone()), &kitchen), Some(kitchen));
     }
 
     trait TapTitle {

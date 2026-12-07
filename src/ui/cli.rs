@@ -168,7 +168,8 @@ enum Cmd {
 
     /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
     Sleep {
-        #[arg(allow_hyphen_values = true)]
+        // a minus sign stays a value, so our own message can explain it; "--room" is still the room
+        #[arg(allow_negative_numbers = true)]
         time: Option<String>,
     },
 
@@ -898,8 +899,16 @@ mod tests {
         assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "1h30m"));
         assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
         assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "-5"), "-5 reaches our own message");
+        assert!(crate::domain::sleep::parse("-5").unwrap_err().starts_with("Couldn't read \"-5\""));
+        let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"), "--room is the room, not the time");
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: None })));
         let c = Cli::try_parse_from(["sonostune", "sleep", "30m", "--room", "Den"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "30m"));
+        let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den", "off"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }
