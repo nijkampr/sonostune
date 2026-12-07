@@ -69,6 +69,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # a version bump without its changelog bullets fails here, not at release time
+      - name: CHANGELOG.md has this version
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if ! awk -v want="$version" '
+            /^## / { if (found) exit; split(substr($0, 4), a, " "); if (a[1] == want) found = 1; next }
+            found && /^- / { text = 1 }
+            END { exit !text }
+          ' CHANGELOG.md; then
+            echo "CHANGELOG.md has no bullet under \"## $version\". Add this version's section before merging." >&2
+            exit 1
+          fi
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
