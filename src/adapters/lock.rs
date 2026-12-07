@@ -18,16 +18,17 @@ static HELD_HERE: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 /// Held while the loop for one room runs; dropping it lets the next one start.
 struct RoomLock {
     /// The lock lives as long as this file is open.
-    _file: File,
+    file: Option<File>,
     id: String,
 }
 
 impl Drop for RoomLock {
     fn drop(&mut self) {
-        if let Ok(mut held) = HELD_HERE.lock() {
-            if let Some(set) = held.as_mut() {
-                set.remove(&self.id);
-            }
+        // let go of the file and forget the room under one hold of the mutex, so `take` never sees one without the other
+        let mut held = HELD_HERE.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.file.take());
+        if let Some(set) = held.as_mut() {
+            set.remove(&self.id);
         }
     }
 }
@@ -45,17 +46,15 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
         .truncate(false)
         .open(&path)
         .map_err(|e| format!("can't open {}: {e}. Check that you can write to that folder, then try again.", path.display()))?;
+    let id = format!("{}/{safe}", dir.display());
+    let mut held = HELD_HERE.lock().unwrap_or_else(|e| e.into_inner());
     match file.try_lock() {
         Ok(()) => {
-            let id = format!("{}/{safe}", dir.display());
-            if let Ok(mut held) = HELD_HERE.lock() {
-                held.get_or_insert_with(HashSet::new).insert(id.clone());
-            }
-            Ok(LockOutcome::Got(Box::new(RoomLock { _file: file, id })))
+            held.get_or_insert_with(HashSet::new).insert(id.clone());
+            Ok(LockOutcome::Got(Box::new(RoomLock { file: Some(file), id })))
         }
         Err(TryLockError::WouldBlock) => {
-            let id = format!("{}/{safe}", dir.display());
-            let here = HELD_HERE.lock().is_ok_and(|h| h.as_ref().is_some_and(|s| s.contains(&id)));
+            let here = held.as_ref().is_some_and(|s| s.contains(&id));
             Ok(if here { LockOutcome::HeldHere } else { LockOutcome::HeldElsewhere })
         }
         Err(TryLockError::Error(e)) => Err(format!("can't lock {}: {e}", path.display()).into()),
@@ -68,6 +67,14 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::path::PathBuf;
 
+    /// A child process briefly shares the open lock files of the moment it is spawned, so the test that
+    /// spawns one must not run alongside the tests that drop a lock and take it again.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sonostune-lock-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -76,6 +83,7 @@ mod tests {
 
     #[test]
     fn a_second_loop_for_the_same_room_is_refused_and_another_room_is_not() {
+        let _serial = serial();
         let d = dir("refuse");
         let first = take(&d, "RINCON_A").unwrap().got().expect("the first one gets it");
         assert!(matches!(take(&d, "RINCON_A").unwrap(), LockOutcome::HeldHere), "held, and by this very process");
@@ -86,21 +94,16 @@ mod tests {
 
     #[test]
     fn dropping_the_lock_lets_the_next_one_in() {
+        let _serial = serial();
         let d = dir("release");
         drop(take(&d, "RINCON_A").unwrap().got().unwrap());
-        // another test may be spawning a child at this very moment, and the child briefly shares our open file
-        let t = std::time::Instant::now();
-        let mut again = take(&d, "RINCON_A").unwrap().got();
-        while again.is_none() && t.elapsed() < std::time::Duration::from_secs(2) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            again = take(&d, "RINCON_A").unwrap().got();
-        }
-        assert!(again.is_some());
+        assert!(take(&d, "RINCON_A").unwrap().got().is_some());
         let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
     fn the_lock_is_let_go_of_when_the_holding_thread_ends() {
+        let _serial = serial();
         let d = dir("thread");
         let d2 = d.clone();
         std::thread::spawn(move || {
@@ -143,6 +146,7 @@ mod tests {
 
     #[test]
     fn the_lock_is_let_go_of_when_the_holding_process_dies() {
+        let _serial = serial();
         let d = dir("process");
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["adapters::lock::tests::child_process_that_holds_the_lock", "--exact", "--nocapture", "--test-threads=1"])
