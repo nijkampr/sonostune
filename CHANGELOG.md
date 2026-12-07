@@ -23,6 +23,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Better
 
+- **Playing to a room in a group.** If the room you pick plays together with others, `play` (a file, a folder, a favourite, a playlist, `--queue` and `--add`) and `say` now go to the room that leads the group, so the whole group plays it and nobody is taken out of the group. We say so: "Playing in Living Room and Kitchen." `--queue` uses the leader's queue instead of refusing, and the question names the leader's room. The window does the same.
 - **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next. A file with something that isn't a number in it, or that is far too big, is refused instead of read.
 
 ## 0.2.0 (2026-12-07)

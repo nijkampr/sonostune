@@ -9,7 +9,7 @@ use super::library;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
 use super::xml::{didl, didl_track, escape, tag};
 use crate::adapters::fileserver::mime_for;
-use crate::app::ports::{QueueSpeaker, Speaker};
+use crate::app::ports::{Network, QueueSpeaker, Speaker};
 use crate::domain::library::Page;
 use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
@@ -44,6 +44,14 @@ type Wired = (bool, bool);
 
 /// How long a room layout is trusted before asking again.
 const LAYOUT_FOR: Duration = Duration::from_secs(30);
+
+/// The speaker to ask to play something directly: the room that leads the
+/// group when `picked` plays together with others, else `picked` itself. With
+/// the sentence to say when more than one room will play it. See `app::leader`.
+pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Option<String>)> {
+    let l = crate::app::leader::lead(net, &picked)?;
+    Ok(if l.player == picked.player { (picked, l.together) } else { (UpnpSpeaker::new(l.player), l.together) })
+}
 
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {

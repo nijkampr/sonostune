@@ -70,7 +70,10 @@ impl FakeSpeaker {
     }
     /// Like `new`, in a room with this name.
     pub fn with_room(room: &str) -> Self {
-        let player = Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() };
+        Self::with_player(Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() })
+    }
+    /// Like `new`, for this player (to have several rooms in one test).
+    pub fn with_player(player: Player) -> Self {
         let state = State {
             volume: 12,
             bass: 1,
