@@ -34,6 +34,8 @@ pub struct FakeSpeaker {
     changes: Mutex<Vec<String>>,
     fail_group_change: AtomicBool,
     fail_coordinator: AtomicBool,
+    /// The rooms this speaker's layout lists; None: it can't say.
+    layout: Mutex<Option<Vec<Player>>>,
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
@@ -74,7 +76,10 @@ impl FakeSpeaker {
     }
     /// Like `new`, in a room with this name.
     pub fn with_room(room: &str) -> Self {
-        let player = Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() };
+        Self::with_player(Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() })
+    }
+    /// Like `new`, for this player (to have several rooms in one test).
+    pub fn with_player(player: Player) -> Self {
         let state = State {
             volume: 12,
             bass: 1,
@@ -107,6 +112,7 @@ impl FakeSpeaker {
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
             fail_coordinator: AtomicBool::new(false),
+            layout: Mutex::new(None),
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
@@ -170,6 +176,10 @@ impl FakeSpeaker {
     /// The group changes that were made, in order ("join RINCON_X", "leave").
     pub fn changes(&self) -> Vec<String> {
         self.changes.lock().unwrap().clone()
+    }
+    /// The rooms this speaker's own layout lists.
+    pub fn set_layout_rooms(&self, rooms: Vec<Player>) {
+        *self.layout.lock().unwrap() = Some(rooms);
     }
     /// The group's coordinator can't be found in the layout.
     pub fn fail_coordinator(&self, on: bool) {
@@ -492,6 +502,9 @@ impl Speaker for FakeSpeaker {
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
+    fn layout_rooms(&self) -> R<Vec<Player>> {
+        self.layout.lock().unwrap().clone().ok_or_else(|| "GetZoneGroupState failed (HTTP 500)".into())
+    }
     fn join(&self, coordinator_uuid: &str) -> R<()> {
         if self.fail_group_change.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
@@ -785,6 +798,34 @@ impl Drop for FakeServedList {
     fn drop(&mut self) {
         self.1.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// A fake speaker that more than one owner can hold, for a test that hands a
+/// room to code that opens speakers for itself and then looks at what happened.
+impl Speaker for Arc<FakeSpeaker> {
+    fn player(&self) -> &Player { (**self).player() }
+    fn read(&self) -> R<State> { (**self).read() }
+    fn write(&self, s: Setting, v: Value) -> R<()> { (**self).write(s, v) }
+    fn input_format(&self) -> R<AudioFormat> { (**self).input_format() }
+    fn media(&self) -> R<Media> { (**self).media() }
+    fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
+    fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
+    fn play(&self) -> R<()> { (**self).play() }
+    fn resume(&self) -> R<()> { (**self).resume() }
+    fn stop(&self) -> R<()> { (**self).stop() }
+    fn transport(&self) -> R<String> { (**self).transport() }
+    fn now_playing(&self) -> R<NowPlaying> { (**self).now_playing() }
+    fn pause(&self) -> R<()> { (**self).pause() }
+    fn next(&self) -> R<()> { (**self).next() }
+    fn previous(&self) -> R<()> { (**self).previous() }
+    fn seek(&self, to: Duration) -> R<()> { (**self).seek(to) }
+    fn grouped_with(&self) -> R<Vec<String>> { (**self).grouped_with() }
+    fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
+    fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
+    fn join(&self, c: &str) -> R<()> { (**self).join(c) }
+    fn leave(&self) -> R<()> { (**self).leave() }
+    fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
+    fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }
 }
 
 /// Tags made from the file name: "Artist of <name>" and a 3 minute length.

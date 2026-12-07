@@ -26,8 +26,9 @@ use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
-use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
+use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Handle};
+use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
@@ -217,7 +218,10 @@ impl Session {
                 // the list that is playing, asked about once a second
                 let mut list: Option<ListPlayer> = None;
                 // lists in the speaker's queue that we keep serving; each is asked about once a second too
-                let mut queues: Vec<QueuePlayer> = Vec::new();
+                // each with the room it was sent to: the one that leads the group, when the room we picked is a member
+                let mut queues: Vec<(QueuePlayer, Arc<UpnpSpeaker>)> = Vec::new();
+                // the room the list plays on, which is watched and stopped
+                let mut list_sp = sp.clone();
                 let mut asked = Instant::now();
                 loop {
                     let cmd = if list.is_some() || !queues.is_empty() {
@@ -236,10 +240,10 @@ impl Session {
                         if asked.elapsed() >= Duration::from_secs(1) {
                             asked = Instant::now();
                             if let Some(l) = list.as_mut() {
-                                let step = l.poll(&*sp, &LocalServer, Instant::now());
+                                let step = l.poll(&*list_sp, &LocalServer, Instant::now());
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                             }
-                            poll_queues(&mut queues, &sp, &sharing, &status_tx, &ctx);
+                            poll_queues(&mut queues, &sharing, &status_tx, &ctx);
                         }
                         continue;
                     };
@@ -250,39 +254,43 @@ impl Session {
                             listing.store(false, Ordering::SeqCst);
                             let started = playlist::load(&path, None).and_then(|found| {
                                 let left = found.left_out();
-                                ListPlayer::start(&*sp, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left))
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                                ListPlayer::start(&*lead, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left, lead, together))
                             });
-                            started.map(|(l, first, left)| {
-                                list = Some(l);
+                            started.map(|(l, first, left, lead, together)| {
+                                (list, list_sp) = (Some(l), lead);
                                 listing.store(true, Ordering::SeqCst);
                                 asked = Instant::now();
-                                [first.say(), left].into_iter().flatten().collect::<Vec<_>>().join(". ")
+                                [first.say(), left, together].into_iter().flatten().collect::<Vec<_>>().join(". ")
                             })
                         }
                         Cmd::Queue(path, mode, agreed) => playlist::load(&path, None)
                             .and_then(|found| {
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.queue().or_else(|| who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
                                 if mode == Mode::Replace && !agreed {
-                                    if let Some(replacing) = queue::prepare(&*sp, mode, false)? {
+                                    if let Some(replacing) = queue::prepare(&*lead, mode, false)? {
                                         let _ = ask_tx.send(QueueAsk { path: path.clone(), notice: replacing.notice() });
                                         return Ok(None);
                                     }
                                 }
                                 let left = found.left_out();
-                                let q = queue::load(&*sp, &LocalServer, &FileTags, &found.tracks, mode)?;
+                                let q = queue::load(&*lead, &LocalServer, &FileTags, &found.tracks, mode)?;
                                 let said = q.started();
                                 if mode == Mode::Replace {
                                     // the queue is ours now: what played before is gone, and so are the old lists
                                     (serving, list, queues) = (None, None, Vec::new());
                                     listing.store(false, Ordering::SeqCst);
                                 }
-                                queues.push(q);
+                                queues.push((q, lead));
                                 sharing.store(queues.len(), Ordering::SeqCst);
                                 asked = Instant::now();
-                                Ok(Some([Some(said), left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
+                                Ok(Some([Some(said), together, left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
                             })
                             .map(Option::unwrap_or_default),
                         Cmd::StopSharing => {
-                            let said = queues.iter_mut().map(QueuePlayer::stop_sharing).next();
+                            let said = queues.iter_mut().map(|(q, _)| q.stop_sharing()).next();
                             queues.clear();
                             sharing.store(0, Ordering::SeqCst);
                             Ok(said.unwrap_or_default())
@@ -290,7 +298,7 @@ impl Session {
                         Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
                             Some(l) => {
                                 let now = Instant::now();
-                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*sp, &LocalServer, now) } else { l.previous(&*sp, &LocalServer, now) };
+                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*list_sp, &LocalServer, now) } else { l.previous(&*list_sp, &LocalServer, now) };
                                 asked = Instant::now();
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                                 continue;
@@ -305,11 +313,14 @@ impl Session {
                             .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
-                        Cmd::Play(path) => play_file(&*sp, &LocalServer, &path).map(|served| {
-                            list = None;
-                            listing.store(false, Ordering::SeqCst);
-                            serving = Some(served);
-                            format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+                        Cmd::Play(path) => direct(&sp).and_then(|(lead, who)| {
+                            play_file(&*lead, &LocalServer, &path).map(|served| {
+                                list = None;
+                                listing.store(false, Ordering::SeqCst);
+                                serving = Some(served);
+                                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                who.playing(&name).unwrap_or_else(|| format!("playing {name}"))
+                            })
                         }),
                     };
                     let _ = status_tx.send(res.map_err(|e| e.to_string()));
@@ -1037,10 +1048,18 @@ impl Session {
     }
 }
 
+/// The speaker to ask to play something directly: the room that leads the
+/// group when `sp` plays together with others (asking a member would take it
+/// out of the group), else `sp` itself. With who plays, for the line to say.
+pub(super) fn direct(sp: &Arc<UpnpSpeaker>) -> crate::R<(Arc<UpnpSpeaker>, Lead)> {
+    let (lead, who) = leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?;
+    Ok(if lead.player() == sp.player() { (sp.clone(), who) } else { (Arc::new(lead), who) })
+}
+
 /// Ask each list in the speaker's queue what it sees; one that is over is dropped (and stops being served).
-fn poll_queues(queues: &mut Vec<QueuePlayer>, sp: &UpnpSpeaker, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
+fn poll_queues(queues: &mut Vec<(QueuePlayer, Arc<UpnpSpeaker>)>, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
     let mut said = Vec::new();
-    queues.retain_mut(|q| match q.poll(sp) {
+    queues.retain_mut(|(q, sp)| match q.poll(&**sp) {
         Ok(step) => {
             said.extend(q.say(&step).map(Ok));
             !step.is_over()
