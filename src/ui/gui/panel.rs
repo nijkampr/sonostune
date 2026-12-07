@@ -125,6 +125,40 @@ fn check_by_hand(measuring: bool) -> &'static str {
     }
 }
 
+/// The question for the person who asks to close twice while the speaker is being put back:
+/// `Some(true)` close anyway, `Some(false)` keep waiting.
+pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
+    let mut choice = None;
+    egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, ACCENT_DEEP)).corner_radius(2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(mono("the speaker isn't back yet").color(ACCENT));
+        ui.add(egui::Label::new(RichText::new(format!("Close anyway? {}", check_by_hand(measuring))).color(PAPER)).wrap());
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if toggle(ui, "keep waiting", false).clicked() {
+                choice = Some(false);
+            }
+            if toggle(ui, "close anyway", false).clicked() {
+                choice = Some(true);
+            }
+        });
+    });
+    ui.add_space(6.0);
+    choice
+}
+
+/// The person chose to close with the speaker not back: nothing waits any more, and the terminal says what to check.
+pub fn close_anyway(ctx: &egui::Context, measuring: bool) {
+    QUIT_ANYWAY.store(true, Ordering::SeqCst);
+    let _ = writeln!(std::io::stderr(), "sonostune closed before the speaker was back. {}", check_by_hand(measuring));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+}
+
+/// Did the person choose to close anyway?
+pub fn quit_anyway() -> bool {
+    QUIT_ANYWAY.load(Ordering::SeqCst)
+}
+
 pub struct Session {
     pub sp: Arc<UpnpSpeaker>,
     state: Option<State>,
@@ -534,11 +568,16 @@ impl Session {
         if let Some(m) = self.room.drain(ctx) {
             self.status = Some(Status::action(m));
         }
+        // the question is about a wait that is over now (the stop finished, or the sound is back)
+        if !self.closing && !self.stopping() {
+            self.quit_asked = false;
+        }
         if self.closing {
             if self.sound_pending() {
                 ctx.request_repaint_after(Duration::from_millis(200));
             } else {
                 self.closing = false;
+                self.quit_asked = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -563,25 +602,12 @@ impl Session {
     /// The choice shown when closing is asked a second time: keep waiting, or close with the speaker not back.
     fn quit_dialog(&mut self, ui: &mut egui::Ui) {
         let measuring = self.measuring();
-        egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, ACCENT_DEEP)).corner_radius(2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(mono("the speaker isn't back yet").color(ACCENT));
-            ui.add(egui::Label::new(RichText::new(format!("Close anyway? {}", check_by_hand(measuring))).color(PAPER)).wrap());
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if toggle(ui, "keep waiting", false).clicked() {
-                    self.quit_asked = false;
-                }
-                if toggle(ui, "close anyway", false).clicked() {
-                    QUIT_ANYWAY.store(true, Ordering::SeqCst);
-                    let _ = writeln!(std::io::stderr(), "sonostune closed before the speaker was back. {}", check_by_hand(measuring));
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-        });
-        ui.add_space(6.0);
+        match quit_dialog(ui, measuring) {
+            Some(true) => close_anyway(ui.ctx(), measuring),
+            Some(false) => self.quit_asked = false,
+            None => {}
+        }
     }
-
     fn edit(&mut self, s: Setting, v: Value) {
         let now = Instant::now();
         self.last_edit = now;

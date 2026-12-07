@@ -55,6 +55,34 @@ pub fn run(room: Option<String>) -> R<()> {
     Ok(())
 }
 
+/// What closing does about a room we switched away from, which may still be putting its sound back.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Leftover {
+    /// Nothing to wait for (or the person said to close anyway): closing goes through.
+    Go,
+    /// Closing was asked: hold it, say the sound is going back, and close when it is.
+    Hold,
+    /// Holding already, nothing asked now.
+    Keep,
+    /// Closing was asked again: ask whether to close anyway.
+    Ask,
+    /// Held earlier and it is over (back, or taken over by the window that opened since): close now.
+    CloseNow,
+}
+
+fn leftover(asked: bool, pending: bool, waiting: bool, quit_anyway: bool) -> Leftover {
+    if quit_anyway {
+        return Leftover::Go;
+    }
+    match (pending, waiting, asked) {
+        (false, true, _) => Leftover::CloseNow,
+        (false, false, _) | (true, false, false) => Leftover::Go,
+        (true, false, true) => Leftover::Hold,
+        (true, true, true) => Leftover::Ask,
+        (true, true, false) => Leftover::Keep,
+    }
+}
+
 /// What a stop signal means for the window.
 #[derive(Debug, PartialEq, Eq)]
 enum Signal {
@@ -131,8 +159,10 @@ enum Phase {
 struct App {
     /// Set when the program is told to stop (Ctrl-C, SIGTERM, the terminal closing): handled in `logic`.
     signal: Arc<AtomicBool>,
-    /// Closing was asked while a room we left was still putting its sound back.
-    leftover_asked: bool,
+    /// Closing was asked while a room we left was still putting its sound back: the window waits, then closes.
+    leftover_waiting: bool,
+    /// Closing was asked a second time meanwhile: the window asks whether to close anyway.
+    leftover_quit_asked: bool,
     phase: Phase,
     /// What someone typed on the problem page.
     address: String,
@@ -172,7 +202,7 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "sonostune: couldn't set up Ctrl-C ({e}). Close the window to put the speaker back, not the terminal.");
         }
-        App { signal, leftover_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
     }
 }
 
@@ -182,28 +212,26 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let signalled = self.signal.swap(false, Ordering::SeqCst);
         let asked = ctx.input(|i| i.viewport().close_requested());
-        let hold = match &mut self.phase {
+        let wants_out = asked || signalled;
+        let mut hold = match &mut self.phase {
             Phase::Ready(s) => {
                 s.logic(ctx);
-                (asked || signalled) && s.close_requested(ctx)
+                wants_out && s.close_requested(ctx)
             }
-            _ => {
-                // a room we left may still be putting its sound back: wait for it, the second time you ask you mean it
-                let hold = (asked || signalled) && !self.leftover_asked && panel::last_loop_pending();
-                if hold {
-                    self.leftover_asked = true;
-                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
-                } else if asked && self.leftover_asked {
-                    let _ = writeln!(std::io::stderr(), "sonostune closed before the speaker was back. Check the volume, bass, treble and the other sound settings in the Sonos app.");
-                }
-                hold
-            }
+            _ => false,
         };
-        if self.leftover_asked && !matches!(self.phase, Phase::Ready(_)) {
-            if panel::last_loop_pending() {
+        // a room we left may still be putting its sound back, whatever the window shows now
+        let step = if hold { Leftover::Go } else { leftover(wants_out, panel::last_loop_pending(), self.leftover_waiting, panel::quit_anyway()) };
+        match step {
+            Leftover::Go => self.leftover_waiting = false,
+            Leftover::Hold | Leftover::Keep | Leftover::Ask => {
+                self.leftover_waiting = true;
+                hold |= step != Leftover::Keep;
+                self.leftover_quit_asked = step == Leftover::Ask || (self.leftover_quit_asked && step == Leftover::Keep);
                 ctx.request_repaint_after(std::time::Duration::from_millis(200));
-            } else {
-                self.leftover_asked = false;
+            }
+            Leftover::CloseNow => {
+                (self.leftover_waiting, self.leftover_quit_asked) = (false, false);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -236,8 +264,15 @@ impl eframe::App for App {
                 };
             }
         }
-        if self.leftover_asked {
+        if self.leftover_waiting {
             ui.label(RichText::new(panel::CLOSING).color(ACCENT));
+            if self.leftover_quit_asked {
+                match panel::quit_dialog(ui, false) {
+                    Some(true) => panel::close_anyway(&ctx, false),
+                    Some(false) => self.leftover_quit_asked = false,
+                    None => {}
+                }
+            }
         }
         let mut next = None;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
@@ -450,6 +485,28 @@ mod tests {
         tx.send(3).unwrap();
         drop(tx);
         assert_eq!(take_all(&rx), (vec![3], true), "what it said before it went is kept");
+    }
+
+    #[test]
+    fn closing_after_switching_room_waits_for_the_old_loop_and_then_closes() {
+        // switch room: the old loop is still putting the sound back; nobody asked to close yet
+        assert_eq!(leftover(false, true, false, false), Leftover::Go);
+        // close: held
+        assert_eq!(leftover(true, true, false, false), Leftover::Hold);
+        // nothing asked meanwhile (the discovery runs, the loop works): keep waiting
+        assert_eq!(leftover(false, true, true, false), Leftover::Keep);
+        // the loop is done, or the new window took it over (discovery finished): close, whatever screen is showing
+        assert_eq!(leftover(false, false, true, false), Leftover::CloseNow);
+        assert_eq!(leftover(true, false, true, false), Leftover::CloseNow);
+        // nothing held, nothing pending: closing just goes through
+        assert_eq!(leftover(true, false, false, false), Leftover::Go);
+    }
+
+    #[test]
+    fn closing_a_second_time_asks_and_close_anyway_stops_all_waiting() {
+        assert_eq!(leftover(true, true, true, false), Leftover::Ask);
+        assert_eq!(leftover(true, true, true, true), Leftover::Go, "chosen: close now, and on_exit does not wait either");
+        assert_eq!(leftover(false, true, true, true), Leftover::Go);
     }
 
     #[test]

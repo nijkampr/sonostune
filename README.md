@@ -33,7 +33,13 @@ Download the file for your computer from the [latest release](https://github.com
 
 **Windows** (`sonostune-windows.zip`): unzip it and double-click `sonostune.exe`. If Windows SmartScreen warns about an unknown app, click **More info**, then **Run anyway**. A black console window opens next to the app; leave it open, it closes with the app.
 
-**Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`.
+**Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`. It needs a few system libraries that most desktops already have. If it won't start, install them. On Debian and Ubuntu:
+
+```bash
+sudo apt install libasound2 libgtk-3-0 libxkbcommon0
+```
+
+**Firewall.** Playing a file from your computer, live updates and some other things need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. On Windows the question pops up the first time, in a Windows Defender Firewall window: tick **Private networks** and click **Allow access**. On a Mac, open **System Settings > Network > Firewall**, click **Options**, and make sure sonostune is on the list with **Allow incoming connections**. On Linux with `ufw` or another firewall, allow incoming connections from your home network. If a file starts and then the speaker stays quiet, the firewall is the first thing to check.
 
 ### Checking your download
 
@@ -62,7 +68,7 @@ cargo install --path .
 
 That puts the `sonostune` command on your computer. Type `sonostune` and press Enter to open the window.
 
-**On Linux** a few system packages are needed first. On Debian and Ubuntu:
+**On Linux** a few more system packages are needed first (these are the ones for building; the list for just running it is under [Getting it](#getting-it)). On Debian and Ubuntu:
 
 ```bash
 sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
@@ -91,9 +97,14 @@ If nothing is found, check these:
 
 Everything in the window also works from a terminal. Leave out the number and a setting shows its current value. Add `--json` for output a script can read ([more](#for-scripts-and-home-automation)).
 
-With the Mac app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with:
+**Running commands.** The examples below say `sonostune`. That works once the command is somewhere your terminal looks for programs, which is already so after `cargo install`. From a download:
+
+- **Windows:** open the unzipped folder, click the address bar, type `powershell` and press Enter. Then run commands as `.\sonostune.exe status`. To type just `sonostune` from any folder, add the folder to your Path (search for "environment variables" in the Start menu).
+- **Linux:** in the folder you unpacked it in, run `./sonostune status`. To type just `sonostune`, move the file to `~/.local/bin` (create that folder if it isn't there).
+- **Mac:** with the app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with the two lines below. The first makes the folder, which newer Macs don't have yet; it is harmless if it exists.
 
 ```bash
+sudo mkdir -p /usr/local/bin
 sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/sonostune
 ```
 
@@ -138,7 +149,7 @@ sonostune play --favourite 2  play a favourite by number or name (also --playlis
 sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
 sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
 sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
-sonostune say dinner is ready speak through the speaker (Mac only)
+sonostune say dinner is ready speak through the speaker (needs a Mac)
 sonostune measure             measure what Trueplay changed (see below)
 sonostune compare             what changed between your two newest measurements (see below)
 sonostune paths               where sonostune keeps its files
@@ -196,7 +207,7 @@ One folder holds everything we keep: the undo step, your profiles, your measurem
 | Windows | `%APPDATA%\sonostune` |
 | Linux | `~/.config/sonostune` |
 
-Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else.
+Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else. If your computer has no home folder (some servers and containers), sonostune says so and saves nothing until you set `SONOSTUNE_CONFIG`. Files you edit by hand, like profiles and `auto.txt`, can be saved in Notepad: the invisible mark it adds at the start is ignored.
 
 ---
 

@@ -319,7 +319,7 @@ fn run(
     let served = host.serve_bytes("pink.wav", wav, &sp.player().address)?;
     sp.play_url(served.url(), "sonostune test noise")?;
     if !wait_playing(sp, Duration::from_secs(8)) {
-        return Err("The speaker didn't start playing the test noise. Check that it is on and on the same Wi-Fi, then try again.".into());
+        return Err("The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.".into());
     }
     nap(o.lead, cancel);
 

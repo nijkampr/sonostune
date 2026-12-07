@@ -31,7 +31,7 @@ pub fn change_text(sp: &dyn Speaker, store: &dyn Store, key: &str, raw: &str, un
 
 /// Put back the sound from before the last change.
 pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
-    let sound = store.load_undo()?.ok_or("nothing to undo yet")?;
+    let sound = store.load_undo()?.ok_or("There is nothing to undo yet. Undo puts back the sound from before your last change, so change something first.")?;
     let failed = write_all(sp, &sound);
     Ok(report("put back the sound from before the last change".into(), &failed))
 }
@@ -80,7 +80,7 @@ pub fn profiles(store: &dyn Store) -> Vec<(String, bool)> {
 pub fn select_tv(sp: &dyn Speaker) -> R<String> {
     let st = sp.read()?;
     if !st.caps.tv {
-        return Err("this speaker has no TV input".into());
+        return Err("This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.".into());
     }
     sp.set_media(&Media { uri: sp.player().tv_uri(), meta: String::new() })?;
     sp.play()?;
@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn nothing_to_undo_says_so() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        assert!(undo(&sp, &store).unwrap_err().to_string().contains("nothing to undo"));
+        assert!(undo(&sp, &store).unwrap_err().to_string().contains("change something first"));
     }
 
     #[test]
@@ -193,6 +193,6 @@ mod tests {
         assert!(select_tv(&sp).is_ok());
         assert!(sp.media().unwrap().uri.starts_with("x-sonos-htastream:"));
         sp.edit(|s| s.caps = Capabilities { tv: false, ..s.caps });
-        assert!(select_tv(&sp).unwrap_err().to_string().contains("no TV input"));
+        assert!(select_tv(&sp).unwrap_err().to_string().contains("choose the source in the Sonos app"));
     }
 }

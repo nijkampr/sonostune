@@ -244,7 +244,8 @@ impl AutoFile {
 
     pub fn from_text(txt: &str) -> AutoFile {
         let mut f = AutoFile::default();
-        for line in txt.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        // Notepad can save a file with an invisible mark at the start; it would hide the first line
+        for line in txt.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             match line.split_whitespace().collect::<Vec<_>>().as_slice() {
                 ["switch", "on"] => f.on = true,
                 ["switch", "off"] => f.on = false,
