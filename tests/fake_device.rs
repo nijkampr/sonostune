@@ -1161,7 +1161,7 @@ mod measuring {
         let before = f.store.lock().unwrap().clone();
         for force in [false, true] {
             let e = try_measure(&f.speaker(), force);
-            assert_eq!(e, "Fake Room is grouped with Kitchen. Run sonostune ungroup (or press leave group in the window) first, then try again.");
+            assert_eq!(e, "Fake Room is grouped with Kitchen. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.");
         }
         assert_eq!(*f.store.lock().unwrap(), before, "no volume, Trueplay, source or play state was touched");
     }

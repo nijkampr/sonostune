@@ -287,6 +287,8 @@ pub struct Opts {
     pub pairs: usize,
     /// Measure even if the TV is sending audio or music is playing.
     pub force: bool,
+    /// The room may leave its group for the measurement; it goes back at the end.
+    pub ungroup: bool,
     /// Seconds to wait after each Trueplay switch.
     pub settle: f64,
     /// Seconds of noise before the first pass, while the speaker gets going.
@@ -295,7 +297,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { vol: None, secs: 10.0, pairs: 3, force: false, settle: 0.8, lead: 2.5 }
+        Opts { vol: None, secs: 10.0, pairs: 3, force: false, ungroup: false, settle: 0.8, lead: 2.5 }
     }
 }
 

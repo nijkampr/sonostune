@@ -7,6 +7,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::ports::{CurveStore, MediaHost, Microphone, Speaker};
+use super::regroup;
+use super::retry::retry;
 use crate::domain::measurement::{
     analyze, measurement_volume, needs_play, noise_seconds, offset_of, pink, restore_target, rms_db, wav_bytes, Curve,
     Opts, NFFT, WAV_SR,
@@ -25,6 +27,34 @@ Then try again.";
 const TOO_QUIET: &str = "The microphone barely heard the test noise in one of the passes, so the result would \
 be meaningless. Check that the speaker is playing and the microphone is not covered, then try again.";
 
+/// The room is grouped and the person didn't say it may leave its group (or it joined one since we looked).
+#[derive(Debug)]
+pub struct StillGrouped(pub String);
+
+impl std::fmt::Display for StillGrouped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StillGrouped {}
+
+/// The measurement ran (it is in `curve` when it finished and was saved) but the group is not back:
+/// the text says which rooms to join again and how.
+#[derive(Debug)]
+pub struct GroupNotBack {
+    pub curve: Option<Curve>,
+    said: String,
+}
+
+impl std::fmt::Display for GroupNotBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said)
+    }
+}
+
+impl std::error::Error for GroupNotBack {}
+
 /// The error when a measurement is stopped on purpose.
 pub const STOPPED: &str = "stopped before the end, so nothing was saved";
 
@@ -34,6 +64,8 @@ pub struct Blocked {
     pub why: String,
     /// True when it's only about something playing: `--force` measures anyway.
     pub can_force: bool,
+    /// True when it's only about the group: the room may leave it for the measurement and go back.
+    pub can_ungroup: bool,
 }
 
 /// The noise would play in every room of the group, so we don't start.
@@ -43,16 +75,17 @@ fn grouped_why(room: &str, mates: &[String]) -> String {
         [one] => one.clone(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     };
-    format!("{room} is grouped with {names}. Run sonostune ungroup (or press leave group in the window) first, then try again.")
+    format!("{room} is grouped with {names}. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.")
 }
 
 /// Don't play noise over something someone is listening to, or measure
-/// something that isn't there. `room` is the name of the room being measured.
-pub fn preflight(st: &State, room: &str, force: bool) -> Result<(), Blocked> {
-    let hard = |why: &str| Err(Blocked { why: why.into(), can_force: false });
-    // not even --force gets past this: it would play noise in rooms nobody chose
-    if !st.grouped_with.is_empty() {
-        return hard(&grouped_why(room, &st.grouped_with));
+/// something that isn't there. `room` is the name of the room being measured. A grouped room
+/// is only measured when the person said `ungroup`: the noise would play in rooms nobody chose.
+pub fn preflight(st: &State, room: &str, force: bool, ungroup: bool) -> Result<(), Blocked> {
+    let hard = |why: &str| Err(Blocked { why: why.into(), can_force: false, can_ungroup: false });
+    // not even --force gets past this
+    if !st.grouped_with.is_empty() && !ungroup {
+        return Err(Blocked { why: grouped_why(room, &st.grouped_with), can_force: false, can_ungroup: true });
     }
     if st.trueplay == Trueplay::NotTuned {
         return hard(crate::domain::setting::NOT_TUNED);
@@ -68,11 +101,11 @@ pub fn preflight(st: &State, room: &str, force: bool) -> Result<(), Blocked> {
             "The TV is sending sound ({}). Turn the TV off or pause it, so we only measure our test noise.",
             st.format.name()
         );
-        return Err(Blocked { why, can_force: true });
+        return Err(Blocked { why, can_force: true, can_ungroup: false });
     }
     let tv_idle = st.now == "TV" || st.now.is_empty();
     if st.transport == "PLAYING" && !tv_idle {
-        return Err(Blocked { why: format!("Something is playing ({}). Pause it, then try again.", st.now), can_force: true });
+        return Err(Blocked { why: format!("Something is playing ({}). Pause it, then try again.", st.now), can_force: true, can_ungroup: false });
     }
     Ok(())
 }
@@ -96,15 +129,31 @@ pub fn measure(
     }
     let before = sp.read()?;
     let room = &sp.player().room;
-    preflight(&before, room, o.force).map_err(|b| b.why)?;
+    preflight(&before, room, o.force, o.ungroup).map_err(|b| b.why)?;
     // the state above can be 30 seconds old, so ask again before any noise
-    match sp.grouped_with() {
-        Ok(mates) if mates.is_empty() => {}
-        Ok(mates) => return Err(grouped_why(room, &mates).into()),
+    let layout = match sp.grouped_with() {
+        Ok(mates) if mates.is_empty() => None,
+        Ok(mates) if !o.ungroup => return Err(Box::new(StillGrouped(grouped_why(room, &mates)))),
+        Ok(mates) => Some(regroup::remember(sp, &mates)?),
         Err(e) => {
             // the sentence for the person stays plain; the cause goes to the log
             log(&format!("couldn't ask which rooms {room} is grouped with: {e}"));
             return Err(format!("Couldn't check whether {room} is grouped with other rooms. Check the network, then try again.").into());
+        }
+    };
+    // Out of the group first, so the noise plays in this room only. Whatever goes wrong from here on,
+    // the group is put back after everything else, so the volume and Trueplay go back on the right player.
+    if let Some(l) = &layout {
+        log(&format!("taking {room} out of its group for the measurement"));
+        let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| regroup::take_out(sp)))
+            .unwrap_or_else(|_| Err("sonostune hit an internal error while taking the room out of its group".into()));
+        if let Err(e) = left {
+            // it may have left after all: look, and put it back if so. Nothing else was touched.
+            let now = match put_group_back(sp, l) {
+                Ok(_) => format!("{room} is in its group."),
+                Err(by_hand) => by_hand,
+            };
+            return Err(format!("{e} {now}").into());
         }
     }
     let prev = sp.media().ok();
@@ -148,25 +197,35 @@ pub fn measure(
     };
     let tp = check("trueplay", before.trueplay.word().into(), after.as_ref().map(|a| a.trueplay.word().into()));
     let vol = check("volume", before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()));
-    log(&format!("put back: {tp}, {vol}, source {source}"));
+    // the group last: joining takes on what the other room plays, so nothing after it may touch this room
+    let group = layout.as_ref().map(|l| put_group_back(sp, l));
+    let group_said = match &group {
+        None => String::new(),
+        Some(Ok(said)) => format!(", {said}"),
+        Some(Err(_)) => ", group NOT restored".to_string(),
+    };
+    log(&format!("put back: {tp}, {vol}, source {source}{group_said}"));
 
-    let mut c = res?;
-    c.file = Some(store.save_curve(&c)?);
-    Ok(c)
+    let Some(Err(by_hand)) = group else {
+        let mut c = res?;
+        c.file = Some(store.save_curve(&c)?);
+        return Ok(c);
+    };
+    // the group is the one thing we couldn't put back: say so, with the way to fix it, and keep the result
+    Err(Box::new(match res {
+        Ok(mut c) => {
+            c.file = store.save_curve(&c).ok();
+            let said = if c.file.is_some() { "The measurement is saved, but the group is not back." } else { "The measurement is done, but the group is not back." };
+            GroupNotBack { said: format!("{said} {by_hand}"), curve: Some(c) }
+        }
+        Err(e) => GroupNotBack { said: format!("{}. {by_hand}", e.to_string().trim_end_matches('.')), curve: None },
+    }))
 }
 
-/// Try a restore step up to three times: one dropped packet shouldn't leave
-/// someone's speaker at measurement volume.
-fn retry<T>(mut f: impl FnMut() -> R<T>) -> R<T> {
-    let mut last = f();
-    for wait in [300, 1000] {
-        if last.is_ok() {
-            break;
-        }
-        sleep(Duration::from_millis(wait));
-        last = f();
-    }
-    last
+/// The group put back, with a crash in the joining counted as a failure that still says what to do by hand.
+fn put_group_back(sp: &dyn Speaker, l: &regroup::Layout) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| regroup::put_back(sp, l)))
+        .unwrap_or_else(|_| Err(regroup::join_again(sp, l)))
 }
 
 /// Sleep, but wake up early when the person presses stop.
@@ -403,18 +462,18 @@ mod tests {
     fn preflight_refuses_what_it_should() {
         let ok = State { trueplay: Trueplay::On, ..Default::default() };
         let room = "Living Room";
-        assert!(preflight(&ok, room, false).is_ok());
+        assert!(preflight(&ok, room, false, false).is_ok());
         let untuned = State { trueplay: Trueplay::NotTuned, ..ok.clone() };
-        assert!(!preflight(&untuned, room, true).unwrap_err().can_force, "--force can't measure what isn't there");
+        assert!(!preflight(&untuned, room, true, false).unwrap_err().can_force, "--force can't measure what isn't there");
         let muted = State { mute: true, ..ok.clone() };
-        assert!(preflight(&muted, room, true).unwrap_err().why.contains("muted"));
+        assert!(preflight(&muted, room, true, false).unwrap_err().why.contains("muted"));
         let tv_on = State { format: AudioFormat(59), ..ok.clone() };
-        assert!(preflight(&tv_on, room, false).unwrap_err().can_force);
-        assert!(preflight(&tv_on, room, true).is_ok());
+        assert!(preflight(&tv_on, room, false, false).unwrap_err().can_force);
+        assert!(preflight(&tv_on, room, true, false).is_ok());
         let music = State { transport: "PLAYING".into(), now: "Some Artist · Some Song".into(), ..ok.clone() };
-        assert!(preflight(&music, room, false).unwrap_err().why.contains("Some Song"));
+        assert!(preflight(&music, room, false, false).unwrap_err().why.contains("Some Song"));
         let tv_idle = State { transport: "PLAYING".into(), now: "TV".into(), ..ok };
-        assert!(preflight(&tv_idle, room, false).is_ok());
+        assert!(preflight(&tv_idle, room, false, false).is_ok());
     }
 
     fn names(n: &[&str]) -> Vec<String> {
@@ -426,13 +485,13 @@ mod tests {
         let room = "Living Room";
         let grouped = |n: &[&str]| State { trueplay: Trueplay::On, grouped_with: names(n), ..Default::default() };
         for force in [false, true] {
-            let b = preflight(&grouped(&["Kitchen"]), room, force).unwrap_err();
+            let b = preflight(&grouped(&["Kitchen"]), room, force, false).unwrap_err();
             assert!(!b.can_force, "--force can't play noise in other people's rooms");
-            assert_eq!(b.why, "Living Room is grouped with Kitchen. Run sonostune ungroup (or press leave group in the window) first, then try again.");
+            assert_eq!(b.why, "Living Room is grouped with Kitchen. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.");
         }
-        assert!(preflight(&grouped(&["Kitchen", "Office"]), room, false).unwrap_err().why.contains("grouped with Kitchen and Office."));
-        assert!(preflight(&grouped(&["Kitchen", "Office", "Den"]), room, false).unwrap_err().why.contains("grouped with Kitchen, Office and Den."));
-        assert!(preflight(&grouped(&[]), room, false).is_ok());
+        assert!(preflight(&grouped(&["Kitchen", "Office"]), room, false, false).unwrap_err().why.contains("grouped with Kitchen and Office."));
+        assert!(preflight(&grouped(&["Kitchen", "Office", "Den"]), room, false, false).unwrap_err().why.contains("grouped with Kitchen, Office and Den."));
+        assert!(preflight(&grouped(&[]), room, false, false).is_ok());
     }
 
     /// Refused, and the speaker never heard from us: nothing written, nothing played.
@@ -451,7 +510,7 @@ mod tests {
         let mut mic = mic;
         let o = Opts { force: true, ..quick() };
         let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert_eq!(e, "Fake Room is grouped with Kitchen. Run sonostune ungroup (or press leave group in the window) first, then try again.");
+        assert_eq!(e, "Fake Room is grouped with Kitchen. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.");
         assert_untouched(&sp, &store, &uri);
     }
 
@@ -528,7 +587,9 @@ mod tests {
         assert!(sp.read().unwrap().grouped_with.is_empty());
         let uri = sp.media().unwrap().uri;
         let mut mic = mic;
-        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err();
+        assert!(e.downcast_ref::<StillGrouped>().is_some(), "a typed refusal, so the window can say it in its own words");
+        let e = e.to_string();
         assert!(e.contains("grouped with Kitchen and Office"), "{e}");
         assert_untouched(&sp.0, &store, &uri);
     }
@@ -554,5 +615,246 @@ mod tests {
         let mut mic = mic;
         measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
         assert_eq!(store.curve_count(), 1);
+    }
+
+    // ---- measuring a grouped room with --ungroup
+
+    fn p(room: &str, uuid: &str) -> crate::domain::Player {
+        crate::domain::Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }
+    }
+
+    const ME: &str = "RINCON_FAKE01400";
+
+    /// "Fake Room" follows Kitchen; Office follows Kitchen too.
+    fn follower() -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.volume = 60;
+            s.grouped_with = names(&["Kitchen", "Office"]);
+        });
+        sp.set_layout_rooms(vec![p("Fake Room", ME), p("Kitchen", "RINCON_K"), p("Office", "RINCON_O")]);
+        sp.set_coordinator(ME, "RINCON_K");
+        sp.set_coordinator("RINCON_O", "RINCON_K");
+        sp.will_group_with(&["Kitchen", "Office"]);
+        sp
+    }
+
+    /// "Fake Room" leads; Kitchen and Office follow it.
+    fn leader() -> FakeSpeaker {
+        let sp = follower();
+        sp.set_coordinator(ME, ME);
+        sp.set_coordinator("RINCON_K", ME);
+        sp.set_coordinator("RINCON_O", ME);
+        sp
+    }
+
+    fn ungrouping() -> Opts {
+        Opts { ungroup: true, ..quick() }
+    }
+
+    /// Run a measurement with --ungroup. `stop`: press stop during the first pass.
+    fn run_grouped(sp: &FakeSpeaker, host: &FakeHost, mic: &mut dyn FnMut() -> R<Box<dyn Microphone>>, stop: bool) -> (R<Curve>, Vec<String>, MemStore) {
+        let store = MemStore::default();
+        let cancel = AtomicBool::new(false);
+        let mut lines = Vec::new();
+        let r = measure(sp, host, &store, mic, &ungrouping(), &cancel, &mut |l| {
+            lines.push(l.to_string());
+            if stop && l.starts_with("pass 1/") {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+        (r, lines, store)
+    }
+
+    /// The follower is back with Kitchen, after volume and Trueplay were put back.
+    fn assert_follower_back(sp: &FakeSpeaker) {
+        assert_eq!(sp.changes(), ["leave", "join RINCON_K"]);
+        assert_eq!(sp.coordinator_of(ME).unwrap(), "RINCON_K");
+        assert_eq!(sp.joined_at(), [(60, Trueplay::On)], "the group came back last, after volume and Trueplay");
+        assert_eq!(sp.grouped_with().unwrap(), names(&["Kitchen", "Office"]));
+        let st = sp.state();
+        assert_eq!((st.volume, st.trueplay), (60, Trueplay::On));
+    }
+
+    fn assert_leader_back(sp: &FakeSpeaker) {
+        assert_eq!(sp.changes(), ["leave", "RINCON_K joins RINCON_FAKE01400", "RINCON_O joins RINCON_FAKE01400"]);
+        for m in ["RINCON_K", "RINCON_O"] {
+            assert_eq!(sp.coordinator_of(m).unwrap(), ME, "{m} follows the room again");
+        }
+        assert_eq!(sp.coordinator_of(ME).unwrap(), ME);
+        assert_eq!(sp.joined_at(), [(60, Trueplay::On), (60, Trueplay::On)]);
+        assert_eq!(sp.state().volume, 60);
+    }
+
+    #[test]
+    fn a_grouped_room_measures_alone_and_the_group_comes_back_when_finished() {
+        let (sp, host) = (follower(), FakeHost::default());
+        let (r, lines, store) = run_grouped(&sp, &host, &mut mic, false);
+        let c = r.unwrap();
+        assert!(c.file.is_some() && store.curve_count() == 1);
+        assert_follower_back(&sp);
+        assert!(lines.iter().any(|l| l.contains("taking Fake Room out of its group")), "{lines:?}");
+        assert!(lines.last().unwrap().contains("group back, Fake Room plays with Kitchen"), "{lines:?}");
+    }
+
+    #[test]
+    fn the_group_comes_back_when_the_measurement_is_stopped() {
+        let (sp, host) = (follower(), FakeHost::default());
+        let (r, _, store) = run_grouped(&sp, &host, &mut mic, true);
+        assert_eq!(r.unwrap_err().to_string(), STOPPED);
+        assert_follower_back(&sp);
+        assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn the_group_comes_back_when_the_measurement_fails() {
+        let (sp, host) = (follower(), FakeHost { fail: true, ..FakeHost::default() });
+        let (r, _, _) = run_grouped(&sp, &host, &mut mic, false);
+        assert!(r.unwrap_err().to_string().contains("serve"));
+        assert!(sp.volumes_written().contains(&40), "it got as far as the noise");
+        assert_follower_back(&sp);
+    }
+
+    #[test]
+    fn the_group_comes_back_after_a_crash() {
+        let (sp, host) = (follower(), FakeHost::default());
+        let mut boom = || -> R<Box<dyn Microphone>> { panic!("a bug in the microphone code") };
+        let (r, _, _) = run_grouped(&sp, &host, &mut boom, false);
+        assert!(r.unwrap_err().to_string().contains("internal error"));
+        assert_follower_back(&sp);
+    }
+
+    #[test]
+    fn a_room_that_led_its_group_gets_its_rooms_back_on_every_way_out() {
+        for way in ["finished", "stopped", "failed", "crashed"] {
+            let sp = leader();
+            let host = FakeHost { fail: way == "failed", ..FakeHost::default() };
+            let mut boom = || -> R<Box<dyn Microphone>> { panic!("a bug") };
+            let mut quiet = mic;
+            let m: &mut dyn FnMut() -> R<Box<dyn Microphone>> = if way == "crashed" { &mut boom } else { &mut quiet };
+            let (r, lines, _) = run_grouped(&sp, &host, m, way == "stopped");
+            assert!(lines.last().unwrap().contains("put back:"), "{way}: {lines:?}");
+            assert_eq!(r.is_ok(), way == "finished", "{way}");
+            assert_leader_back(&sp);
+        }
+    }
+
+    #[test]
+    fn a_group_that_cant_be_put_back_says_which_room_joins_again_and_how() {
+        let (sp, host) = (follower(), FakeHost::default());
+        sp.fail_join(true);
+        let (r, lines, store) = run_grouped(&sp, &host, &mut mic, false);
+        let e = r.unwrap_err().to_string();
+        assert!(e.starts_with("The measurement is saved, but the group is not back."), "{e}");
+        assert!(e.contains("Couldn't put Fake Room back with Kitchen. To join again, run: sonostune --room \"Fake Room\" group \"Kitchen\""), "{e}");
+        assert_eq!(store.curve_count(), 1, "the measurement itself is kept");
+        assert_eq!(sp.state().volume, 60, "volume still went back");
+        assert!(lines.last().unwrap().contains("group NOT restored"), "{lines:?}");
+
+        let sp = leader();
+        sp.fail_join(true);
+        let (r, _, _) = run_grouped(&sp, &host, &mut mic, true);
+        let e = r.unwrap_err().to_string();
+        assert!(e.starts_with("stopped before the end, so nothing was saved. Couldn't put Kitchen and Office back with Fake Room."), "{e}");
+        assert!(e.contains("sonostune --room \"Kitchen\" group \"Fake Room\" and sonostune --room \"Office\" group \"Fake Room\""), "{e}");
+    }
+
+    #[test]
+    fn a_room_that_cant_leave_is_left_as_it_was_and_nothing_plays() {
+        let (sp, host) = (follower(), FakeHost::default());
+        sp.fail_group_change(true);
+        let (r, _, store) = run_grouped(&sp, &host, &mut mic, false);
+        let e = r.unwrap_err().to_string();
+        assert!(e.starts_with("Couldn't take Fake Room out of its group"), "{e}");
+        assert!(e.ends_with("Fake Room is in its group."), "{e}");
+        assert!(sp.writes().is_empty() && sp.changes().is_empty());
+        assert_eq!(store.curve_count(), 0);
+
+        // accepted, but it stayed in the group: the same
+        let sp = follower();
+        sp.stay_grouped(true);
+        let (r, _, _) = run_grouped(&sp, &host, &mut mic, false);
+        assert!(r.unwrap_err().to_string().contains("it stayed in the group"));
+        assert!(sp.writes().is_empty());
+        assert_eq!(sp.joined_at(), [], "still in its group, so nothing to join");
+    }
+
+    #[test]
+    fn a_group_we_cant_describe_is_not_touched() {
+        // the layout can't be read
+        let (sp, host) = (follower(), FakeHost::default());
+        sp.no_layout();
+        let (r, _, _) = run_grouped(&sp, &host, &mut mic, false);
+        assert!(r.unwrap_err().to_string().starts_with("Couldn't work out how Fake Room is grouped, so we can't put the group back afterwards."));
+        assert!(sp.writes().is_empty() && sp.changes().is_empty());
+        // the layout lists fewer rooms than the speaker says it plays with
+        let sp = leader();
+        sp.set_layout_rooms(vec![p("Fake Room", ME), p("Kitchen", "RINCON_K")]);
+        let (r, _, _) = run_grouped(&sp, &host, &mut mic, false);
+        assert!(r.unwrap_err().to_string().starts_with("Couldn't work out how Fake Room is grouped"));
+        assert!(sp.writes().is_empty() && sp.changes().is_empty());
+    }
+
+    #[test]
+    fn ungroup_on_a_room_that_is_alone_changes_nothing_about_groups() {
+        let (sp, host) = (FakeSpeaker::new(), FakeHost::default());
+        let (r, lines, _) = run_grouped(&sp, &host, &mut mic, false);
+        r.unwrap();
+        assert!(sp.changes().is_empty());
+        assert!(!lines.last().unwrap().contains("group"), "{lines:?}");
+    }
+
+    #[test]
+    fn saying_ungroup_lifts_only_the_group_refusal() {
+        let grouped = State { trueplay: Trueplay::On, grouped_with: names(&["Kitchen"]), ..Default::default() };
+        let b = preflight(&grouped, "Living Room", true, false).unwrap_err();
+        assert!(b.can_ungroup && !b.can_force);
+        assert!(b.why.contains("--ungroup"), "{}", b.why);
+        assert!(preflight(&grouped, "Living Room", false, true).is_ok());
+        let muted = State { mute: true, ..grouped.clone() };
+        assert!(preflight(&muted, "Living Room", true, true).unwrap_err().why.contains("muted"));
+        let untuned = State { trueplay: Trueplay::NotTuned, ..grouped };
+        assert!(!preflight(&untuned, "Living Room", true, true).unwrap_err().can_ungroup);
+    }
+
+    #[test]
+    fn a_crash_in_the_joining_still_says_which_rooms_to_join_again() {
+        /// Joining panics; everything else is the fake.
+        struct BoomOnJoin(FakeSpeaker);
+        impl Speaker for BoomOnJoin {
+            fn player(&self) -> &crate::domain::Player { self.0.player() }
+            fn read(&self) -> R<State> { self.0.read() }
+            fn write(&self, s: Setting, v: Value) -> R<()> { self.0.write(s, v) }
+            fn input_format(&self) -> R<AudioFormat> { self.0.input_format() }
+            fn media(&self) -> R<crate::domain::Media> { self.0.media() }
+            fn set_media(&self, m: &crate::domain::Media) -> R<()> { self.0.set_media(m) }
+            fn play_url(&self, u: &str, t: &str) -> R<()> { self.0.play_url(u, t) }
+            fn play(&self) -> R<()> { self.0.play() }
+            fn stop(&self) -> R<()> { self.0.stop() }
+            fn transport(&self) -> R<String> { self.0.transport() }
+            fn now_playing(&self) -> R<crate::domain::NowPlaying> { self.0.now_playing() }
+            fn pause(&self) -> R<()> { self.0.pause() }
+            fn next(&self) -> R<()> { self.0.next() }
+            fn previous(&self) -> R<()> { self.0.previous() }
+            fn seek(&self, to: std::time::Duration) -> R<()> { self.0.seek(to) }
+            fn set_sleep_timer(&self, after: Option<std::time::Duration>) -> R<()> { self.0.set_sleep_timer(after) }
+            fn sleep_timer(&self) -> R<Option<std::time::Duration>> { self.0.sleep_timer() }
+            fn grouped_with(&self) -> R<Vec<String>> { self.0.grouped_with() }
+            fn coordinator_of(&self, uuid: &str) -> R<String> { self.0.coordinator_of(uuid) }
+            fn layout_rooms(&self) -> R<Vec<crate::domain::Player>> { self.0.layout_rooms() }
+            fn join(&self, _: &str) -> R<()> { panic!("a bug in the joining") }
+            fn join_room(&self, _: &crate::domain::Player, _: &str) -> R<()> { panic!("a bug in the joining") }
+            fn leave(&self) -> R<()> { self.0.leave() }
+        }
+        let host = FakeHost::default();
+        let sp = BoomOnJoin(leader());
+        let store = MemStore::default();
+        let e = measure(&sp, &host, &store, &mut mic, &ungrouping(), &AtomicBool::new(false), &mut |_| {}).unwrap_err();
+        let g = e.downcast_ref::<GroupNotBack>().expect("the error says the group is not back");
+        assert!(g.curve.as_ref().is_some_and(|c| c.file.is_some()), "the finished measurement comes with it");
+        let said = e.to_string();
+        assert!(said.contains("Couldn't put Kitchen and Office back with Fake Room."), "{said}");
+        assert!(said.contains("or use the join... menu in the window"), "{said}");
+        assert_eq!(sp.0.state().volume, 60);
     }
 }
