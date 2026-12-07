@@ -35,6 +35,10 @@ Download the file for your computer from the [latest release](https://github.com
 
 **Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`.
 
+### Checking your download
+
+Every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. If you have the [GitHub command line](https://cli.github.com), run `gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune` (use your own file's name). What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the release page shows the same notes.
+
 ### Building it yourself
 
 If you'd rather build it, or your computer isn't covered above, you need a terminal and about ten minutes for the first build.
@@ -186,10 +190,26 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 
 ## Roadmap and known limitations
 
-- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so. Ungroup it in the Sonos app first. Ungrouping and regrouping for you is not built yet.
+**Done**
+
+- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Ungroup it in the Sonos app first.
+- **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
+
+**Next**
+
 - **Playlists.** `play` takes one file at a time for now. Next comes a folder or `.m3u` playlist played track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)), then the same list loaded into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
-- **Now playing and controls.** The command line and the window both show what plays and have the buttons. Still to come: updates the moment the track changes, instead of every 2 seconds ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
+
+**Ideas**
+
+- **Sleep timer.** Stop the music, or lower the volume, after a set time ([#19](https://github.com/nijkampr/sonostune/issues/19)).
+- **Compare two measurements.** Put two saved measurements side by side, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
+- **Group and ungroup rooms** from sonostune, so measuring a grouped room doesn't need a trip to the Sonos app ([#21](https://github.com/nijkampr/sonostune/issues/21)).
+- **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
+- **Live updates.** The window and `now` change the moment the track does, instead of every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
+
+**Known limitations**
+
 - **The Mac app isn't signed by Apple**, so the first time you open it you need **Open Anyway** (see [Getting it](#getting-it)).
 
 Ideas and bug reports are welcome as [issues](https://github.com/nijkampr/sonostune/issues).

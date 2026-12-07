@@ -1,0 +1,32 @@
+# Changelog
+
+What changed in each version of sonostune, in plain words. The newest version is first.
+
+## 0.2.0 (2026-12-07)
+
+### New
+
+- **See what's playing, and control it.** On the command line, `sonostune now` shows the track, the source and how far along it is. `pause`, `resume`, `next`, `previous` and `seek 1:23` work the speaker's buttons. A button the source doesn't have is refused with a sentence that says why.
+- **A now playing strip in the window.** It sits at the top of the room: album art, title, artist and album, where the sound comes from, a progress bar and the buttons. Click the bar to jump to that time. It shows only the buttons the source supports.
+
+### Better
+
+- **The measurement file has the room's response.** The CSV gets two new columns, `room_on_db` and `room_off_db`, that show the room without the downward slope of the pink noise. The old columns are unchanged and older versions still load the file.
+- **`spectrum` is lighter.** It reads at most 30 seconds of a file, so a four hour recording no longer eats gigabytes of memory.
+- **Plainer messages** for line-in and streams, and `seek -5` is accepted and explained.
+- **Album art is only fetched from your own network.** Art that lives on the internet shows a plain square.
+
+### Fixed
+
+- **No measuring a grouped room.** The test noise would play in every room of the group, so we now refuse and tell you to ungroup the room in the Sonos app. If we can't tell whether it is grouped, we refuse and say to check the network.
+- **Saved files are safe from crashes.** Profiles, the undo step and measurements are written whole or not at all, so a crash or a full disk can't leave an empty profile.
+
+### Behind the scenes
+
+- Releases come with `SHA256SUMS.txt` and a signed proof of where the downloads were built. The release notes now come from this file.
+- Fewer CI runs, every build option checked on Linux first, and every action pinned to a commit.
+- Moved to symphonia 0.6 for reading audio files.
+
+## 0.1.1 (2026-12-07)
+
+The first public release: the window and the command line for speaker settings, playing files from your computer and measuring what Trueplay changed, as a Mac app, a Windows zip and a Linux tarball.
