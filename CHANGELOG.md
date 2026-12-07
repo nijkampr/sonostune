@@ -33,7 +33,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - Releases come with `SHA256SUMS.txt` and a signed proof of where the downloads were built. The release notes now come from this file.
 - Fewer automatic test runs, and every build option is checked on Linux first.
 - The tools used to build sonostune are pinned to exact versions, so a build can be repeated.
-- A newer library for reading audio files (symphonia).
+- A newer version of the part that reads audio files.
 
 ## 0.1.1 (2026-12-07)
 
