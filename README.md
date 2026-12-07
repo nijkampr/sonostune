@@ -191,9 +191,9 @@ sonostune play ~/Music/Jazz --shuffle    mix the order once
 
 A folder plays in the order a person would sort it, so "2 song" comes before "10 song". In a playlist, paths start from the playlist's own folder, `/` and `\` both work, and `file://` addresses are fine. Lines that point to a missing file, another file type or a web address are left out, and the count is printed. If nothing is left, we say what we looked for.
 
-sonostune keeps the list on your computer and gives the speaker one file at a time. It asks the speaker once a second, and when the speaker has stopped (not paused) it starts the next track. While it runs, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C stops it too. If you pick something else in the Sonos app, the list stops and says so. When the last track ends it says how many it played and exits.
+sonostune keeps the list on your computer and gives the speaker one file at a time. It asks the speaker once a second, and when the speaker has stopped (not paused) it starts the next track. While it runs, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C stops it too. If you pick something else in the Sonos app, the list stops and says so. Stopping in the Sonos app does not stop the list: the speaker counts that as the track ending, so the next track starts. Use `q` or Ctrl-C to stop the list, or pause to hold it. On the last track, `n` just says so and the track keeps playing. When the last track ends it says how many it played and exits.
 
-The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays.
+The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays. The window has no shuffle: use `--shuffle` on the command line. `--timing` only works with a single file.
 
 ---
 

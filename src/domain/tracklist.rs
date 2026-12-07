@@ -27,6 +27,8 @@ pub struct Listing {
     pub unsupported: usize,
     /// Entries that are web addresses (http, https): we only play files from this computer.
     pub web: usize,
+    /// Folders inside a folder that couldn't be opened.
+    pub unreadable: usize,
 }
 
 impl Listing {
@@ -38,6 +40,9 @@ impl Listing {
         }
         if self.unsupported > 0 {
             parts.push(format!("{} not a song file", self.unsupported));
+        }
+        if self.unreadable > 0 {
+            parts.push(format!("{} {} that couldn't be opened", self.unreadable, if self.unreadable == 1 { "folder" } else { "folders" }));
         }
         if self.web > 0 {
             parts.push(format!("{} web {}", self.web, if self.web == 1 { "address" } else { "addresses" }));

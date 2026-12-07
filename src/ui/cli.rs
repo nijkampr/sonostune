@@ -346,6 +346,9 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::Play { file, timing, shuffle } => {
             if is_list(&file) {
+                if timing {
+                    return Err("--timing only works with one song. Drop --timing, or give a single file.".into());
+                }
                 return play_list(room, &file, shuffle, &paint);
             }
             if shuffle {

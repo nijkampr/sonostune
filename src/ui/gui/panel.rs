@@ -142,27 +142,28 @@ impl Session {
                             serving = None;
                             list = None;
                             listing.store(false, Ordering::SeqCst);
-                            let started = playlist::load(&path, None)
-                                .and_then(|found| ListPlayer::start(&*sp, &LocalServer, found.tracks, Instant::now()));
-                            match started {
-                                Ok((l, first)) => {
-                                    list = Some(l);
-                                    listing.store(true, Ordering::SeqCst);
-                                    asked = Instant::now();
-                                    Ok(first.say().unwrap_or_default())
-                                }
-                                Err(e) => Err(e),
-                            }
+                            let started = playlist::load(&path, None).and_then(|found| {
+                                let left = found.left_out();
+                                ListPlayer::start(&*sp, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left))
+                            });
+                            started.map(|(l, first, left)| {
+                                list = Some(l);
+                                listing.store(true, Ordering::SeqCst);
+                                asked = Instant::now();
+                                [first.say(), left].into_iter().flatten().collect::<Vec<_>>().join(". ")
+                            })
                         }
                         Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
                             Some(l) => {
-                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*sp, &LocalServer, Instant::now()) } else { l.previous(&*sp, &LocalServer, Instant::now()) };
+                                let now = Instant::now();
+                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*sp, &LocalServer, now) } else { l.previous(&*sp, &LocalServer, now) };
                                 asked = Instant::now();
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                                 continue;
                             }
                             None => Ok(String::new()),
-                        },                        Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
+                        },
+                        Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
                         Cmd::Profile(n) => control::apply_profile(&*sp, &store, &n),
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
                         Cmd::Undo => control::undo(&*sp, &store),

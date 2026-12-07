@@ -30,10 +30,10 @@ pub fn is_list(path: &Path) -> bool {
 /// order, shuffled once when asked. Says what to do when there is nothing to play.
 pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
     let mut found = if path.is_dir() {
-        let mut files = Vec::new();
-        walk(path, &mut files)?;
+        let (mut files, mut unreadable) = (Vec::new(), 0);
+        walk(path, &mut files, &mut unreadable, true)?;
         sort_paths(&mut files);
-        Listing { tracks: files, ..Default::default() }
+        Listing { tracks: files, unreadable, ..Default::default() }
     } else if is_playlist(path) {
         let bytes = std::fs::read(path).map_err(|e| format!("couldn't read the playlist {}: {e}. Check the file is there and try again.", path.display()))?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -60,14 +60,26 @@ pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
     Ok(found)
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> R<()> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("couldn't open the folder {}: {e}. Check it's there and you can read it.", dir.display()))?;
+/// Collect the songs under `dir`. A folder inside that can't be opened is
+/// skipped and counted; only the one we were given failing is an error.
+fn walk(dir: &Path, out: &mut Vec<PathBuf>, unreadable: &mut usize, top: bool) -> R<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if top => return Err(format!("couldn't open the folder {}: {e}. Check it's there and you can read it.", dir.display()).into()),
+        Err(_) => {
+            *unreadable += 1;
+            return Ok(());
+        }
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         // a link is followed once as a file, never as a folder: no loops
-        let kind = entry.file_type()?;
+        let Ok(kind) = entry.file_type() else {
+            *unreadable += 1;
+            continue;
+        };
         if kind.is_dir() {
-            walk(&path, out)?;
+            walk(&path, out, unreadable, false)?;
         } else if is_audio(&path) && path.is_file() {
             out.push(path);
         }
@@ -90,6 +102,8 @@ pub enum Ending {
 pub enum Step {
     /// Nothing to report.
     Same,
+    /// "Next" on the last track: nothing changed, it keeps playing.
+    LastTrack,
     /// A track started: its place in the list (from 1), the size of the list and its name.
     Started { number: usize, of: usize, name: String },
     /// The list is over; `played` is how many tracks started.
@@ -101,6 +115,7 @@ impl Step {
     pub fn say(&self) -> Option<String> {
         match self {
             Step::Same => None,
+            Step::LastTrack => Some("This is the last track.".into()),
             Step::Started { number, of, name } => Some(format!("playing {number} of {of}: {name}")),
             Step::Over { ending, played } => {
                 let n = format!("Played {played} {}.", if *played == 1 { "track" } else { "tracks" });
@@ -129,37 +144,90 @@ pub struct ListPlayer {
     /// The speaker has played the current track (it may still be paused).
     heard: bool,
     started: HashSet<usize>,
+    /// Questions to the speaker that failed in a row.
     failures: u32,
+    /// Times in a row the speaker refused to start a track.
+    start_failures: u32,
+    /// A track the speaker could not start yet, to try again on the next poll,
+    /// and what it said.
+    retry: Option<(usize, String)>,
+    /// The last track that was missing or unreadable.
+    last_missing: Option<String>,
 }
 
 impl ListPlayer {
     /// Start the first track.
     pub fn start(sp: &dyn Speaker, host: &dyn MediaHost, tracks: Vec<PathBuf>, now: Instant) -> R<(ListPlayer, Step)> {
-        let mut me = ListPlayer { tracks, index: 0, served: None, ours: vec![], started_at: now, heard: false, started: HashSet::new(), failures: 0 };
+        let mut me = ListPlayer {
+            tracks,
+            index: 0,
+            served: None,
+            ours: vec![],
+            started_at: now,
+            heard: false,
+            started: HashSet::new(),
+            failures: 0,
+            start_failures: 0,
+            retry: None,
+            last_missing: None,
+        };
         let step = me.begin(sp, host, 0, now)?;
+        if let Some((_, said)) = &me.retry {
+            return Err(format!("couldn't start playing: {said}. Check the speaker is on and on the same network, then try again.").into());
+        }
+        if matches!(step, Step::Over { played: 0, .. }) {
+            return Err(me.none_played().into());
+        }
         Ok((me, step))
     }
 
-    /// Play track `from` (counting from 0), or the next one that works.
+    fn none_played(&self) -> String {
+        let what = self.last_missing.as_deref().map(|n| format!(" ({n} could not be read)")).unwrap_or_default();
+        format!("none of the tracks could be played{what}. Check the files are still there, then try again.")
+    }
+
+    fn lost(&self, said: &str) -> String {
+        let n = self.started.len();
+        format!("lost touch with the speaker after {n} {} ({said}). Check it's on and on the same network, then play the list again.", if n == 1 { "track" } else { "tracks" })
+    }
+
+    /// A file we can open. Only a missing or unreadable file is a reason to skip a track.
+    fn readable(path: &Path) -> bool {
+        path.is_file() && std::fs::File::open(path).is_ok()
+    }
+
+    /// Play track `from` (counting from 0), or the next one whose file is there. A
+    /// speaker that refuses is not a reason to skip: the track is tried again on
+    /// the next poll, and after a few refusals in a row the list ends with an error.
     fn begin(&mut self, sp: &dyn Speaker, host: &dyn MediaHost, from: usize, now: Instant) -> R<Step> {
         let mut i = from;
         while i < self.tracks.len() {
+            if !Self::readable(&self.tracks[i]) {
+                self.last_missing = self.tracks[i].file_name().map(|n| n.to_string_lossy().to_string());
+                i += 1;
+                continue;
+            }
             match play_file(sp, host, &self.tracks[i]) {
                 Ok(served) => {
                     let mut ours = vec![served.url().to_string()];
                     ours.extend(sp.media().ok().map(|m| m.uri));
                     (self.ours, self.served) = (ours, Some(served));
-                    (self.index, self.started_at, self.heard, self.failures) = (i, now, false, 0);
+                    (self.index, self.started_at, self.heard, self.failures, self.start_failures, self.retry) = (i, now, false, 0, 0, None);
                     self.started.insert(i);
                     let name = self.tracks[i].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     return Ok(Step::Started { number: i + 1, of: self.tracks.len(), name });
                 }
-                // the first track failing is the person's problem; later ones are skipped
-                Err(e) if self.started.is_empty() && i + 1 >= self.tracks.len() => return Err(e),
-                Err(_) => i += 1,
+                Err(e) => {
+                    self.start_failures += 1;
+                    if self.start_failures >= GIVE_UP_AFTER {
+                        return Err(self.lost(&e.to_string()).into());
+                    }
+                    self.retry = Some((i, e.to_string()));
+                    return Ok(Step::Same);
+                }
             }
         }
-        self.served = None;
+        self.retry = None;
         Ok(self.over(Ending::Finished))
     }
 
@@ -176,14 +244,20 @@ impl ListPlayer {
             Err(e) => {
                 self.failures += 1;
                 if self.failures >= GIVE_UP_AFTER {
-                    return Err(format!("lost touch with the speaker after {} {} ({e}). Check it's on and on the same network, then play the list again.", self.started.len(), if self.started.len() == 1 { "track" } else { "tracks" }).into());
+                    return Err(self.lost(&e.to_string()).into());
                 }
                 return Ok(Step::Same);
             }
         };
         self.failures = 0;
-        if !self.ours.contains(&uri) {
+        // a track we tried to start may have put its address on the speaker already
+        let prefix = host.url_prefix(&sp.player().address);
+        let ours = self.ours.contains(&uri) || (self.retry.is_some() && prefix.is_some_and(|p| uri.starts_with(&p)));
+        if !ours {
             return Ok(self.over(Ending::TakenOver));
+        }
+        if let Some((i, _)) = self.retry {
+            return self.begin_checked(sp, host, i, now);
         }
         match transport.as_str() {
             "PLAYING" | "TRANSITIONING" => {
@@ -200,17 +274,22 @@ impl ListPlayer {
         self.begin_checked(sp, host, self.index + 1, now)
     }
 
-    /// Like `begin` but an empty run of tracks that never played is an error.
+    /// Like `begin` but a run of tracks that never played is an error.
     fn begin_checked(&mut self, sp: &dyn Speaker, host: &dyn MediaHost, from: usize, now: Instant) -> R<Step> {
         let step = self.begin(sp, host, from, now)?;
         if matches!(step, Step::Over { played: 0, .. }) {
-            return Err("none of the tracks could be played. Check the files are still there, then try again.".into());
+            return Err(self.none_played().into());
         }
         Ok(step)
     }
 
+    /// The next track. On the last one nothing happens: the speaker keeps playing
+    /// it and we keep serving it.
     pub fn next(&mut self, sp: &dyn Speaker, host: &dyn MediaHost, now: Instant) -> R<Step> {
-        self.advance(sp, host, now)
+        match (self.index + 1..self.tracks.len()).find(|&j| Self::readable(&self.tracks[j])) {
+            Some(j) => self.begin_checked(sp, host, j, now),
+            None => Ok(Step::LastTrack),
+        }
     }
 
     /// Back one track, or the start of this one when it is more than 3 seconds in.
@@ -411,7 +490,11 @@ mod tests {
     fn next_skips_ahead_and_past_the_end_finishes() {
         let (_d, sp, host, mut lp, t0) = setup(2);
         assert!(matches!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Started { number: 2, .. }));
-        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Over { ending: Ending::Finished, played: 2 });
+        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::LastTrack);
+        // the track ending is what finishes the list
+        lp.poll(&sp, &host, at(t0, 3)).unwrap();
+        state(&sp, "STOPPED");
+        assert_eq!(lp.poll(&sp, &host, at(t0, 4)).unwrap(), Step::Over { ending: Ending::Finished, played: 2 });
     }
 
     #[test]
@@ -437,7 +520,10 @@ mod tests {
         std::fs::remove_file(d.0.join("2.mp3")).unwrap();
         let step = lp.next(&sp, &host, at(t0, 1)).unwrap();
         assert!(matches!(step, Step::Started { number: 3, .. }), "{step:?}");
-        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::Over { ending: Ending::Finished, played: 2 });
+        assert_eq!(lp.next(&sp, &host, at(t0, 2)).unwrap(), Step::LastTrack);
+        lp.poll(&sp, &host, at(t0, 3)).unwrap();
+        state(&sp, "STOPPED");
+        assert_eq!(lp.poll(&sp, &host, at(t0, 4)).unwrap(), Step::Over { ending: Ending::Finished, played: 2 });
     }
 
     #[test]
@@ -465,30 +551,47 @@ mod tests {
         assert_eq!(sp.transport().unwrap(), "PLAYING");
     }
 
+    /// The fake speaker, with a way to make it answer oddly.
+    struct Wrap<'a> {
+        inner: &'a FakeSpeaker,
+        /// "what's loaded?" fails, like a speaker that stopped answering
+        media_down: bool,
+        /// the speaker shows another address than the one we gave it
+        rewrite: bool,
+    }
+    impl Speaker for Wrap<'_> {
+        fn player(&self) -> &crate::domain::Player { self.inner.player() }
+        fn read(&self) -> R<crate::domain::State> { self.inner.read() }
+        fn write(&self, s: crate::domain::Setting, v: crate::domain::Value) -> R<()> { self.inner.write(s, v) }
+        fn input_format(&self) -> R<crate::domain::AudioFormat> { self.inner.input_format() }
+        fn media(&self) -> R<Media> {
+            if self.media_down {
+                return Err("can't reach 192.0.2.49: timed out".into());
+            }
+            self.inner.media()
+        }
+        fn set_media(&self, m: &Media) -> R<()> { self.inner.set_media(m) }
+        fn play_url(&self, u: &str, t: &str) -> R<()> {
+            if self.rewrite {
+                return self.inner.play_url(&u.replace("http://", "x-rincon-mp3radio://"), t);
+            }
+            self.inner.play_url(u, t)
+        }
+        fn play(&self) -> R<()> { self.inner.play() }
+        fn stop(&self) -> R<()> { self.inner.stop() }
+        fn transport(&self) -> R<String> { self.inner.transport() }
+        fn now_playing(&self) -> R<NowPlaying> { self.inner.now_playing() }
+        fn pause(&self) -> R<()> { self.inner.pause() }
+        fn next(&self) -> R<()> { self.inner.next() }
+        fn previous(&self) -> R<()> { self.inner.previous() }
+        fn seek(&self, to: Duration) -> R<()> { self.inner.seek(to) }
+        fn grouped_with(&self) -> R<Vec<String>> { self.inner.grouped_with() }
+    }
+
     #[test]
     fn losing_the_speaker_for_good_is_an_error_that_says_what_to_do() {
         let (_d, sp, host, mut lp, t0) = setup(2);
-        // a speaker that stops answering
-        struct Gone<'a>(&'a FakeSpeaker);
-        impl Speaker for Gone<'_> {
-            fn player(&self) -> &crate::domain::Player { self.0.player() }
-            fn read(&self) -> R<crate::domain::State> { self.0.read() }
-            fn write(&self, s: crate::domain::Setting, v: crate::domain::Value) -> R<()> { self.0.write(s, v) }
-            fn input_format(&self) -> R<crate::domain::AudioFormat> { self.0.input_format() }
-            fn media(&self) -> R<Media> { Err("can't reach 192.0.2.49: timed out".into()) }
-            fn set_media(&self, m: &Media) -> R<()> { self.0.set_media(m) }
-            fn play_url(&self, u: &str, t: &str) -> R<()> { self.0.play_url(u, t) }
-            fn play(&self) -> R<()> { self.0.play() }
-            fn stop(&self) -> R<()> { self.0.stop() }
-            fn transport(&self) -> R<String> { self.0.transport() }
-            fn now_playing(&self) -> R<NowPlaying> { self.0.now_playing() }
-            fn pause(&self) -> R<()> { self.0.pause() }
-            fn next(&self) -> R<()> { self.0.next() }
-            fn previous(&self) -> R<()> { self.0.previous() }
-            fn seek(&self, to: Duration) -> R<()> { self.0.seek(to) }
-            fn grouped_with(&self) -> R<Vec<String>> { self.0.grouped_with() }
-        }
-        let gone = Gone(&sp);
+        let gone = Wrap { inner: &sp, media_down: true, rewrite: false };
         for i in 1..GIVE_UP_AFTER {
             assert_eq!(lp.poll(&gone, &host, at(t0, i as u64)).unwrap(), Step::Same);
         }
@@ -496,4 +599,94 @@ mod tests {
         assert!(e.contains("lost touch") && e.contains("same network") && e.contains("timed out"), "{e}");
     }
 
+    #[test]
+    fn a_speaker_that_refuses_a_track_does_not_make_us_skip_it() {
+        let (_d, sp, host, mut lp, t0) = setup(3);
+        sp.cut_buttons(true);
+        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Same);
+        assert_eq!(lp.poll(&sp, &host, at(t0, 2)).unwrap(), Step::Same);
+        assert_eq!(lp.poll(&sp, &host, at(t0, 3)).unwrap(), Step::Same);
+        sp.cut_buttons(false);
+        // track 2 is tried again, not track 3
+        let step = lp.poll(&sp, &host, at(t0, 4)).unwrap();
+        assert_eq!(step, Step::Started { number: 2, of: 3, name: "2.mp3".into() });
+        assert_eq!(sp.media().unwrap().uri, url("2.mp3"));
+    }
+
+    #[test]
+    fn a_speaker_that_keeps_refusing_ends_the_list_as_lost_touch_not_as_played() {
+        let (_d, sp, host, mut lp, t0) = setup(3);
+        sp.cut_buttons(true);
+        assert_eq!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Same);
+        for i in 2..GIVE_UP_AFTER {
+            assert_eq!(lp.poll(&sp, &host, at(t0, i as u64)).unwrap(), Step::Same);
+        }
+        let e = lp.poll(&sp, &host, at(t0, 9)).unwrap_err().to_string();
+        assert!(e.contains("lost touch") && e.contains("same network") && e.contains("can't reach"), "{e}");
+        assert!(!e.contains("Played"), "{e}");
+    }
+
+    #[test]
+    fn a_speaker_that_refuses_the_first_track_is_an_error_at_once() {
+        let d = Dir::new("first-refused");
+        let sp = FakeSpeaker::new();
+        sp.cut_buttons(true);
+        let r = ListPlayer::start(&sp, &FakeHost::default(), tracks(&d, 2), Instant::now());
+        let e = r.err().unwrap().to_string();
+        assert!(e.contains("couldn't start playing") && e.contains("same network"), "{e}");
+    }
+
+    #[test]
+    fn next_on_the_last_track_changes_nothing() {
+        let (d, sp, host, mut lp, t0) = setup(3);
+        std::fs::remove_file(d.0.join("3.mp3")).unwrap();
+        assert!(matches!(lp.next(&sp, &host, at(t0, 1)).unwrap(), Step::Started { number: 2, .. }));
+        // nothing playable after track 2: the speaker keeps playing it
+        let step = lp.next(&sp, &host, at(t0, 2)).unwrap();
+        assert_eq!(step, Step::LastTrack);
+        assert_eq!(step.say().unwrap(), "This is the last track.");
+        assert!(!step.is_over());
+        assert_eq!(sp.media().unwrap().uri, url("2.mp3"));
+        assert_eq!(sp.transport().unwrap(), "PLAYING");
+        assert_eq!(lp.poll(&sp, &host, at(t0, 3)).unwrap(), Step::Same);
+        // the track ending still finishes the list
+        state(&sp, "STOPPED");
+        assert_eq!(lp.poll(&sp, &host, at(t0, 4)).unwrap(), Step::Over { ending: Ending::Finished, played: 2 });
+    }
+
+    #[test]
+    fn a_speaker_that_shows_a_slightly_different_address_is_still_ours() {
+        let d = Dir::new("rewrite");
+        let sp = FakeSpeaker::new();
+        let wrapped = Wrap { inner: &sp, media_down: false, rewrite: true };
+        let host = FakeHost::default();
+        let t0 = Instant::now();
+        let (mut lp, _) = ListPlayer::start(&wrapped, &host, tracks(&d, 2), t0).unwrap();
+        assert_eq!(sp.media().unwrap().uri, "x-rincon-mp3radio://192.0.2.9:5000/1.mp3");
+        assert_eq!(lp.poll(&wrapped, &host, at(t0, 1)).unwrap(), Step::Same);
+        state(&sp, "STOPPED");
+        let step = lp.poll(&wrapped, &host, at(t0, 2)).unwrap();
+        assert!(matches!(step, Step::Started { number: 2, .. }), "{step:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_inside_that_cannot_be_opened_is_skipped_and_counted() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = Dir::new("locked");
+        d.file("ok/1.mp3");
+        d.file("locked/2.mp3");
+        let locked = d.0.join("locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let found = load(&d.0, None);
+        let readable_anyway = std::fs::read_dir(&locked).is_ok(); // running as the owner of everything
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if readable_anyway {
+            return;
+        }
+        let found = found.unwrap();
+        assert_eq!(names(&found), ["1.mp3"]);
+        assert_eq!(found.unreadable, 1);
+        assert_eq!(found.left_out().unwrap(), "Left out: 1 folder that couldn't be opened.");
+    }
 }
