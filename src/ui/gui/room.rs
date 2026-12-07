@@ -118,7 +118,10 @@ impl Room {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 2.0), egui::Sense::hover());
             ui.painter().rect_filled(rect, 0, LINE);
             ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * frac, 2.0)), 0, ACCENT);
-            ui.label(mono(format!("measuring, {:.0} of about {:.0} s: {}", el.min(total), total, self.log)).color(ACCENT));
+            ui.add(
+                egui::Label::new(mono(format!("measuring, {:.0} of about {:.0} s: {}", el.min(total), total, self.log)).color(ACCENT))
+                    .wrap(),
+            );
             let stopping = self.cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
             if !stopping && toggle(ui, "stop", false).on_hover_text("Stops the noise and puts everything back.").clicked() {
                 self.stop(false);
@@ -146,19 +149,22 @@ impl Room {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(mono("this makes noise").color(ACCENT));
-                ui.label(
-                    RichText::new(format!(
-                        "First {:.0} seconds of listening to the quiet room, then about {:.0} seconds of pink noise (a steady \
-                         hiss) at volume {vol}. Put the computer where you sit. Trueplay switches on and off underneath; \
-                         volume, Trueplay and what was playing go back afterwards.",
-                        o.secs,
-                        noise_seconds(&o)
-                    ))
-                    .color(PAPER),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "First {:.0} seconds of listening to the quiet room, then about {:.0} seconds of pink noise \
+                             (a steady hiss) at volume {vol}. Put the computer where you sit. Trueplay switches on and \
+                             off underneath; volume, Trueplay and what was playing go back afterwards.",
+                            o.secs,
+                            noise_seconds(&o)
+                        ))
+                        .color(PAPER),
+                    )
+                    .wrap(),
                 );
                 if let Some(b) = &blocked {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&b.why).color(PAPER));
+                    ui.add(egui::Label::new(RichText::new(&b.why).color(PAPER)).wrap());
                     if b.can_force {
                         ui.checkbox(&mut self.force, "measure anyway");
                     }

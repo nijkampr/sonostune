@@ -205,6 +205,10 @@ fn run(
         for setting in [true, false] {
             stopped()?;
             sp.write(Setting::Trueplay, Value::On(setting))?;
+            let (n, word) = (i * 2 + if setting { 1 } else { 2 }, if setting { "on" } else { "off" });
+            let pass = format!("pass {n}/{} trueplay {word:<3}", o.pairs * 2);
+            // said before listening, so the line always matches what the speaker is doing now
+            log(&format!("pass {n}/{} trueplay {word}, listening", o.pairs * 2));
             nap(o.settle, cancel);
             stopped()?;
             let seg = mic.capture_or_stop(o.secs, cancel);
@@ -213,13 +217,7 @@ fn run(
             if short || rms_db(&seg) < rms_db(&floor) + 3.0 {
                 return Err(TOO_QUIET.into());
             }
-            log(&format!(
-                "pass {}/{} trueplay {}  {:.1} dBFS",
-                i * 2 + if setting { 1 } else { 2 },
-                o.pairs * 2,
-                if setting { "on " } else { "off" },
-                rms_db(&seg)
-            ));
+            log(&format!("{pass}  heard {:.1} dBFS", rms_db(&seg)));
             if setting {
                 on.push(seg)
             } else {
