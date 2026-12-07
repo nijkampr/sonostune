@@ -132,6 +132,28 @@ pub fn satellites(layout: &str, uuid: &str) -> Option<(bool, bool)> {
     Some((chans.contains(&"SW"), chans.contains(&"LR") || chans.contains(&"RR")))
 }
 
+/// The names of the other rooms in the same group as the room whose main
+/// unit has `uuid`, in layout order. Hidden units (a sub, surrounds, the
+/// second half of a stereo pair) are not rooms of their own. None when the
+/// layout doesn't list that speaker.
+pub fn group_mates(layout: &str, uuid: &str) -> Option<Vec<String>> {
+    // every group starts at "<ZoneGroup " (the trailing space keeps out "<ZoneGroups>" and "<ZoneGroupMember ")
+    layout.split("<ZoneGroup ").skip(1).find_map(|group| {
+        let members = elements(group, "ZoneGroupMember");
+        let me = members.iter().find(|m| attr(m, "UUID").as_deref() == Some(uuid))?;
+        let mine = attr(me, "ZoneName").unwrap_or_default();
+        let mut mates: Vec<String> = Vec::new();
+        for m in &members {
+            let name = attr(m, "ZoneName").unwrap_or_default();
+            if attr(m, "Invisible").as_deref() == Some("1") || name.is_empty() || name == mine || mates.contains(&name) {
+                continue;
+            }
+            mates.push(name);
+        }
+        Some(mates)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +182,48 @@ mod tests {
         assert_eq!(satellites(LAYOUT, "RINCON_NOPE"), None);
         let full = r#"<ZoneGroupMember UUID="X" HTSatChanMapSet="X:LF,RF;S:SW;L:LR;R:RR"/>"#;
         assert_eq!(satellites(full, "X"), Some((true, true)));
+    }
+
+    fn group(members: &str) -> String {
+        format!(r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_A" ID="RINCON_A:1">{members}</ZoneGroup><ZoneGroup Coordinator="RINCON_Z" ID="RINCON_Z:9"><ZoneGroupMember UUID="RINCON_Z" ZoneName="Elsewhere"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#)
+    }
+
+    #[test]
+    fn a_room_on_its_own_has_no_mates() {
+        assert_eq!(group_mates(LAYOUT, "RINCON_BAR01400"), Some(vec![]));
+        assert_eq!(group_mates(LAYOUT, "RINCON_L01400"), Some(vec![]), "the hidden half of a stereo pair is not a mate");
+    }
+
+    #[test]
+    fn grouped_rooms_are_listed_in_layout_order() {
+        let one = group(r#"<ZoneGroupMember UUID="RINCON_A" ZoneName="Living Room"/><ZoneGroupMember UUID="RINCON_B" ZoneName="Kitchen"/>"#);
+        assert_eq!(group_mates(&one, "RINCON_A"), Some(vec!["Kitchen".to_string()]));
+        assert_eq!(group_mates(&one, "RINCON_B"), Some(vec!["Living Room".to_string()]), "seen from the other room");
+        let two = group(r#"<ZoneGroupMember UUID="RINCON_A" ZoneName="Living Room"/><ZoneGroupMember UUID="RINCON_B" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_C" ZoneName="Office"/>"#);
+        assert_eq!(group_mates(&two, "RINCON_A"), Some(vec!["Kitchen".to_string(), "Office".to_string()]));
+        assert_eq!(group_mates(&two, "RINCON_Z"), Some(vec![]), "another group is not ours");
+    }
+
+    #[test]
+    fn hidden_units_and_satellites_are_not_mates() {
+        let g = group(
+            r#"<ZoneGroupMember UUID="RINCON_A" ZoneName="Living Room"><Satellite UUID="RINCON_S" ZoneName="Sub Room"/></ZoneGroupMember><ZoneGroupMember UUID="RINCON_H" ZoneName="Hidden" Invisible="1"/><ZoneGroupMember UUID="RINCON_B" ZoneName="Kitchen"/>"#,
+        );
+        assert_eq!(group_mates(&g, "RINCON_A"), Some(vec!["Kitchen".to_string()]));
+    }
+
+    #[test]
+    fn mates_are_unescaped_and_not_repeated() {
+        let g = group(
+            r#"<ZoneGroupMember UUID="RINCON_A" ZoneName="Living Room"/><ZoneGroupMember UUID="RINCON_B" ZoneName="Kitchen &amp; Dining"/><ZoneGroupMember UUID="RINCON_C" ZoneName="Kitchen &amp; Dining"/><ZoneGroupMember UUID="RINCON_D" ZoneName="Living Room"/>"#,
+        );
+        assert_eq!(group_mates(&g, "RINCON_A"), Some(vec!["Kitchen & Dining".to_string()]));
+    }
+
+    #[test]
+    fn an_unknown_speaker_has_no_answer() {
+        assert_eq!(group_mates(LAYOUT, "RINCON_NOPE"), None);
+        assert_eq!(group_mates("", "RINCON_A"), None);
     }
 
     #[test]

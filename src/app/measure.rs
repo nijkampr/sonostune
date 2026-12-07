@@ -36,10 +36,24 @@ pub struct Blocked {
     pub can_force: bool,
 }
 
+/// The noise would play in every room of the group, so we don't start.
+fn grouped_why(room: &str, mates: &[String]) -> String {
+    let names = match mates {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    format!("{room} is grouped with {names}. Ungroup it in the Sonos app first, then try again.")
+}
+
 /// Don't play noise over something someone is listening to, or measure
-/// something that isn't there.
-pub fn preflight(st: &State, force: bool) -> Result<(), Blocked> {
+/// something that isn't there. `room` is the name of the room being measured.
+pub fn preflight(st: &State, room: &str, force: bool) -> Result<(), Blocked> {
     let hard = |why: &str| Err(Blocked { why: why.into(), can_force: false });
+    // not even --force gets past this: it would play noise in rooms nobody chose
+    if !st.grouped_with.is_empty() {
+        return hard(&grouped_why(room, &st.grouped_with));
+    }
     if st.trueplay == Trueplay::NotTuned {
         return hard(crate::domain::setting::NOT_TUNED);
     }
@@ -81,7 +95,14 @@ pub fn measure(
         return Err("each pass needs at least 3 seconds to be measured reliably".into());
     }
     let before = sp.read()?;
-    preflight(&before, o.force).map_err(|b| b.why)?;
+    let room = &sp.player().room;
+    preflight(&before, room, o.force).map_err(|b| b.why)?;
+    // the state above can be 30 seconds old, so ask again before any noise
+    match sp.grouped_with() {
+        Ok(mates) if mates.is_empty() => {}
+        Ok(mates) => return Err(grouped_why(room, &mates).into()),
+        Err(_) => return Err(format!("Couldn't check whether {room} is grouped with other rooms. Check the network, then try again.").into()),
+    }
     let prev = sp.media().ok();
 
     // whatever happens inside, including a bug that panics, we get here and
@@ -260,6 +281,7 @@ fn wait_playing(sp: &dyn Speaker, limit: Duration) -> bool {
 mod tests {
     use super::*;
     use crate::app::fakes::{FakeHost, FakeMic, FakeSpeaker, MemStore};
+    use crate::app::ports::Speaker;
     use crate::domain::{AudioFormat, Capabilities};
 
     fn quick() -> Opts {
@@ -376,17 +398,139 @@ mod tests {
     #[test]
     fn preflight_refuses_what_it_should() {
         let ok = State { trueplay: Trueplay::On, ..Default::default() };
-        assert!(preflight(&ok, false).is_ok());
+        let room = "Living Room";
+        assert!(preflight(&ok, room, false).is_ok());
         let untuned = State { trueplay: Trueplay::NotTuned, ..ok.clone() };
-        assert!(!preflight(&untuned, true).unwrap_err().can_force, "--force can't measure what isn't there");
+        assert!(!preflight(&untuned, room, true).unwrap_err().can_force, "--force can't measure what isn't there");
         let muted = State { mute: true, ..ok.clone() };
-        assert!(preflight(&muted, true).unwrap_err().why.contains("muted"));
+        assert!(preflight(&muted, room, true).unwrap_err().why.contains("muted"));
         let tv_on = State { format: AudioFormat(59), ..ok.clone() };
-        assert!(preflight(&tv_on, false).unwrap_err().can_force);
-        assert!(preflight(&tv_on, true).is_ok());
+        assert!(preflight(&tv_on, room, false).unwrap_err().can_force);
+        assert!(preflight(&tv_on, room, true).is_ok());
         let music = State { transport: "PLAYING".into(), now: "Some Artist · Some Song".into(), ..ok.clone() };
-        assert!(preflight(&music, false).unwrap_err().why.contains("Some Song"));
+        assert!(preflight(&music, room, false).unwrap_err().why.contains("Some Song"));
         let tv_idle = State { transport: "PLAYING".into(), now: "TV".into(), ..ok };
-        assert!(preflight(&tv_idle, false).is_ok());
+        assert!(preflight(&tv_idle, room, false).is_ok());
+    }
+
+    fn names(n: &[&str]) -> Vec<String> {
+        n.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_grouped_room_is_refused_even_with_force() {
+        let room = "Living Room";
+        let grouped = |n: &[&str]| State { trueplay: Trueplay::On, grouped_with: names(n), ..Default::default() };
+        for force in [false, true] {
+            let b = preflight(&grouped(&["Kitchen"]), room, force).unwrap_err();
+            assert!(!b.can_force, "--force can't play noise in other people's rooms");
+            assert_eq!(b.why, "Living Room is grouped with Kitchen. Ungroup it in the Sonos app first, then try again.");
+        }
+        assert!(preflight(&grouped(&["Kitchen", "Office"]), room, false).unwrap_err().why.contains("grouped with Kitchen and Office."));
+        assert!(preflight(&grouped(&["Kitchen", "Office", "Den"]), room, false).unwrap_err().why.contains("grouped with Kitchen, Office and Den."));
+        assert!(preflight(&grouped(&[]), room, false).is_ok());
+    }
+
+    /// Refused, and the speaker never heard from us: nothing written, nothing played.
+    fn assert_untouched(sp: &FakeSpeaker, store: &MemStore, uri: &str) {
+        assert!(sp.writes().is_empty(), "wrote {:?}", sp.writes());
+        assert_eq!(sp.state().transport, "PLAYING", "nothing was stopped or started");
+        assert_eq!(sp.media().unwrap().uri, uri, "the source was not touched");
+        assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn a_grouped_room_is_not_measured() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let uri = sp.media().unwrap().uri;
+        sp.edit(|s| s.grouped_with = names(&["Kitchen"]));
+        let mut mic = mic;
+        let o = Opts { force: true, ..quick() };
+        let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert_eq!(e, "Fake Room is grouped with Kitchen. Ungroup it in the Sonos app first, then try again.");
+        assert_untouched(&sp, &store, &uri);
+    }
+
+    #[test]
+    fn a_group_formed_since_the_last_read_is_caught_by_the_fresh_check() {
+        // the state we read says "alone", but the fresh question says otherwise
+        struct JoinedSince(FakeSpeaker);
+        impl Speaker for JoinedSince {
+            fn player(&self) -> &crate::domain::Player {
+                self.0.player()
+            }
+            fn read(&self) -> R<State> {
+                self.0.read()
+            }
+            fn write(&self, s: Setting, v: Value) -> R<()> {
+                self.0.write(s, v)
+            }
+            fn input_format(&self) -> R<AudioFormat> {
+                self.0.input_format()
+            }
+            fn media(&self) -> R<crate::domain::Media> {
+                self.0.media()
+            }
+            fn set_media(&self, m: &crate::domain::Media) -> R<()> {
+                self.0.set_media(m)
+            }
+            fn play_url(&self, u: &str, t: &str) -> R<()> {
+                self.0.play_url(u, t)
+            }
+            fn play(&self) -> R<()> {
+                self.0.play()
+            }
+            fn stop(&self) -> R<()> {
+                self.0.stop()
+            }
+            fn transport(&self) -> R<String> {
+                self.0.transport()
+            }
+            fn now_playing(&self) -> R<crate::domain::NowPlaying> {
+                self.0.now_playing()
+            }
+            fn pause(&self) -> R<()> {
+                self.0.pause()
+            }
+            fn next(&self) -> R<()> {
+                self.0.next()
+            }
+            fn previous(&self) -> R<()> {
+                self.0.previous()
+            }
+            fn seek(&self, to: std::time::Duration) -> R<()> {
+                self.0.seek(to)
+            }
+            fn grouped_with(&self) -> R<Vec<String>> {
+                Ok(names(&["Kitchen", "Office"]))
+            }
+        }
+        let (sp, store, host) = (JoinedSince(FakeSpeaker::new()), MemStore::default(), FakeHost::default());
+        assert!(sp.read().unwrap().grouped_with.is_empty());
+        let uri = sp.media().unwrap().uri;
+        let mut mic = mic;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("grouped with Kitchen and Office"), "{e}");
+        assert_untouched(&sp.0, &store, &uri);
+    }
+
+    #[test]
+    fn not_knowing_whether_the_room_is_grouped_is_a_refusal() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let uri = sp.media().unwrap().uri;
+        sp.fail_group_check(true);
+        let mut mic = mic;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert_eq!(e, "Couldn't check whether Fake Room is grouped with other rooms. Check the network, then try again.");
+        assert_untouched(&sp, &store, &uri);
+    }
+
+    #[test]
+    fn a_room_on_its_own_still_measures() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| s.format = AudioFormat(0));
+        let mut mic = mic;
+        measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(store.curve_count(), 1);
     }
 }

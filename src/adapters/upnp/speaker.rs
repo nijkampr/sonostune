@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::discovery::{satellites, topology};
+use super::discovery::{group_mates, satellites, topology};
 use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
 use super::now::{base_url, now_playing, plain as plain_button, plain_read};
 use super::xml::{didl, escape, tag};
@@ -15,9 +15,23 @@ use crate::R;
 
 pub struct UpnpSpeaker {
     player: Player,
-    /// Which satellites the room has, and when we last asked. The layout is
-    /// a large document and rarely changes, so it isn't fetched on every read.
-    wired: Mutex<Option<(Instant, Option<Wired>)>>,
+    /// What the room layout said about this room, and when we last asked. The
+    /// layout is a large document and rarely changes, so it isn't fetched on every read.
+    wired: Mutex<Option<(Instant, Layout)>>,
+}
+
+/// What we take from the room layout: the satellites and the other rooms in
+/// the group (None for each when the layout doesn't list this speaker).
+#[derive(Clone)]
+struct Layout {
+    wired: Option<Wired>,
+    mates: Option<Vec<String>>,
+}
+
+impl Layout {
+    fn of(layout: &str, uuid: &str) -> Layout {
+        Layout { wired: satellites(layout, uuid), mates: group_mates(layout, uuid) }
+    }
 }
 
 /// (a sub, surround speakers).
@@ -31,16 +45,19 @@ impl UpnpSpeaker {
         UpnpSpeaker { player, wired: Mutex::new(None) }
     }
 
-    /// (a sub, surrounds) from the room layout; None when it can't tell.
-    fn satellites(&self) -> Option<Wired> {
+    /// The room layout, from the cache when it's recent.
+    fn layout(&self) -> Layout {
         let mut cache = self.wired.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, known)) = *cache {
+        if let Some((at, known)) = &*cache {
             if at.elapsed() < LAYOUT_FOR {
-                return known;
+                return known.clone();
             }
         }
-        let known = topology(&self.player.address).ok().and_then(|l| satellites(&l, &self.player.uuid));
-        *cache = Some((Instant::now(), known));
+        let known = match topology(&self.player.address) {
+            Ok(l) => Layout::of(&l, &self.player.uuid),
+            Err(_) => Layout { wired: None, mates: None },
+        };
+        *cache = Some((Instant::now(), known.clone()));
         known
     }
 
@@ -129,7 +146,8 @@ impl Speaker for UpnpSpeaker {
 
         // a sub or surrounds count when they're really there; the room layout
         // says so. Without a layout, a setting that answers is enough.
-        let (has_sub, has_surrounds) = self.satellites().unwrap_or((true, true));
+        let layout = self.layout();
+        let (has_sub, has_surrounds) = layout.wired.unwrap_or((true, true));
         st.caps = Capabilities {
             sub: sub.is_some() && has_sub,
             surrounds: surround.is_some() && has_surrounds,
@@ -150,6 +168,7 @@ impl Speaker for UpnpSpeaker {
         let on_off = |b: R<String>, t: &str| b.ok().and_then(|b| tag(&b, t)).map(|v| v.trim().eq_ignore_ascii_case("on"));
         st.light = on_off(self.call(DEVICE, "GetLEDState", ""), "CurrentLEDState");
         st.lock = on_off(self.call(DEVICE, "GetButtonLockState", ""), "CurrentButtonLockState");
+        st.grouped_with = layout.mates.unwrap_or_default();
         st.transport = self.transport().unwrap_or_default();
         st.now = self.now_text().unwrap_or_default();
         Ok(st)
@@ -280,5 +299,10 @@ impl Speaker for UpnpSpeaker {
     fn seek(&self, to: Duration) -> R<()> {
         let args = format!("<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>{}</Target>", clock_for_speaker(to));
         self.call(AVT, "Seek", &args).map(|_| ()).map_err(plain_button)
+    }
+
+    fn grouped_with(&self) -> R<Vec<String>> {
+        let layout = topology(&self.player.address)?;
+        group_mates(&layout, &self.player.uuid).ok_or_else(|| "this speaker is not in the room layout".into())
     }
 }

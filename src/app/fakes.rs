@@ -22,6 +22,7 @@ pub struct FakeSpeaker {
     fail_buttons: AtomicBool,
     cut_buttons: AtomicBool,
     read_answers_no: AtomicBool,
+    fail_group_check: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -54,6 +55,7 @@ impl FakeSpeaker {
             fail_buttons: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
             read_answers_no: AtomicBool::new(false),
+            fail_group_check: AtomicBool::new(false),
         }
     }
     /// Change what the speaker says is playing.
@@ -99,6 +101,11 @@ impl FakeSpeaker {
     }
     pub fn fail_reads(&self, on: bool) {
         self.fail_reads.store(on, Ordering::SeqCst)
+    }
+    /// Make the question "who is this room grouped with?" fail.
+    #[cfg(feature = "measure")]
+    pub fn fail_group_check(&self, on: bool) {
+        self.fail_group_check.store(on, Ordering::SeqCst)
     }
     pub fn writes(&self) -> Vec<Setting> {
         self.writes.lock().unwrap().iter().map(|(s, _)| *s).collect()
@@ -206,6 +213,13 @@ impl Speaker for FakeSpeaker {
         self.press(format!("seek {}", to.as_secs()))?;
         self.now.lock().unwrap().position = Some(to);
         Ok(())
+    }
+
+    fn grouped_with(&self) -> R<Vec<String>> {
+        if self.fail_group_check.load(Ordering::SeqCst) {
+            return Err("GetZoneGroupState failed (HTTP 500)".into());
+        }
+        Ok(self.state().grouped_with)
     }
 }
 

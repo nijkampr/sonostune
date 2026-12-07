@@ -38,6 +38,9 @@ pub trait Speaker: Send + Sync {
     fn previous(&self) -> R<()>;
     /// Jump to a time in the track.
     fn seek(&self, to: Duration) -> R<()>;
+    /// The names of the other rooms in this room's group, asked fresh (never
+    /// from a cache): noise plays in all of them. Fails when it can't tell.
+    fn grouped_with(&self) -> R<Vec<String>>;
 }
 
 /// The speaker answered, and the answer was no (a button its source doesn't
