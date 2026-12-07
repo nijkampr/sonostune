@@ -30,7 +30,7 @@ symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
-# the computer's time zone and the console's colour support, read in the program itself
+# the computer's time zone and the console's colour support, read in the program itself; on unix, libc also picks the network connection a speaker search leaves by
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

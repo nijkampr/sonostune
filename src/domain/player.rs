@@ -14,6 +14,12 @@ pub struct Player {
 }
 
 impl Player {
+    /// A player as the network describes it. The room name comes from the speaker (or from whatever answers as
+    /// one), so control characters and look-alike tricks are taken out here, once, and nowhere else needs to.
+    pub fn new(address: &str, uuid: &str, room: &str) -> Player {
+        Player { address: address.to_string(), uuid: uuid.to_string(), room: clean_text(room) }
+    }
+
     /// The speaker's own TV input, as a source.
     pub fn tv_uri(&self) -> String {
         format!("x-sonos-htastream:{}:spdif", self.uuid)
@@ -135,6 +141,14 @@ mod tests {
 
     fn p(room: &str, uuid: &str) -> Player {
         Player { address: format!("192.0.2.{}", uuid.len()), uuid: uuid.into(), room: room.into() }
+    }
+
+    #[test]
+    fn a_room_name_from_the_network_is_cleaned_when_the_player_is_made() {
+        let p = Player::new("192.0.2.5", "RINCON_A", "Kit\x1b[2Jchen\u{202E}\n");
+        assert_eq!(p.room, "Kit[2Jchen");
+        assert_eq!(Player::new("192.0.2.5", "RINCON_A", "Living Room").room, "Living Room");
+        assert_eq!(Player::new("192.0.2.5", "RINCON_A", "Café 日本").room, "Café 日本", "letters from any language stay");
     }
 
     #[test]

@@ -10,13 +10,11 @@ use crate::R;
 /// What to tell someone when nothing answers.
 pub const NOT_FOUND: &str = "We could not find a Sonos speaker on this network.
   * Is the speaker plugged in and on?
-  * Is this computer on the same Wi-Fi as the speaker? A guest network or a VPN
-    keeps them apart.
-  * On a Mac, allow sonostune to look around your network: System Settings >
-    Privacy & Security > Local Network (or allow the terminal app you started
-    it from).
-  * Or type the speaker's address, for example 192.168.1.20. The Sonos app shows
-    it under Settings > System > About My System.";
+  * Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
+  * Does sonostune have permission to look around your network? On a Mac, this is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
+  * Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall (with ufw: sudo ufw allow from 192.168.1.0/24, using your own network).
+  * Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System.
+Then try again.";
 
 /// Nothing answered on the network: the `no_speaker` error, with `NOT_FOUND` as its text.
 pub fn not_found() -> Box<dyn std::error::Error + Send + Sync> {
@@ -54,7 +52,7 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         }
     };
     if let Some(w) = wanted.filter(|w| looks_like_address(w)) {
-        let p = net.resolve(w).map_err(|e| Coded::boxed(Code::NoSpeaker, format!("no Sonos speaker answered at {w} ({e})")))?;
+        let p = net.resolve(w).map_err(|e| Coded::boxed(Code::NoSpeaker, no_answer(w, &e.to_string())))?;
         remember(&p);
         return Ok(Connected::Ready(p));
     }
@@ -80,13 +78,35 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         }
         Choice::Ask(list) => Ok(Connected::Pick(rooms::ordered(store, list))),
         Choice::NoneFound => Err(not_found()),
-        Choice::NoMatch(_, list) if list.is_empty() => Err(not_found()),
         Choice::NoMatch(w, list) => {
+            // the search missed it (a VPN, a firewall): the address from last time may still answer
+            if let Some(p) = remembered_room(net, last.as_ref(), &w) {
+                remember(&p);
+                return Ok(Connected::Ready(p));
+            }
+            if list.is_empty() {
+                return Err(not_found());
+            }
             let names: Vec<String> = rooms::ordered(store, list).into_iter().map(|p| p.room).collect();
             Err(Coded::boxed(Code::NoSuchRoom, format!("there's no room called '{w}' here. Rooms: {}", names.join(", "))))
         }
         Choice::Duplicate(w, list) => Err(several_called(&w, &list.iter().collect::<Vec<_>>())),
     }
+}
+
+/// What to say when the address someone gave doesn't answer.
+fn no_answer(address: &str, why: &str) -> String {
+    if why.contains("doesn't look like a Sonos speaker") {
+        format!("{address} answered, but it isn't a Sonos speaker. Check the address in the Sonos app under Settings > System > About My System, then try again.")
+    } else {
+        format!("no Sonos speaker answered at {address}. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System), then try again. If it keeps failing, allow sonostune in your firewall.")
+    }
+}
+
+/// The room we used last time, when it is the one asked for by name and still answers at its old address.
+fn remembered_room(net: &dyn Network, last: Option<&Player>, wanted: &str) -> Option<Player> {
+    let l = last.filter(|l| l.room.eq_ignore_ascii_case(wanted) || l.uuid == wanted)?;
+    net.resolve(&l.address).ok().filter(|p| p.uuid == l.uuid)
 }
 
 /// Two rooms share a name: list each by address and id, so one can be named exactly.
@@ -164,6 +184,9 @@ mod tests {
     fn nothing_found_explains_what_to_check() {
         let e = connect(&FakeNet::new(vec![]), &MemStore::default(), None).unwrap_err().to_string();
         assert!(e.contains("same Wi-Fi") && e.contains("Local Network") && e.contains("About My System"), "{e}");
+        assert!(e.contains("Windows") && e.contains("Linux") && e.contains("firewall"), "{e}");
+        assert!(e.contains("try again"), "{e}");
+        assert!(!e.contains("\n    "), "no hard line breaks inside a bullet: {e}");
     }
 
     #[test]
@@ -231,6 +254,47 @@ mod tests {
         assert_eq!(connect(&net, &store, Some("192.0.2.10")).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.10")));
         let e = connect(&net, &store, Some("Garage")).unwrap_err().to_string();
         assert!(e.contains("no room called 'Garage'") && e.contains("Den, Kitchen"), "{e}");
-        assert!(connect(&net, &store, Some("192.0.2.99")).unwrap_err().to_string().contains("no Sonos speaker answered at 192.0.2.99"));
+        let e = connect(&net, &store, Some("192.0.2.99")).unwrap_err().to_string();
+        assert!(e.contains("no Sonos speaker answered at 192.0.2.99") && e.contains("try again") && e.contains("firewall"), "{e}");
+        assert!(!e.contains("connection refused"), "no raw socket error: {e}");
+    }
+
+    /// A network that finds nothing by search but still has the speaker at its address.
+    struct Hidden(Vec<Player>);
+    impl Network for Hidden {
+        fn find(&self) -> R<Vec<Player>> {
+            Ok(vec![])
+        }
+        fn resolve(&self, address: &str) -> R<Player> {
+            self.0.iter().find(|p| p.address == address).cloned().ok_or_else(|| "connection refused".into())
+        }
+    }
+
+    #[test]
+    fn a_room_the_search_misses_is_found_at_the_remembered_address() {
+        let net = Hidden(vec![p("Den", "A", "192.0.2.10")]);
+        let store = MemStore::default();
+        store.remember(&p("Den", "A", "192.0.2.10"));
+        assert_eq!(connect(&net, &store, Some("den")).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.10")));
+        // another room's name, or a different speaker now at that address: no guessing
+        assert!(connect(&net, &store, Some("Kitchen")).unwrap_err().to_string().contains("could not find a Sonos speaker"));
+        let swapped = Hidden(vec![p("Den", "B", "192.0.2.10")]);
+        assert!(connect(&swapped, &store, Some("Den")).is_err());
+        assert!(connect(&net, &MemStore::default(), Some("Den")).is_err(), "nothing remembered, nothing to try");
+    }
+
+    #[test]
+    fn an_address_that_is_not_a_speaker_says_so() {
+        struct NotSonos;
+        impl Network for NotSonos {
+            fn find(&self) -> R<Vec<Player>> {
+                Ok(vec![])
+            }
+            fn resolve(&self, a: &str) -> R<Player> {
+                Err(format!("{a} doesn't look like a Sonos speaker").into())
+            }
+        }
+        let e = connect(&NotSonos, &MemStore::default(), Some("192.0.2.5")).unwrap_err().to_string();
+        assert!(e.contains("isn't a Sonos speaker") && e.contains("About My System"), "{e}");
     }
 }
