@@ -822,11 +822,11 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
                 declined("go ahead without asking");
             }
         }
-        QueuePlan::Save { name, yes } => match queue_edit::save_checked(&sp, &name, yes)? {
+        QueuePlan::Save { name, yes } => match queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, yes)? {
             queue_edit::Saved::Done(said) => println!("{said}"),
             queue_edit::Saved::NameTaken(question) => {
                 if ask(&question) {
-                    if let queue_edit::Saved::Done(said) = queue_edit::save_checked(&sp, &name, true)? {
+                    if let queue_edit::Saved::Done(said) = queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, true)? {
                         println!("{said}");
                     }
                 } else {
@@ -839,7 +839,7 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
             if e.tracks == 0 {
                 println!("The queue in {} is already empty.", e.room);
             } else if yes || ask(&e.question()) {
-                println!("{}", queue_edit::clear(&sp)?);
+                println!("{}", queue_edit::clear(&sp, &e.room)?);
             } else {
                 declined("empty the queue without asking");
             }

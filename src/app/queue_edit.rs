@@ -21,9 +21,6 @@ use crate::R;
 /// What a person is told when the queue is not the one they looked at.
 pub const CHANGED: &str = "The queue changed in the Sonos app. Run sonostune queue to look again, then retry.";
 
-/// What a person is told when the track they clicked is not the one at that number any more.
-pub const CHANGED_PLAY: &str = "The queue changed. Look again.";
-
 /// What a person is told when the speaker gives the queue no version number to check an edit against.
 const NO_VERSION: &str = "The speaker doesn't say which version of its queue this is, so sonostune can't check that the queue hasn't changed. Make this change in the Sonos app.";
 
@@ -58,9 +55,7 @@ impl Snapshot {
     /// means "whatever it is now", which would switch the check off.
     fn editable(&self, sp: &dyn QueueSpeaker) -> R<()> {
         // read from one room's queue, edited on another's (the group changed in between): the number would mean nothing there
-        if self.room != clean_text(&sp.player().room) {
-            return Err(Box::new(SaidNo(CHANGED.into())));
-        }
+        same_room(sp, &self.room)?;
         if self.update_id == 0 {
             return Err(Box::new(SaidNo(NO_VERSION.into())));
         }
@@ -86,6 +81,15 @@ pub fn target(net: &dyn Network, sp: &dyn Speaker) -> R<Target> {
     let lead = leader::lead(net, sp)?;
     let note = lead.queue();
     Ok(Target { player: lead.player, note })
+}
+
+/// The queue is the one of the room it was read from. The window finds the room again for every
+/// action, so a group that changed in between must not send an old list to another room's queue.
+fn same_room(sp: &dyn QueueSpeaker, read_from: &str) -> R<()> {
+    if read_from != clean_text(&sp.player().room) {
+        return Err(Box::new(SaidNo(CHANGED.into())));
+    }
+    Ok(())
 }
 
 /// The speaker said no (it says what to do), or could not be reached.
@@ -150,12 +154,10 @@ fn clean(t: TrackInfo) -> TrackInfo {
 /// number must still be the one that was shown, or nothing plays.
 pub fn play(sp: &dyn QueueSpeaker, snap: &Snapshot, n: usize) -> R<String> {
     snap.check(n)?;
-    if snap.room != clean_text(&sp.player().room) {
-        return Err(Box::new(SaidNo(CHANGED_PLAY.into())));
-    }
+    same_room(sp, &snap.room)?;
     let fresh = read(sp)?;
     if fresh.tracks.get(n - 1) != snap.tracks.get(n - 1) {
-        return Err(Box::new(SaidNo(CHANGED_PLAY.into())));
+        return Err(Box::new(SaidNo(CHANGED.into())));
     }
     sp.play_track(n).map_err(plain)?;
     Ok(format!("Playing {} from the queue in {}.", snap.named(n), snap.room))
@@ -250,8 +252,10 @@ pub fn emptying(sp: &dyn QueueSpeaker) -> R<Emptying> {
     Ok(Emptying { room: clean_text(&sp.player().room), tracks: sp.queue_size().map_err(plain)? })
 }
 
-/// Empty the queue. The caller has asked first (see `emptying`).
-pub fn clear(sp: &dyn QueueSpeaker) -> R<String> {
+/// Empty the queue of the room `asked_about` (the room the person was asked about, see
+/// `emptying`). If the queue to empty is another room's, nothing is done.
+pub fn clear(sp: &dyn QueueSpeaker, asked_about: &str) -> R<String> {
+    same_room(sp, asked_about)?;
     let room = clean_text(&sp.player().room);
     sp.clear_queue().map_err(plain)?;
     Ok(format!("Emptied the queue in {room}."))
@@ -265,10 +269,11 @@ pub enum Saved {
     NameTaken(String),
 }
 
-/// Keep the queue as a Sonos playlist with this name. A name that is already
+/// Keep the queue of `room` (the room the list was read from) as a Sonos playlist with this name. A name that is already
 /// taken is asked about first unless `agreed`; a playlist list that can't be read
 /// is not a reason to stop.
-pub fn save_checked(sp: &dyn QueueSpeaker, name: &str, agreed: bool) -> R<Saved> {
+pub fn save_checked(sp: &dyn QueueSpeaker, room: &str, name: &str, agreed: bool) -> R<Saved> {
+    same_room(sp, room)?;
     let name = clean_text(name);
     if !agreed && !name.is_empty() {
         let taken = favourites::playlists(sp).is_ok_and(|l| l.iter().any(|e| clean_text(&e.title).to_lowercase() == name.to_lowercase()));
@@ -510,7 +515,7 @@ mod tests {
     fn clearing_empties_the_queue() {
         let sp = FakeSpeaker::new();
         sp.fill_queue(3);
-        assert_eq!(clear(&sp).unwrap(), "Emptied the queue in Fake Room.");
+        assert_eq!(clear(&sp, "Fake Room").unwrap(), "Emptied the queue in Fake Room.");
         assert!(sp.queue().is_empty());
         assert_eq!(sp.queue_log(), ["clear"]);
     }
@@ -573,8 +578,28 @@ mod tests {
             assert_eq!(e.to_string(), CHANGED);
             assert!(e.downcast_ref::<SaidNo>().is_some());
         }
-        assert_eq!(play(&b, &from_living, 2).unwrap_err().to_string(), CHANGED_PLAY);
+        assert_eq!(play(&b, &from_living, 2).unwrap_err().to_string(), CHANGED);
         assert!(b.queue_log().is_empty() && a.queue_log().is_empty());
         assert_eq!(b.queue().len(), 4);
+    }
+
+    #[test]
+    fn emptying_or_saving_for_another_rooms_list_is_refused_before_the_speaker_is_asked() {
+        let (a, b) = (FakeSpeaker::with_room("Living Room"), FakeSpeaker::with_room("Kitchen"));
+        a.fill_queue(3);
+        b.fill_queue(3);
+        // the person was asked about Living Room; the group changed and the work now lands on Kitchen
+        let e = clear(&b, "Living Room").unwrap_err();
+        assert_eq!(e.to_string(), CHANGED);
+        assert!(e.downcast_ref::<SaidNo>().is_some());
+        for agreed in [false, true] {
+            assert_eq!(save_checked(&b, "Living Room", "Mix", agreed).unwrap_err().to_string(), CHANGED);
+        }
+        assert!(save_checked(&b, "Living Room", "", false).is_err(), "even an empty name says the queue changed first");
+        assert!(a.queue_log().is_empty() && b.queue_log().is_empty(), "no call was made");
+        assert_eq!((a.queue().len(), b.queue().len()), (3, 3));
+        // the room that was asked about is fine
+        clear(&b, "Kitchen").unwrap();
+        assert!(b.queue().is_empty());
     }
 }

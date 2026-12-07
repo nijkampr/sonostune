@@ -26,9 +26,10 @@ enum Job {
     Play(Snapshot, usize),
     Remove(Snapshot, usize),
     Move(Snapshot, usize, usize),
-    Clear,
-    /// The name, and whether the person agreed to a second playlist with it.
-    Save(String, bool),
+    /// The room the person was asked about.
+    Clear(String),
+    /// The room the list was read from, the name, and whether the person agreed to a second playlist with it.
+    Save(String, String, bool),
 }
 
 /// The queue as read, and what to tell about whose it is.
@@ -101,8 +102,8 @@ impl QueuePanel {
                     Job::Play(s, n) => Some(queue_edit::play(&q, &s, n)),
                     Job::Remove(s, n) => Some(queue_edit::remove(&q, &s, Block { first: n, last: n })),
                     Job::Move(s, from, to) => Some(queue_edit::move_track(&q, &s, from, to)),
-                    Job::Clear => Some(queue_edit::clear(&q)),
-                    Job::Save(name, agreed) => match queue_edit::save_checked(&q, &name, agreed) {
+                    Job::Clear(room) => Some(queue_edit::clear(&q, &room)),
+                    Job::Save(room, name, agreed) => match queue_edit::save_checked(&q, &room, &name, agreed) {
                         Ok(queue_edit::Saved::Done(said)) => Some(Ok(said)),
                         Ok(queue_edit::Saved::NameTaken(ask)) => {
                             let _ = said_tx.send(Said::Taken(ask));
@@ -224,7 +225,7 @@ impl QueuePanel {
                 ui.label(mono(ask.notice()).color(ACCENT));
                 ui.horizontal(|ui| {
                     if primary(ui, "empty it", false).clicked() {
-                        job = Some(Job::Clear);
+                        job = Some(Job::Clear(snap.room.clone()));
                     }
                     if toggle(ui, "keep it", false).clicked() {
                         self.confirm_clear = false;
@@ -236,14 +237,14 @@ impl QueuePanel {
                     ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("playlist name").desired_width(140.0));
                     let ready = !self.name.trim().is_empty();
                     if ui.add_enabled(ready, egui::Button::new(mono("save as playlist"))).on_hover_text("Keeps the queue as a Sonos playlist.").clicked() {
-                        job = Some(Job::Save(self.name.trim().to_string(), false));
+                        job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
                     }
                 });
                 if let Some(ask) = &self.taken {
                     ui.label(mono(ask).color(ACCENT));
                     ui.horizontal(|ui| {
                         if primary(ui, "save another", false).clicked() {
-                            job = Some(Job::Save(self.name.trim().to_string(), true));
+                            job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), true));
                         }
                         if toggle(ui, "cancel", false).clicked() {
                             self.taken = None;

@@ -2285,7 +2285,7 @@ fn saving_sends_the_name_escaped_with_an_empty_object_id_and_clearing_empties() 
     assert_eq!(args_of("SaveQueue", &fake.get("body:SaveQueue")), "<InstanceID>0</InstanceID><Title>Rock &amp; &lt;roll&gt;</Title><ObjectID></ObjectID>");
     assert_eq!(queue_edit::emptying(&sp).unwrap().tracks, 3);
     assert!(fake.get("QueueCalls").is_empty(), "asking changes nothing");
-    queue_edit::clear(&sp).unwrap();
+    queue_edit::clear(&sp, "Fake Room").unwrap();
     assert_eq!(calls(&fake), ["RemoveAllTracksFromQueue:0"]);
     fake.set("lib:Q:0", ""); // the fake keeps the listed tracks apart from its count
     assert!(queue_edit::save(&sp, "Mix").unwrap_err().to_string().contains("nothing to save"), "the queue is empty now");
