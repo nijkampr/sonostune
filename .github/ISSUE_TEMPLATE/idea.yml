@@ -1,0 +1,15 @@
+name: An idea
+description: Something sonostune could do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Start with what you're trying to do, then how you'd like sonostune to help.
+    validations:
+      required: true
+  - type: input
+    id: speaker
+    attributes:
+      label: Which Sonos speaker do you use? (optional)

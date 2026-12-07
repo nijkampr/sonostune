@@ -8,6 +8,10 @@ on:
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
 
 # a newer push to the same branch makes the older run pointless
+# CI only needs to read the code, also for pull requests from forks
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

@@ -1,0 +1,42 @@
+name: Something doesn't work
+description: A bug, a crash, a confusing message, or a speaker that misbehaves.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got instead. Copy any message sonostune showed.
+    validations:
+      required: true
+  - type: input
+    id: speaker
+    attributes:
+      label: Which Sonos speaker?
+      placeholder: e.g. Arc Ultra with a Sub 4, a pair of Era 100s, a Five
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your computer
+      options: [Mac, Windows, Linux]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: sonostune version
+      description: The release you downloaded, or `sonostune --version`.
+      placeholder: e.g. 0.1.1
+  - type: dropdown
+    id: where
+    attributes:
+      label: Window or command line?
+      options: [The window, The command line, Both]
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `sonostune status` (optional)
+      description: Leave out anything you'd rather not share, like the speaker's address.
+      render: text
