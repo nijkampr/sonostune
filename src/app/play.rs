@@ -8,12 +8,23 @@ use crate::R;
 /// Serve `file` and start it on the speaker. Playback lasts as long as the
 /// returned handle lives.
 pub fn play_file(sp: &dyn Speaker, host: &dyn MediaHost, file: &Path) -> R<Box<dyn Served>> {
+    play_file_keeping_url(sp, host, file).map_err(|(_, e)| e)
+}
+
+/// The address the speaker was given (if anything reached it) and why it said no.
+pub type Refused = (Option<String>, Box<dyn std::error::Error + Send + Sync>);
+
+/// Like `play_file`, but when the speaker refuses it also says which address
+/// it was given (the speaker may already show it), so a caller can tell our
+/// own attempt from someone else's music. The address is `None` when nothing
+/// reached the speaker.
+pub fn play_file_keeping_url(sp: &dyn Speaker, host: &dyn MediaHost, file: &Path) -> Result<Box<dyn Served>, Refused> {
     if !file.is_file() {
-        return Err(format!("can't find the file {}", file.display()).into());
+        return Err((None, format!("can't find the file {}", file.display()).into()));
     }
-    let served = host.serve_file(file, &sp.player().address)?;
+    let served = host.serve_file(file, &sp.player().address).map_err(|e| (None, e))?;
     let title = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());
-    sp.play_url(served.url(), &title)?;
+    sp.play_url(served.url(), &title).map_err(|e| (Some(served.url().to_string()), e))?;
     Ok(served)
 }
 

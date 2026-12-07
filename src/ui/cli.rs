@@ -11,8 +11,9 @@ use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
-use crate::app::control;
+use crate::app::{control, grouping};
 use crate::app::play::play_file;
+use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
 use crate::app::sleep;
@@ -149,6 +150,22 @@ enum Cmd {
         show: Option<String>,
     },
 
+    /// Compare two saved measurements, for example before and after moving the sofa. Reads saved files only:
+    /// it never touches a speaker or the microphone. No files: the newest against the one before it.
+    #[cfg(feature = "measure")]
+    Compare {
+        /// The measurement from before (a .csv file)
+        before: Option<PathBuf>,
+        /// The measurement from after (a .csv file)
+        after: Option<PathBuf>,
+        /// Compare the room itself (Trueplay off) instead of what you hear now (Trueplay on)
+        #[arg(long)]
+        room_only: bool,
+        /// Always explain what the numbers mean (otherwise only when something is marked or couldn't be judged)
+        #[arg(long)]
+        explain: bool,
+    },
+
     /// Show what's playing: the track, where it comes from and how far in it is
     Now,
     /// Pause what's playing
@@ -166,6 +183,13 @@ enum Cmd {
         time: String,
     },
 
+    /// Play together with another room: the selected room joins it
+    Group {
+        /// The room to join, for example "Kitchen"
+        other_room: String,
+    },
+    /// Leave the group and play on this room's own
+    Ungroup,
     /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
     Sleep {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
@@ -175,10 +199,14 @@ enum Cmd {
 
     /// Play an audio file from this computer on the speaker
     Play {
+        /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
         file: PathBuf,
         /// Show how long the speaker took to start fetching it
         #[arg(long)]
         timing: bool,
+        /// Play a folder or playlist in a random order
+        #[arg(long)]
+        shuffle: bool,
     },
     /// Share an audio file on the network without playing it
     Serve { file: PathBuf },
@@ -329,6 +357,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             measure_cmd(room, &store, &paint, volume, secs, pairs, force, yes, mic_test, show)?
         }
 
+        #[cfg(feature = "measure")]
+        Cmd::Compare { before, after, room_only, explain } => {
+            let files = match (before, after) {
+                (Some(a), Some(b)) => Some((a, b)),
+                (None, None) => None,
+                _ => return Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
+            };
+            print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
+        }
+
         Cmd::Now => {
             let sp = speaker(room)?;
             let n = playback::now(&sp, ours(&sp).as_deref())?;
@@ -347,6 +385,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             do_action(room, Action::Seek(seek_time(&time)?))?
         }
 
+        Cmd::Group { other_room } => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+            println!("{}", grouping::group(&sp, &rooms, &other_room)?);
+        }
+        Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
             println!(
@@ -358,7 +403,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             );
         }
 
-        Cmd::Play { file, timing } => {
+        Cmd::Play { file, timing, shuffle } => {
+            if is_list(&file) {
+                if timing {
+                    return Err("--timing only works with one song. Drop --timing, or give a single file.".into());
+                }
+                return play_list(room, &file, shuffle, &paint);
+            }
+            if shuffle {
+                return Err("--shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.".into());
+            }
             let sp = speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
             println!("playing {} on {}", name_of(&file), sp.player().room);
@@ -465,6 +519,65 @@ fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
 
 fn name_of(file: &Path) -> String {
     file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.display().to_string())
+}
+
+/// Play a folder or playlist file track after track. Reads "n" (next), "p"
+/// (previous) and "q" (quit) from the keyboard; Ctrl-C stops it like it does
+/// for a single file. Ends when the list does, or when something else starts
+/// playing on the speaker.
+fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R<()> {
+    let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
+    let found = playlist::load(path, seed)?;
+    let sp = speaker(room)?;
+    println!("{} to play on {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(left) = found.left_out() {
+        println!("{left}");
+    }
+    let (mut list, first) = ListPlayer::start(&sp, &LocalServer, found.tracks, Instant::now())?;
+    let help = "Type n and Enter for the next track, p for the previous one, q to stop. Ctrl-C stops it too. Keep this window open while it plays.";
+    println!("{}", paint.dim(help));
+    let (tx, keys) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut step = first;
+    loop {
+        if let Some(said) = step.say() {
+            println!("{said}");
+        }
+        if step.is_over() {
+            return Ok(());
+        }
+        // wait up to a second for a key; the speaker is asked once per second
+        let line = match keys.recv_timeout(Duration::from_secs(1)) {
+            Ok(l) => Some(l),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // no keyboard (input closed): keep playing the list
+                std::thread::sleep(Duration::from_secs(1));
+                None
+            }
+        };
+        step = match line.as_deref().map(|l| l.trim().to_lowercase()) {
+            None => list.poll(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "n" || k == "next" => list.next(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "p" || k == "prev" || k == "previous" => list.previous(&sp, &LocalServer, Instant::now())?,
+            Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
+            Some(k) if k.is_empty() => Step::Same,
+            Some(_) => {
+                println!("{}", paint.dim("Type n for the next track, p for the previous one, q to stop."));
+                Step::Same
+            }
+        };
+    }
+}
+
+fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Keep serving until Ctrl-C.
@@ -737,6 +850,56 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
     println!();
 }
 
+/// What `sonostune compare` prints. Only reads saved files.
+#[cfg(feature = "measure")]
+fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBuf, PathBuf)>, room_only: bool, explain: bool, paint: &Paint) -> R<String> {
+    use crate::app::compare::compare_saved;
+    use crate::domain::compare::Which;
+
+    let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
+    let c = compare_saved(store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?;
+    let name = |c: &crate::domain::measurement::Curve| match &c.file {
+        Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        None => format!("measurement {}", c.when),
+    };
+    let mut s = format!("\n  {}   {}\n\n", paint.bold("WHAT CHANGED BETWEEN TWO MEASUREMENTS"), paint.dim(which.describe()));
+    for skip in &c.skipped {
+        s += &format!("  {skip}\n");
+    }
+    if !c.skipped.is_empty() {
+        s += "\n";
+    }
+    s += &format!("  before  {}\n  after   {}\n\n", name(&c.before), name(&c.after));
+    s += &format!("  {}\n", c.result.summary());
+    let changed: Vec<_> = c.result.bands.iter().filter(|b| b.counts).collect();
+    if !changed.is_empty() {
+        s += "\n";
+        for b in changed {
+            let hz = if b.hz >= 1000.0 { format!("{:.1}k", b.hz / 1000.0) } else { format!("{:.0}", b.hz) };
+            let way = if b.diff_db > 0.0 { "louder" } else { "quieter" };
+            s += &format!("  {hz:>6} Hz  {:+5.1} dB  {way}  {}\n", b.diff_db, paint.dim(&format!("(wobble ±{:.1})", b.wobble_db)));
+        }
+    }
+    s += "\n";
+    if let Some(note) = c.result.overall_note() {
+        s += &format!("  {note}\n");
+    }
+    if c.before.vol != c.after.vol {
+        s += &format!("  They were measured at volume {} and {}.\n", c.before.vol, c.after.vol);
+    }
+    // the long explanation is for when it is needed: something is marked, or something couldn't be judged
+    let r = &c.result;
+    if explain || r.bands.iter().any(|b| b.counts) || r.bands.is_empty() || r.judged < r.bands.len() {
+        for line in crate::domain::compare::WOBBLE_LINES {
+            s += &format!("  {}\n", paint.dim(line));
+        }
+    } else {
+        s += &format!("  {}\n", paint.dim("Run sonostune compare --explain for what the numbers mean."));
+    }
+    s += "\n";
+    Ok(s)
+}
+
 /// The measurement as a terminal chart: cuts to the left, boosts to the right.
 #[cfg(feature = "measure")]
 fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
@@ -793,6 +956,111 @@ mod tests {
         assert!(names.contains(&"sub"));
         assert!(!names.contains(&"surround") && !names.contains(&"height"));
         assert!(!names.contains(&"night"), "night sound is a TV feature");
+    }
+
+    #[cfg(feature = "measure")]
+    fn saved(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64) -> PathBuf {
+        use crate::app::ports::CurveStore;
+        use crate::domain::measurement::{Band, Curve};
+        let band = |hz: f64, level: f64| {
+            let raw = level - 10.0 * (hz / 1000.0).log10();
+            Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
+        };
+        let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
+        let c = Curve {
+            bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(),
+            offset_db: 0.0,
+            pairs: 3,
+            secs: 10.0,
+            vol: 12,
+            mic: "Fake Mic".into(),
+            mic_sr: 48_000,
+            when,
+            file: None,
+        };
+        store.save_curve(&c).unwrap()
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_tells_what_moved_between_the_newest_two() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 0.0);
+        saved(&store, 3, 4.0);
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+        assert!(text.contains("Bass around 63 Hz is 4 dB louder, and no other band changed enough to count."), "{text}");
+        assert!(text.contains("before  measurement 2") && text.contains("after   measurement 3"), "{text}");
+        assert!(text.contains("Trueplay on"), "{text}");
+        assert!(text.contains("how much a measurement differs from itself") && text.contains("same seat"), "{text}");
+        assert!(!text.contains('\x1b'), "no colour codes when not on a terminal");
+        let room = compare_text(&store, None, true, false, &Paint { on: false }).unwrap();
+        assert!(room.contains("Trueplay off (the room itself)"), "{room}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_explains_only_when_it_matters_or_when_asked() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 0.0);
+        let plain = Paint { on: false };
+        let short = compare_text(&store, None, false, false, &plain).unwrap();
+        assert!(short.contains("Run sonostune compare --explain for what the numbers mean."), "{short}");
+        assert!(!short.contains("Wobble:") && !short.contains("same seat"), "{short}");
+        let asked = compare_text(&store, None, false, true, &plain).unwrap();
+        assert!(asked.contains("Wobble:") && asked.contains("same seat") && !asked.contains("--explain"), "{asked}");
+        // something marked: explained without asking
+        saved(&store, 3, 4.0);
+        let marked = compare_text(&store, None, false, false, &plain).unwrap();
+        assert!(marked.contains("Wobble:") && !marked.contains("--explain"), "{marked}");
+        // something that couldn't be judged: explained too
+        let quiet = crate::app::fakes::MemStore::default();
+        saved(&quiet, 1, 0.0);
+        saved(&quiet, 2, 0.0);
+        let mut c = crate::app::ports::CurveStore::curves(&quiet, 1).remove(0);
+        c.bands[0].snr_db = 1.0;
+        c.when = 3;
+        crate::app::ports::CurveStore::save_curve(&quiet, &c).unwrap();
+        let text = compare_text(&quiet, None, false, false, &plain).unwrap();
+        assert!(text.contains("too quiet") && text.contains("Wobble:"), "{text}");
+        let cli = <Cli as clap::Parser>::try_parse_from(["sonostune", "compare", "--explain"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Compare { explain: true, .. })));
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_says_when_it_skipped_a_file() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 4.0);
+        store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: it is broken.".into());
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+        assert!(text.contains("Skipped trueplay-9.csv: it is broken."), "{text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_with_two_files_and_with_too_few() {
+        let store = crate::app::fakes::MemStore::default();
+        let empty = compare_text(&store, None, false, false, &Paint { on: false }).unwrap_err().to_string();
+        assert!(empty.contains("sonostune measure"), "{empty}");
+        let a = saved(&store, 1, 4.0);
+        let b = saved(&store, 2, 0.0);
+        let text = compare_text(&store, Some((a, b)), false, false, &Paint { on: false }).unwrap();
+        assert!(text.contains("is 4 dB quieter"), "{text}");
+        let missing = compare_text(&store, Some((PathBuf::from("nope.csv"), PathBuf::from("memory/2.csv"))), false, false, &Paint { on: false });
+        assert!(missing.unwrap_err().to_string().contains("nope.csv"));
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_is_its_own_command_that_takes_files_and_a_flag() {
+        use clap::Parser;
+        let cli = Cli::try_parse_from(["sonostune", "compare", "a.csv", "b.csv", "--room-only"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Compare { before: Some(_), after: Some(_), room_only: true, explain: false })));
+        let cli = Cli::try_parse_from(["sonostune", "compare"]).unwrap();
+        assert!(matches!(cli.command, Some(Cmd::Compare { before: None, after: None, room_only: false, explain: false })));
     }
 
     #[test]

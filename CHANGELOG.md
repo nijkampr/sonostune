@@ -7,7 +7,18 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### New
 
 - **The window updates at once.** When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it right away. It still checks every 10 seconds to be safe. Your Mac may ask once whether sonostune may accept incoming connections. Saying no is fine: the window then checks every 2 seconds like before, and picks live updates up again by itself within a minute once you allow it.
+- **Play a folder or a playlist.** `sonostune play` now takes a folder (its songs and the folders inside it, in the order a person would sort them: "2 song" before "10 song") or a `.m3u` / `.m3u8` playlist file. It plays one track after another. Add `--shuffle` to mix the order once. On the command line, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C still stops it. If you pick something else in the Sonos app, the list stops and says so. Playlist lines that point to missing files, other file types or web addresses are left out, and we tell you how many.
+- **The window plays folders and playlists too.** Use "play a folder", or drop a folder or playlist on the window. While a list plays, "previous track" and "next track" buttons show.
+- **Compare two measurements.** `sonostune compare` shows what changed between your two newest measurements, for example before and after you moved the sofa. Give it two files to pick which ones, or add `--room-only` to compare the room itself (Trueplay off). It says in one sentence what got louder or quieter, and only counts a difference that is bigger than the measurements' own wobble (how much a measurement differs from itself when nothing changes). Measure from the same seat, with the microphone at the same spot, both times. Bands too quiet to judge are counted and said. It only reads saved files, so it never plays a sound. Measurements from 0.1.1 work too.
+- **Compare in the window.** In the measure section, pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+- **Group and ungroup rooms.** `sonostune group Kitchen` makes the room you control play together with Kitchen, and `sonostune ungroup` takes it out of its group. Each command says what the group looks like afterwards. We refuse, and say why, when you name the room itself, a room that isn't there or a room you already play with. If a change fails, we say we aren't sure and tell you how the room is grouped now. Joining from the TV says the TV sound is off and how to get it back.
+- **Measuring a grouped room** now tells you to run `sonostune ungroup` or press **leave group**, instead of sending you to the Sonos app.
+- **Groups in the window.** The window shows who the room plays together with, has a **leave group** button, and a **join...** menu with the other rooms. The menu is hidden when there are no other rooms.
 - **A sleep timer.** `sonostune sleep 30m` stops the music after 30 minutes. Use `1h`, `1h30m` or `90` (minutes) for other lengths, `sonostune sleep` to see how much time is left and `sonostune sleep off` to cancel it. The longest is 23 hours and 59 minutes. In the window, the new sleep button under the track has a menu of 15, 30, 45, 60 and 90 minutes and Off, with the time left beside it. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app.
+
+### Better
+
+- **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next. A file with something that isn't a number in it, or that is far too big, is refused instead of read.
 
 ## 0.2.0 (2026-12-07)
 

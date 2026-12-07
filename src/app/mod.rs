@@ -4,11 +4,15 @@
 pub mod connect;
 pub mod control;
 pub mod live;
+pub mod grouping;
 pub mod play;
+pub mod playlist;
 pub mod playback;
 pub mod ports;
 pub mod sleep;
 
+#[cfg(feature = "measure")]
+pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
 

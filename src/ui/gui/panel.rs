@@ -21,10 +21,13 @@ use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
+use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
-use crate::app::control;
 use crate::app::live::Live;
+use crate::app::{control, grouping};
+use crate::domain::now::clean_text;
 use crate::app::play::play_file;
+use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::ports::{Served, Speaker};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
@@ -40,6 +43,13 @@ enum Cmd {
     Save(String),
     Undo,
     Play(PathBuf),
+    /// A folder or a playlist file, one track after another.
+    PlayList(PathBuf),
+    NextTrack,
+    PreviousTrack,
+    /// Join the room with this name.
+    Group(String),
+    Ungroup,
 }
 
 pub struct Session {
@@ -49,8 +59,13 @@ pub struct Session {
     lost: Option<String>,
     state_rx: Receiver<Result<State, String>>,
     status_rx: Receiver<Result<String, String>>,
+    /// Every room on the network, for the join menu.
+    rooms_rx: Receiver<Vec<Player>>,
+    rooms: Vec<Player>,
     cmd_tx: Sender<Cmd>,
     stop: Arc<AtomicBool>,
+    /// A folder or playlist is playing: the track buttons show.
+    listing: Arc<AtomicBool>,
     status: Option<Status>,
     strip: Strip,
     /// The speaker's notices: while it lives, the readers wake on them.
@@ -88,8 +103,10 @@ impl Session {
         let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
         let strip = Strip::start(ctx, sp.clone(), &live);
         let stop = Arc::new(AtomicBool::new(false));
+        let listing = Arc::new(AtomicBool::new(false));
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
+        let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
 
         {
@@ -98,7 +115,22 @@ impl Session {
             live.wake_on(wake_tx);
             let pace = live.pace();
             thread::spawn(move || {
+                let mut round = 0u32;
+                let looking = Arc::new(AtomicBool::new(false));
                 while !stop.load(Ordering::SeqCst) {
+                    // the rooms change rarely: look every 9 s, not every read. A lookup can take
+                    // seconds when the speaker is slow, so it runs on its own thread and a round
+                    // is skipped while the last one is still going.
+                    if round.is_multiple_of(6) && !looking.swap(true, Ordering::SeqCst) {
+                        let (addr, tx, looking) = (sp.player().address.clone(), rooms_tx.clone(), looking.clone());
+                        thread::spawn(move || {
+                            if let Ok(list) = rooms_on_network(&addr) {
+                                let _ = tx.send(list);
+                            }
+                            looking.store(false, Ordering::SeqCst);
+                        });
+                    }
+                    round = round.wrapping_add(1);
                     if state_tx.send(sp.read().map_err(|e| e.to_string())).is_err() {
                         break;
                     }
@@ -113,18 +145,74 @@ impl Session {
             });
         }
         {
-            let (sp, ctx) = (sp.clone(), ctx.clone());
+            let (sp, ctx, listing) = (sp.clone(), ctx.clone(), listing.clone());
             thread::spawn(move || {
                 let store = FileStore::open();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
-                while let Ok(cmd) = cmd_rx.recv() {
+                // the list that is playing, asked about once a second
+                let mut list: Option<ListPlayer> = None;
+                let mut asked = Instant::now();
+                loop {
+                    let cmd = if list.is_some() {
+                        match cmd_rx.recv_timeout(Duration::from_millis(500)) {
+                            Ok(c) => Some(c),
+                            Err(RecvTimeoutError::Timeout) => None,
+                            Err(RecvTimeoutError::Disconnected) => break,
+                        }
+                    } else {
+                        match cmd_rx.recv() {
+                            Ok(c) => Some(c),
+                            Err(_) => break,
+                        }
+                    };
+                    let Some(cmd) = cmd else {
+                        if asked.elapsed() >= Duration::from_secs(1) {
+                            asked = Instant::now();
+                            if let Some(l) = list.as_mut() {
+                                let step = l.poll(&*sp, &LocalServer, Instant::now());
+                                finish_step(step, &mut list, &listing, &status_tx, &ctx);
+                            }
+                        }
+                        continue;
+                    };
                     let res = match cmd {
+                        Cmd::PlayList(path) => {
+                            serving = None;
+                            list = None;
+                            listing.store(false, Ordering::SeqCst);
+                            let started = playlist::load(&path, None).and_then(|found| {
+                                let left = found.left_out();
+                                ListPlayer::start(&*sp, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left))
+                            });
+                            started.map(|(l, first, left)| {
+                                list = Some(l);
+                                listing.store(true, Ordering::SeqCst);
+                                asked = Instant::now();
+                                [first.say(), left].into_iter().flatten().collect::<Vec<_>>().join(". ")
+                            })
+                        }
+                        Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
+                            Some(l) => {
+                                let now = Instant::now();
+                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*sp, &LocalServer, now) } else { l.previous(&*sp, &LocalServer, now) };
+                                asked = Instant::now();
+                                finish_step(step, &mut list, &listing, &status_tx, &ctx);
+                                continue;
+                            }
+                            None => Ok(String::new()),
+                        },
                         Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
                         Cmd::Profile(n) => control::apply_profile(&*sp, &store, &n),
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
                         Cmd::Undo => control::undo(&*sp, &store),
+                        Cmd::Group(to) => rooms_on_network(&sp.player().address)
+                            .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
+                            .and_then(|list| grouping::group(&*sp, &list, &to)),
+                        Cmd::Ungroup => grouping::ungroup(&*sp),
                         Cmd::Play(path) => play_file(&*sp, &LocalServer, &path).map(|served| {
+                            list = None;
+                            listing.store(false, Ordering::SeqCst);
                             serving = Some(served);
                             format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
                         }),
@@ -142,8 +230,11 @@ impl Session {
             lost: None,
             state_rx,
             status_rx,
+            rooms_rx,
+            rooms: Vec::new(),
             cmd_tx,
             stop,
+            listing,
             status: None,
             strip,
             live,
@@ -221,6 +312,9 @@ impl Session {
                 Err(e) => self.lost = Some(e),
             }
         }
+        while let Ok(list) = self.rooms_rx.try_recv() {
+            self.rooms = list;
+        }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
@@ -259,6 +353,8 @@ impl Session {
         if let Some(path) = dropped {
             if busy {
                 self.status = Some(Status::action(Err("measuring right now; drop the file again when the noise stops".into())));
+            } else if is_list(&path) {
+                self.send(Cmd::PlayList(path));
             } else {
                 self.send(Cmd::Play(path));
             }
@@ -290,6 +386,7 @@ impl Session {
             }
             // the buttons stay off while a measurement plays its noise
             ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui));
+            ui.add_enabled_ui(!busy, |ui| self.grouping(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
                 self.volume(ui);
@@ -327,6 +424,51 @@ impl Session {
         });
         ui.add_space(10.0);
         switch
+    }
+
+    /// Who this room plays together with, a button to leave, and a menu to
+    /// join another room (left out when there is no other room to join).
+    fn grouping(&mut self, ui: &mut egui::Ui) {
+        let Some(st) = &self.state else { return };
+        let mates = st.grouped_with.clone();
+        let me = self.sp.player();
+        // (the name to send, the name to show)
+        let others: Vec<(String, String)> = self
+            .rooms
+            .iter()
+            .filter(|p| p.uuid != me.uuid && p.room != me.room && !mates.contains(&p.room))
+            .map(|p| (p.room.clone(), clean_text(&p.room)))
+            .collect();
+        if mates.is_empty() && others.is_empty() {
+            return;
+        }
+        let mut cmd = None;
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if !mates.is_empty() {
+                ui.label(mono(format!("plays together with {}", mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>().join(", "))).color(PAPER));
+                if toggle(ui, "leave group", false).on_hover_text("Play on this room's own again.").clicked() {
+                    cmd = Some(Cmd::Ungroup);
+                }
+            }
+            if !others.is_empty() {
+                ui.menu_button(mono_sized("join...", 11.5).color(PAPER), |ui| {
+                    for (name, shown) in &others {
+                        if ui.button(shown).clicked() {
+                            cmd = Some(Cmd::Group(name.clone()));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.label(mono_sized("plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.", 10.0).color(MUTED));
+                })
+                .response
+                .on_hover_text("Play together with another room.");
+            }
+        });
+        if let Some(c) = cmd {
+            self.send(c);
+        }
     }
 
     fn hud(&mut self, ui: &mut egui::Ui) {
@@ -527,16 +669,54 @@ impl Session {
             }
             if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
                 if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("audio", &["flac", "mp3", "wav", "m4a", "aac", "aiff", "aif", "ogg"])
+                    .add_filter("audio", crate::domain::tracklist::AUDIO_EXTENSIONS)
                     .pick_file()
                 {
                     self.send(Cmd::Play(path));
                 }
             }
-            ui.label(mono("or drop one on the window"));
+            if toggle(ui, "play a folder", false).on_hover_text("Play every song in a folder, one after another.").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.send(Cmd::PlayList(path));
+                }
+            }
+            ui.label(mono("or drop a file, folder or playlist"));
         });
+        if self.listing.load(Ordering::SeqCst) {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if toggle(ui, "previous track", false).on_hover_text("Back one song, or the start of this one.").clicked() {
+                    self.send(Cmd::PreviousTrack);
+                }
+                if toggle(ui, "next track", false).clicked() {
+                    self.send(Cmd::NextTrack);
+                }
+            });
+        }
         ui.add_space(6.0);
         super::status_line(ui, &self.status);
+    }
+}
+
+/// Report what a list did; when it is over, drop it and hide the track buttons.
+fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &AtomicBool, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
+    let msg = match step {
+        Ok(s) => {
+            if s.is_over() {
+                *list = None;
+                listing.store(false, Ordering::SeqCst);
+            }
+            s.say().map(Ok)
+        }
+        Err(e) => {
+            *list = None;
+            listing.store(false, Ordering::SeqCst);
+            Some(Err(e.to_string()))
+        }
+    };
+    if let Some(m) = msg {
+        let _ = status.send(m);
+        ctx.request_repaint();
     }
 }
 
