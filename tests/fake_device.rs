@@ -783,10 +783,11 @@ fn a_flaky_read_never_turns_into_an_undo_full_of_zeros() {
     let (sp, st) = (f.speaker(), store("flaky"));
     control::change_text(&sp, &*st, "sub", "9", true).unwrap(); // good undo step: sub 4, bass 1
     f.set("fail:GetBass", "1");
-    control::change_text(&sp, &*st, "sub", "7", true).unwrap(); // can't read bass: keeps the old step
+    control::change_text(&sp, &*st, "sub", "7", true).unwrap(); // can't read bass: no undo step is better than a wrong one
     f.unset("fail:GetBass");
-    control::undo(&sp, &*st).unwrap();
-    assert_eq!(f.get("SubGain"), "4");
+    let e = control::undo(&sp, &*st).unwrap_err().to_string();
+    assert!(e.contains("nothing to undo"), "{e}");
+    assert_eq!(f.get("SubGain"), "7", "nothing was written");
     assert_eq!(f.get("Bass"), "1", "undo must not write a bass of 0 it never read");
 }
 

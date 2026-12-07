@@ -202,7 +202,7 @@ impl Auto {
         };
         // the sound from now is the undo step, and what we go back to if this is the first switch
         let snapshot = st.sound();
-        let _ = store.save_undo(&snapshot);
+        let _ = store.save_undo(&sp.player().uuid, &snapshot);
         let (mut written, mut failed): (Sound, Vec<&str>) = (Vec::new(), Vec::new());
         for &(s, v) in &profile {
             match sp.write(s, v) {
@@ -275,7 +275,7 @@ impl Auto {
             ));
         };
         if let (Some(store), false) = (undo, self.undo_kept) {
-            let _ = store.save_undo(&current.sound());
+            let _ = store.save_undo(&sp.player().uuid, &current.sound());
             self.undo_kept = true;
         }
         let before = self.before.as_mut()?;

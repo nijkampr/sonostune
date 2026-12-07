@@ -39,6 +39,18 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **Playing to a room in a group.** If the room you pick plays together with others, `play` (a file, a folder, a favourite, a playlist, `--queue` and `--add`) and `say` now go to the room that leads the group, so the whole group plays it and nobody is taken out of the group. That includes `say`: it now speaks in every room of the group, not just the one you picked. We say what plays and where: "Playing song.flac in Living Room and Kitchen." `--queue` uses the leader's queue instead of refusing, says so ("Using Kitchen's queue, because Living Room plays together with Kitchen.") and the question names the leader's room. `now`, `pause`, `resume`, `next`, `previous` and `seek` also work from a room that plays together with another: they show and press what the leader plays, instead of sending you to `--room`, and `now` says "plays together with" and the leader's name. The window does the same, including the now playing strip and its buttons.
 - **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next. A file with something that isn't a number in it, or that is far too big, is refused instead of read.
+- **`-y` works wherever `--yes` does.** `play`, `library` and the `queue` changes all take it.
+- **Scripts can tell errors apart.** With `--json`, every error now has a `code` next to `message` and `what_to_do`, such as `no_speaker`, `duplicate_room` or `needs_yes`. The codes are a small fixed list in the README and stay the same within version 1.
+- **The README says which commands keep running** and which return at once, and the list of commands `--json` refuses now comes from one place in the program.
+
+### Fixed
+
+- **Two rooms with the same name.** `--room`, `use` and `pin` used to pick whichever room answered first. Now they say there are two, list each one's address and id, and ask for one of those. The room list also offers duplicates by address.
+- **`--room` no longer changes your default speaker.** It is for that one command. `sonostune use` changes the default, and `--room` only sets it when none was chosen yet.
+- **Undo is kept for each room.** Before, one undo step was shared, so undo in the kitchen could put the living room's sound on the kitchen. An old shared undo step is ignored. If a change can't read the speaker first, there is no undo step left instead of an older one. An undo file that can't be read is reported, not shown as "nothing to undo".
+- **A question nobody can answer is an error.** With no terminal (a script, cron) and no `--yes`, commands that ask now stop with an error and exit code 1 instead of saying "Nothing changed" and exiting 0.
+- **A profile or an undo that only partly worked is an error.** It says what failed and exits 1, so a script doesn't read half a change as a success.
+- **`auto list` no longer searches for speakers** and no longer changes which speaker is remembered.
 
 ## 0.2.0 (2026-12-07)
 

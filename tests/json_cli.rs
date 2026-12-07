@@ -46,6 +46,8 @@ fn failed(o: &Output, code: i32) -> serde_json::Value {
     assert_eq!(v.as_object().unwrap().len(), 2, "{v}");
     assert!(!v["error"]["message"].as_str().unwrap().is_empty());
     assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
+    let codes = ["no_speaker", "no_such_room", "several_rooms", "duplicate_room", "needs_yes", "partly_done", "nothing_to_undo", "undo_unreadable", "speaker_said_no", "usage", "not_for_json", "bug", "failed"];
+    assert!(codes.contains(&v["error"]["code"].as_str().unwrap()), "{v}");
     v
 }
 
@@ -78,6 +80,7 @@ fn a_command_that_keeps_running_is_refused_as_json() {
     for args in cmds {
         let v = failed(&home.run(args), 1);
         assert!(v["error"]["message"].as_str().unwrap().starts_with("--json doesn't work with "), "{args:?}: {v}");
+        assert_eq!(v["error"]["code"], "not_for_json", "{args:?}");
     }
 }
 
@@ -106,6 +109,7 @@ fn a_json_flag_after_two_dashes_is_not_a_flag() {
 fn json_without_a_command_says_what_to_type() {
     let v = failed(&Home::new("bare").run(&["--json"]), 1);
     assert_eq!(v["error"]["message"], "--json needs a command.");
+    assert_eq!(v["error"]["code"], "usage");
     assert_eq!(v["error"]["what_to_do"], "Say what to show, for example: sonostune --json status");
 }
 
@@ -113,7 +117,7 @@ fn json_without_a_command_says_what_to_type() {
 fn a_mistake_in_what_was_typed_is_an_error_object_before_any_speaker_is_asked() {
     let home = Home::new("typing");
     let o = home.run(&["--json", "seek", "-5"]);
-    assert_eq!(stdout(&o), "{\"version\":1,\"error\":{\"message\":\"Use a time from the start of the track, like 1:23.\",\"what_to_do\":\"Use a time from the start of the track, like 1:23.\"}}\n");
+    assert_eq!(stdout(&o), "{\"version\":1,\"error\":{\"message\":\"Use a time from the start of the track, like 1:23.\",\"what_to_do\":\"Use a time from the start of the track, like 1:23.\",\"code\":\"failed\"}}\n");
     assert_eq!(o.status.code(), Some(1));
     failed(&home.run(&["--json", "seek", "soon"]), 1);
 }
@@ -123,6 +127,7 @@ fn a_command_line_that_cannot_be_read_is_an_error_object_with_exit_code_2() {
     let home = Home::new("clap");
     let v = failed(&home.run(&["--json", "bogus"]), 2);
     assert_eq!(v["error"]["message"], "unrecognized subcommand 'bogus'");
+    assert_eq!(v["error"]["code"], "usage");
     assert!(v["error"]["what_to_do"].as_str().unwrap().contains("--help"));
     failed(&home.run(&["--json", "volume", "1", "2"]), 2);
     // without --json the plain message stays on stderr
@@ -153,6 +158,11 @@ fn profiles_and_automatic_rules_work_without_a_speaker() {
     assert_eq!(v["ok"], true);
     assert!(v["message"].as_str().unwrap().contains("22:00"), "{v}");
     assert_eq!(o.status.code(), Some(0));
+
+    // listing the rules asks no speaker and searches for none: nothing is remembered here, so nothing is asked
+    let v = one_line(&home.run(&["--json", "auto", "list"]));
+    assert_eq!(v["rules"][0]["never_fires"], serde_json::Value::Null, "{v}");
+    assert!(!home.0.join("speaker").exists(), "no speaker was remembered by listing");
 
     let o = home.run(&["--json", "auto", "remove", "7"]);
     assert_eq!(o.status.code(), Some(1));

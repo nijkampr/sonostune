@@ -1,5 +1,6 @@
 //! Finding the speaker to control.
 
+use super::coded::{Code, Coded};
 use super::ports::{Network, Store};
 use super::rooms;
 use crate::domain::player::{choose, looks_like_address, Choice};
@@ -24,14 +25,32 @@ pub enum Connected {
     Pick(Vec<Player>),
 }
 
-/// Find the speaker to control. `wanted` is a room name or an address, from
-/// the command line or the window; without it, last time's speaker, else the
-/// only one on the network.
+/// Find the speaker to control, and use it from now on (`sonostune use`, the window).
+/// `wanted` is a room name, an address or an id; without it, last time's speaker,
+/// else the only one on the network.
 pub fn connect(net: &dyn Network, store: &dyn Store, wanted: Option<&str>) -> R<Connected> {
+    find_speaker(net, store, wanted, true)
+}
+
+/// The same for one command (`--room`): a room asked for by name only becomes the remembered one when
+/// nothing is remembered yet, or when it is the remembered one (its address may have changed). So
+/// `--room Kitchen status` in a script doesn't move the default for the next plain command.
+pub fn connect_once(net: &dyn Network, store: &dyn Store, wanted: Option<&str>) -> R<Connected> {
+    find_speaker(net, store, wanted, false)
+}
+
+fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make_default: bool) -> R<Connected> {
     let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
+    // only when someone said which room, and not to switch to it, is the saved one left alone
+    let remember = |p: &Player| {
+        let keep = wanted.is_some() && !make_default;
+        if !keep || store.remembered().is_none_or(|r| r.uuid == p.uuid) {
+            store.remember(p);
+        }
+    };
     if let Some(w) = wanted.filter(|w| looks_like_address(w)) {
         let p = net.resolve(w).map_err(|e| format!("no Sonos speaker answered at {w} ({e})"))?;
-        store.remember(&p);
+        remember(&p);
         return Ok(Connected::Ready(p));
     }
     let last = store.remembered();
@@ -51,7 +70,7 @@ pub fn connect(net: &dyn Network, store: &dyn Store, wanted: Option<&str>) -> R<
     let found = net.find()?;
     match choose(found, wanted, last.as_ref().map(|p| p.uuid.as_str())) {
         Choice::Use(p) => {
-            store.remember(&p);
+            remember(&p);
             Ok(Connected::Ready(p))
         }
         Choice::Ask(list) => Ok(Connected::Pick(rooms::ordered(store, list))),
@@ -59,9 +78,22 @@ pub fn connect(net: &dyn Network, store: &dyn Store, wanted: Option<&str>) -> R<
         Choice::NoMatch(_, list) if list.is_empty() => Err(NOT_FOUND.into()),
         Choice::NoMatch(w, list) => {
             let names: Vec<String> = rooms::ordered(store, list).into_iter().map(|p| p.room).collect();
-            Err(format!("there's no room called '{w}' here. Rooms: {}", names.join(", ")).into())
+            Err(Coded::boxed(Code::NoSuchRoom, format!("there's no room called '{w}' here. Rooms: {}", names.join(", "))))
         }
+        Choice::Duplicate(w, list) => Err(several_called(&w, &list.iter().collect::<Vec<_>>())),
     }
+}
+
+/// Two rooms share a name: list each by address and id, so one can be named exactly.
+pub fn several_called(name: &str, rooms: &[&Player]) -> Box<dyn std::error::Error + Send + Sync> {
+    let mut s = format!("There are {} rooms called '{name}'.", rooms.len());
+    s += " Say which one with --room <address or id>, for example --room ";
+    s += &rooms.first().map(|p| p.address.clone()).unwrap_or_default();
+    s += ".";
+    for p in rooms {
+        s += &format!("\n  {}  address {}  id {}", p.room, p.address, p.uuid);
+    }
+    Coded::boxed(Code::DuplicateRoom, s)
 }
 
 /// Someone picked a room from the list: use it from now on.
@@ -73,6 +105,7 @@ pub fn pick(store: &dyn Store, p: Player) -> Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::coded::code_of;
     use crate::app::fakes::{FakeNet, MemStore};
 
     fn p(room: &str, uuid: &str, ip: &str) -> Player {
@@ -132,6 +165,49 @@ mod tests {
         store.fail_pin_loads.store(true, std::sync::atomic::Ordering::SeqCst);
         let Connected::Pick(list) = connect(&net, &store, None).unwrap() else { panic!("should ask") };
         assert_eq!(list[0].room, "Attic", "a broken pin file doesn't stop the app: A to Z");
+    }
+
+    #[test]
+    fn two_rooms_with_one_name_ask_for_the_address_or_id_whichever_answers_first() {
+        let (a, b) = (p("Kitchen", "A", "192.0.2.10"), p("Kitchen", "B", "192.0.2.11"));
+        for found in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]] {
+            let net = FakeNet::new(found);
+            let store = MemStore::default();
+            let e = connect(&net, &store, Some("kitchen")).unwrap_err();
+            assert_eq!(code_of(&*e), Code::DuplicateRoom);
+            let e = e.to_string();
+            assert!(e.contains("2 rooms called 'kitchen'") && e.contains("--room <address or id>"), "{e}");
+            assert!(e.contains("192.0.2.10") && e.contains("192.0.2.11") && e.contains("id A") && e.contains("id B"), "{e}");
+            assert!(store.remembered().is_none(), "nothing was picked");
+            assert_eq!(connect(&net, &store, Some("192.0.2.11")).unwrap(), Connected::Ready(b.clone()));
+            assert_eq!(connect(&net, &store, Some("A")).unwrap(), Connected::Ready(a.clone()), "an id works too");
+        }
+    }
+
+    #[test]
+    fn a_room_for_one_command_only_becomes_the_default_when_there_is_none() {
+        let net = FakeNet::new(vec![p("Kitchen", "B", "192.0.2.11"), p("Den", "A", "192.0.2.10")]);
+        let store = MemStore::default();
+        // nothing remembered yet: the first room asked for is kept
+        assert_eq!(connect_once(&net, &store, Some("Den")).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.10")));
+        assert_eq!(store.remembered().unwrap().uuid, "A");
+        // after that, --room is for that command only, by name or by address
+        assert_eq!(connect_once(&net, &store, Some("Kitchen")).unwrap(), Connected::Ready(p("Kitchen", "B", "192.0.2.11")));
+        assert_eq!(connect_once(&net, &store, Some("192.0.2.11")).unwrap(), Connected::Ready(p("Kitchen", "B", "192.0.2.11")));
+        assert_eq!(store.remembered().unwrap().uuid, "A", "the default did not move");
+        // `use` does move it
+        connect(&net, &store, Some("Kitchen")).unwrap();
+        assert_eq!(store.remembered().unwrap().uuid, "B");
+        // asking for the remembered room again still refreshes it (it may have moved)
+        let moved = FakeNet::new(vec![p("Kitchen", "B", "192.0.2.77")]);
+        connect_once(&moved, &store, Some("Kitchen")).unwrap();
+        assert_eq!(store.remembered().unwrap().address, "192.0.2.77");
+    }
+
+    #[test]
+    fn a_missing_room_has_its_own_code() {
+        let net = FakeNet::new(vec![p("Den", "A", "192.0.2.10")]);
+        assert_eq!(code_of(&*connect(&net, &MemStore::default(), Some("Garage")).unwrap_err()), Code::NoSuchRoom);
     }
 
     #[test]

@@ -815,7 +815,9 @@ impl RoomTuning for FakeTuning {
 #[derive(Default)]
 pub struct MemStore {
     tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
-    undo: Mutex<Option<Sound>>,
+    undo: Mutex<BTreeMap<String, Sound>>,
+    /// Reading an undo step fails while this is set.
+    pub fail_undo_loads: AtomicBool,
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
     auto: Mutex<AutoFile>,
@@ -864,12 +866,18 @@ impl MemStore {
 }
 
 impl Store for MemStore {
-    fn save_undo(&self, sound: &Sound) -> R<()> {
-        *self.undo.lock().unwrap() = Some(sound.clone());
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+        self.undo.lock().unwrap().insert(room.into(), sound.clone());
         Ok(())
     }
-    fn load_undo(&self) -> R<Option<Sound>> {
-        Ok(self.undo.lock().unwrap().clone())
+    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
+        if self.fail_undo_loads.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("can't read the undo step".into());
+        }
+        Ok(self.undo.lock().unwrap().get(room).cloned())
+    }
+    fn clear_undo(&self, room: &str) {
+        self.undo.lock().unwrap().remove(room);
     }
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
         self.profiles.lock().unwrap().insert(name.into(), sound.clone());
