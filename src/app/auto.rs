@@ -115,6 +115,22 @@ pub struct Auto {
     before: Option<Before>,
     /// Since when no rule has fitted.
     quiet_since: Option<Duration>,
+    /// The undo step for the going back has been kept already.
+    undo_kept: bool,
+    /// What is left to put back, as last said, and when to try again.
+    left_said: Vec<Setting>,
+    retry_at: Option<Duration>,
+}
+
+/// How long to wait before trying again to put back what could not be put back.
+pub const RETRY: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// One try; what fails stays to be tried again.
+    Quick,
+    /// The way out: patient, and nothing is kept for later.
+    Final,
 }
 
 impl Auto {
@@ -131,6 +147,12 @@ impl Auto {
             (Ok(st), Ok(p)) => (st, p),
             _ => return Err(UNREACHABLE.into()),
         };
+        // something could not be put back last time: try again, and never start over with a new snapshot
+        if self.active.is_none() && self.before.is_some() && self.retry_at.is_none_or(|t| now >= t) {
+            if let Some(m) = self.put_back(sp, None, Some(&st), Way::Quick, now) {
+                return Ok(Some(m));
+            }
+        }
         let input = Input {
             source: &playing.source,
             tv_sound: st.caps.tv && st.format.family() != Family::Silent,
@@ -156,7 +178,7 @@ impl Auto {
                 if !removed && now.saturating_sub(since) < GRACE {
                     return Ok(None);
                 }
-                let said = self.put_back(sp, Some(store), Some(&st));
+                let said = self.put_back(sp, Some(store), Some(&st), Way::Quick, now);
                 Ok(said.map(|m| format!("{} {m}", if removed { "That rule is gone." } else { "No rule fits any more." })))
             }
             (None, None) => {
@@ -216,47 +238,93 @@ impl Auto {
 
     /// Put back what the automatic switches changed. `undo`: also keep the sound from just
     /// before this as the undo step (not on the way out, when nothing is left to undo to).
-    fn put_back(&mut self, sp: &dyn Speaker, undo: Option<&dyn Store>, seen: Option<&State>) -> Option<String> {
+    /// What can't be put back stays in `before` for the next try, unless this is the way out.
+    fn put_back(&mut self, sp: &dyn Speaker, undo: Option<&dyn Store>, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
         self.active = None;
         self.quiet_since = None;
-        let before = self.before.take()?;
-        let now = match seen {
+        self.before.as_ref()?;
+        // what the person changed by hand since we last set it is theirs: so read the speaker first
+        let current = match seen {
             Some(st) => Some(st.clone()),
-            None => sp.read().ok(),
+            None => {
+                let mut got = None;
+                for i in 0..if way == Way::Final { 3 } else { 1 } {
+                    if i > 0 {
+                        sleep(Duration::from_millis(200));
+                    }
+                    if let Ok(st) = sp.read() {
+                        got = Some(st);
+                        break;
+                    }
+                }
+                got
+            }
         };
-        if let (Some(store), Some(st)) = (undo, &now) {
-            let _ = store.save_undo(&st.sound());
+        let Some(current) = current else {
+            if way == Way::Quick {
+                self.retry_at = Some(now + RETRY);
+                return None;
+            }
+            // we can't tell what is theirs, so we write nothing over it
+            let before = self.before.take()?;
+            let names: Vec<&str> = before.touched.iter().map(|s| s.name()).collect();
+            return Some(format!(
+                "Couldn't read the speaker to check what you changed by hand, so {} {} left as {} now. Set {} by hand if you want the old sound.",
+                names.join(", "),
+                if names.len() == 1 { "was" } else { "were" },
+                if names.len() == 1 { "it is" } else { "they are" },
+                if names.len() == 1 { "it" } else { "them" },
+            ));
+        };
+        if let (Some(store), false) = (undo, self.undo_kept) {
+            let _ = store.save_undo(&current.sound());
+            self.undo_kept = true;
         }
-        // what the person changed by hand since we last set it is theirs: never written over
-        let theirs: Vec<Setting> = match &now {
-            Some(st) => before.wrote.iter().filter(|(s, v)| st.value(*s).is_some_and(|c| c != *v)).map(|(s, _)| *s).collect(),
-            None => Vec::new(),
-        };
-        let mut left: Sound = before.sound.into_iter().filter(|(s, _)| before.touched.contains(s) && !theirs.contains(s)).collect();
+        let before = self.before.as_mut()?;
+        let theirs: Vec<Setting> = before.wrote.iter().filter(|(s, v)| current.value(*s).is_some_and(|c| c != *v)).map(|(s, _)| *s).collect();
+        let mut left: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s) && !theirs.contains(s)).copied().collect();
         // one dropped packet shouldn't leave someone's speaker on the wrong sound
-        for wait in [0, 300, 1000] {
-            sleep(Duration::from_millis(wait));
+        let waits: &[u64] = if way == Way::Final { &[0, 300, 1000] } else { &[0] };
+        for wait in waits {
+            sleep(Duration::from_millis(*wait));
             left.retain(|&(s, v)| sp.write(s, v).is_err());
             if left.is_empty() {
                 break;
             }
         }
-        Some(if left.is_empty() {
-            "Put the sound back as it was before the automatic switch.".to_string()
+        let keys: Vec<Setting> = left.iter().map(|(s, _)| *s).collect();
+        if left.is_empty() || way == Way::Final {
+            self.before = None;
+            self.undo_kept = false;
+            self.retry_at = None;
         } else {
-            let names: Vec<&str> = left.iter().map(|(s, _)| s.name()).collect();
-            format!("Couldn't put back {}. Check them in the window or with sonostune status, then set them by hand.", names.join(", "))
-        })
+            before.touched = keys.clone();
+            before.wrote.retain(|(s, _)| keys.contains(s));
+            self.retry_at = Some(now + RETRY);
+        }
+        if left.is_empty() {
+            self.left_said.clear();
+            return Some("Put the sound back as it was before the automatic switch.".to_string());
+        }
+        // trying again every few seconds is not news: say it once per set of leftovers
+        if way == Way::Quick && std::mem::replace(&mut self.left_said, keys.clone()) == keys {
+            return None;
+        }
+        let names: Vec<&str> = left.iter().map(|(s, _)| s.name()).collect();
+        Some(format!("Couldn't put back {}. We keep trying; check them in the window or with sonostune status, then set them by hand.", names.join(", ")))
     }
 
     /// The way out: put the sound back as it was before the first switch, if there was one.
     pub fn finish(&mut self, sp: &dyn Speaker) -> Option<String> {
-        self.put_back(sp, None, None)
+        self.put_back(sp, None, None, Way::Final, Duration::ZERO)
     }
 
     /// The switch was turned off: put the sound back at once.
-    pub fn stand_down(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
-        self.put_back(sp, Some(store), None).map(|m| format!("Automatic profiles are off. {m}"))
+    pub fn stand_down(&mut self, sp: &dyn Speaker, store: &dyn Store, now: Duration) -> Option<String> {
+        if self.retry_at.is_some_and(|t| now < t) {
+            return None;
+        }
+        self.put_back(sp, Some(store), None, Way::Quick, now).map(|m| format!("Automatic profiles are off. {m}"))
     }
 }
 
@@ -273,6 +341,9 @@ pub struct Env<'a> {
     pub gated: bool,
     /// Kept up to date with whether anything is switched (so the window can say it is putting the sound back).
     pub switched: Option<&'a AtomicBool>,
+    /// Set while something else (a measurement) changes the speaker: nothing is applied or put back
+    /// until it is clear, then everything is read again.
+    pub paused: Option<&'a AtomicBool>,
 }
 
 /// Run until `stop` is set, saying what happens. Whatever way it ends, including a
@@ -290,12 +361,21 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
     let mut rules: Vec<Rule> = Vec::new();
     let mut on = !env.gated;
     let mut seen_version = None;
+    let mut was_paused = false;
     let (mut last_minute, mut last_look) = (None, Instant::now());
     let (mut told, mut told_file): (Option<String>, Option<String>) = (None, None);
     let mut notice = true;
     while !env.stop.load(Ordering::SeqCst) {
         if let Some(s) = env.switched {
             s.store(auto.switched(), Ordering::SeqCst);
+        }
+        if env.paused.is_some_and(|p| p.load(Ordering::SeqCst)) {
+            was_paused = true;
+            notice = wake.wait(env.tick);
+            continue;
+        }
+        if std::mem::take(&mut was_paused) {
+            notice = true; // read it all again
         }
         // read again only when the file changed, so a rule added elsewhere counts at once
         let version = env.store.auto_version();
@@ -315,7 +395,7 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
         }
         if !on {
             // switched off: nothing runs, and whatever a rule changed is put back at once
-            if let Some(m) = auto.stand_down(env.sp, env.store) {
+            if let Some(m) = auto.stand_down(env.sp, env.store, env.clock.now()) {
                 say(m);
             }
             notice = wake.wait(env.tick);
@@ -369,6 +449,7 @@ pub struct Handle {
     switched: Arc<AtomicBool>,
     /// Another sonostune holds the lock for this room, so this loop never ran.
     refused: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
 }
 
 impl Handle {
@@ -389,6 +470,8 @@ impl Handle {
         let on_air = switched.clone();
         let refused = Arc::new(AtomicBool::new(false));
         let turned_away = refused.clone();
+        let paused = Arc::new(AtomicBool::new(false));
+        let paused_flag = paused.clone();
         thread::spawn(move || {
             if let Some(old) = after {
                 let _ = old.recv_timeout(PREDECESSOR_WAIT);
@@ -406,7 +489,7 @@ impl Handle {
                     return;
                 }
             };
-            let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true, switched: Some(&on_air) };
+            let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true, switched: Some(&on_air), paused: Some(&paused_flag) };
             if let Err(e) = run(&env, &mut *wake, &mut *say) {
                 say(e.to_string());
             }
@@ -414,7 +497,7 @@ impl Handle {
             drop(lock);
             let _ = done_tx.send(());
         });
-        Handle { stop, done: Some(done), switched, refused }
+        Handle { stop, done: Some(done), switched, refused, paused }
     }
 
     /// Start only if the switch is on: someone who never turned it on gets no loop and no messages.
@@ -427,6 +510,11 @@ impl Handle {
         after: Option<Receiver<()>>,
     ) -> Option<Handle> {
         store.load_auto().ok().filter(|f| f.on).map(|_| Handle::start(sp, store, wake, wall, say, after))
+    }
+
+    /// Hold still while a measurement runs (true), and carry on after it (false).
+    pub fn pause(&self, on: bool) {
+        self.paused.store(on, Ordering::SeqCst);
     }
 
     /// Has a rule changed the sound, so there is something to put back?
@@ -836,6 +924,106 @@ mod tests {
     }
 
     #[test]
+    fn what_could_not_be_put_back_is_kept_and_tried_again() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["tv film"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        sp.fail_writes_of(Setting::Sub);
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, MIN, at(1)).unwrap();
+        let said = auto.tick(&sp, &store, &r, MIN, at(1) + GRACE).unwrap().unwrap();
+        assert!(said.contains("Couldn't put back sub") && said.contains("We keep trying"), "{said}");
+        assert!(auto.switched(), "the sub is still ours to put back");
+        assert_eq!((sp.state().sub, sp.state().height), (5, 2), "the rest went back");
+        // too soon to try again, and a repeat try with the same leftovers is not news
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(2) + GRACE).unwrap(), None);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(1) + GRACE + RETRY).unwrap(), None);
+        sp.clear_write_failures();
+        let said = auto.tick(&sp, &store, &r, MIN, at(1) + GRACE + RETRY * 2).unwrap().unwrap();
+        assert!(said.starts_with("Put the sound back"), "{said}");
+        assert_eq!(sp.state().sub, 4);
+        assert!(!auto.switched());
+    }
+
+    #[test]
+    fn a_new_switch_while_something_is_left_does_not_take_a_fresh_snapshot() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        sp.fail_writes_of(Setting::Sub);
+        auto.tick(&sp, &store, &[], MIN, at(1)).unwrap(); // the rule is gone: put back at once, the sub fails
+        assert!(auto.switched());
+        assert_eq!(sp.state().sub, 5);
+        sp.clear_write_failures();
+        // the TV rule fits again before the retry is due: the first sound (sub 4) is still what comes back
+        assert!(auto.tick(&sp, &store, &rules(&["tv party"]), MIN, at(2)).unwrap().unwrap().contains("'party'"));
+        assert_eq!(sp.state().sub, 9);
+        auto.finish(&sp).unwrap();
+        assert_eq!(sp.state().sub, 4, "not film's 5, which was never the person's sound");
+    }
+
+    #[test]
+    fn on_the_way_out_a_failed_read_is_tried_again_and_then_nothing_is_written_over_what_we_cannot_check() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        sp.fail_next_reads(2);
+        let said = auto.finish(&sp).unwrap();
+        assert!(said.starts_with("Put the sound back"), "the third try read it: {said}");
+        assert_eq!(sp.state().sub, 4);
+
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(10)).unwrap();
+        let writes = sp.writes().len();
+        sp.fail_reads(true);
+        let said = auto.finish(&sp).unwrap();
+        sp.fail_reads(false);
+        assert!(said.contains("Couldn't read the speaker") && said.contains("sub") && said.contains("by hand"), "{said}");
+        assert_eq!(sp.writes().len(), writes, "nothing written over what could not be checked");
+        assert!(!auto.switched(), "the way out is the last chance");
+    }
+
+    #[test]
+    fn nothing_is_applied_or_put_back_while_a_measurement_runs() {
+        let (sp, store) = rig();
+        store.save_auto(&AutoFile { on: true, rules: rules(&["any 22:00-23:00 film"]), unread: vec![] }).unwrap();
+        let (wall, clock, stop, paused) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false), AtomicBool::new(true));
+        let mut e = env(&sp, &store, &wall, &clock, &stop);
+        e.paused = Some(&paused);
+        struct Measuring<'a> {
+            sp: &'a FakeSpeaker,
+            wall: &'a FixedWall,
+            paused: &'a AtomicBool,
+            stop: &'a AtomicBool,
+            n: u32,
+            during: Option<usize>,
+        }
+        impl Wake for Measuring<'_> {
+            fn wait(&mut self, _: Duration) -> bool {
+                self.n += 1;
+                match self.n {
+                    3 => self.wall.set(22 * 60 + 30), // the rule's window opens in the middle of the measurement
+                    8 => {
+                        self.during = Some(self.sp.writes().len());
+                        self.paused.store(false, Ordering::SeqCst); // the measurement is over
+                    }
+                    20 => self.stop.store(true, Ordering::SeqCst),
+                    _ => {}
+                }
+                std::thread::sleep(Duration::from_millis(1));
+                true
+            }
+        }
+        let mut w = Measuring { sp: &sp, wall: &wall, paused: &paused, stop: &stop, n: 0, during: None };
+        let mut said = Vec::new();
+        run(&e, &mut w, &mut |m| said.push(m)).unwrap();
+        assert_eq!(w.during, Some(0), "not a single write while it was paused");
+        assert!(said.iter().any(|m| m.starts_with("Switched")), "it carried on afterwards: {said:?}");
+        assert_eq!(sp.state().sub, 4, "and put back on the way out");
+    }
+
+    #[test]
     fn a_by_hand_change_is_also_kept_on_the_way_out() {
         let (sp, store) = rig();
         let mut auto = Auto::default();
@@ -855,7 +1043,7 @@ mod tests {
     // ---------------------------------------------------------- every way out of the loop
 
     fn env<'a>(sp: &'a FakeSpeaker, store: &'a MemStore, wall: &'a FixedWall, clock: &'a FakeClock, stop: &'a AtomicBool) -> Env<'a> {
-        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None }
+        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None, paused: None }
     }
     fn with_rules(store: &MemStore, lines: &[&str]) {
         store.save_auto(&AutoFile { on: true, rules: rules(lines), unread: vec![] }).unwrap();
@@ -899,7 +1087,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unreachable_speaker_is_said_once_and_stopping_still_puts_the_sound_back() {
+    fn an_unreachable_speaker_is_said_once_and_stopping_says_what_was_left() {
         let (sp, store) = rig();
         with_rules(&store, &["tv film"]);
         let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
@@ -921,7 +1109,8 @@ mod tests {
         .unwrap();
         assert_eq!(said.iter().filter(|m| *m == UNREACHABLE).count(), 1, "{said:?}");
         sp.fail_reads(false);
-        assert_eq!(sp.state().sub, 4, "writes don't need a read, so the way out still works");
+        assert_eq!(sp.state().sub, 5, "it couldn't check what is the person's, so it left the sound alone");
+        assert!(said.iter().any(|m| m.contains("Couldn't read the speaker") && m.contains("by hand")), "{said:?}");
     }
 
     #[test]

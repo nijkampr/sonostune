@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::domain::auto::AutoFile;
 use crate::domain::alarm::{Alarm, AlarmList};
+use crate::domain::tuning::{Field, Tuning};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
@@ -108,6 +109,18 @@ pub enum EventService {
     Rendering,
 }
 
+/// The most a notice may hold (bytes). A bigger one is refused.
+pub const MAX_NOTICE: usize = 1024 * 1024;
+
+/// Why the text of a notice wasn't kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A notice with this many bytes, more than `MAX_NOTICE`. It was turned away.
+    TooBig(usize),
+    /// A notice that is not text (UTF-8). The wake-up still came.
+    NotText,
+}
+
 /// The speaker's own notices ("something changed"), for one speaker.
 pub trait Events: Send + Sync {
     /// Ask the speaker to send notices about these services. Fails when it
@@ -122,12 +135,41 @@ pub trait Events: Send + Sync {
 pub trait Subscription: Send {
     /// One `()` per notice. It disconnects when the subscription is gone.
     fn changes(&self) -> &Receiver<()>;
+    /// The text of each notice (the speaker's own XML), for the few uses that
+    /// read it. Only the newest few are kept, so a reader that never looks
+    /// costs nothing. The text arrives before its `()`.
+    fn bodies(&self) -> &Receiver<String>;
+    /// A notice that was let in but not kept as text, and why.
+    fn refused(&self) -> Option<Refused>;
     /// How long the speaker keeps the subscription without a renewal.
     fn timeout(&self) -> Duration;
     /// Ask the speaker to keep it for another `timeout`.
     fn renew(&mut self) -> R<()>;
     /// Tell the speaker we're done. Safe to call twice.
     fn shutdown(&mut self);
+}
+
+/// What a speaker says about itself, for a note on a saved file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct About {
+    pub model: String,
+    pub software: String,
+}
+
+/// Reading a room's tuning. Read-only: nothing here changes the speaker.
+pub trait RoomTuning: Send + Sync {
+    fn player(&self) -> &Player;
+    fn about(&self) -> R<About>;
+    /// The answer to GetRoomCalibrationStatus, every `RoomCalibration*` value in it, as sent.
+    fn calibration_status(&self) -> R<Vec<Field>>;
+}
+
+/// Where saved room tunings are kept.
+pub trait TuningStore: Send + Sync {
+    /// Save one in a new file (never over an older one), and say where it went.
+    fn save_tuning(&self, tuning: &Tuning) -> R<std::path::PathBuf>;
+    /// Read one saved file. The error names the file.
+    fn load_tuning(&self, path: &Path) -> R<Tuning>;
 }
 
 /// Finding speakers on the network.

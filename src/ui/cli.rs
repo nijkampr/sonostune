@@ -5,7 +5,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 
@@ -22,8 +22,9 @@ use crate::app::queue::{self, Mode, QStep};
 use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
-use crate::app::live::{SystemClock, Watcher};
+use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
 use crate::app::sleep;
+use crate::app::tuning;
 use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
@@ -232,6 +233,12 @@ enum Cmd {
         action: Option<AlarmCmd>,
     },
 
+    /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning. Changes nothing
+    Tuning {
+        #[command(subcommand)]
+        action: TuningCmd,
+    },
+
     /// Play an audio file from this computer on the speaker
     Play {
         /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
@@ -269,6 +276,14 @@ enum Cmd {
     /// Open the window (the same as running sonostune on its own)
     #[command(alias = "gui")]
     Window,
+}
+
+#[derive(Subcommand)]
+enum TuningCmd {
+    /// Ask the speaker for its room tuning and save it to a file. Nothing on the speaker changes
+    Save,
+    /// Show a saved file in a readable way
+    Show { file: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -372,6 +387,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("  settings     {}", store.dir().display());
             println!("  profiles     {}", store.dir().join("profiles").display());
             println!("  measurements {}", store.curves_dir().display());
+            println!("  room tuning  {}", store.tuning_dir().display());
             println!("\n  Everything sonostune keeps is in that one folder. Delete it to start over.");
         }
         Cmd::Status => {
@@ -459,6 +475,20 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("{}", grouping::group(&sp, &rooms, &other_room)?);
         }
         Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
+        Cmd::Tuning { action } => match action {
+            TuningCmd::Save => {
+                let sp = speaker(room)?;
+                println!("Asking {} for its room tuning. Nothing on the speaker is changed.", clean_text(&sp.player().room));
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let saved = tuning::save(&sp, &UpnpEvents::new(&sp.player().address), &store, now, FIRST_NOTICE)?;
+                for w in &saved.warnings {
+                    println!("{w}");
+                }
+                println!("Saved to {}", saved.path.display());
+                println!("{}", saved.tuning.summary());
+            }
+            TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
+        },
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
             println!(
@@ -716,7 +746,7 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     println!("Each switch is printed here. Ctrl-C stops it and puts the sound back as it was before the first switch.\n");
     let wall = LocalWall::new();
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
-    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None };
+    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None, paused: None };
     let res = auto::run(&env, &mut watcher, &mut |m| {
         let now = auto::Wall::minute(&wall);
         // a closed pipe must not end the loop before the sound is put back
@@ -972,6 +1002,14 @@ fn measure_cmd(
         return Err("--pairs takes 2 to 10 (the result needs at least 2 to check itself)".into());
     }
     let sp = speaker(room)?;
+    // automatic profiles would change the sound in the middle of the measurement: hold the room's
+    // lock while measuring, so none start, and don't measure while another sonostune runs them
+    let _auto_lock = store.lock_auto(&sp.player().uuid)?.ok_or_else(|| {
+        format!(
+            "Automatic profiles are running for {} in another sonostune, and they would change the sound during the measurement. Close that one (Ctrl-C), then measure.",
+            clean_text(&sp.player().room)
+        )
+    })?;
     let st = sp.read()?;
     if let Err(b) = preflight(&st, &sp.player().room, force) {
         let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };
@@ -1419,6 +1457,17 @@ mod tests {
         assert_eq!(bar(-99, -10, 10).find('●'), Some(0));
         assert!(bar(99, -10, 10).ends_with('●'));
         assert_eq!(bar(0, -10, 10).chars().position(|c| c == '●'), Some(8));
+    }
+
+    #[test]
+    fn tuning_can_be_saved_and_shown_and_there_is_no_way_to_send_one_back() {
+        assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "save"]).unwrap().command, Some(Cmd::Tuning { action: TuningCmd::Save })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "show", "a.txt"]).unwrap().command, Some(Cmd::Tuning { action: TuningCmd::Show { .. } })));
+        assert!(Cli::try_parse_from(["sonostune", "tuning", "show"]).is_err(), "show needs a file");
+        for word in ["restore", "load", "apply", "set", "write"] {
+            assert!(Cli::try_parse_from(["sonostune", "tuning", word, "a.txt"]).is_err(), "{word}");
+            assert!(Cli::try_parse_from(["sonostune", word, "a.txt"]).is_err(), "{word}");
+        }
     }
 
     #[test]

@@ -127,6 +127,8 @@ sonostune ungroup             this room plays on its own again
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
+sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
+sonostune tuning show FILE    read a saved copy
 sonostune play song.flac      play a file from this computer
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
@@ -176,7 +178,7 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 
 ## Where your settings live
 
-One folder holds everything we keep: the undo step, your profiles, your measurements and the room you picked.
+One folder holds everything we keep: the undo step, your profiles, your measurements, saved room tunings and the room you picked.
 
 | System | Folder |
 |---|---|
@@ -324,11 +326,13 @@ A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window 
 
 **The TV counts as on** when the speaker is on its TV input and the TV is sending sound. A soundbar stays on its TV input all day, so the input alone says nothing.
 
-**It doesn't fight you.** If you change a setting a rule set, it won't set it again until the source or the rule changes.
+**It doesn't fight you.** If you change a setting a rule set, it won't set it again until the source or the rule changes. A setting you changed by hand stays as you left it when the sound goes back, unless a later rule sets the same thing.
 
 **Only what the speaker has.** A `tv` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
 
-**One at a time per room.** Only one sonostune on this computer runs the rules for a room. A second one says "Another sonostune is already running automatic profiles for <room>. Close it, then try again." and doesn't start. In the window that means its own switch shows as off and says why; the switch saved in `auto.txt` is left alone, so the sonostune that is running keeps going. Press the switch to try again. The operating system holds the lock while sonostune runs and lets go of it when sonostune ends, however it ends, so nothing is left behind.
+**One at a time per room.** Only one sonostune on this computer runs the rules for a room. A second one says "Another sonostune is already running automatic profiles for <room>. Close it, then try again." and doesn't start. In the window that means its own switch shows as off and says why; the switch saved in `auto.txt` is left alone, so the sonostune that is running keeps going. Press the switch to try again. The operating system holds the lock while sonostune runs and lets go of it when sonostune ends, however it ends, so nothing is left behind. The lock may not work on a network drive, so keep the settings folder on this computer.
+
+**While you measure,** automatic switching waits: in the window nothing is applied or put back during a measurement, and it carries on after. `sonostune measure` takes the room's lock too, so it won't start while another sonostune runs the rules for that room, and the rules can't start during it. If something can't be put back (the speaker doesn't answer), it is kept and tried again every few seconds, and a new switch keeps the same "before" sound.
 
 **It only works while sonostune runs.** `sonostune auto` runs in the terminal and prints each switch. The sound is put back as it was before the first switch when you press Ctrl-C, when the terminal is closed (the stop signals SIGTERM and SIGHUP), when you close the window or switch room, when it hits an error, and when a bug makes it panic. It can't be put back when sonostune is killed hard (`kill -9`, a crash of the whole program) or the power goes. Then use `sonostune undo` or the profile you had. In the window, the **automatic profiles** section lists the rules, adds and removes them, and has an on/off switch for the whole thing. The switch starts off, and while it is off nothing runs and nothing is said. Each switch shows in the line under the controls. The command line ignores that switch.
 
@@ -339,6 +343,23 @@ switch on
 tv 22:00-07:00 Late
 tv Film
 ```
+
+## Room tuning (experimental)
+
+`sonostune tuning save` asks the speaker what room tuning it holds (what Trueplay made) and keeps a copy in a file in your settings folder, in a `tuning` folder, named with the date and time. `sonostune tuning show FILE` prints a saved file in a readable way. `sonostune paths` shows the folder.
+
+**It changes nothing on the speaker.** It asks for the speaker's notices about the sound settings, waits up to 5 seconds for the first one, asks once for the Trueplay status, and writes what came back, exactly as the speaker sent it. The room, the model, the software version and the time go in the file too. It says where the file went and one line about it: whether a calibration ID came, how many characters the coefficients have, and the mode.
+
+```
+sonostune tuning save
+sonostune tuning show "$HOME/Library/Application Support/sonostune/tuning/tuning-20261207-182351.txt"
+```
+
+The values are kept in two forms, as read and exactly as the speaker wrote them, so a copy can go back to the speaker byte for byte later. If the speaker leaves out one of the ID, the coefficients or the mode, or sends something we can't read, the command says so and still saves what it got. "none reported" in the summary means the speaker didn't send that value. A notice bigger than 1 MiB, or one that isn't text, is refused with a request to report it on #51.
+
+If no notice comes, nothing is saved. Allow incoming connections for sonostune (on a Mac: System Settings, Network, Firewall) and try again, the same as for [live updates](#live-updates).
+
+**Why it exists.** It is a first step towards keeping a Trueplay tuning safe and moving it between rooms or speakers ([#51](https://github.com/nijkampr/sonostune/issues/51)). Nobody has published what these values look like, so this first version only reads and keeps them, and we learn from real files what they hold. There is no command to send a saved file back to the speaker, on purpose: a wrong tuning could leave a room sounding bad, and only the Sonos app can make a new one. We don't know yet whether every speaker reports its tuning this way. If a file has no tuning in it, the command says so.
 
 ## Roadmap and known limitations
 
@@ -354,6 +375,7 @@ tv Film
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 - **Switch profiles by themselves.** Rules by source and time of day, in the window and with `sonostune auto` ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
+- **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
 
 **Next**
 

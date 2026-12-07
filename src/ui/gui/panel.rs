@@ -531,6 +531,10 @@ impl Session {
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
 
+        // no automatic switching while a measurement plays its noise; it carries on afterwards
+        if let Some(h) = &self.autopilot {
+            h.pause(self.measuring());
+        }
         self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
