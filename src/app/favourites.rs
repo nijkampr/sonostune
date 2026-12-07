@@ -6,7 +6,8 @@
 //! pointed at directly. Something with many songs (a playlist, an album)
 //! goes into the speaker's queue, which it empties first.
 
-use super::ports::Speaker;
+use super::ports::{QueueSpeaker, Speaker};
+use super::queue::{self, Mode, Replacing};
 use crate::domain::library::{How, Entry};
 use crate::domain::Media;
 use crate::R;
@@ -15,7 +16,6 @@ use crate::R;
 pub const FAVOURITES: &str = "FV:2";
 /// Where it keeps the Sonos playlists.
 pub const PLAYLISTS: &str = "SQ:";
-const QUEUE: &str = "Q:0";
 
 /// How many entries to ask for at a time.
 const PAGE: usize = 100;
@@ -46,48 +46,32 @@ pub fn playlists(sp: &dyn Speaker) -> R<Vec<Entry>> {
     all(sp, PLAYLISTS)
 }
 
-/// How many songs playing `entry` would throw away: what is in the queue when
-/// it goes in the queue, nothing when it is pointed at directly.
-pub fn replaces(sp: &dyn Speaker, entry: &Entry) -> R<usize> {
-    match entry.how() {
-        How::Direct => Ok(0),
-        How::Queue => Ok(sp.browse(QUEUE, 0, 1)?.total),
-    }
-}
-
 /// What `start` did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Started {
     Playing,
-    /// Nothing was changed: playing it would replace this many songs in the queue, so ask first.
-    Replaces(usize),
+    /// Nothing was changed: playing it would replace the songs in the queue, so ask first
+    /// (`Replacing::question` has the words).
+    Replaces(Replacing),
 }
 
-/// Play `entry`, unless that throws away songs in the queue and `agreed` (the
-/// person already said yes) is false: then change nothing and say how many.
-pub fn start(sp: &dyn Speaker, entry: &Entry, agreed: bool) -> R<Started> {
-    if !agreed {
-        let n = replaces(sp, entry)?;
-        if n > 0 {
-            return Ok(Started::Replaces(n));
-        }
-    }
-    play(sp, entry)?;
-    Ok(Started::Playing)
-}
-
-/// Start `entry`. When it goes in the queue, what was there is gone: ask first
-/// (see `replaces`).
-pub fn play(sp: &dyn Speaker, entry: &Entry) -> R<()> {
-    let item = Media { uri: entry.uri.clone(), meta: entry.meta.clone() };
+/// Play `entry`. Something that goes in the queue replaces it, so unless
+/// `agreed` (the person already said yes) that is asked first: when the queue
+/// holds songs nothing is changed and the answer says so. The room checks of
+/// the queue (it must lead its group) run first, as for `play --queue`.
+pub fn start(sp: &dyn QueueSpeaker, entry: &Entry, agreed: bool) -> R<Started> {
     match entry.how() {
-        How::Direct => sp.play_media(&item),
+        How::Direct => sp.play_media(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })?,
         How::Queue => {
+            if let Some(replacing) = queue::prepare(sp, Mode::Replace, agreed)? {
+                return Ok(Started::Replaces(replacing));
+            }
             sp.clear_queue()?;
-            sp.add_to_queue(&item)?;
-            sp.play_media(&Media { uri: sp.player().queue_uri(), meta: String::new() })
+            sp.add_item_to_queue(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })?;
+            sp.play_queue()?;
         }
     }
+    Ok(Started::Playing)
 }
 
 #[cfg(test)]
@@ -162,13 +146,19 @@ mod tests {
         let sp = FakeSpeaker::new();
         sp.fill_queue(5);
         let e = radio(3);
-        assert_eq!(replaces(&sp, &e).unwrap(), 0, "nothing is thrown away, so nobody is asked");
-        play(&sp, &e).unwrap();
+        assert_eq!(start(&sp, &e, false).unwrap(), Started::Playing, "nothing is thrown away, so nobody is asked");
         let m = sp.media().unwrap();
         assert_eq!((m.uri.as_str(), m.meta.as_str()), (e.uri.as_str(), e.meta.as_str()), "the address and description go back as they came");
         assert_eq!(sp.transport().unwrap(), "PLAYING");
-        assert_eq!(sp.queued().len(), 5);
-        assert!(sp.browses().is_empty(), "the queue wasn't even looked at");
+        assert_eq!(sp.queue().len(), 5);
+        assert!(sp.queue_log().is_empty());
+    }
+
+    #[test]
+    fn a_station_in_a_grouped_room_is_not_held_up_by_the_queue_checks() {
+        let sp = FakeSpeaker::new();
+        sp.set_coordinator("RINCON_FAKE01400", "RINCON_OTHER");
+        assert_eq!(start(&sp, &radio(1), false).unwrap(), Started::Playing);
     }
 
     #[test]
@@ -176,47 +166,57 @@ mod tests {
         let sp = FakeSpeaker::new();
         sp.fill_queue(7);
         let e = playlist();
-        assert_eq!(replaces(&sp, &e).unwrap(), 7);
-        play(&sp, &e).unwrap();
-        assert_eq!(sp.queued(), [(e.uri.clone(), e.meta.clone())]);
-        let m = sp.media().unwrap();
-        assert_eq!(m.uri, "x-rincon-queue:RINCON_FAKE01400#0");
+        assert_eq!(start(&sp, &e, true).unwrap(), Started::Playing);
+        assert_eq!(sp.queued_items(), [Media { uri: e.uri.clone(), meta: e.meta.clone() }], "address and description as listed");
+        assert_eq!(sp.queue().len(), 1);
+        assert_eq!(sp.queue_log(), ["clear".to_string(), format!("add item {}", e.uri), "play queue".to_string()]);
+        assert_eq!(sp.media().unwrap().uri, "x-rincon-queue:RINCON_FAKE01400#0");
         assert_eq!(sp.transport().unwrap(), "PLAYING");
-        let steps = sp.actions();
-        assert_eq!(&steps[..2], ["clear queue".to_string(), format!("queue {}", e.uri)]);
     }
 
     #[test]
-    fn start_asks_before_a_queue_with_songs_is_thrown_away_and_changes_nothing_meanwhile() {
+    fn a_queue_with_songs_is_asked_about_first_and_nothing_changes_meanwhile() {
         let sp = FakeSpeaker::new();
         sp.fill_queue(3);
-        assert_eq!(start(&sp, &playlist(), false).unwrap(), Started::Replaces(3));
-        assert_eq!(sp.queued().len(), 3, "the queue is as it was");
-        assert!(sp.actions().is_empty() && sp.transport().unwrap() == "PLAYING" && sp.media().unwrap().uri.starts_with("x-sonos-htastream:"), "nothing was pressed");
-        assert_eq!(start(&sp, &playlist(), true).unwrap(), Started::Playing);
-        assert_eq!(sp.queued().len(), 1);
+        let Started::Replaces(r) = start(&sp, &playlist(), false).unwrap() else { panic!("it must ask") };
+        assert_eq!((r.room.as_str(), r.tracks), ("Fake Room", 3));
+        assert!(r.question().contains("replaces the queue in Fake Room (3 tracks)"), "{}", r.question());
+        assert_eq!(sp.queue().len(), 3, "the queue is as it was");
+        assert!(sp.queue_log().is_empty() && sp.actions().is_empty());
+        assert!(sp.media().unwrap().uri.starts_with("x-sonos-htastream:"), "still on the TV");
     }
 
     #[test]
-    fn start_plays_at_once_when_nothing_is_lost() {
+    fn an_empty_queue_loses_nothing_so_nobody_is_asked() {
         let sp = FakeSpeaker::new();
-        assert_eq!(start(&sp, &playlist(), false).unwrap(), Started::Playing, "an empty queue loses nothing");
-        sp.fill_queue(4);
-        assert_eq!(start(&sp, &radio(1), false).unwrap(), Started::Playing, "a station leaves the queue alone");
-        assert_eq!(sp.queued().len(), 4);
+        assert_eq!(start(&sp, &playlist(), false).unwrap(), Started::Playing);
+        assert_eq!(sp.queue().len(), 1);
     }
 
     #[test]
-    fn an_empty_queue_costs_nothing_to_replace() {
+    fn a_grouped_room_is_refused_for_a_playlist_even_when_agreed() {
         let sp = FakeSpeaker::new();
-        assert_eq!(replaces(&sp, &playlist()).unwrap(), 0);
+        sp.set_coordinator("RINCON_FAKE01400", "RINCON_OTHER");
+        sp.fill_queue(2);
+        let e = start(&sp, &playlist(), true).unwrap_err().to_string();
+        assert!(e.contains("plays together with another room") && e.contains("sonostune ungroup"), "{e}");
+        assert_eq!(sp.queue().len(), 2, "the queue is untouched");
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_counted_is_an_error_and_not_a_yes() {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(2);
+        sp.fail_queue_size(true);
+        assert!(start(&sp, &playlist(), false).is_err());
+        assert_eq!(sp.queue().len(), 2);
     }
 
     #[test]
     fn a_speaker_that_says_no_leaves_the_error_for_the_caller() {
         let sp = FakeSpeaker::new();
         sp.refuse_queue(true);
-        assert!(play(&sp, &playlist()).is_err());
-        assert!(play(&sp, &radio(1)).is_err());
+        assert!(start(&sp, &playlist(), true).is_err());
+        assert!(start(&sp, &radio(1), false).is_err());
     }
 }

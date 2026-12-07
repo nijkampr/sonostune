@@ -15,6 +15,7 @@ use eframe::egui;
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::favourites::{self, Started};
+use crate::app::queue::Replacing;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 
@@ -29,8 +30,8 @@ enum Job {
 
 enum Said {
     Note(Result<String, String>),
-    /// Playing this replaces this many songs in the queue: ask first.
-    Ask(Entry, usize),
+    /// Playing this replaces the songs in the queue: ask first.
+    Ask(Box<Entry>, Replacing),
 }
 
 pub struct Favourites {
@@ -40,8 +41,8 @@ pub struct Favourites {
     list_rx: Receiver<Result<Vec<Entry>, String>>,
     job_tx: Sender<Job>,
     said_rx: Receiver<Said>,
-    /// The favourite waiting for a yes, and how many songs it would replace.
-    ask: Option<(Entry, usize)>,
+    /// The favourite waiting for a yes, and what it would replace.
+    ask: Option<(Box<Entry>, Replacing)>,
     all: bool,
 }
 
@@ -68,7 +69,7 @@ impl Favourites {
                         let entry = *entry;
                         let name = clean_text(&entry.title);
                         let said = match favourites::start(&*sp, &entry, agreed) {
-                            Ok(Started::Replaces(n)) => Said::Ask(entry, n),
+                            Ok(Started::Replaces(r)) => Said::Ask(Box::new(entry), r),
                             Ok(Started::Playing) => Said::Note(Ok(format!("playing {name}"))),
                             Err(e) => Said::Note(Err(e.to_string())),
                         };
@@ -133,10 +134,9 @@ impl Favourites {
             });
         }
         let mut agreed = None;
-        if let Some((e, n)) = &self.ask {
+        if let Some((e, r)) = &self.ask {
             ui.add_space(4.0);
-            let songs = if *n == 1 { "1 song".to_string() } else { format!("{n} songs") };
-            ui.label(mono(format!("the queue has {songs}. playing {} replaces them.", clean_text(&e.title))).color(ACCENT));
+            ui.label(mono(format!("{} playing {}.", r.notice(), clean_text(&e.title))).color(ACCENT));
             ui.horizontal(|ui| {
                 if primary(ui, "replace and play", false).clicked() {
                     agreed = Some(true);
@@ -158,7 +158,7 @@ impl Favourites {
         match agreed {
             Some(yes) => {
                 if let (true, Some((e, _))) = (yes, self.ask.take()) {
-                    let _ = self.job_tx.send(Job::Play(Box::new(e), true));
+                    let _ = self.job_tx.send(Job::Play(e, true));
                 } else {
                     self.ask = None;
                 }

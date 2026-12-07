@@ -1,6 +1,8 @@
 //! The little XML Sonos speaks, read and written by hand: no parser needed
 //! for flat SOAP replies, and no dependency.
 
+use crate::domain::tracklist::QueueEntry;
+
 /// Escape a value we send.
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
@@ -61,6 +63,33 @@ xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">\
     )
 }
 
+/// A time as DIDL writes it: H:MM:SS.
+fn clock(d: std::time::Duration) -> String {
+    crate::domain::now::clock_for_speaker(d)
+}
+
+/// The metadata for one song in the speaker's queue: the names the Sonos app
+/// shows, and the address and type the speaker fetches it by. Every text is
+/// escaped, so a title can't add elements of its own.
+pub fn didl_track(entry: &QueueEntry, mime: &str, number: usize) -> String {
+    let i = &entry.info;
+    let creator = if i.artist.is_empty() { String::new() } else { format!("<dc:creator>{}</dc:creator>", escape(&i.artist)) };
+    let album = if i.album.is_empty() { String::new() } else { format!("<upnp:album>{}</upnp:album>", escape(&i.album)) };
+    let length = i.duration.map(|d| format!(" duration=\"{}\"", clock(d))).unwrap_or_default();
+    format!(
+        "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" \
+xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">\
+<item id=\"sonostune-{number}\" parentID=\"-1\" restricted=\"1\">\
+<dc:title>{}</dc:title>{creator}{album}<upnp:class>object.item.audioItem.musicTrack</upnp:class>\
+<res protocolInfo=\"http-get:*:{}:*\"{length}>{}</res>\
+</item></DIDL-Lite>",
+        escape(&i.title),
+        escape(mime),
+        escape(&entry.uri)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +127,37 @@ mod tests {
         let d = didl("a</dc:title><evil/>");
         assert_eq!(tag(&d, "dc:title").as_deref(), Some("a</dc:title><evil/>"));
         assert!(!d.contains("<evil/>"));
+    }
+    fn entry(title: &str, artist: &str, album: &str, secs: Option<u64>) -> QueueEntry {
+        use crate::domain::tracklist::TrackInfo;
+        let info = TrackInfo { title: title.into(), artist: artist.into(), album: album.into(), duration: secs.map(std::time::Duration::from_secs) };
+        QueueEntry { uri: "http://192.0.2.9:5000/abc/0.flac".into(), info }
+    }
+
+    #[test]
+    fn a_queue_item_carries_its_names_address_type_and_length() {
+        let d = didl_track(&entry("Song", "The Band", "Live", Some(201)), "audio/flac", 7);
+        assert_eq!(tag(&d, "dc:title").as_deref(), Some("Song"));
+        assert_eq!(tag(&d, "dc:creator").as_deref(), Some("The Band"));
+        assert_eq!(tag(&d, "upnp:album").as_deref(), Some("Live"));
+        assert_eq!(tag(&d, "upnp:class").as_deref(), Some("object.item.audioItem.musicTrack"));
+        assert_eq!(tag(&d, "res").as_deref(), Some("http://192.0.2.9:5000/abc/0.flac"));
+        assert!(d.contains("protocolInfo=\"http-get:*:audio/flac:*\" duration=\"0:03:21\""), "{d}");
+        assert!(d.contains("id=\"sonostune-7\""));
+    }
+
+    #[test]
+    fn a_queue_item_leaves_out_what_it_does_not_know() {
+        let d = didl_track(&entry("Song", "", "", None), "audio/mpeg", 1);
+        assert!(!d.contains("dc:creator") && !d.contains("upnp:album") && !d.contains("duration="), "{d}");
+    }
+
+    #[test]
+    fn markup_in_tags_cannot_add_elements_to_a_queue_item() {
+        let d = didl_track(&entry("a</dc:title><evil/>", "R&B <x>", "\"q\" 'y'", None), "audio/x\"><evil/>", 1);
+        assert!(!d.contains("<evil/>") && !d.contains("<x>"), "{d}");
+        assert_eq!(tag(&d, "dc:title").as_deref(), Some("a</dc:title><evil/>"));
+        assert_eq!(tag(&d, "dc:creator").as_deref(), Some("R&B <x>"));
+        assert_eq!(tag(&d, "upnp:album").as_deref(), Some("\"q\" 'y'"));
     }
 }

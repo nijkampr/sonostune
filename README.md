@@ -130,6 +130,7 @@ sonostune play song.flac      play a file from this computer
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
 sonostune play --favourite 2  play a favourite by number or name (also --playlist)
+sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
 sonostune compare             what changed between your two newest measurements (see below)
@@ -211,7 +212,30 @@ A folder plays in the order a person would sort it, so "2 song" comes before "10
 
 sonostune keeps the list on your computer and gives the speaker one file at a time. It asks the speaker once a second, and when the speaker has stopped (not paused) it starts the next track. While it runs, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C stops it too. If you pick something else in the Sonos app, the list stops and says so. Stopping in the Sonos app does not stop the list: the speaker counts that as the track ending, so the next track starts. Use `q` or Ctrl-C to stop the list, or pause to hold it. On the last track, `n` just says so and the track keeps playing. When the last track ends it says how many it played and exits.
 
-The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays. The window has no shuffle: use `--shuffle` on the command line. `--timing` only works with a single file.
+The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. To get a list the Sonos app can see and skip through, use the speaker's own queue (next section). Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays. The window has no shuffle: use `--shuffle` on the command line. `--timing` only works with a single file.
+
+### In the speaker's own queue
+
+```bash
+sonostune play ~/Music/Jazz --queue         replace the queue with the list and play it from track 1
+sonostune play ~/Music/Jazz --add           add the list to the end of the queue; what plays carries on
+sonostune play ~/Music/Jazz --queue --yes   replace without asking
+```
+
+The speaker keeps the list, so the Sonos app shows every song with its title, artist and length (read from the file's tags, or the file name when there are none: a file without tags, and every WAV file, shows its file name). Next, previous, shuffle and repeat work from the Sonos app, the speaker's buttons and `sonostune next`. The speaker fetches each song itself, so there is no gap between tracks. `--shuffle` mixes the order once before it goes in. A single song works too.
+
+`--queue` can't put the old queue back, so it first says how many tracks it replaces and asks: "This replaces the queue in Kitchen (12 tracks). Go on? [y/N]". An empty queue gets no question, and `--yes` skips it. `--add` never asks and never changes what plays. A room that plays together with another room has no queue of its own: pick the room that leads the group, or run `sonostune ungroup`.
+
+The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep sonostune running while the queue plays".
+
+- **Ctrl-C** stops sharing your songs but leaves the track that is playing: it plays on until the speaker needs the next song, and then there is none.
+- **`q` and Enter** stops sharing too, and with `--queue` it stops the music as well (only while the speaker is still on the queue). After `--add`, `q` never stops the music.
+- **With `--add`,** sonostune keeps sharing until you type `q` (or Ctrl-C), even when what plays is not the queue yet. It lets go by itself once the speaker has played the queue and then moved on to something else (Spotify, the TV, a radio station).
+- The end of the queue is not the end: you can start it again from the Sonos app while sonostune runs.
+
+After sonostune stops, the songs stay in the queue but won't play until you run the command again.
+
+The window has "queue a folder" and "add a folder to the queue" next to "play a folder". Replacing asks first in a dialog. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
 
 ---
 
@@ -227,7 +251,7 @@ sonostune playlists                     # the playlists made in the Sonos app
 sonostune play --playlist Friday
 ```
 
-A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first. Add `--yes` to skip the question (it is also needed when no one can answer, like in a script).
+A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first, the same way `play --queue` does, and a room that follows another room is refused. Add `--yes` to skip the question.
 
 The window has a favourites section with a play button for each one. It shows the first few and has a **show all** button. If playing would replace the queue, it asks first there too.
 
@@ -308,6 +332,7 @@ In the window, a line under the room name shows who the room plays together with
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
+- **The speaker's own queue.** `play --queue` and `--add` put a folder or playlist in the speaker's queue, so the Sonos app shows it and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 - **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).
@@ -316,7 +341,6 @@ In the window, a line under the room name shows who the room plays together with
 **Next**
 
 - **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't ungroup and regroup by hand ([#29](https://github.com/nijkampr/sonostune/issues/29)).
-- **The speaker's own queue.** `play` already plays a folder or `.m3u` playlist track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)). Next comes loading the same list into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
 
 **Ideas**
@@ -360,6 +384,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 |---|---|---|
 | `gui` | the window | yes |
 | `measure` | `sonostune measure` and the measure section in the window | yes |
+| `tags` | song titles, artists and lengths from the files, for the speaker's queue (without it the Sonos app shows file names) | yes |
 | `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal (shows the first 13 seconds or so of the file) | no |
 
 `cargo install --path . --no-default-features` gives a command-line-only build with no window or audio libraries.

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -23,6 +23,7 @@ use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
+use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
 use crate::app::live::Live;
@@ -30,6 +31,7 @@ use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
+use crate::app::queue::{self, Mode, QueuePlayer};
 use crate::app::ports::{Served, Speaker};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
@@ -47,11 +49,22 @@ enum Cmd {
     Play(PathBuf),
     /// A folder or a playlist file, one track after another.
     PlayList(PathBuf),
+    /// A folder or playlist into the speaker's own queue. The flag says the
+    /// person already agreed to replace what is in it.
+    Queue(PathBuf, Mode, bool),
+    /// Stop serving the lists in the speaker's queue. The music is left alone.
+    StopSharing,
     NextTrack,
     PreviousTrack,
     /// Join the room with this name.
     Group(String),
     Ungroup,
+}
+
+/// Replacing the queue needs a yes first; this is what the dialog shows.
+struct QueueAsk {
+    path: PathBuf,
+    notice: String,
 }
 
 pub struct Session {
@@ -68,6 +81,11 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     /// A folder or playlist is playing: the track buttons show.
     listing: Arc<AtomicBool>,
+    /// How many lists are being served for the speaker's queue right now.
+    sharing: Arc<AtomicUsize>,
+    /// The worker asks here before it replaces a queue; the dialog answers with a command.
+    ask_rx: Receiver<QueueAsk>,
+    asking: Option<QueueAsk>,
     status: Option<Status>,
     strip: Strip,
     alarms: Alarms,
@@ -110,6 +128,8 @@ impl Session {
         let favourites = Favourites::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let listing = Arc::new(AtomicBool::new(false));
+        let sharing = Arc::new(AtomicUsize::new(0));
+        let (ask_tx, ask_rx) = channel::<QueueAsk>();
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
@@ -151,16 +171,18 @@ impl Session {
             });
         }
         {
-            let (sp, ctx, listing) = (sp.clone(), ctx.clone(), listing.clone());
+            let (sp, ctx, listing, sharing) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone());
             thread::spawn(move || {
                 let store = FileStore::open();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
                 // the list that is playing, asked about once a second
                 let mut list: Option<ListPlayer> = None;
+                // lists in the speaker's queue that we keep serving; each is asked about once a second too
+                let mut queues: Vec<QueuePlayer> = Vec::new();
                 let mut asked = Instant::now();
                 loop {
-                    let cmd = if list.is_some() {
+                    let cmd = if list.is_some() || !queues.is_empty() {
                         match cmd_rx.recv_timeout(Duration::from_millis(500)) {
                             Ok(c) => Some(c),
                             Err(RecvTimeoutError::Timeout) => None,
@@ -179,6 +201,7 @@ impl Session {
                                 let step = l.poll(&*sp, &LocalServer, Instant::now());
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                             }
+                            poll_queues(&mut queues, &sp, &sharing, &status_tx, &ctx);
                         }
                         continue;
                     };
@@ -197,6 +220,34 @@ impl Session {
                                 asked = Instant::now();
                                 [first.say(), left].into_iter().flatten().collect::<Vec<_>>().join(". ")
                             })
+                        }
+                        Cmd::Queue(path, mode, agreed) => playlist::load(&path, None)
+                            .and_then(|found| {
+                                if mode == Mode::Replace && !agreed {
+                                    if let Some(replacing) = queue::prepare(&*sp, mode, false)? {
+                                        let _ = ask_tx.send(QueueAsk { path: path.clone(), notice: replacing.notice() });
+                                        return Ok(None);
+                                    }
+                                }
+                                let left = found.left_out();
+                                let q = queue::load(&*sp, &LocalServer, &FileTags, &found.tracks, mode)?;
+                                let said = q.started();
+                                if mode == Mode::Replace {
+                                    // the queue is ours now: what played before is gone, and so are the old lists
+                                    (serving, list, queues) = (None, None, Vec::new());
+                                    listing.store(false, Ordering::SeqCst);
+                                }
+                                queues.push(q);
+                                sharing.store(queues.len(), Ordering::SeqCst);
+                                asked = Instant::now();
+                                Ok(Some([Some(said), left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
+                            })
+                            .map(Option::unwrap_or_default),
+                        Cmd::StopSharing => {
+                            let said = queues.iter_mut().map(QueuePlayer::stop_sharing).next();
+                            queues.clear();
+                            sharing.store(0, Ordering::SeqCst);
+                            Ok(said.unwrap_or_default())
                         }
                         Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
                             Some(l) => {
@@ -241,6 +292,9 @@ impl Session {
             cmd_tx,
             stop,
             listing,
+            sharing,
+            ask_rx,
+            asking: None,
             status: None,
             strip,
             alarms,
@@ -361,6 +415,11 @@ impl Session {
                 self.synced = true;
             }
         }
+
+        while let Ok(ask) = self.ask_rx.try_recv() {
+            self.asking = Some(ask);
+        }
+        self.replace_dialog(&ctx);
 
         let busy = self.measuring();
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
@@ -677,6 +736,29 @@ impl Session {
         });
     }
 
+    /// The question before a queue is replaced: the old one can't be put back.
+    fn replace_dialog(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &self.asking else { return };
+        let mut answer = None;
+        egui::Window::new("Replace the queue?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("{} The queue can't be put back afterwards.", ask.notice));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if toggle(ui, "replace it", false).clicked() {
+                    answer = Some(true);
+                }
+                if toggle(ui, "cancel", false).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = answer {
+            if let Some(ask) = self.asking.take().filter(|_| yes) {
+                self.send(Cmd::Queue(ask.path, Mode::Replace, true));
+            }
+        }
+    }
+
     fn footer(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.0);
         hairline(ui);
@@ -700,6 +782,27 @@ impl Session {
             }
             ui.label(mono("or drop a file, folder or playlist"));
         });
+        ui.horizontal(|ui| {
+            if toggle(ui, "queue a folder", false).on_hover_text("Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.send(Cmd::Queue(path, Mode::Replace, false));
+                }
+            }
+            if toggle(ui, "add a folder to the queue", false).on_hover_text("Put every song in a folder at the end of the speaker's queue. What plays now carries on.").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.send(Cmd::Queue(path, Mode::Add, false));
+                }
+            }
+        });
+        if self.sharing.load(Ordering::SeqCst) > 0 {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(mono("sharing your songs for the queue: keep this window open"));
+                if toggle(ui, "stop sharing", false).on_hover_text("Stop sharing your songs with the speaker. What plays carries on, but the songs in the queue won't play.").clicked() {
+                    self.send(Cmd::StopSharing);
+                }
+            });
+        }
         if self.listing.load(Ordering::SeqCst) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -714,6 +817,26 @@ impl Session {
         ui.add_space(6.0);
         super::status_line(ui, &self.status);
     }
+}
+
+/// Ask each list in the speaker's queue what it sees; one that is over is dropped (and stops being served).
+fn poll_queues(queues: &mut Vec<QueuePlayer>, sp: &UpnpSpeaker, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
+    let mut said = Vec::new();
+    queues.retain_mut(|q| match q.poll(sp) {
+        Ok(step) => {
+            said.extend(q.say(&step).map(Ok));
+            !step.is_over()
+        }
+        Err(e) => {
+            said.push(Err(e.to_string()));
+            false
+        }
+    });
+    sharing.store(queues.len(), Ordering::SeqCst);
+    for m in said {
+        let _ = status.send(m);
+    }
+    ctx.request_repaint();
 }
 
 /// Report what a list did; when it is over, drop it and hide the track buttons.

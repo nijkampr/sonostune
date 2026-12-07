@@ -9,12 +9,15 @@ use clap::{Parser, Subcommand};
 
 use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
+use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::favourites::{self, Started};
 use crate::app::{control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
+use crate::app::queue::{self, Mode, QStep};
+use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
 use crate::app::sleep;
@@ -223,14 +226,20 @@ enum Cmd {
         /// Play a folder or playlist in a random order
         #[arg(long)]
         shuffle: bool,
+        /// Put the songs in the speaker's own queue (the Sonos app shows them) and play from the first. Replaces what is in the queue
+        #[arg(long, conflicts_with_all = ["add", "favourite", "playlist"])]
+        queue: bool,
+        /// Put the songs at the end of the speaker's queue instead, and leave what plays alone
+        #[arg(long, conflicts_with_all = ["favourite", "playlist"])]
+        add: bool,
         /// Play a Sonos favourite, by its number or its name (see: sonostune favourites)
         #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "playlist", "timing", "shuffle"])]
         favourite: Option<String>,
         /// Play a Sonos playlist, by its number or its name (see: sonostune playlists)
         #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "timing", "shuffle"])]
         playlist: Option<String>,
-        /// Replace what is in the speaker's queue without asking first
-        #[arg(long, conflicts_with = "file")]
+        /// With --queue, --favourite or --playlist: replace the queue without asking
+        #[arg(long)]
         yes: bool,
     },
     /// Share an audio file on the network without playing it
@@ -476,8 +485,20 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         }
         Cmd::Play { favourite: Some(q), yes, .. } => play_library(room, true, &q, yes)?,
         Cmd::Play { playlist: Some(q), yes, .. } => play_library(room, false, &q, yes)?,
-        Cmd::Play { file, timing, shuffle, .. } => {
+        Cmd::Play { file, timing, shuffle, queue, add, yes, .. } => {
             let file = file.ok_or("Say what to play: a file, a folder, or --favourite or --playlist with a name.")?;
+            if queue || add {
+                if yes && add {
+                    return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
+                }
+                if timing {
+                    return Err("--timing only works with one song played on its own. Drop --timing, or drop --queue and --add.".into());
+                }
+                return queue_list(room, &file, shuffle, if add { Mode::Add } else { Mode::Replace }, yes, &paint);
+            }
+            if yes {
+                return Err("--yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.".into());
+            }
             if is_list(&file) {
                 if timing {
                     return Err("--timing only works with one song. Drop --timing, or give a single file.".into());
@@ -542,28 +563,19 @@ fn library_table(list: &[Entry], noun: &str) -> String {
 }
 
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
-/// queue holds songs, ask first (or say to add --yes when nobody can answer).
+/// queue holds songs, ask first, the same way `play --queue` does.
 fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> R<()> {
     let sp = speaker(room)?;
     let (noun, list) = if favourite { ("favourite", favourites::favourites(&sp)?) } else { ("playlist", favourites::playlists(&sp)?) };
     let entry = library::pick(&list, noun, query)?;
-    let name = &sp.player().room;
-    if let Started::Replaces(n) = favourites::start(&sp, entry, yes)? {
-        let songs = if n == 1 { "1 song".to_string() } else { format!("{n} songs") };
-        if !std::io::stdin().is_terminal() {
-            return Err(format!("The queue in {name} has {songs} in it, and playing this replaces them. Run the same command with --yes to go on.").into());
-        }
-        print!("The queue in {name} has {songs} in it. Playing this replaces them. Type y and press Enter to go on, or just press Enter to cancel: ");
-        let _ = std::io::Write::flush(&mut std::io::stdout());
-        let mut line = String::new();
-        std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut line)?;
-        if !matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
-            println!("Left the queue as it was.");
+    if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
+        if !ask(&replacing.question()) {
+            println!("Nothing changed.");
             return Ok(());
         }
-        favourites::play(&sp, entry)?;
+        favourites::start(&sp, entry, true)?;
     }
-    println!("playing {} on {name}", clean_text(&entry.title));
+    println!("playing {} on {}", clean_text(&entry.title), sp.player().room);
     Ok(())
 }
 
@@ -718,6 +730,76 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
                 Step::Same
             }
         };
+    }
+}
+
+/// Ask a yes or no question on the terminal. Anything but yes is a no.
+fn ask(question: &str) -> bool {
+    use std::io::Write;
+    print!("{question} ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).is_ok() && queue::answered_yes(&line)
+}
+
+/// Put a folder, a playlist or one song in the speaker's own queue, then keep
+/// serving the files until the queue has moved on to something else, q and
+/// Enter, or Ctrl-C. Ctrl-C ends the program and with it the serving; the
+/// speaker is left as it is.
+fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: bool, paint: &Paint) -> R<()> {
+    let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
+    let found = if path.is_file() && is_audio(path) {
+        Listing { tracks: vec![path.to_path_buf()], ..Default::default() }
+    } else {
+        playlist::load(path, seed)?
+    };
+    let sp = speaker(room)?;
+    println!("{} for the queue in {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(left) = found.left_out() {
+        println!("{left}");
+    }
+    if let Some(replacing) = queue::prepare(&sp, mode, yes)? {
+        if !ask(&replacing.question()) {
+            println!("Nothing changed.");
+            return Ok(());
+        }
+    }
+    let mut list = queue::load(&sp, &LocalServer, &FileTags, &found.tracks, mode)?;
+    println!("{}", list.started());
+    println!("{}", paint.dim(queue::KEEP_OPEN));
+    let (tx, keys) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        let line = match keys.recv_timeout(Duration::from_secs(1)) {
+            Ok(l) => Some(l),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // no keyboard (input closed): keep serving
+                std::thread::sleep(Duration::from_secs(1));
+                None
+            }
+        };
+        let step = match line.as_deref().map(|l| l.trim().to_lowercase()) {
+            None => list.poll(&sp)?,
+            Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
+            Some(k) if k.is_empty() => QStep::Same,
+            Some(_) => {
+                println!("{}", paint.dim("Type q and Enter to stop sharing your songs. Skip tracks in the Sonos app."));
+                QStep::Same
+            }
+        };
+        if let Some(said) = list.say(&step) {
+            println!("{said}");
+        }
+        if step.is_over() {
+            return Ok(());
+        }
     }
 }
 
@@ -1292,6 +1374,16 @@ mod tests {
     }
 
     #[test]
+    fn play_takes_queue_add_and_yes() {
+        let play = |args: &[&str]| Cli::try_parse_from(["sonostune", "play"].into_iter().chain(args.iter().copied()));
+        assert!(matches!(play(&["Music"]).unwrap().command, Some(Cmd::Play { queue: false, add: false, yes: false, .. })));
+        assert!(matches!(play(&["Music", "--queue"]).unwrap().command, Some(Cmd::Play { queue: true, add: false, yes: false, .. })));
+        assert!(matches!(play(&["Music", "--queue", "--yes", "--shuffle"]).unwrap().command, Some(Cmd::Play { queue: true, yes: true, shuffle: true, .. })));
+        assert!(matches!(play(&["Music", "--add"]).unwrap().command, Some(Cmd::Play { queue: false, add: true, .. })));
+        assert!(play(&["Music", "--queue", "--add"]).is_err(), "replace or add, not both");
+    }
+
+    #[test]
     fn the_command_line_parses() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
@@ -1341,7 +1433,7 @@ mod tests {
         assert!(p(&["play", "song.flac", "--favourite", "1"]).is_err());
         assert!(p(&["play", "--favourite", "1", "--playlist", "2"]).is_err());
         assert!(p(&["play", "--favourite", "1", "--shuffle"]).is_err());
-        assert!(p(&["play", "song.flac", "--yes"]).is_err(), "--yes is for the queue, not a file");
+        assert!(p(&["play", "--favourite", "1", "--queue"]).is_err() && p(&["play", "--playlist", "1", "--add"]).is_err());
     }
 
     #[test]
