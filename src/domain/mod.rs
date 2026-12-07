@@ -8,6 +8,7 @@ pub mod player;
 pub mod profile;
 pub mod setting;
 pub mod state;
+pub mod strip;
 
 #[cfg(feature = "measure")]
 pub mod measurement;

@@ -180,7 +180,7 @@ sonostune next           and sonostune previous (or prev)
 sonostune seek 1:23      or seek 83, in seconds
 ```
 
-A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows this in a later release.
+A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It refreshes every 2 seconds. Album art that sits behind `https://` (some Spotify art) shows as a plain square.
 
 ---
 
@@ -188,7 +188,7 @@ A button a source doesn't have is refused with a sentence that says why. The TV 
 
 - **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so. Ungroup it in the Sonos app first. Ungrouping and regrouping for you is not built yet.
 - **Playlists.** `play` takes one file at a time for now. Next comes a folder or `.m3u` playlist played track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)), then the same list loaded into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
-- **Now playing and controls.** See what the speaker plays, Spotify included, and play, pause and skip from sonostune ([#4](https://github.com/nijkampr/sonostune/issues/4)).
+- **Now playing and controls.** The command line and the window both show what plays and have the buttons. Still to come: updates the moment the track changes, instead of every 2 seconds ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
 - **The Mac app isn't signed by Apple**, so the first time you open it you need **Open Anyway** (see [Getting it](#getting-it)).
 

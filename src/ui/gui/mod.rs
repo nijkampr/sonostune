@@ -10,6 +10,7 @@ mod panel;
 mod plot;
 #[cfg(feature = "measure")]
 mod room;
+mod strip;
 mod theme;
 
 use std::path::PathBuf;
