@@ -24,6 +24,7 @@ use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::control;
 use crate::app::play::play_file;
 use crate::app::ports::{Served, Speaker};
+use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 pub enum Leave {
@@ -48,7 +49,7 @@ pub struct Session {
     status_rx: Receiver<Result<String, String>>,
     cmd_tx: Sender<Cmd>,
     stop: Arc<AtomicBool>,
-    status: Option<Result<String, String>>,
+    status: Option<Status>,
     strip: Strip,
     /// The strip's own read problem is in the status line.
     strip_said: Option<String>,
@@ -204,16 +205,16 @@ impl Session {
             }
         }
         while let Ok(m) = self.status_rx.try_recv() {
-            self.status = Some(m);
+            self.status = Some(Status::action(m));
             self.saved = saved_profiles();
         }
         for m in self.strip.drain(&ctx) {
-            self.status = Some(m);
+            self.status = Some(Status::action(m));
         }
         self.strip_problem();
         #[cfg(feature = "measure")]
         if let Some(m) = self.room.drain(&ctx) {
-            self.status = Some(m);
+            self.status = Some(Status::action(m));
         }
 
         let first = fresh && !self.synced;
@@ -231,7 +232,7 @@ impl Session {
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
             if busy {
-                self.status = Some(Err("measuring right now; drop the file again when the noise stops".into()));
+                self.status = Some(Status::action(Err("measuring right now; drop the file again when the noise stops".into())));
             } else {
                 self.send(Cmd::Play(path));
             }
@@ -282,21 +283,9 @@ impl Session {
     }
 
     /// Say it in the status line when the strip can't read the speaker, and take it
-    /// back once it can. Only that sentence is taken back; anything else stays.
+    /// back once it can. Only a line that came from the strip is taken back.
     fn strip_problem(&mut self) {
-        let now = self.strip.problem().map(str::to_string);
-        if now == self.strip_said {
-            return;
-        }
-        if let (Some(old), Some(Err(shown))) = (&self.strip_said, &self.status) {
-            if old == shown {
-                self.status = None;
-            }
-        }
-        if let Some(e) = &now {
-            self.status = Some(Err(e.clone()));
-        }
-        self.strip_said = now;
+        show_read_problem(&mut self.status, &mut self.strip_said, self.strip.problem());
     }
 
     /// Returns true when "switch room" was pressed.

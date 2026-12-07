@@ -77,9 +77,18 @@ impl Source {
             Source::Spotify => "Spotify",
             Source::Radio => "radio",
             Source::File => "a file from this computer",
-            Source::Stream => "a web stream",
+            Source::Stream => "an internet stream",
             Source::Following(_) => "another room",
             Source::Nothing => "nothing",
+        }
+    }
+
+    /// Like `word`, with the words a person might not know explained. For text
+    /// that says what is playing, not for a label inside another sentence.
+    pub fn explained(&self) -> String {
+        match self {
+            Source::LineIn => "the line-in (a cable plugged into the speaker)".into(),
+            other => other.word().into(),
         }
     }
 
@@ -273,7 +282,7 @@ fn is_spotify_radio(low: &str) -> bool {
 /// Anything that isn't a web address or such a path gives None.
 pub fn art_url(raw: &str, base: &str) -> Option<String> {
     let raw = raw.trim();
-    if raw.is_empty() || raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if raw.is_empty() || raw.chars().any(|c| c.is_whitespace() || c.is_control() || is_spoofing(c)) {
         return None;
     }
     let low = raw.to_ascii_lowercase();
@@ -401,6 +410,10 @@ mod tests {
         assert_eq!((n.title.as_str(), n.artist.as_str(), n.album.as_str()), ("]0;pwnedSong", "A[2Jrtist", "Älbum"));
         assert!(![&n.title, &n.artist, &n.album].iter().any(|t| t.chars().any(char::is_control)));
         assert_eq!(art_url("http://a.example/\x1b[2J", "http://h:1400"), None);
+        for c in ['\u{202E}', '\u{2066}', '\u{200B}', '\u{FEFF}', '\u{2060}', '\u{E0041}'] {
+            assert_eq!(art_url(&format!("http://a.example/a{c}.jpg"), "http://h:1400"), None, "U+{:04X} in an address", c as u32);
+            assert_eq!(art_url(&format!("/getaa{c}?s=1"), "http://h:1400"), None, "U+{:04X} in a speaker path", c as u32);
+        }
     }
 
     #[test]

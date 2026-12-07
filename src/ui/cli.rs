@@ -160,7 +160,10 @@ enum Cmd {
     #[command(alias = "prev")]
     Previous,
     /// Jump to a time in the track: seconds (83) or minutes and seconds (1:23)
-    Seek { time: String },
+    Seek {
+        #[arg(allow_hyphen_values = true)]
+        time: String,
+    },
 
     /// Play an audio file from this computer on the speaker
     Play {
@@ -231,23 +234,12 @@ fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
 fn pick_message(list: &[Player]) -> String {
     let mut s = String::from("there's more than one room. Pick the one to control (sonostune remembers it):");
     for p in list {
-        s += &format!("\n  sonostune use {}", room_arg(p));
+        s += &format!("\n  sonostune use {}", p.room_arg());
     }
     s += "\nOr add --room to a single command, for example: sonostune --room ";
-    s += &list.first().map(room_arg).unwrap_or_else(|| "\"Kitchen\"".into());
+    s += &list.first().map(Player::room_arg).unwrap_or_else(|| "\"Kitchen\"".into());
     s += " status";
     s
-}
-
-/// How to name a room on the command line: in quotes, or by its address when
-/// the name has a quote mark or hidden characters in it, which a typed command
-/// couldn't carry.
-fn room_arg(p: &Player) -> String {
-    if p.room.contains('"') || clean_text(&p.room) != p.room {
-        clean_text(&p.address)
-    } else {
-        format!("\"{}\"", p.room)
-    }
 }
 
 fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
@@ -344,8 +336,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Next => do_action(room, Action::Next)?,
         Cmd::Previous => do_action(room, Action::Previous)?,
         Cmd::Seek { time } => {
-            let to = parse_clock(&time).ok_or_else(|| format!("Couldn't read \"{time}\" as a time. Use seconds (83) or minutes and seconds (1:23)."))?;
-            do_action(room, Action::Seek(to))?
+            do_action(room, Action::Seek(seek_time(&time)?))?
         }
 
         Cmd::Play { file, timing } => {
@@ -383,6 +374,14 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
     Ok(())
 }
 
+/// The time `seek` was given, or a sentence on what to type instead.
+fn seek_time(text: &str) -> R<Duration> {
+    if text.trim_start().starts_with('-') {
+        return Err("Use a time from the start of the track, like 1:23.".into());
+    }
+    parse_clock(text).ok_or_else(|| format!("Couldn't read \"{text}\" as a time. Use seconds (83) or minutes and seconds (1:23).").into())
+}
+
 /// How our own file server's addresses start, as this speaker sees them.
 fn ours(sp: &dyn Speaker) -> Option<String> {
     LocalServer.url_prefix(&sp.player().address)
@@ -397,7 +396,7 @@ fn do_action(room: Option<&str>, action: Action) -> R<()> {
 
 /// What `sonostune now` prints: only what the speaker said and the source allows.
 fn now_lines(n: &NowPlaying) -> Vec<(&'static str, String)> {
-    let mut out = vec![("source", n.source.word().to_string())];
+    let mut out = vec![("source", n.source.explained())];
     for (name, v) in [("title", &n.title), ("artist", &n.artist), ("album", &n.album)] {
         if !v.is_empty() {
             out.push((name, v.clone()));
@@ -834,6 +833,26 @@ mod tests {
     }
 
     #[test]
+    fn seek_takes_a_time_from_the_start_and_says_so_otherwise() {
+        assert_eq!(seek_time("1:23").unwrap(), Duration::from_secs(83));
+        assert_eq!(seek_time("83").unwrap(), Duration::from_secs(83));
+        for bad in ["-5", " -1:23", "-0"] {
+            assert_eq!(seek_time(bad).unwrap_err().to_string(), "Use a time from the start of the track, like 1:23.", "{bad}");
+        }
+        let e = seek_time("soon").unwrap_err().to_string();
+        assert!(e.starts_with("Couldn't read \"soon\" as a time.") && e.contains("1:23"), "{e}");
+    }
+
+    #[test]
+    fn now_explains_the_line_in_and_calls_a_stream_an_internet_stream() {
+        use crate::domain::Source;
+        let src = |s| now_lines(&NowPlaying::default().with_source(s)).remove(0).1;
+        assert_eq!(src(Source::LineIn), "the line-in (a cable plugged into the speaker)");
+        assert_eq!(src(Source::Stream), "an internet stream");
+        assert_eq!(src(Source::Tv), "TV");
+    }
+
+    #[test]
     fn bars_stay_inside() {
         assert_eq!(bar(-99, -10, 10).find('●'), Some(0));
         assert!(bar(99, -10, 10).ends_with('●'));
@@ -852,6 +871,11 @@ mod tests {
         assert!(matches!(Cli::try_parse_from(["sonostune", "prev"]).unwrap().command, Some(Cmd::Previous)));
         assert!(matches!(Cli::try_parse_from(["sonostune", "seek", "1:23"]).unwrap().command, Some(Cmd::Seek { ref time }) if time == "1:23"));
         assert!(Cli::try_parse_from(["sonostune", "seek"]).is_err(), "seek needs a time");
+        assert!(matches!(Cli::try_parse_from(["sonostune", "seek", "-5"]).unwrap().command, Some(Cmd::Seek { ref time }) if time == "-5"), "-5 is read as a value");
+        let c = Cli::try_parse_from(["sonostune", "seek", "1:23", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"), "a flag after the time is still a flag");
+        let c = Cli::try_parse_from(["sonostune", "--room", "Den", "seek", "1:23"]).unwrap();
+        assert!(matches!(c.command, Some(Cmd::Seek { ref time }) if time == "1:23"));
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }

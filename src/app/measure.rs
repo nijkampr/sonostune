@@ -101,7 +101,11 @@ pub fn measure(
     match sp.grouped_with() {
         Ok(mates) if mates.is_empty() => {}
         Ok(mates) => return Err(grouped_why(room, &mates).into()),
-        Err(_) => return Err(format!("Couldn't check whether {room} is grouped with other rooms. Check the network, then try again.").into()),
+        Err(e) => {
+            // the sentence for the person stays plain; the cause goes to the log
+            log(&format!("couldn't ask which rooms {room} is grouped with: {e}"));
+            return Err(format!("Couldn't check whether {room} is grouped with other rooms. Check the network, then try again.").into());
+        }
     }
     let prev = sp.media().ok();
 
@@ -520,8 +524,11 @@ mod tests {
         let uri = sp.media().unwrap().uri;
         sp.fail_group_check(true);
         let mut mic = mic;
-        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        let mut lines = Vec::new();
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap_err().to_string();
         assert_eq!(e, "Couldn't check whether Fake Room is grouped with other rooms. Check the network, then try again.");
+        assert!(lines.iter().any(|l| l.contains("GetZoneGroupState failed (HTTP 500)")), "the cause is in the log: {lines:?}");
+        assert!(!e.contains("HTTP"), "the cause stays out of the sentence for the person");
         assert_untouched(&sp, &store, &uri);
     }
 
