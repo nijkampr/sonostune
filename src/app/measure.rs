@@ -122,10 +122,10 @@ pub fn measure(
     log: &mut dyn FnMut(&str),
 ) -> R<Curve> {
     if o.pairs < 2 {
-        return Err("need at least 2 pairs: the null test compares same-setting passes".into());
+        return Err("Measuring needs at least 2 pairs, so it can check its own accuracy. Use --pairs 2 or more.".into());
     }
     if o.secs * f64::from(WAV_SR) < 4.0 * NFFT as f64 {
-        return Err("each pass needs at least 3 seconds to be measured reliably".into());
+        return Err("Each pass needs at least 3 seconds to measure reliably. Use --secs 3 or more.".into());
     }
     let before = sp.read()?;
     let room = &sp.player().room;
@@ -281,7 +281,7 @@ fn run(
     let served = host.serve_bytes("pink.wav", wav, &sp.player().address)?;
     sp.play_url(served.url(), "sonostune test noise")?;
     if !wait_playing(sp, Duration::from_secs(8)) {
-        return Err("the speaker never started playing the test noise".into());
+        return Err("The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.".into());
     }
     nap(o.lead, cancel);
 

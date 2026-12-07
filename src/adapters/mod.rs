@@ -3,6 +3,7 @@
 
 pub mod art;
 pub mod clock;
+pub mod console;
 pub mod fileserver;
 pub mod lock;
 #[cfg(feature = "measure")]

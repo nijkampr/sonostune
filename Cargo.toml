@@ -2,7 +2,7 @@
 name = "sonostune"
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.96"
 description = "Control a Sonos speaker from your computer: EQ, sub, surround and height levels, speech enhancement, undo, profiles, the live TV audio format, low-latency local file playback, and a measurement of what Trueplay changed in your room."
 license = "MIT"
 repository = "https://github.com/nijkampr/sonostune"
@@ -30,9 +30,12 @@ symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
-# one search per network connection: the interface a search leaves by, and the list of interfaces (already in the tree through other crates)
+# the computer's time zone and the console's colour support, read in the program itself; on unix, libc also picks the network connection a speaker search leaves by
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Time", "Win32_System_Console", "Win32_Foundation"] }
 
 [features]
 # song titles, artists and lengths read from the files for the speaker's queue (without it, the file name is shown)

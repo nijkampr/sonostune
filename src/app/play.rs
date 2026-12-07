@@ -39,7 +39,7 @@ pub type Refused = (Option<String>, Box<dyn std::error::Error + Send + Sync>);
 /// reached the speaker.
 pub fn play_file_keeping_url(sp: &dyn Speaker, host: &dyn MediaHost, file: &Path) -> Result<Box<dyn Served>, Refused> {
     if !file.is_file() {
-        return Err((None, format!("can't find the file {}", file.display()).into()));
+        return Err((None, format!("can't find the file {}. Check the spelling, or drag the file into the terminal window to paste its full path.", file.display()).into()));
     }
     let served = host.serve_file(file, &sp.player().address).map_err(|e| (None, e))?;
     let title = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());

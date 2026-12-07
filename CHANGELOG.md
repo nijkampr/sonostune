@@ -41,6 +41,16 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next. A file with something that isn't a number in it, or that is far too big, is refused instead of read.
 - **Safer on the network.** The file server for a song or a measurement only answers your speaker now, and gives each request one time limit, so a device that sends a byte at a time can't hold up playback. Searching for speakers uses every network connection of this computer (a VPN or a virtual network no longer hides them), tries at most 8 speakers and stops after about 10 seconds. It only trusts addresses on your own network. If you name a room and the search misses it, the address from last time is tried. Room names lose hidden characters when they are read. Album art only comes from the speaker itself. A link on the internet can't send a radio check to your router or this computer. An answer from a speaker that is cut off is now an error, not a short list.
 - **Clearer help when a speaker can't be found.** The message now has steps for Mac, Windows and Linux, including the firewall. An address that doesn't answer says what to check. If the speaker doesn't ask for a file you play within 6 seconds, we say a firewall may be blocking it.
+- **Plainer messages with a next step.** Nothing to undo, a speaker with no TV input, a file that isn't there, a microphone whose sound format we can't read, a profile name that won't do, a speaker that never started the test noise, and `say` on a computer that isn't a Mac now say what to try next. `measure --secs` now says it takes 3 to 60 seconds (2 was accepted and then refused). `play --queue` with a web link no longer says "only work" for a single option.
+- **The microphone works in more sound formats.** Microphones that report 8, 24 or 32-bit sound, or whole-number sound that starts at zero, no longer stop a measurement.
+- **Windows and Linux notes in the README.** How to run commands from the download, a note on the firewall, the libraries Linux needs to run, and the folder that newer Macs don't have yet for the `sonostune` command.
+
+### Fixed
+
+- **Your time zone is read by sonostune itself.** It used to start a helper program (`date` or PowerShell), which froze the window for a moment on Windows, and quietly used UTC if that failed. Now it asks the system directly, and if the system won't say, it tells you once on the terminal and uses UTC. This sets the times of automatic profiles and the clock in measurements.
+- **Colours in the old Windows console.** They showed as odd codes. Colours are now turned on properly, and left off when the console can't show them.
+- **Profiles and `auto.txt` saved in Notepad.** The invisible mark Notepad can add at the start of a file hid the first line. It is ignored now.
+- **No home folder.** Settings used to land in the folder you were in. Now sonostune says it has nowhere to keep them and to set `SONOSTUNE_CONFIG`.
 
 ## 0.2.0 (2026-12-07)
 
