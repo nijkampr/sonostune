@@ -1,0 +1,224 @@
+//! The speaker's own queue: the tracks in order, with the one that plays
+//! marked, and buttons to play one, move it up or down, take it out, keep the
+//! queue as a Sonos playlist or empty it (after a second press).
+//!
+//! The speaker is read on a worker thread (when the window opens, on "reload"
+//! and after every change), so the window never waits on the network. Every
+//! change is asked of the state of the queue the list was read in: a queue that
+//! changed in the Sonos app is turned down and the list is read again. A room
+//! that plays together with others shows the queue of the room that leads the
+//! group. What is said comes from `app::queue_edit`; this file only draws.
+
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread;
+
+use eframe::egui;
+
+use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
+use crate::adapters::upnp::discovery;
+use crate::adapters::upnp::UpnpSpeaker;
+use crate::app::ports::Speaker;
+use crate::app::queue_edit::{self, Emptying, Snapshot};
+use crate::domain::playqueue::{self as pq, Block};
+use crate::R;
+
+enum Job {
+    Reload,
+    Play(Snapshot, usize),
+    Remove(Snapshot, usize),
+    Move(Snapshot, usize, usize),
+    Clear,
+    Save(String),
+}
+
+/// The queue as read, and what to tell about whose it is.
+struct Shown {
+    snap: Snapshot,
+    /// Set when this room follows another one: whose queue this is.
+    lead: Option<String>,
+}
+
+enum Said {
+    Read(Result<Shown, String>),
+    Done(Result<String, String>),
+}
+
+pub struct QueuePanel {
+    shown: Option<Shown>,
+    /// Why the last read failed, until a read works.
+    problem: Option<String>,
+    said_rx: Receiver<Said>,
+    job_tx: Sender<Job>,
+    /// A job is out: the buttons wait for the list to be read again.
+    busy: bool,
+    /// Emptying was pressed once: waiting for the second press.
+    confirm_clear: bool,
+    name: String,
+}
+
+/// The queue to work on: this room's, or the room that leads its group.
+fn target(sp: &UpnpSpeaker) -> R<(UpnpSpeaker, Option<String>)> {
+    let rooms = || discovery::rooms(&sp.player().address).unwrap_or_default();
+    Ok(match queue_edit::leader(sp, &rooms)? {
+        None => (UpnpSpeaker::new(sp.player().clone()), None),
+        Some(lead) => {
+            let note = queue_edit::lead_note(sp.player(), &lead);
+            (UpnpSpeaker::new(lead), Some(note))
+        }
+    })
+}
+
+impl QueuePanel {
+    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> QueuePanel {
+        let (said_tx, said_rx) = channel();
+        let (job_tx, job_rx) = channel::<Job>();
+        let _ = job_tx.send(Job::Reload);
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            while let Ok(job) = job_rx.recv() {
+                let (q, lead) = match target(&sp) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        if said_tx.send(Said::Read(Err(e.to_string()))).is_err() {
+                            break;
+                        }
+                        ctx.request_repaint();
+                        continue;
+                    }
+                };
+                let edit = match job {
+                    Job::Reload => None,
+                    Job::Play(s, n) => Some(queue_edit::play(&q, &s, n)),
+                    Job::Remove(s, n) => Some(queue_edit::remove(&q, &s, Block { first: n, last: n })),
+                    Job::Move(s, from, to) => Some(queue_edit::move_track(&q, &s, from, to)),
+                    Job::Clear => Some(queue_edit::clear(&q)),
+                    Job::Save(name) => Some(queue_edit::save(&q, &name)),
+                };
+                if let Some(r) = edit {
+                    let _ = said_tx.send(Said::Done(r.map_err(|e| e.to_string())));
+                }
+                // the list is read again after every change: its update id is old now
+                let read = queue_edit::read(&q).map(|snap| Shown { snap, lead }).map_err(|e| e.to_string());
+                if said_tx.send(Said::Read(read)).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, name: String::new() }
+    }
+
+    /// Take what the worker found. Returns what each change said, for the status line.
+    pub fn drain(&mut self) -> Vec<Result<String, String>> {
+        let mut notes = Vec::new();
+        for s in self.said_rx.try_iter() {
+            match s {
+                Said::Read(Ok(shown)) => {
+                    self.shown = Some(shown);
+                    self.problem = None;
+                    self.busy = false;
+                }
+                // what is shown stays as it was
+                Said::Read(Err(e)) => {
+                    self.problem = Some(e);
+                    self.busy = false;
+                }
+                Said::Done(r) => notes.push(r),
+            }
+        }
+        notes
+    }
+
+    fn send(&mut self, job: Job) {
+        self.busy = true;
+        self.confirm_clear = false;
+        let _ = self.job_tx.send(job);
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        section(ui, "queue", self.shown.as_ref().map(|s| mono(&s.snap.room)));
+        if let Some(p) = &self.problem {
+            ui.label(mono_sized("can't read the queue right now.", 10.5).color(PAPER)).on_hover_text(p);
+            if toggle(ui, "try again", false).clicked() {
+                self.send(Job::Reload);
+            }
+        }
+        let Some(shown) = &self.shown else {
+            if self.problem.is_none() {
+                ui.label(mono("reading the queue"));
+            }
+            return;
+        };
+        let snap = shown.snap.clone();
+        if let Some(lead) = &shown.lead {
+            ui.label(mono_sized(lead, 10.0).color(MUTED));
+        }
+        let mut job = None;
+        ui.add_enabled_ui(!self.busy, |ui| {
+            if snap.tracks.is_empty() {
+                ui.label(mono("the queue is empty"));
+                ui.label(mono_sized("put songs in it with \"queue a folder\", or in the sonos app.", 10.0).color(MUTED));
+            }
+            egui::ScrollArea::vertical().id_salt("queue_rows").max_height(240.0).show(ui, |ui| {
+                for (i, t) in snap.tracks.iter().enumerate() {
+                    let n = i + 1;
+                    ui.horizontal(|ui| {
+                        let playing = snap.current == Some(n);
+                        if toggle(ui, "play", playing).on_hover_text("Plays the queue from this track.").clicked() {
+                            job = Some(Job::Play(snap.clone(), n));
+                        }
+                        if n > 1 && toggle(ui, "up", false).on_hover_text("Moves this track up one place.").clicked() {
+                            job = Some(Job::Move(snap.clone(), n, n - 1));
+                        }
+                        if n < snap.tracks.len() && toggle(ui, "down", false).on_hover_text("Moves this track down one place.").clicked() {
+                            job = Some(Job::Move(snap.clone(), n, n + 1));
+                        }
+                        if toggle(ui, "remove", false).on_hover_text("Takes this track out of the queue.").clicked() {
+                            job = Some(Job::Remove(snap.clone(), n));
+                        }
+                        let text = format!("{n}  {}", pq::label(t));
+                        let line = if playing { mono(text).color(ACCENT) } else { mono(text).color(PAPER) };
+                        ui.add(egui::Label::new(line).truncate());
+                        ui.label(mono_sized(pq::length(t), 10.0).color(MUTED));
+                    });
+                }
+            });
+            ui.horizontal(|ui| {
+                if toggle(ui, "reload", false).on_hover_text("Reads the queue from the speaker again.").clicked() {
+                    job = Some(Job::Reload);
+                }
+                if !snap.tracks.is_empty() && toggle(ui, "empty the queue", self.confirm_clear).clicked() {
+                    self.confirm_clear = !self.confirm_clear;
+                }
+            });
+            if self.confirm_clear {
+                let ask = Emptying { room: snap.room.clone(), tracks: snap.tracks.len() };
+                ui.label(mono(ask.notice()).color(ACCENT));
+                ui.horizontal(|ui| {
+                    if primary(ui, "empty it", false).clicked() {
+                        job = Some(Job::Clear);
+                    }
+                    if toggle(ui, "keep it", false).clicked() {
+                        self.confirm_clear = false;
+                    }
+                });
+            }
+            if !snap.tracks.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("playlist name").desired_width(140.0));
+                    let ready = !self.name.trim().is_empty();
+                    if ui.add_enabled(ready, egui::Button::new(mono("save as playlist"))).on_hover_text("Keeps the queue as a Sonos playlist.").clicked() {
+                        job = Some(Job::Save(self.name.trim().to_string()));
+                    }
+                });
+            }
+        });
+        if let Some(j) = job {
+            if matches!(j, Job::Save(_)) {
+                self.name.clear();
+            }
+            self.send(j);
+        }
+    }
+}

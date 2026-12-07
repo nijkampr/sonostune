@@ -19,6 +19,7 @@ use eframe::egui::{self, RichText};
 
 use super::alarms::Alarms;
 use super::favourites::Favourites;
+use super::queue::QueuePanel;
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
@@ -90,6 +91,7 @@ pub struct Session {
     strip: Strip,
     alarms: Alarms,
     favourites: Favourites,
+    queue_panel: QueuePanel,
     /// The speaker's notices: while it lives, the readers wake on them.
     live: Live,
     /// What `live` said, until the status line has room for it.
@@ -126,6 +128,7 @@ impl Session {
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let favourites = Favourites::start(ctx, sp.clone());
+        let queue_panel = QueuePanel::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let listing = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicUsize::new(0));
@@ -299,6 +302,7 @@ impl Session {
             strip,
             alarms,
             favourites,
+            queue_panel,
             live,
             live_note: None,
             strip_said: None,
@@ -390,6 +394,9 @@ impl Session {
         for m in self.favourites.drain() {
             self.status = Some(Status::action(m));
         }
+        for m in self.queue_panel.drain() {
+            self.status = Some(Status::action(m));
+        }
         // a calm line, and never over what someone just did
         if let Some(m) = self.live.note() {
             self.live_note = Some(m);
@@ -467,6 +474,7 @@ impl Session {
                 self.modes(ui);
                 self.profiles(ui);
                 self.favourites.ui(ui);
+                self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
                     self.status = Some(Status::action(m));
                 }

@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use super::discovery::{coordinator_of, group_mates, satellites, topology};
 use super::http::{soap, soap_error, Service, AVT, DEVICE, DIRECTORY, RENDER};
 use super::library;
+use super::queue;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
 use super::xml::{didl, didl_track, escape, tag};
 use crate::adapters::fileserver::mime_for;
-use crate::app::ports::{QueueSpeaker, Speaker};
+use crate::app::ports::{QueuePage, QueueSpeaker, SaidNo, Speaker};
 use crate::domain::library::Page;
 use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
@@ -153,6 +154,25 @@ fn queue_refused(what: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box
     format!("The speaker said no to {what} ({e}). Check the Sonos app, then try again.").into()
 }
 
+/// The speaker answered no to a read or a change of its queue: a no with a next
+/// step. Not being able to reach it stays as it is.
+fn queue_said_no(what: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if soap_error(e.as_ref()).is_none() {
+        return e;
+    }
+    Box::new(SaidNo(format!("The speaker said no to {what}. Check the Sonos app, then try again.")))
+}
+
+/// An edit of the queue the speaker turned down. It answered, so this is a no
+/// with a next step. The use case looks at whether the queue changed in the
+/// meantime and says so if it did. Not being able to reach it stays as it is.
+fn edit_refused(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if soap_error(e.as_ref()).is_none() {
+        return e;
+    }
+    Box::new(SaidNo("The speaker said no to that change to its queue. Look at the queue again, then try again. If it keeps failing, check the Sonos app.".into()))
+}
+
 /// A refused write in words a person can act on.
 fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(s) = soap_error(e.as_ref()) else { return e };
@@ -193,6 +213,41 @@ impl QueueSpeaker for UpnpSpeaker {
             escape(&item.meta)
         );
         self.call(AVT, "AddURIToQueue", &args).map(|_| ()).map_err(library::plain_play)
+    }
+
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> {
+        let b = self.call(DIRECTORY, "Browse", &queue::browse_args(start, count)).map_err(|e| queue_said_no("saying what is in its queue", e))?;
+        queue::page(&b)
+    }
+
+    fn current_track(&self) -> R<Option<usize>> {
+        if self.media()?.uri != self.player.queue_uri() {
+            return Ok(None);
+        }
+        let b = self.call(AVT, "GetPositionInfo", "<InstanceID>0</InstanceID>")?;
+        Ok(queue::position_track(&b))
+    }
+
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()> {
+        let (action, args) = queue::remove_action(first, count, update_id);
+        self.call(AVT, action, &args).map(|_| ()).map_err(edit_refused)
+    }
+
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()> {
+        self.call(AVT, "ReorderTracksInQueue", &queue::move_args(first, count, before, update_id)).map(|_| ()).map_err(edit_refused)
+    }
+
+    fn play_track(&self, number: usize) -> R<()> {
+        let queue_uri = self.player.queue_uri();
+        if self.media()?.uri != queue_uri {
+            self.set_media(&Media { uri: queue_uri, meta: String::new() }).map_err(|e| queue_said_no("switching to its queue", e))?;
+        }
+        self.call(AVT, "Seek", &queue::seek_args(number)).map_err(|e| queue_said_no("playing that track", e))?;
+        self.play()
+    }
+
+    fn save_queue(&self, name: &str) -> R<()> {
+        self.call(AVT, "SaveQueue", &queue::save_args(name)).map(|_| ()).map_err(|e| queue_said_no("saving its queue as a playlist", e))
     }
 
     fn play_queue(&self) -> R<()> {

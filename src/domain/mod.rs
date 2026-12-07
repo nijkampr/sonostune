@@ -7,6 +7,7 @@ pub mod format;
 pub mod library;
 pub mod now;
 pub mod player;
+pub mod playqueue;
 pub mod profile;
 pub mod setting;
 pub mod sleep;

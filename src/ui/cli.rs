@@ -17,6 +17,8 @@ use crate::app::{control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
+use crate::app::queue_edit::{self, Snapshot};
+use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
@@ -206,6 +208,12 @@ enum Cmd {
         time: Option<String>,
     },
 
+    /// See the speaker's queue and change it: play a track, remove, move, empty, save. Alone, it lists the tracks
+    Queue {
+        #[command(subcommand)]
+        action: Option<QueueCmd>,
+    },
+
     /// See and set the speaker's alarms (the Sonos app shows the same ones). Alone, it lists them
     Alarm {
         #[command(subcommand)]
@@ -275,6 +283,39 @@ enum TuningCmd {
     Save,
     /// Show a saved file in a readable way
     Show { file: PathBuf },
+}
+
+// A minus sign stays a value in these, so our own message can explain it; "--room" is still the room.
+#[derive(Subcommand)]
+enum QueueCmd {
+    /// Show the tracks in the queue, numbered, with the one that plays marked
+    List,
+    /// Play the queue from this track on
+    Play {
+        #[arg(allow_negative_numbers = true)]
+        number: String,
+    },
+    /// Take a track out of the queue, or a block of them, for example: queue remove 4 or queue remove 4-6
+    Remove {
+        #[arg(allow_negative_numbers = true)]
+        tracks: String,
+    },
+    /// Move a track to another place, for example: queue move 5 to 2
+    Move {
+        #[arg(num_args = 2..=3, allow_negative_numbers = true, value_names = ["FROM", "to", "TO"])]
+        words: Vec<String>,
+    },
+    /// Empty the queue. It asks first, because it can't be put back
+    Clear {
+        /// Don't ask
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Keep the queue as a Sonos playlist, for example: queue save Friday night
+    Save {
+        #[arg(required = true, num_args = 1..)]
+        name: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -491,6 +532,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             );
         }
 
+        Cmd::Queue { action } => queue_command(room, queue_plan(action.unwrap_or(QueueCmd::List))?)?,
+
         Cmd::Alarm { action } => {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
@@ -641,6 +684,95 @@ fn alarm_table(l: &alarms::Listing) -> String {
     if !l.rows.is_empty() {
         out += "\n  Times are the speaker's own clock. Change one with: sonostune alarm on|off|remove <number>\n";
     }
+    out
+}
+
+/// What a `queue` command asks for, read before the speaker is asked anything.
+#[derive(Debug, PartialEq, Eq)]
+enum QueuePlan {
+    List,
+    Play(usize),
+    Remove(Block),
+    Move(usize, usize),
+    Clear { yes: bool },
+    Save(String),
+}
+
+fn queue_plan(action: QueueCmd) -> R<QueuePlan> {
+    Ok(match action {
+        QueueCmd::List => QueuePlan::List,
+        QueueCmd::Play { number } => QueuePlan::Play(pq::parse_number(&number)?),
+        QueueCmd::Remove { tracks } => QueuePlan::Remove(pq::parse_block(&tracks)?),
+        QueueCmd::Move { words } => {
+            let (from, to) = pq::parse_move(&words)?;
+            QueuePlan::Move(from, to)
+        }
+        QueueCmd::Clear { yes } => QueuePlan::Clear { yes },
+        QueueCmd::Save { name } => {
+            let name = clean_text(&name.join(" "));
+            if name.is_empty() {
+                return Err("Give the playlist a name, like: sonostune queue save \"Friday night\"".into());
+            }
+            QueuePlan::Save(name)
+        }
+    })
+}
+
+/// The speaker whose queue it is: this room's, or the room that leads its group.
+fn queue_speaker(room: Option<&str>) -> R<UpnpSpeaker> {
+    let sp = speaker(room)?;
+    let rooms = || UpnpNetwork.find().unwrap_or_default();
+    Ok(match queue_edit::leader(&sp, &rooms)? {
+        None => sp,
+        Some(lead) => {
+            println!("{}", queue_edit::lead_note(sp.player(), &lead));
+            UpnpSpeaker::new(lead)
+        }
+    })
+}
+
+fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
+    let sp = queue_speaker(room)?;
+    match plan {
+        QueuePlan::List => print!("{}", queue_table(&queue_edit::read(&sp)?)),
+        QueuePlan::Play(n) => println!("{}", queue_edit::play(&sp, &queue_edit::read(&sp)?, n)?),
+        QueuePlan::Remove(block) => println!("{}", queue_edit::remove(&sp, &queue_edit::read(&sp)?, block)?),
+        QueuePlan::Move(from, to) => println!("{}", queue_edit::move_track(&sp, &queue_edit::read(&sp)?, from, to)?),
+        QueuePlan::Save(name) => println!("{}", queue_edit::save(&sp, &name)?),
+        QueuePlan::Clear { yes } => {
+            let e = queue_edit::emptying(&sp)?;
+            if e.tracks == 0 {
+                println!("The queue in {} is already empty.", e.room);
+            } else if yes || ask(&e.question()) {
+                println!("{}", queue_edit::clear(&sp)?);
+            } else {
+                println!("Nothing changed.");
+                if !std::io::stdin().is_terminal() {
+                    println!("Add --yes to empty the queue without asking.");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The queue as lines of text: the number, a marker on the track that plays, the track and its length.
+fn queue_table(s: &Snapshot) -> String {
+    if s.tracks.is_empty() {
+        return format!("The queue in {} is empty.\nPut songs in it with: sonostune play <folder> --queue\n", s.room);
+    }
+    let w = s.tracks.len().to_string().len();
+    let mut out = format!("  Queue in {}: {}\n\n", s.room, pq::tracks(s.tracks.len()));
+    for (i, t) in s.tracks.iter().enumerate() {
+        let mark = if s.current == Some(i + 1) { '>' } else { ' ' };
+        let len = pq::length(t);
+        let len = if len.is_empty() { len } else { format!("  {len}") };
+        out += &format!("{mark} {:>w$}  {}{len}\n", i + 1, pq::label(t));
+    }
+    if s.current.is_some() {
+        out += "\n  > is playing.";
+    }
+    out += "\n  Change it with: sonostune queue play <number>, remove <number or 3-5>, move <number> to <place>, clear, save <name>\n";
     out
 }
 
@@ -1557,5 +1689,58 @@ mod tests {
         assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
         let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1 });
         assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
+    }
+
+    #[test]
+    fn queue_commands_parse_and_numbers_are_read_before_the_speaker_is_asked() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let plan = |args: &[&str]| -> R<QueuePlan> {
+            match Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap().command {
+                Some(Cmd::Queue { action }) => queue_plan(action.unwrap_or(QueueCmd::List)),
+                _ => panic!("not a queue command"),
+            }
+        };
+        assert_eq!(plan(&["queue"]).unwrap(), QueuePlan::List);
+        assert_eq!(plan(&["queue", "list"]).unwrap(), QueuePlan::List);
+        assert_eq!(plan(&["queue", "play", "4"]).unwrap(), QueuePlan::Play(4));
+        assert_eq!(plan(&["queue", "remove", "4"]).unwrap(), QueuePlan::Remove(Block { first: 4, last: 4 }));
+        assert_eq!(plan(&["queue", "remove", "4-6"]).unwrap(), QueuePlan::Remove(Block { first: 4, last: 6 }));
+        assert_eq!(plan(&["queue", "move", "5", "to", "2"]).unwrap(), QueuePlan::Move(5, 2));
+        assert_eq!(plan(&["queue", "move", "5", "2"]).unwrap(), QueuePlan::Move(5, 2));
+        assert_eq!(plan(&["queue", "clear"]).unwrap(), QueuePlan::Clear { yes: false });
+        assert_eq!(plan(&["queue", "clear", "--yes"]).unwrap(), QueuePlan::Clear { yes: true });
+        assert_eq!(plan(&["queue", "save", "Friday", "night"]).unwrap(), QueuePlan::Save("Friday night".into()));
+        assert_eq!(plan(&["queue", "save", "Mix"]).unwrap(), QueuePlan::Save("Mix".into()));
+        // our own sentence for a number that can't be a track, not clap's
+        assert!(plan(&["queue", "play", "-2"]).unwrap_err().to_string().contains("Couldn't read \"-2\""));
+        assert!(plan(&["queue", "play", "0"]).unwrap_err().to_string().starts_with("Track numbers start at 1"));
+        assert!(plan(&["queue", "remove", "5-3"]).unwrap_err().to_string().contains("like 3-5"));
+        assert!(plan(&["queue", "move", "5", "into", "2"]).unwrap_err().to_string().contains("queue move 5 to 2"));
+        assert!(plan(&["queue", "save", " "]).unwrap_err().to_string().contains("Give the playlist a name"));
+        for bad in [&["queue", "play"][..], &["queue", "remove"], &["queue", "move", "5"], &["queue", "save"], &["queue", "juggle"]] {
+            assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+        }
+        let c = Cli::try_parse_from(["sonostune", "queue", "play", "3", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"), "--room after the number is still the room");
+    }
+
+    #[test]
+    fn the_queue_reads_as_a_numbered_list_with_the_playing_track_marked() {
+        use crate::domain::tracklist::TrackInfo;
+        let t = |title: &str, artist: &str, secs: u64| TrackInfo { title: title.into(), artist: artist.into(), duration: (secs > 0).then(|| Duration::from_secs(secs)), ..Default::default() };
+        let mut tracks: Vec<TrackInfo> = (0..9).map(|i| t(&format!("Song {i}"), "", 0)).collect();
+        tracks.push(t("So What", "Miles Davis", 562));
+        let s = Snapshot { room: "Kitchen".into(), tracks, update_id: 1, current: Some(10) };
+        let out = queue_table(&s);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], "  Queue in Kitchen: 10 tracks");
+        assert_eq!(lines[2], "   1  Song 0");
+        assert_eq!(lines[11], "> 10  Miles Davis - So What  9:22");
+        assert!(out.contains("> is playing.") && out.contains("sonostune queue play"), "{out}");
+        let quiet = queue_table(&Snapshot { current: None, ..s.clone() });
+        assert!(!quiet.contains("> is playing") && !quiet.lines().any(|l| l.starts_with('>')), "{quiet}");
+        let empty = queue_table(&Snapshot { room: "Kitchen".into(), ..Default::default() });
+        assert_eq!(empty, "The queue in Kitchen is empty.\nPut songs in it with: sonostune play <folder> --queue\n");
     }
 }

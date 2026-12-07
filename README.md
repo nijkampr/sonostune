@@ -133,6 +133,7 @@ sonostune play Music/Jazz     play a folder or an .m3u playlist, track after tra
 sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
 sonostune play --favourite 2  play a favourite by number or name (also --playlist)
 sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
+sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
 sonostune compare             what changed between your two newest measurements (see below)
@@ -238,6 +239,23 @@ The songs stay on your computer, so sonostune has to keep running while the queu
 After sonostune stops, the songs stay in the queue but won't play until you run the command again.
 
 The window has "queue a folder" and "add a folder to the queue" next to "play a folder". Replacing asks first in a dialog. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
+
+### Seeing and editing the queue
+
+```bash
+sonostune queue                    # the tracks, numbered, with the one that plays marked
+sonostune queue play 4             # play the queue from track 4
+sonostune queue remove 4           # take track 4 out (the numbers after it move down)
+sonostune queue remove 4-6         # take out tracks 4 to 6
+sonostune queue move 5 to 2        # put track 5 in place 2
+sonostune queue clear              # empty the queue; asks first (--yes skips the question)
+sonostune queue save Friday night  # keep the queue as a Sonos playlist
+```
+
+Each change is made on the queue as you last saw it. If someone changed the queue in the Sonos app in between, the speaker turns the change down and sonostune says "The queue changed in the Sonos app. Look again and retry." Nothing is removed by mistake. Emptying can't be undone, so it says how many tracks go and asks. A room that plays together with another room has no queue of its own: the commands work on the queue of the room that leads the group, and say so.
+
+The window has a **queue** section: play, up, down and remove for each track, **save as playlist**, and **empty the queue** (it asks once more).
+
 
 ---
 
@@ -352,6 +370,7 @@ If no notice comes, nothing is saved. Allow incoming connections for sonostune (
 - **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **The speaker's own queue.** `play --queue` and `--add` put a folder or playlist in the speaker's queue, so the Sonos app shows it and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
+- **Edit the speaker's queue.** See it, play a track, remove, move, empty it and save it as a Sonos playlist, from the command line and the window ([#45](https://github.com/nijkampr/sonostune/issues/45)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 - **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).

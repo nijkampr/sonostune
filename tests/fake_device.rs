@@ -25,6 +25,8 @@ use sonostune::adapters::fileserver::LocalServer;
 use sonostune::adapters::tags::FileTags;
 use sonostune::app::alarms;
 use sonostune::app::queue::{self, Mode};
+use sonostune::app::queue_edit;
+use sonostune::domain::playqueue::parse_block;
 use sonostune::app::sleep;
 use sonostune::domain::tracklist::TrackInfo;
 use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
@@ -277,7 +279,7 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     let body = String::from_utf8_lossy(&body).to_string();
 
     // the request line and SOAP header of each alarm call, so a test can see the control path and service used
-    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm" | "Browse" | "AddURIToQueue" | "RemoveAllTracksFromQueue") {
+    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm" | "Browse" | "AddURIToQueue" | "RemoveAllTracksFromQueue" | "RemoveTrackFromQueue" | "RemoveTrackRangeFromQueue" | "ReorderTracksInQueue" | "SaveQueue") {
         store.lock().unwrap().insert(format!("req:{action}"), format!("{} | {}", line.trim(), soap_header));
     }
     if !action.is_empty() {
@@ -353,7 +355,8 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "GetTransportInfo" => format!("<CurrentTransportState>{}</CurrentTransportState>", get(s, "TransportState")?),
         // like the real speaker: the track's DIDL is escaped once inside the reply, and its own text is escaped again inside that
         "GetPositionInfo" => format!(
-            "<Track>1</Track><TrackDuration>{}</TrackDuration><TrackMetaData>{}</TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
+            "<Track>{}</Track><TrackDuration>{}</TrackDuration><TrackMetaData>{}</TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
+            s.get("Track").cloned().unwrap_or_else(|| "1".into()),
             get(s, "TrackDuration")?,
             escape(&get(s, "TrackMeta")?),
             escape(&get(s, "TrackURI")?),
@@ -391,7 +394,7 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             let log = s.entry("bodies:Browse".into()).or_default();
             log.push_str(body);
             log.push('\n');
-            if id == "Q:0" {
+            if id == "Q:0" && !s.contains_key("lib:Q:0") {
                 return Ok(format!(
                     "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
                     s.get("QueueSize").cloned().unwrap_or_else(|| "0".into())
@@ -404,7 +407,22 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             let didl = format!(
                 r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">{items}</DIDL-Lite>"#
             );
-            format!("<Result>{}</Result><NumberReturned>{}</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>", escape(&didl), page.len(), all.len())
+            format!("<Result>{}</Result><NumberReturned>{}</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>{}</UpdateID>", escape(&didl), page.len(), all.len(), s.get("QueueUpdateID").cloned().unwrap_or_else(|| "1".into()))
+        }
+        // changes to the queue go through only on the update id of the last Browse (the fake answers 701 to the rest; the real code isn't known)
+        "RemoveTrackFromQueue" | "RemoveTrackRangeFromQueue" | "ReorderTracksInQueue" => {
+            let sent = arg("UpdateID")?;
+            if s.get("QueueUpdateID").cloned().unwrap_or_else(|| "1".into()) != sent {
+                return Err(701);
+            }
+            let bodies = s.get("QueueEdits").cloned().unwrap_or_default();
+            s.insert("QueueEdits".into(), format!("{bodies}{action} {body}\n"));
+            let next: u64 = sent.parse().unwrap_or(0) + 1;
+            put(s, "QueueUpdateID", next.to_string())
+        }
+        "SaveQueue" => {
+            s.insert("body:SaveQueue".into(), body.to_string());
+            "<AssignedObjectID>SQ:9</AssignedObjectID>".to_string()
         }
         "RemoveAllTracksFromQueue" if s.contains_key("refuse:RemoveAllTracksFromQueue") => return Err(701),
         "RemoveAllTracksFromQueue" => {
@@ -2120,4 +2138,141 @@ mod tuning_save {
         assert!(text.contains("Fake Room") && text.contains("MADE-UP-ID-1") && text.contains("2001-09-09T01:46:40Z") && text.contains("Made Up Bar"), "{text}");
         let _ = std::fs::remove_dir_all(store.dir());
     }
+}
+
+// ---- editing the speaker's queue ----
+
+/// One track as the speaker lists it in Q:0.
+fn queue_item(n: usize, title: &str, secs: &str) -> String {
+    format!(
+        "<item id=\"Q:0/{n}\" parentID=\"Q:0\" restricted=\"true\"><res protocolInfo=\"x-file-cifs:*:audio/mpeg:*\" duration=\"{secs}\">x-file-cifs://nas/{n}.mp3</res><dc:title>{}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><dc:creator>Artist {n}</dc:creator><upnp:album>Album</upnp:album></item>",
+        escape(title)
+    )
+}
+
+fn queue_of(fake: &Fake, n: usize, update: &str) {
+    let items: Vec<String> = (1..=n).map(|i| queue_item(i, &format!("Song {i} & co"), "0:03:05")).collect();
+    fake.set("lib:Q:0", &items.join("\n"));
+    fake.set("QueueSize", &n.to_string());
+    fake.set("QueueUpdateID", update);
+}
+
+/// The arguments inside one action's envelope, as sent.
+fn args_of(action: &str, envelope: &str) -> String {
+    let open = envelope.find(&format!("<u:{action} ")).unwrap();
+    let from = open + envelope[open..].find('>').unwrap() + 1;
+    envelope[from..envelope.find(&format!("</u:{action}>")).unwrap()].to_string()
+}
+
+/// The queue changes the speaker accepted, each as "Action arguments".
+fn edits(fake: &Fake) -> Vec<String> {
+    fake.get("QueueEdits").lines().map(|l| {
+        let (action, envelope) = l.split_once(' ').unwrap();
+        format!("{action} {}", args_of(action, envelope))
+    }).collect()
+}
+
+#[test]
+fn the_queue_is_read_page_by_page_with_everything_asked_for_and_the_update_id() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 5, "7");
+    fake.set("pagemax", "2");
+    let s = queue_edit::read(&sp).unwrap();
+    assert_eq!((s.tracks.len(), s.update_id, s.current), (5, 7, None));
+    assert_eq!((s.tracks[0].title.as_str(), s.tracks[0].artist.as_str()), ("Song 1 & co", "Artist 1"));
+    assert_eq!(s.tracks[4].duration, Some(Duration::from_secs(185)));
+    let asked = fake.get("bodies:Browse");
+    let starts: Vec<&str> = asked.lines().filter_map(|b| b.split("<StartingIndex>").nth(1)).map(|r| r.split('<').next().unwrap()).collect();
+    assert_eq!(starts, ["0", "2", "4"], "asked again from where the last page ended");
+    assert!(asked.lines().all(|b| b.contains("<ObjectID>Q:0</ObjectID>") && b.contains("<Filter>*</Filter>")), "{asked}");
+}
+
+#[test]
+fn the_track_that_plays_is_marked_only_while_the_speaker_plays_from_its_queue() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 4, "1");
+    fake.set("Track", "3");
+    assert_eq!(queue_edit::read(&sp).unwrap().current, None, "the fake starts on something else");
+    fake.set("MediaURI", "x-rincon-queue:RINCON_FAKE01400#0");
+    assert_eq!(queue_edit::read(&sp).unwrap().current, Some(3));
+    fake.set("Track", "0");
+    assert_eq!(queue_edit::read(&sp).unwrap().current, None);
+}
+
+#[test]
+fn each_change_goes_out_in_the_speakers_words_with_the_update_id_of_the_last_read() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 8, "7");
+    let read = || queue_edit::read(&sp).unwrap();
+
+    queue_edit::remove(&sp, &read(), parse_block("3").unwrap()).unwrap();
+    queue_edit::remove(&sp, &read(), parse_block("2-4").unwrap()).unwrap();
+    queue_edit::move_track(&sp, &read(), 5, 2).unwrap();
+    queue_edit::move_track(&sp, &read(), 1, 8).unwrap();
+    let sent = edits(&fake);
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_eq!(sent[0], "RemoveTrackFromQueue <InstanceID>0</InstanceID><ObjectID>Q:0/3</ObjectID><UpdateID>7</UpdateID>");
+    assert_eq!(sent[1], "RemoveTrackRangeFromQueue <InstanceID>0</InstanceID><UpdateID>8</UpdateID><StartingIndex>2</StartingIndex><NumberOfTracks>3</NumberOfTracks>");
+    assert_eq!(sent[2], "ReorderTracksInQueue <InstanceID>0</InstanceID><StartingIndex>5</StartingIndex><NumberOfTracks>1</NumberOfTracks><InsertBefore>2</InsertBefore><UpdateID>9</UpdateID>");
+    assert!(sent[3].contains("<StartingIndex>1</StartingIndex>") && sent[3].contains("<InsertBefore>9</InsertBefore>") && sent[3].contains("<UpdateID>10</UpdateID>"), "{}", sent[3]);
+    assert!(sent.iter().all(|b| !b.contains("<UpdateID>0<")), "never 0: that would switch the check off");
+}
+
+#[test]
+fn a_queue_changed_in_the_sonos_app_is_refused_by_the_speaker_and_we_say_so() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 5, "7");
+    let seen = queue_edit::read(&sp).unwrap();
+    fake.set("QueueUpdateID", "8"); // someone used the Sonos app
+    for e in [queue_edit::remove(&sp, &seen, parse_block("2").unwrap()).unwrap_err(), queue_edit::move_track(&sp, &seen, 4, 1).unwrap_err()] {
+        assert_eq!(e.to_string(), "The queue changed in the Sonos app. Look again and retry.");
+    }
+    assert!(fake.get("QueueEdits").is_empty(), "the speaker changed nothing");
+    // the speaker was sent the old number; looking again and retrying works
+    queue_edit::remove(&sp, &queue_edit::read(&sp).unwrap(), parse_block("2").unwrap()).unwrap();
+    assert!(fake.get("QueueEdits").contains("<UpdateID>8</UpdateID>"));
+}
+
+#[test]
+fn a_speaker_that_fails_for_another_reason_is_not_said_to_have_changed() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 3, "7");
+    let seen = queue_edit::read(&sp).unwrap();
+    fake.set("fail:RemoveTrackFromQueue", "1");
+    let e = queue_edit::remove(&sp, &seen, parse_block("1").unwrap()).unwrap_err().to_string();
+    assert!(e.contains("said no") && !e.contains("changed in the Sonos app") && !e.contains("HTTP"), "{e}");
+}
+
+#[test]
+fn playing_a_track_switches_to_the_queue_seeks_to_its_number_and_plays() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 6, "1");
+    let said = queue_edit::play(&sp, &queue_edit::read(&sp).unwrap(), 4).unwrap();
+    assert_eq!(said, "Playing track 4 (\"Artist 4 - Song 4 & co\") from the queue in Fake Room.");
+    assert_eq!(calls(&fake), ["SeekTrack:4"]);
+    assert_eq!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert!(fake.get("last:SetAVTransportURI").contains("x-rincon-queue:RINCON_FAKE01400#0"));
+}
+
+#[test]
+fn saving_sends_the_name_escaped_with_an_empty_object_id_and_clearing_empties() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 3, "1");
+    let said = queue_edit::save(&sp, "Rock & <roll>").unwrap();
+    assert!(said.contains("(3 tracks)"), "{said}");
+    assert_eq!(args_of("SaveQueue", &fake.get("body:SaveQueue")), "<InstanceID>0</InstanceID><Title>Rock &amp; &lt;roll&gt;</Title><ObjectID></ObjectID>");
+    assert_eq!(queue_edit::emptying(&sp).unwrap().tracks, 3);
+    assert!(fake.get("QueueCalls").is_empty(), "asking changes nothing");
+    queue_edit::clear(&sp).unwrap();
+    assert_eq!(calls(&fake), ["RemoveAllTracksFromQueue:0"]);
+    fake.set("lib:Q:0", ""); // the fake keeps the listed tracks apart from its count
+    assert!(queue_edit::save(&sp, "Mix").unwrap_err().to_string().contains("nothing to save"), "the queue is empty now");
 }
