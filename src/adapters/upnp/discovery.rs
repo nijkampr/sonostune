@@ -112,6 +112,8 @@ pub fn rooms_in(layout: &str) -> Vec<Player> {
     elements(layout, "ZoneGroupMember")
         .into_iter()
         .filter(|m| attr(m, "Invisible").as_deref() != Some("1"))
+        // a Boost or Bridge has no sound: never a room to join
+        .filter(|m| attr(m, "IsZoneBridge").as_deref() != Some("1"))
         .filter_map(|m| {
             Some(Player {
                 address: address_of(&attr(m, "Location")?)?,
@@ -186,6 +188,21 @@ mod tests {
         assert_eq!(coordinator_of(g, "RINCON_Z").as_deref(), Some("RINCON_Z"), "alone: itself");
         assert_eq!(coordinator_of(g, "RINCON_NOPE"), None);
         assert_eq!(coordinator_of("", "RINCON_A"), None);
+    }
+
+    #[test]
+    fn a_boost_or_bridge_is_not_a_room() {
+        let bridge = r#"<ZoneGroup Coordinator="RINCON_BR" ID="RINCON_BR:1"><ZoneGroupMember UUID="RINCON_BR" Location="http://192.0.2.70:1400/xml/device_description.xml" ZoneName="Boost" IsZoneBridge="1"/></ZoneGroup>"#;
+        let g = LAYOUT.replace("</ZoneGroups>", &format!("{bridge}</ZoneGroups>"));
+        let names: Vec<String> = rooms_in(&g).into_iter().map(|p| p.room).collect();
+        assert_eq!(names, ["Living Room", "Kitchen & Dining"]);
+    }
+
+    #[test]
+    fn the_coordinator_is_found_from_hidden_members_too() {
+        assert_eq!(coordinator_of(LAYOUT, "RINCON_BAR01400").as_deref(), Some("RINCON_BAR01400"), "a soundbar with a sub");
+        assert_eq!(coordinator_of(LAYOUT, "RINCON_R01400").as_deref(), Some("RINCON_L01400"), "the hidden half of a pair");
+        assert_eq!(coordinator_of(LAYOUT, "RINCON_SUB01400"), None, "a satellite is not a room of its own");
     }
 
     #[test]

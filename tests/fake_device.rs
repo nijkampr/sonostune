@@ -703,7 +703,7 @@ fn joining_a_member_sends_the_coordinators_uuid_to_the_room_that_joins() {
     f.set("Layout", &two_groups(&f.addr));
     f.set("after:join", &all_together(&f.addr));
     let sp = f.speaker();
-    assert_eq!(sonostune::app::grouping::group(&sp, &rooms_of(&f), "den").unwrap(), "Fake Room now plays together with Kitchen and Den.");
+    assert_eq!(sonostune::app::grouping::group(&sp, &rooms_of(&f), "den").unwrap(), format!("Fake Room now plays together with Kitchen and Den. {}", sonostune::app::grouping::TV_GONE)); // the fake idles on the TV
     let body = f.get("body:SetAVTransportURI");
     assert!(body.contains("<CurrentURI>x-rincon:RINCON_KITCHEN</CurrentURI>"), "Den is led by Kitchen: {body}");
     assert!(body.contains("<CurrentURIMetaData></CurrentURIMetaData>") && body.contains("<InstanceID>0</InstanceID>"), "{body}");
@@ -743,7 +743,7 @@ fn what_we_send_in_a_join_is_escaped() {
 }
 
 #[test]
-fn a_refused_join_or_leave_is_an_error_and_the_cache_is_dropped() {
+fn a_refused_join_or_leave_is_an_error() {
     let f = Fake::start();
     let sp = f.speaker();
     f.set("fail:SetAVTransportURI", "1");
@@ -797,7 +797,7 @@ mod measuring {
         let before = f.store.lock().unwrap().clone();
         for force in [false, true] {
             let e = try_measure(&f.speaker(), force);
-            assert_eq!(e, "Fake Room is grouped with Kitchen. Ungroup it in the Sonos app first, then try again.");
+            assert_eq!(e, "Fake Room is grouped with Kitchen. Run sonostune ungroup (or press leave group in the window) first, then try again.");
         }
         assert_eq!(*f.store.lock().unwrap(), before, "no volume, Trueplay, source or play state was touched");
     }

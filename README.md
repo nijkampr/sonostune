@@ -136,7 +136,7 @@ sonostune paths               where sonostune keeps its files
 
 ## What did Trueplay change?
 
-Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start, because the noise would play in all of them. Ungroup it in the Sonos app first.
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start, because the noise would play in all of them. Run `sonostune ungroup` first, or press **leave group** in the window.
 
 <p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
 
@@ -208,7 +208,9 @@ sonostune --room "Living Room" group Kitchen
 sonostune ungroup
 ```
 
-We refuse and say why when you name the room itself, a room that isn't on the network, or a room you already play with. `ungroup` on a room that is alone does nothing and says so.
+We refuse and say why when you name the room itself, a room that isn't on the network, or a room you already play with. `ungroup` on a room that is alone does nothing and says so. If a change fails, we say we aren't sure and tell you how the room is grouped now.
+
+Joining makes a room play what the other room plays. A soundbar that was on the TV loses the TV sound while it is grouped. Run `sonostune ungroup`, then `sonostune tv`, to get it back.
 
 In the window, a line under the room name shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
 
@@ -216,14 +218,13 @@ In the window, a line under the room name shows who the room plays together with
 
 **Done**
 
-- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Ungroup it in the Sonos app first.
+- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Run `sonostune ungroup` first, or press **leave group** in the window.
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
-
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 
 **Next**
 
-- **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't need the Sonos app for it ([#29](https://github.com/nijkampr/sonostune/issues/29)).
+- **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't ungroup and regroup by hand ([#29](https://github.com/nijkampr/sonostune/issues/29)).
 - **Playlists.** `play` takes one file at a time for now. Next comes a folder or `.m3u` playlist played track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)), then the same list loaded into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
 

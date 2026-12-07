@@ -23,6 +23,7 @@ use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::app::{control, grouping};
+use crate::domain::now::clean_text;
 use crate::app::play::play_file;
 use crate::app::ports::{Served, Speaker};
 use crate::domain::strip::{show_read_problem, Status};
@@ -335,11 +336,12 @@ impl Session {
         let Some(st) = &self.state else { return };
         let mates = st.grouped_with.clone();
         let me = self.sp.player();
-        let others: Vec<String> = self
+        // (the name to send, the name to show)
+        let others: Vec<(String, String)> = self
             .rooms
             .iter()
             .filter(|p| p.uuid != me.uuid && p.room != me.room && !mates.contains(&p.room))
-            .map(|p| p.room.clone())
+            .map(|p| (p.room.clone(), clean_text(&p.room)))
             .collect();
         if mates.is_empty() && others.is_empty() {
             return;
@@ -348,19 +350,21 @@ impl Session {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if !mates.is_empty() {
-                ui.label(mono(format!("plays together with {}", mates.join(", "))).color(PAPER));
+                ui.label(mono(format!("plays together with {}", mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>().join(", "))).color(PAPER));
                 if toggle(ui, "leave group", false).on_hover_text("Play on this room's own again.").clicked() {
                     cmd = Some(Cmd::Ungroup);
                 }
             }
             if !others.is_empty() {
                 ui.menu_button(mono_sized("join...", 11.5).color(PAPER), |ui| {
-                    for name in &others {
-                        if ui.button(name).clicked() {
+                    for (name, shown) in &others {
+                        if ui.button(shown).clicked() {
                             cmd = Some(Cmd::Group(name.clone()));
                             ui.close();
                         }
                     }
+                    ui.separator();
+                    ui.label(mono_sized("plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.", 10.0).color(MUTED));
                 })
                 .response
                 .on_hover_text("Play together with another room.");
