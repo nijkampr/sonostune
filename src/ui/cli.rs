@@ -331,11 +331,12 @@ enum AlarmCmd {
 
 pub fn main() {
     // with --json even a command line we can't read is answered in JSON; help and the version are not errors
-    let json_asked = std::env::args_os().any(|a| a == "--json");
+    // (what follows a lone "--" is a value, not a flag)
+    let json_asked = std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--json");
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(e) if json_asked && e.use_stderr() => {
-            println!("{}", json::usage_error(&e.to_string()));
+            say_line(&json::usage_error(&e.to_string()));
             std::process::exit(2);
         }
         Err(e) => e.exit(),
@@ -649,6 +650,14 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
 
 /// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
 fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
+    // a bug must not leave a script with a Rust backtrace: it gets the error object like any other failure
+    std::panic::set_hook(Box::new(|_| {
+        say_line(&json::error(
+            "sonostune stopped because of a bug.",
+            "Run the command again without --json to see more, and report it at https://github.com/nijkampr/sonostune/issues if it keeps happening.",
+        ));
+        std::process::exit(1);
+    }));
     let out = match cmd {
         None => Err(json::error("--json needs a command.", "Say what to show, for example: sonostune --json status")),
         Some(cmd) => match not_for_json(&cmd) {
@@ -657,12 +666,18 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
         },
     };
     match out {
-        Ok(line) => println!("{line}"),
+        Ok(line) => say_line(&line),
         Err(line) => {
-            println!("{line}");
+            say_line(&line);
             std::process::exit(1);
         }
     }
+}
+
+/// One line on stdout. A reader that went away (a closed pipe, `| head -0`) is its own business: no panic, no second message.
+fn say_line(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}").and_then(|_| out.flush());
 }
 
 /// Show one setting, or change it, as JSON.

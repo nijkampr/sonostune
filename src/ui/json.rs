@@ -493,7 +493,7 @@ struct Compare {
     after_volume: i64,
     summary: String,
     note: Option<String>,
-    overall_db: f64,
+    overall_db: Option<f64>,
     level_corrected: bool,
     bands_judged: usize,
     bands_too_quiet: usize,
@@ -524,7 +524,7 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
         after_volume: c.after.vol,
         summary: r.summary(),
         note: r.overall_note(),
-        overall_db: r2(r.overall_db),
+        overall_db: Some(r.overall_db).filter(|x| x.is_finite()).map(r2),
         level_corrected: r.level_corrected,
         bands_judged: r.judged,
         bands_too_quiet: r.too_quiet,
@@ -916,6 +916,16 @@ mod tests {
             assert!(v["bands"][0]["wobble_db"].is_null());
             assert_eq!(v["bands"][0]["changed"], false);
             assert_eq!(v["bands_without_wobble"], 1);
+        }
+
+        #[test]
+        fn an_overall_level_that_is_not_a_number_is_null() {
+            let mut c = compare_curves(curve(1, 12, 0.0, None), curve(2, 12, 0.0, None), Which::TrueplayOn);
+            assert!(compare(&c).contains(r#""overall_db":0.0,"#));
+            for bad in [f64::NAN, f64::INFINITY] {
+                c.result.overall_db = bad;
+                assert!(compare(&c).contains(r#""overall_db":null,"#), "{bad}");
+            }
         }
 
         #[test]

@@ -73,6 +73,27 @@ fn a_command_that_keeps_running_is_refused_as_json() {
 }
 
 #[test]
+fn a_reader_that_went_away_does_not_make_a_panic() {
+    use std::process::Stdio;
+    let home = Home::new("pipe");
+    for _ in 0..5 {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).args(["--json", "profiles"]).env("SONOSTUNE_CONFIG", &home.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        drop(child.stdout.take());
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(o.status.code(), Some(0));
+        assert!(o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+}
+
+#[test]
+fn a_json_flag_after_two_dashes_is_not_a_flag() {
+    // "--" ends the flags, so this is plain text with a clap error on stderr, not JSON
+    let o = Home::new("dashes").run(&["bogus", "--", "--json"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(o.stdout.is_empty() && !o.stderr.is_empty());
+}
+
+#[test]
 fn json_without_a_command_says_what_to_type() {
     let v = failed(&Home::new("bare").run(&["--json"]), 1);
     assert_eq!(v["error"]["message"], "--json needs a command.");
