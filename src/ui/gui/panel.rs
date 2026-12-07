@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
+use super::alarms::Alarms;
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
@@ -68,6 +69,7 @@ pub struct Session {
     listing: Arc<AtomicBool>,
     status: Option<Status>,
     strip: Strip,
+    alarms: Alarms,
     /// The speaker's notices: while it lives, the readers wake on them.
     live: Live,
     /// What `live` said, until the status line has room for it.
@@ -102,6 +104,7 @@ impl Session {
         let sp = Arc::new(UpnpSpeaker::new(player));
         let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
         let strip = Strip::start(ctx, sp.clone(), &live);
+        let alarms = Alarms::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let listing = Arc::new(AtomicBool::new(false));
         let (state_tx, state_rx) = channel();
@@ -237,6 +240,7 @@ impl Session {
             listing,
             status: None,
             strip,
+            alarms,
             live,
             live_note: None,
             strip_said: None,
@@ -322,6 +326,9 @@ impl Session {
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
         }
+        for m in self.alarms.drain() {
+            self.status = Some(Status::action(m));
+        }
         // a calm line, and never over what someone just did
         if let Some(m) = self.live.note() {
             self.live_note = Some(m);
@@ -393,6 +400,9 @@ impl Session {
                 self.eq(ui);
                 self.modes(ui);
                 self.profiles(ui);
+                if let Some(m) = self.alarms.ui(ui) {
+                    self.status = Some(Status::action(m));
+                }
             });
             #[cfg(feature = "measure")]
             if let Some(st) = &self.state {

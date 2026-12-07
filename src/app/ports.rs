@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
 
@@ -54,6 +55,20 @@ pub trait Speaker: Send + Sync {
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
     fn sleep_timer(&self) -> R<Option<Duration>>;
+}
+
+/// The alarms the speakers share. Every speaker in the house keeps the same
+/// list, so any one of them can be asked.
+pub trait AlarmClock: Send + Sync {
+    /// The alarms of every room, asked fresh.
+    fn alarms(&self) -> R<AlarmList>;
+    /// Every room's main player, to put a name to an alarm's room.
+    fn rooms(&self) -> R<Vec<Player>>;
+    /// Make an alarm (its `id` is ignored) and say which number it got.
+    fn create(&self, alarm: &Alarm) -> R<String>;
+    /// Replace the alarm with the same `id`, field for field.
+    fn update(&self, alarm: &Alarm) -> R<()>;
+    fn destroy(&self, id: &str) -> R<()>;
 }
 
 /// The speaker answered, and the answer was no (a button its source doesn't

@@ -125,6 +125,7 @@ sonostune pause               also resume, next, previous and seek 1:23
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
 sonostune play song.flac      play a file from this computer
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune say dinner is ready speak through the speaker (Mac only)
@@ -241,6 +242,26 @@ sonostune sleep off      cancel it
 
 The longest is 23 hours and 59 minutes. Setting a new time replaces the old one. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app. In the window, the **sleep** button under the track has a menu: 15, 30, 45, 60 or 90 minutes, or Off. The time left shows beside it.
 
+### Alarms
+
+The speaker keeps its own alarms, so the Sonos app shows the same ones.
+
+```bash
+sonostune alarm                                  list every alarm, in every room
+sonostune alarm add 07:30                        a new alarm in this room, once
+sonostune alarm add 07:30 --days weekdays        also daily, weekends, once, or days like mon,wed,fri
+sonostune alarm add 6:45 --volume 15             volume 1 to 100 (20 if you leave it out)
+sonostune alarm on 14                            turn alarm 14 on (the number is in the list)
+sonostune alarm off 14
+sonostune alarm remove 14
+```
+
+A new alarm plays **the Sonos chime** and rings for up to an hour. To stop it, pause the speaker or run `sonostune pause`. We don't pick music or streaming services: make an alarm with a playlist in the Sonos app, then turn it on and off here. Turning an alarm on or off changes nothing else about it, so its music, volume and schedule stay as the app set them. Alarms in other rooms are listed with the room's name.
+
+Times are the speaker's own clock, in the 24-hour format (`07:30`). We never convert them with this computer's clock, so an alarm rings at the time you see even when the speaker is in another time zone. In the window, the **alarms** section lists them with an on/off button, **remove** (it asks once more) and a row to add one.
+
+If we can't read an alarm (it has no number), the list says how many and points you to the Sonos app.
+
 ---
 
 ## Grouping rooms
@@ -269,6 +290,7 @@ In the window, a line under the room name shows who the room plays together with
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
+- **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
 
 **Next**
 
