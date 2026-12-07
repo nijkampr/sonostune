@@ -12,7 +12,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::app::ports::{Store, TuningStore};
+use crate::app::ports::{LockOutcome, Store, TuningStore};
+use crate::domain::auto::AutoFile;
 use crate::domain::tuning::{self, Tuning};
 use crate::domain::{profile, Player, Setting, Sound};
 use crate::R;
@@ -179,6 +180,34 @@ impl Store for FileStore {
         let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
         let line = format!("{}\t{}\t{}\n", clean(&p.address), clean(&p.uuid), clean(&p.room));
         let _ = self.write(self.dir.join("speaker"), &line);
+    }
+
+    fn load_auto(&self) -> R<AutoFile> {
+        let path = self.dir.join("auto.txt");
+        match fs::read_to_string(&path) {
+            Ok(t) => Ok(AutoFile::from_text(&t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AutoFile::default()),
+            // not read as "no rules": the next save would wipe the real ones
+            Err(e) => Err(format!("can't read {}: {e}. Check that you can read that file, then try again.", path.display()).into()),
+        }
+    }
+
+    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        super::lock::take(&self.dir, room)
+    }
+
+    fn auto_version(&self) -> u64 {
+        // modified time and size: two quick edits in the same clock tick still differ in size or time
+        fs::metadata(self.dir.join("auto.txt"))
+            .map(|m| {
+                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+                t.wrapping_mul(31).wrapping_add(m.len())
+            })
+            .unwrap_or(0)
+    }
+
+    fn save_auto(&self, file: &AutoFile) -> R<()> {
+        self.write(self.dir.join("auto.txt"), &file.to_text())
     }
 
     fn remembered(&self) -> Option<Player> {
@@ -687,6 +716,43 @@ mod tests {
         let left: Vec<_> = fs::read_dir(again.dir().join("profiles")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["movie night.kv"]);
         assert_eq!(again.load_profile("../escape").unwrap(), None);
+        let _ = fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn the_rules_and_the_switch_survive_a_restart() {
+        let s = temp_store("auto");
+        assert_eq!(s.load_auto().unwrap(), AutoFile::default(), "nothing saved yet is no rules, switched off");
+        let mut f = AutoFile::from_text("switch on\ntv 22:00-07:00 Late\nmusic Movie night\n");
+        f.unread.push("something by hand".into());
+        s.save_auto(&f).unwrap();
+        let again = FileStore::at(s.dir().to_path_buf());
+        assert_eq!(again.load_auto().unwrap(), f);
+        assert!(fs::read_to_string(s.dir().join("auto.txt")).unwrap().contains("something by hand"));
+        assert!(tmp_files(s.dir()).is_empty());
+        let _ = fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn the_rules_version_changes_when_the_file_does() {
+        let s = temp_store("auto-version");
+        assert_eq!(s.auto_version(), 0, "no file yet");
+        s.save_auto(&AutoFile::from_text("tv late")).unwrap();
+        let one = s.auto_version();
+        assert_ne!(one, 0);
+        assert_eq!(s.auto_version(), one, "untouched, the same");
+        s.save_auto(&AutoFile::from_text("tv late\nmusic film")).unwrap();
+        assert_ne!(s.auto_version(), one);
+        let _ = fs::remove_dir_all(s.dir());
+    }
+
+    #[test]
+    fn an_unreadable_rules_file_is_an_error_not_an_empty_list() {
+        let s = temp_store("auto-bad");
+        // a folder where the file should be: can't be read as text
+        fs::create_dir_all(s.dir().join("auto.txt")).unwrap();
+        let e = s.load_auto().unwrap_err().to_string();
+        assert!(e.contains("can't read") && e.contains("try again"), "{e}");
         let _ = fs::remove_dir_all(s.dir());
     }
 }

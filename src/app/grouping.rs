@@ -87,7 +87,8 @@ pub fn ungroup(sp: &dyn Speaker) -> R<String> {
 }
 
 /// "A", "A and B", "A, B and C".
-fn names(list: &[String]) -> String {
+/// "Kitchen", "Kitchen and Den", "Kitchen, Den and Bath".
+pub fn names(list: &[String]) -> String {
     let list: Vec<String> = list.iter().map(|n| clean_text(n)).collect();
     match list.split_last() {
         None => String::new(),

@@ -16,9 +16,9 @@ use std::thread;
 use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
-use crate::adapters::upnp::discovery;
-use crate::adapters::upnp::UpnpSpeaker;
+use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::ports::Speaker;
+use crate::app::leader;
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::playqueue::{self as pq, Block};
 use crate::R;
@@ -67,13 +67,10 @@ pub struct QueuePanel {
 
 /// The queue to work on: this room's, or the room that leads its group.
 fn target(sp: &UpnpSpeaker) -> R<(UpnpSpeaker, Option<String>)> {
-    let rooms = || discovery::rooms(&sp.player().address).unwrap_or_default();
-    Ok(match queue_edit::leader(sp, &rooms)? {
+    let lead = leader::lead(&UpnpNetwork, sp)?;
+    Ok(match lead.queue() {
         None => (UpnpSpeaker::new(sp.player().clone()), None),
-        Some(lead) => {
-            let note = queue_edit::lead_note(sp.player(), &lead);
-            (UpnpSpeaker::new(lead), Some(note))
-        }
+        Some(note) => (UpnpSpeaker::new(lead.player), Some(note)),
     })
 }
 

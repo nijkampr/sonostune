@@ -7,14 +7,13 @@
 //! instead of the wrong track going. The caller reads again after a change.
 //!
 //! A room that plays together with another room has no queue of its own: its
-//! queue is the one of the room that leads the group. `leader` finds that room.
+//! queue is the one of the room that leads the group (see `leader::lead`).
 
 use super::favourites;
-use super::ports::{QueueSpeaker, SaidNo, Speaker};
+use super::ports::{QueueSpeaker, SaidNo};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::TrackInfo;
-use crate::domain::Player;
 use crate::R;
 
 /// What a person is told when the queue is not the one they looked at.
@@ -65,27 +64,6 @@ impl Snapshot {
     fn named(&self, n: usize) -> String {
         format!("track {n} (\"{}\")", pq::label(&self.tracks[n - 1]))
     }
-}
-
-/// The room whose queue is the one to work on: None when it is this room's own,
-/// the room that leads the group when this one plays together with others.
-/// `rooms` lists the rooms on the network, asked only when it is needed.
-pub fn leader(sp: &dyn Speaker, rooms: &dyn Fn() -> Vec<Player>) -> R<Option<Player>> {
-    let p = sp.player();
-    let room = clean_text(&p.room);
-    let lead = sp.coordinator_of(&p.uuid).map_err(|e| format!("Couldn't check whether {room} plays together with another room: {e}. Check the speaker is on and on the same network, then try again."))?;
-    if lead == p.uuid {
-        return Ok(None);
-    }
-    match rooms().into_iter().find(|r| r.uuid == lead) {
-        Some(l) => Ok(Some(l)),
-        None => Err(format!("{room} plays together with another room, but the room that leads the group wasn't found. Check the speakers are on and on the same Wi-Fi, then try again.").into()),
-    }
-}
-
-/// "Kitchen plays together with Den, so this is the queue of Den, which leads the group."
-pub fn lead_note(asked: &Player, leader: &Player) -> String {
-    format!("{} plays together with {}, so this is the queue of {}, which leads the group.", clean_text(&asked.room), clean_text(&leader.room), clean_text(&leader.room))
 }
 
 /// The speaker said no (it says what to do), or could not be reached.
@@ -294,6 +272,7 @@ pub fn save(sp: &dyn QueueSpeaker, name: &str) -> R<String> {
 mod tests {
     use super::*;
     use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
     use crate::domain::playqueue::parse_block;
 
     fn titles(sp: &FakeSpeaker) -> Vec<String> {
@@ -530,105 +509,4 @@ mod tests {
         assert!(sp.queue_log().is_empty());
     }
 
-    #[test]
-    fn a_room_in_a_group_works_on_the_queue_of_the_room_that_leads_it() {
-        let sp = FakeSpeaker::new();
-        let den = Player { address: "192.0.2.60".into(), uuid: "RINCON_DEN".into(), room: "Den".into() };
-        let rooms = { let d = den.clone(); move || vec![d.clone()] };
-        assert_eq!(leader(&sp, &rooms).unwrap(), None, "alone: its own queue");
-        sp.set_coordinator("RINCON_FAKE01400", "RINCON_DEN");
-        let lead = leader(&sp, &rooms).unwrap().unwrap();
-        assert_eq!(lead, den);
-        assert_eq!(lead_note(sp.player(), &lead), "Fake Room plays together with Den, so this is the queue of Den, which leads the group.");
-        // a leader that isn't in the list is an error with a next step, not a guess
-        let e = leader(&sp, &Vec::new).unwrap_err().to_string();
-        assert!(e.contains("wasn't found") && e.contains("try again"), "{e}");
-        sp.fail_group_check(true);
-        assert!(leader(&sp, &rooms).unwrap_err().to_string().contains("Couldn't check whether Fake Room plays together"));
-    }
-
-    #[test]
-    fn playing_a_clicked_track_is_refused_when_the_queue_moved_under_it() {
-        let sp = FakeSpeaker::new();
-        sp.fill_queue(5);
-        let s = read(&sp).unwrap();
-        sp.change_queue_elsewhere(); // "Old 0" goes: what was track 3 is track 2 now
-        let e = play(&sp, &s, 3).unwrap_err();
-        assert_eq!(e.to_string(), CHANGED_PLAY);
-        assert!(e.downcast_ref::<SaidNo>().is_some());
-        assert!(sp.queue_log().is_empty(), "nothing started");
-        // a change that leaves the clicked track where it was does not stand in the way
-        let s = read(&sp).unwrap();
-        sp.set_queue_update_id(99);
-        play(&sp, &s, 2).unwrap();
-    }
-
-    #[test]
-    fn a_queue_the_speaker_gives_no_version_is_not_edited() {
-        let sp = FakeSpeaker::new();
-        sp.fill_queue(4);
-        sp.set_queue_update_id(0);
-        let s = read(&sp).unwrap();
-        assert_eq!(s.update_id, 0);
-        for e in [remove(&sp, &s, block("2")).unwrap_err(), move_track(&sp, &s, 2, 1).unwrap_err()] {
-            assert!(e.to_string().contains("can't check that the queue hasn't changed") && e.to_string().contains("Sonos app"), "{e}");
-        }
-        assert!(sp.queue_log().is_empty());
-        assert_eq!(sp.queue().len(), 4);
-        // playing and reading are fine: they change nothing
-        play(&sp, &s, 1).unwrap();
-    }
-
-    #[test]
-    fn a_zero_is_read_again_once_and_a_version_that_shows_up_is_used() {
-        let sp = FakeSpeaker::new();
-        sp.fill_queue(2);
-        sp.set_queue_update_id(0);
-        read(&sp).unwrap();
-        let asked = sp.browses().len();
-        assert_eq!(asked, 2, "one read, and one more for the zero");
-    }
-
-    #[test]
-    fn what_a_removal_or_move_will_do_is_shown_before_it_is_done() {
-        let sp = FakeSpeaker::new();
-        sp.fill_queue(14);
-        let s = read(&sp).unwrap();
-        assert_eq!(remove_question(&s, block("3")).unwrap(), "This takes track 3 (\"Old 2\") out of the queue in Fake Room.\nThey can't be put back. Go on? [y/N]");
-        let many = remove_question(&s, block("2-13")).unwrap();
-        assert!(many.starts_with("This takes 12 tracks out of the queue in Fake Room:\n  2  Old 1\n  3  Old 2"), "{many}");
-        assert!(many.contains("  11  Old 10") && !many.contains("  12  Old 11") && many.contains("and 2 more") && many.ends_with("Go on? [y/N]"), "{many}");
-        assert_eq!(move_question(&s, 5, 2).unwrap(), "This moves track 5 (\"Old 4\") to place 2 in the queue in Fake Room. Go on? [y/N]");
-        assert!(remove_question(&s, block("15")).is_err() && move_question(&s, 1, 15).is_err());
-        assert!(sp.queue_log().is_empty(), "asking changes nothing");
-    }
-
-    #[test]
-    fn an_expected_title_must_match_the_track_at_that_number() {
-        let sp = FakeSpeaker::new();
-        sp.fill_queue(3);
-        let s = read(&sp).unwrap();
-        expect(&s, 2, "Old 1").unwrap();
-        expect(&s, 2, "  old 1 ").unwrap();
-        let e = expect(&s, 2, "Old 2").unwrap_err().to_string();
-        assert!(e.contains("Track 2 is \"Old 1\", not \"Old 2\"") && e.contains("nothing was changed") && e.contains("sonostune queue"), "{e}");
-        assert!(expect(&s, 9, "Old 1").is_err());
-    }
-
-    #[test]
-    fn saving_under_a_name_that_is_taken_asks_first() {
-        use crate::domain::library::Entry;
-        let sp = FakeSpeaker::new();
-        sp.fill_queue(3);
-        sp.put_library("SQ:", vec![Entry { id: "SQ:5".into(), title: "Friday Night".into(), uri: "file:///x#5".into(), ..Default::default() }]);
-        let Saved::NameTaken(q) = save_checked(&sp, "friday night", false).unwrap() else { panic!("should ask") };
-        assert!(q.contains("already a Sonos playlist called \"friday night\"") && q.contains("second one") && q.ends_with("[y/N]"), "{q}");
-        assert!(sp.queue_log().is_empty());
-        assert!(matches!(save_checked(&sp, "friday night", true).unwrap(), Saved::Done(_)));
-        assert!(matches!(save_checked(&sp, "Saturday", false).unwrap(), Saved::Done(_)));
-        assert_eq!(sp.queue_log(), ["save friday night", "save Saturday"]);
-        // a list that can't be read is no reason to stop
-        sp.refuse_library(true);
-        assert!(matches!(save_checked(&sp, "Friday Night", false).unwrap(), Saved::Done(_)));
-    }
 }

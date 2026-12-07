@@ -22,19 +22,23 @@ use super::favourites::Favourites;
 use super::queue::QueuePanel;
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
+use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
-use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
+use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
+use crate::app::auto::{self, Channel, Handle};
+use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
-use crate::app::ports::{Served, Speaker};
+use crate::app::ports::{Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
+use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 pub enum Leave {
@@ -110,14 +114,40 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The rules for switching profiles by themselves, and the form for a new one.
+    auto_file: AutoFile,
+    auto_trigger: Trigger,
+    auto_from: String,
+    auto_to: String,
+    auto_profile: String,
+    /// Switches profiles by itself while the window is open; stopping it puts the sound back.
+    autopilot: Option<Handle>,
+    /// Another sonostune runs the loop for this room: this window shows its switch as off and
+    /// doesn't try again until the switch is pressed. The switch in the file is left alone.
+    auto_refused: bool,
+    /// A loop that was switched off and is still putting the sound back on its own thread.
+    retiring: Option<Receiver<()>>,
+    auto_say: Sender<Result<String, String>>,
+    auto_store: FileStore,
+    /// Of the rules file when we last read it, and when we last looked.
+    auto_version: u64,
+    auto_checked: Instant,
     scroll: Option<f32>,
     #[cfg(feature = "measure")]
     room: super::room::Room,
 }
 
+/// The loop of a room we left: the next window waits for it to finish putting the sound back.
+static LAST_LOOP: std::sync::Mutex<Option<Receiver<()>>> = std::sync::Mutex::new(None);
+
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // the window stays free: the loop puts the sound back on its own thread
+        let leaving = self.autopilot.take().map(Handle::release).or_else(|| self.retiring.take());
+        if let (Some(rx), Ok(mut last)) = (leaving, LAST_LOOP.lock()) {
+            *last = Some(rx);
+        }
     }
 }
 
@@ -137,6 +167,15 @@ impl Session {
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
+        let auto_say = status_tx.clone();
+        // nothing runs, and nothing is said, for someone who never switched it on
+        // a loop from the room we just left may still be putting its sound back: wait for it first
+        let after = LAST_LOOP.lock().ok().and_then(|mut l| l.take());
+        let (autopilot, retiring) = if FileStore::open().load_auto().is_ok_and(|f| f.on) {
+            (launch_autopilot(&sp, &live, &auto_say, ctx, after), None)
+        } else {
+            (None, after)
+        };
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
@@ -182,7 +221,10 @@ impl Session {
                 // the list that is playing, asked about once a second
                 let mut list: Option<ListPlayer> = None;
                 // lists in the speaker's queue that we keep serving; each is asked about once a second too
-                let mut queues: Vec<QueuePlayer> = Vec::new();
+                // each with the room it was sent to: the one that leads the group, when the room we picked is a member
+                let mut queues: Vec<(QueuePlayer, Arc<UpnpSpeaker>)> = Vec::new();
+                // the room the list plays on, which is watched and stopped
+                let mut list_sp = sp.clone();
                 let mut asked = Instant::now();
                 loop {
                     let cmd = if list.is_some() || !queues.is_empty() {
@@ -201,10 +243,10 @@ impl Session {
                         if asked.elapsed() >= Duration::from_secs(1) {
                             asked = Instant::now();
                             if let Some(l) = list.as_mut() {
-                                let step = l.poll(&*sp, &LocalServer, Instant::now());
+                                let step = l.poll(&*list_sp, &LocalServer, Instant::now());
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                             }
-                            poll_queues(&mut queues, &sp, &sharing, &status_tx, &ctx);
+                            poll_queues(&mut queues, &sharing, &status_tx, &ctx);
                         }
                         continue;
                     };
@@ -215,39 +257,43 @@ impl Session {
                             listing.store(false, Ordering::SeqCst);
                             let started = playlist::load(&path, None).and_then(|found| {
                                 let left = found.left_out();
-                                ListPlayer::start(&*sp, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left))
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                                ListPlayer::start(&*lead, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left, lead, together))
                             });
-                            started.map(|(l, first, left)| {
-                                list = Some(l);
+                            started.map(|(l, first, left, lead, together)| {
+                                (list, list_sp) = (Some(l), lead);
                                 listing.store(true, Ordering::SeqCst);
                                 asked = Instant::now();
-                                [first.say(), left].into_iter().flatten().collect::<Vec<_>>().join(". ")
+                                [first.say(), left, together].into_iter().flatten().collect::<Vec<_>>().join(". ")
                             })
                         }
                         Cmd::Queue(path, mode, agreed) => playlist::load(&path, None)
                             .and_then(|found| {
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.queue().or_else(|| who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
                                 if mode == Mode::Replace && !agreed {
-                                    if let Some(replacing) = queue::prepare(&*sp, mode, false)? {
+                                    if let Some(replacing) = queue::prepare(&*lead, mode, false)? {
                                         let _ = ask_tx.send(QueueAsk { path: path.clone(), notice: replacing.notice() });
                                         return Ok(None);
                                     }
                                 }
                                 let left = found.left_out();
-                                let q = queue::load(&*sp, &LocalServer, &FileTags, &found.tracks, mode)?;
+                                let q = queue::load(&*lead, &LocalServer, &FileTags, &found.tracks, mode)?;
                                 let said = q.started();
                                 if mode == Mode::Replace {
                                     // the queue is ours now: what played before is gone, and so are the old lists
                                     (serving, list, queues) = (None, None, Vec::new());
                                     listing.store(false, Ordering::SeqCst);
                                 }
-                                queues.push(q);
+                                queues.push((q, lead));
                                 sharing.store(queues.len(), Ordering::SeqCst);
                                 asked = Instant::now();
-                                Ok(Some([Some(said), left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
+                                Ok(Some([Some(said), together, left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
                             })
                             .map(Option::unwrap_or_default),
                         Cmd::StopSharing => {
-                            let said = queues.iter_mut().map(QueuePlayer::stop_sharing).next();
+                            let said = queues.iter_mut().map(|(q, _)| q.stop_sharing()).next();
                             queues.clear();
                             sharing.store(0, Ordering::SeqCst);
                             Ok(said.unwrap_or_default())
@@ -255,7 +301,7 @@ impl Session {
                         Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
                             Some(l) => {
                                 let now = Instant::now();
-                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*sp, &LocalServer, now) } else { l.previous(&*sp, &LocalServer, now) };
+                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*list_sp, &LocalServer, now) } else { l.previous(&*list_sp, &LocalServer, now) };
                                 asked = Instant::now();
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                                 continue;
@@ -270,11 +316,14 @@ impl Session {
                             .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
-                        Cmd::Play(path) => play_file(&*sp, &LocalServer, &path).map(|served| {
-                            list = None;
-                            listing.store(false, Ordering::SeqCst);
-                            serving = Some(served);
-                            format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+                        Cmd::Play(path) => direct(&sp).and_then(|(lead, who)| {
+                            play_file(&*lead, &LocalServer, &path).map(|served| {
+                                list = None;
+                                listing.store(false, Ordering::SeqCst);
+                                serving = Some(served);
+                                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                who.playing(&name).unwrap_or_else(|| format!("playing {name}"))
+                            })
                         }),
                     };
                     let _ = status_tx.send(res.map_err(|e| e.to_string()));
@@ -313,6 +362,18 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            auto_file: FileStore::open().load_auto().unwrap_or_default(),
+            auto_version: FileStore::open().auto_version(),
+            auto_checked: Instant::now(),
+            auto_store: FileStore::open(),
+            auto_say,
+            auto_trigger: Trigger::Tv,
+            auto_from: String::new(),
+            auto_to: String::new(),
+            auto_profile: String::new(),
+            autopilot,
+            auto_refused: false,
+            retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
@@ -328,6 +389,16 @@ impl Session {
         return self.room.running();
         #[cfg(not(feature = "measure"))]
         false
+    }
+
+    /// The window is closing: put the sound back first, and wait a moment for that.
+    pub fn finish_automatic(&self) {
+        if let Some(h) = &self.autopilot {
+            h.finish();
+        }
+        if let Some(r) = &self.retiring {
+            let _ = r.recv_timeout(Duration::from_secs(4));
+        }
     }
 
     pub fn stop_measuring_then_close(&mut self) {
@@ -473,6 +544,7 @@ impl Session {
                 self.eq(ui);
                 self.modes(ui);
                 self.profiles(ui);
+                self.automatic(ui);
                 self.favourites.ui(ui);
                 self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
@@ -483,9 +555,14 @@ impl Session {
             if let Some(st) = &self.state {
                 self.room.ui(ui, &self.sp, st);
             }
+            #[cfg(feature = "measure")]
+            if self.room.take_wanted() {
+                self.start_measuring(&ctx);
+            }
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
 
+        self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
     }
@@ -744,6 +821,158 @@ impl Session {
         });
     }
 
+    /// Read the rules again when the file changed (looking once a second), and run the loop
+    /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
+    fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
+        // a measurement owns the room: the loop starts again once it is over
+        if self.measuring() || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.auto_checked = Instant::now();
+        let version = self.auto_store.auto_version();
+        if force || version != self.auto_version {
+            self.auto_version = version;
+            self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+        }
+        // another sonostune runs the loop for this room: say so (the loop did) and leave the switch off
+        if self.autopilot.as_ref().is_some_and(|h| h.refused()) {
+            self.auto_refused = true;
+            self.autopilot = None;
+        }
+        // the old loop is still putting the sound back: wait for it before a new one switches anything
+        if let Some(r) = &self.retiring {
+            match r.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                    return;
+                }
+                _ => self.retiring = None,
+            }
+        }
+        match (self.auto_file.on, self.autopilot.is_some()) {
+            (false, false) => self.auto_refused = false,
+            (true, false) if self.auto_refused => {}
+            (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx, None),
+            (false, true) => {
+                if let Some(h) = self.autopilot.take() {
+                    // the loop puts the sound back on its own thread; the window stays free
+                    if h.switched() {
+                        self.status = Some(Status::action(Ok("Putting the sound back...".into())));
+                    }
+                    self.retiring = Some(h.release());
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// "play the noise": stop our own automatic loop (it puts the sound back as it ends), and let the
+    /// measurement take the room once that is done. The loop starts again after the measurement.
+    #[cfg(feature = "measure")]
+    fn start_measuring(&mut self, ctx: &egui::Context) {
+        let ending = match self.autopilot.take() {
+            Some(h) => {
+                if h.switched() {
+                    self.status = Some(Status::action(Ok("Putting the sound back before measuring...".into())));
+                }
+                Some(h.release())
+            }
+            None => self.retiring.take(),
+        };
+        self.room.start(ctx, &self.sp, ending);
+    }
+
+    fn automatic(&mut self, ui: &mut egui::Ui) {
+        section(ui, "automatic profiles", Some(mono("only while sonostune is open")));
+        let caps = self.mirror.caps;
+        let mut result: Option<crate::R<String>> = None;
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().cloned());
+        if self.auto_profile.is_empty() {
+            self.auto_profile = names[0].clone();
+        }
+        let on = self.auto_file.on && !self.auto_refused;
+        ui.horizontal_wrapped(|ui| {
+            if toggle(ui, if on { "on" } else { "off" }, on)
+                .on_hover_text("Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.")
+                .clicked()
+            {
+                // pressing it is a new try, here
+                self.auto_refused = false;
+                result = Some(auto::set_switch(&self.auto_store, !on));
+            }
+            ui.label(mono(if on { "following the rules" } else { "not switching" }));
+        });
+        if self.auto_file.rules.is_empty() {
+            ui.label(RichText::new("No rules yet. Pick what to listen to, a profile, and press add.").color(PAPER));
+        }
+        let mut remove = None;
+        for (i, r) in self.auto_file.rules.iter().enumerate() {
+            let never = r.not_applicable(&caps);
+            ui.horizontal_wrapped(|ui| {
+                let text = RichText::new(format!("{}. {}", i + 1, r.says())).color(if never.is_some() { MUTED } else { PAPER });
+                ui.label(text);
+                if let Some(why) = never {
+                    ui.label(mono("never fires")).on_hover_text(why);
+                }
+                if toggle(ui, "remove", false).clicked() {
+                    remove = Some((i + 1).to_string());
+                }
+            });
+        }
+        if let Some(n) = remove {
+            result = Some(auto::remove(&self.auto_store, &n));
+        }
+        // only what this speaker has: no TV choice without a TV input, no line-in without one
+        let options: Vec<Trigger> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any]
+            .into_iter()
+            .filter(|t| match t {
+                Trigger::Tv => caps.tv,
+                Trigger::LineIn => caps.line_in,
+                _ => true,
+            })
+            .collect();
+        if !options.contains(&self.auto_trigger) {
+            self.auto_trigger = Trigger::Music;
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("when"));
+            for t in &options {
+                if toggle(ui, t.word(), self.auto_trigger == *t).clicked() {
+                    self.auto_trigger = *t;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(mono("between"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("22:00").desired_width(54.0));
+            ui.label(mono("and"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("07:00").desired_width(54.0));
+            ui.label(mono("(both, or leave empty)"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("use"));
+            for n in &names {
+                if toggle(ui, n, self.auto_profile == *n).clicked() {
+                    self.auto_profile = n.clone();
+                }
+            }
+        });
+        if toggle(ui, "add rule", false).on_hover_text("Rules are tried from the top. The first that fits wins.").clicked() {
+            result = Some(auto::add_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
+            if result.as_ref().is_some_and(|r| r.is_ok()) {
+                self.auto_from.clear();
+                self.auto_to.clear();
+            }
+        }
+        if let Some(r) = result {
+            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
+            self.sync_auto(ui.ctx(), true);
+        }
+    }
+
     /// The question before a queue is replaced: the old one can't be put back.
     fn replace_dialog(&mut self, ctx: &egui::Context) {
         let Some(ask) = &self.asking else { return };
@@ -827,10 +1056,18 @@ impl Session {
     }
 }
 
+/// The speaker to ask to play something directly: the room that leads the
+/// group when `sp` plays together with others (asking a member would take it
+/// out of the group), else `sp` itself. With who plays, for the line to say.
+pub(super) fn direct(sp: &Arc<UpnpSpeaker>) -> crate::R<(Arc<UpnpSpeaker>, Lead)> {
+    let (lead, who) = leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?;
+    Ok(if lead.player() == sp.player() { (sp.clone(), who) } else { (Arc::new(lead), who) })
+}
+
 /// Ask each list in the speaker's queue what it sees; one that is over is dropped (and stops being served).
-fn poll_queues(queues: &mut Vec<QueuePlayer>, sp: &UpnpSpeaker, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
+fn poll_queues(queues: &mut Vec<(QueuePlayer, Arc<UpnpSpeaker>)>, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
     let mut said = Vec::new();
-    queues.retain_mut(|q| match q.poll(sp) {
+    queues.retain_mut(|(q, sp)| match q.poll(&**sp) {
         Ok(step) => {
             said.extend(q.say(&step).map(Ok));
             !step.is_over()
@@ -867,6 +1104,24 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
         let _ = status.send(m);
         ctx.request_repaint();
     }
+}
+
+/// The loop that switches profiles, if the switch is on.
+fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
+    let (wake_tx, wake_rx) = channel::<()>();
+    live.wake_on(wake_tx);
+    let (say, ctx) = (say.clone(), ctx.clone());
+    Handle::start_when_on(
+        sp.clone(),
+        Arc::new(FileStore::open()),
+        Box::new(Channel::new(wake_rx, live.pace())),
+        Arc::new(LocalWall::new()),
+        Box::new(move |m| {
+            let _ = say.send(Ok(m));
+            ctx.request_repaint();
+        }),
+        after,
+    )
 }
 
 fn saved_profiles() -> Vec<String> {

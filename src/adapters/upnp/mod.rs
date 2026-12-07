@@ -14,4 +14,4 @@ pub mod xml;
 
 pub use discovery::UpnpNetwork;
 pub use events::UpnpEvents;
-pub use speaker::UpnpSpeaker;
+pub use speaker::{leading, UpnpSpeaker};
