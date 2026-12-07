@@ -39,13 +39,13 @@ pub fn decode_mono(path: &Path, max_secs: f64) -> R<(Vec<f32>, u32)> {
     )?;
     let track = format
         .default_track(TrackType::Audio)
-        .ok_or("there is no audio in that file")?;
+        .ok_or("there is no audio in that file. Try an MP3, FLAC, WAV or M4A file.")?;
     let track_id = track.id;
     let params = track
         .codec_params
         .as_ref()
         .and_then(|p| p.audio())
-        .ok_or("there is no audio in that file")?;
+        .ok_or("there is no audio in that file. Try an MP3, FLAC, WAV or M4A file.")?;
     let sr = params.sample_rate.unwrap_or(44100);
     let limit = (max_secs * f64::from(sr)) as usize;
     let mut decoder = symphonia::default::get_codecs()
@@ -71,7 +71,7 @@ pub fn decode_mono(path: &Path, max_secs: f64) -> R<(Vec<f32>, u32)> {
         }
     }
     if out.is_empty() {
-        return Err("couldn't read any audio from that file".into());
+        return Err("couldn't read any audio from that file. Try an MP3, FLAC, WAV or M4A file.".into());
     }
     out.truncate(limit);
     Ok((out, sr))
