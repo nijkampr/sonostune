@@ -18,6 +18,7 @@ pub const RENDER: Service = ("/MediaRenderer/RenderingControl/Control", "Renderi
 pub const DEVICE: Service = ("/DeviceProperties/Control", "DeviceProperties");
 pub const AVT: Service = ("/MediaRenderer/AVTransport/Control", "AVTransport");
 pub const ALARM: Service = ("/AlarmClock/Control", "AlarmClock");
+pub const CONTENT: Service = ("/MediaServer/ContentDirectory/Control", "ContentDirectory");
 pub const TOPOLOGY: Service = ("/ZoneGroupTopology/Control", "ZoneGroupTopology");
 
 pub const CONNECT: Duration = Duration::from_secs(3);

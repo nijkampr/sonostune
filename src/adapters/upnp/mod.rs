@@ -5,6 +5,7 @@ pub mod alarms;
 pub mod discovery;
 pub mod events;
 pub mod http;
+pub mod library;
 pub mod now;
 pub mod speaker;
 pub mod xml;

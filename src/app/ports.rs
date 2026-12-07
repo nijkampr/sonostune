@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::alarm::{Alarm, AlarmList};
+use crate::domain::library::Page;
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
 
@@ -55,6 +56,24 @@ pub trait Speaker: Send + Sync {
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
     fn sleep_timer(&self) -> R<Option<Duration>>;
+    /// A list the speaker keeps itself, one page at a time: "FV:2" (the Sonos
+    /// favourites), "SQ:" (the Sonos playlists) or "Q:0" (the queue).
+    fn browse(&self, _id: &str, _start: usize, _count: usize) -> R<Page> {
+        Err("this speaker can't list its music".into())
+    }
+    /// Point the speaker at something and start it. A refusal is put in plain words.
+    fn play_media(&self, item: &Media) -> R<()> {
+        self.set_media(item)?;
+        self.play()
+    }
+    /// Empty the speaker's queue.
+    fn clear_queue(&self) -> R<()> {
+        Err("this speaker can't change its queue".into())
+    }
+    /// Add an address (a playlist, an album, a song) to the end of the queue.
+    fn add_to_queue(&self, _item: &Media) -> R<()> {
+        Err("this speaker can't change its queue".into())
+    }
 }
 
 /// The alarms the speakers share. Every speaker in the house keeps the same
