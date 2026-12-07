@@ -5,6 +5,7 @@
 pub mod auto;
 pub mod alarm;
 pub mod format;
+pub mod library;
 pub mod now;
 pub mod player;
 pub mod profile;

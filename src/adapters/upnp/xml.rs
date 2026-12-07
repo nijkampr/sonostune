@@ -14,6 +14,11 @@ pub fn unescape(s: &str) -> String {
 
 /// The text inside the first `<name>...</name>` (attributes tolerated), unescaped.
 pub fn tag(xml: &str, name: &str) -> Option<String> {
+    tag_raw(xml, name).map(unescape)
+}
+
+/// Like `tag`, but the text as written, not unescaped.
+pub fn tag_raw<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let plain = format!("<{name}>");
     let attr = format!("<{name} ");
     let (si, off) = match xml.find(&plain) {
@@ -25,7 +30,7 @@ pub fn tag(xml: &str, name: &str) -> Option<String> {
     };
     let rest = &xml[si + off..];
     let end = rest.find(&format!("</{name}>"))?;
-    Some(unescape(&rest[..end]))
+    Some(&rest[..end])
 }
 
 /// Every opening `<name ...>` tag, attributes and all.

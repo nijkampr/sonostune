@@ -55,6 +55,16 @@ pub struct FakeSpeaker {
     refuse_alarm_changes: AtomicBool,
     cut_alarms: AtomicBool,
     fail_alarm_rooms: AtomicBool,
+    /// What the speaker lists under each id ("FV:2", "SQ:").
+    library: Mutex<BTreeMap<String, Vec<crate::domain::library::Entry>>>,
+    /// Items added to the queue with their own metadata.
+    items: Mutex<Vec<Media>>,
+    /// The most it lists in one answer.
+    page_limit: Mutex<usize>,
+    /// How many Browse calls were made, as (id, start, count).
+    browses: Mutex<Vec<(String, usize, usize)>>,
+    refuse_library: AtomicBool,
+    refuse_queue: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -117,6 +127,12 @@ impl FakeSpeaker {
             refuse_alarm_changes: AtomicBool::new(false),
             cut_alarms: AtomicBool::new(false),
             fail_alarm_rooms: AtomicBool::new(false),
+            library: Mutex::new(BTreeMap::new()),
+            items: Mutex::new(Vec::new()),
+            page_limit: Mutex::new(usize::MAX),
+            browses: Mutex::new(Vec::new()),
+            refuse_library: AtomicBool::new(false),
+            refuse_queue: AtomicBool::new(false),
         }
     }
     /// Put `n` tracks of someone else's in the queue already.
@@ -235,6 +251,29 @@ impl FakeSpeaker {
         }
         Ok(())
     }
+    /// What the speaker lists under `id` (like "FV:2").
+    /// What went into the queue as whole items, with the metadata they came with.
+    pub fn queued_items(&self) -> Vec<Media> {
+        self.items.lock().unwrap().clone()
+    }
+    pub fn put_library(&self, id: &str, entries: Vec<crate::domain::library::Entry>) {
+        self.library.lock().unwrap().insert(id.into(), entries);
+    }
+    /// It lists at most this many in one answer, like a speaker with a long list.
+    pub fn list_at_most(&self, n: usize) {
+        *self.page_limit.lock().unwrap() = n;
+    }
+    pub fn browses(&self) -> Vec<(String, usize, usize)> {
+        self.browses.lock().unwrap().clone()
+    }
+    /// The speaker answers no to listing its music.
+    pub fn refuse_library(&self, on: bool) {
+        self.refuse_library.store(on, Ordering::SeqCst)
+    }
+    /// The speaker answers no to queue changes and to starting what it listed.
+    pub fn refuse_queue(&self, on: bool) {
+        self.refuse_queue.store(on, Ordering::SeqCst)
+    }
     /// Change what the speaker says is playing.
     pub fn set_now(&self, now: NowPlaying) {
         *self.now.lock().unwrap() = now;
@@ -303,6 +342,23 @@ impl FakeSpeaker {
 impl Speaker for FakeSpeaker {
     fn player(&self) -> &Player {
         &self.player
+    }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> {
+        self.browses.lock().unwrap().push((id.into(), start, count));
+        if self.refuse_library.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        let all: Vec<crate::domain::library::Entry> = self.library.lock().unwrap().get(id).cloned().unwrap_or_default();
+        let n = count.min(*self.page_limit.lock().unwrap());
+        let entries: Vec<_> = all.iter().skip(start).take(n).cloned().collect();
+        Ok(crate::domain::library::Page { returned: entries.len(), total: all.len(), entries })
+    }
+    fn play_media(&self, item: &Media) -> R<()> {
+        if self.refuse_queue.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        self.set_media(item)?;
+        self.play()
     }
     fn read(&self) -> R<State> {
         if self.fail_next_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
@@ -475,6 +531,15 @@ impl QueueSpeaker for FakeSpeaker {
         }
         self.queue.lock().unwrap().extend_from_slice(items);
         self.queue_log.lock().unwrap().push(format!("add {}", items.len()));
+        Ok(())
+    }
+    fn add_item_to_queue(&self, item: &Media) -> R<()> {
+        if self.refuse_queue.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        self.queue.lock().unwrap().push(QueueEntry { uri: item.uri.clone(), info: TrackInfo::default() });
+        self.items.lock().unwrap().push(item.clone());
+        self.queue_log.lock().unwrap().push(format!("add item {}", item.uri));
         Ok(())
     }
     fn play_queue(&self) -> R<()> {

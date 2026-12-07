@@ -18,6 +18,7 @@ use std::time::Duration;
 use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
+use sonostune::app::favourites::{self, Started};
 use sonostune::app::live::{Clock, Watcher, NO_LIVE, SAFETY};
 use sonostune::app::playback::{self, Action};
 use sonostune::adapters::fileserver::LocalServer;
@@ -276,7 +277,7 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     let body = String::from_utf8_lossy(&body).to_string();
 
     // the request line and SOAP header of each alarm call, so a test can see the control path and service used
-    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm") {
+    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm" | "Browse" | "AddURIToQueue" | "RemoveAllTracksFromQueue") {
         store.lock().unwrap().insert(format!("req:{action}"), format!("{} | {}", line.trim(), soap_header));
     }
     if !action.is_empty() {
@@ -378,10 +379,50 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             String::new()
         }
         "SetAVTransportURI" => {
+            s.insert("last:SetAVTransportURI".into(), body.to_string());
             let uri = unescape(&arg("CurrentURI")?);
             s.insert("TrackURI".into(), uri.clone());
             s.insert("TransportState".into(), "STOPPED".into());
             put(s, "MediaURI", uri)
+        }
+        // the speaker's own lists, one entry per line under "lib:<id>"; "Q:0" is the queue, of which only the size is kept
+        "Browse" if s.contains_key("refuse:Browse") => return Err(701),
+        "Browse" => {
+            let id = unescape(&arg("ObjectID")?);
+            s.insert("body:Browse".into(), body.to_string());
+            let log = s.entry("bodies:Browse".into()).or_default();
+            log.push_str(body);
+            log.push('\n');
+            if id == "Q:0" {
+                return Ok(format!(
+                    "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
+                    s.get("QueueSize").cloned().unwrap_or_else(|| "0".into())
+                ));
+            }
+            let (start, count): (usize, usize) = (arg("StartingIndex")?.parse().map_err(|_| 402u16)?, arg("RequestedCount")?.parse().map_err(|_| 402u16)?);
+            let all: Vec<String> = s.get(&format!("lib:{id}")).map(|v| v.lines().map(str::to_string).collect()).unwrap_or_default();
+            let page: Vec<&String> = all.iter().skip(start).take(count.min(s.get("pagemax").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX))).collect();
+            let items: String = page.iter().map(|i| i.as_str()).collect();
+            let didl = format!(
+                r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">{items}</DIDL-Lite>"#
+            );
+            format!("<Result>{}</Result><NumberReturned>{}</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>", escape(&didl), page.len(), all.len())
+        }
+        "RemoveAllTracksFromQueue" if s.contains_key("refuse:RemoveAllTracksFromQueue") => return Err(701),
+        "RemoveAllTracksFromQueue" => {
+            log_queue(s, action, body, 0);
+            s.insert("cleared".into(), "1".into());
+            put(s, "QueueSize", "0".into())
+        }
+        "AddURIToQueue" if s.contains_key("refuse:AddURIToQueue") => return Err(800),
+        "AddURIToQueue" | "AddMultipleURIsToQueue" => {
+            let n: usize = if action == "AddURIToQueue" { 1 } else { arg("NumberOfURIs")?.parse().map_err(|_| 402u16)? };
+            if action == "AddURIToQueue" {
+                s.insert("last:AddURIToQueue".into(), body.to_string());
+            }
+            log_queue(s, action, body, n);
+            let size: usize = s.get("QueueSize").and_then(|v| v.parse().ok()).unwrap_or(0);
+            put(s, "QueueSize", (size + n).to_string())
         }
         "Play" if s.contains_key("refuse:Play") => return Err(701),
         "Play" => put(s, "TransportState", "PLAYING".into()),
@@ -409,24 +450,6 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             put(s, "SleepTimer", wanted)
         }
         "GetRemainingSleepTimerDuration" => format!("<RemainingSleepTimerDuration>{}</RemainingSleepTimerDuration>", get(s, "SleepTimer")?),
-        // the speaker's queue: sizes and calls are kept for the tests to read
-        "Browse" => {
-            s.insert("body:Browse".into(), body.to_string());
-            format!(
-            "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
-            s.get("QueueSize").cloned().unwrap_or_else(|| "0".into())
-            )
-        }
-        "RemoveAllTracksFromQueue" => {
-            log_queue(s, action, body, 0);
-            put(s, "QueueSize", "0".into())
-        }
-        "AddURIToQueue" | "AddMultipleURIsToQueue" => {
-            let n: usize = if action == "AddURIToQueue" { 1 } else { arg("NumberOfURIs")?.parse().map_err(|_| 402u16)? };
-            log_queue(s, action, body, n);
-            let size: usize = s.get("QueueSize").and_then(|v| v.parse().ok()).unwrap_or(0);
-            put(s, "QueueSize", (size + n).to_string())
-        }
         "ListAlarms" if s.contains_key("refuse:ListAlarms") => return Err(701),
         "ListAlarms" => format!(
             "<CurrentAlarmList>{}</CurrentAlarmList><CurrentAlarmListVersion>RINCON_FAKE01400:7</CurrentAlarmListVersion>",
@@ -1775,6 +1798,168 @@ mod live_updates {
         assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
         assert_eq!(f.live_subs(), 0, "and it says goodbye");
     }
+}
+
+// ---- Sonos favourites and playlists (ContentDirectory) ----
+
+/// A favourite the way the speaker lists it: its own item, with what it points at escaped inside r:resMD.
+fn fav_item(n: usize, title: &str, res: &str, class: &str) -> String {
+    let md = format!(
+        r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="R:{n}" parentID="-1" restricted="true"><dc:title>{}</dc:title><upnp:class>{class}</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc></item></DIDL-Lite>"#,
+        escape(title)
+    );
+    format!(
+        r#"<item id="FV:2/{n}" parentID="FV:2" restricted="false"><dc:title>{}</dc:title><upnp:class>object.itemobject.item.sonos-favorite</upnp:class><res protocolInfo="x:*:*:*">{}</res><r:type>shortcut</r:type><r:description>TuneIn</r:description><r:resMD>{}</r:resMD></item>"#,
+        escape(title),
+        escape(res),
+        escape(&md)
+    )
+}
+
+const RADIO: &str = "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=0";
+const SPOTIFY: &str = "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a37i9?sid=9&flags=8300&sn=3";
+
+fn stocked() -> Fake {
+    let fake = Fake::start();
+    let items = [
+        fav_item(1, "Radio 2", RADIO, "object.item.audioItem.audioBroadcast"),
+        fav_item(2, "Today's Top Hits & more", SPOTIFY, "object.container.playlistContainer"),
+    ];
+    fake.set("lib:FV:2", &items.join("\n"));
+    fake.set(
+        "lib:SQ:",
+        "<container id=\"SQ:5\" parentID=\"SQ:\" restricted=\"true\"><dc:title>Friday</dc:title><upnp:class>object.container.playlistContainer</upnp:class><res protocolInfo=\"file:*:audio/mpegurl:*\">file:///jffs/settings/savedqueues.rsq#5</res></container>",
+    );
+    fake
+}
+
+#[test]
+fn the_favourites_are_asked_for_the_way_the_speaker_wants_and_read_back_whole() {
+    let fake = stocked();
+    let sp = fake.speaker();
+    let list = favourites::favourites(&sp).unwrap();
+    assert_eq!(list.iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Radio 2", "Today's Top Hits & more"]);
+    assert_eq!(list[0].uri, RADIO);
+    assert_eq!(list[0].kind.label(), "radio");
+    assert_eq!(list[1].kind.label(), "playlist");
+    assert!(list[0].meta.contains("<dc:title>Radio 2</dc:title>") && list[0].meta.contains("SA_RINCON65031_"));
+
+    let req = fake.get("req:Browse");
+    assert!(req.starts_with("POST /MediaServer/ContentDirectory/Control HTTP/1.1"), "{req}");
+    assert!(req.contains("urn:schemas-upnp-org:service:ContentDirectory:1#Browse"), "{req}");
+    let body = fake.get("bodies:Browse");
+    for want in [
+        "<ObjectID>FV:2</ObjectID>",
+        "<BrowseFlag>BrowseDirectChildren</BrowseFlag>",
+        "<Filter>dc:title,res,dc:creator,upnp:artist,upnp:album,upnp:albumArtURI</Filter>",
+        "<StartingIndex>0</StartingIndex>",
+        "<RequestedCount>100</RequestedCount>",
+        "<SortCriteria></SortCriteria>",
+    ] {
+        assert!(body.contains(want), "{want} missing in {body}");
+    }
+    assert_eq!(favourites::playlists(&sp).unwrap()[0].title, "Friday");
+    assert!(fake.get("bodies:Browse").contains("<ObjectID>SQ:</ObjectID>"));
+}
+
+#[test]
+fn a_long_list_is_read_page_by_page_from_where_the_speaker_stopped() {
+    let fake = Fake::start();
+    let items: Vec<String> = (0..230).map(|n| fav_item(n, &format!("Station {n}"), &format!("x-sonosapi-stream:s{n}?sid=1&flags=2"), "object.item.audioItem.audioBroadcast")).collect();
+    fake.set("lib:FV:2", &items.join("\n"));
+    fake.set("pagemax", "40");
+    let list = favourites::favourites(&fake.speaker()).unwrap();
+    assert_eq!(list.len(), 230);
+    assert_eq!(list[229].title, "Station 229");
+    let starts: Vec<String> = fake.get("bodies:Browse").lines().map(|l| inner(l, "StartingIndex").unwrap()).collect();
+    assert_eq!(starts, ["0", "40", "80", "120", "160", "200"]);
+}
+
+#[test]
+fn a_radio_favourite_is_started_with_its_own_address_and_description() {
+    let fake = stocked();
+    let sp = fake.speaker();
+    fake.set("QueueSize", "1");
+    let list = favourites::favourites(&sp).unwrap();
+    assert_eq!(favourites::start(&sp, &list[0], false).unwrap(), Started::Playing, "a station loses nothing, so it isn't asked about the queue");
+    let sent = fake.get("last:SetAVTransportURI");
+    assert_eq!(inner(&sent, "CurrentURI").map(|u| unescape(&u)).as_deref(), Some(RADIO));
+    assert_eq!(inner(&sent, "CurrentURIMetaData").map(|m| unescape(&m)).as_deref(), Some(list[0].meta.as_str()), "the description goes back exactly as listed");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(fake.get("cleared"), "", "the queue was not touched");
+    assert_eq!(fake.get("last:AddURIToQueue"), "");
+    assert_eq!(fake.get("QueueSize"), "1");
+}
+
+#[test]
+fn a_spotify_playlist_asks_before_replacing_the_queue_then_goes_in_and_plays() {
+    let fake = stocked();
+    let sp = fake.speaker();
+    fake.set("QueueSize", "2");
+    let list = favourites::favourites(&sp).unwrap();
+    let Started::Replaces(r) = favourites::start(&sp, &list[1], false).unwrap() else { panic!("two songs would go, so it must ask") };
+    assert_eq!((r.room.as_str(), r.tracks), ("Fake Room", 2));
+    assert!(fake.get("bodies:Browse").contains("<ObjectID>Q:0</ObjectID>"));
+    assert_eq!(fake.get("cleared"), "", "nothing changed while it waited");
+    assert_eq!(fake.get("last:AddURIToQueue"), "");
+
+    assert_eq!(favourites::start(&sp, &list[1], true).unwrap(), Started::Playing);
+    assert_eq!(fake.get("cleared"), "1");
+    let added = fake.get("last:AddURIToQueue");
+    assert!(added.contains("<InstanceID>0</InstanceID>"), "{added}");
+    assert_eq!(inner(&added, "EnqueuedURI").map(|u| unescape(&u)).as_deref(), Some(SPOTIFY));
+    assert_eq!(inner(&added, "EnqueuedURIMetaData").map(|m| unescape(&m)).as_deref(), Some(list[1].meta.as_str()));
+    assert!(added.contains("<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>") && added.contains("<EnqueueAsNext>0</EnqueueAsNext>"), "{added}");
+    assert!(fake.get("req:AddURIToQueue").contains("/MediaRenderer/AVTransport/Control"));
+    let sent = fake.get("last:SetAVTransportURI");
+    assert_eq!(inner(&sent, "CurrentURI").as_deref(), Some("x-rincon-queue:RINCON_FAKE01400#0"));
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(fake.get("QueueSize"), "1", "only the playlist is left");
+}
+
+#[test]
+fn a_sonos_playlist_is_queued_with_its_own_entry_as_the_description() {
+    let fake = stocked();
+    let sp = fake.speaker();
+    let list = favourites::playlists(&sp).unwrap();
+    assert_eq!(favourites::start(&sp, &list[0], false).unwrap(), Started::Playing, "an empty queue loses nothing");
+    let added = fake.get("last:AddURIToQueue");
+    assert_eq!(inner(&added, "EnqueuedURI").as_deref(), Some("file:///jffs/settings/savedqueues.rsq#5"));
+    let meta = unescape(&inner(&added, "EnqueuedURIMetaData").unwrap());
+    assert!(meta.starts_with("<DIDL-Lite ") && meta.contains("<container id=\"SQ:5\"") && meta.ends_with("</DIDL-Lite>"), "{meta}");
+}
+
+#[test]
+fn a_playlist_in_a_room_that_follows_another_is_refused_and_the_queue_is_left() {
+    let fake = stocked();
+    let sp = fake.speaker();
+    fake.set("QueueSize", "3");
+    fake.set("Layout", &layout(&fake.addr, true).replace(r#"Coordinator="RINCON_FAKE01400""#, r#"Coordinator="RINCON_OTHER""#));
+    let list = favourites::playlists(&sp).unwrap();
+    let e = favourites::start(&sp, &list[0], true).unwrap_err().to_string();
+    assert!(e.contains("plays together with another room"), "{e}");
+    assert_eq!(fake.get("cleared"), "");
+    assert_eq!(fake.get("QueueSize"), "3");
+}
+
+#[test]
+fn a_refusal_says_what_to_do_and_a_dead_speaker_is_not_a_refusal() {
+    let fake = stocked();
+    let sp = fake.speaker();
+    fake.set("refuse:Browse", "1");
+    assert_eq!(favourites::favourites(&sp).unwrap_err().to_string(), sonostune::adapters::upnp::library::CANT_LIST);
+    fake.unset("refuse:Browse");
+    let list = favourites::favourites(&sp).unwrap();
+    fake.set("refuse:AddURIToQueue", "1");
+    let e = favourites::start(&sp, &list[1], false).unwrap_err().to_string();
+    assert!(e.starts_with("The queue in Fake Room was emptied, but \"Today's Top Hits & more\" didn't go in: "), "{e}");
+    assert!(e.contains(sonostune::adapters::upnp::library::CANT_PLAY) && e.ends_with("Play it again to fill the queue."), "the sign-in hint is there: {e}");
+    fake.unset("refuse:AddURIToQueue");
+    fake.set("refuse:Play", "1");
+    assert_eq!(favourites::start(&sp, &list[0], false).unwrap_err().to_string(), sonostune::adapters::upnp::library::CANT_PLAY);
+    let gone = UpnpSpeaker::new(Player { address: "127.0.0.1:1".into(), uuid: "RINCON_X".into(), room: "Gone".into() });
+    let e = favourites::favourites(&gone).unwrap_err().to_string();
+    assert!(e.contains("can't reach"), "{e}");
 }
 
 mod tuning_save {

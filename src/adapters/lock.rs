@@ -88,7 +88,14 @@ mod tests {
     fn dropping_the_lock_lets_the_next_one_in() {
         let d = dir("release");
         drop(take(&d, "RINCON_A").unwrap().got().unwrap());
-        assert!(take(&d, "RINCON_A").unwrap().got().is_some());
+        // another test may be spawning a child at this very moment, and the child briefly shares our open file
+        let t = std::time::Instant::now();
+        let mut again = take(&d, "RINCON_A").unwrap().got();
+        while again.is_none() && t.elapsed() < std::time::Duration::from_secs(2) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            again = take(&d, "RINCON_A").unwrap().got();
+        }
+        assert!(again.is_some());
         let _ = fs::remove_dir_all(&d);
     }
 

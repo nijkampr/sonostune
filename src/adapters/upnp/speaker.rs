@@ -5,10 +5,12 @@ use std::time::{Duration, Instant};
 
 use super::discovery::{coordinator_of, group_mates, satellites, topology};
 use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, RENDER};
+use super::library;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
 use super::xml::{didl, didl_track, escape, tag};
 use crate::adapters::fileserver::mime_for;
 use crate::app::ports::{QueueSpeaker, Speaker};
+use crate::domain::library::Page;
 use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
@@ -200,6 +202,15 @@ impl QueueSpeaker for UpnpSpeaker {
             self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
         }
         Ok(())
+    }
+
+    fn add_item_to_queue(&self, item: &Media) -> R<()> {
+        let args = format!(
+            "<InstanceID>0</InstanceID><EnqueuedURI>{}</EnqueuedURI><EnqueuedURIMetaData>{}</EnqueuedURIMetaData><DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+            escape(&item.uri),
+            escape(&item.meta)
+        );
+        self.call(AVT, "AddURIToQueue", &args).map(|_| ()).map_err(library::plain_play)
     }
 
     fn play_queue(&self) -> R<()> {
@@ -406,6 +417,20 @@ impl Speaker for UpnpSpeaker {
             Ok(sleep::from_speaker(&left))
         };
         read().map_err(plain_sleep_read)
+    }
+
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Page> {
+        let args = format!(
+            "<ObjectID>{}</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>{}</Filter><StartingIndex>{start}</StartingIndex><RequestedCount>{count}</RequestedCount><SortCriteria></SortCriteria>",
+            escape(id),
+            library::FILTER
+        );
+        let body = self.call(DIRECTORY, "Browse", &args).map_err(library::plain_list)?;
+        library::page(&body)
+    }
+
+    fn play_media(&self, item: &Media) -> R<()> {
+        self.set_media(item).and_then(|_| self.play()).map_err(library::plain_play)
     }
 
     fn grouped_with(&self) -> R<Vec<String>> {
