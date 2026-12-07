@@ -81,7 +81,16 @@ impl FileStore {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, text).map_err(|e| format!("can't write {}: {e}", path.display()).into())
+        // write a copy next to it, then swap it in: a crash or a full disk
+        // halfway never leaves a saved profile empty or cut short
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, text)
+            .and_then(|_| fs::rename(&tmp, &path))
+            .map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                let folder = path.parent().unwrap_or(&path).display();
+                format!("can't save {}: {e}. Check that you can write to {folder} and that the disk isn't full, then try again.", path.display()).into()
+            })
     }
 
     fn profile_path(&self, name: &str) -> R<PathBuf> {
@@ -358,6 +367,13 @@ mod tests {
         let back = again.remembered().unwrap();
         assert_eq!((back.address.as_str(), back.uuid.as_str(), back.room.as_str()), ("192.0.2.49", "RINCON_A", "LivingRoom"));
         assert!(again.save_profile("../escape", &vec![]).is_err());
+
+        // saving again replaces the file whole and leaves no scraps behind
+        let louder = vec![(Setting::Sub, Value::Level(3))];
+        again.save_profile("movie night", &louder).unwrap();
+        assert_eq!(again.load_profile("movie night").unwrap(), Some(louder));
+        let left: Vec<_> = fs::read_dir(again.dir().join("profiles")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["movie night.kv"]);
         assert_eq!(again.load_profile("../escape").unwrap(), None);
         let _ = fs::remove_dir_all(s.dir());
     }
