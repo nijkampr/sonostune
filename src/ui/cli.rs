@@ -299,11 +299,23 @@ enum QueueCmd {
     Remove {
         #[arg(allow_negative_numbers = true)]
         tracks: String,
+        /// Don't ask. The tracks that go are still named
+        #[arg(long)]
+        yes: bool,
+        /// With --yes: the name of the first track you mean. If track N has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
     },
     /// Move a track to another place, for example: queue move 5 to 2
     Move {
         #[arg(num_args = 2..=3, allow_negative_numbers = true, value_names = ["FROM", "to", "TO"])]
         words: Vec<String>,
+        /// Don't ask
+        #[arg(long)]
+        yes: bool,
+        /// With --yes: the name of the track you mean to move. If it has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
     },
     /// Empty the queue. It asks first, because it can't be put back
     Clear {
@@ -315,6 +327,9 @@ enum QueueCmd {
     Save {
         #[arg(required = true, num_args = 1..)]
         name: Vec<String>,
+        /// Don't ask when a playlist with this name exists (a second one is made)
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -692,28 +707,28 @@ fn alarm_table(l: &alarms::Listing) -> String {
 enum QueuePlan {
     List,
     Play(usize),
-    Remove(Block),
-    Move(usize, usize),
+    Remove { block: Block, yes: bool, expect: Option<String> },
+    Move { from: usize, to: usize, yes: bool, expect: Option<String> },
     Clear { yes: bool },
-    Save(String),
+    Save { name: String, yes: bool },
 }
 
 fn queue_plan(action: QueueCmd) -> R<QueuePlan> {
     Ok(match action {
         QueueCmd::List => QueuePlan::List,
         QueueCmd::Play { number } => QueuePlan::Play(pq::parse_number(&number)?),
-        QueueCmd::Remove { tracks } => QueuePlan::Remove(pq::parse_block(&tracks)?),
-        QueueCmd::Move { words } => {
+        QueueCmd::Remove { tracks, yes, expect } => QueuePlan::Remove { block: pq::parse_block(&tracks)?, yes, expect },
+        QueueCmd::Move { words, yes, expect } => {
             let (from, to) = pq::parse_move(&words)?;
-            QueuePlan::Move(from, to)
+            QueuePlan::Move { from, to, yes, expect }
         }
         QueueCmd::Clear { yes } => QueuePlan::Clear { yes },
-        QueueCmd::Save { name } => {
+        QueueCmd::Save { name, yes } => {
             let name = clean_text(&name.join(" "));
             if name.is_empty() {
                 return Err("Give the playlist a name, like: sonostune queue save \"Friday night\"".into());
             }
-            QueuePlan::Save(name)
+            QueuePlan::Save { name, yes }
         }
     })
 }
@@ -736,9 +751,43 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
     match plan {
         QueuePlan::List => print!("{}", queue_table(&queue_edit::read(&sp)?)),
         QueuePlan::Play(n) => println!("{}", queue_edit::play(&sp, &queue_edit::read(&sp)?, n)?),
-        QueuePlan::Remove(block) => println!("{}", queue_edit::remove(&sp, &queue_edit::read(&sp)?, block)?),
-        QueuePlan::Move(from, to) => println!("{}", queue_edit::move_track(&sp, &queue_edit::read(&sp)?, from, to)?),
-        QueuePlan::Save(name) => println!("{}", queue_edit::save(&sp, &name)?),
+        // what goes is shown and asked about first; the speaker also checks the queue is the one we read
+        QueuePlan::Remove { block, yes, expect } => {
+            let snap = queue_edit::read(&sp)?;
+            let question = queue_edit::remove_question(&snap, block)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, block.first, t)?;
+            }
+            if yes || ask(&question) {
+                println!("{}", queue_edit::remove(&sp, &snap, block)?);
+            } else {
+                declined("go ahead without asking");
+            }
+        }
+        QueuePlan::Move { from, to, yes, expect } => {
+            let snap = queue_edit::read(&sp)?;
+            let question = queue_edit::move_question(&snap, from, to)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, from, t)?;
+            }
+            if yes || ask(&question) {
+                println!("{}", queue_edit::move_track(&sp, &snap, from, to)?);
+            } else {
+                declined("go ahead without asking");
+            }
+        }
+        QueuePlan::Save { name, yes } => match queue_edit::save_checked(&sp, &name, yes)? {
+            queue_edit::Saved::Done(said) => println!("{said}"),
+            queue_edit::Saved::NameTaken(question) => {
+                if ask(&question) {
+                    if let queue_edit::Saved::Done(said) = queue_edit::save_checked(&sp, &name, true)? {
+                        println!("{said}");
+                    }
+                } else {
+                    declined("save a second one without asking");
+                }
+            }
+        },
         QueuePlan::Clear { yes } => {
             let e = queue_edit::emptying(&sp)?;
             if e.tracks == 0 {
@@ -746,14 +795,19 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
             } else if yes || ask(&e.question()) {
                 println!("{}", queue_edit::clear(&sp)?);
             } else {
-                println!("Nothing changed.");
-                if !std::io::stdin().is_terminal() {
-                    println!("Add --yes to empty the queue without asking.");
-                }
+                declined("empty the queue without asking");
             }
         }
     }
     Ok(())
+}
+
+/// The question was not answered with yes. In a script (a pipe) nobody could answer, so say how to.
+fn declined(what: &str) {
+    println!("Nothing changed.");
+    if !std::io::stdin().is_terminal() {
+        println!("Add --yes to {what}.");
+    }
 }
 
 /// The queue as lines of text: the number, a marker on the track that plays, the track and its length.
@@ -1704,14 +1758,17 @@ mod tests {
         assert_eq!(plan(&["queue"]).unwrap(), QueuePlan::List);
         assert_eq!(plan(&["queue", "list"]).unwrap(), QueuePlan::List);
         assert_eq!(plan(&["queue", "play", "4"]).unwrap(), QueuePlan::Play(4));
-        assert_eq!(plan(&["queue", "remove", "4"]).unwrap(), QueuePlan::Remove(Block { first: 4, last: 4 }));
-        assert_eq!(plan(&["queue", "remove", "4-6"]).unwrap(), QueuePlan::Remove(Block { first: 4, last: 6 }));
-        assert_eq!(plan(&["queue", "move", "5", "to", "2"]).unwrap(), QueuePlan::Move(5, 2));
-        assert_eq!(plan(&["queue", "move", "5", "2"]).unwrap(), QueuePlan::Move(5, 2));
+        assert_eq!(plan(&["queue", "remove", "4"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "remove", "4-6"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 6 }, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "move", "5", "to", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "move", "5", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "remove", "4", "--yes", "--expect", "So What"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: true, expect: Some("So What".into()) });
+        assert_eq!(plan(&["queue", "move", "5", "to", "2", "--yes", "--expect", "Blue"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: true, expect: Some("Blue".into()) });
+        assert!(Cli::try_parse_from(["sonostune", "queue", "remove", "4", "--expect", "x"]).is_err(), "--expect goes with --yes");
         assert_eq!(plan(&["queue", "clear"]).unwrap(), QueuePlan::Clear { yes: false });
         assert_eq!(plan(&["queue", "clear", "--yes"]).unwrap(), QueuePlan::Clear { yes: true });
-        assert_eq!(plan(&["queue", "save", "Friday", "night"]).unwrap(), QueuePlan::Save("Friday night".into()));
-        assert_eq!(plan(&["queue", "save", "Mix"]).unwrap(), QueuePlan::Save("Mix".into()));
+        assert_eq!(plan(&["queue", "save", "Friday", "night"]).unwrap(), QueuePlan::Save { name: "Friday night".into(), yes: false });
+        assert_eq!(plan(&["queue", "save", "Mix"]).unwrap(), QueuePlan::Save { name: "Mix".into(), yes: false });
         // our own sentence for a number that can't be a track, not clap's
         assert!(plan(&["queue", "play", "-2"]).unwrap_err().to_string().contains("Couldn't read \"-2\""));
         assert!(plan(&["queue", "play", "0"]).unwrap_err().to_string().starts_with("Track numbers start at 1"));

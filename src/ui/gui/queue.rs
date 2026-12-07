@@ -29,7 +29,8 @@ enum Job {
     Remove(Snapshot, usize),
     Move(Snapshot, usize, usize),
     Clear,
-    Save(String),
+    /// The name, and whether the person agreed to a second playlist with it.
+    Save(String, bool),
 }
 
 /// The queue as read, and what to tell about whose it is.
@@ -42,6 +43,8 @@ struct Shown {
 enum Said {
     Read(Result<Shown, String>),
     Done(Result<String, String>),
+    /// A playlist with this name exists: ask before making a second one.
+    Taken(String),
 }
 
 pub struct QueuePanel {
@@ -54,7 +57,12 @@ pub struct QueuePanel {
     busy: bool,
     /// Emptying was pressed once: waiting for the second press.
     confirm_clear: bool,
+    /// The name typed for a playlist. It stays until saving works.
     name: String,
+    /// A save is out: the name is cleared when it worked.
+    saving: bool,
+    /// What to ask when the name is taken.
+    taken: Option<String>,
 }
 
 /// The queue to work on: this room's, or the room that leads its group.
@@ -93,7 +101,14 @@ impl QueuePanel {
                     Job::Remove(s, n) => Some(queue_edit::remove(&q, &s, Block { first: n, last: n })),
                     Job::Move(s, from, to) => Some(queue_edit::move_track(&q, &s, from, to)),
                     Job::Clear => Some(queue_edit::clear(&q)),
-                    Job::Save(name) => Some(queue_edit::save(&q, &name)),
+                    Job::Save(name, agreed) => match queue_edit::save_checked(&q, &name, agreed) {
+                        Ok(queue_edit::Saved::Done(said)) => Some(Ok(said)),
+                        Ok(queue_edit::Saved::NameTaken(ask)) => {
+                            let _ = said_tx.send(Said::Taken(ask));
+                            None
+                        }
+                        Err(e) => Some(Err(e)),
+                    },
                 };
                 if let Some(r) = edit {
                     let _ = said_tx.send(Said::Done(r.map_err(|e| e.to_string())));
@@ -106,7 +121,7 @@ impl QueuePanel {
                 ctx.request_repaint();
             }
         });
-        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, name: String::new() }
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, name: String::new(), saving: false, taken: None }
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
@@ -124,7 +139,16 @@ impl QueuePanel {
                     self.problem = Some(e);
                     self.busy = false;
                 }
-                Said::Done(r) => notes.push(r),
+                Said::Done(r) => {
+                    if std::mem::take(&mut self.saving) && r.is_ok() {
+                        self.name.clear();
+                    }
+                    notes.push(r);
+                }
+                Said::Taken(ask) => {
+                    self.saving = false;
+                    self.taken = Some(ask.trim_end_matches(" Go on? [y/N]").to_string());
+                }
             }
         }
         notes
@@ -133,6 +157,8 @@ impl QueuePanel {
     fn send(&mut self, job: Job) {
         self.busy = true;
         self.confirm_clear = false;
+        self.taken = None;
+        self.saving = matches!(job, Job::Save(..));
         let _ = self.job_tx.send(job);
     }
 
@@ -209,15 +235,23 @@ impl QueuePanel {
                     ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("playlist name").desired_width(140.0));
                     let ready = !self.name.trim().is_empty();
                     if ui.add_enabled(ready, egui::Button::new(mono("save as playlist"))).on_hover_text("Keeps the queue as a Sonos playlist.").clicked() {
-                        job = Some(Job::Save(self.name.trim().to_string()));
+                        job = Some(Job::Save(self.name.trim().to_string(), false));
                     }
                 });
+                if let Some(ask) = &self.taken {
+                    ui.label(mono(ask).color(ACCENT));
+                    ui.horizontal(|ui| {
+                        if primary(ui, "save another", false).clicked() {
+                            job = Some(Job::Save(self.name.trim().to_string(), true));
+                        }
+                        if toggle(ui, "cancel", false).clicked() {
+                            self.taken = None;
+                        }
+                    });
+                }
             }
         });
         if let Some(j) = job {
-            if matches!(j, Job::Save(_)) {
-                self.name.clear();
-            }
             self.send(j);
         }
     }

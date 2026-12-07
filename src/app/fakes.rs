@@ -160,6 +160,10 @@ impl FakeSpeaker {
     pub fn queue_update_id(&self) -> u64 {
         self.queue_update.load(Ordering::SeqCst)
     }
+    /// The speaker names this state of the queue with this number (0 is "whatever it is now").
+    pub fn set_queue_update_id(&self, n: u64) {
+        self.queue_update.store(n, Ordering::SeqCst)
+    }
     /// Someone changes the queue in the Sonos app: its first track goes.
     pub fn change_queue_elsewhere(&self) {
         let mut q = self.queue.lock().unwrap();
