@@ -15,6 +15,7 @@ pub mod playback;
 pub mod ports;
 pub mod queue;
 pub mod queue_edit;
+pub mod rooms;
 pub mod sleep;
 pub mod tuning;
 pub mod web;

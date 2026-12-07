@@ -11,6 +11,7 @@ pub mod now;
 pub mod player;
 pub mod playqueue;
 pub mod profile;
+pub mod rooms;
 pub mod setting;
 pub mod sleep;
 pub mod state;
