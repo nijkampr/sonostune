@@ -29,6 +29,9 @@ impl Source {
         let low = uri.to_ascii_lowercase();
         if uri.is_empty() {
             Source::Nothing
+        } else if ours.is_some_and(|o| !o.is_empty() && uri.starts_with(o)) {
+            // checked first: a file of ours can have any name, whatever it says
+            Source::File
         } else if low.starts_with("x-sonos-htastream:") {
             Source::Tv
         } else if low.starts_with("x-rincon-stream:") {
@@ -37,15 +40,13 @@ impl Source {
             Source::Queue
         } else if low.starts_with("x-rincon:") {
             Source::Following(uri["x-rincon:".len()..].to_string())
-        } else if low.contains("spotify") {
+        } else if low.starts_with("x-sonos-spotify:") || low.starts_with("x-sonosapi-radio:spotify") {
             Source::Spotify
         } else if ["x-rincon-mp3radio:", "x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "aac:", "hls-radio:"]
             .iter()
             .any(|p| low.starts_with(p))
         {
             Source::Radio
-        } else if ours.is_some_and(|o| !o.is_empty() && uri.starts_with(o)) {
-            Source::File
         } else if low.starts_with("x-file-cifs:") || low.starts_with("x-sonos-http:") {
             // a track out of the queue: the library on a computer or a music service
             Source::Queue
@@ -159,6 +160,17 @@ impl NowPlaying {
         self
     }
 
+    /// Remove control characters from everything the speaker told us in words.
+    pub fn sanitized(mut self) -> NowPlaying {
+        for t in [&mut self.title, &mut self.artist, &mut self.album] {
+            *t = clean_text(t);
+        }
+        if let Source::Following(id) = &mut self.source {
+            *id = clean_text(id);
+        }
+        self
+    }
+
     /// Our own file server's addresses are files, not just any stream.
     pub fn with_ours(self, ours: Option<&str>) -> NowPlaying {
         if self.source == Source::Stream && Source::classify(&self.uri, ours) == Source::File {
@@ -220,12 +232,19 @@ pub fn clock_for_speaker(d: Duration) -> String {
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
+/// Text from the speaker (a radio station chooses its own), safe to print:
+/// control characters, escape sequences included, are removed. Letters from
+/// any language stay.
+pub fn clean_text(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect::<String>().trim().to_string()
+}
+
 /// A web address for the album art. `base` is the speaker's own address
 /// ("http://192.168.1.20:1400"), for art given as a path on the speaker.
 /// Anything that isn't a web address or such a path gives None.
 pub fn art_url(raw: &str, base: &str) -> Option<String> {
     let raw = raw.trim();
-    if raw.is_empty() || raw.chars().any(char::is_whitespace) {
+    if raw.is_empty() || raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
     }
     let low = raw.to_ascii_lowercase();
@@ -259,6 +278,10 @@ mod tests {
         assert_eq!(c("aac://stream.example/live"), Source::Radio);
         assert_eq!(c("hls-radio://stream.example/live.m3u8"), Source::Radio);
         assert_eq!(c("http://192.0.2.9:5000/song.flac"), Source::File);
+        assert_eq!(c("http://192.0.2.9:5000/spotify-mix.flac"), Source::File, "our own file, whatever its name says");
+        assert_eq!(c("http://stream.example/spotify/live.mp3"), Source::Stream, "spotify in a path is not Spotify");
+        assert_eq!(c("x-rincon-mp3radio://spotify.example/live"), Source::Radio);
+        assert_eq!(c("https://evil.example/?u=x-sonos-spotify:1"), Source::Stream);
         assert_eq!(c("http://stream.example/live.mp3"), Source::Stream);
         assert_eq!(c("https://stream.example/live.mp3"), Source::Stream);
         assert_eq!(c("x-rincon:RINCON_OTHER01400"), Source::Following("RINCON_OTHER01400".into()));
@@ -321,6 +344,18 @@ mod tests {
         assert_eq!(n.with_ours(OURS).controls, Source::File.controls());
         let tv = NowPlaying { uri: "x-sonos-htastream:X:spdif".into(), ..Default::default() }.with_source(Source::Tv);
         assert_eq!(tv.with_ours(OURS).source, Source::Tv);
+    }
+
+    #[test]
+    fn text_from_the_speaker_loses_control_characters_but_not_letters() {
+        assert_eq!(clean_text("\x1b[31mRed\x1b[0m"), "[31mRed[0m", "the escape itself is gone, so nothing can steer the terminal");
+        assert_eq!(clean_text("a\x07b\x00c\r\nd\u{9b}e\x7f"), "abcde");
+        assert_eq!(clean_text("Beyoncé – Café del Mar 日本語 🎵"), "Beyoncé – Café del Mar 日本語 🎵");
+        assert_eq!(clean_text("  padded \t"), "padded");
+        let n = NowPlaying { title: "\x1b]0;pwned\x07Song".into(), artist: "A\x1b[2Jrtist".into(), album: "Älbum\n".into(), ..Default::default() }.sanitized();
+        assert_eq!((n.title.as_str(), n.artist.as_str(), n.album.as_str()), ("]0;pwnedSong", "A[2Jrtist", "Älbum"));
+        assert!(![&n.title, &n.artist, &n.album].iter().any(|t| t.chars().any(char::is_control)));
+        assert_eq!(art_url("http://a.example/\x1b[2J", "http://h:1400"), None);
     }
 
     #[test]

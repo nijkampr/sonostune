@@ -379,7 +379,8 @@ fn ours(sp: &dyn Speaker) -> Option<String> {
 
 fn do_action(room: Option<&str>, action: Action) -> R<()> {
     let sp = speaker(room)?;
-    println!("{}", playback::act(&sp, ours(&sp).as_deref(), action)?);
+    let rooms = || UpnpNetwork.find().unwrap_or_default();
+    println!("{}", playback::act_with(&sp, ours(&sp).as_deref(), &rooms, action)?);
     Ok(())
 }
 

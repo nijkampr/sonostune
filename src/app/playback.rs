@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::ports::Speaker;
 use crate::domain::now::clock;
-use crate::domain::{NowPlaying, Source};
+use crate::domain::{NowPlaying, Player, Source};
 use crate::R;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,13 +21,19 @@ pub enum Action {
 /// What the speaker is playing. `ours` is how the addresses of our own file
 /// server start, so a file we serve reads as a file.
 pub fn now(sp: &dyn Speaker, ours: Option<&str>) -> R<NowPlaying> {
-    Ok(sp.now_playing()?.with_ours(ours))
+    Ok(sp.now_playing()?.with_ours(ours).sanitized())
 }
 
 /// Press a button, and say what happened.
 pub fn act(sp: &dyn Speaker, ours: Option<&str>, action: Action) -> R<String> {
+    act_with(sp, ours, &Vec::new, action)
+}
+
+/// Like `act`. `rooms` lists the rooms on the network; it is only asked when
+/// the room follows another one, to name that room.
+pub fn act_with(sp: &dyn Speaker, ours: Option<&str>, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
     let playing = now(sp, ours)?;
-    if let Some(why) = refusal(&playing, action) {
+    if let Some(why) = refusal(&playing, action, rooms) {
         return Err(why.into());
     }
     let room = &sp.player().room;
@@ -56,7 +62,7 @@ pub fn act(sp: &dyn Speaker, ours: Option<&str>, action: Action) -> R<String> {
 }
 
 /// Why this can't be done with what's playing, if it can't.
-fn refusal(n: &NowPlaying, action: Action) -> Option<String> {
+fn refusal(n: &NowPlaying, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> Option<String> {
     let c = n.controls;
     let allowed = match action {
         Action::Pause | Action::Resume => c.pause,
@@ -65,7 +71,7 @@ fn refusal(n: &NowPlaying, action: Action) -> Option<String> {
         Action::Seek(_) => c.seek,
     };
     if !allowed {
-        return Some(unavailable(&n.source, action));
+        return Some(unavailable(&n.source, action, rooms));
     }
     if let (Action::Seek(to), Some(len)) = (action, n.duration) {
         if to > len {
@@ -75,7 +81,7 @@ fn refusal(n: &NowPlaying, action: Action) -> Option<String> {
     None
 }
 
-fn unavailable(source: &Source, action: Action) -> String {
+fn unavailable(source: &Source, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> String {
     let what = match source {
         Source::Tv => "The TV input",
         Source::LineIn => "The line-in",
@@ -84,8 +90,11 @@ fn unavailable(source: &Source, action: Action) -> String {
         Source::Stream => "A web stream",
         Source::Queue => "The queue",
         Source::Spotify => "Spotify",
-        Source::Following(_) => {
-            return "This room is playing what another room plays. Use --room to control that room instead.".into();
+        Source::Following(id) => {
+            return match rooms().into_iter().find(|p| p.uuid == *id) {
+                Some(p) => format!("This room is playing what {} plays. Use --room \"{}\" to control that room instead.", p.room, p.room),
+                None => "This room is playing what another room plays. Use --room to control that room instead.".into(),
+            };
         }
         Source::Nothing => return "Nothing is playing. Start something first, then try again.".into(),
     };
@@ -189,6 +198,27 @@ mod tests {
         let e = act(&sp, None, Action::Pause).unwrap_err().to_string();
         assert!(e.contains("another room") && e.contains("--room"), "{e}");
         assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn the_followed_room_is_named_when_it_is_known() {
+        let sp = on(Source::Following("RINCON_OTHER".into()));
+        let other = Player { address: "192.0.2.7".into(), uuid: "RINCON_OTHER".into(), room: "Kitchen".into() };
+        let e = act_with(&sp, None, &|| vec![other.clone()], Action::Next).unwrap_err().to_string();
+        assert_eq!(e, "This room is playing what Kitchen plays. Use --room \"Kitchen\" to control that room instead.");
+        let e = act_with(&sp, None, &|| vec![], Action::Next).unwrap_err().to_string();
+        assert!(e.contains("another room") && e.contains("--room"), "unknown room keeps the general wording: {e}");
+        let stranger = Player { uuid: "RINCON_ELSE".into(), ..other };
+        assert!(act_with(&sp, None, &|| vec![stranger.clone()], Action::Next).unwrap_err().to_string().contains("another room"));
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn control_characters_from_the_speaker_never_reach_the_caller() {
+        let sp = FakeSpeaker::new();
+        sp.set_now(NowPlaying { title: "\x1b[2JSong".into(), artist: "Band\x07".into(), ..playing(Source::Radio) });
+        let n = now(&sp, None).unwrap();
+        assert_eq!((n.title.as_str(), n.artist.as_str()), ("[2JSong", "Band"));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
 use super::now::{base_url, now_playing, plain as plain_button};
 use super::xml::{didl, escape, tag};
 use crate::app::ports::Speaker;
-use crate::domain::now::clock_for_speaker;
+use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
 use crate::domain::*;
 use crate::R;
@@ -66,8 +66,8 @@ impl UpnpSpeaker {
     fn now_text(&self) -> R<String> {
         let b = self.call(AVT, "GetPositionInfo", "<InstanceID>0</InstanceID>")?;
         let meta = tag(&b, "TrackMetaData").unwrap_or_default();
-        let title = tag(&meta, "dc:title").unwrap_or_default();
-        let artist = tag(&meta, "dc:creator").or_else(|| tag(&meta, "r:streamContent")).unwrap_or_default();
+        let title = clean_text(&tag(&meta, "dc:title").unwrap_or_default());
+        let artist = clean_text(&tag(&meta, "dc:creator").or_else(|| tag(&meta, "r:streamContent")).unwrap_or_default());
         Ok(match (title.is_empty(), artist.is_empty()) {
             (false, false) => format!("{artist} · {title}"),
             (false, true) => title,
