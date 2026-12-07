@@ -178,33 +178,40 @@ impl Auto {
                 return Err(e.into());
             }
         };
-        let before = self.before.get_or_insert_with(|| Before { sound: st.sound(), touched: Vec::new(), wrote: Vec::new() });
-        for (s, _) in &profile {
+        // the sound from now is the undo step, and what we go back to if this is the first switch
+        let snapshot = st.sound();
+        let _ = store.save_undo(&snapshot);
+        let (mut written, mut failed): (Sound, Vec<&str>) = (Vec::new(), Vec::new());
+        for &(s, v) in &profile {
+            match sp.write(s, v) {
+                Ok(()) => written.push((s, v)),
+                Err(_) => failed.push(s.name()),
+            }
+        }
+        if written.is_empty() && !profile.is_empty() {
+            // nothing changed, so nothing to put back; said once, then not tried again until the rule changes
+            self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true });
+            return Err(format!("Couldn't switch to '{}': the speaker didn't take it. Check that it is on and on the same Wi-Fi.", rule.profile).into());
+        }
+        // a first write went through: from here the old sound is ours to bring back
+        let before = self.before.get_or_insert_with(|| Before { sound: snapshot, touched: Vec::new(), wrote: Vec::new() });
+        for (s, _) in &written {
             if !before.touched.contains(s) {
                 before.touched.push(*s);
             }
         }
-        // saves the sound from now as the undo step
-        let applied = control::apply_profile(sp, store, &rule.profile)?;
-        let keys: Vec<Setting> = profile.iter().map(|(s, _)| *s).collect();
+        let keys: Vec<Setting> = written.iter().map(|(s, _)| *s).collect();
         let left: Sound = match sp.read() {
             Ok(after) => after.sound().into_iter().filter(|(s, _)| keys.contains(s)).collect(),
-            Err(_) => profile,
+            Err(_) => written,
         };
-        if let Some(b) = self.before.as_mut() {
-            for &(s, v) in &left {
-                b.wrote.retain(|(w, _)| *w != s);
-                b.wrote.push((s, v));
-            }
+        for &(s, v) in &left {
+            before.wrote.retain(|(w, _)| *w != s);
+            before.wrote.push((s, v));
         }
         self.active = Some(Active { rule: rule.clone(), left, held: false });
-        let problem = applied.split_once(", except ").map(|(_, rest)| format!(" Couldn't set {rest}."));
-        Ok(Some(format!(
-            "Switched to '{}' by itself: {}. Undo puts the sound back.{}",
-            rule.profile,
-            rule.because(),
-            problem.unwrap_or_default()
-        )))
+        let problem = if failed.is_empty() { String::new() } else { format!(" Couldn't set {}.", failed.join(", ")) };
+        Ok(Some(format!("Switched to '{}' by itself: {}. Undo puts the sound back.{problem}", rule.profile, rule.because())))
     }
 
     /// Put back what the automatic switches changed. `undo`: also keep the sound from just
@@ -351,7 +358,7 @@ const PREDECESSOR_WAIT: Duration = Duration::from_secs(5);
 
 /// What a person is told when another sonostune already runs the loop for this room.
 pub fn already_running(room: &str) -> String {
-    format!("Automatic profiles already run for {room} in another sonostune. Close that one first.")
+    format!("Another sonostune is already running automatic profiles for {room}. Close it, then try again.")
 }
 
 /// The loop on a thread of its own, for the window. Dropping it, or `finish`, stops
@@ -796,6 +803,39 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_that_wrote_nothing_leaves_no_before_and_says_so_once() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["tv film"]);
+        sp.fail_all_writes(true);
+        let e = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap_err().to_string();
+        assert!(e.contains("didn't take it"), "{e}");
+        assert!(!auto.switched(), "no write went through, so there is nothing to put back");
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(1)).unwrap(), None, "not tried again every look");
+        sp.fail_all_writes(false);
+        assert_eq!(auto.finish(&sp), None);
+        assert!(sp.writes().is_empty());
+        // the speaker is fine again and another rule applies: now it works, with a fresh snapshot
+        sp.edit(|s| s.sub = 7);
+        assert!(auto.tick(&sp, &store, &rules(&["tv party"]), MIN, at(2)).unwrap().is_some());
+        auto.finish(&sp).unwrap();
+        assert_eq!(sp.state().sub, 7);
+    }
+
+    #[test]
+    fn a_partly_failed_switch_puts_back_only_what_it_changed() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        sp.fail_writes_of(Setting::Height);
+        let said = auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap().unwrap();
+        assert!(said.contains("Couldn't set height"), "{said}");
+        assert!(auto.switched());
+        auto.finish(&sp).unwrap();
+        assert_eq!((sp.state().sub, sp.state().height), (4, 2));
+        assert!(!sp.writes().iter().skip_while(|s| **s != Setting::Height).skip(1).any(|s| *s == Setting::Height), "height was never written");
+    }
+
+    #[test]
     fn a_by_hand_change_is_also_kept_on_the_way_out() {
         let (sp, store) = rig();
         let mut auto = Auto::default();
@@ -1026,8 +1066,9 @@ mod tests {
             sleep(Duration::from_millis(5));
         }
         assert!(second.refused());
-        assert_eq!(*second_said.lock().unwrap(), ["Automatic profiles already run for Fake Room in another sonostune. Close that one first."]);
+        assert_eq!(*second_said.lock().unwrap(), ["Another sonostune is already running automatic profiles for Fake Room. Close it, then try again."]);
         assert!(!first.refused());
+        assert!(store.load_auto().unwrap().on, "turning a loop away doesn't touch the switch the other one runs on");
         drop(second);
         assert_eq!(sp.state().sub, 5, "the refused one touched nothing, and the first still runs");
         drop(first);

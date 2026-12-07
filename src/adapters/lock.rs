@@ -1,80 +1,44 @@
 //! One automatic-profiles loop per room, across every sonostune that runs on this
-//! computer: a lock file named after the room, holding the process number. A lock
-//! whose process is gone (a crash, a power cut) is stale and is taken over.
+//! computer. The loop holds an operating-system lock on a file named after the room
+//! for as long as it runs. The system lets go of it when the program ends, however
+//! it ends (a crash, a kill, a power cut), so no lock is ever left behind.
 
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::path::Path;
 
 use crate::R;
 
-/// A lock file nobody has written a process number into yet is still being made, until it is this old.
-const STILL_BEING_MADE: Duration = Duration::from_secs(5);
-
 /// Held while the loop for one room runs; dropping it lets the next one start.
 pub struct RoomLock {
-    path: PathBuf,
-    pid: u32,
+    /// The lock lives as long as this file is open.
+    _file: File,
 }
 
 /// Take the lock for room `uuid` in `dir`. None when another sonostune holds it.
 pub fn take(dir: &Path, uuid: &str) -> R<Option<RoomLock>> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-    let path = dir.join("locks").join(format!("auto-{safe}.lock"));
-    let pid = std::process::id();
-    fs::create_dir_all(path.parent().unwrap_or(dir)).map_err(|e| format!("can't create the settings folder {}: {e}", dir.display()))?;
-    for _ in 0..2 {
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut f) => {
-                f.write_all(pid.to_string().as_bytes()).and_then(|_| f.sync_all()).map_err(|e| format!("can't write {}: {e}", path.display()))?;
-                return Ok(Some(RoomLock { path, pid }));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if held(&path) {
-                    return Ok(None);
-                }
-                // stale: the process that took it is gone. Remove it and try once more.
-                let _ = fs::remove_file(&path);
-            }
-            Err(e) => return Err(format!("can't write {}: {e}. Check that you can write to that folder, then try again.", path.display()).into()),
-        }
-    }
-    Ok(None)
-}
-
-fn held(path: &Path) -> bool {
-    match fs::read_to_string(path).ok().and_then(|t| t.trim().parse::<u32>().ok()) {
-        Some(pid) => alive(pid),
-        None => fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|age| age < STILL_BEING_MADE),
-    }
-}
-
-fn alive(pid: u32) -> bool {
-    if pid == std::process::id() {
-        return true;
-    }
-    let out = if cfg!(windows) {
-        std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string()))
-    } else {
-        std::process::Command::new("kill").args(["-0", &pid.to_string()]).output().map(|o| o.status.success())
-    };
-    // when we can't tell, assume it runs: two loops on one room is the worse mistake
-    out.unwrap_or(true)
-}
-
-impl Drop for RoomLock {
-    fn drop(&mut self) {
-        // only our own file: a stale one taken over by someone else is theirs now
-        if fs::read_to_string(&self.path).ok().and_then(|t| t.trim().parse::<u32>().ok()) == Some(self.pid) {
-            let _ = fs::remove_file(&self.path);
-        }
+    let folder = dir.join("locks");
+    fs::create_dir_all(&folder).map_err(|e| format!("can't create the settings folder {}: {e}", folder.display()))?;
+    let path = folder.join(format!("auto-{safe}.lock"));
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| format!("can't open {}: {e}. Check that you can write to that folder, then try again.", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(RoomLock { _file: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(format!("can't lock {}: {e}", path.display()).into()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::path::PathBuf;
 
     fn dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sonostune-lock-{tag}-{}", std::process::id()));
@@ -100,29 +64,25 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_lock_left_by_a_process_that_is_gone_is_taken_over() {
-        let d = dir("stale");
-        let mut child = std::process::Command::new("true").spawn().unwrap();
-        let gone = child.id();
-        child.wait().unwrap();
-        fs::create_dir_all(d.join("locks")).unwrap();
-        fs::write(d.join("locks/auto-RINCON_A.lock"), gone.to_string()).unwrap();
-        let lock = take(&d, "RINCON_A").unwrap();
-        assert!(lock.is_some(), "stale lock taken over");
-        assert_eq!(fs::read_to_string(d.join("locks/auto-RINCON_A.lock")).unwrap(), std::process::id().to_string());
-        drop(lock);
-        assert!(!d.join("locks/auto-RINCON_A.lock").exists(), "released");
+    fn the_lock_is_let_go_of_when_the_holding_thread_ends() {
+        let d = dir("thread");
+        let d2 = d.clone();
+        std::thread::spawn(move || {
+            let _lock = take(&d2, "RINCON_A").unwrap().unwrap();
+        })
+        .join()
+        .unwrap();
+        assert!(take(&d, "RINCON_A").unwrap().is_some());
         let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn a_lock_that_is_still_being_written_counts_as_held() {
-        let d = dir("fresh");
+    fn a_lock_file_left_over_from_before_is_just_a_file() {
+        let d = dir("leftover");
         fs::create_dir_all(d.join("locks")).unwrap();
-        fs::write(d.join("locks/auto-RINCON_A.lock"), "").unwrap();
-        assert!(take(&d, "RINCON_A").unwrap().is_none());
+        fs::write(d.join("locks/auto-RINCON_A.lock"), "12345").unwrap();
+        assert!(take(&d, "RINCON_A").unwrap().is_some(), "nothing holds it, so it is free");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -132,6 +92,40 @@ mod tests {
         let lock = take(&d, "../../evil").unwrap().unwrap();
         assert!(fs::read_dir(d.join("locks")).unwrap().flatten().all(|e| e.file_name().to_string_lossy().starts_with("auto-")));
         drop(lock);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Run by the next test in a child process: take the lock, say so, and hold it until told to stop.
+    #[test]
+    fn child_process_that_holds_the_lock() {
+        let Ok(d) = std::env::var("SONOSTUNE_LOCK_TEST_DIR") else { return };
+        let _lock = take(Path::new(&d), "RINCON_A").unwrap().expect("the child gets it");
+        println!("HOLDING");
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+    }
+
+    #[test]
+    fn the_lock_is_let_go_of_when_the_holding_process_dies() {
+        let d = dir("process");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["adapters::lock::tests::child_process_that_holds_the_lock", "--exact", "--nocapture", "--test-threads=1"])
+            .env("SONOSTUNE_LOCK_TEST_DIR", &d)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        while !line.contains("HOLDING") {
+            line.clear();
+            assert!(out.read_line(&mut line).unwrap() > 0, "the child never said it holds the lock");
+        }
+        assert!(take(&d, "RINCON_A").unwrap().is_none(), "another process holds it");
+        child.kill().unwrap(); // not a clean exit: no chance to tidy up
+        child.wait().unwrap();
+        assert!(take(&d, "RINCON_A").unwrap().is_some(), "the system let go of it");
         let _ = fs::remove_dir_all(&d);
     }
 }

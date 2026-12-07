@@ -117,6 +117,9 @@ pub struct Session {
     auto_profile: String,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
+    /// Another sonostune runs the loop for this room: this window shows its switch as off and
+    /// doesn't try again until the switch is pressed. The switch in the file is left alone.
+    auto_refused: bool,
     /// A loop that was switched off and is still putting the sound back on its own thread.
     retiring: Option<Receiver<()>>,
     auto_say: Sender<Result<String, String>>,
@@ -350,6 +353,7 @@ impl Session {
             auto_to: String::new(),
             auto_profile: String::new(),
             autopilot,
+            auto_refused: false,
             retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             #[cfg(feature = "measure")]
@@ -800,11 +804,8 @@ impl Session {
         }
         // another sonostune runs the loop for this room: say so (the loop did) and leave the switch off
         if self.autopilot.as_ref().is_some_and(|h| h.refused()) {
-            let _ = auto::set_switch(&self.auto_store, false);
+            self.auto_refused = true;
             self.autopilot = None;
-            self.auto_file = self.auto_store.load_auto().unwrap_or_default();
-            self.auto_version = self.auto_store.auto_version();
-            return;
         }
         // the old loop is still putting the sound back: wait for it before a new one switches anything
         if let Some(r) = &self.retiring {
@@ -817,6 +818,8 @@ impl Session {
             }
         }
         match (self.auto_file.on, self.autopilot.is_some()) {
+            (false, false) => self.auto_refused = false,
+            (true, false) if self.auto_refused => {}
             (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx, None),
             (false, true) => {
                 if let Some(h) = self.autopilot.take() {
@@ -841,12 +844,14 @@ impl Session {
         if self.auto_profile.is_empty() {
             self.auto_profile = names[0].clone();
         }
-        let on = self.auto_file.on;
+        let on = self.auto_file.on && !self.auto_refused;
         ui.horizontal_wrapped(|ui| {
             if toggle(ui, if on { "on" } else { "off" }, on)
                 .on_hover_text("Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.")
                 .clicked()
             {
+                // pressing it is a new try, here
+                self.auto_refused = false;
                 result = Some(auto::set_switch(&self.auto_store, !on));
             }
             ui.label(mono(if on { "following the rules" } else { "not switching" }));

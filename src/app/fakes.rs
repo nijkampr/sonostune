@@ -37,6 +37,8 @@ pub struct FakeSpeaker {
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
+    fail_all_writes: AtomicBool,
+    fail_writes_of: Mutex<Vec<Setting>>,
     queue: Mutex<Vec<QueueEntry>>,
     /// What was done to the queue, in order ("clear", "add 3", "play queue").
     queue_log: Mutex<Vec<String>>,
@@ -97,6 +99,8 @@ impl FakeSpeaker {
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
+            fail_all_writes: AtomicBool::new(false),
+            fail_writes_of: Mutex::new(Vec::new()),
             queue: Mutex::new(Vec::new()),
             queue_log: Mutex::new(Vec::new()),
             fail_add: AtomicBool::new(false),
@@ -162,6 +166,14 @@ impl FakeSpeaker {
         self.fail_group_change.store(on, Ordering::SeqCst)
     }
     /// The speaker answers no to the sleep timer (set and read).
+    /// Every write to a setting fails.
+    pub fn fail_all_writes(&self, on: bool) {
+        self.fail_all_writes.store(on, Ordering::SeqCst)
+    }
+    /// Writes to this one setting fail.
+    pub fn fail_writes_of(&self, setting: Setting) {
+        self.fail_writes_of.lock().unwrap().push(setting);
+    }
     pub fn refuse_sleep(&self, on: bool) {
         self.refuse_sleep.store(on, Ordering::SeqCst)
     }
@@ -289,6 +301,9 @@ impl Speaker for FakeSpeaker {
         Ok(self.state())
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {
+            return Err(format!("Set{} failed (HTTP 500)", setting.name()).into());
+        }
         let mut st = self.state.lock().unwrap();
         match (setting, value) {
             (Setting::Volume, Value::Level(v)) => st.volume = v,
