@@ -21,6 +21,7 @@ use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
 use crate::domain::compare::{Comparison, Which, WOBBLE_LINES};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
+use crate::domain::now::clean_text;
 use crate::domain::State;
 use crate::R;
 
@@ -45,13 +46,15 @@ pub struct Room {
     rx: Option<Receiver<Progress>>,
     cancel: Option<Arc<AtomicBool>>,
     close_after: bool,
+    /// "play the noise" was pressed: the window stops its own automatic loop, then calls `start`.
+    wanted: bool,
     log: String,
     tz: i64,
 }
 
 impl Room {
     pub fn load() -> Room {
-        Room { curves: FileStore::open().curves(6), tz: plot::local_offset(), ..Default::default() }
+        Room { curves: FileStore::open().curves(6), tz: crate::adapters::clock::local_offset(), ..Default::default() }
     }
 
     pub fn running(&self) -> bool {
@@ -90,7 +93,14 @@ impl Room {
         })
     }
 
-    fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>) {
+    /// True once, after "play the noise" was pressed.
+    pub fn take_wanted(&mut self) -> bool {
+        std::mem::take(&mut self.wanted)
+    }
+
+    /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
+    /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
+    pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, loop_end: Option<Receiver<()>>) {
         let o = Opts { force: self.force, ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -98,9 +108,18 @@ impl Room {
         self.cancel = Some(cancel.clone());
         self.running = Some((Instant::now(), o.secs + noise_seconds(&o) + 4.0));
         self.confirm = false;
-        self.log = "starting".into();
+        self.log = if loop_end.is_some() { "Putting the sound back before measuring...".into() } else { "starting".into() };
         let (sp, ctx) = (sp.clone(), ctx.clone());
         thread::spawn(move || {
+            let uuid = sp.player().uuid.clone();
+            let guard = match crate::app::auto::measure_exclusive(&FileStore::open(), &uuid, &clean_text(&sp.player().room), loop_end) {
+                Ok(g) => g,
+                Err(e) => {
+                    let _ = tx.send(Progress::Done(Err(e.to_string())));
+                    ctx.request_repaint();
+                    return;
+                }
+            };
             let (tx2, c2) = (tx.clone(), ctx.clone());
             let mut log = move |m: &str| {
                 let _ = tx2.send(Progress::Log(m.to_string()));
@@ -108,6 +127,8 @@ impl Room {
             };
             let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
             let r = measure(&*sp, &LocalServer, &FileStore::open(), &mut open, &o, &cancel, &mut log);
+            // the room is free again before the window hears we are done, so its loop can start
+            drop(guard);
             let _ = tx.send(Progress::Done(r.map_err(|e| e.to_string())));
             ctx.request_repaint();
         });
@@ -179,7 +200,7 @@ impl Room {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.add_enabled_ui(blocked.is_none(), |ui| primary(ui, "play the noise", true)).inner.clicked() {
-                        self.start(&ctx, sp);
+                        self.wanted = true;
                     }
                     if toggle(ui, "cancel", false).clicked() {
                         self.confirm = false;

@@ -39,12 +39,7 @@ pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
 /// Apply a built-in or saved profile. Undoable; settings for hardware the
 /// speaker lacks are skipped.
 pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
-    let sound = match profile::built_in(&name.to_lowercase()) {
-        Some(s) => s,
-        None => store
-            .load_profile(name)?
-            .ok_or_else(|| format!("there's no profile called '{name}' (`sonostune profiles` lists them)"))?,
-    };
+    let sound = profile_sound(store, name)?;
     let sound: Sound = match sp.read() {
         Ok(st) => {
             let _ = store.save_undo(&st.sound());
@@ -54,6 +49,16 @@ pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Strin
     };
     let failed = write_all(sp, &sound);
     Ok(report(format!("profile '{name}' applied ({} settings)", sound.len() - failed.len()), &failed))
+}
+
+/// What a built-in or saved profile holds.
+pub fn profile_sound(store: &dyn Store, name: &str) -> R<Sound> {
+    match profile::built_in(&name.to_lowercase()) {
+        Some(s) => Ok(s),
+        None => Ok(store
+            .load_profile(name)?
+            .ok_or_else(|| format!("there's no profile called '{name}' (`sonostune profiles` lists them)"))?),
+    }
 }
 
 /// Save the speaker's current sound under a name.

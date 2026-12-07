@@ -21,19 +21,22 @@ use super::alarms::Alarms;
 use super::favourites::Favourites;
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
+use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
+use crate::app::auto::{self, Channel, Handle};
 use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
-use crate::app::ports::{Served, Speaker};
+use crate::app::ports::{Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
+use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 pub enum Leave {
@@ -108,14 +111,40 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The rules for switching profiles by themselves, and the form for a new one.
+    auto_file: AutoFile,
+    auto_trigger: Trigger,
+    auto_from: String,
+    auto_to: String,
+    auto_profile: String,
+    /// Switches profiles by itself while the window is open; stopping it puts the sound back.
+    autopilot: Option<Handle>,
+    /// Another sonostune runs the loop for this room: this window shows its switch as off and
+    /// doesn't try again until the switch is pressed. The switch in the file is left alone.
+    auto_refused: bool,
+    /// A loop that was switched off and is still putting the sound back on its own thread.
+    retiring: Option<Receiver<()>>,
+    auto_say: Sender<Result<String, String>>,
+    auto_store: FileStore,
+    /// Of the rules file when we last read it, and when we last looked.
+    auto_version: u64,
+    auto_checked: Instant,
     scroll: Option<f32>,
     #[cfg(feature = "measure")]
     room: super::room::Room,
 }
 
+/// The loop of a room we left: the next window waits for it to finish putting the sound back.
+static LAST_LOOP: std::sync::Mutex<Option<Receiver<()>>> = std::sync::Mutex::new(None);
+
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // the window stays free: the loop puts the sound back on its own thread
+        let leaving = self.autopilot.take().map(Handle::release).or_else(|| self.retiring.take());
+        if let (Some(rx), Ok(mut last)) = (leaving, LAST_LOOP.lock()) {
+            *last = Some(rx);
+        }
     }
 }
 
@@ -134,6 +163,15 @@ impl Session {
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
+        let auto_say = status_tx.clone();
+        // nothing runs, and nothing is said, for someone who never switched it on
+        // a loop from the room we just left may still be putting its sound back: wait for it first
+        let after = LAST_LOOP.lock().ok().and_then(|mut l| l.take());
+        let (autopilot, retiring) = if FileStore::open().load_auto().is_ok_and(|f| f.on) {
+            (launch_autopilot(&sp, &live, &auto_say, ctx, after), None)
+        } else {
+            (None, after)
+        };
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
@@ -309,6 +347,18 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            auto_file: FileStore::open().load_auto().unwrap_or_default(),
+            auto_version: FileStore::open().auto_version(),
+            auto_checked: Instant::now(),
+            auto_store: FileStore::open(),
+            auto_say,
+            auto_trigger: Trigger::Tv,
+            auto_from: String::new(),
+            auto_to: String::new(),
+            auto_profile: String::new(),
+            autopilot,
+            auto_refused: false,
+            retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
@@ -324,6 +374,16 @@ impl Session {
         return self.room.running();
         #[cfg(not(feature = "measure"))]
         false
+    }
+
+    /// The window is closing: put the sound back first, and wait a moment for that.
+    pub fn finish_automatic(&self) {
+        if let Some(h) = &self.autopilot {
+            h.finish();
+        }
+        if let Some(r) = &self.retiring {
+            let _ = r.recv_timeout(Duration::from_secs(4));
+        }
     }
 
     pub fn stop_measuring_then_close(&mut self) {
@@ -466,6 +526,7 @@ impl Session {
                 self.eq(ui);
                 self.modes(ui);
                 self.profiles(ui);
+                self.automatic(ui);
                 self.favourites.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
                     self.status = Some(Status::action(m));
@@ -475,9 +536,14 @@ impl Session {
             if let Some(st) = &self.state {
                 self.room.ui(ui, &self.sp, st);
             }
+            #[cfg(feature = "measure")]
+            if self.room.take_wanted() {
+                self.start_measuring(&ctx);
+            }
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
 
+        self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
     }
@@ -736,6 +802,158 @@ impl Session {
         });
     }
 
+    /// Read the rules again when the file changed (looking once a second), and run the loop
+    /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
+    fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
+        // a measurement owns the room: the loop starts again once it is over
+        if self.measuring() || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.auto_checked = Instant::now();
+        let version = self.auto_store.auto_version();
+        if force || version != self.auto_version {
+            self.auto_version = version;
+            self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+        }
+        // another sonostune runs the loop for this room: say so (the loop did) and leave the switch off
+        if self.autopilot.as_ref().is_some_and(|h| h.refused()) {
+            self.auto_refused = true;
+            self.autopilot = None;
+        }
+        // the old loop is still putting the sound back: wait for it before a new one switches anything
+        if let Some(r) = &self.retiring {
+            match r.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                    return;
+                }
+                _ => self.retiring = None,
+            }
+        }
+        match (self.auto_file.on, self.autopilot.is_some()) {
+            (false, false) => self.auto_refused = false,
+            (true, false) if self.auto_refused => {}
+            (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx, None),
+            (false, true) => {
+                if let Some(h) = self.autopilot.take() {
+                    // the loop puts the sound back on its own thread; the window stays free
+                    if h.switched() {
+                        self.status = Some(Status::action(Ok("Putting the sound back...".into())));
+                    }
+                    self.retiring = Some(h.release());
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// "play the noise": stop our own automatic loop (it puts the sound back as it ends), and let the
+    /// measurement take the room once that is done. The loop starts again after the measurement.
+    #[cfg(feature = "measure")]
+    fn start_measuring(&mut self, ctx: &egui::Context) {
+        let ending = match self.autopilot.take() {
+            Some(h) => {
+                if h.switched() {
+                    self.status = Some(Status::action(Ok("Putting the sound back before measuring...".into())));
+                }
+                Some(h.release())
+            }
+            None => self.retiring.take(),
+        };
+        self.room.start(ctx, &self.sp, ending);
+    }
+
+    fn automatic(&mut self, ui: &mut egui::Ui) {
+        section(ui, "automatic profiles", Some(mono("only while sonostune is open")));
+        let caps = self.mirror.caps;
+        let mut result: Option<crate::R<String>> = None;
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().cloned());
+        if self.auto_profile.is_empty() {
+            self.auto_profile = names[0].clone();
+        }
+        let on = self.auto_file.on && !self.auto_refused;
+        ui.horizontal_wrapped(|ui| {
+            if toggle(ui, if on { "on" } else { "off" }, on)
+                .on_hover_text("Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.")
+                .clicked()
+            {
+                // pressing it is a new try, here
+                self.auto_refused = false;
+                result = Some(auto::set_switch(&self.auto_store, !on));
+            }
+            ui.label(mono(if on { "following the rules" } else { "not switching" }));
+        });
+        if self.auto_file.rules.is_empty() {
+            ui.label(RichText::new("No rules yet. Pick what to listen to, a profile, and press add.").color(PAPER));
+        }
+        let mut remove = None;
+        for (i, r) in self.auto_file.rules.iter().enumerate() {
+            let never = r.not_applicable(&caps);
+            ui.horizontal_wrapped(|ui| {
+                let text = RichText::new(format!("{}. {}", i + 1, r.says())).color(if never.is_some() { MUTED } else { PAPER });
+                ui.label(text);
+                if let Some(why) = never {
+                    ui.label(mono("never fires")).on_hover_text(why);
+                }
+                if toggle(ui, "remove", false).clicked() {
+                    remove = Some((i + 1).to_string());
+                }
+            });
+        }
+        if let Some(n) = remove {
+            result = Some(auto::remove(&self.auto_store, &n));
+        }
+        // only what this speaker has: no TV choice without a TV input, no line-in without one
+        let options: Vec<Trigger> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any]
+            .into_iter()
+            .filter(|t| match t {
+                Trigger::Tv => caps.tv,
+                Trigger::LineIn => caps.line_in,
+                _ => true,
+            })
+            .collect();
+        if !options.contains(&self.auto_trigger) {
+            self.auto_trigger = Trigger::Music;
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("when"));
+            for t in &options {
+                if toggle(ui, t.word(), self.auto_trigger == *t).clicked() {
+                    self.auto_trigger = *t;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(mono("between"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("22:00").desired_width(54.0));
+            ui.label(mono("and"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("07:00").desired_width(54.0));
+            ui.label(mono("(both, or leave empty)"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("use"));
+            for n in &names {
+                if toggle(ui, n, self.auto_profile == *n).clicked() {
+                    self.auto_profile = n.clone();
+                }
+            }
+        });
+        if toggle(ui, "add rule", false).on_hover_text("Rules are tried from the top. The first that fits wins.").clicked() {
+            result = Some(auto::add_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
+            if result.as_ref().is_some_and(|r| r.is_ok()) {
+                self.auto_from.clear();
+                self.auto_to.clear();
+            }
+        }
+        if let Some(r) = result {
+            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
+            self.sync_auto(ui.ctx(), true);
+        }
+    }
+
     /// The question before a queue is replaced: the old one can't be put back.
     fn replace_dialog(&mut self, ctx: &egui::Context) {
         let Some(ask) = &self.asking else { return };
@@ -859,6 +1077,24 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
         let _ = status.send(m);
         ctx.request_repaint();
     }
+}
+
+/// The loop that switches profiles, if the switch is on.
+fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
+    let (wake_tx, wake_rx) = channel::<()>();
+    live.wake_on(wake_tx);
+    let (say, ctx) = (say.clone(), ctx.clone());
+    Handle::start_when_on(
+        sp.clone(),
+        Arc::new(FileStore::open()),
+        Box::new(Channel::new(wake_rx, live.pace())),
+        Arc::new(LocalWall::new()),
+        Box::new(move |m| {
+            let _ = say.send(Ok(m));
+            ctx.request_repaint();
+        }),
+        after,
+    )
 }
 
 fn saved_profiles() -> Vec<String> {

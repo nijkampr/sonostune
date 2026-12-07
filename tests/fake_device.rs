@@ -347,6 +347,8 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             get(s, "RoomCalibrationEnabled")?,
             get(s, "RoomCalibrationAvailable")?
         ),
+        // only a speaker with a line-in has this service
+        "GetAudioInputAttributes" if s.contains_key("LineIn") => "<CurrentName>Line-in</CurrentName>".to_string(),
         "GetZoneInfo" => format!("<HTAudioIn>{}</HTAudioIn>", get(s, "HTAudioIn")?),
         "GetLEDState" => format!("<CurrentLEDState>{}</CurrentLEDState>", get(s, "LEDState")?),
         "GetButtonLockState" => format!("<CurrentButtonLockState>{}</CurrentButtonLockState>", get(s, "ButtonLockState")?),
@@ -605,6 +607,17 @@ fn a_read_gets_every_setting() {
     assert_eq!(st.transport, "PLAYING");
     assert_eq!(st.now, "TV");
     assert!(st.caps.sub && st.caps.surrounds && st.caps.height && st.caps.tv);
+}
+
+#[test]
+fn a_line_in_shows_only_on_a_speaker_that_has_one() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    assert!(!sp.read().unwrap().caps.line_in, "the speaker refuses the line-in service, so there is none");
+    f.set("LineIn", "1");
+    assert!(!sp.read().unwrap().caps.line_in, "the answer is kept, it doesn't change while we run");
+    let with = f.speaker();
+    assert!(with.read().unwrap().caps.line_in);
 }
 
 #[test]

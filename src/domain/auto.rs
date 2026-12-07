@@ -1,0 +1,413 @@
+//! Rules for switching profiles by themselves: "when the TV is on, between
+//! 22:00 and 07:00, use Late". Pure: the rule text, the time windows and the
+//! choice of which rule fits. What to do about it lives in app/auto.rs.
+
+use super::now::Source;
+use super::profile::{check_name, BUILT_IN};
+use super::state::Capabilities;
+
+/// What a rule listens to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    /// The TV is on: the speaker is on its TV input and the TV is sending sound.
+    Tv,
+    /// Music from anywhere but the TV and the line-in.
+    Music,
+    /// Something plugged into the speaker's line-in.
+    LineIn,
+    /// Whatever is playing, or nothing: only the time window counts.
+    Any,
+}
+
+impl Trigger {
+    /// The word used on the command line and in the rules file.
+    pub fn word(self) -> &'static str {
+        match self {
+            Trigger::Tv => "tv",
+            Trigger::Music => "music",
+            Trigger::LineIn => "line-in",
+            Trigger::Any => "any",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Trigger, String> {
+        match s.trim().to_lowercase().as_str() {
+            "tv" => Ok(Trigger::Tv),
+            "music" => Ok(Trigger::Music),
+            "line-in" | "linein" => Ok(Trigger::LineIn),
+            "any" => Ok(Trigger::Any),
+            _ => Err(format!("'{s}' isn't something a rule can listen to. Use tv, music, line-in or any.")),
+        }
+    }
+}
+
+/// From and to, in minutes after midnight. The start counts, the end doesn't.
+/// A start later than the end crosses midnight ("22:00-07:00").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub from: u16,
+    pub to: u16,
+}
+
+impl Window {
+    pub fn parse(s: &str) -> Result<Window, String> {
+        let bad = || format!("Couldn't read the times '{s}'. Write the start and the end in 24-hour time, like 22:00-07:00.");
+        let (a, b) = s.trim().split_once('-').ok_or_else(bad)?;
+        let (from, to) = (clock(a).ok_or_else(bad)?, clock(b).ok_or_else(bad)?);
+        if from == to {
+            return Err(format!("The start and the end of '{s}' are the same time, so the rule would never or always apply. Pick two different times."));
+        }
+        Ok(Window { from, to })
+    }
+
+    pub fn contains(self, minute: u16) -> bool {
+        if self.from < self.to {
+            (self.from..self.to).contains(&minute)
+        } else {
+            minute >= self.from || minute < self.to
+        }
+    }
+
+    pub fn text(self) -> String {
+        format!("{:02}:{:02}-{:02}:{:02}", self.from / 60, self.from % 60, self.to / 60, self.to % 60)
+    }
+
+    fn words(self) -> String {
+        let t = self.text();
+        format!("between {} and {}", &t[..5], &t[6..])
+    }
+}
+
+fn clock(s: &str) -> Option<u16> {
+    let (h, m) = s.trim().split_once(':')?;
+    let digits = |p: &str, len: &[usize]| len.contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+    if !digits(h, &[1, 2]) || !digits(m, &[2]) {
+        return None;
+    }
+    let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// Minutes after midnight, local time, from the Unix time and the offset of the time zone.
+pub fn minute_of_day(unix_secs: u64, utc_offset_secs: i64) -> u16 {
+    ((unix_secs as i64 + utc_offset_secs).rem_euclid(86_400) / 60) as u16
+}
+
+/// One rule: when this is so, use that profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub trigger: Trigger,
+    pub window: Option<Window>,
+    /// A built-in or saved profile.
+    pub profile: String,
+}
+
+/// What a rule looks at: what the speaker is doing, and the time.
+pub struct Input<'a> {
+    pub source: &'a Source,
+    /// The speaker has a TV input and the TV is sending sound. A soundbar stays
+    /// on its TV input all day, so the source alone doesn't say the TV is on.
+    pub tv_sound: bool,
+    /// Something is playing or paused, not stopped.
+    pub active: bool,
+    /// Local time, minutes after midnight.
+    pub minute: u16,
+}
+
+impl Rule {
+    /// "tv 22:00-07:00 Late", or "any Film": what the rules file and the command line both use.
+    pub fn parse(words: &[&str]) -> Result<Rule, String> {
+        let (first, rest) = words.split_first().ok_or("A rule needs a source and a profile, like: tv 22:00-07:00 Late")?;
+        let trigger = Trigger::parse(first)?;
+        let (window, name) = match rest.split_first() {
+            // a profile name never holds a colon, so a word with one is the time window
+            Some((w, name)) if w.contains(':') => (Some(Window::parse(w)?), name),
+            _ => (None, rest),
+        };
+        let profile = name.join(" ");
+        if profile.is_empty() {
+            return Err("This rule has no profile. Add the name of one, like: tv 22:00-07:00 Late (sonostune profiles lists them).".into());
+        }
+        if !BUILT_IN.contains(&profile.to_lowercase().as_str()) {
+            check_name(&profile)?;
+        }
+        Ok(Rule { trigger, window, profile })
+    }
+
+    pub fn parse_line(line: &str) -> Result<Rule, String> {
+        Rule::parse(&line.split_whitespace().collect::<Vec<_>>())
+    }
+
+    pub fn to_line(&self) -> String {
+        match self.window {
+            Some(w) => format!("{} {} {}", self.trigger.word(), w.text(), self.profile),
+            None => format!("{} {}", self.trigger.word(), self.profile),
+        }
+    }
+
+    /// Does this speaker have what the rule listens to?
+    pub fn applies(&self, caps: &Capabilities) -> bool {
+        match self.trigger {
+            Trigger::Tv => caps.tv,
+            Trigger::LineIn => caps.line_in,
+            Trigger::Music | Trigger::Any => true,
+        }
+    }
+
+    /// Why the rule can't fire on this speaker, in words.
+    pub fn not_applicable(&self, caps: &Capabilities) -> Option<&'static str> {
+        if self.applies(caps) {
+            None
+        } else if self.trigger == Trigger::Tv {
+            Some("this speaker has no TV input")
+        } else {
+            Some("this speaker has no line-in")
+        }
+    }
+
+    pub fn matches(&self, i: &Input) -> bool {
+        let source = match self.trigger {
+            Trigger::Tv => i.source == &Source::Tv && i.tv_sound,
+            Trigger::LineIn => i.source == &Source::LineIn && i.active,
+            Trigger::Music => i.active && matches!(i.source, Source::Queue | Source::Spotify | Source::Radio | Source::File | Source::Stream),
+            Trigger::Any => true,
+        };
+        source && self.window.is_none_or(|w| w.contains(i.minute))
+    }
+
+    /// The rule in a sentence.
+    pub fn says(&self) -> String {
+        let what = match self.trigger {
+            Trigger::Tv => Some("the TV is on"),
+            Trigger::Music => Some("music is playing"),
+            Trigger::LineIn => Some("the line-in is playing"),
+            Trigger::Any => None,
+        };
+        let when = match (what, self.window) {
+            (Some(w), Some(t)) => format!("when {w}, {}", t.words()),
+            (Some(w), None) => format!("when {w}"),
+            (None, Some(t)) => t.words(),
+            (None, None) => "always".into(),
+        };
+        format!("{when}, use {}", self.profile)
+    }
+
+    /// Why this rule is in charge now, for "switched to ... because ...".
+    pub fn because(&self) -> String {
+        let what = match self.trigger {
+            Trigger::Tv => "the TV is on",
+            Trigger::Music => "music is playing",
+            Trigger::LineIn => "the line-in is playing",
+            Trigger::Any => "",
+        };
+        match (what, self.window) {
+            ("", None) => "a rule for any time says so".into(),
+            ("", Some(t)) => format!("it is {}", t.words()),
+            (w, None) => w.into(),
+            (w, Some(t)) => format!("{w}, {}", t.words()),
+        }
+    }
+}
+
+/// The first rule that applies to this speaker and fits right now.
+pub fn pick<'a>(rules: &'a [Rule], caps: &Capabilities, input: &Input) -> Option<&'a Rule> {
+    rules.iter().find(|r| r.applies(caps) && r.matches(input))
+}
+
+/// What is in the rules file: the on/off switch for the window, and the rules.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutoFile {
+    /// The switch in the window. The command line ignores it.
+    pub on: bool,
+    pub rules: Vec<Rule>,
+    /// Lines we couldn't read. They are written back as they were, so a hand edit is never lost.
+    pub unread: Vec<String>,
+}
+
+const HEADER: &str = "# sonostune automatic profiles. One rule per line: <tv|music|line-in|any> [HH:MM-HH:MM] <profile>\n\
+# The first rule that fits wins. 'switch on' or 'switch off' is the switch in the window.\n";
+
+impl AutoFile {
+    pub fn to_text(&self) -> String {
+        let mut t = String::from(HEADER);
+        t += if self.on { "switch on\n" } else { "switch off\n" };
+        for r in &self.rules {
+            t += &r.to_line();
+            t.push('\n');
+        }
+        for l in &self.unread {
+            t += l;
+            t.push('\n');
+        }
+        t
+    }
+
+    pub fn from_text(txt: &str) -> AutoFile {
+        let mut f = AutoFile::default();
+        for line in txt.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+                ["switch", "on"] => f.on = true,
+                ["switch", "off"] => f.on = false,
+                _ => match Rule::parse_line(line) {
+                    Ok(r) => f.rules.push(r),
+                    Err(_) => f.unread.push(line.to_string()),
+                },
+            }
+        }
+        f
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(s: &str) -> Rule {
+        Rule::parse_line(s).unwrap()
+    }
+
+    fn at(h: u16, m: u16) -> u16 {
+        h * 60 + m
+    }
+
+    fn input(source: &Source, minute: u16) -> Input<'_> {
+        Input { source, tv_sound: true, active: true, minute }
+    }
+
+    #[test]
+    fn a_window_that_crosses_midnight_counts_the_start_and_not_the_end() {
+        let w = Window::parse("22:00-07:00").unwrap();
+        assert!(!w.contains(at(21, 59)));
+        assert!(w.contains(at(22, 0)));
+        assert!(w.contains(at(23, 59)));
+        assert!(w.contains(at(0, 0)));
+        assert!(w.contains(at(6, 59)));
+        assert!(!w.contains(at(7, 0)));
+        assert!(!w.contains(at(12, 0)));
+    }
+
+    #[test]
+    fn a_window_inside_one_day_counts_the_start_and_not_the_end() {
+        let w = Window::parse("9:30-17:00").unwrap();
+        assert!(!w.contains(at(9, 29)));
+        assert!(w.contains(at(9, 30)));
+        assert!(w.contains(at(16, 59)));
+        assert!(!w.contains(at(17, 0)));
+        assert!(!w.contains(at(0, 0)));
+    }
+
+    #[test]
+    fn times_that_cannot_be_read_say_what_to_write() {
+        for bad in ["", "22:00", "24:00-07:00", "22:60-07:00", "22-07", "ab:cd-07:00", "22:00-", "-07:00", "22:0-07:00", "22:00-07:00-08:00"] {
+            let e = Window::parse(bad).unwrap_err();
+            assert!(e.contains("22:00-07:00"), "{bad:?}: {e}");
+        }
+        let same = Window::parse("08:00-08:00").unwrap_err();
+        assert!(same.contains("same time"), "{same}");
+    }
+
+    #[test]
+    fn minutes_after_midnight_follow_the_time_zone() {
+        assert_eq!(minute_of_day(0, 0), 0);
+        assert_eq!(minute_of_day(3600 * 23 + 60 * 59 + 59, 0), at(23, 59));
+        assert_eq!(minute_of_day(3600 * 23, 3600), 0, "an hour ahead of UTC wraps past midnight");
+        assert_eq!(minute_of_day(1800, -3600), at(23, 30), "an hour behind goes back to yesterday");
+    }
+
+    #[test]
+    fn a_rule_is_read_from_words_and_written_back_the_same() {
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), profile: "Late".into() });
+        assert_eq!(rule("music film").window, None);
+        assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
+        assert_eq!(rule("tv   22:00-07:00   Movie  night").profile, "Movie night", "names can have spaces");
+        assert_eq!(rule("any 6:00-8:30 music").to_line(), "any 06:00-08:30 music");
+        for line in ["tv 22:00-07:00 Late", "any film", "line-in 09:00-10:00 Movie night"] {
+            assert_eq!(rule(line).to_line(), line);
+        }
+    }
+
+    #[test]
+    fn a_bad_rule_says_what_is_wrong() {
+        assert!(Rule::parse(&[]).unwrap_err().contains("source and a profile"));
+        assert!(Rule::parse_line("radio late").unwrap_err().contains("tv, music, line-in or any"));
+        assert!(Rule::parse_line("tv").unwrap_err().contains("no profile"));
+        assert!(Rule::parse_line("tv 22:00-07:00").unwrap_err().contains("no profile"));
+        assert!(Rule::parse_line("tv 25:00-07:00 late").unwrap_err().contains("24-hour"));
+        assert!(Rule::parse_line("tv ../evil").unwrap_err().contains("won't work as a profile name"));
+    }
+
+    #[test]
+    fn the_first_rule_that_fits_wins() {
+        let rules = vec![rule("tv 22:00-07:00 Late"), rule("tv Film"), rule("any Music")];
+        let caps = Capabilities::default();
+        let tv = Source::Tv;
+        assert_eq!(pick(&rules, &caps, &input(&tv, at(23, 0))).unwrap().profile, "Late");
+        assert_eq!(pick(&rules, &caps, &input(&tv, at(12, 0))).unwrap().profile, "Film");
+        let spotify = Source::Spotify;
+        assert_eq!(pick(&rules, &caps, &input(&spotify, at(12, 0))).unwrap().profile, "Music");
+        assert_eq!(pick(&rules[..2], &caps, &input(&spotify, at(12, 0))), None);
+    }
+
+    #[test]
+    fn the_tv_counts_as_on_only_while_it_sends_sound() {
+        let r = rule("tv late");
+        let tv = Source::Tv;
+        assert!(r.matches(&input(&tv, 0)));
+        assert!(!r.matches(&Input { tv_sound: false, ..input(&tv, 0) }), "a soundbar sits on its TV input with the TV off");
+        assert!(!r.matches(&input(&Source::Spotify, 0)));
+    }
+
+    #[test]
+    fn music_and_line_in_need_something_playing() {
+        let (music, line) = (rule("music late"), rule("line-in late"));
+        for s in [Source::Queue, Source::Spotify, Source::Radio, Source::File, Source::Stream] {
+            assert!(music.matches(&input(&s, 0)), "{s:?}");
+            assert!(!music.matches(&Input { active: false, ..input(&s, 0) }), "{s:?} stopped");
+        }
+        for s in [Source::Tv, Source::LineIn, Source::Nothing, Source::Following("x".into())] {
+            assert!(!music.matches(&input(&s, 0)), "{s:?}");
+        }
+        assert!(line.matches(&input(&Source::LineIn, 0)));
+        assert!(!line.matches(&Input { active: false, ..input(&Source::LineIn, 0) }));
+        assert!(!line.matches(&input(&Source::Spotify, 0)));
+        assert!(rule("any late").matches(&Input { active: false, ..input(&Source::Nothing, 0) }));
+    }
+
+    #[test]
+    fn a_rule_for_hardware_the_speaker_lacks_is_skipped_and_explained() {
+        let no_tv = Capabilities { tv: false, ..Capabilities::default() };
+        let no_line = Capabilities { line_in: false, ..Capabilities::default() };
+        let (tv, line, any) = (rule("tv late"), rule("line-in late"), rule("any film"));
+        assert_eq!(tv.not_applicable(&no_tv), Some("this speaker has no TV input"));
+        assert_eq!(line.not_applicable(&no_line), Some("this speaker has no line-in"));
+        assert_eq!(tv.not_applicable(&no_line), None);
+        assert_eq!(any.not_applicable(&no_tv), None);
+        // the TV rule is skipped, so the one after it still gets its turn
+        let rules = vec![tv, any];
+        let src = Source::Tv;
+        assert_eq!(pick(&rules, &no_tv, &input(&src, 0)).unwrap().profile, "film");
+    }
+
+    #[test]
+    fn rules_are_told_in_plain_words() {
+        assert_eq!(rule("tv 22:00-07:00 Late").says(), "when the TV is on, between 22:00 and 07:00, use Late");
+        assert_eq!(rule("music film").says(), "when music is playing, use film");
+        assert_eq!(rule("any 22:00-07:00 late").says(), "between 22:00 and 07:00, use late");
+        assert_eq!(rule("any late").says(), "always, use late");
+        assert_eq!(rule("line-in party").says(), "when the line-in is playing, use party");
+        assert_eq!(rule("tv 22:00-07:00 Late").because(), "the TV is on, between 22:00 and 07:00");
+    }
+
+    #[test]
+    fn the_rules_file_round_trips_and_keeps_what_it_cannot_read() {
+        let txt = "# my own note\nswitch on\ntv 22:00-07:00 Late\nmusic film\nnonsense here\nany 25:00-26:00 late\n";
+        let f = AutoFile::from_text(txt);
+        assert!(f.on);
+        assert_eq!(f.rules.len(), 2);
+        assert_eq!(f.unread, ["nonsense here", "any 25:00-26:00 late"]);
+        assert_eq!(AutoFile::from_text(&f.to_text()), f, "writing and reading again changes nothing");
+        assert!(f.to_text().contains("nonsense here"), "a line we couldn't read is not thrown away");
+        assert_eq!(AutoFile::from_text(""), AutoFile::default());
+        assert!(!AutoFile::from_text("switch off\ntv late").on);
+    }
+}

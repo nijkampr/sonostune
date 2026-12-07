@@ -17,6 +17,7 @@ pub type Service = (&'static str, &'static str);
 pub const RENDER: Service = ("/MediaRenderer/RenderingControl/Control", "RenderingControl");
 pub const DEVICE: Service = ("/DeviceProperties/Control", "DeviceProperties");
 pub const AVT: Service = ("/MediaRenderer/AVTransport/Control", "AVTransport");
+pub const AUDIO_IN: Service = ("/AudioIn/Control", "AudioIn");
 pub const DIRECTORY: Service = ("/MediaServer/ContentDirectory/Control", "ContentDirectory");
 pub const ALARM: Service = ("/AlarmClock/Control", "AlarmClock");
 pub const TOPOLOGY: Service = ("/ZoneGroupTopology/Control", "ZoneGroupTopology");
