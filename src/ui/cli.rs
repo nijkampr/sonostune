@@ -1601,13 +1601,16 @@ fn measure_cmd(
     let flag = cancel.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
     // said on the third press: when the room left its group, how to join it again
-    let group_hint = match st.grouped_with.first() {
-        Some(mate) if ungroup => format!(
-            "\n{room} may still be out of its group. To join again, run: sonostune --room \"{room}\" group \"{mate}\"",
-            room = clean_text(&sp.player().room),
-            mate = clean_text(mate)
-        ),
-        _ => String::new(),
+    let group_hint = if ungroup && !st.grouped_with.is_empty() {
+        let room = clean_text(&sp.player().room);
+        let how = match crate::app::regroup::remember(&sp, &st.grouped_with) {
+            Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
+            // we can't say who was with whom, so no command that might be wrong
+            Err(_) => "Use the join menu in the window or sonostune group to put the rooms back together.".to_string(),
+        };
+        format!("\n{room} may still be out of its group. {how}")
+    } else {
+        String::new()
     };
     let _ = ctrlc::set_handler(move || {
         flag.store(true, Ordering::SeqCst);

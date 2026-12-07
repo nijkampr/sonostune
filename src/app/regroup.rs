@@ -103,7 +103,13 @@ pub fn join_again(sp: &dyn Speaker, layout: &Layout) -> String {
 
 /// The rooms to join again and how, on the command line and in the window. `lost` is only read for a room that led.
 fn by_hand(mine: &str, layout: &Layout, lost: &[String]) -> String {
-    let (who, cmds) = match layout {
+    let (who, cmds) = parts(mine, layout, lost);
+    format!("Couldn't put {who}. To join again, run: {cmds}, or use the join... menu in the window.")
+}
+
+/// Who is to be put back with whom, and the commands for it.
+fn parts(mine: &str, layout: &Layout, lost: &[String]) -> (String, String) {
+    match layout {
         Layout::Follows(lead) => {
             let theirs = clean_text(&lead.room);
             (format!("{mine} back with {theirs}"), join_command(mine, &theirs))
@@ -112,11 +118,46 @@ fn by_hand(mine: &str, layout: &Layout, lost: &[String]) -> String {
             let cmds: Vec<String> = lost.iter().map(|r| join_command(r, mine)).collect();
             (format!("{} back with {mine}", super::grouping::names(lost)), cmds.join(" and "))
         }
+    }
+}
+
+/// The commands that put the rooms back together, for the third Ctrl-C when we quit before the group is back.
+/// A room that followed rejoins its coordinator; for a room that led, each member joins the room.
+pub fn join_hint(mine: &str, layout: &Layout) -> String {
+    let lost: Vec<String> = match layout {
+        Layout::Follows(_) => Vec::new(),
+        Layout::Leads(members) => members.iter().map(|m| clean_text(&m.room)).collect(),
     };
-    format!("Couldn't put {who}. To join again, run: {cmds}, or use the join... menu in the window.")
+    let (_, cmds) = parts(mine, layout, &lost);
+    format!("To join again, run: {cmds}")
 }
 
 /// The command that makes `room` join `other`.
 fn join_command(room: &str, other: &str) -> String {
     format!("sonostune --room \"{room}\" group \"{other}\"")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(room: &str, uuid: &str) -> Player {
+        Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }
+    }
+
+    #[test]
+    fn a_room_that_followed_is_told_to_join_its_coordinator() {
+        // Office followed Kitchen, and Kitchen is the coordinator: not the first room named, not a mate
+        let hint = join_hint("Office", &Layout::Follows(p("Kitchen", "RINCON_K")));
+        assert_eq!(hint, "To join again, run: sonostune --room \"Office\" group \"Kitchen\"");
+    }
+
+    #[test]
+    fn a_room_that_led_is_told_to_have_each_member_join_it() {
+        let hint = join_hint("Living Room", &Layout::Leads(vec![p("Kitchen", "RINCON_K"), p("Office", "RINCON_O")]));
+        assert_eq!(
+            hint,
+            "To join again, run: sonostune --room \"Kitchen\" group \"Living Room\" and sonostune --room \"Office\" group \"Living Room\""
+        );
+    }
 }
