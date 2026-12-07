@@ -136,7 +136,7 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 
 The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
-The results are saved as CSV files, so you can compare runs or open them in a spreadsheet. `sonostune paths` shows where. The columns `on_db` and `off_db` are the raw band levels, which fall about 3 dB per octave with pink noise even in a flat room. `room_on_db` and `room_off_db` add that back, so they show the room's own response and a flat room reads flat.
+The results are saved as CSV files, so you can compare runs or open them in a spreadsheet. `sonostune paths` shows where. The columns `on_db` and `off_db` are the raw band levels, which fall about 3 dB per octave with the test hiss even in a flat room. `room_on_db` and `room_off_db` add that back, so they show the room's own response and a flat room reads flat.
 
 ---
 

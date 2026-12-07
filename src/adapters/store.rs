@@ -361,12 +361,13 @@ mod tests {
         let s = temp_store("tmp-fail");
         let dir = s.dir().to_path_buf();
         fs::create_dir_all(&dir).unwrap();
-        // a file where the folder should be: the save can't work
-        let blocker = dir.join("blocker");
-        fs::write(&blocker, "x").unwrap();
-        let err = s.write(blocker.join("a.txt"), "one").unwrap_err().to_string();
+        // a folder (not empty) where the file should go: the copy is written,
+        // then the swap fails, and the copy must be cleaned up
+        let target = dir.join("a.txt");
+        fs::create_dir_all(target.join("inside")).unwrap();
+        let err = s.write(target, "one").unwrap_err().to_string();
         assert!(err.contains("Check that you can write to"), "{err}");
-        assert!(tmp_files(&dir).is_empty());
+        assert!(tmp_files(&dir).is_empty(), "the copy was left behind");
         let _ = fs::remove_dir_all(&dir);
     }
 
