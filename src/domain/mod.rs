@@ -12,6 +12,8 @@ pub mod state;
 pub mod strip;
 
 #[cfg(feature = "measure")]
+pub mod compare;
+#[cfg(feature = "measure")]
 pub mod measurement;
 
 pub use format::{AudioFormat, Family};
