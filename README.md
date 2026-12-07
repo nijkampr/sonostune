@@ -209,13 +209,16 @@ Sonos plays a file by fetching it from your computer over the network. For the f
 
 ```
 sonostune play http://radio.example:8000/jazz       a radio stream
+sonostune play https://radio.example/jazz           an https radio stream
 sonostune play https://radio.example/station.pls    a playlist (.m3u, .m3u8 or .pls): the first stream in it plays
 sonostune play https://example.com/talk.mp3         an audio file on the internet
 ```
 
 The speaker fetches the link itself, so sonostune doesn't need to keep running: the command starts it and ends. `sonostune pause` stops it. In a group, the room that leads plays it, like a file. The window has a box for the link and a **play link** button.
 
-Before the speaker is asked anything, we check the link. Only `http://` and `https://` links work. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Links that start with `https://` can't be checked before they are sent, so the speaker is the one to say if it can't play them. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
+Before the speaker is asked anything, we check the link, for `https://` links too. Only `http://` and `https://` links work. We ask the server for its headers only, and the whole check ends after 8 seconds, so a link that doesn't answer gives "That link didn't answer in time" and nothing is sent. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). So is a playlist link that really gives a web page. In a playlist, a line that isn't a web link is skipped. A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
+
+An `https://` stream goes to the speaker as it is. This hasn't been tried on a real speaker yet, so if one won't play it, look for the station's `http://` stream link. Some very old stations (Shoutcast version 1) don't answer like a web server, and we say so; use another link for them.
 
 ### A folder or a playlist
 

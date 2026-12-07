@@ -250,13 +250,19 @@ pub struct Probe {
     pub station: Option<String>,
 }
 
-/// Looking at web links before they are sent to a speaker. Read-only.
+/// A small file read from a web link: a playlist.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebPage {
+    pub content_type: Option<String>,
+    pub text: String,
+}
+
+/// Looking at web links before they are sent to a speaker. Read-only, and each check ends by itself after a few seconds.
 pub trait Web: Send + Sync {
-    /// Ask the server for the headers of the link, and nothing more. A link that can't be checked
-    /// (for example one behind https) gives an empty `Probe`; a link that fails says what to do next.
+    /// Ask the server for the headers of the link, and nothing more. A link that fails says what to do next.
     fn probe(&self, link: &Link) -> R<Probe>;
-    /// The text of a small playlist file.
-    fn read_text(&self, link: &Link) -> R<String>;
+    /// The text of a small playlist file, with what the server says it is.
+    fn read_playlist(&self, link: &Link) -> R<WebPage>;
 }
 
 /// Finding speakers on the network.

@@ -97,11 +97,12 @@ impl Link {
         }
     }
 
-    /// The address the speaker is given. A radio stream goes as x-rincon-mp3radio://,
-    /// the way Sonos wants a stream with no end; a song file goes as it is.
+    /// The address the speaker is given. An http radio stream goes as x-rincon-mp3radio://, the way Sonos
+    /// wants a stream with no end. A song file, and any https link, go as they are: the scheme is not
+    /// dropped, because the speaker would then try the stream without encryption.
     pub fn speaker_uri(&self) -> String {
-        match self.shape() {
-            Shape::File => self.url.clone(),
+        match (self.shape(), self.https) {
+            (Shape::File, _) | (_, true) => self.url.clone(),
             _ => format!("x-rincon-mp3radio{}", &self.url[self.url.find(':').unwrap_or(0)..]),
         }
     }
@@ -148,27 +149,26 @@ impl Link {
     }
 }
 
-/// The first stream inside a playlist (.m3u, .m3u8 or .pls). A playlist that holds
-/// only more lists, an HLS stream (which Sonos can't play from a link) or nothing is refused.
+/// The first stream inside a playlist (.m3u, .m3u8 or .pls). A line that isn't a web link is skipped.
+/// A playlist that holds only more lists, an HLS stream (which Sonos can't play from a link) or nothing is refused.
 pub fn first_stream(playlist: &Link, text: &str) -> Result<Link, String> {
     let text = text.trim_start_matches('\u{feff}');
-    let empty = || "Couldn't find a stream link inside that playlist. Open the playlist in a text editor, copy the first link in it that starts with http:// and play that.".to_string();
+    let empty = || "Couldn't find a stream link inside that playlist. Open the playlist in a text editor, copy the first link in it that starts with http:// or https:// and play that.".to_string();
     if text.lines().any(|l| l.trim_start().starts_with("#EXT-X-")) {
         return Err("That link is an HLS stream, which the speaker can't play from a link. Look for the station's MP3 or AAC stream link instead, and try again.".into());
     }
-    let mut found: Option<&str> = None;
-    for line in text.lines().map(str::trim) {
+    let found = text.lines().map(str::trim).filter_map(|line| {
         let candidate = match line.split_once('=') {
             Some((k, v)) if k.trim().to_ascii_lowercase().starts_with("file") && k.trim()[4..].chars().all(|c| c.is_ascii_digit()) => v.trim(),
-            _ if line.starts_with('#') || line.starts_with('[') || line.contains('=') && !line.contains("://") => continue,
+            _ if line.starts_with('#') || line.starts_with('[') || line.contains('=') && !line.contains("://") => return None,
             _ => line,
         };
-        if !candidate.is_empty() && !candidate.starts_with('<') {
-            found = Some(candidate);
-            break;
+        if candidate.is_empty() || candidate.starts_with('<') {
+            return None;
         }
-    }
-    let link = playlist.resolve(found.ok_or_else(empty)?)?;
+        playlist.resolve(candidate).ok()
+    });
+    let link = found.into_iter().next().ok_or_else(empty)?;
     if link.shape() == Shape::Playlist {
         return Err("That playlist points to another playlist. Open it and look for a link that ends in .mp3 or .aac, or the station's stream link.".into());
     }
@@ -232,8 +232,9 @@ mod tests {
     #[test]
     fn a_stream_goes_to_the_speaker_as_radio_and_a_file_as_it_is() {
         assert_eq!(link("http://a.example:8000/live").speaker_uri(), "x-rincon-mp3radio://a.example:8000/live");
-        assert_eq!(link("https://a.example/live.aac?x=1").speaker_uri(), "https://a.example/live.aac?x=1".to_string(), "a file keeps its address");
-        assert_eq!(link("https://a.example/live").speaker_uri(), "x-rincon-mp3radio://a.example/live");
+        assert_eq!(link("http://a.example/live.aac?x=1").speaker_uri(), "http://a.example/live.aac?x=1", "a file keeps its address");
+        assert_eq!(link("https://a.example/live").speaker_uri(), "https://a.example/live", "https keeps its scheme, so it stays encrypted");
+        assert_eq!(link("https://a.example/song.mp3").speaker_uri(), "https://a.example/song.mp3");
         assert!(link("http://a.example/live").is_live() && !link("http://a.example/a.mp3").is_live());
     }
 
@@ -275,7 +276,16 @@ mod tests {
         assert!(hls.contains("HLS") && hls.contains("try again"), "{hls}");
         let nested = first_stream(&pl, "http://b.example/more.m3u\n").unwrap_err();
         assert!(nested.contains("another playlist"), "{nested}");
-        assert!(first_stream(&pl, "ftp://b.example/x\n").unwrap_err().contains("http://"));
+        assert!(first_stream(&pl, "ftp://b.example/x\n").unwrap_err().contains("Couldn't find a stream link"), "a line that is no web link is skipped");
+    }
+
+    #[test]
+    fn lines_that_are_not_links_are_skipped_until_one_is() {
+        let pl = link("http://a.example/x.m3u");
+        let text = "#EXTM3U\nthis is not a link\nftp://b.example/x\nhttp://\n<b>hi</b>\nhttp://c.example:81/live\n";
+        assert_eq!(first_stream(&pl, text).unwrap().url, "http://c.example:81/live");
+        let pls = link("http://a.example/x.pls");
+        assert_eq!(first_stream(&pls, "[playlist]\nFile1=nonsense here\nFile2=https://c.example/s\n").unwrap().url, "https://c.example/s");
     }
 
     #[test]

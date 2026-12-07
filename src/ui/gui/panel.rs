@@ -322,7 +322,7 @@ impl Session {
                             .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
-                        Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
+                        Cmd::PlayLink(text) => web::prepare(&WebLinks::default(), &text).and_then(|ready| {
                             direct(&sp).and_then(|(lead, who)| {
                                 web::start(&*lead, &ready)?;
                                 // the speaker takes it from the internet now: nothing of ours is served for it

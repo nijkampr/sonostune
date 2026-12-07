@@ -2297,7 +2297,7 @@ mod group_leader {
     use super::*;
     use sonostune::adapters::upnp::leading;
     use sonostune::app::playlist::{ListPlayer, Step};
-    use sonostune::app::ports::{Probe, Web};
+    use sonostune::app::ports::{Probe, Web, WebPage};
     use std::time::Instant;
 
     /// Fake Room follows Kitchen, which leads. `kitchen` is where Kitchen's own Location says it is (None: it says nothing).
@@ -2413,8 +2413,8 @@ mod group_leader {
         fn probe(&self, link: &sonostune::domain::link::Link) -> sonostune::R<Probe> {
             self.0.iter().find(|(u, _)| *u == link.url).map(|(_, p)| p.clone()).ok_or_else(|| "nothing there".into())
         }
-        fn read_text(&self, link: &sonostune::domain::link::Link) -> sonostune::R<String> {
-            self.1.iter().find(|(u, _)| *u == link.url).map(|(_, t)| t.to_string()).ok_or_else(|| "nothing there".into())
+        fn read_playlist(&self, link: &sonostune::domain::link::Link) -> sonostune::R<WebPage> {
+            self.1.iter().find(|(u, _)| *u == link.url).map(|(_, t)| WebPage { content_type: Some("audio/x-scpls".into()), text: t.to_string() }).ok_or_else(|| "nothing there".into())
         }
     }
 
@@ -2454,6 +2454,17 @@ mod group_leader {
 
         sonostune::app::web::play_link(&f.speaker(), &web, "http://s.example/list.pls").unwrap();
         assert_eq!(inner(&f.get("last:SetAVTransportURI"), "CurrentURI").map(|u| unescape(&u)).as_deref(), Some("x-rincon-mp3radio://s.example:9000/jazz"));
+    }
+
+    #[test]
+    fn an_https_stream_keeps_its_scheme_and_is_still_described_as_a_station() {
+        let f = Fake::start();
+        let web = Pages(vec![("https://s.example/jazz", radio())], vec![]);
+        sonostune::app::web::play_link(&f.speaker(), &web, "https://s.example/jazz").unwrap();
+        let sent = f.get("last:SetAVTransportURI");
+        assert_eq!(inner(&sent, "CurrentURI").map(|u| unescape(&u)).as_deref(), Some("https://s.example/jazz"));
+        let meta = inner(&sent, "CurrentURIMetaData").map(|m| unescape(&m)).unwrap();
+        assert!(meta.contains("audioBroadcast"), "{meta}");
     }
 
     #[test]

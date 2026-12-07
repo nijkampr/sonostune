@@ -34,8 +34,13 @@ pub fn prepare(web: &dyn Web, input: &str) -> R<Ready> {
     Err("That playlist points to another playlist. Open it and look for a link that ends in .mp3 or .aac, or the station's stream link.".into())
 }
 
+/// The stream in a playlist. A "playlist" the server says is a web page (or a picture) is not read as one.
 fn inside(web: &dyn Web, playlist: &Link) -> R<Link> {
-    Ok(link::first_stream(playlist, &web.read_text(playlist)?)?)
+    let page = web.read_playlist(playlist)?;
+    if let Some(kind) = &page.content_type {
+        link::content_of(kind)?;
+    }
+    Ok(link::first_stream(playlist, &page.text)?)
 }
 
 /// Send a checked link to the speaker (the room that leads its group) and start it.
@@ -67,6 +72,23 @@ mod tests {
         let m = sp.media().unwrap();
         assert_eq!((m.uri.as_str(), m.meta.as_str()), ("x-rincon-mp3radio://s.example:8000/jazz", "Jazz FM"));
         assert_eq!(sp.transport().unwrap(), "PLAYING");
+    }
+
+    #[test]
+    fn the_speaker_is_told_whether_it_is_a_stream_or_a_file() {
+        let web = FakeWeb::default().probing("https://s.example/jazz", audio()).probing("https://s.example/a.mp3", Probe::default());
+        let sp = FakeSpeaker::new();
+        play_link(&sp, &web, "https://s.example/jazz").unwrap();
+        play_link(&sp, &web, "https://s.example/a.mp3").unwrap();
+        assert_eq!(sp.actions().into_iter().filter(|a| a.starts_with("web ")).collect::<Vec<_>>(), ["web stream", "web file"]);
+        assert_eq!(sp.media().unwrap().uri, "https://s.example/a.mp3");
+    }
+
+    #[test]
+    fn a_playlist_link_that_is_really_a_web_page_is_refused_not_parsed() {
+        let web = FakeWeb::default().page("http://s.example/a.m3u", Some("text/html; charset=utf-8"), "<html>http://s.example/live</html>");
+        let e = prepare(&web, "http://s.example/a.m3u").unwrap_err().to_string();
+        assert!(e.contains("web page, not a sound stream"), "{e}");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{Probe, Web, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
@@ -467,6 +467,10 @@ impl Speaker for FakeSpeaker {
         *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
         self.play()
     }
+    fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
+        self.actions.lock().unwrap().push(format!("web {}", if live { "stream" } else { "file" }));
+        self.play_url(uri, title)
+    }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
         self.edit(|s| s.transport = "PLAYING".into());
@@ -872,7 +876,7 @@ impl Network for FakeNet {
 #[derive(Default)]
 pub struct FakeWeb {
     probes: BTreeMap<String, Probe>,
-    texts: BTreeMap<String, String>,
+    texts: BTreeMap<String, (Option<String>, String)>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -881,8 +885,12 @@ impl FakeWeb {
         self.probes.insert(url.into(), probe);
         self
     }
-    pub fn text(mut self, url: &str, text: &str) -> Self {
-        self.texts.insert(url.into(), text.into());
+    /// A playlist the server calls a playlist (or, with no type, says nothing about).
+    pub fn text(self, url: &str, text: &str) -> Self {
+        self.page(url, None, text)
+    }
+    pub fn page(mut self, url: &str, content_type: Option<&str>, text: &str) -> Self {
+        self.texts.insert(url.into(), (content_type.map(Into::into), text.into()));
         self
     }
     /// "probe URL" or "text URL", in the order asked.
@@ -896,9 +904,9 @@ impl Web for FakeWeb {
         self.asked.lock().unwrap().push(format!("probe {}", link.url));
         self.probes.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
     }
-    fn read_text(&self, link: &crate::domain::link::Link) -> R<String> {
+    fn read_playlist(&self, link: &crate::domain::link::Link) -> R<WebPage> {
         self.asked.lock().unwrap().push(format!("text {}", link.url));
-        self.texts.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+        self.texts.get(&link.url).cloned().map(|(content_type, text)| WebPage { content_type, text }).ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
     }
 }
 
@@ -948,6 +956,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
+    fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
     fn play(&self) -> R<()> { (**self).play() }
     fn resume(&self) -> R<()> { (**self).resume() }
     fn stop(&self) -> R<()> { (**self).stop() }
