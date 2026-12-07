@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::app::alarms::Listing;
+use crate::app::coded::Code;
 use crate::app::library::View;
 use crate::domain::musicserver::{Node, Server};
 use crate::app::queue_edit::Snapshot;
@@ -33,7 +34,7 @@ struct Out<T: Serialize> {
 }
 
 fn line<T: Serialize>(body: T) -> String {
-    serde_json::to_string(&Out { version: VERSION, body }).unwrap_or_else(|_| error("Couldn't write the answer as JSON.", "Run the command again without --json."))
+    serde_json::to_string(&Out { version: VERSION, body }).unwrap_or_else(|_| error(Code::Failed, "Couldn't write the answer as JSON.", "Run the command again without --json."))
 }
 
 /// Text from the speaker or a file, without control or look-alike characters (the same cleaning the plain output gets).
@@ -63,20 +64,22 @@ struct Failure {
 struct Problem {
     message: String,
     what_to_do: String,
+    /// One of a small closed set (see `Code`), for a script to switch on.
+    code: &'static str,
 }
 
-/// A failure, with what to do about it.
-pub fn error(message: &str, what_to_do: &str) -> String {
-    let body = Out { version: VERSION, body: Failure { error: Problem { message: message.into(), what_to_do: what_to_do.into() } } };
-    // two strings always serialize; the fallback only keeps this function total
-    serde_json::to_string(&body).unwrap_or_else(|_| r#"{"version":1,"error":{"message":"Something went wrong.","what_to_do":"Run the command again without --json."}}"#.into())
+/// A failure, with what to do about it and a stable code.
+pub fn error(code: Code, message: &str, what_to_do: &str) -> String {
+    let body = Out { version: VERSION, body: Failure { error: Problem { message: message.into(), what_to_do: what_to_do.into(), code: code.word() } } };
+    // three strings always serialize; the fallback only keeps this function total
+    serde_json::to_string(&body).unwrap_or_else(|_| r#"{"version":1,"error":{"message":"Something went wrong.","what_to_do":"Run the command again without --json.","code":"failed"}}"#.into())
 }
 
 /// A failure from a use case. Our messages say what went wrong and then what to do, so the first
 /// sentence is the message and the rest is what to do. A message of one sentence says it for both.
-pub fn error_from(text: &str) -> String {
+pub fn error_from(code: Code, text: &str) -> String {
     let (message, what_to_do) = split_advice(text);
-    error(&message, &what_to_do)
+    error(code, &message, &what_to_do)
 }
 
 fn split_advice(text: &str) -> (String, String) {
@@ -101,14 +104,24 @@ pub fn usage_error(clap_message: &str) -> String {
     let first = clap_message.lines().next().unwrap_or("").trim();
     let first = first.strip_prefix("error:").unwrap_or(first).trim();
     let message = if first.is_empty() { "Couldn't read that command." } else { first };
-    error(message, "Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them.")
+    error(Code::Usage, message, "Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them.")
 }
+
+/// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
+/// the refusal below, the README and a test that checks both are made from or against it.
+pub const REFUSED: &[&str] = &[
+    "play", "watch", "say", "serve", "paths", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+];
+
+/// The commands that do answer in JSON, as a sentence for the refusal.
+const ANSWERED: &str = "rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare";
 
 /// `--json` on a command that keeps running or asks questions.
 pub fn not_for_json(command: &str) -> String {
     error(
+        Code::NotForJson,
         &format!("--json doesn't work with {command}."),
-        &format!("{command} keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare."),
+        &format!("{command} keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: {ANSWERED}."),
     )
 }
 
@@ -696,14 +709,15 @@ mod tests {
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
     use crate::domain::library::Kind;
 
-    /// The shape every failure has, whatever went wrong: only these two fields, both with words in them.
+    /// The shape every failure has, whatever went wrong: these three fields, all with words in them, and a code from the closed set.
     fn assert_error_object(line: &str) -> serde_json::Value {
         let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}"));
         assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["error", "version"], "{line}");
         assert_eq!(v["version"], 1);
         let e = v["error"].as_object().unwrap();
-        assert_eq!(e.keys().collect::<Vec<_>>(), ["message", "what_to_do"], "{line}");
-        for k in ["message", "what_to_do"] {
+        assert_eq!(e.keys().collect::<Vec<_>>(), ["code", "message", "what_to_do"], "{line}");
+        assert!(Code::ALL.iter().any(|c| c.word() == e["code"].as_str().unwrap()), "unknown code: {line}");
+        for k in ["code", "message", "what_to_do"] {
             assert!(!e[k].as_str().unwrap().trim().is_empty(), "{k} is empty: {line}");
         }
         v
@@ -711,27 +725,30 @@ mod tests {
 
     #[test]
     fn a_failure_is_an_object_with_a_message_and_what_to_do() {
-        assert_eq!(error("The speaker is asleep.", "Wake it up."), r#"{"version":1,"error":{"message":"The speaker is asleep.","what_to_do":"Wake it up."}}"#);
+        assert_eq!(
+            error(Code::Failed, "The speaker is asleep.", "Wake it up."),
+            r#"{"version":1,"error":{"message":"The speaker is asleep.","what_to_do":"Wake it up.","code":"failed"}}"#
+        );
     }
 
     #[test]
     fn a_message_is_split_after_its_first_sentence() {
         assert_eq!(
-            error_from(r#"Couldn't read "x" as a time. Use seconds (83) or minutes and seconds (1:23)."#),
-            r#"{"version":1,"error":{"message":"Couldn't read \"x\" as a time.","what_to_do":"Use seconds (83) or minutes and seconds (1:23)."}}"#
+            error_from(Code::Failed, r#"Couldn't read "x" as a time. Use seconds (83) or minutes and seconds (1:23)."#),
+            r#"{"version":1,"error":{"message":"Couldn't read \"x\" as a time.","what_to_do":"Use seconds (83) or minutes and seconds (1:23).","code":"failed"}}"#
         );
         // one sentence says it for both
         assert_eq!(
-            error_from("--secs takes 3 to 60 seconds"),
-            r#"{"version":1,"error":{"message":"--secs takes 3 to 60 seconds","what_to_do":"--secs takes 3 to 60 seconds"}}"#
+            error_from(Code::Failed, "--secs takes 3 to 60 seconds"),
+            r#"{"version":1,"error":{"message":"--secs takes 3 to 60 seconds","what_to_do":"--secs takes 3 to 60 seconds","code":"failed"}}"#
         );
         // an address is not the end of a sentence
         assert_eq!(
-            error_from("Type 192.168.1.20 and try again"),
-            r#"{"version":1,"error":{"message":"Type 192.168.1.20 and try again","what_to_do":"Type 192.168.1.20 and try again"}}"#
+            error_from(Code::Failed, "Type 192.168.1.20 and try again"),
+            r#"{"version":1,"error":{"message":"Type 192.168.1.20 and try again","what_to_do":"Type 192.168.1.20 and try again","code":"failed"}}"#
         );
         // a list after the first sentence is what to do
-        let v: serde_json::Value = serde_json::from_str(&error_from(connect::NOT_FOUND)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSpeaker, connect::NOT_FOUND)).unwrap();
         assert_eq!(v["error"]["message"], "We could not find a Sonos speaker on this network.");
         assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("* Is the speaker plugged in and on?"));
     }
@@ -741,7 +758,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
         let mut said: Vec<String> = Vec::new();
-        let mut fail = |e: Box<dyn std::error::Error + Send + Sync>| said.push(error_from(&e.to_string()));
+        let mut fail = |e: Box<dyn std::error::Error + Send + Sync>| said.push(error_from(crate::app::coded::code_of(&*e), &e.to_string()));
 
         // no speaker, and a room that isn't there
         fail(connect::connect(&FakeNet::new(vec![]), &store, None).unwrap_err());
@@ -792,7 +809,7 @@ mod tests {
         }
         assert_eq!(
             usage_error("error: unrecognized subcommand 'bogus'\n\nUsage: sonostune [OPTIONS] [COMMAND]"),
-            r#"{"version":1,"error":{"message":"unrecognized subcommand 'bogus'","what_to_do":"Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them."}}"#
+            r#"{"version":1,"error":{"message":"unrecognized subcommand 'bogus'","what_to_do":"Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them.","code":"usage"}}"#
         );
     }
 

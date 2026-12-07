@@ -363,7 +363,8 @@ impl Speaker for UpnpSpeaker {
     }
 
     fn write(&self, setting: Setting, value: Value) -> R<()> {
-        let uuid = &self.player.uuid;
+        // the id came from the network: it goes into the request escaped
+        let uuid = &escape(&self.player.uuid);
         let on = |b: bool| if b { "On" } else { "Off" };
         let r = match (setting, value) {
             (Setting::Volume, Value::Level(v)) => self.call(

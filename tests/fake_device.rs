@@ -783,10 +783,11 @@ fn a_flaky_read_never_turns_into_an_undo_full_of_zeros() {
     let (sp, st) = (f.speaker(), store("flaky"));
     control::change_text(&sp, &*st, "sub", "9", true).unwrap(); // good undo step: sub 4, bass 1
     f.set("fail:GetBass", "1");
-    control::change_text(&sp, &*st, "sub", "7", true).unwrap(); // can't read bass: keeps the old step
+    control::change_text(&sp, &*st, "sub", "7", true).unwrap(); // can't read bass: no undo step is better than a wrong one
     f.unset("fail:GetBass");
-    control::undo(&sp, &*st).unwrap();
-    assert_eq!(f.get("SubGain"), "4");
+    let e = control::undo(&sp, &*st).unwrap_err().to_string();
+    assert!(e.contains("nothing to undo"), "{e}");
+    assert_eq!(f.get("SubGain"), "7", "nothing was written");
     assert_eq!(f.get("Bass"), "1", "undo must not write a bass of 0 it never read");
 }
 
@@ -1007,7 +1008,7 @@ fn a_dead_speaker_is_not_a_no_for_the_sleep_timer() {
 fn grouped_layout(addr: &str) -> String {
     layout(addr, true).replace(
         "</ZoneGroupMember></ZoneGroup>",
-        r#"</ZoneGroupMember><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>"#,
+        r#"</ZoneGroupMember><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/></ZoneGroup>"#,
     )
 }
 
@@ -1040,14 +1041,14 @@ fn a_layout_that_does_not_list_the_speaker_is_not_an_answer() {
 fn two_groups(addr: &str) -> String {
     layout(addr, true).replace(
         "</ZoneGroups>",
-        r#"<ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_DEN" Location="http://192.0.2.61:1400/xml/device_description.xml" ZoneName="Den"/></ZoneGroup></ZoneGroups>"#,
+        r#"<ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_DEN" Location="http://192.168.1.61:1400/xml/device_description.xml" ZoneName="Den"/></ZoneGroup></ZoneGroups>"#,
     )
 }
 
 /// Everyone in one group, led by Kitchen.
 fn all_together(addr: &str) -> String {
     format!(
-        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_DEN" Location="http://192.0.2.61:1400/xml/device_description.xml" ZoneName="Den"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_DEN" Location="http://192.168.1.61:1400/xml/device_description.xml" ZoneName="Den"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"/></ZoneGroup></ZoneGroups></ZoneGroupState>"#
     )
 }
 
@@ -1571,7 +1572,7 @@ fn a_room_playing_in_a_group_gets_its_own_alarm_not_the_group_leaders() {
     f.set(
         "Layout",
         &format!(
-            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
         ),
     );
     let sp = f.speaker();
@@ -2845,4 +2846,27 @@ mod nas {
         let nodes = ms.browse("0", 0, 10).unwrap().nodes;
         assert!(matches!(&nodes[0], Node::Folder(f) if f.title == "Albums"));
     }
+}
+
+/// A device's own id goes into a request escaped: it can't add markup of its own.
+#[test]
+fn an_id_from_the_network_is_escaped_in_the_request() {
+    use sonostune::domain::setting::{Setting, Value};
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap().to_string();
+    let seen = Arc::new(Mutex::new(String::new()));
+    let s2 = seen.clone();
+    thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let n = c.read(&mut buf).unwrap_or(0);
+            s2.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let sp = UpnpSpeaker::new(Player { address: addr, uuid: "A</Source><evil/>&".into(), room: "Den".into() });
+    let _ = sp.write(Setting::TvVolume, Value::TvVolume(Some(10)));
+    let sent = seen.lock().unwrap().clone();
+    assert!(sent.contains("<Source>A&lt;/Source&gt;&lt;evil/&gt;&amp;</Source>"), "{sent}");
+    assert!(!sent.contains("<evil/>"), "{sent}");
 }

@@ -94,6 +94,7 @@ fn open(p: Player) -> Box<dyn Speaker> {
 
 impl Strip {
     pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>, live: &Live) -> Strip {
+        let speaker_address = sp.player().address.clone();
         let (now_tx, now_rx) = channel();
         let (act_tx, act_rx) = channel::<Job>();
         let (sleep_tx, sleep_rx) = channel();
@@ -150,7 +151,7 @@ impl Strip {
                 }
             });
         }
-        let art = ArtCache::start(ctx);
+        let art = ArtCache::start(ctx, art::literal_ip(&speaker_address));
         Strip {
             ended: false,
             now: None,
@@ -367,7 +368,8 @@ impl Strip {
 }
 
 impl ArtCache {
-    fn start(ctx: &egui::Context) -> ArtCache {
+    /// `speaker`: the speaker's IP number. Pictures come from there and nowhere else.
+    fn start(ctx: &egui::Context, speaker: Option<std::net::IpAddr>) -> ArtCache {
         let (ask, asked) = channel::<String>();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
@@ -377,7 +379,7 @@ impl ArtCache {
                 while let Ok(newer) = asked.try_recv() {
                     url = newer;
                 }
-                let picture = art::fetch(&url, art::TIMEOUT, art::MAX_BYTES).ok().and_then(|b| art::decode(&b));
+                let picture = speaker.ok_or("the speaker has no IP number").and_then(|ip| art::fetch(&url, ip, art::TIMEOUT, art::MAX_BYTES).map_err(|_| "no picture")).ok().and_then(|b| art::decode(&b));
                 if tx.send((url, picture)).is_err() {
                     break;
                 }

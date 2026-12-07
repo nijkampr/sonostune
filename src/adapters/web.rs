@@ -16,6 +16,8 @@ use crate::domain::link::Link;
 use crate::R;
 
 const REDIRECTS: u32 = 4;
+/// An answer and the link it came from, or the error and the link it happened at.
+type Opened = Result<(ureq::http::Response<ureq::Body>, Link), Box<(Error, Link)>>;
 /// The most of a playlist we read.
 const MAX_PLAYLIST: u64 = 256 * 1024;
 /// The most of an old radio server's answer we read: its headers, never the sound.
@@ -34,7 +36,8 @@ impl WebLinks {
         let tls = TlsConfig::builder().provider(TlsProvider::Rustls).unversioned_rustls_crypto_provider(Arc::new(provider)).build();
         Agent::config_builder()
             .timeout_global(Some(within))
-            .max_redirects(REDIRECTS)
+            // redirects are followed by hand, so each hop can be checked
+            .max_redirects(0)
             .http_status_as_error(false)
             .user_agent("sonostune")
             .tls_config(tls)
@@ -42,9 +45,26 @@ impl WebLinks {
             .into()
     }
 
+    /// One GET, with the redirects followed (at most `REDIRECTS`, each checked by `redirect_allowed`), all inside
+    /// `end`. Gives the answer and the link it came from, or the error and the link it happened at.
+    fn open(&self, link: &Link, end: Instant) -> Opened {
+        let mut at = link.clone();
+        for _ in 0..=REDIRECTS {
+            let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| Box::new((Error::Timeout(ureq::Timeout::Global), at.clone())))?;
+            let answer = self.agent(left).get(&at.url).call().map_err(|e| Box::new((e, at.clone())))?;
+            if !answer.status().is_redirection() {
+                return Ok((answer, at));
+            }
+            let Some(next) = header(&answer, "location") else { return Ok((answer, at)) };
+            let next = follow(&at, &next).filter(|n| redirect_allowed(link, n)).ok_or_else(|| Box::new((Error::RedirectFailed, at.clone())))?;
+            at = next;
+        }
+        Err(Box::new((Error::TooManyRedirects, at)))
+    }
+
     /// One GET. The body is not read here: a stream never ends, so it is dropped (and the connection closed) unharmed.
     fn get(&self, link: &Link, within: Duration) -> R<ureq::http::Response<ureq::Body>> {
-        let answer = self.agent(within).get(&link.url).call().map_err(|e| said(link, e))?;
+        let answer = self.open(link, Instant::now() + within).map_err(|b| said(&b.1, b.0))?.0;
         self.checked(answer)
     }
 
@@ -69,6 +89,44 @@ fn said(link: &Link, e: Error) -> String {
         Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => OLD_SERVER.into(),
         e => format!("Couldn't open {}: {e}. Check the link is right and that this computer is online, then try again.", link.host),
     }
+}
+
+/// Where a redirect from `at` leads, as a link: a whole address, one that starts with `//` or `/`, or one next to this one.
+fn follow(at: &Link, location: &str) -> Option<Link> {
+    let location = location.trim();
+    let scheme = if at.https { "https" } else { "http" };
+    let rest = at.url.split_once("://")?.1;
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let full = if location.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://")) || location.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://")) {
+        location.to_string()
+    } else if let Some(r) = location.strip_prefix("//") {
+        format!("{scheme}://{r}")
+    } else if location.starts_with('/') {
+        format!("{scheme}://{authority}{location}")
+    } else if location.contains("://") || location.is_empty() {
+        return None;
+    } else {
+        let dir = at.path.split('?').next().unwrap_or("/");
+        let dir = &dir[..dir.rfind('/').map_or(0, |i| i + 1)];
+        format!("{scheme}://{authority}{dir}{location}")
+    };
+    crate::domain::link::parse(&full).ok()
+}
+
+/// A link on the internet may not send us to a machine on this network or this computer: that is how a public
+/// page could make us knock on a router or a local service. A link that is itself on this network may go anywhere.
+fn redirect_allowed(from: &Link, to: &Link) -> bool {
+    !on_this_network(&to.host) || on_this_network(&from.host)
+}
+
+fn on_this_network(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let local = |ip| ip == std::net::IpAddr::from([0, 0, 0, 0]) || crate::adapters::upnp::http::is_local_ip(ip);
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(local)
+        // 127.1, 2130706433 and 0x7f.1 are not IP literals to Rust but are 127.0.0.1 to the system's lookup
+        || crate::adapters::upnp::http::legacy_ipv4(&host).is_some_and(|v4| local(v4.into()))
 }
 
 /// Whether ureq gave up because the answer wasn't HTTP (Shoutcast version 1 answers "ICY 200 OK").
@@ -147,10 +205,10 @@ fn header(answer: &ureq::http::Response<ureq::Body>, name: &str) -> Option<Strin
 impl Web for WebLinks {
     fn probe(&self, link: &Link, within: Duration) -> R<Probe> {
         let end = Instant::now() + within;
-        let answer = match self.agent(within).get(&link.url).call() {
-            Err(e) if not_http(&e) => return icy_probe(link, end),
-            Err(e) => return Err(said(link, e).into()),
-            Ok(answer) => self.checked(answer)?,
+        let answer = match self.open(link, end) {
+            Err(b) if not_http(&b.0) => return icy_probe(&b.1, end),
+            Err(b) => return Err(said(&b.1, b.0).into()),
+            Ok((answer, _)) => self.checked(answer)?,
         };
         Ok(Probe { content_type: header(&answer, "content-type"), station: header(&answer, "icy-name") })
     }
@@ -384,6 +442,35 @@ mod tests {
         drop(l);
         let e = WebLinks.probe(&at(port, "/"), LONG).unwrap_err().to_string();
         assert!(e.starts_with("Couldn't open 127.0.0.1") && e.contains("try again"), "{e}");
+    }
+
+    fn l(u: &str) -> Link {
+        link::parse(u).unwrap()
+    }
+
+    #[test]
+    fn a_redirect_is_read_whole_absolute_or_relative() {
+        let at = l("https://radio.example:8443/live/stream.mp3?x=1");
+        assert_eq!(follow(&at, "https://cdn.example/a").unwrap().url, "https://cdn.example/a");
+        assert_eq!(follow(&at, "HTTP://cdn.example/a").unwrap().url, "http://cdn.example/a");
+        assert_eq!(follow(&at, "//cdn.example/a").unwrap().url, "https://cdn.example/a");
+        assert_eq!(follow(&at, "/other").unwrap().url, "https://radio.example:8443/other");
+        assert_eq!(follow(&at, "next.mp3").unwrap().url, "https://radio.example:8443/live/next.mp3");
+        assert!(follow(&at, "").is_none() && follow(&at, "ftp://x/y").is_none() && follow(&at, "a b").is_none());
+    }
+
+    #[test]
+    fn a_link_on_the_internet_may_not_send_us_to_this_network() {
+        let public = l("https://radio.example/live");
+        for to in ["http://192.168.1.1/admin", "http://127.0.0.1:8080/x", "http://localhost/x", "http://sub.localhost/x", "http://[::1]/x", "http://10.0.0.5/x", "http://169.254.169.254/x", "http://0.0.0.0/x", "http://LOCALHOST./x", "http://127.1/x", "http://2130706433/x", "http://0x7f.1/x", "http://0177.0.0.1/x", "http://0xc0a80101/x", "http://100.64.0.9/x"] {
+            assert!(!redirect_allowed(&public, &l(to)), "{to}");
+        }
+        for to in ["http://cdn.example/x", "https://8.8.8.8/x", "http://radio.example/other"] {
+            assert!(redirect_allowed(&public, &l(to)), "{to}");
+        }
+        // a station on this network (a NAS, an own server) may send us anywhere
+        assert!(redirect_allowed(&l("http://192.168.1.9:8000/live"), &l("http://192.168.1.1/x")));
+        assert!(redirect_allowed(&l("http://127.0.0.1:8000/live"), &l("http://localhost/x")));
     }
 
     #[test]

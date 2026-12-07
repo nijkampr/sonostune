@@ -304,8 +304,12 @@ pub trait MediaServer: Send + Sync {
 
 /// What sonostune keeps between runs.
 pub trait Store: Send + Sync {
-    fn save_undo(&self, sound: &Sound) -> R<()>;
-    fn load_undo(&self) -> R<Option<Sound>>;
+    /// The undo step is kept per room, by its Sonos unit id, so undo in one room never applies another room's sound.
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()>;
+    /// None when there is no step. A step that is there but can't be read is an error that says what to do.
+    fn load_undo(&self, room: &str) -> R<Option<Sound>>;
+    /// Forget the step for a room: what it holds no longer matches what undo would go back to.
+    fn clear_undo(&self, room: &str);
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
     fn load_profile(&self, name: &str) -> R<Option<Sound>>;
     fn saved_profiles(&self) -> Vec<String>;

@@ -1,6 +1,9 @@
 //! Pinning rooms, and the order they are shown in (the list, the window's picker).
 
+use super::coded::{Code, Coded};
 use super::ports::Store;
+use super::connect::several_called;
+use crate::domain::player::{find_room, Found};
 use crate::domain::{rooms, Player};
 use crate::R;
 
@@ -34,9 +37,13 @@ pub fn pin(store: &dyn Store, found: &[Player], wanted: &str) -> R<String> {
     if w.is_empty() {
         return Err("Say which room to pin, for example: sonostune pin \"Kitchen\"".into());
     }
-    let Some(room) = found.iter().find(|p| rooms::same(&p.room, w) || p.address == w || p.uuid == w) else {
-        let shown: Vec<String> = ordered(store, found.to_vec()).into_iter().map(|p| p.room).collect();
-        return Err(format!("there's no room called '{w}' here. Rooms: {}", shown.join(", ")).into());
+    let room = match find_room(found, w) {
+        Found::One(room) => room,
+        Found::Several(same) => return Err(several_called(w, &same)),
+        Found::Nobody => {
+            let shown: Vec<String> = ordered(store, found.to_vec()).into_iter().map(|p| p.room).collect();
+            return Err(Coded::boxed(Code::NoSuchRoom, format!("there's no room called '{w}' here. Rooms: {}", shown.join(", "))));
+        }
     };
     if !rooms::can_pin(&room.room) {
         return Err(format!("{} has a name that can't be pinned. Rename the room in the Sonos app, then try again.", room.address).into());
@@ -125,6 +132,17 @@ mod tests {
         assert_eq!(store.load_pins().unwrap(), ["Den"]);
         assert!(pin(&store, &house(), "192.0.2.99").unwrap_err().to_string().contains("no room called"), "an address that isn't a room");
         assert_eq!(store.load_pins().unwrap(), ["Den"]);
+    }
+
+    #[test]
+    fn pinning_a_name_two_rooms_share_asks_for_the_address() {
+        let store = MemStore::default();
+        let found = vec![p("Kitchen", "RINCON_K1"), p("kitchen", "RINCON_K2"), p("Den", "RINCON_D")];
+        let e = pin(&store, &found, "KITCHEN").unwrap_err();
+        assert_eq!(crate::app::coded::code_of(&*e), crate::app::coded::Code::DuplicateRoom);
+        assert!(e.to_string().contains("--room <address or id>"), "{e}");
+        assert!(store.load_pins().unwrap().is_empty());
+        assert!(pin(&store, &found, "RINCON_K2").is_ok(), "an id says which");
     }
 
     #[test]

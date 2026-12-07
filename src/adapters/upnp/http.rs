@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use super::xml::tag;
@@ -66,16 +66,73 @@ pub fn endpoint(address: &str) -> (&str, u16) {
     }
 }
 
+/// Is this an address on a home or office network (private, loopback, link-local, this-network 0.x.x.x or the
+/// shared 100.64.0.0/10 range that carrier-grade NAT and Tailscale use), not the internet?
+pub fn is_local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            v.is_private() || v.is_loopback() || v.is_link_local() || o[0] == 0 || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v) => match v.to_ipv4_mapped() {
+            Some(m) => is_local_ip(IpAddr::V4(m)),
+            None => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+        },
+    }
+}
+
+/// An IPv4 address the way the system's name lookup reads it (inet_aton): one to four parts, each decimal, octal
+/// (`0177`) or hex (`0x7f`), the last part filling the rest. `127.1`, `2130706433` and `0x7f.1` are all 127.0.0.1.
+/// Rust's own parser refuses these, so a host that looks like a name may still be a local address.
+pub fn legacy_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let host = host.trim_end_matches('.');
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut nums = Vec::new();
+    for p in &parts {
+        let (digits, radix) = match p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
+            Some(h) => (h, 16),
+            None if p.len() > 1 && p.starts_with('0') => (&p[1..], 8),
+            None => (*p, 10),
+        };
+        // "0x" alone is zero for inet_aton; anything else that is no number is a name
+        let n = if digits.is_empty() && radix == 16 { 0 } else { u64::from_str_radix(digits, radix).ok().filter(|_| !digits.starts_with(['+', '-']))? };
+        nums.push(n);
+    }
+    let (last, init) = nums.split_last()?;
+    if init.iter().any(|n| *n > 255) || *last >= 1u64 << (8 * (5 - nums.len())) {
+        return None;
+    }
+    let mut v: u64 = *last;
+    for (i, n) in init.iter().enumerate() {
+        v |= n << (8 * (3 - i));
+    }
+    Some(std::net::Ipv4Addr::from(v as u32))
+}
+
+/// A device address (`192.168.1.20`, or `host:port`) that is an IP number on this network. A name, a public
+/// address or anything odd is false: what a device tells us about other devices is checked with this.
+pub fn is_local_address(address: &str) -> bool {
+    ip_of(address).is_some_and(is_local_ip)
+}
+
+/// The IP number in an address (`192.168.1.20`, `host:port`, `[::1]:1400`), when it is one and not a name.
+pub fn ip_of(address: &str) -> Option<IpAddr> {
+    if let Ok(sa) = address.parse::<std::net::SocketAddr>() {
+        return Some(sa.ip());
+    }
+    let (host, _) = endpoint(address);
+    host.trim_start_matches('[').trim_end_matches(']').parse().ok()
+}
+
 /// The largest reply we read from a speaker.
 const MAX_REPLY: u64 = 8 * 1024 * 1024;
 
 /// The most time one request may take from the first connect to the last byte, however the other side
 /// behaves: a device that sends a byte every few seconds can't hold us up for ever.
 const TOTAL: Duration = Duration::from_secs(10);
-
-fn exchange(host: &str, port: u16, raw: &[u8], connect: Duration) -> R<Vec<u8>> {
-    exchange_within(host, port, raw, connect, TOTAL)
-}
 
 /// Send \`raw\` and read the whole answer, in no more than \`total\` altogether. The answer is complete when its
 /// Content-Length (or its last chunk) has arrived: a device that keeps the connection open after a complete
@@ -107,7 +164,40 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
             Err(e) => return Err(e.into()),
         }
     }
+    if buf.len() as u64 >= MAX_REPLY && !complete(&buf) {
+        return Err(format!("{host} sent far more than a speaker should. Check that address is a Sonos speaker, then try again.").into());
+    }
+    if cut_off(&buf) {
+        return Err(format!("{host} stopped answering half way. Check it is on and on the same network, then try again.").into());
+    }
     Ok(buf)
+}
+
+/// The answer's headers promise more body than arrived: the other side hung up part way.
+fn cut_off(resp: &[u8]) -> bool {
+    let Some(i) = resp.windows(4).position(|w| w == b"\r\n\r\n") else { return !resp.is_empty() };
+    let head = String::from_utf8_lossy(&resp[..i]).to_lowercase();
+    let promised = head.lines().any(|l| l.strip_prefix("transfer-encoding:").is_some_and(|v| v.contains("chunked")))
+        || head.lines().any(|l| l.strip_prefix("content-length:").is_some_and(|v| v.trim().parse::<usize>().is_ok()));
+    let chunked = head.lines().any(|l| l.strip_prefix("transfer-encoding:").is_some_and(|v| v.contains("chunked")));
+    (promised && !complete(resp)) || (chunked && chunk_sizes_bad(&resp[i + 4..]))
+}
+
+/// A chunk size line that isn't a number: the body can't be read as it was meant.
+fn chunk_sizes_bad(body: &[u8]) -> bool {
+    let mut i = 0usize;
+    loop {
+        let Some(e) = find_crlf(&body[i.min(body.len())..]) else { return false };
+        let line = String::from_utf8_lossy(&body[i..i + e]).to_string();
+        let Ok(size) = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16) else { return true };
+        if size == 0 {
+            return false;
+        }
+        i = i.saturating_add(e + 2).saturating_add(size).saturating_add(2);
+        if i > body.len() {
+            return false;
+        }
+    }
 }
 
 /// Whether a response has all of its body, going by its own headers.
@@ -202,6 +292,16 @@ pub fn soap(address: &str, svc: Service, action: &str, args: &str) -> R<String> 
 /// Like `soap`, for a service whose control path and full type came from the device's own description
 /// (a music server): `service` is like `urn:schemas-upnp-org:service:ContentDirectory:1`.
 pub fn soap_to(address: &str, path: &str, service: &str, action: &str, args: &str) -> R<String> {
+    soap_to_within(address, path, service, action, args, TOTAL)
+}
+
+/// Like `soap`, in no more than `total` altogether.
+pub fn soap_within(address: &str, svc: Service, action: &str, args: &str, total: Duration) -> R<String> {
+    let (path, name) = svc;
+    soap_to_within(address, path, &format!("urn:schemas-upnp-org:service:{name}:1"), action, args, total)
+}
+
+fn soap_to_within(address: &str, path: &str, service: &str, action: &str, args: &str, total: Duration) -> R<String> {
     // these come from a device's own description: nothing in them may end a header line or an XML name
     if service.contains(['<', '>', '&', '"', '\'']) || service.chars().any(char::is_control) || path.chars().any(|c| c.is_control() || c == ' ') {
         return Err("the device's description has an address we can't use. Check the device's settings, then try again.".into());
@@ -220,7 +320,7 @@ SOAPACTION: \"{service}#{action}\"\r\n\
 CONTENT-LENGTH: {len}\r\nConnection: close\r\n\r\n{body}",
         len = body.len()
     );
-    let resp = exchange(host, port, req.as_bytes(), CONNECT)?;
+    let resp = exchange_within(host, port, req.as_bytes(), CONNECT, total)?;
     let code = status_code(&resp);
     let b = split_body(&resp);
     if code != 200 {
@@ -231,9 +331,14 @@ CONTENT-LENGTH: {len}\r\nConnection: close\r\n\r\n{body}",
 }
 
 pub fn get(address: &str, path: &str, connect: Duration) -> R<String> {
+    get_within(address, path, connect, TOTAL)
+}
+
+/// Like `get`, in no more than `total` altogether.
+pub fn get_within(address: &str, path: &str, connect: Duration, total: Duration) -> R<String> {
     let (host, port) = endpoint(address);
     let req = format!("GET {path} HTTP/1.1\r\nHOST: {host}:{port}\r\nConnection: close\r\n\r\n");
-    let resp = exchange(host, port, req.as_bytes(), connect)?;
+    let resp = exchange_within(host, port, req.as_bytes(), connect, total)?;
     match status_code(&resp) {
         200 => Ok(split_body(&resp)),
         code => Err(format!("GET {path} answered HTTP {code}").into()),
@@ -316,6 +421,55 @@ mod tests {
         let port = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhello", Duration::from_secs(5), false);
         let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_millis(500)).unwrap_err().to_string();
         assert!(e.contains("took too long"), "{e}");
+    }
+
+    #[test]
+    fn an_answer_that_ends_early_is_an_error_not_a_short_body() {
+        for (cut, what) in [
+            (&b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhello"[..], "a plain body"),
+            (&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n"[..], "a chunked body"),
+            (&b"HTTP/1.1 200 OK\r\nContent-Le"[..], "headers"),
+            (&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nabc\r\n0\r\n\r\n"[..], "a chunk size that is no number"),
+        ] {
+            let port = serve_once(cut, Duration::ZERO, false);
+            let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap_err().to_string();
+            assert!(e.contains("stopped answering") && e.contains("try again"), "{what}: {e}");
+        }
+        // an answer with no length that ends when the server hangs up is whole
+        let port = serve_once(b"HTTP/1.1 200 OK\r\n\r\nhello", Duration::ZERO, false);
+        assert_eq!(split_body(&exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap()), "hello");
+        let port = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", Duration::ZERO, false);
+        assert_eq!(split_body(&exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap()), "hello");
+    }
+
+    #[test]
+    fn only_addresses_on_this_network_are_local() {
+        for a in ["192.168.1.20", "10.0.0.5", "172.16.3.4", "127.0.0.1:5555", "169.254.1.1", "fe80::1", "[::1]:1400", "fd00::2"] {
+            assert!(is_local_address(a), "{a}");
+        }
+        for a in ["8.8.8.8", "1.1.1.1:1400", "evil.example.com", "localhost", "", "192.168.1.20.example.com", "2001:db8::1", "224.0.0.1", "100.128.0.1", "1.0.0.1", "127.1", "2130706433", "0x7f.1"] {
+            assert!(!is_local_address(a), "{a}");
+        }
+        for a in ["100.64.0.1", "100.127.255.255", "0.0.0.0", "0.1.2.3"] {
+            assert!(is_local_address(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn the_odd_ways_to_write_an_address_are_read_like_the_system_reads_them() {
+        let a = |s: &str| legacy_ipv4(s);
+        let lo = Some(std::net::Ipv4Addr::LOCALHOST);
+        assert_eq!(a("127.1"), lo);
+        assert_eq!(a("2130706433"), lo);
+        assert_eq!(a("0x7f.1"), lo);
+        assert_eq!(a("0x7f000001"), lo);
+        assert_eq!(a("0177.0.0.1"), lo);
+        assert_eq!(a("127.0.0.1."), lo);
+        assert_eq!(a("192.168.1.1"), Some(std::net::Ipv4Addr::new(192, 168, 1, 1)));
+        assert_eq!(a("10.1"), Some(std::net::Ipv4Addr::new(10, 0, 0, 1)));
+        for name in ["radio.example", "localhost", "a.b.c.d.e", "1.2.3.4.5", "256.1", "4294967296", "", "1..2", "-1", "+1", "0xg"] {
+            assert_eq!(a(name), None, "{name}");
+        }
     }
 
     #[test]

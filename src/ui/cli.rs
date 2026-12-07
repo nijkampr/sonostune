@@ -18,7 +18,8 @@ use crate::adapters::web::WebLinks;
 use crate::app::library::{self as music, Started as MusicStarted, Target};
 use crate::app::ports::Servers;
 use crate::domain::musicserver::{self, Node, Server};
-use crate::app::connect::{connect, Connected, NOT_FOUND};
+use crate::app::coded::{code_of, Code, Coded};
+use crate::app::connect::{connect, connect_once, not_found, Connected, NOT_FOUND};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
 use crate::app::{auto, control, grouping, rooms};
@@ -39,7 +40,7 @@ use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
 use crate::domain::library::{self, Entry};
-use crate::domain::player::is_tv;
+use crate::domain::player::{find_room, is_tv, looks_like_address, Found};
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
 
@@ -280,7 +281,7 @@ enum Cmd {
         #[arg(long, requires = "server")]
         add: bool,
         /// With --play: replace the queue without asking
-        #[arg(long, requires = "play")]
+        #[arg(long, short, requires = "play")]
         yes: bool,
     },
     /// List the speaker's Sonos favourites, numbered. Play one with: sonostune play --favourite 2
@@ -318,7 +319,7 @@ enum Cmd {
         #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "timing", "shuffle"])]
         playlist: Option<String>,
         /// With --queue, --favourite or --playlist: replace the queue without asking
-        #[arg(long)]
+        #[arg(long, short)]
         yes: bool,
     },
     /// Share an audio file on the network without playing it
@@ -363,7 +364,7 @@ enum QueueCmd {
         #[arg(allow_negative_numbers = true)]
         tracks: String,
         /// Don't ask. The tracks that go are still named
-        #[arg(long)]
+        #[arg(long, short)]
         yes: bool,
         /// With --yes: the name of the first track you mean. If track N has another name, nothing changes
         #[arg(long, requires = "yes", value_name = "TITLE")]
@@ -374,7 +375,7 @@ enum QueueCmd {
         #[arg(num_args = 2..=3, allow_negative_numbers = true, value_names = ["FROM", "to", "TO"])]
         words: Vec<String>,
         /// Don't ask
-        #[arg(long)]
+        #[arg(long, short)]
         yes: bool,
         /// With --yes: the name of the track you mean to move. If it has another name, nothing changes
         #[arg(long, requires = "yes", value_name = "TITLE")]
@@ -383,7 +384,7 @@ enum QueueCmd {
     /// Empty the queue. It asks first, because it can't be put back
     Clear {
         /// Don't ask
-        #[arg(long)]
+        #[arg(long, short)]
         yes: bool,
     },
     /// Keep the queue as a Sonos playlist, for example: queue save Friday night
@@ -391,7 +392,7 @@ enum QueueCmd {
         #[arg(required = true, num_args = 1..)]
         name: Vec<String>,
         /// Don't ask when a playlist with this name exists (a second one is made)
-        #[arg(long)]
+        #[arg(long, short)]
         yes: bool,
     },
 }
@@ -467,7 +468,7 @@ fn open_window(_room: Option<String>) {
 fn found_rooms() -> R<Vec<Player>> {
     let found = UpnpNetwork.find()?;
     if found.is_empty() {
-        return Err(NOT_FOUND.into());
+        return Err(not_found());
     }
     Ok(found)
 }
@@ -475,9 +476,9 @@ fn found_rooms() -> R<Vec<Player>> {
 /// The speaker to control, or a sentence on what to do about it.
 fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
     let store = FileStore::open();
-    match connect(&UpnpNetwork, &store, room)? {
+    match connect_once(&UpnpNetwork, &store, room)? {
         Connected::Ready(p) => Ok(UpnpSpeaker::new(p)),
-        Connected::Pick(list) => Err(pick_message(&list).into()),
+        Connected::Pick(list) => Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
     }
 }
 
@@ -489,12 +490,14 @@ fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
 }
 
 fn pick_message(list: &[Player]) -> String {
+    // rooms that share a name can only be told apart by address
+    let arg = |p: &Player| if matches!(find_room(list, &p.room), Found::Several(_)) { clean_text(&p.address) } else { p.room_arg() };
     let mut s = String::from("There's more than one room. Pick the one to control (sonostune remembers it):");
     for p in list {
-        s += &format!("\n  sonostune use {}", p.room_arg());
+        s += &format!("\n  sonostune use {}", arg(p));
     }
     s += "\nOr add --room to a single command, for example: sonostune --room ";
-    s += &list.first().map(Player::room_arg).unwrap_or_else(|| "\"Kitchen\"".into());
+    s += &list.first().map(arg).unwrap_or_else(|| "\"Kitchen\"".into());
     s += " status";
     s
 }
@@ -506,7 +509,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Rooms => {
             let found = UpnpNetwork.find()?;
             if found.is_empty() {
-                return Err(NOT_FOUND.into());
+                return Err(not_found());
             }
             let last = store.remembered().map(|p| p.uuid);
             let (listed, warning) = rooms::list(&store, found);
@@ -532,7 +535,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Unpin { room } => println!("{}", rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
             Connected::Ready(p) => println!("sonostune now controls {} ({})", p.room, p.address),
-            Connected::Pick(list) => return Err(pick_message(&list).into()),
+            Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
         Cmd::Paths => {
             match (store.dir(), store.curves_dir(), store.tuning_dir()) {
@@ -731,15 +734,15 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let served = play_file(&sp, &LocalServer, &file)?;
             println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| format!("playing {} on {}", name_of(&file), sp.player().room)));
             println!("{}", paint.dim("Keep this window open while it plays. Ctrl-C stops it."));
+            let hint = crate::app::play::firewall_hint(&*served, crate::app::play::FETCH_WAIT);
             if timing {
-                let t0 = Instant::now();
-                while served.first_fetch_ms() == 0 && t0.elapsed() < Duration::from_secs(6) {
-                    std::thread::sleep(Duration::from_millis(40));
-                }
                 match served.first_fetch_ms() {
                     0 => println!("the speaker hadn't asked for the file after 6 seconds"),
                     ms => println!("the speaker started fetching after {ms} ms"),
                 }
+            }
+            if let Some(h) = hint {
+                eprintln!("{h}");
             }
             hold(&*served);
         }
@@ -811,16 +814,17 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
     // a bug must not leave a script with a Rust backtrace: it gets the error object like any other failure
     std::panic::set_hook(Box::new(|_| {
         say_line(&json::error(
+            Code::Bug,
             "sonostune stopped because of a bug.",
             "Run the command again without --json to see more, and report it at https://github.com/nijkampr/sonostune/issues if it keeps happening.",
         ));
         std::process::exit(1);
     }));
     let out = match cmd {
-        None => Err(json::error("--json needs a command.", "Say what to show, for example: sonostune --json status")),
+        None => Err(json::error(Code::Usage, "--json needs a command.", "Say what to show, for example: sonostune --json status")),
         Some(cmd) => match not_for_json(&cmd) {
             Some(name) => Err(json::not_for_json(name)),
-            None => json_answer(cmd, room).map_err(|e| json::error_from(&e.to_string())),
+            None => json_answer(cmd, room).map_err(|e| json::error_from(code_of(&*e), &e.to_string())),
         },
     };
     match out {
@@ -854,7 +858,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Rooms => {
             let found = UpnpNetwork.find()?;
             if found.is_empty() {
-                return Err(NOT_FOUND.into());
+                return Err(not_found());
             }
             // a pin file that can't be read only costs the order, so the warning stays out of the JSON
             let (listed, _) = rooms::list(&store, found);
@@ -864,7 +868,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Unpin { room } => json::ok(&rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
             Connected::Ready(p) => json::ok(&format!("sonostune now controls {} ({})", p.room, p.address)),
-            Connected::Pick(list) => return Err(pick_message(&list).into()),
+            Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
         Cmd::Status => {
             let sp = speaker(room)?;
@@ -934,7 +938,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             Some(AutoCmd::Remove { number }) => json::ok(&auto::remove(&store, &number)?),
             Some(AutoCmd::List) => {
                 let file = store.load_auto()?;
-                let caps = speaker(room).ok().and_then(|sp| sp.read().ok()).map(|st| st.caps);
+                let caps = list_caps(room, &store);
                 json::auto_rules(&file, caps.as_ref())
             }
             None => return Err("--json doesn't work with auto on its own".into()),
@@ -1067,7 +1071,7 @@ fn library_command(room: Option<&str>, server: Option<String>, path: Option<Stri
     let done = match music::start(&sp, &what, mode, yes)? {
         MusicStarted::Done(d) => d,
         MusicStarted::Replaces(replacing) => {
-            if !ask(&replacing.question()) {
+            if !ask(&replacing.question())? {
                 nothing_changed();
                 return Ok(());
             }
@@ -1104,13 +1108,9 @@ fn library_table(list: &[Entry], noun: &str) -> String {
     out
 }
 
-/// The answer to "no" to the replace question. With no one at the keyboard
-/// (a script, a pipe) the answer was never given, so say how to give it.
+/// The answer to "no" to the replace question.
 fn nothing_changed() {
     println!("Nothing changed.");
-    if !std::io::stdin().is_terminal() {
-        println!("Add --yes to replace the queue without asking.");
-    }
 }
 
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
@@ -1125,7 +1125,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
         }
     }
     if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
-        if !ask(&replacing.question()) {
+        if !ask(&replacing.question())? {
             nothing_changed();
             return Ok(());
         }
@@ -1222,10 +1222,10 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
             if let Some(t) = &expect {
                 queue_edit::expect(&snap, block.first, t)?;
             }
-            if yes || ask(&question) {
+            if yes || ask(&question)? {
                 println!("{}", queue_edit::remove(&sp, &snap, block)?);
             } else {
-                declined("go ahead without asking");
+                declined();
             }
         }
         QueuePlan::Move { from, to, yes, expect } => {
@@ -1234,21 +1234,21 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
             if let Some(t) = &expect {
                 queue_edit::expect(&snap, from, t)?;
             }
-            if yes || ask(&question) {
+            if yes || ask(&question)? {
                 println!("{}", queue_edit::move_track(&sp, &snap, from, to)?);
             } else {
-                declined("go ahead without asking");
+                declined();
             }
         }
         QueuePlan::Save { name, yes } => match queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, yes)? {
             queue_edit::Saved::Done(said) => println!("{said}"),
             queue_edit::Saved::NameTaken(question) => {
-                if ask(&question) {
+                if ask(&question)? {
                     if let queue_edit::Saved::Done(said) = queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, true)? {
                         println!("{said}");
                     }
                 } else {
-                    declined("save a second one without asking");
+                    declined();
                 }
             }
         },
@@ -1256,22 +1256,19 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
             let e = queue_edit::emptying(&sp)?;
             if e.tracks == 0 {
                 println!("The queue in {} is already empty.", e.room);
-            } else if yes || ask(&e.question()) {
+            } else if yes || ask(&e.question())? {
                 println!("{}", queue_edit::clear(&sp, &e.room)?);
             } else {
-                declined("empty the queue without asking");
+                declined();
             }
         }
     }
     Ok(())
 }
 
-/// The question was not answered with yes. In a script (a pipe) nobody could answer, so say how to.
-fn declined(what: &str) {
+/// The question was answered with no.
+fn declined() {
     println!("Nothing changed.");
-    if !std::io::stdin().is_terminal() {
-        println!("Add --yes to {what}.");
-    }
 }
 
 /// The queue as lines of text: the number, a marker on the track that plays, the track and its length.
@@ -1378,13 +1375,25 @@ fn name_of(file: &Path) -> String {
 }
 
 /// `auto list`: the rules, marking any this speaker can't use when it can be asked.
+/// What the speaker can do, for `auto list` to say which rules it could never use. Asks only a speaker we already
+/// know (`--room` with an address, or the remembered one); it never searches the network and never changes
+/// which speaker is remembered. Without an answer the list is shown without that note.
+fn list_caps(room: Option<&str>, store: &FileStore) -> Option<crate::domain::Capabilities> {
+    let known = match room {
+        Some(w) if looks_like_address(w) => UpnpNetwork.resolve(w).ok(),
+        Some(_) => None,
+        None => store.remembered(),
+    }?;
+    UpnpSpeaker::new(known).read().ok().map(|st| st.caps)
+}
+
 fn auto_list(room: Option<&str>, store: &FileStore) -> R<()> {
     let file = store.load_auto()?;
     if file.rules.is_empty() && file.unread.is_empty() {
         println!("No rules yet. Add one, for example: sonostune auto add tv 22:00-07:00 Late");
         return Ok(());
     }
-    let caps = speaker(room).ok().and_then(|sp| sp.read().ok()).map(|st| st.caps);
+    let caps = list_caps(room, store);
     for line in auto::list(&file, caps.as_ref()) {
         println!("  {line}");
     }
@@ -1514,13 +1523,23 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
     }
 }
 
-/// Ask a yes or no question on the terminal. Anything but yes is a no.
-fn ask(question: &str) -> bool {
-    use std::io::Write;
+/// What to say when a question needs a yes and nobody is at the keyboard.
+const NEEDS_YES: &str = "This needs a yes, and there is no one here to ask. Add --yes (or -y). sonostune doesn't read answers from a pipe.";
+
+/// Ask a yes or no question on the terminal. Anything but yes is a no. With no terminal (a script, a
+/// pipe, cron) it is an error instead, so a script never reads "nothing changed" as success.
+fn ask(question: &str) -> R<bool> {
+    ask_from(question, std::io::stdin().is_terminal(), &mut std::io::stdin().lock())
+}
+
+fn ask_from(question: &str, terminal: bool, input: &mut dyn std::io::BufRead) -> R<bool> {
+    if !terminal {
+        return Err(Coded::boxed(Code::NeedsYes, NEEDS_YES));
+    }
     print!("{question} ");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
-    std::io::stdin().read_line(&mut line).is_ok() && queue::answered_yes(&line)
+    Ok(input.read_line(&mut line).is_ok() && queue::answered_yes(&line))
 }
 
 /// Put a folder, a playlist or one song in the speaker's own queue, then keep
@@ -1543,7 +1562,7 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
         println!("{left}");
     }
     if let Some(replacing) = queue::prepare(&sp, mode, yes)? {
-        if !ask(&replacing.question()) {
+        if !ask(&replacing.question())? {
             nothing_changed();
             return Ok(());
         }
@@ -2053,7 +2072,56 @@ mod tests {
         }
         for (args, name) in refused {
             assert_eq!(not_for_json(&parse(args)), Some(*name), "{args:?} should be refused");
+            assert!(json::REFUSED.contains(name), "{name} is refused but not in json::REFUSED, so the README list would miss it");
         }
+    }
+
+    /// The list the refusal and the README both come from: every name in it is one the command line can give,
+    /// and the README says each one.
+    #[test]
+    fn the_refused_commands_are_one_list_and_the_readme_names_each() {
+        let readme = include_str!("../../README.md");
+        for name in json::REFUSED {
+            assert!(readme.contains(&format!("`{name}`")), "the README doesn't list `{name}` among the commands --json refuses");
+        }
+        // and nothing else is claimed: a command the README calls refused is in the list
+        let line = readme.lines().find(|l| l.starts_with("`--json` works with the commands that answer once.")).expect("the README refusal paragraph");
+        let refused = line.split("It refuses ").nth(1).and_then(|r| r.split(", because").next()).expect("the sentence that lists them");
+        for word in refused.split('`').skip(1).step_by(2) {
+            assert!(json::REFUSED.contains(&word), "the README refuses `{word}` but json::REFUSED doesn't");
+        }
+    }
+
+    #[test]
+    fn a_question_with_no_one_to_answer_is_an_error_not_a_no() {
+        let e = ask_from("Replace the queue?", false, &mut "y\n".as_bytes()).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NeedsYes, "even a piped yes is not an answer");
+        assert!(e.to_string().contains("--yes") && e.to_string().contains("-y"), "{e}");
+        assert!(ask_from("Replace the queue?", true, &mut "yes\n".as_bytes()).unwrap());
+        assert!(!ask_from("Replace the queue?", true, &mut "n\n".as_bytes()).unwrap());
+        assert!(!ask_from("Replace the queue?", true, &mut "".as_bytes()).unwrap(), "a closed input at a terminal is a no");
+    }
+
+    #[test]
+    fn y_is_short_for_yes_wherever_yes_exists() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        assert!(matches!(parse(&["play", "a", "--queue", "-y"]).command, Some(Cmd::Play { yes: true, .. })));
+        assert!(matches!(parse(&["play", "--favourite", "1", "-y"]).command, Some(Cmd::Play { yes: true, .. })));
+        assert!(matches!(parse(&["queue", "clear", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Clear { yes: true }) })));
+        assert!(matches!(parse(&["queue", "remove", "1", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Remove { yes: true, .. }) })));
+        assert!(matches!(parse(&["queue", "move", "1", "to", "2", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Move { yes: true, .. }) })));
+        assert!(matches!(parse(&["queue", "save", "x", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Save { yes: true, .. }) })));
+        assert!(matches!(parse(&["library", "nas", "a", "--play", "-y"]).command, Some(Cmd::Library { yes: true, .. })));
+    }
+
+    #[test]
+    fn rooms_with_one_name_are_offered_by_address() {
+        let a = Player { address: "192.0.2.5".into(), uuid: "A".into(), room: "Kitchen".into() };
+        let b = Player { address: "192.0.2.6".into(), uuid: "B".into(), room: "kitchen".into() };
+        let den = Player { address: "192.0.2.7".into(), uuid: "C".into(), room: "Den".into() };
+        let said = pick_message(&[a, b, den]);
+        assert!(said.contains("sonostune use 192.0.2.5") && said.contains("sonostune use 192.0.2.6") && said.contains("sonostune use \"Den\""), "{said}");
+        assert!(!said.contains("use \"Kitchen\"") && !said.contains("use \"kitchen\""), "{said}");
     }
 
     #[test]
