@@ -1,8 +1,10 @@
 //! The use cases: what a person can do with a speaker, written against the
 //! ports so they run the same over the network, in the window and in tests.
 
+pub mod alarms;
 pub mod connect;
 pub mod control;
+pub mod live;
 pub mod grouping;
 pub mod play;
 pub mod playlist;

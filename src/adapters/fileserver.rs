@@ -96,23 +96,33 @@ impl Drop for FileServer {
     }
 }
 
-/// Our address on the network that reaches `speaker` (no packets are sent).
-pub fn lan_ip_toward(speaker: &str) -> R<IpAddr> {
+/// The speaker's own IP address, from an address or a host name.
+pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
     let (host, port) = endpoint(speaker);
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    let target: IpAddr = match host.parse() {
+    Ok(match host.parse() {
         Ok(ip) => ip,
         Err(_) => std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()
             .ok_or_else(|| format!("can't find {host}"))?
             .ip(),
-    };
+    })
+}
+
+/// Our address on the network that reaches `speaker` (no packets are sent).
+pub fn lan_ip_toward(speaker: &str) -> R<IpAddr> {
+    let (host, port) = endpoint(speaker);
+    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| format!("this computer has no network route to {host}: {e}").into())
+}
+
+/// Like `lan_ip_toward`, for a speaker address that is already resolved.
+pub fn lan_ip_toward_ip(target: IpAddr, port: u16) -> R<IpAddr> {
     let s = UdpSocket::bind(if target.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" })?;
-    s.connect((target, port)).map_err(|e| format!("this computer has no network route to {host}: {e}"))?;
+    s.connect((target, port))?;
     Ok(s.local_addr()?.ip())
 }
 
-fn base_url(ip: IpAddr) -> String {
+pub(crate) fn base_url(ip: IpAddr) -> String {
     match ip {
         IpAddr::V6(v6) => format!("http://[{v6}]:"),
         IpAddr::V4(v4) => format!("http://{v4}:"),
@@ -244,7 +254,7 @@ const MAX_CONNECTIONS: u64 = 8;
 
 /// A path nobody else on the network can guess, so the file is only reachable
 /// through the link we hand to the speaker. Two random keys, 128 bits.
-fn secret() -> String {
+pub(crate) fn secret() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
     let part = |salt: u8| {

@@ -3,9 +3,11 @@
 //! implement one; the use-case tests run against in-memory fakes.
 
 use std::path::{Path, PathBuf};
-
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
@@ -68,6 +70,20 @@ pub trait QueueSpeaker: Speaker {
     fn play_queue(&self) -> R<()>;
 }
 
+/// The alarms the speakers share. Every speaker in the house keeps the same
+/// list, so any one of them can be asked.
+pub trait AlarmClock: Send + Sync {
+    /// The alarms of every room, asked fresh.
+    fn alarms(&self) -> R<AlarmList>;
+    /// Every room's main player, to put a name to an alarm's room.
+    fn rooms(&self) -> R<Vec<Player>>;
+    /// Make an alarm (its `id` is ignored) and say which number it got.
+    fn create(&self, alarm: &Alarm) -> R<String>;
+    /// Replace the alarm with the same `id`, field for field.
+    fn update(&self, alarm: &Alarm) -> R<()>;
+    fn destroy(&self, id: &str) -> R<()>;
+}
+
 /// The speaker answered, and the answer was no (a button its source doesn't
 /// have right now). The text is for a person. A speaker that could not be
 /// reached at all is any other error.
@@ -81,6 +97,37 @@ impl std::fmt::Display for SaidNo {
 }
 
 impl std::error::Error for SaidNo {}
+
+/// What the speaker can tell us about, without being asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventService {
+    /// The track, the source and whether it plays.
+    Transport,
+    /// The volume and the sound settings.
+    Rendering,
+}
+
+/// The speaker's own notices ("something changed"), for one speaker.
+pub trait Events: Send + Sync {
+    /// Ask the speaker to send notices about these services. Fails when it
+    /// can't (a firewall, say); the caller then keeps asking by itself.
+    /// Once `cancel` is set it stops asking and lets go of what it was given
+    /// so far (the window was closed in the middle of it).
+    fn subscribe(&self, services: &[EventService], cancel: &AtomicBool) -> R<Box<dyn Subscription>>;
+}
+
+/// A live subscription. A notice is only a wake-up: it says that something
+/// changed, not what. Dropping it ends it, like `shutdown`.
+pub trait Subscription: Send {
+    /// One `()` per notice. It disconnects when the subscription is gone.
+    fn changes(&self) -> &Receiver<()>;
+    /// How long the speaker keeps the subscription without a renewal.
+    fn timeout(&self) -> Duration;
+    /// Ask the speaker to keep it for another `timeout`.
+    fn renew(&mut self) -> R<()>;
+    /// Tell the speaker we're done. Safe to call twice.
+    fn shutdown(&mut self);
+}
 
 /// Finding speakers on the network.
 pub trait Network {
