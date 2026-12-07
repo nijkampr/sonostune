@@ -230,6 +230,9 @@ pub struct MemStore {
     remembered: Mutex<Option<Player>>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
+    /// Sentences for saved files that can't be read, as the real store reports them.
+    #[cfg(feature = "measure")]
+    pub unreadable: Mutex<Vec<String>>,
 }
 
 impl MemStore {
@@ -375,6 +378,9 @@ impl super::ports::CurveStore for MemStore {
     }
     fn curves(&self, max: usize) -> Vec<crate::domain::measurement::Curve> {
         self.curves.lock().unwrap().iter().rev().take(max).cloned().collect()
+    }
+    fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        (self.curves(max), self.unreadable.lock().unwrap().clone())
     }
     fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
         let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();

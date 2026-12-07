@@ -12,21 +12,25 @@ pub struct Compared {
     pub before: Curve,
     pub after: Curve,
     pub result: Comparison,
+    /// Newer saved files that were skipped because they couldn't be read.
+    pub skipped: Vec<String>,
 }
 
 /// Two files (the one from before, then the one from after), or none to
 /// compare the newest saved measurement with the one before it.
 pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, which: Which) -> R<Compared> {
-    let (before, after) = match files {
-        Some((a, b)) => (store.load_curve(a)?, store.load_curve(b)?),
+    let (before, after, skipped) = match files {
+        Some((a, b)) => (store.load_curve(a)?, store.load_curve(b)?, Vec::new()),
         None => {
-            let mut newest = store.curves(2).into_iter();
+            let (found, skipped) = store.recent(2);
+            let mut newest = found.into_iter();
             match (newest.next(), newest.next()) {
-                (Some(after), Some(before)) => (before, after),
+                (Some(after), Some(before)) => (before, after, skipped),
                 (found, _) => {
                     let n = usize::from(found.is_some());
+                    let skips: String = skipped.iter().map(|s| format!("{s}\n")).collect();
                     return Err(format!(
-                        "There {} {n} saved measurement{}, and comparing needs two. Make another one with: sonostune measure",
+                        "{skips}There {} {n} saved measurement{}, and comparing needs two. Make another one with: sonostune measure",
                         if n == 1 { "is" } else { "are" },
                         if n == 1 { "" } else { "s" }
                     )
@@ -35,13 +39,13 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
             }
         }
     };
-    Ok(compare_curves(before, after, which))
+    Ok(Compared { skipped, ..compare_curves(before, after, which) })
 }
 
 /// The same, for two measurements that are already loaded (the window has them).
 pub fn compare_curves(before: Curve, after: Curve, which: Which) -> Compared {
     let result = compare(&before, &after, which);
-    Compared { before, after, result }
+    Compared { before, after, result, skipped: Vec::new() }
 }
 
 #[cfg(test)]
@@ -78,6 +82,21 @@ mod tests {
         let c = compare_saved(&store, None, Which::TrueplayOn).unwrap();
         assert_eq!((c.before.when, c.after.when), (2, 3));
         assert_eq!(c.result.summary(), "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
+    }
+
+    #[test]
+    fn a_skipped_file_is_reported_not_hidden() {
+        let store = MemStore::default();
+        store.save_curve(&curve(1, 0.0)).unwrap();
+        store.save_curve(&curve(2, 4.0)).unwrap();
+        store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: broken.".into());
+        let c = compare_saved(&store, None, Which::TrueplayOn).unwrap();
+        assert_eq!(c.skipped, vec!["Skipped trueplay-9.csv: broken."]);
+        let lone = MemStore::default();
+        lone.save_curve(&curve(1, 0.0)).unwrap();
+        lone.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: broken.".into());
+        let err = compare_saved(&lone, None, Which::TrueplayOn).err().unwrap().to_string();
+        assert!(err.contains("Skipped trueplay-9.csv") && err.contains("sonostune measure"), "{err}");
     }
 
     #[test]

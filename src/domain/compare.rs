@@ -16,8 +16,17 @@ use std::collections::HashMap;
 
 use super::measurement::{median, room_db, Band, Curve};
 
-/// What the wobble is and what the comparison can't tell, for everywhere it is shown.
-pub const WOBBLE_NOTE: &str = "A band is a slice of the sound, from low to high. dB says how loud: 6 dB is clearly audible. Wobble: how much a measurement differs from itself when nothing changes. A band is marked when it differs by more than the wobble of both measurements together. With this many bands, one or two can be marked by chance: trust a change that shows up in neighbouring bands, or again in a new measurement. A difference smaller than the wobble can still be real. For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.";
+/// What the wobble is and what the comparison can't tell, one idea per line, for everywhere it is shown.
+pub const WOBBLE_LINES: [&str; 8] = [
+    "A band is a slice of the sound, from low to high.",
+    "dB says how loud: 6 dB is clearly audible.",
+    "Wobble: how much a measurement differs from itself when nothing changes.",
+    "A band is marked when it differs by more than the wobble of both measurements together.",
+    "A difference smaller than the wobble can still be real.",
+    "With this many bands, one or two can be marked by chance.",
+    "Trust a change that shows up in neighbouring bands, or again in a new measurement.",
+    "For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.",
+];
 
 /// A difference smaller than this is never worth mentioning.
 const MIN_DIFF_DB: f64 = 0.5;
@@ -77,6 +86,8 @@ pub struct Comparison {
     pub no_wobble: usize,
     /// Bands that are in only one of the two files (not compared).
     pub only_in_one: usize,
+    /// Bands that could be judged at all: loud enough in both files and with a wobble.
+    pub judged: usize,
 }
 
 /// A run of neighbouring bands that moved the same way.
@@ -94,11 +105,15 @@ pub fn counts(diff_db: f64, wobble_db: f64, snr_before: f64, snr_after: f64) -> 
     snr_before >= MIN_SNR_DB && snr_after >= MIN_SNR_DB && diff_db.abs() > wobble_db && diff_db.abs() >= MIN_DIFF_DB
 }
 
+/// Which band a frequency is. The same band has the same centre in both files; a hundredth of an
+/// octave of slack absorbs rounding, and bands are a sixth of an octave apart.
+pub fn band_key(hz: f64) -> i64 {
+    (hz.log2() * 100.0).round() as i64
+}
+
 /// `before` and `after` are two measurements of the same room, in the order they were made.
 pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
-    // the same band has the same centre in both files; a hundredth of an octave of slack
-    // absorbs rounding, and bands are a sixth of an octave apart
-    let key = |hz: f64| (hz.log2() * 100.0).round() as i64;
+    let key = band_key;
     let usable = |b: &&Band| b.hz.is_finite() && b.hz > 0.0;
     let later: HashMap<i64, &Band> = after.bands.iter().filter(usable).map(|a| (key(a.hz), a)).collect();
     let mut pairs: Vec<(&Band, &Band)> = before.bands.iter().filter(usable).filter_map(|b| later.get(&key(b.hz)).map(|a| (b, *a))).collect();
@@ -110,7 +125,11 @@ pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
     let overall_db = median(&mut mid);
     let too_quiet = pairs.iter().filter(|(b, a)| quiet(b, a)).count();
     let no_wobble = pairs.iter().filter(|(b, a)| !b.ci_db.hypot(a.ci_db).is_finite()).count();
-    let only_in_one = before.bands.iter().chain(&after.bands).filter(usable).count() - 2 * pairs.len();
+    let judged = pairs.iter().filter(|(b, a)| !quiet(b, a) && b.ci_db.hypot(a.ci_db).is_finite()).count();
+    // counted directly, so repeated frequencies in a file can't make this go below zero
+    let before_keys: std::collections::HashSet<i64> = before.bands.iter().filter(usable).map(|b| key(b.hz)).collect();
+    let only_in_one = before.bands.iter().filter(usable).filter(|b| !later.contains_key(&key(b.hz))).count()
+        + after.bands.iter().filter(usable).filter(|a| !before_keys.contains(&key(a.hz))).count();
     let bands = pairs
         .into_iter()
         .map(|(b, a)| {
@@ -120,7 +139,7 @@ pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
             BandDiff { hz: b.hz, before_db, after_db, diff_db, wobble_db, counts: counts(diff_db, wobble_db, b.snr_db, a.snr_db) }
         })
         .collect();
-    Comparison { which, bands, overall_db, too_quiet, no_wobble, only_in_one }
+    Comparison { which, bands, overall_db, too_quiet, no_wobble, only_in_one, judged }
 }
 
 impl Comparison {
@@ -199,9 +218,15 @@ impl Comparison {
                 self.other_notes()
             );
         }
+        // most bands can't be judged: say so before anything reassuring
+        let lead = if self.judged * 2 < self.bands.len() {
+            format!("Only {} of {} bands could be judged. ", self.judged, self.bands.len())
+        } else {
+            String::new()
+        };
         let changes = self.changes();
         if changes.is_empty() {
-            return format!("No band changed enough to count.{}{}", self.quiet_note(), self.other_notes());
+            return format!("{lead}No band changed enough to count.{}{}", self.quiet_note(), self.other_notes());
         }
         let parts: Vec<String> = changes.iter().map(describe).collect();
         let list = match parts.as_slice() {
@@ -209,7 +234,7 @@ impl Comparison {
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             [] => String::new(),
         };
-        format!("{list}, and no other band changed enough to count.{}{}", self.quiet_note(), self.other_notes())
+        format!("{lead}{list}, and no other band changed enough to count.{}{}", self.quiet_note(), self.other_notes())
     }
 }
 
@@ -455,6 +480,44 @@ mod tests {
         }
         let c = compare(&before, &after, Which::TrueplayOn);
         assert!((c.overall_db - 5.0).abs() < 1e-9, "{}", c.overall_db);
+    }
+
+    #[test]
+    fn repeated_frequencies_dont_underflow_the_count() {
+        let mut before = room(|_| 0.0);
+        before.bands = vec![before.bands[1].clone(), before.bands[1].clone()];
+        let mut after = room(|_| 0.0);
+        after.bands = vec![after.bands[1].clone()];
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert_eq!(c.only_in_one, 0);
+        // and the other way round, plus a band that is only on one side
+        let c = compare(&after, &before, Which::TrueplayOn);
+        assert_eq!(c.only_in_one, 0);
+        let mut extra = room(|_| 0.0);
+        extra.bands.truncate(2);
+        let c = compare(&room(|_| 0.0), &extra, Which::TrueplayOn);
+        assert_eq!(c.only_in_one, 5);
+    }
+
+    #[test]
+    fn when_most_bands_cannot_be_judged_the_summary_starts_with_that() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 0.0);
+        // 5 of 7 bands too quiet
+        after.bands.iter_mut().take(5).for_each(|b| b.snr_db = 2.0);
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert_eq!(c.judged, 2);
+        assert!(c.summary().starts_with("Only 2 of 7 bands could be judged. No band changed enough to count."), "{}", c.summary());
+        // half or more can be judged: no warning
+        let mut half = room(|_| 0.0);
+        half.bands.iter_mut().take(3).for_each(|b| b.snr_db = 2.0);
+        assert!(!compare(&before, &half, Which::TrueplayOn).summary().starts_with("Only"));
+    }
+
+    #[test]
+    fn the_note_is_short_lines_with_one_idea_each() {
+        assert!(WOBBLE_LINES.iter().all(|l| l.len() < 120 && l.matches(". ").count() == 0), "{WOBBLE_LINES:?}");
+        assert!(WOBBLE_LINES.iter().any(|l| l.contains("by chance")) && WOBBLE_LINES.iter().any(|l| l.contains("same seat")));
     }
 
     #[test]

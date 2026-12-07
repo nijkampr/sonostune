@@ -754,6 +754,12 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
         None => format!("measurement {}", c.when),
     };
     let mut s = format!("\n  {}   {}\n\n", paint.bold("WHAT CHANGED BETWEEN TWO MEASUREMENTS"), paint.dim(which.describe()));
+    for skip in &c.skipped {
+        s += &format!("  {skip}\n");
+    }
+    if !c.skipped.is_empty() {
+        s += "\n";
+    }
     s += &format!("  before  {}\n  after   {}\n\n", name(&c.before), name(&c.after));
     s += &format!("  {}\n", c.result.summary());
     let changed: Vec<_> = c.result.bands.iter().filter(|b| b.counts).collect();
@@ -772,7 +778,10 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     if c.before.vol != c.after.vol {
         s += &format!("  They were measured at volume {} and {}.\n", c.before.vol, c.after.vol);
     }
-    s += &format!("  {}\n\n", paint.dim(crate::domain::compare::WOBBLE_NOTE));
+    for line in crate::domain::compare::WOBBLE_LINES {
+        s += &format!("  {}\n", paint.dim(line));
+    }
+    s += "\n";
     Ok(s)
 }
 
@@ -872,6 +881,17 @@ mod tests {
         assert!(!text.contains('\x1b'), "no colour codes when not on a terminal");
         let room = compare_text(&store, None, true, &Paint { on: false }).unwrap();
         assert!(room.contains("Trueplay off (the room itself)"), "{room}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_says_when_it_skipped_a_file() {
+        let store = crate::app::fakes::MemStore::default();
+        saved(&store, 1, 0.0);
+        saved(&store, 2, 4.0);
+        store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: it is broken.".into());
+        let text = compare_text(&store, None, false, &Paint { on: false }).unwrap();
+        assert!(text.contains("Skipped trueplay-9.csv: it is broken."), "{text}");
     }
 
     #[cfg(feature = "measure")]

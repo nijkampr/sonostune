@@ -175,6 +175,25 @@ impl crate::app::ports::CurveStore for FileStore {
         files.iter().filter_map(|p| curve_csv::load(p).ok()).take(max).collect()
     }
 
+    fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        let mut files: Vec<PathBuf> = fs::read_dir(self.curves_dir())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
+            .unwrap_or_default();
+        files.sort();
+        files.reverse();
+        let (mut found, mut skipped) = (Vec::new(), Vec::new());
+        for p in files {
+            if found.len() >= max {
+                break;
+            }
+            match curve_csv::load(&p) {
+                Ok(c) => found.push(c),
+                Err(e) => skipped.push(format!("Skipped {}: {e}", p.file_name().unwrap_or_default().to_string_lossy())),
+            }
+        }
+        (found, skipped)
+    }
+
     fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
         curve_csv::load(path)
     }
@@ -230,6 +249,10 @@ pub mod curve_csv {
 
     /// Read a saved curve (older one-pass files load too, without statistics).
     pub fn load(path: &Path) -> R<Curve> {
+        // a folder, or a pipe that never ends, is not a measurement
+        if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
+            return Err(format!("{} isn't a file. Pick a measurement file (sonostune paths shows the folder), or measure with: sonostune measure", path.display()).into());
+        }
         let cant = |e: std::io::Error| {
             format!("can't read the measurement {}: {e}. Check the file name (sonostune paths shows the folder), then try again.", path.display())
         };
@@ -245,6 +268,7 @@ pub mod curve_csv {
         let mut meta = HashMap::new();
         let mut header: Vec<String> = Vec::new();
         let mut bands = Vec::new();
+        let mut seen: HashMap<i64, usize> = HashMap::new();
         for (n, line) in txt.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
@@ -269,6 +293,14 @@ pub mod curve_csv {
             if !(hz.is_finite() && hz > 0.0 && on.is_finite() && off.is_finite()) {
                 return Err(format!(
                     "{} has something that isn't a number in line {} (the frequency, which must be above 0, or a level). Pick another file, or measure again with: sonostune measure",
+                    path.display(),
+                    n + 1
+                )
+                .into());
+            }
+            if let Some(first) = seen.insert(crate::domain::compare::band_key(hz), n + 1) {
+                return Err(format!(
+                    "{} has the same frequency ({hz} Hz) twice, in line {first} and line {}. Pick another file, or measure again with: sonostune measure",
                     path.display(),
                     n + 1
                 )
@@ -432,9 +464,32 @@ pub mod curve_csv {
             assert_eq!(ok.bands.len(), 2);
             let err = try_load("binary", vec![0xff, 0xfe, 0x00, 0x80]).unwrap_err().to_string();
             assert!(err.contains("sonostune-binary") && err.contains("isn't a text file") && !err.contains("Check the file name"), "{err}");
-            let many: String = (1..=MAX_BANDS + 1).map(|i| format!("{i}.0,-50,-45,-5,0,0.5,0.3,20,0\n")).collect();
+            let many: String = (0..=MAX_BANDS).map(|i| format!("{:.3},-50,-45,-5,0,0.5,0.3,20,0\n", 50.0 * 1.01f64.powi(i as i32))).collect();
             let err = try_load("many", format!("{head}{many}").into_bytes()).unwrap_err().to_string();
             assert!(err.contains("more than 2000 bands"), "{err}");
+        }
+
+        #[test]
+        fn a_repeated_frequency_a_folder_and_unreadable_newest_files() {
+            let head = "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant\n";
+            let dir = std::env::temp_dir().join(format!("sonostune-recent-{}", std::process::id()));
+            let curves = dir.join("curves");
+            fs::create_dir_all(&curves).unwrap();
+            let row = |hz: &str| format!("{hz},-50,-45,-5,0,0.5,0.3,20,0\n");
+            let dup = curves.join("trueplay-3.csv");
+            fs::write(&dup, format!("{head}{}{}{}", row("100.0"), row("200.0"), row("100.0"))).unwrap();
+            let err = load(&dup).unwrap_err().to_string();
+            assert!(err.contains("trueplay-3.csv") && err.contains("line 2") && err.contains("line 4"), "{err}");
+            let folder = load(&dir).unwrap_err().to_string();
+            assert!(folder.contains("isn't a file"), "{folder}");
+            fs::write(curves.join("trueplay-1.csv"), format!("{head}{}", row("100.0"))).unwrap();
+            fs::write(curves.join("trueplay-2.csv"), format!("{head}{}", row("100.0"))).unwrap();
+            let store = crate::adapters::store::FileStore::at(&dir);
+            let (found, skipped) = crate::app::ports::CurveStore::recent(&store, 2);
+            let _ = fs::remove_dir_all(&dir);
+            assert_eq!(found.len(), 2);
+            assert_eq!(skipped.len(), 1);
+            assert!(skipped[0].starts_with("Skipped trueplay-3.csv: ") && skipped[0].contains("line 4"), "{skipped:?}");
         }
 
         #[test]

@@ -19,7 +19,7 @@ use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
-use crate::domain::compare::{Comparison, Which, WOBBLE_NOTE};
+use crate::domain::compare::{Comparison, Which, WOBBLE_LINES};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::State;
 use crate::R;
@@ -220,7 +220,9 @@ impl Room {
         if let Some(note) = cmp.overall_note() {
             ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());
         }
-        ui.add(egui::Label::new(mono_sized(WOBBLE_NOTE, 10.0)).wrap());
+        for line in WOBBLE_LINES {
+            ui.add(egui::Label::new(mono_sized(line, 10.0)).wrap());
+        }
     }
 
     fn chart(&mut self, ui: &mut egui::Ui) {
