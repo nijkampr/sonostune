@@ -143,8 +143,10 @@ jobs:
 
   # The one required check in the ruleset: green when every job above passed,
   # or had nothing to check (a docs-only change). Anything else is red.
+  # Tip: re-run the newest run only; re-running an older one cancels it.
   ci-ok:
-    if: always()
+    # not in a cancelled run: a newer run replaces it and reports instead
+    if: ${{ !cancelled() }}
     needs: [changes, linux, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
