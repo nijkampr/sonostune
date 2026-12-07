@@ -149,7 +149,7 @@ impl Strip {
                 }
             });
         }
-        let art = ArtCache::start(ctx, art::speaker_ip(&speaker_address));
+        let art = ArtCache::start(ctx, art::literal_ip(&speaker_address));
         Strip {
             now: None,
             read_at: Instant::now(),

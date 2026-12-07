@@ -121,7 +121,12 @@ fn redirect_allowed(from: &Link, to: &Link) -> bool {
 
 fn on_this_network(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    host == "localhost" || host.ends_with(".localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_unspecified() || crate::adapters::upnp::http::is_local_ip(ip))
+    let local = |ip| ip == std::net::IpAddr::from([0, 0, 0, 0]) || crate::adapters::upnp::http::is_local_ip(ip);
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(local)
+        // 127.1, 2130706433 and 0x7f.1 are not IP literals to Rust but are 127.0.0.1 to the system's lookup
+        || crate::adapters::upnp::http::legacy_ipv4(&host).is_some_and(|v4| local(v4.into()))
 }
 
 /// Whether ureq gave up because the answer wasn't HTTP (Shoutcast version 1 answers "ICY 200 OK").
@@ -457,7 +462,7 @@ mod tests {
     #[test]
     fn a_link_on_the_internet_may_not_send_us_to_this_network() {
         let public = l("https://radio.example/live");
-        for to in ["http://192.168.1.1/admin", "http://127.0.0.1:8080/x", "http://localhost/x", "http://sub.localhost/x", "http://[::1]/x", "http://10.0.0.5/x", "http://169.254.169.254/x", "http://0.0.0.0/x", "http://LOCALHOST./x"] {
+        for to in ["http://192.168.1.1/admin", "http://127.0.0.1:8080/x", "http://localhost/x", "http://sub.localhost/x", "http://[::1]/x", "http://10.0.0.5/x", "http://169.254.169.254/x", "http://0.0.0.0/x", "http://LOCALHOST./x", "http://127.1/x", "http://2130706433/x", "http://0x7f.1/x", "http://0177.0.0.1/x", "http://0xc0a80101/x", "http://100.64.0.9/x"] {
             assert!(!redirect_allowed(&public, &l(to)), "{to}");
         }
         for to in ["http://cdn.example/x", "https://8.8.8.8/x", "http://radio.example/other"] {

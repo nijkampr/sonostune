@@ -10,7 +10,8 @@ use crate::R;
 pub const NOT_FOUND: &str = "We could not find a Sonos speaker on this network.
   * Is the speaker plugged in and on?
   * Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
-  * Is a firewall in the way? On a Mac, allow sonostune to look around your network: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from). On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall (with ufw: sudo ufw allow from 192.168.1.0/24, using your own network).
+  * Does sonostune have permission to look around your network? On a Mac, this is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
+  * Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall (with ufw: sudo ufw allow from 192.168.1.0/24, using your own network).
   * Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System.
 Then try again.";
 

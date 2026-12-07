@@ -35,7 +35,7 @@ fn target(url: &str, speaker: IpAddr) -> Option<(SocketAddr, String, String)> {
 }
 
 /// The IP number in a speaker's address (`192.168.1.20` or `host:port`), when it is one.
-pub fn speaker_ip(address: &str) -> Option<IpAddr> {
+pub fn literal_ip(address: &str) -> Option<IpAddr> {
     ip_of(address)
 }
 
@@ -188,10 +188,10 @@ mod tests {
 
     #[test]
     fn the_speakers_ip_is_read_from_its_address() {
-        assert_eq!(speaker_ip("192.168.1.20"), Some(ip("192.168.1.20")));
-        assert_eq!(speaker_ip("127.0.0.1:5555"), Some(LOOP));
-        assert_eq!(speaker_ip("[fe80::1]:1400"), Some(ip("fe80::1")));
-        assert_eq!(speaker_ip("living-room.local"), None);
+        assert_eq!(literal_ip("192.168.1.20"), Some(ip("192.168.1.20")));
+        assert_eq!(literal_ip("127.0.0.1:5555"), Some(LOOP));
+        assert_eq!(literal_ip("[fe80::1]:1400"), Some(ip("fe80::1")));
+        assert_eq!(literal_ip("living-room.local"), None);
     }
 
     #[test]

@@ -66,15 +66,50 @@ pub fn endpoint(address: &str) -> (&str, u16) {
     }
 }
 
-/// Is this an address on a home or office network (private, loopback or link-local), not the internet?
+/// Is this an address on a home or office network (private, loopback, link-local, this-network 0.x.x.x or the
+/// shared 100.64.0.0/10 range that carrier-grade NAT and Tailscale use), not the internet?
 pub fn is_local_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v) => v.is_private() || v.is_loopback() || v.is_link_local(),
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            v.is_private() || v.is_loopback() || v.is_link_local() || o[0] == 0 || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
         IpAddr::V6(v) => match v.to_ipv4_mapped() {
             Some(m) => is_local_ip(IpAddr::V4(m)),
             None => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
         },
     }
+}
+
+/// An IPv4 address the way the system's name lookup reads it (inet_aton): one to four parts, each decimal, octal
+/// (`0177`) or hex (`0x7f`), the last part filling the rest. `127.1`, `2130706433` and `0x7f.1` are all 127.0.0.1.
+/// Rust's own parser refuses these, so a host that looks like a name may still be a local address.
+pub fn legacy_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let host = host.trim_end_matches('.');
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut nums = Vec::new();
+    for p in &parts {
+        let (digits, radix) = match p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")) {
+            Some(h) => (h, 16),
+            None if p.len() > 1 && p.starts_with('0') => (&p[1..], 8),
+            None => (*p, 10),
+        };
+        // "0x" alone is zero for inet_aton; anything else that is no number is a name
+        let n = if digits.is_empty() && radix == 16 { 0 } else { u64::from_str_radix(digits, radix).ok().filter(|_| !digits.starts_with(['+', '-']))? };
+        nums.push(n);
+    }
+    let (last, init) = nums.split_last()?;
+    if init.iter().any(|n| *n > 255) || *last >= 1u64 << (8 * (5 - nums.len())) {
+        return None;
+    }
+    let mut v: u64 = *last;
+    for (i, n) in init.iter().enumerate() {
+        v |= n << (8 * (3 - i));
+    }
+    Some(std::net::Ipv4Addr::from(v as u32))
 }
 
 /// A device address (`192.168.1.20`, or `host:port`) that is an IP number on this network. A name, a public
@@ -412,8 +447,28 @@ mod tests {
         for a in ["192.168.1.20", "10.0.0.5", "172.16.3.4", "127.0.0.1:5555", "169.254.1.1", "fe80::1", "[::1]:1400", "fd00::2"] {
             assert!(is_local_address(a), "{a}");
         }
-        for a in ["8.8.8.8", "1.1.1.1:1400", "evil.example.com", "localhost", "", "192.168.1.20.example.com", "100.64.0.1", "0.0.0.0", "2001:db8::1", "224.0.0.1"] {
+        for a in ["8.8.8.8", "1.1.1.1:1400", "evil.example.com", "localhost", "", "192.168.1.20.example.com", "2001:db8::1", "224.0.0.1", "100.128.0.1", "1.0.0.1", "127.1", "2130706433", "0x7f.1"] {
             assert!(!is_local_address(a), "{a}");
+        }
+        for a in ["100.64.0.1", "100.127.255.255", "0.0.0.0", "0.1.2.3"] {
+            assert!(is_local_address(a), "{a}");
+        }
+    }
+
+    #[test]
+    fn the_odd_ways_to_write_an_address_are_read_like_the_system_reads_them() {
+        let a = |s: &str| legacy_ipv4(s);
+        let lo = Some(std::net::Ipv4Addr::LOCALHOST);
+        assert_eq!(a("127.1"), lo);
+        assert_eq!(a("2130706433"), lo);
+        assert_eq!(a("0x7f.1"), lo);
+        assert_eq!(a("0x7f000001"), lo);
+        assert_eq!(a("0177.0.0.1"), lo);
+        assert_eq!(a("127.0.0.1."), lo);
+        assert_eq!(a("192.168.1.1"), Some(std::net::Ipv4Addr::new(192, 168, 1, 1)));
+        assert_eq!(a("10.1"), Some(std::net::Ipv4Addr::new(10, 0, 0, 1)));
+        for name in ["radio.example", "localhost", "a.b.c.d.e", "1.2.3.4.5", "256.1", "4294967296", "", "1..2", "-1", "+1", "0xg"] {
+            assert_eq!(a(name), None, "{name}");
         }
     }
 

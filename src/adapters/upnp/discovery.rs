@@ -80,7 +80,9 @@ pub fn answer(text: &str, from: &str) -> Answer {
 }
 
 /// Search the network for devices of type `st` and collect what answers for `wait`, in all, on every network
-/// connection of this computer (a VPN, Hyper-V or WSL adapter can be the one the speakers are on).
+/// connection of this computer (a VPN, Hyper-V or WSL adapter can be the one the speakers are on). On Mac and Linux
+/// the connections are listed; Windows has no list here, so it goes by the addresses the system picks toward a few
+/// destinations, and a connection none of those routes touch is not searched.
 /// Nothing is trusted here: the caller checks each answer. At most 256 answers are kept.
 pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
     let dest: SocketAddr = SSDP_GROUP.parse()?;
@@ -136,14 +138,17 @@ fn leave_by(sock: &UdpSocket, src: Ipv4Addr) {
     use std::os::fd::AsRawFd;
     let addr = libc::in_addr { s_addr: u32::from(src).to_be() };
     // SAFETY: the descriptor is open for as long as `sock` is, and the option value is an in_addr of the size we pass.
-    unsafe {
+    let set = unsafe {
         libc::setsockopt(
             sock.as_raw_fd(),
             libc::IPPROTO_IP,
             libc::IP_MULTICAST_IF,
             &addr as *const libc::in_addr as *const libc::c_void,
             std::mem::size_of::<libc::in_addr>() as libc::socklen_t,
-        );
+        )
+    };
+    if set != 0 && cfg!(debug_assertions) {
+        eprintln!("sonostune: couldn't make the search leave by {src}: {}", std::io::Error::last_os_error());
     }
 }
 
@@ -153,8 +158,9 @@ fn leave_by(_sock: &UdpSocket, _src: Ipv4Addr) {}
 
 /// This computer's IPv4 addresses on the networks it is connected to: one per connection, no loopback.
 fn local_ipv4s() -> Vec<Ipv4Addr> {
-    let mut all = interface_addresses();
-    // what the system would pick for a few destinations: finds the connections where the list can't be read
+    // what the system would pick for a few destinations: finds the connections where the list can't be read.
+    // These come first, so the cap never cuts one of them off.
+    let mut all = Vec::new();
     for to in ["239.255.255.250:1900", "8.8.8.8:80", "192.168.0.1:80", "192.168.1.1:80", "10.0.0.1:80", "172.16.0.1:80"] {
         if let Some(a) = UdpSocket::bind("0.0.0.0:0").ok().and_then(|s| s.connect(to).ok().and_then(|_| s.local_addr().ok())) {
             if let std::net::IpAddr::V4(v4) = a.ip() {
@@ -162,6 +168,7 @@ fn local_ipv4s() -> Vec<Ipv4Addr> {
             }
         }
     }
+    all.extend(interface_addresses());
     sources_of(all)
 }
 
@@ -189,7 +196,7 @@ fn interface_addresses() -> Vec<Ipv4Addr> {
         while !at.is_null() {
             let i = &*at;
             let flags = i.ifa_flags;
-            let wanted = flags & libc::IFF_UP as u32 != 0 && flags & libc::IFF_MULTICAST as u32 != 0 && flags & libc::IFF_LOOPBACK as u32 == 0;
+            let wanted = flags & libc::IFF_UP as u32 != 0 && flags & libc::IFF_RUNNING as u32 != 0 && flags & libc::IFF_MULTICAST as u32 != 0 && flags & libc::IFF_LOOPBACK as u32 == 0;
             if wanted && !i.ifa_addr.is_null() && (*i.ifa_addr).sa_family as i32 == libc::AF_INET {
                 let sin = &*(i.ifa_addr as *const libc::sockaddr_in);
                 out.push(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
