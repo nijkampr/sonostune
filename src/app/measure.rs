@@ -505,6 +505,12 @@ mod tests {
             fn seek(&self, to: std::time::Duration) -> R<()> {
                 self.0.seek(to)
             }
+            fn set_sleep_timer(&self, after: Option<std::time::Duration>) -> R<()> {
+                self.0.set_sleep_timer(after)
+            }
+            fn sleep_timer(&self) -> R<Option<std::time::Duration>> {
+                self.0.sleep_timer()
+            }
             fn grouped_with(&self) -> R<Vec<String>> {
                 Ok(names(&["Kitchen", "Office"]))
             }

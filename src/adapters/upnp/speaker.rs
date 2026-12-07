@@ -5,11 +5,12 @@ use std::time::{Duration, Instant};
 
 use super::discovery::{coordinator_of, group_mates, satellites, topology};
 use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
-use super::now::{base_url, now_playing, plain as plain_button, plain_read};
+use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
 use super::xml::{didl, escape, tag};
 use crate::app::ports::Speaker;
 use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
+use crate::domain::sleep;
 use crate::domain::*;
 use crate::R;
 
@@ -304,6 +305,21 @@ impl Speaker for UpnpSpeaker {
     fn seek(&self, to: Duration) -> R<()> {
         let args = format!("<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>{}</Target>", clock_for_speaker(to));
         self.call(AVT, "Seek", &args).map(|_| ()).map_err(plain_button)
+    }
+
+    fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> {
+        let wanted = after.map(sleep::for_speaker).unwrap_or_default();
+        let args = format!("<InstanceID>0</InstanceID><NewSleepTimerDuration>{wanted}</NewSleepTimerDuration>");
+        self.call(AVT, "ConfigureSleepTimer", &args).map(|_| ()).map_err(plain_sleep)
+    }
+
+    fn sleep_timer(&self) -> R<Option<Duration>> {
+        let read = || -> R<Option<Duration>> {
+            let b = self.call(AVT, "GetRemainingSleepTimerDuration", "<InstanceID>0</InstanceID>")?;
+            let left = tag(&b, "RemainingSleepTimerDuration").ok_or("no <RemainingSleepTimerDuration> in the GetRemainingSleepTimerDuration reply")?;
+            Ok(sleep::from_speaker(&left))
+        };
+        read().map_err(plain_sleep_read)
     }
 
     fn grouped_with(&self) -> R<Vec<String>> {

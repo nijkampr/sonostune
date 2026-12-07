@@ -77,7 +77,7 @@ pub fn ungroup(sp: &dyn Speaker) -> R<String> {
         return Ok(format!("{mine} isn't grouped with any other room. Nothing changed."));
     }
     if let Err(e) = sp.leave() {
-        return Err(format!("Couldn't be sure that {mine} left its group ({e}). {}", where_it_stands(sp, &mine)).into());
+        return Err(format!("Couldn't be sure that {mine} left its group ({e}). {}", where_it_stands(sp, &mine).0).into());
     }
     Ok(match sp.grouped_with() {
         Ok(mates) if mates.is_empty() => format!("{mine} now plays on its own."),
@@ -217,10 +217,10 @@ mod tests {
         let sp = FakeSpeaker::new(); // on the TV
         sp.fail_group_change(true);
         sp.edit(|s| s.grouped_with = vec!["Kitchen".into()]);
-        let e = err(group(&sp, &rooms(), "Den"));
+        let e = err(group(&sp, &rooms(), "Office"));
         assert!(e.ends_with(&tv_gone("Fake Room")), "{e}");
         sp.edit(|s| s.grouped_with = Vec::new());
-        assert!(!err(group(&sp, &rooms(), "Den")).contains("TV sound"), "not grouped: nothing was lost");
+        assert!(!err(group(&sp, &rooms(), "Office")).contains("TV sound"), "not grouped: nothing was lost");
     }
 
     #[test]

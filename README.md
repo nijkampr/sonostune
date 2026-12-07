@@ -124,6 +124,7 @@ sonostune now                what's playing: track, source, time, album art addr
 sonostune pause               also resume, next, previous and seek 1:23
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
+sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune play song.flac      play a file from this computer
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
@@ -197,6 +198,18 @@ sonostune seek 1:23      or seek 83, in seconds
 
 A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It refreshes every 2 seconds. Album art is only fetched from your own network, so art that lives on the internet (some Spotify art) shows as a plain square.
 
+### Sleep timer
+
+The speaker can stop the music by itself after a while.
+
+```bash
+sonostune sleep 30m      stop in 30 minutes (also 1h, 1h30m, or 90 for minutes)
+sonostune sleep          how much time is left
+sonostune sleep off      cancel it
+```
+
+The longest is 23 hours and 59 minutes. Setting a new time replaces the old one. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app. In the window, the **sleep** button under the track has a menu: 15, 30, 45, 60 or 90 minutes, or Off. The time left shows beside it.
+
 ---
 
 ## Grouping rooms
@@ -221,6 +234,7 @@ In the window, a line under the room name shows who the room plays together with
 - **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Run `sonostune ungroup` first, or press **leave group** in the window.
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
+- **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 
 **Next**
 
@@ -230,7 +244,6 @@ In the window, a line under the room name shows who the room plays together with
 
 **Ideas**
 
-- **Sleep timer.** Stop the music by itself after a set time ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Compare two measurements.** Put two saved measurements side by side, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 - **Live updates.** The window and `now` change the moment the track does, instead of every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).

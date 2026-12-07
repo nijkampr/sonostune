@@ -7,6 +7,7 @@ pub mod grouping;
 pub mod play;
 pub mod playback;
 pub mod ports;
+pub mod sleep;
 
 #[cfg(feature = "measure")]
 pub mod measure;

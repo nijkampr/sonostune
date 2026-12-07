@@ -31,12 +31,18 @@ pub struct FakeSpeaker {
     fail_group_change: AtomicBool,
     fail_coordinator: AtomicBool,
     stay_grouped: AtomicBool,
+    sleep: Mutex<Option<Duration>>,
+    refuse_sleep: AtomicBool,
 }
 
 impl FakeSpeaker {
     /// A soundbar with a sub, surrounds and height, tuned, idling on the TV input.
     pub fn new() -> Self {
-        let player = Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: "Fake Room".into() };
+        Self::with_room("Fake Room")
+    }
+    /// Like `new`, in a room with this name.
+    pub fn with_room(room: &str) -> Self {
+        let player = Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() };
         let state = State {
             volume: 12,
             bass: 1,
@@ -70,6 +76,8 @@ impl FakeSpeaker {
             fail_group_change: AtomicBool::new(false),
             fail_coordinator: AtomicBool::new(false),
             stay_grouped: AtomicBool::new(false),
+            sleep: Mutex::new(None),
+            refuse_sleep: AtomicBool::new(false),
         }
     }
     /// Say which unit leads the group that room `member` is in.
@@ -95,6 +103,10 @@ impl FakeSpeaker {
     /// Joining and leaving fail.
     pub fn fail_group_change(&self, on: bool) {
         self.fail_group_change.store(on, Ordering::SeqCst)
+    }
+    /// The speaker answers no to the sleep timer (set and read).
+    pub fn refuse_sleep(&self, on: bool) {
+        self.refuse_sleep.store(on, Ordering::SeqCst)
     }
     /// Change what the speaker says is playing.
     pub fn set_now(&self, now: NowPlaying) {
@@ -250,6 +262,27 @@ impl Speaker for FakeSpeaker {
         self.press(format!("seek {}", to.as_secs()))?;
         self.now.lock().unwrap().position = Some(to);
         Ok(())
+    }
+
+    fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> {
+        if self.refuse_sleep.load(Ordering::SeqCst) {
+            return Err(Box::new(super::sleep::SleepRefused));
+        }
+        self.press(match after {
+            Some(d) => format!("sleep {}", d.as_secs()),
+            None => "sleep off".into(),
+        })?;
+        *self.sleep.lock().unwrap() = after;
+        Ok(())
+    }
+    fn sleep_timer(&self) -> R<Option<Duration>> {
+        if self.refuse_sleep.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(super::sleep::CANT_SAY.into())));
+        }
+        if self.fail_reads.load(Ordering::SeqCst) {
+            return Err("GetRemainingSleepTimerDuration failed (HTTP 500)".into());
+        }
+        Ok(*self.sleep.lock().unwrap())
     }
 
     fn grouped_with(&self) -> R<Vec<String>> {

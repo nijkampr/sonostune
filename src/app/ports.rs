@@ -49,6 +49,10 @@ pub trait Speaker: Send + Sync {
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
     fn leave(&self) -> R<()>;
+    /// Stop the music after this long; None cancels the timer.
+    fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
+    /// How long is left on the sleep timer; None when none is set.
+    fn sleep_timer(&self) -> R<Option<Duration>>;
 }
 
 /// The speaker answered, and the answer was no (a button its source doesn't
