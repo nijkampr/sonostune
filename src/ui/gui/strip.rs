@@ -6,7 +6,6 @@
 //! which buttons there are and how far along the bar is all come from
 //! `domain::strip`; this file only draws.
 
-use std::io::Cursor;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -25,8 +24,6 @@ use crate::domain::NowPlaying;
 
 const EVERY: Duration = Duration::from_secs(2);
 const ART: f32 = 64.0;
-/// Pictures are kept this small: a strip never needs more.
-const ART_PIXELS: u32 = 256;
 
 pub struct Strip {
     now: Option<NowPlaying>,
@@ -39,15 +36,18 @@ pub struct Strip {
     msg_rx: Receiver<Result<String, String>>,
     /// Where the bar is while it is dragged.
     drag: Option<f32>,
+    /// Which track the drag belongs to.
+    track: String,
     art: ArtCache,
 }
 
-/// One picture: the one for the track that plays now.
+/// One picture: the one for the track that plays now. One worker fetches them,
+/// one at a time; asking for a new one while it is busy replaces the waiting one.
 struct ArtCache {
     url: Option<String>,
     texture: Option<egui::TextureHandle>,
-    rx: Receiver<(String, Option<egui::ColorImage>)>,
-    tx: Sender<(String, Option<egui::ColorImage>)>,
+    ask: Sender<String>,
+    rx: Receiver<(String, Option<art::Picture>)>,
 }
 
 impl Strip {
@@ -86,7 +86,7 @@ impl Strip {
                 }
             });
         }
-        let (tx, rx) = channel();
+        let art = ArtCache::start(ctx);
         Strip {
             now: None,
             read_at: Instant::now(),
@@ -96,7 +96,8 @@ impl Strip {
             act_tx,
             msg_rx,
             drag: None,
-            art: ArtCache { url: None, texture: None, rx, tx },
+            track: String::new(),
+            art,
         }
     }
 
@@ -126,7 +127,16 @@ impl Strip {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        let Some(n) = self.now.clone().filter(strip::visible) else { return };
+        let Some(n) = self.now.clone().filter(strip::visible) else {
+            self.drag = None;
+            return;
+        };
+        // a drag belongs to one track, and to a bar that can be touched
+        let track = format!("{}\n{}", n.uri, n.title);
+        if track != self.track || !ui.is_enabled() {
+            self.drag = None;
+        }
+        self.track = track;
         let pos = strip::position_now(&n, self.read_at.elapsed());
         let b = strip::buttons(&n);
         let mut press = None;
@@ -147,10 +157,9 @@ impl Strip {
                 });
             });
             ui.add_space(8.0);
-            if let Some(len) = n.duration.filter(|_| pos.is_some()) {
-                if let Some(a) = self.bar(ui, pos, len, b.seek) {
-                    press = Some(a);
-                }
+            match n.duration.filter(|_| pos.is_some()) {
+                Some(len) => press = self.bar(ui, pos, len, b.seek).or(press),
+                None => self.drag = None,
             }
             if b.play_pause || b.previous || b.next {
                 ui.add_space(4.0);
@@ -240,81 +249,43 @@ impl Strip {
 }
 
 impl ArtCache {
-    /// Keep the picture for `want`: fetch it when the address changes, take a finished one.
+    fn start(ctx: &egui::Context) -> ArtCache {
+        let (ask, asked) = channel::<String>();
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        // ends when the strip is dropped and the sender with it
+        thread::spawn(move || {
+            while let Ok(mut url) = asked.recv() {
+                while let Ok(newer) = asked.try_recv() {
+                    url = newer;
+                }
+                let picture = art::fetch(&url, art::TIMEOUT, art::MAX_BYTES).ok().and_then(|b| art::decode(&b));
+                if tx.send((url, picture)).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
+        ArtCache { url: None, texture: None, ask, rx }
+    }
+
+    /// Keep the picture for `want`: ask for it when the address changes, take a finished one.
     fn follow(&mut self, ctx: &egui::Context, want: Option<String>) {
         if self.url != want {
             self.url = want.clone();
             self.texture = None;
             if let Some(url) = want {
-                let (tx, ctx) = (self.tx.clone(), ctx.clone());
-                thread::spawn(move || {
-                    let img = art::fetch(&url, art::TIMEOUT, art::MAX_BYTES).ok().and_then(|b| decode(&b));
-                    let _ = tx.send((url, img));
-                    ctx.request_repaint();
+                let _ = self.ask.send(url);
+            }
+        }
+        while let Ok((url, picture)) = self.rx.try_recv() {
+            // a late answer for a track that has moved on is dropped
+            if self.url.as_deref() == Some(url.as_str()) {
+                self.texture = picture.map(|p| {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba);
+                    ctx.load_texture("now-playing-art", image, egui::TextureOptions::LINEAR)
                 });
             }
         }
-        while let Ok((url, img)) = self.rx.try_recv() {
-            // a late answer for a track that has moved on is dropped
-            if self.url.as_deref() == Some(url.as_str()) {
-                self.texture = img.map(|i| ctx.load_texture("now-playing-art", i, egui::TextureOptions::LINEAR));
-            }
-        }
-    }
-}
-
-/// A JPEG or PNG as a texture-sized picture. Anything else, or anything
-/// absurdly large, is None.
-fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
-    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    let mut img = reader.decode().ok()?;
-    if img.width() > ART_PIXELS || img.height() > ART_PIXELS {
-        img = img.thumbnail(ART_PIXELS, ART_PIXELS);
-    }
-    let rgba = img.to_rgba8();
-    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn encoded(w: u32, h: u32, format: image::ImageFormat) -> Vec<u8> {
-        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([200, 30, 30])));
-        let mut out = Cursor::new(Vec::new());
-        img.write_to(&mut out, format).unwrap();
-        out.into_inner()
-    }
-
-    #[test]
-    fn png_and_jpeg_decode() {
-        assert_eq!(decode(&encoded(40, 20, image::ImageFormat::Png)).unwrap().resolution(), [40, 20]);
-        assert_eq!(decode(&encoded(40, 20, image::ImageFormat::Jpeg)).unwrap().resolution(), [40, 20]);
-    }
-
-    #[test]
-    fn big_pictures_are_shrunk_and_keep_their_shape() {
-        let big = decode(&encoded(1024, 512, image::ImageFormat::Png)).unwrap();
-        assert_eq!(big.resolution(), [256, 128]);
-    }
-
-    #[test]
-    fn something_that_is_not_a_picture_is_nothing() {
-        assert!(decode(b"").is_none());
-        assert!(decode(b"<html>not found</html>").is_none());
-        let mut cut = encoded(40, 20, image::ImageFormat::Png);
-        cut.truncate(30);
-        assert!(decode(&cut).is_none(), "a picture cut short is not shown half-drawn");
-    }
-
-    #[test]
-    fn a_picture_wider_than_the_limit_is_refused() {
-        let wide = encoded(9000, 1, image::ImageFormat::Png);
-        assert!(decode(&wide).is_none());
     }
 }

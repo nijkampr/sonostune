@@ -180,7 +180,7 @@ sonostune next           and sonostune previous (or prev)
 sonostune seek 1:23      or seek 83, in seconds
 ```
 
-A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It refreshes every 2 seconds. Album art that sits behind `https://` (some Spotify art) shows as a plain square.
+A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It refreshes every 2 seconds. Album art is only fetched from your own network, so art that lives on the internet (some Spotify art) shows as a plain square.
 
 ---
 
