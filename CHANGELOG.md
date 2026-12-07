@@ -9,6 +9,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **`yes | sonostune ...` no longer works.** When a command asks a question and nobody can answer (a script, cron), it now stops with an error and exit code 1. Add `--yes` (or `-y`) to say go ahead.
 - **`--room` no longer changes your default speaker.** It is for that one command. `sonostune use` changes the default.
 - **Undo is kept for each room.** The old shared undo step is ignored.
+- **A profile or an undo that only partly worked is an error.** It says what failed and exits 1, so a script no longer reads half a change as a success.
 - **`measure` without a keyboard needs `--yes`.** From a script or a scheduled job it refuses to start the noise without it.
 - **Building it yourself needs Rust 1.96 or newer.** The download needs nothing.
 
@@ -28,7 +29,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **Switch profiles by themselves.** `sonostune auto add tv 22:00-07:00 Late` means: when the TV is on between those times, use the Late profile. `sonostune auto` runs the rules, `auto list` shows them and `auto remove 2` removes one. When the source goes away, or you stop, the sound is put back as it was. A hard kill or a power cut can't do that. Only one loop runs for a room, and a measurement never overlaps with it. The window has a section for this, off at the start.
 - **Pin your rooms.** `sonostune pin Kitchen` puts a room at the top of the list, and `unpin` takes it off. The window's room picker has a **pin** button.
 - **Output for scripts.** Add `--json` to `rooms`, `status`, `now`, `queue`, `favourites`, `playlists`, `alarm`, `auto list`, `sleep`, `compare` or a setting like `sonostune --json sub`, and it prints one line of JSON. Errors have a `code`, `message` and `what_to_do`. The README lists every field, and they won't change within version 1.
-- **Keep a copy of the room tuning (experimental).** `sonostune tuning save` saves what the speaker reports as its room tuning (what Trueplay made) in a dated file. `tuning show FILE` prints it. Nothing on the speaker changes, and nothing sends a file back.
+- **Keep a copy of the room tuning (experimental).** `sonostune tuning save` saves what the speaker reports as its room tuning (what Trueplay made) in a dated file. `tuning show FILE` prints it, and `sonostune paths` shows the tuning folder. Nothing on the speaker changes, and nothing sends a file back. If the speaker sends no notice within 5 seconds, nothing is saved, and we say to allow incoming connections for sonostune (your firewall may be blocking them).
 
 ### Better
 
