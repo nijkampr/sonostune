@@ -24,7 +24,7 @@ Choices made for this spike:
 
 ## What works, and what is unknown
 
-- Works: the library builds and the APK is produced. Run 47887838544 of the android-spike workflow was green and made one.
+- Works: the library builds and the APK is produced. [This run of the android-spike workflow](https://github.com/nijkampr/sonostune/actions/runs/47890417118) was green and made one. It built commit `c72c5cd`.
 - Not tried yet, so unknown: whether the window opens on a real phone, whether
   glow or wgpu is better there, and what TalkBack (the screen reader) reads.
 - Not built on purpose: finding speakers (needs the multicast lock, [#35]),
@@ -55,7 +55,7 @@ You need the Android SDK and NDK, Java 17, `rustup target add aarch64-linux-andr
 and `cargo install cargo-ndk --locked --version 4.1.2`.
 
 ```bash
-CARGO_PROFILE_DEV_STRIP=symbols cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build -p sonostune-android
+CARGO_PROFILE_DEV_STRIP=symbols cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
 cd android && ./gradlew assembleDebug
 # the APK: android/app/build/outputs/apk/debug/app-debug.apk
 ```
