@@ -33,7 +33,9 @@ use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
+use crate::adapters::web::WebLinks;
 use crate::app::play::play_file;
+use crate::app::web;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
 use crate::app::ports::{Served, Speaker, Store};
@@ -52,6 +54,8 @@ enum Cmd {
     Save(String),
     Undo,
     Play(PathBuf),
+    /// A web link: a radio stream, an audio file on the internet, or a playlist holding one.
+    PlayLink(String),
     /// A folder or a playlist file, one track after another.
     PlayList(PathBuf),
     /// A folder or playlist into the speaker's own queue. The flag says the
@@ -114,6 +118,8 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The web link being typed in the footer.
+    link: String,
     /// The rules for switching profiles by themselves, and the form for a new one.
     auto_file: AutoFile,
     auto_trigger: Trigger,
@@ -316,6 +322,15 @@ impl Session {
                             .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
+                        Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
+                            direct(&sp).and_then(|(lead, who)| {
+                                web::start(&*lead, &ready)?;
+                                // the speaker takes it from the internet now: nothing of ours is served for it
+                                (serving, list) = (None, None);
+                                listing.store(false, Ordering::SeqCst);
+                                Ok(who.playing(&ready.title).unwrap_or_else(|| format!("playing {}", ready.title)))
+                            })
+                        }),
                         Cmd::Play(path) => direct(&sp).and_then(|(lead, who)| {
                             play_file(&*lead, &LocalServer, &path).map(|served| {
                                 list = None;
@@ -362,6 +377,7 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            link: String::new(),
             auto_file: FileStore::open().load_auto().unwrap_or_default(),
             auto_version: FileStore::open().auto_version(),
             auto_checked: Instant::now(),
@@ -1018,6 +1034,23 @@ impl Session {
                 }
             }
             ui.label(mono("or drop a file, folder or playlist"));
+        });
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.link)
+                    .hint_text("paste a radio stream or audio link (http:// or https://)")
+                    .desired_width((ui.available_width() - 110.0).max(120.0)),
+            );
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if toggle(ui, "play link", false).on_hover_text("Play a web radio stream or an audio link on this speaker. The speaker plays it from the internet.").clicked() || entered {
+                // an empty box is answered by the same sentence the command line gives
+                let text = self.link.trim().to_string();
+                if self.measuring() {
+                    self.status = Some(Status::action(Err("measuring right now; play the link when the noise stops".into())));
+                } else {
+                    self.send(Cmd::PlayLink(text));
+                }
+            }
         });
         ui.horizontal(|ui| {
             if toggle(ui, "queue a folder", false).on_hover_text("Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.").clicked() {

@@ -17,6 +17,7 @@ pub mod queue;
 pub mod queue_edit;
 pub mod sleep;
 pub mod tuning;
+pub mod web;
 
 #[cfg(feature = "measure")]
 pub mod compare;

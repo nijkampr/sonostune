@@ -8,7 +8,7 @@ use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, R
 use super::library;
 use super::queue;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
-use super::xml::{didl, didl_track, escape, tag};
+use super::xml::{didl, didl_stream, didl_track, escape, tag};
 use crate::adapters::fileserver::mime_for;
 use crate::app::leader::Lead;
 use crate::app::ports::{Network, QueuePage, QueueSpeaker, SaidNo, Speaker};
@@ -418,6 +418,11 @@ impl Speaker for UpnpSpeaker {
 
     fn play_url(&self, url: &str, title: &str) -> R<()> {
         self.set_media(&Media { uri: url.into(), meta: didl(title) })?;
+        self.play()
+    }
+
+    fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
+        self.set_media(&Media { uri: uri.into(), meta: if live { didl_stream(title) } else { didl(title) } })?;
         self.play()
     }
 

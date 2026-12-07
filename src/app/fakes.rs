@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{Probe, Web, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
@@ -865,6 +865,40 @@ impl Network for FakeNet {
     }
     fn resolve(&self, address: &str) -> R<Player> {
         self.players.iter().find(|p| p.address == address).cloned().ok_or_else(|| "connection refused".into())
+    }
+}
+
+/// Web links with the answers they were given, and a log of what was asked. A link nobody set up can't be reached.
+#[derive(Default)]
+pub struct FakeWeb {
+    probes: BTreeMap<String, Probe>,
+    texts: BTreeMap<String, String>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl FakeWeb {
+    pub fn probing(mut self, url: &str, probe: Probe) -> Self {
+        self.probes.insert(url.into(), probe);
+        self
+    }
+    pub fn text(mut self, url: &str, text: &str) -> Self {
+        self.texts.insert(url.into(), text.into());
+        self
+    }
+    /// "probe URL" or "text URL", in the order asked.
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Web for FakeWeb {
+    fn probe(&self, link: &crate::domain::link::Link) -> R<Probe> {
+        self.asked.lock().unwrap().push(format!("probe {}", link.url));
+        self.probes.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+    }
+    fn read_text(&self, link: &crate::domain::link::Link) -> R<String> {
+        self.asked.lock().unwrap().push(format!("text {}", link.url));
+        self.texts.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
     }
 }
 
