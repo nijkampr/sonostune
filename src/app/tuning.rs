@@ -23,6 +23,16 @@ pub struct Saved {
 /// Where to tell us about something we didn't expect.
 const REPORT: &str = "Please report this at https://github.com/nijkampr/sonostune/issues/51";
 
+/// A size for people: bytes, then KB, then MB from 10 MB up.
+fn size_text(bytes: usize) -> String {
+    const KB: usize = 1024;
+    match bytes {
+        b if b < KB => format!("{b} bytes"),
+        b if b < 10 * KB * KB => format!("{} KB", b.div_ceil(KB)),
+        b => format!("{} MB", b.div_ceil(KB * KB)),
+    }
+}
+
 /// Says goodbye to the speaker however `save` ends, a panic included.
 struct Goodbye(Box<dyn Subscription>);
 
@@ -37,7 +47,7 @@ const ALLOW: &str = "Allow incoming connections for sonostune in System Settings
 #[cfg(not(target_os = "macos"))]
 const ALLOW: &str = "A firewall may be blocking the speaker's notices. Allow incoming connections for sonostune, then try again.";
 
-/// Ask the speaker for its notices, wait up to \`wait\` for the first one, ask
+/// Ask the speaker for its notices, wait up to `wait` for the first one, ask
 /// for the tuning status, and keep it all in a new file. With no notice there
 /// is nothing worth keeping, so nothing is written.
 pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningStore, now_unix: u64, wait: Duration) -> R<Saved> {
@@ -49,7 +59,7 @@ pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningSto
     let Ok(body) = sub.0.bodies().recv_timeout(wait) else {
         // a notice that came but couldn't be kept is not a firewall problem
         return Err(match sub.0.refused() {
-            Some(Refused::TooBig(n)) => format!("The speaker sent a notice of {n} bytes, more than the {MAX_NOTICE} we accept. Nothing was saved. {REPORT}"),
+            Some(Refused::TooBig(n)) => format!("The speaker sent a notice of {}, more than the {} we accept. Nothing was saved. {REPORT}", size_text(n), size_text(MAX_NOTICE)),
             Some(Refused::NotText) => format!("The speaker sent a notice that isn't text we can read. Nothing was saved. {REPORT}"),
             None => format!("The speaker sent no notice within {} seconds, so there is nothing to save. {ALLOW}", wait.as_secs().max(1)),
         }
@@ -64,7 +74,7 @@ pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningSto
         let (has, lacks) = tuning.restore_gaps();
         if !lacks.is_empty() {
             let said = if has.is_empty() { "none of the ID, coefficients or mode".to_string() } else { format!("the {}", has.join(" and the ")) };
-            warnings.push(format!("The speaker reported {said}, but not the {}. A copy without all three can't be sent back later.", lacks.join(" or the ")));
+            warnings.push(format!("The speaker reported {said}, but not the {}. A copy without all three is incomplete.", lacks.join(" or the ")));
         }
     }
     if !skipped.is_empty() {
@@ -181,11 +191,23 @@ mod tests {
         let err = save(&speaker, &events, &store, 1, QUICK).err().unwrap().to_string();
         assert_eq!(
             err,
-            "The speaker sent a notice of 2000000 bytes, more than the 1048576 we accept. Nothing was saved. Please report this at https://github.com/nijkampr/sonostune/issues/51"
+            "The speaker sent a notice of 1954 KB, more than the 1024 KB we accept. Nothing was saved. Please report this at https://github.com/nijkampr/sonostune/issues/51"
         );
         assert!(!err.contains("firewall") && !err.contains("Allow incoming"));
         assert_eq!(store.tuning_count(), 0);
         assert_eq!(events.shutdowns(), 1);
+    }
+
+    #[test]
+    fn sizes_read_for_people() {
+        assert_eq!(size_text(0), "0 bytes");
+        assert_eq!(size_text(1023), "1023 bytes");
+        assert_eq!(size_text(1024), "1 KB");
+        assert_eq!(size_text(1025), "2 KB");
+        assert_eq!(size_text(MAX_NOTICE), "1024 KB");
+        assert_eq!(size_text(10 * 1024 * 1024 - 1), "10240 KB");
+        assert_eq!(size_text(10 * 1024 * 1024), "10 MB");
+        assert_eq!(size_text(25 * 1024 * 1024 + 1), "26 MB");
     }
 
     #[test]
@@ -201,7 +223,7 @@ mod tests {
         let fields = "<RoomCalibrationID val=\"MADE-UP-1\"/><RoomCalibrationCalibrationMode val=\"MADE_UP\"/>";
         let (events, store, speaker) = (events_with(&notice(fields)), MemStore::default(), FakeTuning::new());
         let saved = save(&speaker, &events, &store, 1, QUICK).unwrap();
-        assert_eq!(saved.warnings, ["The speaker reported the ID and the mode, but not the coefficients. A copy without all three can't be sent back later."]);
+        assert_eq!(saved.warnings, ["The speaker reported the ID and the mode, but not the coefficients. A copy without all three is incomplete."]);
         assert!(saved.tuning.summary().contains("Coefficients: none reported"));
         let only_flags = "<RoomCalibrationEnabled val=\"1\"/>";
         let (events, store) = (events_with(&notice(only_flags)), MemStore::default());

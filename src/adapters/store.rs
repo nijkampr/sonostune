@@ -117,7 +117,7 @@ impl FileStore {
 }
 
 /// A saved tuning is a few kilobytes. Anything much bigger is not one.
-const MAX_TUNING_FILE: u64 = 4 * 1024 * 1024;
+const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
@@ -573,6 +573,20 @@ mod tests {
         assert!(second.ends_with("tuning/tuning-20010909-014640-2.txt"), "{second:?}");
         assert_eq!(store.load_tuning(&first).unwrap(), t);
         assert!(tmp_files(&store.tuning_dir()).is_empty());
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn show_never_refuses_what_save_wrote_at_the_biggest_notice() {
+        // the biggest notice we accept (1 MiB), as the notice document, the raw text and the value of a part
+        let big = "é".repeat(crate::app::ports::MAX_NOTICE / 2);
+        let part = |name: &str| crate::domain::tuning::Field { name: name.into(), value: big.clone(), raw: big.clone() };
+        let t = Tuning { saved_unix: 5, raw: big.clone(), event: vec![part("RoomCalibrationCoefficients"), part("RoomCalibrationX")], status: vec![part("RoomCalibrationY")], ..Tuning::default() };
+        let store = temp_store("tuning-big");
+        let path = store.save_tuning(&t).unwrap();
+        let size = fs::metadata(&path).unwrap().len();
+        assert!(size > 4 * 1024 * 1024 && size < MAX_TUNING_FILE, "{size}");
+        assert_eq!(store.load_tuning(&path).unwrap(), t);
         let _ = fs::remove_dir_all(store.dir());
     }
 

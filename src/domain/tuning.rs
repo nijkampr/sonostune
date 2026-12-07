@@ -239,17 +239,31 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
-/// The text of the `val="..."` (or `val='...'`) attribute in the attributes of a tag.
+/// The text of the `val="..."` (or `val='...'`) attribute in the attributes of a
+/// tag. Attributes are read one by one, so `val=` inside another attribute's
+/// value, or at the end of another name (`data-val`), is not it. Spaces
+/// around the `=` are fine.
 fn val_attribute(head: &str) -> Option<&str> {
-    head.match_indices("val=").find_map(|(i, _)| {
-        if !head[..i].ends_with(char::is_whitespace) {
+    let mut rest = head;
+    loop {
+        rest = rest.trim_start();
+        let name_end = rest.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(rest.len());
+        let name = &rest[..name_end];
+        if name.is_empty() {
             return None;
         }
-        let after = &head[i + 4..];
-        let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-        let inner = &after[1..];
-        Some(&inner[..inner.find(quote)?])
-    })
+        rest = rest[name_end..].trim_start();
+        // a name with no value (not XML): move on to the next
+        let Some(after_eq) = rest.strip_prefix('=') else { continue };
+        let after_eq = after_eq.trim_start();
+        let quote = after_eq.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+        let inner = &after_eq[1..];
+        let end = inner.find(quote)?;
+        if name == "val" {
+            return Some(&inner[..end]);
+        }
+        rest = &inner[end + 1..];
+    }
 }
 
 /// The text of a plain element, up to its closing tag; None when something else comes first.
@@ -453,10 +467,23 @@ mod tests {
 
     #[test]
     fn single_quoted_values_are_read_too() {
-        let doc = "<RoomCalibrationID val='a\"b'/><RoomCalibrationCalibrationMode  val = \"x\" other='y' val='m'/>";
+        let doc = "<RoomCalibrationID val='a\"b'/><RoomCalibrationCalibrationMode  other='y' val = \"x\" val='m'/>";
         let (fields, skipped) = calibration_fields(doc);
-        assert_eq!(fields.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(), ["a\"b", "m"]);
+        assert_eq!(fields.iter().map(|f| f.value.as_str()).collect::<Vec<_>>(), ["a\"b", "x"], "spaces around = are fine, the first val wins");
         assert!(skipped.is_empty(), "{skipped:?}");
+    }
+
+    #[test]
+    fn val_is_only_read_as_an_attribute_name() {
+        let pick = |head: &str| val_attribute(head).map(str::to_string);
+        assert_eq!(pick(" other=\"val='x'\" val=\"y\"").as_deref(), Some("y"), "not inside another value");
+        assert_eq!(pick(" data-val=\"z\"").as_deref(), None, "not the end of another name");
+        assert_eq!(pick(" a=\"1\" b='2'  val   =   '3' ").as_deref(), Some("3"));
+        assert_eq!(pick(" val").as_deref(), None);
+        assert_eq!(pick(" val=bare").as_deref(), None);
+        assert_eq!(pick("").as_deref(), None);
+        assert_eq!(pick(" val=\"unfinished").as_deref(), None);
+        assert_eq!(pick(" flag val=\"k\"").as_deref(), Some("k"));
     }
 
     #[test]

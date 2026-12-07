@@ -1909,7 +1909,7 @@ mod tuning_save {
         f.first_rendering_notice(&body);
         let store = temp("big");
         let err = tuning::save(&f.speaker(), &UpnpEvents::new(&f.addr), &store, 1, Duration::from_millis(1500)).err().unwrap().to_string();
-        assert!(err.contains(&format!("a notice of {size} bytes, more than the 1048576 we accept")) && err.contains("issues/51"), "{err}");
+        assert!(err.contains(&format!("a notice of {} KB, more than the 1024 KB we accept", size.div_ceil(1024))) && err.contains("issues/51"), "{err}");
         assert!(!err.contains("firewall"));
         assert!(files_in(&store).is_empty());
         assert_eq!(f.live_subs(), 0);
