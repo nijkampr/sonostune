@@ -1665,6 +1665,15 @@ impl Drop for Scratch {
     }
 }
 
+/// Measuring makes noise, so someone has to say it is fine: at a keyboard by pressing Enter, anywhere else with `--yes`.
+#[cfg(feature = "measure")]
+fn ask_first(yes: bool, at_keyboard: bool) -> R<()> {
+    if yes || at_keyboard {
+        return Ok(());
+    }
+    Err("Measuring plays loud noise, and nobody is here to say that is fine. Add --yes to say it is, then try again.".into())
+}
+
 #[cfg(feature = "measure")]
 #[allow(clippy::too_many_arguments)]
 fn measure_cmd(
@@ -1688,7 +1697,7 @@ fn measure_cmd(
     use crate::adapters::store::curve_csv;
     use crate::app::measure::{measure, mic_check, preflight};
     use crate::app::ports::{CurveStore, Microphone};
-    use crate::domain::measurement::{measurement_volume, noise_seconds, Opts};
+    use crate::domain::measurement::{measurement_volume, noise_seconds, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
 
     if mic_test {
         println!("listening for 3 seconds (nothing plays)");
@@ -1704,12 +1713,14 @@ fn measure_cmd(
         print_curve(&c, paint);
         return Ok(());
     }
-    if !(2.0..=60.0).contains(&secs) {
-        return Err("--secs takes 2 to 60 seconds".into());
+    if !(MIN_SECS..=MAX_SECS).contains(&secs) {
+        return Err(format!("--secs takes {MIN_SECS:.0} to {MAX_SECS:.0} seconds. Pick a number in that range, then try again.").into());
     }
-    if !(2..=10).contains(&pairs) {
-        return Err("--pairs takes 2 to 10 (the result needs at least 2 to check itself)".into());
+    if !(MIN_PAIRS..=MAX_PAIRS).contains(&pairs) {
+        return Err(format!("--pairs takes {MIN_PAIRS} to {MAX_PAIRS} (the result needs at least {MIN_PAIRS} to check itself). Pick a number in that range, then try again.").into());
     }
+    // the noise is never started for nobody: with no one at a keyboard to say it is fine, the person has to say so up front
+    ask_first(yes, std::io::stdin().is_terminal())?;
     let sp = speaker(room)?;
     // automatic profiles would change the sound in the middle of the measurement: hold the room's
     // lock while measuring, so none start, and don't measure while another sonostune runs them
@@ -1757,7 +1768,8 @@ fn measure_cmd(
     } else {
         String::new()
     };
-    let _ = ctrlc::set_handler(move || {
+    // without this handler a Ctrl-C would end the program with the speaker still measuring: don't start then
+    if let Err(e) = ctrlc::set_handler(move || {
         flag.store(true, Ordering::SeqCst);
         match presses.fetch_add(1, Ordering::SeqCst) {
             0 => eprintln!("\nstopping and putting your settings back, one moment"),
@@ -1767,13 +1779,15 @@ fn measure_cmd(
                 std::process::exit(130);
             }
         }
-    });
+    }) {
+        return Err(format!("Couldn't set up Ctrl-C, so the measurement couldn't promise to put the speaker back, and didn't start ({e}). Try again, or use the window.").into());
+    }
     let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
     let c = match measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}")) {
         Ok(c) => c,
         Err(e) => {
             // the group is not back, but a finished measurement is still the result they came for
-            if let Some(c) = e.downcast_ref::<crate::app::measure::GroupNotBack>().and_then(|g| g.curve.as_ref()) {
+            if let Some(c) = e.downcast_ref::<crate::app::measure::NotPutBack>().and_then(|g| g.curve.as_ref()) {
                 print_curve(c, paint);
             }
             return Err(e);
@@ -1993,6 +2007,15 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
 mod tests {
     use super::*;
     use crate::domain::Capabilities;
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn noise_needs_a_person_at_the_keyboard_or_yes() {
+        assert!(ask_first(false, true).is_ok(), "at a keyboard, Enter is the question");
+        assert!(ask_first(true, false).is_ok(), "--yes says it up front");
+        let e = ask_first(false, false).unwrap_err().to_string();
+        assert!(e.contains("--yes") && e.contains("try again"), "{e}");
+    }
 
     /// Every command is on one side: answered in JSON, or refused by name. json_answer names the refused ones
     /// too, so a new command doesn't compile until it is put on a side; this keeps the two lists agreeing.

@@ -17,8 +17,11 @@ mod room;
 mod strip;
 mod theme;
 
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::thread;
 
 use eframe::egui::{self, RichText};
@@ -52,6 +55,65 @@ pub fn run(room: Option<String>) -> R<()> {
     Ok(())
 }
 
+/// What a stop signal means for the window.
+#[derive(Debug, PartialEq, Eq)]
+enum Signal {
+    /// The first one: close the window the proper way, which puts the speaker back.
+    Closing,
+    /// Another while that is going on.
+    Waiting,
+    /// Too impatient: leave without putting anything back.
+    Quit,
+}
+
+/// A stop signal arrived: raise the flag first (it is what matters), then say what comes next.
+fn signal_arrived(flag: &AtomicBool, presses: &AtomicU8) -> Signal {
+    flag.store(true, Ordering::SeqCst);
+    match presses.fetch_add(1, Ordering::SeqCst) {
+        0 => Signal::Closing,
+        1 => Signal::Waiting,
+        _ => Signal::Quit,
+    }
+}
+
+/// Ctrl-C, SIGTERM and SIGHUP (the terminal closed) end the window the way its close button does.
+fn stop_on_signal(flag: &Arc<AtomicBool>, ctx: &egui::Context) -> Result<(), ctrlc::Error> {
+    let (flag, ctx, presses) = (flag.clone(), ctx.clone(), AtomicU8::new(0));
+    ctrlc::set_handler(move || {
+        let what = signal_arrived(&flag, &presses);
+        ctx.request_repaint();
+        // the terminal may be gone (SIGHUP): a failed write must not panic this thread, or no signal would work again
+        let mut err = std::io::stderr();
+        match what {
+            Signal::Closing => {
+                let _ = writeln!(err, "\nclosing sonostune and putting the speaker back, one moment");
+            }
+            Signal::Waiting => {
+                let _ = writeln!(err, "\nstill putting the speaker back. Press Ctrl-C once more to quit without that.");
+            }
+            Signal::Quit => {
+                let _ = writeln!(err, "\nquitting without putting the speaker back. Check it in the Sonos app.");
+                std::process::exit(130);
+            }
+        }
+    })
+}
+
+/// Said when a thread behind a part of the window ended on its own: it crashed (the window keeps the other end of its jobs).
+pub(super) const WORKER_GONE: &str = "Part of sonostune stopped working. Close this window and open it again.";
+
+/// Everything a worker has sent, and whether the worker is gone for good.
+pub(super) fn take_all<T>(rx: &Receiver<T>) -> (Vec<T>, bool) {
+    let mut got = Vec::new();
+    loop {
+        match rx.try_recv() {
+            Ok(m) => got.push(m),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return (got, false),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return (got, true),
+        }
+    }
+}
+
 enum Found {
     One(Player),
     /// The rooms in the order to show them, and a sentence when the pinned rooms couldn't be read.
@@ -67,6 +129,8 @@ enum Phase {
 }
 
 struct App {
+    /// Set when the program is told to stop (Ctrl-C, SIGTERM, the terminal closing): handled in `logic`.
+    signal: Arc<AtomicBool>,
     phase: Phase,
     /// What someone typed on the problem page.
     address: String,
@@ -101,11 +165,44 @@ fn search(ctx: &egui::Context, wanted: Option<String>, list_all: bool) -> Phase 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, room: Option<String>) -> Self {
         theme::install(&cc.egui_ctx);
-        App { phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
+        let signal = Arc::new(AtomicBool::new(false));
+        if let Err(e) = stop_on_signal(&signal, &cc.egui_ctx) {
+            // the window still works; only a signal can't put the speaker back
+            let _ = writeln!(std::io::stderr(), "sonostune: couldn't set up Ctrl-C ({e}). Close the window to put the speaker back, not the terminal.");
+        }
+        App { signal, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
     }
 }
 
 impl eframe::App for App {
+    /// Closing is decided here and not in `ui`: while the window is hidden eframe runs only this, and a close
+    /// (or a signal) that got past it would leave a measurement or an automatic switch half done.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let signalled = self.signal.swap(false, Ordering::SeqCst);
+        let asked = ctx.input(|i| i.viewport().close_requested());
+        let hold = match &mut self.phase {
+            Phase::Ready(s) => {
+                s.logic(ctx);
+                (asked || signalled) && s.close_requested(ctx)
+            }
+            _ => false,
+        };
+        if hold && asked {
+            // stop what changes the speaker and put it back, then the window closes by itself
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        } else if signalled && !hold {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Cmd-Q on a Mac ends the program without a close request (winit closes the windows and eframe calls
+    /// this on the way out), so this is where the speaker is put back in that case.
+    fn on_exit(&mut self) {
+        if let Phase::Ready(s) = &mut self.phase {
+            s.shut_down();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if let Phase::Searching(rx) = &self.phase {
@@ -117,19 +214,6 @@ impl eframe::App for App {
                 };
             }
         }
-        // closing mid-measurement: stop it, put the settings back, then close
-        if let Phase::Ready(s) = &mut self.phase {
-            if ctx.input(|i| i.viewport().close_requested()) {
-                if s.measuring() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                    s.stop_measuring_then_close();
-                } else {
-                    // the sound from before an automatic switch comes back before the window goes
-                    s.finish_automatic();
-                }
-            }
-        }
-
         let mut next = None;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
             Phase::Searching(_) => searching(ui),
@@ -324,5 +408,31 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
             ui.label(RichText::new(e).color(PAPER));
         }
         None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_that_crashed_is_told_from_one_that_is_quiet() {
+        let (tx, rx) = channel();
+        assert_eq!(take_all::<u8>(&rx), (vec![], false), "quiet, not gone");
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+        assert_eq!(take_all(&rx), (vec![1, 2], false));
+        tx.send(3).unwrap();
+        drop(tx);
+        assert_eq!(take_all(&rx), (vec![3], true), "what it said before it went is kept");
+    }
+
+    #[test]
+    fn a_stop_signal_raises_the_flag_at_once_and_the_third_press_quits() {
+        let (flag, presses) = (AtomicBool::new(false), AtomicU8::new(0));
+        assert_eq!(signal_arrived(&flag, &presses), Signal::Closing);
+        assert!(flag.load(Ordering::SeqCst), "the window closes the proper way, which puts the speaker back");
+        assert_eq!(signal_arrived(&flag, &presses), Signal::Waiting);
+        assert_eq!(signal_arrived(&flag, &presses), Signal::Quit);
     }
 }

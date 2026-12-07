@@ -11,7 +11,7 @@ use super::regroup;
 use super::retry::retry;
 use crate::domain::measurement::{
     analyze, measurement_volume, needs_play, noise_seconds, offset_of, pink, restore_target, rms_db, wav_bytes, Curve,
-    Opts, NFFT, WAV_SR,
+    Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS, WAV_SR,
 };
 use crate::domain::now::clean_text;
 use crate::domain::player::source_label;
@@ -22,6 +22,10 @@ pub const MIC_BLOCKED: &str = "We heard only silence from the microphone, so it 
 On a Mac: System Settings > Privacy & Security > Microphone, then switch on sonostune (or the terminal app \
 you started it from). On Windows: Settings > Privacy & security > Microphone, then allow desktop apps. \
 Then try again.";
+
+/// The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
+const SHORT_QUIET: &str = "The microphone stopped listening before the quiet part was done, so the result would be meaningless. \
+Check that the microphone is still connected, then try again.";
 
 /// A pass the microphone barely heard: the noise stopped, or the mic did.
 const TOO_QUIET: &str = "The microphone barely heard the test noise in one of the passes, so the result would \
@@ -39,24 +43,39 @@ impl std::fmt::Display for StillGrouped {
 
 impl std::error::Error for StillGrouped {}
 
-/// The measurement ran (it is in `curve` when it finished and was saved) but the group is not back:
-/// the text says which rooms to join again and how.
+/// The measurement ran (it is in `curve` when it finished and was saved) but something is not back the way
+/// it was: the volume, Trueplay, what played, or the group. The text says what, and how to fix it.
 #[derive(Debug)]
-pub struct GroupNotBack {
+pub struct NotPutBack {
     pub curve: Option<Curve>,
     said: String,
 }
 
-impl std::fmt::Display for GroupNotBack {
+impl std::fmt::Display for NotPutBack {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.said)
     }
 }
 
-impl std::error::Error for GroupNotBack {}
+impl std::error::Error for NotPutBack {}
 
 /// The error when a measurement is stopped on purpose.
-pub const STOPPED: &str = "stopped before the end, so nothing was saved";
+pub const STOPPED: &str = "Stopped before the end, so nothing was saved. Measure again whenever you like.";
+
+/// Odd values are refused here, before the speaker is touched: a number that isn't one would
+/// otherwise get through the comparisons below and panic later, with the volume already changed.
+fn check_opts(o: &Opts) -> Result<(), String> {
+    if !(MIN_PAIRS..=MAX_PAIRS).contains(&o.pairs) {
+        return Err(format!("Measure {MIN_PAIRS} to {MAX_PAIRS} rounds of Trueplay on and off. The result compares the rounds with each other to know how far to trust it. Pick a number in that range, then try again."));
+    }
+    if !(MIN_SECS..=MAX_SECS).contains(&o.secs) {
+        return Err(format!("Each pass has to last {MIN_SECS:.0} to {MAX_SECS:.0} seconds to be measured reliably. Pick a time in that range, then try again."));
+    }
+    if !(0.0..=MAX_SECS).contains(&o.settle) || !(0.0..=MAX_SECS).contains(&o.lead) {
+        return Err(format!("The waiting times have to be numbers from 0 to {MAX_SECS:.0} seconds. Pick values in that range, then try again."));
+    }
+    Ok(())
+}
 
 /// Why a measurement can't start now.
 #[derive(Debug, PartialEq, Eq)]
@@ -121,12 +140,7 @@ pub fn measure(
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
 ) -> R<Curve> {
-    if o.pairs < 2 {
-        return Err("need at least 2 pairs: the null test compares same-setting passes".into());
-    }
-    if o.secs * f64::from(WAV_SR) < 4.0 * NFFT as f64 {
-        return Err("each pass needs at least 3 seconds to be measured reliably".into());
-    }
+    check_opts(o)?;
     let before = sp.read()?;
     let room = &sp.player().room;
     preflight(&before, room, o.force, o.ungroup).map_err(|b| b.why)?;
@@ -180,23 +194,34 @@ pub fn measure(
     let now = sp.media().map(|x| x.uri).unwrap_or_default();
     let stuck = ours.as_deref().is_some_and(|o| now.starts_with(o));
     let fix = "switch it back in the Sonos app";
+    let label = clean_text(&source_label(&target.uri));
+    // what is not back, in words for the person, each with what to do; the log line below keeps the short form
+    let mut problems: Vec<String> = Vec::new();
     let source = if let Err(e) = set {
+        problems.push(format!("The speaker is not back on {label} ({e}). Switch it back in the Sonos app."));
         format!("NOT restored ({e}): {fix}")
     } else if stuck {
+        problems.push(format!("The speaker is still on the test noise. Switch it back to {label} in the Sonos app."));
         format!("NOT restored (still on {}): {fix}", clean_text(&source_label(&now)))
     } else if now.is_empty() {
-        format!("{} (unverified: couldn't read it back)", clean_text(&source_label(&target.uri)))
+        format!("{label} (unverified: couldn't read it back)")
     } else {
-        clean_text(&source_label(&target.uri))
+        label.clone()
     };
     let after = sp.read().ok();
-    let check = |name: &str, want: String, got: Option<String>| match got {
+    let mut check = |name: &str, want: String, got: Option<String>, what: &str| match got {
         Some(g) if g == want => format!("{name} {want}"),
-        Some(g) => format!("{name} NOT restored (is {g}, was {want})"),
+        Some(g) => {
+            problems.push(format!("{what} is {g}, and it was {want}. Set it back to {want}."));
+            format!("{name} NOT restored (is {g}, was {want})")
+        }
         None => format!("{name} unverified (couldn't read the speaker)"),
     };
-    let tp = check("trueplay", before.trueplay.word().into(), after.as_ref().map(|a| a.trueplay.word().into()));
-    let vol = check("volume", before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()));
+    let tp = check("trueplay", before.trueplay.word().into(), after.as_ref().map(|a| a.trueplay.word().into()), "Trueplay");
+    let vol = check("volume", before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()), "The volume");
+    if after.is_none() {
+        problems.push("We couldn't read the speaker afterwards, so we can't tell if the volume and Trueplay are back. Check them in the Sonos app.".into());
+    }
     // the group last: joining takes on what the other room plays, so nothing after it may touch this room
     let group = layout.as_ref().map(|l| put_group_back(sp, l));
     let group_said = match &group {
@@ -206,19 +231,28 @@ pub fn measure(
     };
     log(&format!("put back: {tp}, {vol}, source {source}{group_said}"));
 
-    let Some(Err(by_hand)) = group else {
+    let by_hand = match group {
+        Some(Err(by_hand)) => Some(by_hand),
+        _ => None,
+    };
+    if problems.is_empty() && by_hand.is_none() {
         let mut c = res?;
         c.file = Some(store.save_curve(&c)?);
         return Ok(c);
-    };
-    // the group is the one thing we couldn't put back: say so, with the way to fix it, and keep the result
+    }
+    // something is not back: say what, with the way to fix it, and keep the result
+    let problems_empty = problems.is_empty();
+    let head = if problems_empty { "the group is not back" } else { "the speaker is not back the way it was" };
+    let fixes = problems.into_iter().chain(by_hand).collect::<Vec<_>>().join(" ");
     Err(Box::new(match res {
         Ok(mut c) => {
             c.file = store.save_curve(&c).ok();
-            let said = if c.file.is_some() { "The measurement is saved, but the group is not back." } else { "The measurement is done, but the group is not back." };
-            GroupNotBack { said: format!("{said} {by_hand}"), curve: Some(c) }
+            let done = if c.file.is_some() { "The measurement is saved" } else { "The measurement is done" };
+            NotPutBack { said: format!("{done}, but {head}. {fixes}"), curve: Some(c) }
         }
-        Err(e) => GroupNotBack { said: format!("{}. {by_hand}", e.to_string().trim_end_matches('.')), curve: None },
+        // only the group: the sentence stays as it was (what failed, then how to join again)
+        Err(e) if problems_empty => NotPutBack { said: format!("{}. {fixes}", e.to_string().trim_end_matches('.')), curve: None },
+        Err(e) => NotPutBack { said: format!("{}. Also, {head}. {fixes}", e.to_string().trim_end_matches('.')), curve: None },
     }))
 }
 
@@ -269,6 +303,9 @@ fn run(
     if floor.iter().all(|&s| s == 0.0) {
         return Err(MIC_BLOCKED.into());
     }
+    if (floor.len() as f64) < 0.8 * o.secs * f64::from(mic.rate()) {
+        return Err(SHORT_QUIET.into());
+    }
     log(&format!("room noise {:.1} dBFS", rms_db(&floor)));
     stopped()?;
 
@@ -281,7 +318,7 @@ fn run(
     let served = host.serve_bytes("pink.wav", wav, &sp.player().address)?;
     sp.play_url(served.url(), "sonostune test noise")?;
     if !wait_playing(sp, Duration::from_secs(8)) {
-        return Err("the speaker never started playing the test noise".into());
+        return Err("The speaker didn't start playing the test noise. Check that it is on and on the same Wi-Fi, then try again.".into());
     }
     nap(o.lead, cancel);
 
@@ -755,7 +792,7 @@ mod tests {
         sp.fail_join(true);
         let (r, _, _) = run_grouped(&sp, &host, &mut mic, true);
         let e = r.unwrap_err().to_string();
-        assert!(e.starts_with("stopped before the end, so nothing was saved. Couldn't put Kitchen and Office back with Fake Room."), "{e}");
+        assert!(e.starts_with("Stopped before the end, so nothing was saved. Measure again whenever you like. Couldn't put Kitchen and Office back with Fake Room."), "{e}");
         assert!(e.contains("sonostune --room \"Kitchen\" group \"Fake Room\" and sonostune --room \"Office\" group \"Fake Room\""), "{e}");
     }
 
@@ -850,11 +887,187 @@ mod tests {
         let sp = BoomOnJoin(leader());
         let store = MemStore::default();
         let e = measure(&sp, &host, &store, &mut mic, &ungrouping(), &AtomicBool::new(false), &mut |_| {}).unwrap_err();
-        let g = e.downcast_ref::<GroupNotBack>().expect("the error says the group is not back");
+        let g = e.downcast_ref::<NotPutBack>().expect("the error says the group is not back");
         assert!(g.curve.as_ref().is_some_and(|c| c.file.is_some()), "the finished measurement comes with it");
         let said = e.to_string();
         assert!(said.contains("Couldn't put Kitchen and Office back with Fake Room."), "{said}");
         assert!(said.contains("or use the join... menu in the window"), "{said}");
         assert_eq!(sp.0.state().volume, 60);
+    }
+
+    /// A run where something breaks in the speaker after pass `at`: from then on `break_it` is in effect.
+    fn run_breaking(sp: &FakeSpeaker, at: &str, o: &Opts, break_it: &dyn Fn()) -> (R<Curve>, MemStore) {
+        let (host, store) = (FakeHost::default(), MemStore::default());
+        let mut mic = mic;
+        let r = measure(sp, &host, &store, &mut mic, o, &AtomicBool::new(false), &mut |l| {
+            if l.starts_with(at) {
+                break_it();
+            }
+        });
+        (r, store)
+    }
+
+    #[test]
+    fn a_volume_that_cannot_be_put_back_is_an_error_that_says_how_to_fix_it() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.volume = 60);
+        let (r, store) = run_breaking(&sp, "pass 1/", &quick(), &|| sp.fail_writes_of(Setting::Volume));
+        let e = r.unwrap_err();
+        let said = e.to_string();
+        assert!(said.contains("the speaker is not back the way it was"), "{said}");
+        assert!(said.contains("The volume is 40, and it was 60. Set it back to 60."), "{said}");
+        let n = e.downcast_ref::<NotPutBack>().expect("typed, so the window knows to stay open");
+        assert!(n.curve.as_ref().is_some_and(|c| c.file.is_some()), "the finished measurement is kept");
+        assert_eq!(store.curve_count(), 1);
+        assert_eq!(sp.state().trueplay, Trueplay::On, "what could be put back was");
+    }
+
+    #[test]
+    fn trueplay_that_cannot_be_put_back_is_an_error_too() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.trueplay = Trueplay::Off);
+        // pass 2 is Trueplay on, so the speaker is left on when it was off
+        let (r, _) = run_breaking(&sp, "pass 1/", &quick(), &|| sp.fail_writes_of(Setting::Trueplay));
+        let said = r.unwrap_err().to_string();
+        assert!(said.contains("Trueplay is "), "{said}");
+        assert!(said.contains("Set it back to off."), "{said}");
+    }
+
+    #[test]
+    fn a_failed_run_with_a_volume_that_is_not_back_says_both() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.volume = 60);
+        let cancel = AtomicBool::new(false);
+        let (host, store) = (FakeHost::default(), MemStore::default());
+        let mut mic = mic;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &cancel, &mut |l| {
+            if l.starts_with("pass 1/") {
+                sp.fail_writes_of(Setting::Volume);
+                cancel.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap_err();
+        let said = e.to_string();
+        assert!(said.starts_with("Stopped before the end, so nothing was saved"), "{said}");
+        assert!(said.contains("Also, the speaker is not back the way it was. The volume is 40, and it was 60."), "{said}");
+        assert!(e.downcast_ref::<NotPutBack>().is_some_and(|n| n.curve.is_none()));
+        assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn a_speaker_that_stops_answering_afterwards_is_not_said_to_be_back() {
+        let sp = FakeSpeaker::new();
+        let (r, _) = run_breaking(&sp, "pass 1/", &quick(), &|| sp.fail_reads(true));
+        let said = r.unwrap_err().to_string();
+        assert!(said.contains("couldn't read the speaker afterwards") && said.contains("Check them in the Sonos app."), "{said}");
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_put_back_is_an_error_and_the_group_message_stays_apart() {
+        /// Switching the source back fails; everything else is the fake.
+        struct StuckOnNoise(FakeSpeaker);
+        impl Speaker for StuckOnNoise {
+            fn player(&self) -> &crate::domain::Player { self.0.player() }
+            fn read(&self) -> R<State> { self.0.read() }
+            fn write(&self, s: Setting, v: Value) -> R<()> { self.0.write(s, v) }
+            fn input_format(&self) -> R<AudioFormat> { self.0.input_format() }
+            fn media(&self) -> R<crate::domain::Media> { self.0.media() }
+            fn set_media(&self, _: &crate::domain::Media) -> R<()> { Err("SetAVTransportURI failed (HTTP 500)".into()) }
+            fn play_url(&self, u: &str, t: &str) -> R<()> { self.0.play_url(u, t) }
+            fn play(&self) -> R<()> { self.0.play() }
+            fn stop(&self) -> R<()> { self.0.stop() }
+            fn transport(&self) -> R<String> { self.0.transport() }
+            fn now_playing(&self) -> R<crate::domain::NowPlaying> { self.0.now_playing() }
+            fn pause(&self) -> R<()> { self.0.pause() }
+            fn next(&self) -> R<()> { self.0.next() }
+            fn previous(&self) -> R<()> { self.0.previous() }
+            fn seek(&self, to: std::time::Duration) -> R<()> { self.0.seek(to) }
+            fn set_sleep_timer(&self, after: Option<std::time::Duration>) -> R<()> { self.0.set_sleep_timer(after) }
+            fn sleep_timer(&self) -> R<Option<std::time::Duration>> { self.0.sleep_timer() }
+            fn grouped_with(&self) -> R<Vec<String>> { self.0.grouped_with() }
+            fn coordinator_of(&self, uuid: &str) -> R<String> { self.0.coordinator_of(uuid) }
+            fn join(&self, c: &str) -> R<()> { self.0.join(c) }
+            fn leave(&self) -> R<()> { self.0.leave() }
+        }
+        let (sp, host, store) = (StuckOnNoise(FakeSpeaker::new()), FakeHost::default(), MemStore::default());
+        let mut mic = mic;
+        let said = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(said.contains("The speaker is not back on TV (SetAVTransportURI failed (HTTP 500)). Switch it back in the Sonos app."), "{said}");
+        assert!(!said.contains("group"), "{said}");
+    }
+
+    #[test]
+    fn a_volume_and_a_group_that_are_both_not_back_are_both_said() {
+        let sp = leader();
+        sp.edit(|s| s.volume = 60);
+        sp.fail_join(true);
+        let (host, store) = (FakeHost::default(), MemStore::default());
+        let mut mic = mic;
+        let said = measure(&sp, &host, &store, &mut mic, &ungrouping(), &AtomicBool::new(false), &mut |l| {
+            if l.starts_with("pass 1/") {
+                sp.fail_writes_of(Setting::Volume);
+            }
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(said.contains("The volume is 40, and it was 60."), "{said}");
+        assert!(said.contains("Kitchen") && said.contains("Office"), "{said}");
+    }
+
+    #[test]
+    fn odd_values_are_refused_before_the_speaker_is_touched() {
+        let bad = [
+            ("secs not a number", Opts { secs: f64::NAN, ..quick() }),
+            ("secs infinite", Opts { secs: f64::INFINITY, ..quick() }),
+            ("secs just under the shortest pass", Opts { secs: 2.9, ..quick() }),
+            ("secs too long", Opts { secs: 61.0, ..quick() }),
+            ("settle not a number", Opts { settle: f64::NAN, ..quick() }),
+            ("settle negative", Opts { settle: -1.0, ..quick() }),
+            ("lead not a number", Opts { lead: f64::NAN, ..quick() }),
+            ("lead infinite", Opts { lead: f64::INFINITY, ..quick() }),
+            ("one pair", Opts { pairs: 1, ..quick() }),
+            ("no pairs", Opts { pairs: 0, ..quick() }),
+            ("too many pairs", Opts { pairs: 11, ..quick() }),
+        ];
+        for (what, o) in bad {
+            let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+            let uri = sp.media().unwrap().uri;
+            let mut mic = mic;
+            let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("try again"), "{what}: {e}");
+            assert!(!e.contains("null test"), "{what}: {e}");
+            assert_untouched(&sp, &store, &uri);
+        }
+        for good in [Opts { secs: 3.0, pairs: 2, ..quick() }, Opts { secs: 60.0, pairs: 10, settle: 0.0, lead: 0.0, ..quick() }] {
+            assert!(check_opts(&good).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_room_recording_that_is_cut_short_is_refused_and_nothing_is_changed() {
+        /// Hears half of what it was asked for, like a microphone that was unplugged.
+        struct HalfMic;
+        impl Microphone for HalfMic {
+            fn name(&self) -> &str { "Half Mic" }
+            fn rate(&self) -> u32 { 48_000 }
+            fn capture(&mut self, secs: f64) -> Vec<f32> { vec![0.01; (secs * 24_000.0) as usize] }
+        }
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let uri = sp.media().unwrap().uri;
+        let mut half = || -> R<Box<dyn Microphone>> { Ok(Box::new(HalfMic)) };
+        let e = measure(&sp, &host, &store, &mut half, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert_eq!(e, SHORT_QUIET);
+        assert!(e.contains("try again"));
+        assert_eq!(sp.state().volume, 12, "the volume is where it was");
+        assert!(sp.volumes_written().iter().all(|&v| v == 12), "no noise volume was ever set: {:?}", sp.volumes_written());
+        assert_eq!(sp.media().unwrap().uri, uri);
+        assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn the_messages_for_a_failed_start_say_what_to_do() {
+        for text in [STOPPED, SHORT_QUIET, TOO_QUIET, MIC_BLOCKED] {
+            assert!(text.to_lowercase().contains("again") || text.contains("Measure again"), "{text}");
+        }
     }
 }

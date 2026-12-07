@@ -47,6 +47,8 @@ enum SleepAnswer {
 }
 
 pub struct Strip {
+    /// The reading worker crashed and this was said.
+    ended: bool,
     now: Option<NowPlaying>,
     read_at: Instant,
     /// The last read failed: what is shown is the last good one, greyed.
@@ -150,6 +152,7 @@ impl Strip {
         }
         let art = ArtCache::start(ctx);
         Strip {
+            ended: false,
             now: None,
             read_at: Instant::now(),
             stale: false,
@@ -170,7 +173,9 @@ impl Strip {
 
     /// Take what the workers found. Returns what a button press said, for the status line.
     pub fn drain(&mut self, ctx: &egui::Context) -> Vec<Result<String, String>> {
-        while let Ok(r) = self.now_rx.try_recv() {
+        let (reads, gone) = super::take_all(&self.now_rx);
+        let crashed = gone && !std::mem::replace(&mut self.ended, true);
+        for r in reads {
             match r {
                 Ok(n) => {
                     self.now = Some(n);
@@ -196,7 +201,11 @@ impl Strip {
             }
         }
         self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
-        self.msg_rx.try_iter().collect()
+        let mut said: Vec<_> = self.msg_rx.try_iter().collect();
+        if crashed {
+            said.push(Err(super::WORKER_GONE.to_string()));
+        }
+        said
     }
 
     /// Why the last read failed, until one works again.

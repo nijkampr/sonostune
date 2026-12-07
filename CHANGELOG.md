@@ -40,6 +40,15 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **Playing to a room in a group.** If the room you pick plays together with others, `play` (a file, a folder, a favourite, a playlist, `--queue` and `--add`) and `say` now go to the room that leads the group, so the whole group plays it and nobody is taken out of the group. That includes `say`: it now speaks in every room of the group, not just the one you picked. We say what plays and where: "Playing song.flac in Living Room and Kitchen." `--queue` uses the leader's queue instead of refusing, says so ("Using Kitchen's queue, because Living Room plays together with Kitchen.") and the question names the leader's room. `now`, `pause`, `resume`, `next`, `previous` and `seek` also work from a room that plays together with another: they show and press what the leader plays, instead of sending you to `--room`, and `now` says "plays together with" and the leader's name. The window does the same, including the now playing strip and its buttons.
 - **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next. A file with something that isn't a number in it, or that is far too big, is refused instead of read.
 
+### Fixed
+
+- **The window puts the speaker back when it is told to stop.** Ctrl-C in the terminal, closing the terminal and a normal stop signal now close the window the proper way, so a measurement or an automatic switch in progress is stopped and the sound goes back. Quitting with Cmd-Q on a Mac does it too, as a last chance.
+- **Closing the window waits as long as the speaker needs.** It used to give up after 4 seconds. Now the window stays open, says it is putting the sound back, and closes by itself when that is done.
+- **A measurement tells you when something is not back.** If the volume, Trueplay, the source or the group could not be put back, the result now says which one and how to set it right, and the window stays open to show it. It no longer says the speaker is back when it isn't. The measurement itself is still saved.
+- **Measuring without a keyboard needs `--yes`.** From a script or a scheduled job, `sonostune measure` now refuses to start the noise unless you add `--yes`. If Ctrl-C can't be set up, it refuses before it changes anything.
+- **A crash in one part of the window no longer traps you.** If the measurement stops unexpectedly, the window says so and can be closed again. If another part stops working, the window says to close it and open it again.
+- **Odd measuring values are refused.** A pass must last 3 to 60 seconds (the command used to accept 2 and then fail), and numbers that aren't numbers are turned away before the speaker is touched. A recording of the quiet room that is cut short is refused too, like the passes already were. The messages are in plainer words and say what to do next.
+
 ## 0.2.0 (2026-12-07)
 
 ### New

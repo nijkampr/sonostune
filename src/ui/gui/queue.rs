@@ -62,6 +62,8 @@ pub struct QueuePanel {
     saving: bool,
     /// What to ask when the name is taken.
     taken: Option<String>,
+    /// The worker crashed and this was said.
+    ended: bool,
 }
 
 /// The queue to work on: this room's, or the room that leads its group.
@@ -123,13 +125,18 @@ impl QueuePanel {
                 ctx.request_repaint();
             }
         });
-        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, name: String::new(), saving: false, taken: None }
+        QueuePanel { shown: None, problem: None, said_rx, job_tx, busy: true, confirm_clear: false, name: String::new(), saving: false, taken: None, ended: false }
     }
 
     /// Take what the worker found. Returns what each change said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
         let mut notes = Vec::new();
-        for s in self.said_rx.try_iter() {
+        let (said, gone) = super::take_all(&self.said_rx);
+        if gone && !std::mem::replace(&mut self.ended, true) {
+            self.busy = false;
+            notes.push(Err(super::WORKER_GONE.to_string()));
+        }
+        for s in said {
             match s {
                 Said::Read(Ok(shown)) => {
                     self.shown = Some(shown);

@@ -163,7 +163,7 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 
 (The curve in the picture is an illustration, not a real room.)
 
-**Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway.
+**Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway. The window does the same when you press Ctrl-C in the terminal it was started from, when that terminal is closed, and when you quit with Cmd-Q on a Mac. If you close the window while automatic profiles have changed the sound, it stays open and says it is putting the sound back, then closes by itself. If something could not be put back, the result says what it is and how to set it right by hand, and the window stays open so you can read it. A hard kill (`kill -9`) or a power cut can't put anything back. Each pass takes 3 to 60 seconds. Measuring from a script, with no one at the keyboard, needs `--yes` to say the noise is fine; without it the command refuses and changes nothing.
 
 The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
@@ -467,7 +467,7 @@ sonostune --json volume | jq .value
 
 ```json
 {"version":1,"error":{"message":"The speaker couldn't say what alarms it has.","what_to_do":"Check the Sonos app, then try again."}}
-{"version":1,"error":{"message":"--secs takes 2 to 60 seconds","what_to_do":"--secs takes 2 to 60 seconds"}}
+{"version":1,"error":{"message":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again.","what_to_do":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again."}}
 ```
 
 `--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `tuning`, `measure`, `spectrum`, `auto` on its own, the window and the queue changes (`queue play`, `remove`, `move`, `clear`, `save`), because they keep running, ask questions or change the queue. Those stay plain text, and the refusal comes in the same error shape. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.

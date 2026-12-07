@@ -23,8 +23,11 @@ use crate::R;
 pub const GRACE: Duration = Duration::from_secs(90);
 /// Without notices from the speaker, look this often.
 pub const FAST: Duration = Duration::from_secs(2);
-/// How long closing the window waits for the sound to be put back.
+/// How long dropping a loop waits for the sound to be put back.
 const FINISH_WAIT: Duration = Duration::from_secs(4);
+/// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
+/// speaker is tried three times, so a slow speaker needs this long.
+pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
 
 pub const UNREACHABLE: &str =
     "Couldn't reach the speaker, so automatic profiles are waiting. Check that it is on and on the same Wi-Fi. We keep trying.";
@@ -561,9 +564,27 @@ impl Handle {
 
     /// Stop, and wait (not for ever) until the sound is back.
     pub fn finish(&self) {
+        self.finish_within(FINISH_WAIT);
+    }
+
+    /// Stop, and wait up to `wait` until the sound is back.
+    pub fn finish_within(&self, wait: Duration) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(d) = &self.done {
-            let _ = d.recv_timeout(FINISH_WAIT);
+            let _ = d.recv_timeout(wait);
+        }
+    }
+
+    /// Ask the loop to stop and put the sound back, and don't wait: `is_done` says when it has.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Has the loop's thread ended? It also has when it crashed, so nobody waits for a message that can't come.
+    pub fn is_done(&self) -> bool {
+        match &self.done {
+            None => true,
+            Some(d) => !matches!(d.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)),
         }
     }
 }
@@ -1596,5 +1617,38 @@ mod tests {
         assert!(!w.wait(Duration::from_millis(1)), "one wake-up for the burst");
         drop(tx);
         assert!(!w.wait(Duration::from_millis(1)), "a closed window is not a notice");
+    }
+
+    #[test]
+    fn the_loop_can_be_stopped_without_waiting_and_says_when_the_sound_is_back() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let handle = loop_for(&sp, &store, None, Arc::default());
+        let t = Instant::now();
+        while !handle.switched() && t.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(5));
+        }
+        assert!(handle.switched() && !handle.is_done(), "running, so the window must not close yet");
+        handle.stop();
+        let t = Instant::now();
+        while !handle.is_done() && t.elapsed() < Duration::from_secs(5) {
+            sleep(Duration::from_millis(5));
+        }
+        assert!(handle.is_done());
+        assert_eq!(sp.state().sub, 4, "the sound is back when it says it is done");
+        assert!(handle.is_done(), "and it stays done once the message was taken");
+    }
+
+    #[test]
+    fn a_loop_that_crashed_counts_as_done_so_the_window_can_close() {
+        let (tx, rx) = channel::<()>();
+        drop(tx); // the thread ended without a word
+        let handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default() };
+        assert!(handle.is_done());
+        let (_keep, rx) = channel::<()>();
+        let mut handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default() };
+        assert!(!handle.is_done(), "still running");
+        handle.done = None; // nothing to wait for when this test ends
     }
 }

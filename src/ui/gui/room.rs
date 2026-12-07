@@ -3,7 +3,7 @@
 //! noise, so it asks first and can always be stopped.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -27,8 +27,18 @@ use crate::R;
 
 enum Progress {
     Log(String),
-    Done(Result<Curve, String>),
+    /// How it ended, and whether the speaker is not back the way it was (the window then stays open to say so).
+    Done(Result<Curve, String>, bool),
 }
+
+/// The window was asked to close during the measurement: it does once the speaker is back, and not before.
+/// When something is not back, it stays open so the person reads what to do.
+fn closes_after(asked: bool, not_back: bool) -> bool {
+    asked && !not_back
+}
+
+/// The measuring thread ended without a word: it crashed. The speaker may be changed.
+const LOST: &str = "The measurement stopped unexpectedly. Check the volume and Trueplay in the Sonos app and put them back if they changed. Then try again.";
 
 #[derive(Default)]
 pub struct Room {
@@ -72,19 +82,47 @@ impl Room {
         self.log = "stopping and putting your settings back".into();
     }
 
-    /// Pick up progress; returns a status line when a run ends.
-    pub fn drain(&mut self, ctx: &egui::Context) -> Option<Result<String, String>> {
-        let rx = self.rx.as_ref()?;
-        let mut done = None;
-        while let Ok(m) = rx.try_recv() {
-            match m {
-                Progress::Log(l) => self.log = l,
-                Progress::Done(r) => done = Some(r),
+    /// The last chance to stop (the process is on its way out): cancel, then wait up to `wait` for the
+    /// measurement to say the speaker is back, or to end.
+    pub fn stop_and_wait(&mut self, wait: Duration) {
+        let Some(rx) = &self.rx else { return };
+        if let Some(c) = &self.cancel {
+            c.store(true, Ordering::SeqCst);
+        }
+        let end = Instant::now() + wait;
+        loop {
+            match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                Ok(Progress::Done(..)) | Err(_) => break,
+                Ok(Progress::Log(_)) => {}
             }
         }
-        let r = done?;
-        let close = self.close_after;
-        *self = Room { tz: self.tz, ..Room::load() };
+    }
+
+    /// Pick up progress; returns a status line when a run ends.
+    pub fn drain(&mut self, ctx: &egui::Context) -> Option<Result<String, String>> {
+        self.drain_with(ctx, Room::load)
+    }
+
+    /// `drain`, with the way to start over once a run has ended.
+    fn drain_with(&mut self, ctx: &egui::Context, fresh: impl FnOnce() -> Room) -> Option<Result<String, String>> {
+        let rx = self.rx.as_ref()?;
+        let mut done = None;
+        loop {
+            match rx.try_recv() {
+                Ok(Progress::Log(l)) => self.log = l,
+                Ok(Progress::Done(r, not_back)) => done = Some((r, not_back)),
+                Err(TryRecvError::Empty) => break,
+                // the thread ended without saying how: it crashed. Without this the window could never be closed.
+                Err(TryRecvError::Disconnected) => {
+                    done.get_or_insert((Err(LOST.into()), true));
+                    break;
+                }
+            }
+        }
+        let (r, not_back) = done?;
+        // a speaker that is not back the way it was keeps the window open, so the person reads what to do
+        let close = closes_after(self.close_after, not_back);
+        *self = Room { tz: self.tz, ..fresh() };
         if close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -116,7 +154,7 @@ impl Room {
             let guard = match crate::app::auto::measure_exclusive(&FileStore::open(), &uuid, &clean_text(&sp.player().room), loop_end) {
                 Ok(g) => g,
                 Err(e) => {
-                    let _ = tx.send(Progress::Done(Err(e.to_string())));
+                    let _ = tx.send(Progress::Done(Err(e.to_string()), false));
                     ctx.request_repaint();
                     return;
                 }
@@ -131,12 +169,13 @@ impl Room {
             // the room is free again before the window hears we are done, so its loop can start
             drop(guard);
             let room = clean_text(&sp.player().room);
+            let not_back = r.as_ref().err().is_some_and(|e| e.downcast_ref::<crate::app::measure::NotPutBack>().is_some());
             let said = r.map_err(|e| match e.downcast_ref::<crate::app::measure::StillGrouped>() {
                 // it joined a group after the question was asked: the box is the answer
                 Some(_) => format!("{room} is in a group now. Tick the box to take it out of the group for the measurement, then try again."),
                 None => e.to_string(),
             });
-            let _ = tx.send(Progress::Done(said));
+            let _ = tx.send(Progress::Done(said, not_back));
             ctx.request_repaint();
         });
     }
@@ -321,5 +360,85 @@ impl Room {
             });
             self.compare(ui);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running_room(rx: Receiver<Progress>, cancel: Arc<AtomicBool>) -> Room {
+        Room { rx: Some(rx), cancel: Some(cancel), running: Some((Instant::now(), 10.0)), ..Default::default() }
+    }
+
+    #[test]
+    fn a_measuring_thread_that_crashed_does_not_leave_the_window_stuck() {
+        let (tx, rx) = channel();
+        tx.send(Progress::Log("pass 1/6".into())).unwrap();
+        drop(tx); // the thread died without a Done
+        let mut room = running_room(rx, Arc::default());
+        room.close_after = true;
+        let said = room.drain_with(&egui::Context::default(), Room::default).expect("it ends the run");
+        assert_eq!(said, Err(LOST.into()));
+        assert!(!room.running(), "the window can be closed again");
+        assert!(LOST.contains("Sonos app") && LOST.contains("try again"));
+    }
+
+    #[test]
+    fn a_run_that_is_still_going_is_left_alone() {
+        let (tx, rx) = channel();
+        tx.send(Progress::Log("pass 1/6".into())).unwrap();
+        let mut room = running_room(rx, Arc::default());
+        assert!(room.drain_with(&egui::Context::default(), Room::default).is_none());
+        assert!(room.running() && room.log == "pass 1/6");
+        drop(tx);
+    }
+
+    #[test]
+    fn a_finished_run_says_it_is_back_but_a_failed_put_back_says_what_to_do() {
+        let (tx, rx) = channel();
+        tx.send(Progress::Done(Err("The volume is 40, and it was 30. Set it back to 30.".into()), true)).unwrap();
+        let mut room = running_room(rx, Arc::default());
+        room.close_after = true;
+        let said = room.drain_with(&egui::Context::default(), Room::default);
+        assert_eq!(said, Some(Err("The volume is 40, and it was 30. Set it back to 30.".into())));
+        assert!(!closes_after(true, true), "the window stays open for the person to read it");
+        assert!(closes_after(true, false) && !closes_after(false, false));
+        let (tx, rx) = channel();
+        tx.send(Progress::Done(Err("stopped".into()), false)).unwrap();
+        let mut room = running_room(rx, Arc::default());
+        assert_eq!(room.drain_with(&egui::Context::default(), Room::default), Some(Err("stopped".into())));
+    }
+
+    #[test]
+    fn the_last_chance_stops_the_measurement_and_waits_until_it_is_back() {
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let t = thread::spawn(move || {
+            while !flag.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(100)); // putting things back takes a moment
+            let _ = tx.send(Progress::Done(Err("stopped".into()), false));
+        });
+        let mut room = running_room(rx, cancel.clone());
+        let t0 = Instant::now();
+        room.stop_and_wait(Duration::from_secs(10));
+        assert!(cancel.load(Ordering::SeqCst), "the measurement was told to stop");
+        assert!(t0.elapsed() >= Duration::from_millis(100) && t0.elapsed() < Duration::from_secs(5), "it waited for the put back, not for the limit");
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn the_last_chance_gives_up_at_the_limit_and_does_nothing_when_nothing_runs() {
+        let (_tx, rx) = channel::<Progress>();
+        let mut room = running_room(rx, Arc::default());
+        let t0 = Instant::now();
+        room.stop_and_wait(Duration::from_millis(150));
+        assert!(t0.elapsed() >= Duration::from_millis(150) && t0.elapsed() < Duration::from_secs(5));
+        let t0 = Instant::now();
+        Room::default().stop_and_wait(Duration::from_secs(30));
+        assert!(t0.elapsed() < Duration::from_secs(1));
     }
 }

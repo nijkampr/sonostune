@@ -77,11 +77,42 @@ struct QueueAsk {
     notice: String,
 }
 
+/// What the window does with a request to close it (the close button, Cmd-W, a signal).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Close {
+    /// Nothing of ours is changing the speaker: close.
+    Now,
+    /// A measurement runs: stop it, put everything back, and close when that is done.
+    StopMeasuring,
+    /// Automatic profiles changed the sound: put it back, with the window still open, then close.
+    WaitForSound,
+}
+
+/// Measuring comes first: the loop is already out of the way while it runs.
+pub fn close_plan(measuring: bool, sound_pending: bool) -> Close {
+    if measuring {
+        Close::StopMeasuring
+    } else if sound_pending {
+        Close::WaitForSound
+    } else {
+        Close::Now
+    }
+}
+
+/// Said while the window waits for the sound to come back.
+pub const CLOSING: &str = "Putting the sound back, then this window closes. It can take a few seconds.";
+/// Said when a part of the window stopped for good (a bug); the speaker itself is not touched by that.
+const BROKEN: &str = "Part of sonostune stopped working. Close this window and open it again.";
+
 pub struct Session {
     pub sp: Arc<UpnpSpeaker>,
     state: Option<State>,
     /// Why the last read failed, while it keeps failing.
     lost: Option<String>,
+    /// The thread that reads the speaker, or the one that runs the commands, ended: it crashed.
+    broken: bool,
+    /// The window was asked to close while automatic profiles had the sound changed: it waits for them.
+    closing: bool,
     state_rx: Receiver<Result<State, String>>,
     status_rx: Receiver<Result<String, String>>,
     /// Every room on the network, for the join menu.
@@ -355,6 +386,8 @@ impl Session {
             sp,
             state: None,
             lost: None,
+            broken: false,
+            closing: false,
             state_rx,
             status_rx,
             rooms_rx,
@@ -411,19 +444,60 @@ impl Session {
         false
     }
 
-    /// The window is closing: put the sound back first, and wait a moment for that.
-    pub fn finish_automatic(&self) {
-        if let Some(h) = &self.autopilot {
-            h.finish();
-        }
-        if let Some(r) = &self.retiring {
-            let _ = r.recv_timeout(Duration::from_secs(4));
+    /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
+    fn sound_pending(&self) -> bool {
+        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !gone(r))
+    }
+
+    /// The window was asked to close. True when it must stay open for now (the caller sends CancelClose):
+    /// the window closes by itself once the speaker is back the way it was.
+    pub fn close_requested(&mut self, ctx: &egui::Context) -> bool {
+        match close_plan(self.measuring(), self.sound_pending()) {
+            Close::Now => false,
+            Close::StopMeasuring => {
+                #[cfg(feature = "measure")]
+                self.room.stop(true);
+                true
+            }
+            Close::WaitForSound => {
+                self.closing = true;
+                if let Some(h) = &self.autopilot {
+                    h.stop();
+                }
+                ctx.request_repaint_after(Duration::from_millis(200));
+                true
+            }
         }
     }
 
-    pub fn stop_measuring_then_close(&mut self) {
+    /// Runs on every pass, also while the window is hidden (when `ui` doesn't): a measurement that ends
+    /// and a window waiting to close must not wait for someone to look at it.
+    pub fn logic(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "measure")]
-        self.room.stop(true);
+        if let Some(m) = self.room.drain(ctx) {
+            self.status = Some(Status::action(m));
+        }
+        if self.closing {
+            if self.sound_pending() {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            } else {
+                self.closing = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// The last chance, when the process is on its way out without a close request (Cmd-Q on a Mac):
+    /// stop what changes the speaker and wait, longer than anywhere else, until it is back.
+    pub fn shut_down(&mut self) {
+        #[cfg(feature = "measure")]
+        self.room.stop_and_wait(auto::PUT_BACK_WAIT);
+        if let Some(h) = &self.autopilot {
+            h.finish_within(auto::PUT_BACK_WAIT);
+        }
+        if let Some(r) = &self.retiring {
+            let _ = r.recv_timeout(auto::PUT_BACK_WAIT);
+        }
     }
 
     fn edit(&mut self, s: Setting, v: Value) {
@@ -442,7 +516,7 @@ impl Session {
             if let Some((v, _)) = self.pending.remove(&s) {
                 let undoable = starts_burst(self.last_sent, now);
                 self.last_sent = Some(now);
-                let _ = self.cmd_tx.send(Cmd::Set(s, v, undoable));
+                self.broken |= self.cmd_tx.send(Cmd::Set(s, v, undoable)).is_err();
             }
         }
         if !self.pending.is_empty() {
@@ -453,20 +527,26 @@ impl Session {
 
     fn send(&mut self, cmd: Cmd) {
         self.last_sent = None; // these keep their own undo step; the next change starts fresh
-        let _ = self.cmd_tx.send(cmd);
+        self.broken |= self.cmd_tx.send(cmd).is_err();
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
         let ctx = ui.ctx().clone();
         let mut fresh = false;
-        while let Ok(r) = self.state_rx.try_recv() {
-            match r {
-                Ok(st) => {
+        loop {
+            match self.state_rx.try_recv() {
+                Ok(Ok(st)) => {
                     self.state = Some(st);
                     self.lost = None;
                     fresh = true;
                 }
-                Err(e) => self.lost = Some(e),
+                Ok(Err(e)) => self.lost = Some(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                // the reading thread is the only one that sends: it ended, so it crashed
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.broken = true;
+                    break;
+                }
             }
         }
         while let Ok(list) = self.rooms_rx.try_recv() {
@@ -501,11 +581,6 @@ impl Session {
             }
         }
         self.strip_problem();
-        #[cfg(feature = "measure")]
-        if let Some(m) = self.room.drain(&ctx) {
-            self.status = Some(Status::action(m));
-        }
-
         let first = fresh && !self.synced;
         let quiet = self.pending.is_empty()
             && !ctx.input(|i| i.pointer.any_down())
@@ -542,6 +617,14 @@ impl Session {
         area.show(ui, |ui| {
             if self.header(ui, busy) {
                 leave = Some(Leave::SwitchRoom);
+            }
+            if self.closing {
+                ui.label(RichText::new(CLOSING).color(ACCENT));
+                ui.add_space(6.0);
+            }
+            if self.broken {
+                ui.label(RichText::new(BROKEN).color(PAPER));
+                ui.add_space(6.0);
             }
             if let Some(e) = &self.lost {
                 ui.label(
@@ -1148,6 +1231,11 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
 }
 
 /// The loop that switches profiles, if the switch is on.
+/// A loop's "sound is back" channel: it has spoken, or its thread ended (even by a crash) and never will.
+fn gone(rx: &Receiver<()>) -> bool {
+    !matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
+}
+
 fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
     let (wake_tx, wake_rx) = channel::<()>();
     live.wake_on(wake_tx);
@@ -1195,6 +1283,27 @@ fn signed(v: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_stops_a_measurement_first_then_waits_for_the_sound_and_only_then_closes() {
+        assert_eq!(close_plan(true, true), Close::StopMeasuring, "measuring: stop it, the window closes when it has put things back");
+        assert_eq!(close_plan(true, false), Close::StopMeasuring);
+        assert_eq!(close_plan(false, true), Close::WaitForSound, "automatic profiles still have the sound changed");
+        assert_eq!(close_plan(false, false), Close::Now);
+    }
+
+    #[test]
+    fn a_loop_that_ended_without_a_word_is_not_waited_for() {
+        let (tx, rx) = channel::<()>();
+        assert!(!gone(&rx), "still running");
+        tx.send(()).unwrap();
+        drop(tx); // the thread ends right after it speaks
+        assert!(gone(&rx), "said it is done");
+        assert!(gone(&rx), "and stays gone once the message was taken");
+        let (tx, rx) = channel::<()>();
+        drop(tx);
+        assert!(gone(&rx), "crashed: nothing will ever come");
+    }
 
     #[test]
     fn changes_wait_for_the_control_to_go_quiet() {
