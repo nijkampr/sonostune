@@ -339,7 +339,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let files = match (before, after) {
                 (Some(a), Some(b)) => Some((a, b)),
                 (None, None) => None,
-                _ => return Err("give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
+                _ => return Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
             };
             print!("{}", compare_text(&store, files, room_only, &paint)?);
         }
@@ -865,7 +865,7 @@ mod tests {
         saved(&store, 2, 0.0);
         saved(&store, 3, 4.0);
         let text = compare_text(&store, None, false, &Paint { on: false }).unwrap();
-        assert!(text.contains("Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble."), "{text}");
+        assert!(text.contains("Bass around 63 Hz is 4 dB louder, and no other band changed enough to count."), "{text}");
         assert!(text.contains("before  measurement 2") && text.contains("after   measurement 3"), "{text}");
         assert!(text.contains("Trueplay on"), "{text}");
         assert!(text.contains("how much a measurement differs from itself") && text.contains("same seat"), "{text}");

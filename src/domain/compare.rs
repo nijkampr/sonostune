@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use super::measurement::{median, room_db, Band, Curve};
 
 /// What the wobble is and what the comparison can't tell, for everywhere it is shown.
-pub const WOBBLE_NOTE: &str = "Wobble: how much a measurement differs from itself when nothing changes. A band only counts when it differs by more than the wobble of both measurements together. A difference smaller than that can still be real. For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.";
+pub const WOBBLE_NOTE: &str = "A band is a slice of the sound, from low to high. dB says how loud: 6 dB is clearly audible. Wobble: how much a measurement differs from itself when nothing changes. A band is marked when it differs by more than the wobble of both measurements together. With this many bands, one or two can be marked by chance: trust a change that shows up in neighbouring bands, or again in a new measurement. A difference smaller than the wobble can still be real. For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.";
 
 /// A difference smaller than this is never worth mentioning.
 const MIN_DIFF_DB: f64 = 0.5;
@@ -73,6 +73,10 @@ pub struct Comparison {
     pub overall_db: f64,
     /// Bands in both measurements that are too close to the room's own noise to judge.
     pub too_quiet: usize,
+    /// Bands where one of the files has no wobble to judge by (they can't count).
+    pub no_wobble: usize,
+    /// Bands that are in only one of the two files (not compared).
+    pub only_in_one: usize,
 }
 
 /// A run of neighbouring bands that moved the same way.
@@ -99,9 +103,14 @@ pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
     let later: HashMap<i64, &Band> = after.bands.iter().filter(usable).map(|a| (key(a.hz), a)).collect();
     let mut pairs: Vec<(&Band, &Band)> = before.bands.iter().filter(usable).filter_map(|b| later.get(&key(b.hz)).map(|a| (b, *a))).collect();
     pairs.sort_by(|x, y| x.0.hz.total_cmp(&y.0.hz));
-    let mut mid: Vec<f64> = pairs.iter().filter(|(b, _)| (100.0..=10_000.0).contains(&b.hz)).map(|(b, a)| which.level(a) - which.level(b)).collect();
+    let quiet = |b: &Band, a: &Band| !(b.snr_db >= MIN_SNR_DB && a.snr_db >= MIN_SNR_DB);
+    // the overall level comes from the bands that can be trusted
+    let mut mid: Vec<f64> =
+        pairs.iter().filter(|(b, a)| (100.0..=10_000.0).contains(&b.hz) && !quiet(b, a)).map(|(b, a)| which.level(a) - which.level(b)).collect();
     let overall_db = median(&mut mid);
-    let pairs_quiet = pairs.iter().filter(|(b, a)| !(b.snr_db >= MIN_SNR_DB && a.snr_db >= MIN_SNR_DB)).count();
+    let too_quiet = pairs.iter().filter(|(b, a)| quiet(b, a)).count();
+    let no_wobble = pairs.iter().filter(|(b, a)| !b.ci_db.hypot(a.ci_db).is_finite()).count();
+    let only_in_one = before.bands.iter().chain(&after.bands).filter(usable).count() - 2 * pairs.len();
     let bands = pairs
         .into_iter()
         .map(|(b, a)| {
@@ -111,8 +120,7 @@ pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
             BandDiff { hz: b.hz, before_db, after_db, diff_db, wobble_db, counts: counts(diff_db, wobble_db, b.snr_db, a.snr_db) }
         })
         .collect();
-    let too_quiet = pairs_quiet;
-    Comparison { which, bands, overall_db, too_quiet }
+    Comparison { which, bands, overall_db, too_quiet, no_wobble, only_in_one }
 }
 
 impl Comparison {
@@ -164,17 +172,36 @@ impl Comparison {
         }
     }
 
+    /// What else limits the result: bands without a wobble, bands in only one file.
+    fn other_notes(&self) -> String {
+        let bands = |n: usize| format!("{n} {}", if n == 1 { "band" } else { "bands" });
+        let mut s = String::new();
+        if self.no_wobble > 0 {
+            s += &format!(" {} had no noise check in one of the files, so could not count.", bands(self.no_wobble));
+        }
+        if self.only_in_one > 0 {
+            s += &format!(" {} {} in only one of the two files and was left out.", bands(self.only_in_one), if self.only_in_one == 1 { "was" } else { "were" });
+        }
+        s
+    }
+
     /// One line for people.
     pub fn summary(&self) -> String {
         if self.bands.is_empty() {
             return "These two measurements have no bands in common, so there is nothing to compare.".into();
         }
         if self.cannot_judge() {
-            return "One of these files is from an older version and has no noise check, so we can't say which differences are real. Measure again to compare.".into();
+            return "One of these files is from an older version and has no noise check, so nothing could be judged. Measure again to compare.".into();
+        }
+        if self.too_quiet == self.bands.len() {
+            return format!(
+                "Nothing could be judged: every band was too quiet (less than {MIN_SNR_DB:.0} dB above the room's own noise). Measure again with the room as quiet as you can.{}",
+                self.other_notes()
+            );
         }
         let changes = self.changes();
         if changes.is_empty() {
-            return format!("No difference bigger than the wobble.{}", self.quiet_note());
+            return format!("No band changed enough to count.{}{}", self.quiet_note(), self.other_notes());
         }
         let parts: Vec<String> = changes.iter().map(describe).collect();
         let list = match parts.as_slice() {
@@ -182,7 +209,7 @@ impl Comparison {
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             [] => String::new(),
         };
-        format!("{list}, and no other band differs by more than the wobble.{}", self.quiet_note())
+        format!("{list}, and no other band changed enough to count.{}{}", self.quiet_note(), self.other_notes())
     }
 }
 
@@ -244,7 +271,7 @@ mod tests {
         let c = compare(&before, &after, Which::TrueplayOn);
         let counted: Vec<f64> = c.bands.iter().filter(|b| b.counts).map(|b| b.hz).collect();
         assert_eq!(counted, vec![63.0]);
-        assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble.");
+        assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
     }
 
     #[test]
@@ -259,7 +286,7 @@ mod tests {
                 Change { from_hz: 3200.0, to_hz: 3200.0, db: 2.0, louder: true }
             ]
         );
-        assert_eq!(c.summary(), "Bass from 63 Hz to 100 Hz is 3 dB quieter and Treble around 3.2 kHz is 2 dB louder, and no other band differs by more than the wobble.");
+        assert_eq!(c.summary(), "Bass from 63 Hz to 100 Hz is 3 dB quieter and Treble around 3.2 kHz is 2 dB louder, and no other band changed enough to count.");
     }
 
     #[test]
@@ -267,7 +294,7 @@ mod tests {
         let a = room(|_| 0.0);
         let c = compare(&a, &a, Which::TrueplayOn);
         assert!(c.changes().is_empty());
-        assert!(c.summary().starts_with("No difference bigger than the wobble"));
+        assert!(c.summary().starts_with("No band changed enough to count"));
     }
 
     #[test]
@@ -366,7 +393,7 @@ mod tests {
         assert_eq!(c.too_quiet, 2);
         assert_eq!(
             c.summary(),
-            "No difference bigger than the wobble. 2 bands were too quiet to judge (less than 6 dB above the room's own noise)."
+            "No band changed enough to count. 2 bands were too quiet to judge (less than 6 dB above the room's own noise)."
         );
         after.bands.iter_mut().filter(|b| b.hz == 800.0).for_each(|b| b.snr_db = 20.0);
         let one = compare(&before, &after, Which::TrueplayOn);
@@ -376,7 +403,7 @@ mod tests {
         loud.bands[3].snr_db = 1.0;
         assert_eq!(
             compare(&before, &loud, Which::TrueplayOn).summary(),
-            "Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble. 1 band was too quiet to judge (less than 6 dB above the room's own noise)."
+            "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count. 1 band was too quiet to judge (less than 6 dB above the room's own noise)."
         );
         assert_eq!(compare(&before, &before, Which::TrueplayOn).too_quiet, 0);
     }
@@ -390,6 +417,44 @@ mod tests {
         assert_eq!(c.bands.len(), 7);
         assert!(c.bands.windows(2).all(|w| w[0].hz < w[1].hz));
         assert_eq!(c.changes().len(), 1);
+    }
+
+    #[test]
+    fn when_every_band_is_too_quiet_nothing_could_be_judged() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 0.0);
+        after.bands.iter_mut().for_each(|b| b.snr_db = 2.0);
+        let s = compare(&before, &after, Which::TrueplayOn).summary();
+        assert!(s.starts_with("Nothing could be judged: every band was too quiet (less than 6 dB above the room's own noise)."), "{s}");
+        assert!(!s.contains("No band changed"), "{s}");
+    }
+
+    #[test]
+    fn bands_without_a_wobble_and_bands_in_one_file_are_said() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 0.0);
+        after.bands[3].ci_db = f64::NAN;
+        after.bands.retain(|b| b.hz != 63.0);
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert_eq!((c.no_wobble, c.only_in_one), (1, 1));
+        assert_eq!(
+            c.summary(),
+            "No band changed enough to count. 1 band had no noise check in one of the files, so could not count. 1 band was in only one of the two files and was left out."
+        );
+    }
+
+    #[test]
+    fn the_overall_level_comes_from_bands_that_pass_the_noise_gate() {
+        let before = room(|_| 0.0);
+        let mut after = room(|_| 5.0);
+        // four of the six middle bands are buried in noise and read 0 instead of 5
+        for b in after.bands.iter_mut().filter(|b| [200.0, 400.0, 800.0, 1600.0].contains(&b.hz)) {
+            b.snr_db = 1.0;
+            b.on_db = raw(b.hz, 0.0);
+            b.off_db = raw(b.hz, 0.0);
+        }
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert!((c.overall_db - 5.0).abs() < 1e-9, "{}", c.overall_db);
     }
 
     #[test]

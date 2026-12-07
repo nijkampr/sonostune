@@ -128,7 +128,7 @@ pub fn compare(ui: &mut egui::Ui, cmp: &Comparison, height: f32) -> egui::Respon
     }
     let label = FontId::monospace(10.5);
     painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, "OLDER (GREY) AND NEWEST", label.clone(), MUTED);
-    let real = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, "REALLY DIFFERENT", label.clone(), MUTED);
+    let real = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, "MARKED AS DIFFERENT", label.clone(), MUTED);
     painter.text(pos2(real.left() - 6.0, r.top()), Align2::RIGHT_TOP, "■", label, ACCENT);
     resp
 }

@@ -230,13 +230,15 @@ pub mod curve_csv {
 
     /// Read a saved curve (older one-pass files load too, without statistics).
     pub fn load(path: &Path) -> R<Curve> {
-        let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        if size > MAX_CSV_BYTES {
-            return Err(format!("{} is too big to be a sonostune measurement ({} MB). Pick another file.", path.display(), size / 1_000_000).into());
-        }
-        let bytes = fs::read(path).map_err(|e| {
+        let cant = |e: std::io::Error| {
             format!("can't read the measurement {}: {e}. Check the file name (sonostune paths shows the folder), then try again.", path.display())
-        })?;
+        };
+        // read at most one byte over the cap, so a huge file (or /dev/zero) never fills the memory
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(fs::File::open(path).map_err(cant)?, MAX_CSV_BYTES + 1), &mut bytes).map_err(cant)?;
+        if bytes.len() as u64 > MAX_CSV_BYTES {
+            return Err(format!("{} is too big to be a sonostune measurement (over {} MB). Pick another file.", path.display(), MAX_CSV_BYTES / 1_000_000).into());
+        }
         let txt = String::from_utf8(bytes).map_err(|_| {
             format!("{} isn't a sonostune measurement file (it isn't a text file). Pick another file, or measure again with: sonostune measure", path.display())
         })?;
@@ -366,8 +368,29 @@ pub mod curve_csv {
             // both formats take part in a comparison, with Trueplay on and for the room alone
             for which in [Which::TrueplayOn, Which::RoomOnly] {
                 let c = compare(&old, &new, which);
-                assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble.");
+                assert_eq!(c.summary(), "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
             }
+        }
+
+        #[test]
+        fn the_0_1_1_fixture_is_what_0_1_1_wrote() {
+            // the header and comment lines of to_csv in v0.1.1 (git show v0.1.1:src/adapters/store.rs)
+            let txt = fs::read_to_string(fixture("curve-0.1.1.csv")).unwrap();
+            let lines: Vec<&str> = txt.lines().collect();
+            let keys: Vec<&str> = lines[..8].iter().map(|l| l.split('=').next().unwrap()).collect();
+            assert_eq!(keys, ["# sonostune trueplay curve", "# when", "# vol", "# secs", "# pairs", "# mic", "# mic_sr", "# offset_db"]);
+            assert_eq!(lines[8], "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant");
+            assert!(!txt.contains("room_on_db"));
+        }
+
+        #[test]
+        fn a_file_from_before_the_noise_check_loads_but_cannot_be_judged() {
+            use crate::domain::compare::{compare, Which};
+            let single = load(&fixture("curve-single-pass.csv")).unwrap();
+            let new = load(&fixture("curve-0.2.0.csv")).unwrap();
+            assert_eq!(single.bands.len(), 6);
+            let s = compare(&single, &new, Which::TrueplayOn).summary();
+            assert!(s.contains("older version") && s.contains("nothing could be judged"), "{s}");
         }
 
         #[test]
