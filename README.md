@@ -75,7 +75,7 @@ sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
 Open sonostune. We look for Sonos speakers on your network, which takes a few seconds, and then:
 
 - **one room found:** the window opens straight on that speaker.
-- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later.
+- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later. Press **pin** next to a room to put it at the top of that list.
 - **nothing found:** we say what to check, and you can type the speaker's address.
 
 If nothing is found, check these:
@@ -100,7 +100,8 @@ sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/s
 ```text
 sonostune                     open the window
 sonostune status              everything at once
-sonostune rooms               the rooms we can see
+sonostune rooms               the rooms we can see, pinned ones first
+sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
 sonostune --room Kitchen ...  one command for another room
 
@@ -181,7 +182,7 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 
 ## Where your settings live
 
-One folder holds everything we keep: the undo step, your profiles, your measurements, saved room tunings and the room you picked.
+One folder holds everything we keep: the undo step, your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line).
 
 | System | Folder |
 |---|---|
@@ -328,6 +329,19 @@ If we can't read an alarm (it has no number), the list says how many and points 
 
 ---
 
+## Pinning rooms
+
+With several rooms, put the ones you use most at the top.
+
+```bash
+sonostune pin Kitchen          Kitchen goes to the top
+sonostune pin "Living Room"   and this one comes after it
+sonostune rooms               pinned rooms first, in that order, then the rest from A to Z
+sonostune unpin Kitchen       back to its place among the others
+```
+
+`rooms` marks the pinned ones, and the window's room picker (first run, and **Switch room**) lists them in the same order, with a **pin** button next to each room. Names don't need the right capitals. A room that is switched off or gone is not listed, but stays pinned, so it is back at its place when it returns. `sonostune unpin` works for it too, without the speaker being on. The list is the plain text file `pinned.txt` in your settings folder. Lines with odd characters in it are dropped. If that file can't be read, we list the rooms from A to Z, say so, and tell you to delete the file.
+
 ## Grouping rooms
 
 `sonostune group Kitchen` makes the room you control play together with Kitchen. If Kitchen is already in a group, you join that group. `sonostune ungroup` takes the room out of its group again. Each command says what the group looks like afterwards, for example "Living Room now plays together with Kitchen."
@@ -424,7 +438,7 @@ sonostune --json volume | jq .value
 
 | Command | What you get |
 | --- | --- |
-| `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use` |
+| `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
 | `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `transport`, `now_playing` |
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
@@ -440,7 +454,7 @@ sonostune --json volume | jq .value
 
 ```sh
 $ sonostune --json rooms
-{"version":1,"rooms":[{"room":"Living","address":"192.168.1.20","uuid":"RINCON_000E58AAAAAA01400","in_use":true}]}
+{"version":1,"rooms":[{"room":"Living","address":"192.168.1.20","uuid":"RINCON_000E58AAAAAA01400","in_use":true,"pinned":false}]}
 
 $ sonostune --json status
 {"version":1,"room":"Living","address":"192.168.1.20","volume":33,"muted":false,"bass":0,"treble":0,"sub":2,"surround":null,"height":0,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":59,"name":"Dolby Atmos (DD+)","family":"atmos"},"transport":"playing","now_playing":"TV"}
@@ -499,6 +513,7 @@ $ sonostune --json compare
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
 - **Output for scripts.** `--json` on the commands that show or change something once, with documented field names and errors in JSON too ([#47](https://github.com/nijkampr/sonostune/issues/47)). See [For scripts and home automation](#for-scripts-and-home-automation).
+- **Pin rooms.** `sonostune pin Kitchen` puts a room at the top of the list, in the order you pinned them; the rest follow from A to Z. `unpin` takes it off. The window's room picker has a **pin** button next to each room, and `--json rooms` has a `pinned` field ([#49](https://github.com/nijkampr/sonostune/issues/49)). A pinned room that is switched off stays pinned and shows up again when it is back.
 
 **Next**
 

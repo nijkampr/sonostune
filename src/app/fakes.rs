@@ -751,6 +751,11 @@ pub struct MemStore {
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
     auto: Mutex<AutoFile>,
+    pins: Mutex<Vec<String>>,
+    /// Reading the pinned rooms fails while this is set.
+    pub fail_pin_loads: AtomicBool,
+    /// Saving the pinned rooms fails while this is set.
+    pub fail_pin_saves: AtomicBool,
     auto_saves: std::sync::atomic::AtomicU64,
     pub auto_loads: std::sync::atomic::AtomicU64,
     /// Reading the rules fails while this is set.
@@ -833,6 +838,19 @@ impl Store for MemStore {
     }
     fn auto_version(&self) -> u64 {
         self.auto_saves.load(Ordering::SeqCst)
+    }
+    fn load_pins(&self) -> R<Vec<String>> {
+        if self.fail_pin_loads.load(Ordering::SeqCst) {
+            return Err("can't read pinned.txt".into());
+        }
+        Ok(self.pins.lock().unwrap().clone())
+    }
+    fn save_pins(&self, pinned: &[String]) -> R<()> {
+        if self.fail_pin_saves.load(Ordering::SeqCst) {
+            return Err("can't save pinned.txt".into());
+        }
+        *self.pins.lock().unwrap() = pinned.to_vec();
+        Ok(())
     }
     fn load_auto(&self) -> R<AutoFile> {
         self.auto_loads.fetch_add(1, Ordering::SeqCst);

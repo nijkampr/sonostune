@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use crate::app::ports::{LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::tuning::{self, Tuning};
-use crate::domain::{profile, Player, Setting, Sound};
+use crate::domain::{profile, rooms, Player, Setting, Sound};
 use crate::R;
 
 pub struct FileStore {
@@ -117,6 +117,9 @@ impl FileStore {
     }
 }
 
+/// A list of pinned rooms is a few lines. Anything much bigger is not one.
+const MAX_PINS_FILE: u64 = 1024 * 1024;
+
 /// A saved tuning is a few kilobytes. Anything much bigger is not one.
 const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 
@@ -204,6 +207,24 @@ impl Store for FileStore {
                 t.wrapping_mul(31).wrapping_add(m.len())
             })
             .unwrap_or(0)
+    }
+
+    fn load_pins(&self) -> R<Vec<String>> {
+        let path = self.dir.join("pinned.txt");
+        let cant = |why: &str| format!("can't read {} ({why}). Pins are skipped for now. Delete that file to pin your rooms again, or fix it: it is a plain text file with one room name per line.", path.display());
+        // the size first, so a huge file is never read into memory
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PINS_FILE) {
+            return Err(cant("it is too big").into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(t) => Ok(rooms::from_text(&t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn save_pins(&self, pinned: &[String]) -> R<()> {
+        self.write(self.dir.join("pinned.txt"), &rooms::to_text(pinned))
     }
 
     fn save_auto(&self, file: &AutoFile) -> R<()> {
@@ -590,6 +611,43 @@ mod tests {
     fn some_tuning(at: u64) -> Tuning {
         // MADE UP values
         Tuning { saved_unix: at, room: "Den".into(), event: vec![crate::domain::tuning::Field { name: "RoomCalibrationID".into(), value: "MADE-UP".into(), raw: "MADE-UP".into() }], ..Tuning::default() }
+    }
+
+    #[test]
+    fn pinned_rooms_are_saved_in_order_and_read_back() {
+        let store = temp_store("pins");
+        assert_eq!(store.load_pins().unwrap(), Vec::<String>::new(), "nothing saved yet is an empty list, not an error");
+        let pins = vec!["Office".to_string(), "Living Room".to_string()];
+        store.save_pins(&pins).unwrap();
+        assert_eq!(store.load_pins().unwrap(), pins);
+        assert_eq!(fs::read_to_string(store.dir().join("pinned.txt")).unwrap(), "Office\nLiving Room\n", "a plain text file a person can read");
+        store.save_pins(&[]).unwrap();
+        assert_eq!(store.load_pins().unwrap(), Vec::<String>::new());
+        assert!(tmp_files(store.dir()).is_empty());
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn a_broken_pinned_file_is_an_error_that_says_what_to_do_and_text_with_odd_lines_still_reads() {
+        let store = temp_store("pins-broken");
+        fs::create_dir_all(store.dir()).unwrap();
+        let path = store.dir().join("pinned.txt");
+        // not text at all
+        fs::write(&path, [0xff, 0xfe, 0x00, 0x41]).unwrap();
+        let e = store.load_pins().unwrap_err().to_string();
+        assert!(e.contains("pinned.txt") && e.contains("Delete that file"), "{e}");
+        // a folder where the file should be
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(store.load_pins().unwrap_err().to_string().contains("Delete that file"));
+        fs::remove_dir(&path).unwrap();
+        // far too big
+        fs::write(&path, "x\n".repeat(MAX_PINS_FILE as usize)).unwrap();
+        assert!(store.load_pins().unwrap_err().to_string().contains("too big"));
+        // odd lines are skipped, the rest is kept
+        fs::write(&path, "Den\n\n\x1b[2J\nden\nKitchen").unwrap();
+        assert_eq!(store.load_pins().unwrap(), vec!["Den".to_string(), "Kitchen".to_string()]);
+        let _ = fs::remove_dir_all(store.dir());
     }
 
     #[test]
