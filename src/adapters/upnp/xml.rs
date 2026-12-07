@@ -95,6 +95,27 @@ xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">\
     )
 }
 
+/// The description of one song from a music server, built from what we read of it (never copied from
+/// the server): every text is escaped, so a title can't add elements of its own.
+pub fn didl_music(t: &crate::domain::musicserver::Track) -> String {
+    let creator = if t.artist.is_empty() { String::new() } else { format!("<dc:creator>{}</dc:creator>", escape(&t.artist)) };
+    let album = if t.album.is_empty() { String::new() } else { format!("<upnp:album>{}</upnp:album>", escape(&t.album)) };
+    let length = t.duration.map(|d| format!(" duration=\"{}\"", clock(d))).unwrap_or_default();
+    format!(
+        "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" \
+xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">\
+<item id=\"{}\" parentID=\"-1\" restricted=\"1\">\
+<dc:title>{}</dc:title>{creator}{album}<upnp:class>object.item.audioItem.musicTrack</upnp:class>\
+<res protocolInfo=\"{}\"{length}>{}</res>\
+</item></DIDL-Lite>",
+        escape(&t.id),
+        escape(&t.title),
+        escape(&t.protocol),
+        escape(&t.uri)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

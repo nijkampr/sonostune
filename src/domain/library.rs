@@ -112,16 +112,26 @@ fn how(uri: &str, kind: Kind) -> How {
 /// A name matches in full first (ignoring capitals), then as part of a name;
 /// it has to match exactly one. `noun` is "favourite" or "playlist", for the messages.
 pub fn pick<'a>(list: &'a [Entry], noun: &str, query: &str) -> Result<&'a Entry, String> {
+    pick_by(list, |e| &e.title, noun, query, format!("There are no Sonos {noun}s yet. Add one in the Sonos app, then try again."), format!("Run sonostune {noun}s to see the list."))
+}
+
+/// The same for any list of named things. `empty` is the sentence for an empty list and
+/// `see` the one that says where to look at the list, added to the messages that need it.
+pub fn pick_by<'a, T>(list: &'a [T], name: impl Fn(&T) -> &str, noun: &str, query: &str, empty: String, see: String) -> Result<&'a T, String> {
+    pick_index(list, name, noun, query, empty, see).map(|i| &list[i])
+}
+
+/// Like `pick_by`, but says where in the list.
+pub fn pick_index<T>(list: &[T], name: impl Fn(&T) -> &str, noun: &str, query: &str, empty: String, see: String) -> Result<usize, String> {
     let q = query.trim();
     if list.is_empty() {
-        return Err(format!("There are no Sonos {noun}s yet. Add one in the Sonos app, then try again."));
+        return Err(empty);
     }
-    let see = format!("Run sonostune {noun}s to see the list.");
     if let Ok(n) = q.parse::<usize>() {
         if (1..=list.len()).contains(&n) {
-            return Ok(&list[n - 1]);
+            return Ok(n - 1);
         }
-        if !list.iter().any(|e| e.title.trim().eq_ignore_ascii_case(q)) {
+        if !list.iter().any(|e| name(e).trim().eq_ignore_ascii_case(q)) {
             return Err(format!("There is no {noun} number {n}. You have {}. {see}", list.len()));
         }
     }
@@ -129,13 +139,13 @@ pub fn pick<'a>(list: &'a [Entry], noun: &str, query: &str) -> Result<&'a Entry,
     if low.is_empty() {
         return Err(format!("Say which {noun}, by its number or its name. {see}"));
     }
-    let exact: Vec<usize> = (0..list.len()).filter(|&i| list[i].title.trim().to_lowercase() == low).collect();
-    let found = if exact.is_empty() { (0..list.len()).filter(|&i| list[i].title.to_lowercase().contains(&low)).collect() } else { exact };
+    let exact: Vec<usize> = (0..list.len()).filter(|&i| name(&list[i]).trim().to_lowercase() == low).collect();
+    let found = if exact.is_empty() { (0..list.len()).filter(|&i| name(&list[i]).to_lowercase().contains(&low)).collect() } else { exact };
     match found.as_slice() {
         [] => Err(format!("No {noun} is called \"{q}\". {see}")),
-        [i] => Ok(&list[*i]),
+        [i] => Ok(*i),
         many => {
-            let names: Vec<String> = many.iter().take(6).map(|&i| format!("{}) {}", i + 1, list[i].title)).collect();
+            let names: Vec<String> = many.iter().take(6).map(|&i| format!("{}) {}", i + 1, name(&list[i]))).collect();
             Err(format!("More than one {noun} matches \"{q}\": {}. Use its number or more of its name.", names.join(", ")))
         }
     }

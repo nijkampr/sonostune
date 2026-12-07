@@ -134,17 +134,23 @@ pub fn status_code(resp: &[u8]) -> u16 {
 /// Send one SOAP action and return the reply body, or a `SoapError`.
 pub fn soap(address: &str, svc: Service, action: &str, args: &str) -> R<String> {
     let (path, name) = svc;
+    soap_to(address, path, &format!("urn:schemas-upnp-org:service:{name}:1"), action, args)
+}
+
+/// Like `soap`, for a service whose control path and full type came from the device's own description
+/// (a music server): `service` is like `urn:schemas-upnp-org:service:ContentDirectory:1`.
+pub fn soap_to(address: &str, path: &str, service: &str, action: &str, args: &str) -> R<String> {
     let (host, port) = endpoint(address);
     let body = format!(
         "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
 s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
-<u:{action} xmlns:u=\"urn:schemas-upnp-org:service:{name}:1\">{args}</u:{action}>\
+<u:{action} xmlns:u=\"{service}\">{args}</u:{action}>\
 </s:Body></s:Envelope>"
     );
     let req = format!(
         "POST {path} HTTP/1.1\r\nHOST: {host}:{port}\r\n\
 CONTENT-TYPE: text/xml; charset=\"utf-8\"\r\n\
-SOAPACTION: \"urn:schemas-upnp-org:service:{name}:1#{action}\"\r\n\
+SOAPACTION: \"{service}#{action}\"\r\n\
 CONTENT-LENGTH: {len}\r\nConnection: close\r\n\r\n{body}",
         len = body.len()
     );

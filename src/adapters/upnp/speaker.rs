@@ -150,23 +150,36 @@ const QUEUE_BATCH: usize = 16;
 /// `QUEUE_BATCH` (their addresses and descriptions each joined by spaces).
 /// `first` counts the songs already sent, so each gets its own id.
 fn add_action(items: &[QueueEntry], first: usize) -> (&'static str, String) {
-    let didl_of = |(i, e): (usize, &QueueEntry)| didl_track(e, mime_for(e.uri.rsplit('/').next().unwrap_or("")), first + i + 1);
-    if let [one] = items {
+    let pairs: Vec<(String, String)> =
+        items.iter().enumerate().map(|(i, e)| (e.uri.clone(), didl_track(e, mime_for(e.uri.rsplit('/').next().unwrap_or("")), first + i + 1))).collect();
+    enqueue(&pairs)
+}
+
+/// The same for songs that come with their own description (from a music server).
+/// A space in an address would end it early in the joined list, so it is written as %20.
+fn add_media_action(items: &[Media]) -> (&'static str, String) {
+    let pairs: Vec<(String, String)> = items.iter().map(|m| (m.uri.replace(' ', "%20"), m.meta.clone())).collect();
+    enqueue(&pairs)
+}
+
+/// One (address, description) pair goes in on its own, several as one list.
+fn enqueue(pairs: &[(String, String)]) -> (&'static str, String) {
+    if let [(uri, meta)] = pairs {
         let args = format!(
             "<InstanceID>0</InstanceID><EnqueuedURI>{}</EnqueuedURI><EnqueuedURIMetaData>{}</EnqueuedURIMetaData>\
 <DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
-            escape(&one.uri),
-            escape(&didl_of((0, one)))
+            escape(uri),
+            escape(meta)
         );
         return ("AddURIToQueue", args);
     }
-    let uris: Vec<&str> = items.iter().map(|e| e.uri.as_str()).collect();
-    let metas: Vec<String> = items.iter().enumerate().map(didl_of).collect();
+    let uris: Vec<&str> = pairs.iter().map(|(u, _)| u.as_str()).collect();
+    let metas: Vec<&str> = pairs.iter().map(|(_, m)| m.as_str()).collect();
     let args = format!(
         "<InstanceID>0</InstanceID><UpdateID>0</UpdateID><NumberOfURIs>{}</NumberOfURIs><EnqueuedURIs>{}</EnqueuedURIs>\
 <EnqueuedURIsMetaData>{}</EnqueuedURIsMetaData><ContainerURI></ContainerURI><ContainerMetaData></ContainerMetaData>\
 <DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
-        items.len(),
+        pairs.len(),
         escape(&uris.join(" ")),
         escape(&metas.join(" "))
     );
@@ -228,6 +241,14 @@ impl QueueSpeaker for UpnpSpeaker {
     fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> {
         for (n, batch) in items.chunks(QUEUE_BATCH).enumerate() {
             let (action, args) = add_action(batch, n * QUEUE_BATCH);
+            self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
+        }
+        Ok(())
+    }
+
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()> {
+        for batch in items.chunks(QUEUE_BATCH) {
+            let (action, args) = add_media_action(batch);
             self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
         }
         Ok(())
@@ -544,6 +565,21 @@ mod tests {
         assert!(meta.contains("audio/flac"));
         assert_eq!(tag(&args, "EnqueueAsNext").as_deref(), Some("0"));
         assert_eq!(tag(&args, "DesiredFirstTrackNumberEnqueued").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn songs_from_a_music_server_go_in_with_their_own_description_and_no_space_in_an_address() {
+        let one = Media { uri: "http://nas:8200/a b.flac".into(), meta: "<DIDL-Lite>x</DIDL-Lite>".into() };
+        let (action, args) = add_media_action(std::slice::from_ref(&one));
+        assert_eq!(action, "AddURIToQueue");
+        assert_eq!(tag(&args, "EnqueuedURI").as_deref(), Some("http://nas:8200/a%20b.flac"));
+        assert_eq!(tag(&args, "EnqueuedURIMetaData").as_deref(), Some("<DIDL-Lite>x</DIDL-Lite>"));
+        let two = [one, Media { uri: "http://nas:8200/c.flac".into(), meta: "<DIDL-Lite>y</DIDL-Lite>".into() }];
+        let (action, args) = add_media_action(&two);
+        assert_eq!(action, "AddMultipleURIsToQueue");
+        assert_eq!(tag(&args, "NumberOfURIs").as_deref(), Some("2"));
+        assert_eq!(tag(&args, "EnqueuedURIs").as_deref(), Some("http://nas:8200/a%20b.flac http://nas:8200/c.flac"));
+        assert_eq!(tag(&args, "EnqueuedURIsMetaData").as_deref(), Some("<DIDL-Lite>x</DIDL-Lite> <DIDL-Lite>y</DIDL-Lite>"));
     }
 
     #[test]

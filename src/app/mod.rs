@@ -7,6 +7,7 @@ pub mod connect;
 pub mod control;
 pub mod favourites;
 pub mod leader;
+pub mod library;
 pub mod live;
 pub mod grouping;
 pub mod play;

@@ -11,6 +11,8 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::app::alarms::Listing;
+use crate::app::library::View;
+use crate::domain::musicserver::{Node, Server};
 use crate::app::queue_edit::Snapshot;
 use crate::app::rooms::Listed;
 use crate::domain::auto::AutoFile;
@@ -372,6 +374,99 @@ pub fn favourites(list: &[Entry]) -> String {
 /// `playlists`: `number` is what `play --playlist` takes.
 pub fn playlists(list: &[Entry]) -> String {
     line(Playlists { playlists: items(list) })
+}
+
+#[derive(Serialize)]
+struct MusicServer {
+    number: usize,
+    name: Option<String>,
+    address: String,
+    id: String,
+}
+
+#[derive(Serialize)]
+struct MusicServers {
+    servers: Vec<MusicServer>,
+}
+
+/// `library`: the music servers found. `number` is what `library` takes.
+pub fn music_servers(list: &[Server]) -> String {
+    let servers = list.iter().enumerate().map(|(i, s)| MusicServer { number: i + 1, name: some(&s.name), address: text(&s.address), id: text(&s.id) }).collect();
+    line(MusicServers { servers })
+}
+
+#[derive(Serialize)]
+struct MusicItem {
+    number: usize,
+    id: String,
+    title: Option<String>,
+    /// album, artist, playlist, genre, folder or song
+    kind: &'static str,
+    artist: Option<String>,
+    album: Option<String>,
+    track_number: Option<u32>,
+    duration_s: Option<u64>,
+    /// How many things a folder holds, when the server says.
+    count: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct MusicFolder {
+    id: String,
+    title: Option<String>,
+}
+
+#[derive(Serialize)]
+struct MusicListing {
+    server: MusicServerName,
+    /// The folder that was listed. null when the path led to one song, which is then the only item.
+    folder: Option<MusicFolder>,
+    items: Vec<MusicItem>,
+    /// How many things the server says the folder holds.
+    total: usize,
+    /// Things left out because they aren't songs the speaker can play (video, pictures).
+    skipped: usize,
+    /// The server holds more than was read.
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+struct MusicServerName {
+    name: Option<String>,
+    address: String,
+}
+
+fn music_item(i: usize, n: &Node) -> MusicItem {
+    let blank = |number| MusicItem { number, id: String::new(), title: None, kind: "", artist: None, album: None, track_number: None, duration_s: None, count: None };
+    match n {
+        Node::Folder(f) => MusicItem { id: text(&f.id), title: some(&f.title), kind: f.kind.label(), count: f.count, ..blank(i + 1) },
+        Node::Track(t) => MusicItem {
+            id: text(&t.id),
+            title: some(&t.title),
+            kind: "song",
+            artist: some(&t.artist),
+            album: some(&t.album),
+            track_number: t.number,
+            duration_s: t.duration.map(|d| d.as_secs()).filter(|s| *s > 0),
+            ..blank(i + 1)
+        },
+    }
+}
+
+/// `library SERVER [PATH]`: what is in a folder of a music server, in the server's order. `id` is what `--id` takes.
+pub fn music_listing(server: &Server, view: &View) -> String {
+    let who = MusicServerName { name: some(&server.name), address: text(&server.address) };
+    line(match view {
+        View::Folder { id, title, children } => MusicListing {
+            server: who,
+            folder: Some(MusicFolder { id: text(id), title: some(title) }),
+            items: children.nodes.iter().enumerate().map(|(i, n)| music_item(i, n)).collect(),
+            total: children.total,
+            skipped: children.skipped,
+            truncated: children.truncated,
+        },
+        View::Song(t) => MusicListing { server: who, folder: None, items: vec![music_item(0, &Node::Track(t.clone()))], total: 1, skipped: 0, truncated: false },
+    })
 }
 
 #[derive(Serialize)]
@@ -850,6 +945,30 @@ mod tests {
         );
         assert_eq!(super::favourites(&[]), r#"{"version":1,"favourites":[]}"#);
         assert_eq!(super::playlists(&[]), r#"{"version":1,"playlists":[]}"#);
+    }
+
+    #[test]
+    fn music_servers_and_their_folders_have_numbers_ids_and_the_version() {
+        use crate::app::fakes::FakeMediaServer;
+        use crate::app::library as music;
+        use crate::domain::musicserver::{Folder, FolderKind, Track};
+        let s = FakeMediaServer::new("Synology");
+        s.put("0", vec![
+            Node::Folder(Folder { id: "c1".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17) }),
+            Node::Track(Track { id: "t1".into(), title: "Come Together".into(), artist: "Beatles".into(), number: Some(1), duration: Some(Duration::from_secs(259)), ..Default::default() }),
+        ]);
+        assert_eq!(music_servers(&[s.info()]), r#"{"version":1,"servers":[{"number":1,"name":"Synology","address":"192.0.2.50:8200","id":"uuid:Synology"}]}"#);
+        assert_eq!(music_servers(&[]), r#"{"version":1,"servers":[]}"#);
+        let view = music::look(&s, None, None).unwrap();
+        assert_eq!(
+            music_listing(&s.info(), &view),
+            r#"{"version":1,"server":{"name":"Synology","address":"192.0.2.50:8200"},"folder":{"id":"0","title":"Synology"},"items":[{"number":1,"id":"c1","title":"Abbey Road","kind":"album","artist":null,"album":null,"track_number":null,"duration_s":null,"count":17},{"number":2,"id":"t1","title":"Come Together","kind":"song","artist":"Beatles","album":null,"track_number":1,"duration_s":259,"count":null}],"total":2,"skipped":0,"truncated":false}"#
+        );
+        // a path that leads to one song: no folder, that song is the only item
+        let view = music::look(&s, Some("2"), None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&music_listing(&s.info(), &view)).unwrap();
+        assert!(v["folder"].is_null());
+        assert_eq!((v["items"].as_array().unwrap().len(), v["items"][0]["title"].as_str()), (1, Some("Come Together")));
     }
 
     #[test]

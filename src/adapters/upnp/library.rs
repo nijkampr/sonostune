@@ -67,6 +67,12 @@ pub(super) fn blocks(didl: &str) -> Vec<&str> {
             .flat_map(|n| [format!("<{n} "), format!("<{n}>")].into_iter().filter_map(move |p| rest.find(&p).map(|i| (i, n))))
             .min_by_key(|&(i, _)| i);
         let Some((i, name)) = next else { break };
+        // <container id="x"/> is a whole element on its own
+        if let Some(gt) = rest[i..].find('>').filter(|&gt| rest[i..i + gt].ends_with('/')) {
+            out.push(&rest[i..=i + gt]);
+            from += i + gt + 1;
+            continue;
+        }
         let close = format!("</{name}>");
         let Some(len) = rest[i..].find(&close) else { break };
         let stop = i + len + close.len();

@@ -7,6 +7,7 @@
 
 mod alarms;
 mod favourites;
+mod music;
 mod panel;
 mod queue;
 #[cfg(feature = "measure")]

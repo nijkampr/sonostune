@@ -9,8 +9,9 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{MediaServer, Servers, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
+use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
@@ -591,6 +592,18 @@ impl QueueSpeaker for FakeSpeaker {
         self.queue_log.lock().unwrap().push(format!("add {}", items.len()));
         Ok(())
     }
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()> {
+        if self.fail_add.load(Ordering::SeqCst) {
+            return Err("AddMultipleURIsToQueue failed (HTTP 500)".into());
+        }
+        let mut q = self.queue.lock().unwrap();
+        q.extend(items.iter().map(|m| QueueEntry { uri: m.uri.clone(), info: TrackInfo::default() }));
+        drop(q);
+        self.queue_moved_on();
+        self.items.lock().unwrap().extend_from_slice(items);
+        self.queue_log.lock().unwrap().push(format!("add media {}", items.len()));
+        Ok(())
+    }
     fn add_item_to_queue(&self, item: &Media) -> R<()> {
         if self.refuse_queue.load(Ordering::SeqCst) {
             return Err(Box::new(super::ports::SaidNo("no".into())));
@@ -883,6 +896,108 @@ impl Network for FakeNet {
     }
     fn resolve(&self, address: &str) -> R<Player> {
         self.players.iter().find(|p| p.address == address).cloned().ok_or_else(|| "connection refused".into())
+    }
+}
+
+/// A music server with a tree of folders and songs, kept in memory. "0" is the top.
+#[derive(Default)]
+pub struct FakeMediaServer {
+    server: Server,
+    children: Mutex<BTreeMap<String, Vec<Node>>>,
+    /// The most things it puts in one answer.
+    page_limit: AtomicUsize,
+    /// It says 0 for the total (some servers do when they don't know).
+    unknown_total: AtomicBool,
+    /// It has gone: every question fails like an unreachable machine.
+    gone: AtomicBool,
+    /// It ignores where the page should start, like a broken server.
+    ignores_start: AtomicBool,
+    /// Folders it answers "no such folder" for.
+    missing: Mutex<Vec<String>>,
+    /// Every question: (folder, start, count).
+    asked: Mutex<Vec<(String, usize, usize)>>,
+}
+
+impl FakeMediaServer {
+    pub fn new(name: &str) -> Self {
+        let server = Server { name: name.into(), address: "192.0.2.50:8200".into(), id: format!("uuid:{name}"), control: "/ctl".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
+        FakeMediaServer { server, page_limit: AtomicUsize::new(usize::MAX), ..Default::default() }
+    }
+    pub fn put(&self, folder: &str, nodes: Vec<Node>) {
+        self.children.lock().unwrap().insert(folder.into(), nodes);
+    }
+    pub fn list_at_most(&self, n: usize) {
+        self.page_limit.store(n, Ordering::SeqCst);
+    }
+    pub fn say_no_total(&self) {
+        self.unknown_total.store(true, Ordering::SeqCst);
+    }
+    pub fn ignore_start(&self) {
+        self.ignores_start.store(true, Ordering::SeqCst);
+    }
+    pub fn go_away(&self) {
+        self.gone.store(true, Ordering::SeqCst);
+    }
+    pub fn forget(&self, folder: &str) {
+        self.missing.lock().unwrap().push(folder.into());
+    }
+    pub fn asked(&self) -> Vec<(String, usize, usize)> {
+        self.asked.lock().unwrap().clone()
+    }
+    pub fn info(&self) -> Server {
+        self.server.clone()
+    }
+}
+
+impl MediaServer for FakeMediaServer {
+    fn server(&self) -> &Server {
+        &self.server
+    }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing> {
+        if self.gone.load(Ordering::SeqCst) {
+            return Err(format!("can't reach {}: connection refused", self.server.address).into());
+        }
+        self.asked.lock().unwrap().push((id.into(), start, count));
+        if self.missing.lock().unwrap().iter().any(|m| m == id) {
+            return Err(Box::new(super::ports::SaidNo(format!("{} no longer has that folder. Go back and look again.", self.server.name))));
+        }
+        let all = self.children.lock().unwrap().get(id).cloned().unwrap_or_default();
+        let n = count.min(self.page_limit.load(Ordering::SeqCst));
+        let start = if self.ignores_start.load(Ordering::SeqCst) { 0 } else { start };
+        let nodes: Vec<Node> = all.iter().skip(start).take(n).cloned().collect();
+        let total = if self.unknown_total.load(Ordering::SeqCst) { 0 } else { all.len() };
+        Ok(Listing { returned: nodes.len(), nodes, total, skipped: 0 })
+    }
+}
+
+/// The servers on a network, each one a `FakeMediaServer` you can change.
+#[derive(Default)]
+pub struct FakeServers {
+    pub list: Vec<Arc<FakeMediaServer>>,
+    pub fail: bool,
+}
+
+struct Shared(Arc<FakeMediaServer>);
+
+impl MediaServer for Shared {
+    fn server(&self) -> &Server {
+        self.0.server()
+    }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing> {
+        self.0.browse(id, start, count)
+    }
+}
+
+impl Servers for FakeServers {
+    fn find(&self) -> R<Vec<Server>> {
+        if self.fail {
+            return Err("couldn't search the network".into());
+        }
+        Ok(self.list.iter().map(|s| s.info()).collect())
+    }
+    fn open(&self, server: &Server) -> Box<dyn MediaServer> {
+        let found = self.list.iter().find(|s| s.info().id == server.id).cloned().unwrap_or_else(|| Arc::new(FakeMediaServer::new(&server.name)));
+        Box::new(Shared(found))
     }
 }
 

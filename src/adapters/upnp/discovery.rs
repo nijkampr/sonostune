@@ -36,35 +36,63 @@ impl Network for UpnpNetwork {
     }
 }
 
-/// Addresses of the Sonos speakers that answer a search. Other UPnP devices
-/// (a TV, a light bridge) answer too and are left out.
-fn ssdp(wait: Duration) -> R<Vec<String>> {
+/// One answer to an SSDP search.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The address it came from.
+    pub from: String,
+    /// What it said, as text.
+    pub text: String,
+    /// The address of its description, when it gave one.
+    pub location: Option<String>,
+}
+
+/// An answer to a search: the text and its Location header.
+pub fn answer(text: &str, from: &str) -> Answer {
+    let location = text
+        .lines()
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string()))
+        .filter(|l| !l.is_empty());
+    Answer { from: from.to_string(), text: text.to_string(), location }
+}
+
+/// Search the network for devices of type `st` and collect what answers for `wait`.
+/// Nothing is trusted here: the caller checks each answer. At most 256 answers are kept.
+pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
     let sock = UdpSocket::bind("0.0.0.0:0")?;
     sock.set_read_timeout(Some(Duration::from_millis(300)))?;
-    let msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n\
-MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n";
+    let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {st}\r\n\r\n");
     for _ in 0..2 {
         let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
     }
-    let mut found: Vec<String> = Vec::new();
+    let mut found = Vec::new();
     let mut buf = [0u8; 2048];
     let deadline = Instant::now() + wait;
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && found.len() < 256 {
         if let Ok((n, src)) = sock.recv_from(&mut buf) {
-            let text = String::from_utf8_lossy(&buf[..n]);
-            if !text.to_lowercase().contains("sonos") {
-                continue;
-            }
-            let addr = text
-                .lines()
-                .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim()))
-                .and_then(address_of)
-                // only trust a Location that points back at the device that answered
-                .filter(|a| crate::adapters::upnp::http::endpoint(a).0 == src.ip().to_string())
-                .unwrap_or_else(|| src.ip().to_string());
-            if !found.contains(&addr) {
-                found.push(addr);
-            }
+            found.push(answer(&String::from_utf8_lossy(&buf[..n]), &src.ip().to_string()));
+        }
+    }
+    Ok(found)
+}
+
+/// Addresses of the Sonos speakers that answer a search. Other UPnP devices
+/// (a TV, a light bridge) answer too and are left out.
+fn ssdp(wait: Duration) -> R<Vec<String>> {
+    let mut found: Vec<String> = Vec::new();
+    for a in msearch("urn:schemas-upnp-org:device:ZonePlayer:1", wait)? {
+        if !a.text.to_lowercase().contains("sonos") {
+            continue;
+        }
+        let addr = a
+            .location
+            .as_deref()
+            .and_then(address_of)
+            // only trust a Location that points back at the device that answered
+            .filter(|l| crate::adapters::upnp::http::endpoint(l).0 == a.from)
+            .unwrap_or_else(|| a.from.clone());
+        if !found.contains(&addr) {
+            found.push(addr);
         }
     }
     Ok(found)
@@ -261,6 +289,14 @@ mod tests {
     fn an_unknown_speaker_has_no_answer() {
         assert_eq!(group_mates(LAYOUT, "RINCON_NOPE"), None);
         assert_eq!(group_mates("", "RINCON_A"), None);
+    }
+
+    #[test]
+    fn an_answer_gives_its_location_whatever_the_case_of_the_header() {
+        let text = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nLocation: http://192.0.2.5:8200/rootDesc.xml\r\nST: x\r\n\r\n";
+        assert_eq!(answer(text, "192.0.2.5").location.as_deref(), Some("http://192.0.2.5:8200/rootDesc.xml"));
+        assert_eq!(answer("HTTP/1.1 200 OK\r\nlocation:\r\n\r\n", "192.0.2.5").location, None);
+        assert_eq!(answer("", "192.0.2.5").location, None);
     }
 
     #[test]
