@@ -12,7 +12,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::app::ports::Store;
+use crate::app::ports::{Store, TuningStore};
+use crate::domain::tuning::{self, Tuning};
 use crate::domain::{profile, Player, Setting, Sound};
 use crate::R;
 
@@ -108,6 +109,37 @@ impl FileStore {
 
     pub fn curves_dir(&self) -> PathBuf {
         self.dir.join("curves")
+    }
+
+    pub fn tuning_dir(&self) -> PathBuf {
+        self.dir.join("tuning")
+    }
+}
+
+/// A saved tuning is a few kilobytes. Anything much bigger is not one.
+const MAX_TUNING_FILE: u64 = 4 * 1024 * 1024;
+
+impl TuningStore for FileStore {
+    fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
+        let dir = self.tuning_dir();
+        let stamp = tuning::stamp(t.saved_unix);
+        // a second save in the same second gets its own file; an old one is never replaced
+        let path = (1..1000)
+            .map(|n| dir.join(if n == 1 { format!("tuning-{stamp}.txt") } else { format!("tuning-{stamp}-{n}.txt") }))
+            .find(|p| !p.exists())
+            .ok_or("there are too many tuning files from the same second. Wait a moment and try again.")?;
+        self.write(path.clone(), &t.to_text())?;
+        Ok(path)
+    }
+
+    fn load_tuning(&self, path: &Path) -> R<Tuning> {
+        let name = path.display();
+        let size = fs::metadata(path).map_err(|e| format!("can't read {name}: {e}. Check the file name (sonostune paths shows the folder)."))?.len();
+        if size > MAX_TUNING_FILE {
+            return Err(format!("{name} is too big to be a saved tuning ({size} bytes). Pick a file made by sonostune tuning save.").into());
+        }
+        let text = fs::read_to_string(path).map_err(|e| format!("can't read {name}: {e}. Pick a file made by sonostune tuning save."))?;
+        Tuning::from_text(&text).map_err(|e| format!("can't use {name}: {e} Pick a file made by sonostune tuning save.").into())
     }
 }
 
@@ -524,6 +556,42 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sonostune-store-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         FileStore::at(d)
+    }
+
+    fn some_tuning(at: u64) -> Tuning {
+        // MADE UP values
+        Tuning { saved_unix: at, room: "Den".into(), event: vec![("RoomCalibrationID".into(), "MADE-UP".into())], ..Tuning::default() }
+    }
+
+    #[test]
+    fn tunings_get_dated_files_and_none_is_replaced() {
+        let store = temp_store("tuning");
+        let t = some_tuning(1_000_000_000);
+        let first = store.save_tuning(&t).unwrap();
+        let second = store.save_tuning(&t).unwrap();
+        assert!(first.ends_with("tuning/tuning-20010909-014640.txt"), "{first:?}");
+        assert!(second.ends_with("tuning/tuning-20010909-014640-2.txt"), "{second:?}");
+        assert_eq!(store.load_tuning(&first).unwrap(), t);
+        assert!(tmp_files(&store.tuning_dir()).is_empty());
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn a_tuning_file_that_cannot_be_used_is_named_and_explained() {
+        let store = temp_store("tuning-bad");
+        let dir = store.tuning_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let junk = dir.join("junk.txt");
+        fs::write(&junk, "room=x\n").unwrap();
+        let big = dir.join("big.txt");
+        fs::write(&big, vec![b'x'; (MAX_TUNING_FILE + 1) as usize]).unwrap();
+        let e1 = store.load_tuning(&junk).err().unwrap().to_string();
+        let e2 = store.load_tuning(&big).err().unwrap().to_string();
+        let e3 = store.load_tuning(&dir.join("missing.txt")).err().unwrap().to_string();
+        assert!(e1.contains("junk.txt") && e1.contains("Pick a file"), "{e1}");
+        assert!(e2.contains("big.txt") && e2.contains("too big"), "{e2}");
+        assert!(e3.contains("missing.txt") && e3.contains("Check the file name"), "{e3}");
+        let _ = fs::remove_dir_all(store.dir());
     }
 
     fn tmp_files(d: &Path) -> Vec<PathBuf> {

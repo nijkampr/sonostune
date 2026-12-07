@@ -11,6 +11,7 @@ pub mod playlist;
 pub mod playback;
 pub mod ports;
 pub mod sleep;
+pub mod tuning;
 
 #[cfg(feature = "measure")]
 pub mod compare;

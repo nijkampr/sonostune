@@ -2,8 +2,10 @@
 //!
 //! We open a small web server on our address on the network that reaches the
 //! speaker, ask the speaker to send its notices there, and turn each one into
-//! a `()`. The notice's content is never read: it only says "something
-//! changed", and the caller reads the speaker the way it always did.
+//! a `()`. Live updates never read the notice's content: it only says
+//! "something changed", and the caller reads the speaker the way it always
+//! did. The text of the last few notices is kept for the one use that does
+//! read it (saving the room tuning).
 //!
 //! The server is as small as it can be. It listens on one address (never on
 //! all of them), takes connections from the speaker's address only, and
@@ -14,7 +16,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -28,6 +30,8 @@ use crate::R;
 const ASK: u64 = 600;
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 64 * 1024;
+/// Notice texts kept for a reader that wants them; older ones are dropped.
+const KEPT_BODIES: usize = 4;
 /// A speaker uses one or two at a time.
 const MAX_CONNECTIONS: usize = 4;
 /// The whole of one request has to arrive within this.
@@ -132,6 +136,10 @@ fn granted(head: &str) -> Duration {
 impl Subscription for UpnpSubscription {
     fn changes(&self) -> &Receiver<()> {
         &self.listener.notices
+    }
+
+    fn bodies(&self) -> &Receiver<String> {
+        &self.listener.bodies
     }
 
     fn timeout(&self) -> Duration {
@@ -247,8 +255,17 @@ pub struct Listener {
     path: String,
     sids: SharedSids,
     notices: Receiver<()>,
+    bodies: Receiver<String>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// Where a notice that was let in goes.
+#[derive(Clone)]
+struct Sinks {
+    notice: Sender<()>,
+    /// Bounded: a full channel drops the text, it never blocks the speaker's call.
+    body: SyncSender<String>,
 }
 
 /// What the accept loop shares with each connection.
@@ -292,6 +309,8 @@ impl Listener {
         let shared = Arc::new(Shared { path: path.clone(), sids: sids.clone(), busy: AtomicUsize::new(0) });
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, notices) = channel();
+        let (body_tx, bodies) = sync_channel(KEPT_BODIES);
+        let sinks = Sinks { notice: tx, body: body_tx };
         let quit = stop.clone();
         let thread = thread::spawn(move || {
             while !quit.load(Ordering::SeqCst) {
@@ -301,11 +320,11 @@ impl Listener {
                             continue; // dropped: closed without a word
                         }
                         shared.busy.fetch_add(1, Ordering::SeqCst);
-                        let (s, tx) = (shared.clone(), tx.clone());
+                        let (s, sinks) = (shared.clone(), sinks.clone());
                         thread::spawn(move || {
                             // a socket from a non-blocking listener can be non-blocking too
                             if conn.set_nonblocking(false).is_ok() {
-                                handle(conn, &s, &tx);
+                                handle(conn, &s, &sinks);
                             }
                             s.busy.fetch_sub(1, Ordering::SeqCst);
                         });
@@ -314,7 +333,7 @@ impl Listener {
                 }
             }
         });
-        Ok(Listener { ip: bind, port, path, sids, notices, stop, thread: Some(thread) })
+        Ok(Listener { ip: bind, port, path, sids, notices, bodies, stop, thread: Some(thread) })
     }
 
     /// Where the speaker is to send notices.
@@ -384,7 +403,7 @@ fn read_more(sock: &mut TcpStream, buf: &mut Vec<u8>, until: Instant) -> Option<
     }
 }
 
-fn handle(mut sock: TcpStream, s: &Shared, notify: &Sender<()>) {
+fn handle(mut sock: TcpStream, s: &Shared, sinks: &Sinks) {
     let until = Instant::now() + READ_FOR;
     let mut buf = Vec::new();
     let end = loop {
@@ -417,8 +436,7 @@ fn handle(mut sock: TcpStream, s: &Shared, notify: &Sender<()>) {
     if len > MAX_BODY {
         return reply(sock, "413 Content Too Large");
     }
-    // the body is never looked at, but it is taken before any answer, so the
-    // speaker doesn't see a reset
+    // the body is taken before any answer, so the speaker doesn't see a reset
     while buf.len() < end + 4 + len {
         if read_more(&mut sock, &mut buf, until).is_none() {
             return;
@@ -427,7 +445,9 @@ fn handle(mut sock: TcpStream, s: &Shared, notify: &Sender<()>) {
     if !s.knows(header(&head, "sid").as_deref(), until) {
         return reply(sock, "412 Precondition Failed");
     }
-    let _ = notify.send(());
+    // the text goes first, so whoever wakes on the `()` can find it
+    let _ = sinks.body.try_send(String::from_utf8_lossy(&buf[end + 4..end + 4 + len]).to_string());
+    let _ = sinks.notice.send(());
     reply(sock, "200 OK");
 }
 
@@ -473,6 +493,26 @@ mod tests {
         assert_eq!(send(at, &notify(&l, "uuid:one", "<e:propertyset/>")), "HTTP/1.1 200 OK");
         assert!(heard(&l));
         assert!(!heard(&l), "once");
+    }
+
+    #[test]
+    fn the_text_of_a_notice_comes_before_its_wake_up_and_only_for_notices_let_in() {
+        let (l, at) = up();
+        assert_eq!(send(at, &notify(&l, "uuid:stranger", "not ours")), "HTTP/1.1 412 Precondition Failed");
+        assert!(l.bodies.try_recv().is_err(), "a refused notice leaves no text");
+        assert_eq!(send(at, &notify(&l, "uuid:one", "<e:propertyset>ours</e:propertyset>")), "HTTP/1.1 200 OK");
+        assert_eq!(l.bodies.try_recv().unwrap(), "<e:propertyset>ours</e:propertyset>");
+        assert!(heard(&l));
+    }
+
+    #[test]
+    fn a_reader_that_never_looks_costs_nothing_and_keeps_the_oldest_few() {
+        let (l, at) = up();
+        for n in 0..KEPT_BODIES + 3 {
+            assert_eq!(send(at, &notify(&l, "uuid:one", &format!("n{n}"))), "HTTP/1.1 200 OK", "the speaker is never held up");
+        }
+        let kept: Vec<String> = l.bodies.try_iter().collect();
+        assert_eq!(kept, ["n0", "n1", "n2", "n3"]);
     }
 
     #[test]
