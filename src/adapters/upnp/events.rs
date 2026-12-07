@@ -49,31 +49,46 @@ fn path_of(service: EventService) -> &'static str {
 /// The speaker at `address`.
 pub struct UpnpEvents {
     speaker: String,
+    /// Our address on the network that reaches the speaker. A parameter so a
+    /// test can move the computer to another network.
+    route: Route,
 }
+
+type Route = fn(IpAddr, u16) -> R<IpAddr>;
 
 impl UpnpEvents {
     pub fn new(address: &str) -> Self {
-        UpnpEvents { speaker: address.to_string() }
+        UpnpEvents { speaker: address.to_string(), route: lan_ip_toward_ip }
+    }
+
+    /// Find our address with `route` instead of asking the system.
+    pub fn with_route(mut self, route: Route) -> Self {
+        self.route = route;
+        self
     }
 }
 
 impl Events for UpnpEvents {
-    fn subscribe(&self, services: &[EventService]) -> R<Box<dyn Subscription>> {
+    fn subscribe(&self, services: &[EventService], cancel: &AtomicBool) -> R<Box<dyn Subscription>> {
         // the name is resolved once: every later step uses this address
         let (host, port) = endpoint(&self.speaker);
         let from = speaker_ip(&self.speaker)?;
-        let ip = lan_ip_toward_ip(from, port).map_err(|e| format!("this computer has no network route to {host}: {e}"))?;
+        let ip = (self.route)(from, port).map_err(|e| format!("this computer has no network route to {host}: {e}"))?;
         let listener = Listener::start(ip, from)?;
         let mut sub = UpnpSubscription {
             at: SocketAddr::new(from, port),
             host: format!("{host}:{port}"),
+            route: self.route,
             listener,
             held: Vec::new(),
             timeout: Duration::from_secs(ASK),
             ended: false,
         };
         for &service in services {
-            // dropping `sub` on the way out lets go of what was got so far
+            // closed in the middle: dropping `sub` lets go of what was got so far
+            if cancel.load(Ordering::SeqCst) {
+                return Err("closed while subscribing".into());
+            }
             sub.subscribe(service)?;
         }
         Ok(Box::new(sub))
@@ -84,6 +99,7 @@ struct UpnpSubscription {
     at: SocketAddr,
     /// For the HOST header.
     host: String,
+    route: Route,
     listener: Listener,
     /// What the speaker gave us: one SID per service.
     held: Vec<(EventService, String)>,
@@ -123,6 +139,11 @@ impl Subscription for UpnpSubscription {
     }
 
     fn renew(&mut self) -> R<()> {
+        // The speaker keeps sending to the address we gave it. If ours has
+        // changed (another Wi-Fi), that is no use: say so, and the caller starts over.
+        if (self.route)(self.at.ip(), self.at.port())? != self.listener.ip {
+            return Err("this computer's address changed".into());
+        }
         let ask = format!("Second-{ASK}");
         let mut least: Option<Duration> = None;
         for (service, sid) in &self.held {
@@ -684,6 +705,6 @@ mod tests {
             thread::sleep(Duration::from_millis(300));
         });
         let events = UpnpEvents::new(&ok_without_sid.to_string());
-        assert!(events.subscribe(&[EventService::Transport]).is_err());
+        assert!(events.subscribe(&[EventService::Transport], &AtomicBool::new(false)).is_err());
     }
 }

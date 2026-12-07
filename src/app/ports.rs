@@ -3,6 +3,7 @@
 //! implement one; the use-case tests run against in-memory fakes.
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -74,7 +75,9 @@ pub enum EventService {
 pub trait Events: Send + Sync {
     /// Ask the speaker to send notices about these services. Fails when it
     /// can't (a firewall, say); the caller then keeps asking by itself.
-    fn subscribe(&self, services: &[EventService]) -> R<Box<dyn Subscription>>;
+    /// Once `cancel` is set it stops asking and lets go of what it was given
+    /// so far (the window was closed in the middle of it).
+    fn subscribe(&self, services: &[EventService], cancel: &AtomicBool) -> R<Box<dyn Subscription>>;
 }
 
 /// A live subscription. A notice is only a wake-up: it says that something

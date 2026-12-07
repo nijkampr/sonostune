@@ -487,7 +487,10 @@ impl FakeEvents {
 }
 
 impl Events for FakeEvents {
-    fn subscribe(&self, services: &[EventService]) -> R<Box<dyn Subscription>> {
+    fn subscribe(&self, services: &[EventService], cancel: &AtomicBool) -> R<Box<dyn Subscription>> {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("closed".into());
+        }
         let mut log = self.log.lock().unwrap();
         log.subscribes.push(services.to_vec());
         if log.refuse_subscribes > 0 {

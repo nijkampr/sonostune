@@ -28,9 +28,10 @@ const SERVICES: [EventService; 2] = [EventService::Transport, EventService::Rend
 /// Said once in the window when live updates don't work. Not a problem: the
 /// window works the same, only a little later.
 #[cfg(target_os = "macos")]
-pub const NO_LIVE: &str = "Updates every 2 seconds. Allow incoming connections for sonostune to see changes at once.";
+pub const NO_LIVE: &str =
+    "Updates every 2 seconds. To see changes at once, allow incoming connections for sonostune in System Settings, Network, Firewall.";
 #[cfg(not(target_os = "macos"))]
-pub const NO_LIVE: &str = "Updates every 2 seconds.";
+pub const NO_LIVE: &str = "Updates every 2 seconds. A firewall may be blocking updates from the speaker.";
 
 /// Time, as the use case sees it. A test moves it by hand.
 pub trait Clock: Send {
@@ -58,6 +59,8 @@ impl Clock for SystemClock {
 /// Keeps one subscription alive and says when a notice came in.
 pub struct Watcher<C: Clock> {
     events: Arc<dyn Events>,
+    /// Set when the window closes: no more asking, and no word about it.
+    cancel: Arc<AtomicBool>,
     clock: C,
     sub: Option<Box<dyn Subscription>>,
     /// When we subscribed (the first notice is due within `FIRST_NOTICE` of it).
@@ -77,8 +80,14 @@ impl<C: Clock> Watcher<C> {
     /// Subscribe. A failure is not an error: the watcher just stays in the
     /// fallback and `take_note` says so.
     pub fn start(events: Arc<dyn Events>, clock: C) -> Self {
+        Self::start_with(events, clock, Arc::default())
+    }
+
+    /// Like `start`; setting `cancel` stops a subscribe in the middle.
+    pub fn start_with(events: Arc<dyn Events>, clock: C, cancel: Arc<AtomicBool>) -> Self {
         let mut w = Watcher {
             events,
+            cancel,
             clock,
             sub: None,
             since: Duration::ZERO,
@@ -94,7 +103,7 @@ impl<C: Clock> Watcher<C> {
     }
 
     fn subscribe(&mut self) {
-        match self.events.subscribe(&SERVICES) {
+        match self.events.subscribe(&SERVICES, &self.cancel) {
             Ok(sub) => {
                 let now = self.clock.now();
                 self.since = now;
@@ -121,7 +130,7 @@ impl<C: Clock> Watcher<C> {
             sub.shutdown();
         }
         self.retry_at = Some(self.clock.now() + RETRY);
-        if !std::mem::replace(&mut self.told, true) {
+        if !self.cancel.load(Ordering::SeqCst) && !std::mem::replace(&mut self.told, true) {
             self.note = Some(NO_LIVE.to_string());
         }
     }
@@ -243,7 +252,7 @@ impl Live {
         {
             let (stop, pace, wakers) = (stop.clone(), pace.clone(), wakers.clone());
             thread::spawn(move || {
-                let mut w = Watcher::start(events, SystemClock::new());
+                let mut w = Watcher::start_with(events, SystemClock::new(), stop.clone());
                 while !stop.load(Ordering::SeqCst) {
                     let got = w.wait(Duration::from_millis(250));
                     pace.0.store(w.slow(), Ordering::SeqCst);
@@ -595,6 +604,15 @@ mod tests {
             assert!(started.elapsed() < secs(5), "never said goodbye");
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn a_subscribe_cut_short_by_closing_is_not_news() {
+        let events = FakeEvents::new(secs(600));
+        let cancel = Arc::new(AtomicBool::new(true));
+        let mut w = Watcher::start_with(Arc::new(events.clone()), FakeClock::default(), cancel);
+        assert_eq!(w.take_note(), None, "nobody is there to tell");
+        assert!(events.subscribes().is_empty());
     }
 
     #[test]

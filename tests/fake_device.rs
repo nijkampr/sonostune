@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -37,6 +38,8 @@ struct Subs {
     refuse: Vec<String>,
     /// It says yes to a SUBSCRIBE but forgets the SID.
     no_sid: bool,
+    /// How long it thinks about a SUBSCRIBE.
+    think: Duration,
 }
 
 type EventLog = Arc<Mutex<Subs>>;
@@ -88,6 +91,9 @@ impl Fake {
     /// The speaker forgets everyone (a reboot): renewals now fail with 412.
     fn forget_subs(&self) {
         self.events.lock().unwrap().live.clear();
+    }
+    fn think_for(&self, d: Duration) {
+        self.events.lock().unwrap().think = d;
     }
     fn answer_without_sid(&self) {
         self.events.lock().unwrap().no_sid = true;
@@ -178,8 +184,15 @@ fn send_notice(callback: &str, sid: &str) -> String {
 
 /// SUBSCRIBE, renew and UNSUBSCRIBE, the way a Sonos answers them.
 fn subscribe(method: &str, path: &str, h: &HashMap<String, String>, ev: &EventLog) -> String {
-    let mut ev = ev.lock().unwrap();
+    let log = ev;
+    let mut ev = log.lock().unwrap();
     ev.seen.push((method.to_string(), path.to_string(), h.clone()));
+    let think = ev.think;
+    if method == "SUBSCRIBE" && !think.is_zero() {
+        drop(ev);
+        thread::sleep(think);
+        ev = log.lock().unwrap();
+    }
     let no = |code: &str| format!("HTTP/1.1 {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     if ev.refuse.iter().any(|p| path.contains(p.as_str())) {
         return no("503 Service Unavailable");
@@ -920,7 +933,7 @@ mod live_updates {
     }
 
     fn subscribed(f: &Fake) -> Box<dyn Subscription> {
-        UpnpEvents::new(&f.addr).subscribe(&BOTH).expect("the fake takes subscriptions")
+        UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(false)).expect("the fake takes subscriptions")
     }
 
     #[derive(Clone, Default)]
@@ -1024,16 +1037,62 @@ mod live_updates {
     fn a_service_the_speaker_refuses_leaves_nothing_behind() {
         let f = Fake::start();
         f.refuse_events("RenderingControl");
-        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH).is_err());
+        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(false)).is_err());
         assert_eq!(f.live_subs(), 0, "the first one is let go again");
         assert_eq!(f.subs("UNSUBSCRIBE").len(), 1);
+    }
+
+    #[test]
+    fn closing_in_the_middle_of_subscribing_lets_go_of_what_was_granted() {
+        let f = Fake::start();
+        f.think_for(Duration::from_millis(400));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let addr = f.addr.clone();
+        let t = thread::spawn(move || UpnpEvents::new(&addr).subscribe(&BOTH, &flag).is_err());
+        while f.subs("SUBSCRIBE").is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        cancel.store(true, Ordering::SeqCst); // the window closes while the first answer is on its way
+        assert!(t.join().unwrap(), "no subscription comes out of it");
+        assert_eq!(f.subs("SUBSCRIBE").len(), 1, "the second service is never asked for");
+        assert_eq!(f.subs("UNSUBSCRIBE").len(), 1, "the first is given back");
+        assert_eq!(f.live_subs(), 0);
+    }
+
+    #[test]
+    fn a_subscribe_that_starts_after_closing_asks_for_nothing() {
+        let f = Fake::start();
+        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(true)).is_err());
+        assert!(f.subs("SUBSCRIBE").is_empty());
+    }
+
+    static MOVED: AtomicBool = AtomicBool::new(false);
+
+    fn route(speaker: std::net::IpAddr, port: u16) -> sonostune::R<std::net::IpAddr> {
+        if MOVED.load(Ordering::SeqCst) {
+            return Ok("192.0.2.77".parse().unwrap()); // another network
+        }
+        sonostune::adapters::fileserver::lan_ip_toward_ip(speaker, port)
+    }
+
+    #[test]
+    fn a_renewal_notices_that_our_address_changed_and_asks_to_start_over() {
+        let f = Fake::start();
+        let mut sub = UpnpEvents::new(&f.addr).with_route(route).subscribe(&BOTH, &AtomicBool::new(false)).unwrap();
+        sub.renew().expect("same network: a plain renewal");
+        MOVED.store(true, Ordering::SeqCst);
+        let before = f.subs("SUBSCRIBE").len();
+        assert!(sub.renew().is_err(), "the speaker would keep sending to the old address");
+        assert_eq!(f.subs("SUBSCRIBE").len(), before, "and nothing was sent to the speaker");
+        MOVED.store(false, Ordering::SeqCst);
     }
 
     #[test]
     fn a_yes_without_a_subscription_id_is_a_failure() {
         let f = Fake::start();
         f.answer_without_sid();
-        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH).is_err());
+        assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(false)).is_err());
         let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), Manual::default());
         assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
         assert_eq!(w.interval(secs(2)), secs(2));
@@ -1041,7 +1100,7 @@ mod live_updates {
 
     #[test]
     fn a_speaker_that_cannot_be_reached_is_an_error_not_a_hang() {
-        assert!(UpnpEvents::new("127.0.0.1:1").subscribe(&BOTH).is_err());
+        assert!(UpnpEvents::new("127.0.0.1:1").subscribe(&BOTH, &AtomicBool::new(false)).is_err());
     }
 
     #[test]
