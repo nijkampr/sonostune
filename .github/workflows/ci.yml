@@ -94,10 +94,14 @@ jobs:
       - name: Tests, everything on
         run: cargo test --locked --all-features
 
+      # no audio libraries, no window: what is left must still pass
+      - name: Tests, nothing on
+        run: cargo test --locked --no-default-features
+
       # every build option, smallest first so each step reuses the last one's work
       - name: Clippy, every build option
         run: |
-          for f in "--no-default-features" "--no-default-features --features measure" "--no-default-features --features gui" "--no-default-features --features spectrum" "" "--all-features"; do
+          for f in "--no-default-features" "--no-default-features --features measure" "--no-default-features --features gui" "--no-default-features --features tags" "--no-default-features --features spectrum" "" "--all-features"; do
             echo "== ${f:-default}"
             cargo clippy --locked $f --all-targets -- -D warnings
           done

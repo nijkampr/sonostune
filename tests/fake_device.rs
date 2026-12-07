@@ -20,9 +20,13 @@ use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
 use sonostune::app::live::{Clock, Watcher, NO_LIVE, SAFETY};
 use sonostune::app::playback::{self, Action};
+use sonostune::adapters::fileserver::LocalServer;
+use sonostune::adapters::tags::FileTags;
 use sonostune::app::alarms;
+use sonostune::app::queue::{self, Mode};
 use sonostune::app::sleep;
-use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription};
+use sonostune::domain::tracklist::TrackInfo;
+use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
@@ -382,6 +386,11 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "Pause" | "Next" | "Previous" | "Seek" if s.get("TrackURI").is_some_and(|u| u.starts_with("x-sonos-htastream:")) => return Err(701),
         "Pause" => put(s, "TransportState", "PAUSED_PLAYBACK".into()),
         "Next" | "Previous" => put(s, "Pressed", action.to_lowercase()),
+        "Seek" if arg("Unit")? == "TRACK_NR" => {
+            let target = arg("Target")?;
+            s.insert("QueueCalls".into(), format!("{},SeekTrack:{target}", s.get("QueueCalls").cloned().unwrap_or_default()));
+            String::new()
+        }
         "Seek" => {
             if arg("Unit")? != "REL_TIME" {
                 return Err(710);
@@ -397,6 +406,24 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             put(s, "SleepTimer", wanted)
         }
         "GetRemainingSleepTimerDuration" => format!("<RemainingSleepTimerDuration>{}</RemainingSleepTimerDuration>", get(s, "SleepTimer")?),
+        // the speaker's queue: sizes and calls are kept for the tests to read
+        "Browse" => {
+            s.insert("body:Browse".into(), body.to_string());
+            format!(
+            "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
+            s.get("QueueSize").cloned().unwrap_or_else(|| "0".into())
+            )
+        }
+        "RemoveAllTracksFromQueue" => {
+            log_queue(s, action, body, 0);
+            put(s, "QueueSize", "0".into())
+        }
+        "AddURIToQueue" | "AddMultipleURIsToQueue" => {
+            let n: usize = if action == "AddURIToQueue" { 1 } else { arg("NumberOfURIs")?.parse().map_err(|_| 402u16)? };
+            log_queue(s, action, body, n);
+            let size: usize = s.get("QueueSize").and_then(|v| v.parse().ok()).unwrap_or(0);
+            put(s, "QueueSize", (size + n).to_string())
+        }
         "ListAlarms" if s.contains_key("refuse:ListAlarms") => return Err(701),
         "ListAlarms" => format!(
             "<CurrentAlarmList>{}</CurrentAlarmList><CurrentAlarmListVersion>RINCON_FAKE01400:7</CurrentAlarmListVersion>",
@@ -469,6 +496,14 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "SetButtonLockState" => put(s, "ButtonLockState", arg("DesiredButtonLockState")?),
         _ => return Err(401),
     })
+}
+
+/// Remember a queue action: "Action:count" in order, and every body sent.
+fn log_queue(s: &mut HashMap<String, String>, action: &str, body: &str, n: usize) {
+    let calls = s.get("QueueCalls").cloned().unwrap_or_default();
+    s.insert("QueueCalls".into(), format!("{calls},{action}:{n}"));
+    let bodies = s.get("QueueBodies").cloned().unwrap_or_default();
+    s.insert("QueueBodies".into(), format!("{bodies}\n{body}"));
 }
 
 /// Where the alarm with this number sits in the fake's list.
@@ -1038,6 +1073,9 @@ mod measuring {
         fn serve_bytes(&self, _: &str, _: Vec<u8>, _: &str) -> sonostune::R<Box<dyn Served>> {
             panic!("nothing should be served")
         }
+        fn serve_list(&self, _: &[PathBuf], _: &str) -> sonostune::R<Box<dyn sonostune::app::ports::ServedList>> {
+            panic!("nothing should be served")
+        }
         fn url_prefix(&self, _: &str) -> Option<String> {
             None
         }
@@ -1095,6 +1133,199 @@ mod measuring {
         assert_eq!(e, "Couldn't check whether Fake Room is grouped with other rooms. Check the network, then try again.");
         assert_eq!(*f.store.lock().unwrap(), before);
     }
+}
+
+// the speaker's own queue, over real SOAP, with the real file server on this computer
+
+struct Songs(PathBuf);
+
+impl Songs {
+    fn new(name: &str, n: usize) -> Songs {
+        let dir = std::env::temp_dir().join(format!("sonostune-queue-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..n {
+            std::fs::write(dir.join(format!("{:02} Song {i}.mp3", i + 1)), format!("not really music {i}")).unwrap();
+        }
+        Songs(dir)
+    }
+    fn files(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().path()).collect();
+        v.sort();
+        v
+    }
+}
+
+impl Drop for Songs {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn calls(fake: &Fake) -> Vec<String> {
+    fake.get("QueueCalls").split(',').filter(|c| !c.is_empty()).map(String::from).collect()
+}
+
+/// The addresses in the first AddMultipleURIsToQueue (or the one AddURIToQueue) the speaker was sent.
+fn sent_uris(fake: &Fake) -> Vec<String> {
+    let bodies = fake.get("QueueBodies");
+    let body = bodies.split('\n').find(|b| b.contains("EnqueuedURI")).unwrap();
+    let raw = inner(body, "EnqueuedURIs").or_else(|| inner(body, "EnqueuedURI")).unwrap();
+    unescape(&raw).split(' ').map(String::from).collect()
+}
+
+/// A plain GET to our own file server, the way the speaker fetches a song.
+fn fetch(url: &str) -> (u16, Vec<u8>) {
+    let rest = url.strip_prefix("http://").unwrap();
+    let (host, path) = rest.split_once('/').unwrap();
+    let mut s = TcpStream::connect(host).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    let code = String::from_utf8_lossy(&out).split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4).unwrap_or(out.len());
+    (code, out[at..].to_vec())
+}
+
+#[test]
+fn replacing_the_queue_sends_remove_all_then_the_songs_then_the_queue_source_then_play() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("replace", 3), fake.speaker());
+    fake.set("QueueSize", "7");
+    let ask = queue::prepare(&sp, Mode::Replace, false).unwrap().expect("a question for a queue with 7 tracks");
+    let browse = fake.get("body:Browse");
+    assert!(browse.contains("<ObjectID>Q:0</ObjectID>") && browse.contains("<Filter>*</Filter>"), "the same Browse SoCo sends for the queue: {browse}");
+    assert_eq!(ask.question(), "This replaces the queue in Fake Room (7 tracks). Go on? [y/N]");
+    assert!(fake.get("QueueCalls").is_empty(), "asking changes nothing");
+
+    let player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Replace).unwrap();
+    assert_eq!(calls(&fake), ["RemoveAllTracksFromQueue:0", "AddMultipleURIsToQueue:3", "SeekTrack:1"]);
+    assert_eq!(fake.get("QueueSize"), "3");
+    assert_eq!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(player.started(), "Put 3 tracks in the queue in Fake Room and started it.");
+
+    let body = fake.get("QueueBodies");
+    assert!(body.contains("<NumberOfURIs>3</NumberOfURIs>") && body.contains("<EnqueueAsNext>0</EnqueueAsNext>"), "{body}");
+    assert!(body.contains("<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued>"), "{body}");
+    // the names the Sonos app shows come from the files (these have no tags: the file name)
+    let metas = unescape(&inner(body.split('\n').find(|b| b.contains("AddMultiple") || b.contains("EnqueuedURIs")).unwrap(), "EnqueuedURIsMetaData").unwrap());
+    assert!(metas.contains("<dc:title>01 Song 0</dc:title>") && metas.contains("<dc:title>03 Song 2</dc:title>"), "{metas}");
+
+    // the speaker can fetch each song from this computer, and only by the address it was given
+    let uris = sent_uris(&fake);
+    assert_eq!(uris.len(), 3);
+    assert_eq!(fetch(&uris[0]), (200, b"not really music 0".to_vec()));
+    assert_eq!(fetch(&uris[2]), (200, b"not really music 2".to_vec()));
+    assert_eq!(fetch(&uris[0].replace("/0.mp3", "/1.mp3")).1, b"not really music 1");
+    assert_eq!(fetch(&uris[0].replace("/0.mp3", "/9.mp3")).0, 404);
+    let token = uris[0].rsplit('/').nth(1).unwrap();
+    assert_eq!(fetch(&uris[0].replace(token, &"0".repeat(32))).0, 404);
+
+    // and stops when we do
+    drop(player);
+    let host = uris[0].strip_prefix("http://").unwrap().split('/').next().unwrap().to_string();
+    let gone = (0..50).any(|_| {
+        thread::sleep(Duration::from_millis(50));
+        TcpStream::connect(&host).is_err()
+    });
+    assert!(gone, "the file server must stop with the player");
+}
+
+#[test]
+fn songs_go_in_batches_of_sixteen() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("batches", 40), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddMultipleURIsToQueue:16", "AddMultipleURIsToQueue:16", "AddMultipleURIsToQueue:8"]);
+    assert_eq!(fake.get("QueueSize"), "40");
+
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("batches17", 17), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddMultipleURIsToQueue:16", "AddURIToQueue:1"]);
+
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("one", 1), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddURIToQueue:1"]);
+    assert!(fake.get("QueueBodies").contains("<EnqueuedURI>http://127.0.0.1:"), "{}", fake.get("QueueBodies"));
+}
+
+#[test]
+fn adding_changes_nothing_but_the_end_of_the_queue() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("add", 2), fake.speaker());
+    fake.set("QueueSize", "4");
+    fake.set("MediaURI", "x-sonos-htastream:RINCON_FAKE01400:spdif");
+    fake.set("TransportState", "PLAYING");
+    assert_eq!(queue::prepare(&sp, Mode::Add, false).unwrap(), None);
+    let player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+    assert_eq!(calls(&fake), ["AddMultipleURIsToQueue:2"], "no remove, no source change, no play");
+    assert_eq!(fake.get("QueueSize"), "6");
+    assert_eq!(fake.get("MediaURI"), "x-sonos-htastream:RINCON_FAKE01400:spdif");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(player.started(), "Added 2 tracks to the end of the queue in Fake Room. What was playing carries on.");
+}
+
+#[test]
+fn an_empty_queue_is_replaced_without_a_question() {
+    let fake = Fake::start();
+    assert_eq!(queue::prepare(&fake.speaker(), Mode::Replace, false).unwrap(), None);
+}
+
+/// Tags that try to break out of the metadata.
+struct Mischief;
+
+impl Tags for Mischief {
+    fn read(&self, _file: &std::path::Path) -> TrackInfo {
+        TrackInfo { title: "a</dc:title><evil/> & \"b\"".into(), artist: "R&B <x>".into(), album: "it's".into(), duration: Some(Duration::from_secs(61)) }
+    }
+}
+
+#[test]
+fn markup_in_a_title_is_escaped_in_the_metadata_and_again_in_the_envelope() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("escape", 1), fake.speaker());
+    let _player = queue::load(&sp, &LocalServer, &Mischief, &songs.files(), Mode::Add).unwrap();
+    let body = fake.get("QueueBodies");
+    assert!(!body.contains("<evil/>") && !body.contains("<DIDL-Lite") && !body.contains("<x>"), "raw markup reached the envelope: {body}");
+    let once = unescape(&inner(&body, "EnqueuedURIMetaData").unwrap());
+    assert!(once.starts_with("<DIDL-Lite ") && !once.contains("<evil/>") && !once.contains("<x>"), "raw markup reached the DIDL: {once}");
+    assert!(once.contains("duration=\"0:01:01\"") && once.contains("protocolInfo=\"http-get:*:audio/mpeg:*\""), "{once}");
+    // every text is back as it was written
+    let title = once.split("<dc:title>").nth(1).unwrap().split("</dc:title>").next().unwrap();
+    assert_eq!(unescape(title), "a</dc:title><evil/> & \"b\"");
+    assert!(once.contains("<dc:creator>R&amp;B &lt;x&gt;</dc:creator>"), "{once}");
+}
+
+#[test]
+fn a_speaker_that_says_no_to_the_queue_is_put_in_plain_words() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("no", 2), fake.speaker());
+    fake.set("fail:AddMultipleURIsToQueue", "1");
+    let e = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Replace).err().unwrap().to_string();
+    assert!(e.contains("emptied") && e.contains("said no to adding songs") && e.contains("Sonos app"), "{e}");
+    assert_ne!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0", "the speaker was not switched to a queue with nothing in it");
+
+    fake.unset("fail:AddMultipleURIsToQueue");
+    fake.set("fail:Browse", "1");
+    let e = queue::prepare(&sp, Mode::Replace, false).unwrap_err().to_string();
+    assert!(e.contains("Couldn't see what is in the queue") && e.contains("try again"), "{e}");
+    assert!(queue::prepare(&sp, Mode::Replace, true).unwrap().is_none(), "--yes doesn't need the size");
+}
+
+#[test]
+fn the_takeover_check_reads_the_source_over_soap() {
+    let fake = Fake::start();
+    let (songs, sp) = (Songs::new("watch", 2), fake.speaker());
+    let mut player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Replace).unwrap();
+    assert_eq!(player.poll(&sp).unwrap(), queue::QStep::Same);
+    fake.set("MediaURI", "x-sonos-spotify:abc");
+    assert_eq!(player.poll(&sp).unwrap(), queue::QStep::Same);
+    assert!(player.poll(&sp).unwrap().is_over());
+    assert_eq!(fake.get("TransportState"), "PLAYING", "their music is left alone");
 }
 
 // ---- alarms ----

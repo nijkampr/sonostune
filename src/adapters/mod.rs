@@ -6,4 +6,5 @@ pub mod fileserver;
 #[cfg(feature = "measure")]
 pub mod mic;
 pub mod store;
+pub mod tags;
 pub mod upnp;

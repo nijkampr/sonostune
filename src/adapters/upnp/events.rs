@@ -304,7 +304,7 @@ impl Listener {
         let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| format!("couldn't open a port for the speaker's notices: {e}"))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
-        let path = format!("/notify/{}", secret());
+        let path = format!("/notify/{}", secret()?);
         let sids: SharedSids = Arc::default();
         let shared = Arc::new(Shared { path: path.clone(), sids: sids.clone(), busy: AtomicUsize::new(0) });
         let stop = Arc::new(AtomicBool::new(false));

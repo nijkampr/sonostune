@@ -2,13 +2,14 @@
 //! speaker, the settings folder, the file server and the microphone each
 //! implement one; the use-case tests run against in-memory fakes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::tuning::Tuning;
+use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
 
@@ -56,6 +57,18 @@ pub trait Speaker: Send + Sync {
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
     fn sleep_timer(&self) -> R<Option<Duration>>;
+}
+
+/// A speaker's own play queue (the list the Sonos app shows).
+pub trait QueueSpeaker: Speaker {
+    /// How many tracks are in the queue now, asked fresh.
+    fn queue_size(&self) -> R<usize>;
+    /// Empty the queue. It can't be put back.
+    fn clear_queue(&self) -> R<()>;
+    /// Put these at the end of the queue, in order.
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()>;
+    /// Switch the speaker to its queue, from the first track, and play.
+    fn play_queue(&self) -> R<()>;
 }
 
 /// The alarms the speakers share. Every speaker in the house keeps the same
@@ -186,8 +199,24 @@ pub trait Served: Send {
     fn first_fetch_ms(&self) -> u64;
 }
 
+/// A list of files the speaker can fetch from us, each at its own address;
+/// serving stops when it's dropped.
+pub trait ServedList: Send {
+    /// One address per file, in the order the files were given.
+    fn urls(&self) -> &[String];
+}
+
+/// The title, artist, album and length of a song file.
+pub trait Tags: Send + Sync {
+    /// Never fails: a file with no readable tags comes back with just its name.
+    fn read(&self, file: &Path) -> TrackInfo;
+}
+
 /// The local file server.
 pub trait MediaHost: Send + Sync {
+    /// Serve every file in the list, each only at its own address (a secret
+    /// per run and the file's place in the list), for as long as the handle lives.
+    fn serve_list(&self, files: &[PathBuf], speaker: &str) -> R<Box<dyn ServedList>>;
     fn serve_file(&self, file: &Path, speaker: &str) -> R<Box<dyn Served>>;
     fn serve_bytes(&self, name: &str, bytes: Vec<u8>, speaker: &str) -> R<Box<dyn Served>>;
     /// How our own URLs start, as the speaker sees them, if we can tell.
