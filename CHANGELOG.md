@@ -12,8 +12,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### Better
 
 - **The measurement file shows the room itself.** The measurement file (a spreadsheet file, CSV) gets two new columns, `room_on_db` and `room_off_db`. The test hiss is louder in the low notes on purpose, and these columns take that out so you see the room. The old columns are unchanged and older versions still load the file.
-- **`spectrum` is lighter.** It reads at most 30 seconds of a file, so a four hour recording no longer eats gigabytes of memory.
-- **Plainer messages** for line-in and streams. If you type a time that starts with a minus, like `seek -5`, we refuse and say to use a time from the start, like `1:23`.
+- **`spectrum` is lighter.** This is the command that draws a file's sound as a moving graph in the terminal. It reads at most 30 seconds of a file, so a four hour recording no longer eats gigabytes of memory.
+- **Plainer messages** for sound coming in over a cable (line-in) and for internet radio. If you type a time that starts with a minus, like `seek -5`, we refuse and say to use a time from the start, like `1:23`.
 - **Album art is only fetched from your own network.** Art that lives on the internet shows a plain square.
 
 ### Fixed
@@ -25,7 +25,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - Releases come with `SHA256SUMS.txt` and a signed proof of where the downloads were built. The release notes now come from this file.
 - Fewer automatic test runs, and every build option is checked on Linux first.
-- The build tools are locked to exact versions.
+- The tools used to build sonostune are pinned to exact versions, so a build can be repeated.
 - A newer library for reading audio files (symphonia).
 
 ## 0.1.1 (2026-12-07)

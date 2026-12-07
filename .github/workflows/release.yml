@@ -47,13 +47,13 @@ jobs:
             echo "The tag is $TAG but Cargo.toml says version $cargo_version. Fix one of them and tag again." >&2
             exit 1
           fi
-          # at least one line of text under "## <version>", up to the next "## " heading
+          # at least one bullet ("- ") under "## <version>", up to the next "## " heading
           if ! awk -v want="$cargo_version" '
             /^## / { if (found) exit; split(substr($0, 4), a, " "); if (a[1] == want) found = 1; next }
-            found && /[^[:space:]]/ { text = 1 }
+            found && /^- / { text = 1 }
             END { exit !text }
           ' CHANGELOG.md; then
-            echo "CHANGELOG.md has no text under \"## $cargo_version\". Write it, merge it and tag again." >&2
+            echo "CHANGELOG.md has no bullet under \"## $cargo_version\". Write it, merge it and tag again." >&2
             exit 1
           fi
 

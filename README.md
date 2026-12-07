@@ -37,7 +37,14 @@ Download the file for your computer from the [latest release](https://github.com
 
 ### Checking your download
 
-From 0.2.0 on, every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. If you have the [GitHub command line](https://cli.github.com), run `gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune` (use your own file's name). What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the release page shows the same notes for that version.
+From 0.2.0 on, every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. If you have the [GitHub command line](https://cli.github.com), run `gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune` (use your own file's name).
+
+To check the fingerprint yourself, run this in the folder with the download, and compare the result with that file's line in `SHA256SUMS.txt`. The two must be the same.
+
+- **Mac and Linux:** `shasum -a 256 sonostune-linux-x86_64.tar.gz`
+- **Windows** (PowerShell): `Get-FileHash sonostune-windows.zip`
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the release page shows the same notes for that version.
 
 ### Building it yourself
 
