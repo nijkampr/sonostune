@@ -192,6 +192,8 @@ pub mod curve_csv {
 
     /// A measurement is a few kilobytes; anything much bigger is something else.
     const MAX_CSV_BYTES: u64 = 5_000_000;
+    /// A measurement has about 55 bands.
+    const MAX_BANDS: usize = 2000;
 
     pub fn to_csv(c: &Curve) -> String {
         let mut s = format!(
@@ -232,13 +234,19 @@ pub mod curve_csv {
         if size > MAX_CSV_BYTES {
             return Err(format!("{} is too big to be a sonostune measurement ({} MB). Pick another file.", path.display(), size / 1_000_000).into());
         }
-        let txt = fs::read_to_string(path).map_err(|e| {
+        let bytes = fs::read(path).map_err(|e| {
             format!("can't read the measurement {}: {e}. Check the file name (sonostune paths shows the folder), then try again.", path.display())
+        })?;
+        let txt = String::from_utf8(bytes).map_err(|_| {
+            format!("{} isn't a sonostune measurement file (it isn't a text file). Pick another file, or measure again with: sonostune measure", path.display())
         })?;
         let mut meta = HashMap::new();
         let mut header: Vec<String> = Vec::new();
         let mut bands = Vec::new();
         for (n, line) in txt.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
             if let Some(m) = line.strip_prefix("# ") {
                 if let Some((k, v)) = m.split_once('=') {
                     meta.insert(k.to_string(), v.to_string());
@@ -256,13 +264,16 @@ pub mod curve_csv {
             else {
                 continue;
             };
-            if !(hz.is_finite() && on.is_finite() && off.is_finite()) {
+            if !(hz.is_finite() && hz > 0.0 && on.is_finite() && off.is_finite()) {
                 return Err(format!(
-                    "{} has something that isn't a number in line {} (the frequency or a level). Pick another file, or measure again with: sonostune measure",
+                    "{} has something that isn't a number in line {} (the frequency, which must be above 0, or a level). Pick another file, or measure again with: sonostune measure",
                     path.display(),
                     n + 1
                 )
                 .into());
+            }
+            if bands.len() >= MAX_BANDS {
+                return Err(format!("{} has more than {MAX_BANDS} bands, which no sonostune measurement has. Pick another file.", path.display()).into());
             }
             bands.push(Band {
                 hz,
@@ -377,6 +388,30 @@ pub mod curve_csv {
                 let _ = fs::remove_file(&path);
                 assert!(err.contains(&format!("sonostune-bad-{name}")) && err.contains(&format!("line {line}")), "{err}");
             }
+        }
+
+        #[test]
+        fn zero_or_negative_frequencies_blank_lines_binary_files_and_too_many_bands() {
+            let head = "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant\n";
+            let try_load = |name: &str, bytes: Vec<u8>| {
+                let path = std::env::temp_dir().join(format!("sonostune-{name}-{}.csv", std::process::id()));
+                fs::write(&path, bytes).unwrap();
+                let r = load(&path);
+                let _ = fs::remove_file(&path);
+                r
+            };
+            let err = try_load("zero", format!("{head}\n100.0,-50,-45,-5,0,0.5,0.3,20,0\n0.0,-50,-45,-5,0,0.5,0.3,20,0\n").into_bytes()).unwrap_err().to_string();
+            assert!(err.contains("sonostune-zero") && err.contains("line 4"), "{err}");
+            let err = try_load("neg", format!("{head}-100.0,-50,-45,-5,0,0.5,0.3,20,0\n").into_bytes()).unwrap_err().to_string();
+            assert!(err.contains("line 2"), "{err}");
+            // blank lines, also before the header, are skipped
+            let ok = try_load("blank", format!("\n{head}\n100.0,-50,-45,-5,0,0.5,0.3,20,0\n\n200.0,-50,-45,-5,0,0.5,0.3,20,0\n").into_bytes()).unwrap();
+            assert_eq!(ok.bands.len(), 2);
+            let err = try_load("binary", vec![0xff, 0xfe, 0x00, 0x80]).unwrap_err().to_string();
+            assert!(err.contains("sonostune-binary") && err.contains("isn't a text file") && !err.contains("Check the file name"), "{err}");
+            let many: String = (1..=MAX_BANDS + 1).map(|i| format!("{i}.0,-50,-45,-5,0,0.5,0.3,20,0\n")).collect();
+            let err = try_load("many", format!("{head}{many}").into_bytes()).unwrap_err().to_string();
+            assert!(err.contains("more than 2000 bands"), "{err}");
         }
 
         #[test]

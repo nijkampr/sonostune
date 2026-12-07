@@ -19,7 +19,7 @@ use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
-use crate::domain::compare::{Which, WOBBLE_NOTE};
+use crate::domain::compare::{Comparison, Which, WOBBLE_NOTE};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::State;
 use crate::R;
@@ -37,6 +37,8 @@ pub struct Room {
     /// An older run to hold against the newest one (index into `curves`).
     against: Option<usize>,
     room_only: bool,
+    /// The comparison on screen, with what it was made from (choice, newest, older), so it is made once.
+    shown: Option<((usize, bool, u64, u64), Comparison)>,
     confirm: bool,
     force: bool,
     running: Option<(Instant, f64)>,
@@ -208,8 +210,12 @@ impl Room {
         let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
         ui.checkbox(&mut self.room_only, "the room itself (Trueplay off)");
         let which = if self.room_only { Which::RoomOnly } else { Which::TrueplayOn };
-        let cmp = compare_curves(old.clone(), self.curves[0].clone(), which).result;
-        plot::compare(ui, &cmp, 170.0);
+        let key = (self.against.unwrap_or(0), self.room_only, self.curves[0].when, old.when);
+        if self.shown.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.shown = Some((key, compare_curves(old.clone(), self.curves[0].clone(), which).result));
+        }
+        let Some((_, cmp)) = &self.shown else { return };
+        plot::compare(ui, cmp, 170.0);
         ui.add(egui::Label::new(RichText::new(cmp.summary()).color(PAPER)).wrap());
         if let Some(note) = cmp.overall_note() {
             ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());

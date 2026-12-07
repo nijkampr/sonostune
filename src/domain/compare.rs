@@ -12,6 +12,8 @@
 //! line, and the overall level difference (a different volume or microphone
 //! position) is taken out first, the same way the Trueplay chart does.
 
+use std::collections::HashMap;
+
 use super::measurement::{median, room_db, Band, Curve};
 
 /// What the wobble is and what the comparison can't tell, for everywhere it is shown.
@@ -69,6 +71,8 @@ pub struct Comparison {
     pub bands: Vec<BandDiff>,
     /// How much louder the whole sound is in the second measurement (not a change of the room).
     pub overall_db: f64,
+    /// Bands in both measurements that are too close to the room's own noise to judge.
+    pub too_quiet: usize,
 }
 
 /// A run of neighbouring bands that moved the same way.
@@ -88,13 +92,16 @@ pub fn counts(diff_db: f64, wobble_db: f64, snr_before: f64, snr_after: f64) -> 
 
 /// `before` and `after` are two measurements of the same room, in the order they were made.
 pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
-    let pairs: Vec<(&Band, &Band)> = before
-        .bands
-        .iter()
-        .filter_map(|b| after.bands.iter().find(|a| (a.hz / b.hz - 1.0).abs() < 0.005).map(|a| (b, a)))
-        .collect();
+    // the same band has the same centre in both files; a hundredth of an octave of slack
+    // absorbs rounding, and bands are a sixth of an octave apart
+    let key = |hz: f64| (hz.log2() * 100.0).round() as i64;
+    let usable = |b: &&Band| b.hz.is_finite() && b.hz > 0.0;
+    let later: HashMap<i64, &Band> = after.bands.iter().filter(usable).map(|a| (key(a.hz), a)).collect();
+    let mut pairs: Vec<(&Band, &Band)> = before.bands.iter().filter(usable).filter_map(|b| later.get(&key(b.hz)).map(|a| (b, *a))).collect();
+    pairs.sort_by(|x, y| x.0.hz.total_cmp(&y.0.hz));
     let mut mid: Vec<f64> = pairs.iter().filter(|(b, _)| (100.0..=10_000.0).contains(&b.hz)).map(|(b, a)| which.level(a) - which.level(b)).collect();
     let overall_db = median(&mut mid);
+    let pairs_quiet = pairs.iter().filter(|(b, a)| !(b.snr_db >= MIN_SNR_DB && a.snr_db >= MIN_SNR_DB)).count();
     let bands = pairs
         .into_iter()
         .map(|(b, a)| {
@@ -104,7 +111,8 @@ pub fn compare(before: &Curve, after: &Curve, which: Which) -> Comparison {
             BandDiff { hz: b.hz, before_db, after_db, diff_db, wobble_db, counts: counts(diff_db, wobble_db, b.snr_db, a.snr_db) }
         })
         .collect();
-    Comparison { which, bands, overall_db }
+    let too_quiet = pairs_quiet;
+    Comparison { which, bands, overall_db, too_quiet }
 }
 
 impl Comparison {
@@ -145,6 +153,17 @@ impl Comparison {
         })
     }
 
+    /// " 3 bands were too quiet to judge (...)." or nothing.
+    fn quiet_note(&self) -> String {
+        match self.too_quiet {
+            0 => String::new(),
+            n => format!(
+                " {n} {} too quiet to judge (less than {MIN_SNR_DB:.0} dB above the room's own noise).",
+                if n == 1 { "band was" } else { "bands were" }
+            ),
+        }
+    }
+
     /// One line for people.
     pub fn summary(&self) -> String {
         if self.bands.is_empty() {
@@ -155,7 +174,7 @@ impl Comparison {
         }
         let changes = self.changes();
         if changes.is_empty() {
-            return "No difference bigger than the wobble.".into();
+            return format!("No difference bigger than the wobble.{}", self.quiet_note());
         }
         let parts: Vec<String> = changes.iter().map(describe).collect();
         let list = match parts.as_slice() {
@@ -163,7 +182,7 @@ impl Comparison {
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             [] => String::new(),
         };
-        format!("{list}, and no other band differs by more than the wobble.")
+        format!("{list}, and no other band differs by more than the wobble.{}", self.quiet_note())
     }
 }
 
@@ -336,6 +355,41 @@ mod tests {
         assert!(compare(&before, &room(|_| 0.9), Which::TrueplayOn).overall_note().is_none());
         assert!(compare(&before, &room(|_| 3.0), Which::TrueplayOn).overall_note().unwrap().contains("3 dB louder"));
         assert!(compare(&room(|_| 3.0), &before, Which::TrueplayOn).overall_note().unwrap().contains("3 dB quieter"));
+    }
+
+    #[test]
+    fn bands_too_quiet_to_judge_are_counted_and_said() {
+        let before = room(|_| 0.0);
+        let mut after = room(|h| if h == 400.0 || h == 800.0 { 6.0 } else { 0.0 });
+        after.bands.iter_mut().filter(|b| b.hz == 400.0 || b.hz == 800.0).for_each(|b| b.snr_db = 3.0);
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert_eq!(c.too_quiet, 2);
+        assert_eq!(
+            c.summary(),
+            "No difference bigger than the wobble. 2 bands were too quiet to judge (less than 6 dB above the room's own noise)."
+        );
+        after.bands.iter_mut().filter(|b| b.hz == 800.0).for_each(|b| b.snr_db = 20.0);
+        let one = compare(&before, &after, Which::TrueplayOn);
+        assert!(one.summary().contains("1 band was too quiet to judge"), "{}", one.summary());
+        // and next to a real change
+        let mut loud = room(|h| if h == 63.0 { 4.0 } else { 0.0 });
+        loud.bands[3].snr_db = 1.0;
+        assert_eq!(
+            compare(&before, &loud, Which::TrueplayOn).summary(),
+            "Bass around 63 Hz is 4 dB louder, and no other band differs by more than the wobble. 1 band was too quiet to judge (less than 6 dB above the room's own noise)."
+        );
+        assert_eq!(compare(&before, &before, Which::TrueplayOn).too_quiet, 0);
+    }
+
+    #[test]
+    fn bands_are_paired_by_frequency_not_by_position() {
+        let before = room(|_| 0.0);
+        let mut after = room(|h| if h == 63.0 { 4.0 } else { 0.0 });
+        after.bands.reverse();
+        let c = compare(&before, &after, Which::TrueplayOn);
+        assert_eq!(c.bands.len(), 7);
+        assert!(c.bands.windows(2).all(|w| w[0].hz < w[1].hz));
+        assert_eq!(c.changes().len(), 1);
     }
 
     #[test]
