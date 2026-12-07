@@ -72,6 +72,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # one name for CI, whatever the job is called; the OS is in the key too
+          shared-key: ci
           # only main writes the cache, so branches don't crowd it out
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Linux packages and a fast linker
@@ -113,6 +115,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: ci
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Fast linker on Windows
         if: runner.os == 'Windows'
