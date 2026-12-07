@@ -126,6 +126,7 @@ sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune play song.flac      play a file from this computer
+sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
 sonostune compare             what changed between your two newest measurements (see below)
@@ -195,6 +196,20 @@ Sonos plays a file by fetching it from your computer over the network. For the f
 
 `sonostune play song.flac --timing` shows how many milliseconds the speaker took to start fetching.
 
+### A folder or a playlist
+
+```bash
+sonostune play ~/Music/Jazz              every song in the folder and the folders inside it
+sonostune play ~/Music/evening.m3u8      a playlist file (.m3u or .m3u8)
+sonostune play ~/Music/Jazz --shuffle    mix the order once
+```
+
+A folder plays in the order a person would sort it, so "2 song" comes before "10 song". In a playlist, paths start from the playlist's own folder, `/` and `\` both work, and `file://` addresses are fine. Lines that point to a missing file, another file type or a web address are left out, and the count is printed. If nothing is left, we say what we looked for.
+
+sonostune keeps the list on your computer and gives the speaker one file at a time. It asks the speaker once a second, and when the speaker has stopped (not paused) it starts the next track. While it runs, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C stops it too. If you pick something else in the Sonos app, the list stops and says so. Stopping in the Sonos app does not stop the list: the speaker counts that as the track ending, so the next track starts. Use `q` or Ctrl-C to stop the list, or pause to hold it. On the last track, `n` just says so and the track keeps playing. When the last track ends it says how many it played and exits.
+
+The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays. The window has no shuffle: use `--shuffle` on the command line. `--timing` only works with a single file.
+
 ---
 
 ## What's playing
@@ -244,6 +259,7 @@ In the window, a line under the room name shows who the room plays together with
 **Done**
 
 - **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Run `sonostune ungroup` first, or press **leave group** in the window.
+- **Folders and playlists.** `play` takes a folder or an `.m3u` / `.m3u8` file, with `--shuffle`, in the command line and the window ([#2](https://github.com/nijkampr/sonostune/issues/2)).
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
@@ -252,7 +268,7 @@ In the window, a line under the room name shows who the room plays together with
 **Next**
 
 - **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't ungroup and regroup by hand ([#29](https://github.com/nijkampr/sonostune/issues/29)).
-- **Playlists.** `play` takes one file at a time for now. Next comes a folder or `.m3u` playlist played track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)), then the same list loaded into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
+- **The speaker's own queue.** `play` already plays a folder or `.m3u` playlist track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)). Next comes loading the same list into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
 
 **Ideas**

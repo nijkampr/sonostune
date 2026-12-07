@@ -10,6 +10,7 @@ pub mod setting;
 pub mod sleep;
 pub mod state;
 pub mod strip;
+pub mod tracklist;
 
 #[cfg(feature = "measure")]
 pub mod compare;
