@@ -73,6 +73,38 @@ pub enum Choice {
     NoneFound,
     /// A room was asked for by name and isn't there.
     NoMatch(String, Vec<Player>),
+    /// Two or more rooms have the name that was asked for: the address or the id says which.
+    Duplicate(String, Vec<Player>),
+}
+
+/// How a room asked for by name, address or id matches the rooms found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found<'a> {
+    One(&'a Player),
+    /// Same name, different rooms.
+    Several(Vec<&'a Player>),
+    Nobody,
+}
+
+/// The room called `wanted`. An address or an id is exact, so it wins over a name; a name that two rooms
+/// share is not a match for either one, because which one answered first would decide.
+pub fn find_room<'a>(found: &'a [Player], wanted: &str) -> Found<'a> {
+    let w = wanted.trim();
+    if let Some(p) = found.iter().find(|p| p.address == w || p.uuid == w) {
+        return Found::One(p);
+    }
+    let mut named: Vec<&Player> = Vec::new();
+    for p in found.iter().filter(|p| super::rooms::same(&p.room, w)) {
+        // the same unit heard twice is one room
+        if !named.iter().any(|n| n.uuid == p.uuid) {
+            named.push(p);
+        }
+    }
+    match named.len() {
+        0 => Found::Nobody,
+        1 => Found::One(named.remove(0)),
+        _ => Found::Several(named),
+    }
 }
 
 /// Which room to control: the one asked for (by name or address), else the
@@ -80,10 +112,10 @@ pub enum Choice {
 pub fn choose(mut found: Vec<Player>, wanted: Option<&str>, last_uuid: Option<&str>) -> Choice {
     found.sort_by_key(|p| p.room.to_lowercase());
     if let Some(w) = wanted.map(str::trim).filter(|w| !w.is_empty()) {
-        let hit = found.iter().find(|p| p.room.eq_ignore_ascii_case(w) || p.address == w || p.uuid == w);
-        return match hit {
-            Some(p) => Choice::Use(p.clone()),
-            None => Choice::NoMatch(w.to_string(), found),
+        return match find_room(&found, w) {
+            Found::One(p) => Choice::Use(p.clone()),
+            Found::Several(same) => Choice::Duplicate(w.to_string(), same.into_iter().cloned().collect()),
+            Found::Nobody => Choice::NoMatch(w.to_string(), found),
         };
     }
     if let Some(p) = last_uuid.and_then(|u| found.iter().find(|p| p.uuid == u)) {
@@ -151,6 +183,19 @@ mod tests {
         assert_eq!(choose(both.clone(), Some("living room"), Some("B")), Choice::Use(p("Living Room", "AAAA")));
         assert_eq!(choose(both.clone(), Some("192.0.2.1"), None), Choice::Use(p("Kitchen", "B")));
         assert!(matches!(choose(both, Some("Garage"), None), Choice::NoMatch(w, l) if w == "Garage" && l.len() == 2));
+    }
+
+    #[test]
+    fn two_rooms_with_one_name_are_never_picked_by_luck() {
+        let (a, b) = (Player { address: "192.0.2.5".into(), uuid: "RINCON_A".into(), room: "Kitchen".into() }, Player { address: "192.0.2.6".into(), uuid: "RINCON_B".into(), room: "kitchen".into() });
+        let both = vec![a.clone(), b.clone()];
+        let flipped = vec![b.clone(), a.clone()];
+        for found in [both, flipped] {
+            assert!(matches!(choose(found.clone(), Some("KITCHEN"), None), Choice::Duplicate(w, l) if w == "KITCHEN" && l.len() == 2));
+            assert_eq!(choose(found.clone(), Some("192.0.2.6"), None), Choice::Use(b.clone()), "an address says which");
+            assert_eq!(choose(found.clone(), Some("RINCON_A"), None), Choice::Use(a.clone()), "so does an id");
+            assert_eq!(choose(found, None, Some("RINCON_B")), Choice::Use(b.clone()), "last used is by id too");
+        }
     }
 
     #[test]

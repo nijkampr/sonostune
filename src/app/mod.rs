@@ -3,6 +3,7 @@
 
 pub mod auto;
 pub mod alarms;
+pub mod coded;
 pub mod connect;
 pub mod control;
 pub mod favourites;
