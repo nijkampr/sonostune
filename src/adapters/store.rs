@@ -332,6 +332,8 @@ mod tests {
         let home = &[("HOME", "/home/x")];
         assert_eq!(platform_dir("macos", env(home)), Path::new("/home/x/Library/Application Support/sonostune"));
         assert_eq!(platform_dir("linux", env(home)), Path::new("/home/x/.config/sonostune"));
+        // "/cfg" only counts as an absolute path on Unix, where XDG applies
+        #[cfg(unix)]
         assert_eq!(platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "/cfg")])), Path::new("/cfg/sonostune"));
         assert_eq!(
             platform_dir("linux", env(&[("HOME", "/home/x"), ("XDG_CONFIG_HOME", "relative")])),
