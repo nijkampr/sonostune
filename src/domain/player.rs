@@ -1,6 +1,6 @@
 //! Players (one per room), what they are playing, and which one to control.
 
-use super::now::Source;
+use super::now::{clean_text, Source};
 
 /// The speaker that runs a room. Satellites (a sub, surrounds, the second
 /// speaker of a stereo pair) are never players here: settings go to the main
@@ -17,6 +17,17 @@ impl Player {
     /// The speaker's own TV input, as a source.
     pub fn tv_uri(&self) -> String {
         format!("x-sonos-htastream:{}:spdif", self.uuid)
+    }
+
+    /// How to name this room on the command line: in quotes, or by its address
+    /// when the name has a quote mark or hidden characters in it, which a typed
+    /// command couldn't carry.
+    pub fn room_arg(&self) -> String {
+        if self.room.contains('"') || clean_text(&self.room) != self.room {
+            clean_text(&self.address)
+        } else {
+            format!("\"{}\"", self.room)
+        }
     }
 
     /// The speaker's own play queue, as a source.

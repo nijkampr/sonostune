@@ -1,7 +1,7 @@
 //! What the now-playing strip in the window shows and which buttons it has.
 //! Pure: the window only draws what this decides.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::now::{clock, NowPlaying, Play, Source};
 
@@ -78,6 +78,100 @@ pub fn fraction(position: Option<Duration>, duration: Option<Duration>) -> Optio
 pub fn seek_target(fraction: f32, duration: Duration) -> Duration {
     let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
     Duration::from_secs_f32(duration.as_secs_f32() * f)
+}
+
+/// What identifies the track that plays: its address and its title. A drag on
+/// the bar belongs to one of these and ends when it changes. The two are kept
+/// apart, so no title can make two tracks look alike.
+pub fn track_key(n: &NowPlaying) -> (String, String) {
+    (n.uri.clone(), n.title.clone())
+}
+
+/// What the strip shows right after a seek, before the speaker confirms it:
+/// the track at that time, never past its end.
+pub fn after_seek(n: &NowPlaying, to: Duration) -> NowPlaying {
+    let at = n.duration.map_or(to, |len| to.min(len));
+    NowPlaying { position: Some(at), ..n.clone() }
+}
+
+/// How long to wait before asking again for album art that didn't arrive.
+pub const ART_RETRY_AFTER: Duration = Duration::from_secs(10);
+
+/// Album art that failed to load is asked for once more after a while, for the
+/// same address. A new address starts over.
+#[derive(Debug, Default)]
+pub struct ArtRetry {
+    failed_at: Option<Instant>,
+    retried: bool,
+}
+
+impl ArtRetry {
+    /// The address changed: the new one gets its own try and its own retry.
+    pub fn reset(&mut self) {
+        *self = ArtRetry::default();
+    }
+
+    /// The fetch for the current address failed. Only the first failure counts;
+    /// the one after the retry is final.
+    pub fn failed(&mut self, now: Instant) {
+        if !self.retried && self.failed_at.is_none() {
+            self.failed_at = Some(now);
+        }
+    }
+
+    /// True once, when it is time to ask again.
+    pub fn due(&mut self, now: Instant) -> bool {
+        match self.failed_at {
+            Some(t) if now.saturating_duration_since(t) >= ART_RETRY_AFTER => {
+                self.failed_at = None;
+                self.retried = true;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Where a line in the window's status area came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Something a person did: a button, a setting, a dropped file, a measurement.
+    Action,
+    /// The strip could not read the speaker.
+    StripRead,
+}
+
+/// A line under the controls: what happened, and where it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub result: Result<String, String>,
+    pub origin: Origin,
+}
+
+impl Status {
+    pub fn action(result: Result<String, String>) -> Status {
+        Status { result, origin: Origin::Action }
+    }
+
+    pub fn read_problem(text: &str) -> Status {
+        Status { result: Err(text.to_string()), origin: Origin::StripRead }
+    }
+}
+
+/// Show the strip's read problem in the status line, and take it back once the
+/// strip can read again. `said` is what was shown last. Only a line that came
+/// from the strip is taken back; anything else stays, whatever it says.
+pub fn show_read_problem(status: &mut Option<Status>, said: &mut Option<String>, now: Option<&str>) {
+    if now == said.as_deref() {
+        return;
+    }
+    if status.as_ref().is_some_and(|s| s.origin == Origin::StripRead) {
+        *status = None;
+    }
+    if let Some(e) = now {
+        *status = Some(Status::read_problem(e));
+    }
+    *said = now.map(str::to_string);
 }
 
 /// "1:23 / 4:56".
@@ -185,6 +279,87 @@ mod tests {
     fn times_read_like_a_player() {
         assert_eq!(times(s(83), s(296)), "1:23 / 4:56");
         assert_eq!(times(s(3723), s(7200)), "1:02:03 / 2:00:00");
+    }
+
+    #[test]
+    fn a_track_is_told_apart_by_address_and_title() {
+        let n = |uri: &str, title: &str| NowPlaying { uri: uri.into(), title: title.into(), ..Default::default() };
+        assert_eq!(track_key(&n("a", "b")), track_key(&n("a", "b")));
+        assert_ne!(track_key(&n("a", "b")), track_key(&n("a", "c")));
+        assert_ne!(track_key(&n("a", "b")), track_key(&n("x", "b")));
+        assert_ne!(track_key(&n("a\nb", "c")), track_key(&n("a", "b\nc")), "the newline in a title can't join the two");
+    }
+
+    #[test]
+    fn a_seek_shows_at_once_and_stays_inside_the_track() {
+        let n = track(Source::Queue, Play::Playing);
+        assert_eq!(after_seek(&n, s(30)).position, Some(s(30)));
+        assert_eq!(after_seek(&n, s(0)).position, Some(s(0)));
+        assert_eq!(after_seek(&n, s(9999)).position, Some(s(296)), "never past the end");
+        assert_eq!(after_seek(&n, s(30)).title, "Song", "nothing else changes");
+        let mut open = n.clone();
+        open.duration = None;
+        assert_eq!(after_seek(&open, s(9999)).position, Some(s(9999)), "no length, no limit");
+        assert_eq!(n.position, Some(s(83)), "the original is untouched");
+    }
+
+    #[test]
+    fn failed_art_is_asked_for_once_more_after_ten_seconds() {
+        let t = Instant::now();
+        let at = |secs| t + Duration::from_secs(secs);
+        let mut r = ArtRetry::default();
+        assert!(!r.due(at(100)), "nothing failed, nothing to retry");
+        r.failed(at(0));
+        assert!(!r.due(at(9)), "too soon");
+        assert!(r.due(at(10)));
+        assert!(!r.due(at(30)), "only once");
+        r.failed(at(31));
+        assert!(!r.due(at(100)), "a failed retry is final");
+    }
+
+    #[test]
+    fn a_new_art_address_gets_its_own_retry() {
+        let t = Instant::now();
+        let mut r = ArtRetry::default();
+        r.failed(t);
+        r.reset();
+        assert!(!r.due(t + Duration::from_secs(60)), "the old failure doesn't carry over");
+        r.failed(t);
+        assert!(r.due(t + ART_RETRY_AFTER));
+        r.reset();
+        r.failed(t);
+        assert!(r.due(t + ART_RETRY_AFTER), "and the new address can retry too");
+        // a clock that runs backwards never fires early or panics
+        let mut r = ArtRetry::default();
+        r.failed(t + Duration::from_secs(5));
+        assert!(!r.due(t));
+    }
+
+    #[test]
+    fn the_read_problem_comes_and_goes_without_touching_other_lines() {
+        let (mut status, mut said) = (None, None);
+        show_read_problem(&mut status, &mut said, Some("can't reach"));
+        assert_eq!(status, Some(Status::read_problem("can't reach")));
+        show_read_problem(&mut status, &mut said, None);
+        assert_eq!(status, None, "taken back once it reads again");
+        assert_eq!(said, None);
+
+        // someone's own message, with the very same words, is not taken back
+        let (mut status, mut said) = (None, None);
+        show_read_problem(&mut status, &mut said, Some("can't reach"));
+        status = Some(Status::action(Err("can't reach".into())));
+        show_read_problem(&mut status, &mut said, None);
+        assert_eq!(status, Some(Status::action(Err("can't reach".into()))), "same words, different origin");
+
+        // an action's line replaces the problem and the problem does not come back by itself
+        let (mut status, mut said) = (None, None);
+        show_read_problem(&mut status, &mut said, Some("can't reach"));
+        status = Some(Status::action(Ok("playing x".into())));
+        show_read_problem(&mut status, &mut said, Some("can't reach"));
+        assert_eq!(status, Some(Status::action(Ok("playing x".into()))));
+        // a different problem replaces the old one
+        show_read_problem(&mut status, &mut said, Some("still can't"));
+        assert_eq!(status, Some(Status::read_problem("still can't")));
     }
 
     trait TapTitle {

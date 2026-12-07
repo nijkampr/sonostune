@@ -23,6 +23,7 @@ use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpNetwork;
 use crate::app::connect::{connect, pick, Connected, NOT_FOUND};
 use crate::app::ports::Network;
+use crate::domain::strip::Status;
 use crate::domain::Player;
 use crate::R;
 use panel::{Leave, Session};
@@ -270,8 +271,8 @@ fn write_bmp(path: &std::path::Path, img: &egui::ColorImage) -> std::io::Result<
 }
 
 /// Small text under the controls; problems in full white.
-fn status_line(ui: &mut egui::Ui, status: &Option<Result<String, String>>) {
-    match status {
+fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
+    match status.as_ref().map(|s| &s.result) {
         Some(Ok(m)) => {
             ui.label(mono_sized(m, 10.5));
         }

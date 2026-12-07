@@ -37,7 +37,7 @@ pub struct Strip {
     /// Where the bar is while it is dragged.
     drag: Option<f32>,
     /// Which track the drag belongs to.
-    track: String,
+    track: (String, String),
     art: ArtCache,
 }
 
@@ -45,6 +45,7 @@ pub struct Strip {
 /// one at a time; asking for a new one while it is busy replaces the waiting one.
 struct ArtCache {
     url: Option<String>,
+    retry: strip::ArtRetry,
     texture: Option<egui::TextureHandle>,
     ask: Sender<String>,
     rx: Receiver<(String, Option<art::Picture>)>,
@@ -96,7 +97,7 @@ impl Strip {
             act_tx,
             msg_rx,
             drag: None,
-            track: String::new(),
+            track: Default::default(),
             art,
         }
     }
@@ -132,7 +133,7 @@ impl Strip {
             return;
         };
         // a drag belongs to one track, and to a bar that can be touched
-        let track = format!("{}\n{}", n.uri, n.title);
+        let track = strip::track_key(&n);
         if track != self.track || !ui.is_enabled() {
             self.drag = None;
         }
@@ -189,7 +190,7 @@ impl Strip {
     fn press(&mut self, a: Action) {
         if let (Action::Seek(to), Some(now)) = (a, self.now.as_mut()) {
             // show it at once; the next read confirms it
-            now.position = Some(to);
+            *now = strip::after_seek(now, to);
             self.read_at = Instant::now();
         }
         let _ = self.act_tx.send(a);
@@ -266,13 +267,14 @@ impl ArtCache {
                 ctx.request_repaint();
             }
         });
-        ArtCache { url: None, texture: None, ask, rx }
+        ArtCache { url: None, retry: strip::ArtRetry::default(), texture: None, ask, rx }
     }
 
     /// Keep the picture for `want`: ask for it when the address changes, take a finished one.
     fn follow(&mut self, ctx: &egui::Context, want: Option<String>) {
         if self.url != want {
             self.url = want.clone();
+            self.retry.reset();
             self.texture = None;
             if let Some(url) = want {
                 let _ = self.ask.send(url);
@@ -281,10 +283,20 @@ impl ArtCache {
         while let Ok((url, picture)) = self.rx.try_recv() {
             // a late answer for a track that has moved on is dropped
             if self.url.as_deref() == Some(url.as_str()) {
+                if picture.is_none() {
+                    // once more after a while: the speaker or the network may have been busy
+                    self.retry.failed(Instant::now());
+                    ctx.request_repaint_after(strip::ART_RETRY_AFTER);
+                }
                 self.texture = picture.map(|p| {
                     let image = egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba);
                     ctx.load_texture("now-playing-art", image, egui::TextureOptions::LINEAR)
                 });
+            }
+        }
+        if self.retry.due(Instant::now()) {
+            if let Some(url) = &self.url {
+                let _ = self.ask.send(url.clone());
             }
         }
     }
