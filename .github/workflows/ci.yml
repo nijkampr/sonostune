@@ -26,8 +26,7 @@ env:
 
 jobs:
   # Linux goes first: it's quick and plentiful, and checks every build option.
-  # macOS and Windows only start once it's green, so a broken change never
-  # waits in the macOS queue.
+  # Windows (and macOS on main) only start once it's green.
   linux:
     name: test (ubuntu-latest)
     runs-on: ubuntu-latest
@@ -61,12 +60,16 @@ jobs:
             cargo clippy --locked $f --all-targets -- -D warnings
           done
 
+  # macOS runners are scarce on GitHub, so pull requests don't wait for one:
+  # macOS runs after the merge, on every push to main (and in the release).
+  # The Mac-only code is small (the microphone, the app bundle) and gets
+  # built on a Mac every day anyway.
   test:
     needs: linux
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["windows-latest"]') || fromJSON('["macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
