@@ -34,6 +34,8 @@ use crate::domain::player::is_tv;
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
 
+use super::json;
+
 #[derive(Parser)]
 #[command(
     name = "sonostune",
@@ -48,6 +50,10 @@ pub struct Cli {
     /// sonostune uses the speaker from last time, or the only one it finds.
     #[arg(long, global = true, value_name = "ROOM")]
     room: Option<String>,
+
+    /// Print the answer as one line of JSON for scripts, and errors as JSON too. Works with the commands that show or change something once
+    #[arg(long, global = true)]
+    json: bool,
 
     #[command(subcommand)]
     command: Option<Cmd>,
@@ -324,8 +330,20 @@ enum AlarmCmd {
 }
 
 pub fn main() {
-    let cli = Cli::parse();
+    // with --json even a command line we can't read is answered in JSON; help and the version are not errors
+    let json_asked = std::env::args_os().any(|a| a == "--json");
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) if json_asked && e.use_stderr() => {
+            println!("{}", json::usage_error(&e.to_string()));
+            std::process::exit(2);
+        }
+        Err(e) => e.exit(),
+    };
     let room = cli.room.clone();
+    if cli.json {
+        return main_json(cli.command, room.as_deref());
+    }
     match cli.command {
         None | Some(Cmd::Window) => open_window(room),
         Some(cmd) => {
@@ -456,11 +474,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         #[cfg(feature = "measure")]
         Cmd::Compare { before, after, room_only, explain } => {
-            let files = match (before, after) {
-                (Some(a), Some(b)) => Some((a, b)),
-                (None, None) => None,
-                _ => return Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
-            };
+            let files = compare_files(before, after)?;
             print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
         }
 
@@ -602,6 +616,174 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
     Ok(())
 }
 
+/// The two files given to `compare`, or none to compare the newest two.
+#[cfg(feature = "measure")]
+fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(PathBuf, PathBuf)>> {
+    match (before, after) {
+        (Some(a), Some(b)) => Ok(Some((a, b))),
+        (None, None) => Ok(None),
+        _ => Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
+    }
+}
+
+// ------------------------------------------------------------------ --json
+
+/// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
+fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
+    match cmd {
+        Cmd::Watch { .. } => Some("watch"),
+        Cmd::Paths => Some("paths"),
+        Cmd::Play { .. } => Some("play"),
+        Cmd::Serve { .. } => Some("serve"),
+        Cmd::Say { .. } => Some("say"),
+        Cmd::Tuning { .. } => Some("tuning"),
+        Cmd::Auto { cmd: None } => Some("auto"),
+        Cmd::Window => Some("window"),
+        #[cfg(feature = "measure")]
+        Cmd::Measure { .. } => Some("measure"),
+        #[cfg(feature = "spectrum")]
+        Cmd::Spectrum { .. } => Some("spectrum"),
+        _ => None,
+    }
+}
+
+/// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
+fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
+    let out = match cmd {
+        None => Err(json::error("--json needs a command.", "Say what to show, for example: sonostune --json status")),
+        Some(cmd) => match not_for_json(&cmd) {
+            Some(name) => Err(json::not_for_json(name)),
+            None => json_answer(cmd, room).map_err(|e| json::error_from(&e.to_string())),
+        },
+    };
+    match out {
+        Ok(line) => println!("{line}"),
+        Err(line) => {
+            println!("{line}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Show one setting, or change it, as JSON.
+fn json_setting(room: Option<&str>, store: &FileStore, s: Setting, value: Option<String>) -> R<String> {
+    let sp = speaker(room)?;
+    Ok(match value {
+        None => json::setting(s, &sp.read()?),
+        Some(raw) => json::ok(&control::change(&sp, store, s, s.parse(&raw)?, true)?),
+    })
+}
+
+/// The same commands as `run`, answered as JSON. The answer comes from the same use case; only the printing differs.
+fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
+    let store = FileStore::open();
+    Ok(match cmd {
+        Cmd::Rooms => {
+            let found = UpnpNetwork.find()?;
+            if found.is_empty() {
+                return Err(NOT_FOUND.into());
+            }
+            json::rooms(&found, store.remembered().map(|p| p.uuid).as_deref())
+        }
+        Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
+            Connected::Ready(p) => json::ok(&format!("sonostune now controls {} ({})", p.room, p.address)),
+            Connected::Pick(list) => return Err(pick_message(&list).into()),
+        },
+        Cmd::Status => {
+            let sp = speaker(room)?;
+            json::status(sp.player(), &sp.read()?)
+        }
+
+        Cmd::Volume { value } => json_setting(room, &store, Setting::Volume, value)?,
+        Cmd::Bass { value } => json_setting(room, &store, Setting::Bass, value)?,
+        Cmd::Treble { value } => json_setting(room, &store, Setting::Treble, value)?,
+        Cmd::Sub { value } => json_setting(room, &store, Setting::Sub, value)?,
+        Cmd::Surround { value } => json_setting(room, &store, Setting::Surround, value)?,
+        Cmd::Height { value } => json_setting(room, &store, Setting::Height, value)?,
+        Cmd::Loudness { value } => json_setting(room, &store, Setting::Loudness, value)?,
+        Cmd::Night { value } => json_setting(room, &store, Setting::Night, value)?,
+        Cmd::Speech { value } => json_setting(room, &store, Setting::Speech, value)?,
+        Cmd::Light { value } => json_setting(room, &store, Setting::Light, value)?,
+        Cmd::Lock { value } => json_setting(room, &store, Setting::Lock, value)?,
+        Cmd::Trueplay { value } => json_setting(room, &store, Setting::Trueplay, value)?,
+        Cmd::TvVolume { value } => json_setting(room, &store, Setting::TvVolume, Some(value))?,
+        Cmd::Tv => json::ok(&control::select_tv(&speaker(room)?)?),
+
+        Cmd::Film => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
+        Cmd::Music => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
+        Cmd::Late => json::ok(&control::apply_profile(&speaker(room)?, &store, "late")?),
+        Cmd::Party => json::ok(&control::apply_profile(&speaker(room)?, &store, "party")?),
+        Cmd::Profile { name } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Save { name } => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Profiles => json::profiles(&control::profiles(&store)),
+        Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
+
+        #[cfg(feature = "measure")]
+        Cmd::Compare { before, after, room_only, .. } => {
+            use crate::app::compare::compare_saved;
+            use crate::domain::compare::Which;
+            let files = compare_files(before, after)?;
+            let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
+            json::compare(&compare_saved(&store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?)
+        }
+
+        Cmd::Now => {
+            let sp = speaker(room)?;
+            json::now(sp.player(), &playback::now(&sp, ours(&sp).as_deref())?)
+        }
+        Cmd::Pause => json::ok(&act(room, Action::Pause)?),
+        Cmd::Resume => json::ok(&act(room, Action::Resume)?),
+        Cmd::Next => json::ok(&act(room, Action::Next)?),
+        Cmd::Previous => json::ok(&act(room, Action::Previous)?),
+        Cmd::Seek { time } => json::ok(&act(room, Action::Seek(seek_time(&time)?))?),
+
+        Cmd::Group { other_room } => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+            json::ok(&grouping::group(&sp, &rooms, &other_room)?)
+        }
+        Cmd::Ungroup => json::ok(&grouping::ungroup(&speaker(room)?)?),
+        Cmd::Sleep { time } => {
+            let sp = speaker(room)?;
+            match time {
+                Some(t) => json::ok(&sleep::set(&sp, crate::domain::sleep::parse(&t)?)?),
+                None => json::sleep(sleep::remaining(&sp)?),
+            }
+        }
+
+        Cmd::Auto { cmd } => match cmd {
+            Some(AutoCmd::Add { rule }) => json::ok(&auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
+            Some(AutoCmd::Remove { number }) => json::ok(&auto::remove(&store, &number)?),
+            Some(AutoCmd::List) => {
+                let file = store.load_auto()?;
+                let caps = speaker(room).ok().and_then(|sp| sp.read().ok()).map(|st| st.caps);
+                json::auto_rules(&file, caps.as_ref())
+            }
+            None => return Err("--json doesn't work with auto on its own".into()),
+        },
+        Cmd::Alarm { action } => {
+            let sp = speaker(room)?;
+            match action.unwrap_or(AlarmCmd::List) {
+                AlarmCmd::List => json::alarms(&alarms::list(&sp, sp.player())?, sp.player()),
+                AlarmCmd::Add { time, days, volume } => {
+                    let (time, days, volume) = (TimeOfDay::parse_typed(&time)?, Recurrence::parse_typed(&days)?, parse_volume(&volume)?);
+                    json::ok(&alarms::add(&sp, sp.player(), time, &days, volume)?)
+                }
+                AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
+                AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::Remove { id } => json::ok(&alarms::remove(&sp, &id)?),
+            }
+        }
+
+        Cmd::Favourites => json::favourites(&favourites::favourites(&speaker(room)?)?),
+        Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
+
+        // refused by not_for_json before this runs
+        _ => return Err("--json doesn't work with that command".into()),
+    })
+}
+
 /// The numbered list of favourites or playlists, with a hint on how to play one.
 fn library_table(list: &[Entry], noun: &str) -> String {
     if list.is_empty() {
@@ -687,10 +869,14 @@ fn ours(sp: &dyn Speaker) -> Option<String> {
 }
 
 fn do_action(room: Option<&str>, action: Action) -> R<()> {
+    println!("{}", act(room, action)?);
+    Ok(())
+}
+
+fn act(room: Option<&str>, action: Action) -> R<String> {
     let sp = speaker(room)?;
     let rooms = || UpnpNetwork.find().unwrap_or_default();
-    println!("{}", playback::act_with(&sp, ours(&sp).as_deref(), &rooms, action)?);
-    Ok(())
+    playback::act_with(&sp, ours(&sp).as_deref(), &rooms, action)
 }
 
 /// What `sonostune now` prints: only what the speaker said and the source allows.
