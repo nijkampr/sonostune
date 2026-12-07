@@ -19,12 +19,15 @@ use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
 use sonostune::app::favourites::{self, Started};
+use sonostune::app::leader::Lead;
 use sonostune::app::live::{Clock, Watcher, NO_LIVE, SAFETY};
 use sonostune::app::playback::{self, Action};
 use sonostune::adapters::fileserver::LocalServer;
 use sonostune::adapters::tags::FileTags;
 use sonostune::app::alarms;
 use sonostune::app::queue::{self, Mode};
+use sonostune::app::queue_edit;
+use sonostune::domain::playqueue::parse_block;
 use sonostune::app::sleep;
 use sonostune::domain::tracklist::TrackInfo;
 use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
@@ -277,7 +280,7 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     let body = String::from_utf8_lossy(&body).to_string();
 
     // the request line and SOAP header of each alarm call, so a test can see the control path and service used
-    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm" | "Browse" | "AddURIToQueue" | "RemoveAllTracksFromQueue") {
+    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm" | "Browse" | "AddURIToQueue" | "RemoveAllTracksFromQueue" | "RemoveTrackFromQueue" | "RemoveTrackRangeFromQueue" | "ReorderTracksInQueue" | "SaveQueue") {
         store.lock().unwrap().insert(format!("req:{action}"), format!("{} | {}", line.trim(), soap_header));
     }
     if !action.is_empty() {
@@ -355,7 +358,8 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "GetTransportInfo" => format!("<CurrentTransportState>{}</CurrentTransportState>", get(s, "TransportState")?),
         // like the real speaker: the track's DIDL is escaped once inside the reply, and its own text is escaped again inside that
         "GetPositionInfo" => format!(
-            "<Track>1</Track><TrackDuration>{}</TrackDuration><TrackMetaData>{}</TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
+            "<Track>{}</Track><TrackDuration>{}</TrackDuration><TrackMetaData>{}</TrackMetaData><TrackURI>{}</TrackURI><RelTime>{}</RelTime>",
+            s.get("Track").cloned().unwrap_or_else(|| "1".into()),
             get(s, "TrackDuration")?,
             escape(&get(s, "TrackMeta")?),
             escape(&get(s, "TrackURI")?),
@@ -393,7 +397,7 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             let log = s.entry("bodies:Browse".into()).or_default();
             log.push_str(body);
             log.push('\n');
-            if id == "Q:0" {
+            if id == "Q:0" && !s.contains_key("lib:Q:0") {
                 return Ok(format!(
                     "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
                     s.get("QueueSize").cloned().unwrap_or_else(|| "0".into())
@@ -406,7 +410,22 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             let didl = format!(
                 r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">{items}</DIDL-Lite>"#
             );
-            format!("<Result>{}</Result><NumberReturned>{}</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>", escape(&didl), page.len(), all.len())
+            format!("<Result>{}</Result><NumberReturned>{}</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>{}</UpdateID>", escape(&didl), page.len(), all.len(), s.get("QueueUpdateID").cloned().unwrap_or_else(|| "1".into()))
+        }
+        // changes to the queue go through only on the update id of the last Browse (the fake answers 701 to the rest; the real code isn't known)
+        "RemoveTrackFromQueue" | "RemoveTrackRangeFromQueue" | "ReorderTracksInQueue" => {
+            let sent = arg("UpdateID")?;
+            if s.get("QueueUpdateID").cloned().unwrap_or_else(|| "1".into()) != sent {
+                return Err(701);
+            }
+            let bodies = s.get("QueueEdits").cloned().unwrap_or_default();
+            s.insert("QueueEdits".into(), format!("{bodies}{action} {body}\n"));
+            let next: u64 = sent.parse().unwrap_or(0) + 1;
+            put(s, "QueueUpdateID", next.to_string())
+        }
+        "SaveQueue" => {
+            s.insert("body:SaveQueue".into(), body.to_string());
+            "<AssignedObjectID>SQ:9</AssignedObjectID>".to_string()
         }
         "RemoveAllTracksFromQueue" if s.contains_key("refuse:RemoveAllTracksFromQueue") => return Err(701),
         "RemoveAllTracksFromQueue" => {
@@ -2132,5 +2151,399 @@ mod tuning_save {
         let text = tuning::show(&store, &saved.path).unwrap();
         assert!(text.contains("Fake Room") && text.contains("MADE-UP-ID-1") && text.contains("2001-09-09T01:46:40Z") && text.contains("Made Up Bar"), "{text}");
         let _ = std::fs::remove_dir_all(store.dir());
+    }
+}
+
+// ---- editing the speaker's queue ----
+
+/// One track as the speaker lists it in Q:0.
+fn queue_item(n: usize, title: &str, secs: &str) -> String {
+    format!(
+        "<item id=\"Q:0/{n}\" parentID=\"Q:0\" restricted=\"true\"><res protocolInfo=\"x-file-cifs:*:audio/mpeg:*\" duration=\"{secs}\">x-file-cifs://nas/{n}.mp3</res><dc:title>{}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><dc:creator>Artist {n}</dc:creator><upnp:album>Album</upnp:album></item>",
+        escape(title)
+    )
+}
+
+fn queue_of(fake: &Fake, n: usize, update: &str) {
+    let items: Vec<String> = (1..=n).map(|i| queue_item(i, &format!("Song {i} & co"), "0:03:05")).collect();
+    fake.set("lib:Q:0", &items.join("\n"));
+    fake.set("QueueSize", &n.to_string());
+    fake.set("QueueUpdateID", update);
+}
+
+/// The arguments inside one action's envelope, as sent.
+fn args_of(action: &str, envelope: &str) -> String {
+    let open = envelope.find(&format!("<u:{action} ")).unwrap();
+    let from = open + envelope[open..].find('>').unwrap() + 1;
+    envelope[from..envelope.find(&format!("</u:{action}>")).unwrap()].to_string()
+}
+
+/// The queue changes the speaker accepted, each as "Action arguments".
+fn edits(fake: &Fake) -> Vec<String> {
+    fake.get("QueueEdits").lines().map(|l| {
+        let (action, envelope) = l.split_once(' ').unwrap();
+        format!("{action} {}", args_of(action, envelope))
+    }).collect()
+}
+
+#[test]
+fn the_queue_is_read_page_by_page_with_everything_asked_for_and_the_update_id() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 5, "7");
+    fake.set("pagemax", "2");
+    let s = queue_edit::read(&sp).unwrap();
+    assert_eq!((s.tracks.len(), s.update_id, s.current), (5, 7, None));
+    assert_eq!((s.tracks[0].title.as_str(), s.tracks[0].artist.as_str()), ("Song 1 & co", "Artist 1"));
+    assert_eq!(s.tracks[4].duration, Some(Duration::from_secs(185)));
+    let asked = fake.get("bodies:Browse");
+    let starts: Vec<&str> = asked.lines().filter_map(|b| b.split("<StartingIndex>").nth(1)).map(|r| r.split('<').next().unwrap()).collect();
+    assert_eq!(starts, ["0", "2", "4"], "asked again from where the last page ended");
+    assert!(asked.lines().all(|b| b.contains("<ObjectID>Q:0</ObjectID>") && b.contains("<Filter>*</Filter>")), "{asked}");
+}
+
+#[test]
+fn the_track_that_plays_is_marked_only_while_the_speaker_plays_from_its_queue() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 4, "1");
+    fake.set("Track", "3");
+    assert_eq!(queue_edit::read(&sp).unwrap().current, None, "the fake starts on something else");
+    fake.set("MediaURI", "x-rincon-queue:RINCON_FAKE01400#0");
+    assert_eq!(queue_edit::read(&sp).unwrap().current, Some(3));
+    fake.set("Track", "0");
+    assert_eq!(queue_edit::read(&sp).unwrap().current, None);
+}
+
+#[test]
+fn each_change_goes_out_in_the_speakers_words_with_the_update_id_of_the_last_read() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 8, "7");
+    let read = || queue_edit::read(&sp).unwrap();
+
+    queue_edit::remove(&sp, &read(), parse_block("3").unwrap()).unwrap();
+    queue_edit::remove(&sp, &read(), parse_block("2-4").unwrap()).unwrap();
+    queue_edit::move_track(&sp, &read(), 5, 2).unwrap();
+    queue_edit::move_track(&sp, &read(), 1, 8).unwrap();
+    let sent = edits(&fake);
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_eq!(sent[0], "RemoveTrackFromQueue <InstanceID>0</InstanceID><ObjectID>Q:0/3</ObjectID><UpdateID>7</UpdateID>");
+    assert_eq!(sent[1], "RemoveTrackRangeFromQueue <InstanceID>0</InstanceID><UpdateID>8</UpdateID><StartingIndex>2</StartingIndex><NumberOfTracks>3</NumberOfTracks>");
+    assert_eq!(sent[2], "ReorderTracksInQueue <InstanceID>0</InstanceID><StartingIndex>5</StartingIndex><NumberOfTracks>1</NumberOfTracks><InsertBefore>2</InsertBefore><UpdateID>9</UpdateID>");
+    assert!(sent[3].contains("<StartingIndex>1</StartingIndex>") && sent[3].contains("<InsertBefore>9</InsertBefore>") && sent[3].contains("<UpdateID>10</UpdateID>"), "{}", sent[3]);
+    assert!(sent.iter().all(|b| !b.contains("<UpdateID>0<")), "never 0: that would switch the check off");
+}
+
+#[test]
+fn a_queue_changed_in_the_sonos_app_is_refused_by_the_speaker_and_we_say_so() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 5, "7");
+    let seen = queue_edit::read(&sp).unwrap();
+    fake.set("QueueUpdateID", "8"); // someone used the Sonos app
+    for e in [queue_edit::remove(&sp, &seen, parse_block("2").unwrap()).unwrap_err(), queue_edit::move_track(&sp, &seen, 4, 1).unwrap_err()] {
+        assert_eq!(e.to_string(), "The queue changed in the Sonos app. Run sonostune queue to look again, then retry.");
+    }
+    assert!(fake.get("QueueEdits").is_empty(), "the speaker changed nothing");
+    // the speaker was sent the old number; looking again and retrying works
+    queue_edit::remove(&sp, &queue_edit::read(&sp).unwrap(), parse_block("2").unwrap()).unwrap();
+    assert!(fake.get("QueueEdits").contains("<UpdateID>8</UpdateID>"));
+}
+
+#[test]
+fn a_speaker_that_fails_for_another_reason_is_not_said_to_have_changed() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 3, "7");
+    let seen = queue_edit::read(&sp).unwrap();
+    fake.set("fail:RemoveTrackFromQueue", "1");
+    let e = queue_edit::remove(&sp, &seen, parse_block("1").unwrap()).unwrap_err().to_string();
+    assert!(e.contains("said no") && !e.contains("changed in the Sonos app") && !e.contains("HTTP"), "{e}");
+}
+
+#[test]
+fn playing_a_track_switches_to_the_queue_seeks_to_its_number_and_plays() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 6, "1");
+    let said = queue_edit::play(&sp, &queue_edit::read(&sp).unwrap(), 4).unwrap();
+    assert_eq!(said, "Playing track 4 (\"Artist 4 - Song 4 & co\") from the queue in Fake Room.");
+    assert_eq!(calls(&fake), ["SeekTrack:4"]);
+    assert_eq!(fake.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert!(fake.get("last:SetAVTransportURI").contains("x-rincon-queue:RINCON_FAKE01400#0"));
+}
+
+#[test]
+fn saving_sends_the_name_escaped_with_an_empty_object_id_and_clearing_empties() {
+    let fake = Fake::start();
+    let sp = fake.speaker();
+    queue_of(&fake, 3, "1");
+    let said = queue_edit::save(&sp, "Rock & <roll>").unwrap();
+    assert!(said.contains("(3 tracks)"), "{said}");
+    assert_eq!(args_of("SaveQueue", &fake.get("body:SaveQueue")), "<InstanceID>0</InstanceID><Title>Rock &amp; &lt;roll&gt;</Title><ObjectID></ObjectID>");
+    assert_eq!(queue_edit::emptying(&sp).unwrap().tracks, 3);
+    assert!(fake.get("QueueCalls").is_empty(), "asking changes nothing");
+    queue_edit::clear(&sp, "Fake Room").unwrap();
+    assert_eq!(calls(&fake), ["RemoveAllTracksFromQueue:0"]);
+    fake.set("lib:Q:0", ""); // the fake keeps the listed tracks apart from its count
+    assert!(queue_edit::save(&sp, "Mix").unwrap_err().to_string().contains("nothing to save"), "the queue is empty now");
+}
+
+// playing to a room that follows another: everything direct goes to the room that leads the group
+
+mod group_leader {
+    use super::*;
+    use sonostune::adapters::upnp::leading;
+    use sonostune::app::playlist::{ListPlayer, Step};
+    use std::time::Instant;
+
+    /// Fake Room follows Kitchen, which leads. `kitchen` is where Kitchen's own Location says it is (None: it says nothing).
+    fn kitchen_leads(member_addr: &str, kitchen: Option<&str>) -> String {
+        let at = kitchen.map(|a| format!(r#" Location="http://{a}/xml/device_description.xml""#)).unwrap_or_default();
+        format!(
+            r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_KITCHEN" ID="RINCON_KITCHEN:1"><ZoneGroupMember UUID="RINCON_KITCHEN"{at} ZoneName="Kitchen"/><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{member_addr}/xml/device_description.xml" ZoneName="Fake Room"><Satellite UUID="RINCON_SUB" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Fake Room" Invisible="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+        )
+    }
+
+    struct Rooms(Vec<Player>);
+    impl Network for Rooms {
+        fn find(&self) -> sonostune::R<Vec<Player>> {
+            Ok(self.0.clone())
+        }
+        fn resolve(&self, _: &str) -> sonostune::R<Player> {
+            Err("not used".into())
+        }
+    }
+
+    /// A network that must not be searched: the layout of the room itself names the leader.
+    struct NoSearch;
+    impl Network for NoSearch {
+        fn find(&self) -> sonostune::R<Vec<Player>> {
+            panic!("the layout of the room itself was enough")
+        }
+        fn resolve(&self, _: &str) -> sonostune::R<Player> {
+            panic!("not used")
+        }
+    }
+
+    /// The member's own fake, the fake that stands in for Kitchen (the leader) and the network, which is never searched
+    /// because both layouts say where Kitchen is.
+    fn grouped(leader: Fake) -> (Fake, Fake, NoSearch) {
+        let member = Fake::start();
+        for f in [&member, &leader] {
+            f.set("Layout", &kitchen_leads(&member.addr, Some(&leader.addr)));
+        }
+        (member, leader, NoSearch)
+    }
+
+    /// Like `grouped`, but the layout doesn't say where Kitchen is, so the network is searched.
+    fn grouped_unlocated(leader: Fake) -> (Fake, Fake, Rooms) {
+        let member = Fake::start();
+        let kitchen = Player { address: leader.addr.clone(), uuid: "RINCON_KITCHEN".into(), room: "Kitchen".into() };
+        for f in [&member, &leader] {
+            f.set("Layout", &kitchen_leads(&member.addr, None));
+        }
+        let rooms = Rooms(vec![member.player(), kitchen]);
+        (member, leader, rooms)
+    }
+
+    /// What was asked of the member's fake: only questions, never a change.
+    fn only_asked(f: &Fake) {
+        let acts = f.events.lock().unwrap().actions.clone();
+        assert!(acts.iter().all(|a| a.starts_with("Get")), "the member was asked to change something: {acts:?}");
+        assert_eq!(f.get("last:SetAVTransportURI"), "");
+    }
+
+    fn the_leader(rooms: &dyn Network, member: &Fake) -> (UpnpSpeaker, Lead) {
+        let (sp, lead) = leading(rooms, member.speaker()).unwrap();
+        assert_eq!(sp.player().room, "Kitchen");
+        (sp, lead)
+    }
+
+    #[test]
+    fn the_line_names_what_plays_and_the_leader_first_then_the_room_we_picked() {
+        let (member, _, rooms) = grouped(Fake::start());
+        let lead = the_leader(&rooms, &member).1;
+        assert_eq!(lead.playing("song.flac").as_deref(), Some("Playing song.flac in Kitchen and Fake Room."));
+        assert_eq!(lead.queue().as_deref(), Some("Using Kitchen's queue, because Fake Room plays together with Kitchen."));
+        only_asked(&member);
+    }
+
+    #[test]
+    fn the_leader_is_found_in_the_layout_and_the_network_is_searched_only_when_that_does_not_say() {
+        // grouped() panics if the network is searched
+        let (member, _, rooms) = grouped(Fake::start());
+        the_leader(&rooms, &member);
+        let (member, _, rooms) = grouped_unlocated(Fake::start());
+        the_leader(&rooms, &member);
+        only_asked(&member);
+    }
+
+    #[test]
+    fn a_room_that_leads_or_is_alone_keeps_its_own_speaker() {
+        let f = Fake::start();
+        let rooms = Rooms(vec![f.player()]);
+        let (sp, lead) = leading(&rooms, f.speaker()).unwrap();
+        assert_eq!((sp.player().room.as_str(), lead.playing("x")), ("Fake Room", None), "alone: nothing to say");
+        f.set("Layout", &grouped_layout(&f.addr));
+        let (sp, lead) = leading(&rooms, f.speaker()).unwrap();
+        assert_eq!((sp.player().room.as_str(), lead.playing("x").as_deref()), ("Fake Room", Some("Playing x in Fake Room and Kitchen.")), "leading a group: the whole group plays");
+        assert_eq!(lead.queue(), None);
+    }
+
+    #[test]
+    fn a_file_is_played_by_the_leader_and_the_member_stays_in_the_group() {
+        let (member, kitchen, rooms) = grouped(Fake::start());
+        let (sp, _) = the_leader(&rooms, &member);
+        let songs = Songs::new("lead-file", 1);
+        let served = sonostune::app::play::play_file(&sp, &LocalServer, &songs.files()[0]).unwrap();
+        let sent = kitchen.get("last:SetAVTransportURI");
+        assert_eq!(inner(&sent, "CurrentURI").map(|u| unescape(&u)).as_deref(), Some(served.url()));
+        assert_eq!(kitchen.get("TransportState"), "PLAYING");
+        only_asked(&member);
+        assert!(member.get("body:SetAVTransportURI").is_empty(), "no x-rincon join or leave either");
+    }
+
+    #[test]
+    fn a_list_plays_on_the_leader_and_a_takeover_is_seen_there() {
+        let (member, kitchen, rooms) = grouped(Fake::start());
+        let (sp, _) = the_leader(&rooms, &member);
+        let songs = Songs::new("lead-list", 2);
+        let (mut list, first) = ListPlayer::start(&sp, &LocalServer, songs.files(), Instant::now()).unwrap();
+        assert!(matches!(first, Step::Started { number: 1, .. }), "{first:?}");
+        assert!(kitchen.get("MediaURI").starts_with("http://"));
+        // someone picks other music on the leader; the member's own source is never looked at
+        kitchen.set("MediaURI", "x-sonos-spotify:abc");
+        kitchen.set("TransportState", "PLAYING");
+        let mut step = Step::Same;
+        for n in 0..8 {
+            step = list.poll(&sp, &LocalServer, Instant::now() + Duration::from_secs(n)).unwrap();
+            if step.is_over() {
+                break;
+            }
+        }
+        assert!(step.is_over(), "{step:?}");
+        assert_eq!(kitchen.get("MediaURI"), "x-sonos-spotify:abc", "their music is left alone");
+        only_asked(&member);
+    }
+
+    #[test]
+    fn stopping_a_list_stops_the_leader() {
+        let (member, kitchen, rooms) = grouped(Fake::start());
+        let (sp, _) = the_leader(&rooms, &member);
+        let songs = Songs::new("lead-stop", 2);
+        let (mut list, _) = ListPlayer::start(&sp, &LocalServer, songs.files(), Instant::now()).unwrap();
+        assert!(list.quit(&sp).unwrap().is_over());
+        assert_eq!(kitchen.get("TransportState"), "STOPPED");
+        only_asked(&member);
+    }
+
+    #[test]
+    fn a_radio_favourite_is_pointed_at_the_leader() {
+        let (member, kitchen, rooms) = grouped(stocked());
+        let (sp, _) = the_leader(&rooms, &member);
+        let list = favourites::favourites(&sp).unwrap();
+        assert_eq!(favourites::start(&sp, &list[0], false).unwrap(), Started::Playing);
+        let sent = kitchen.get("last:SetAVTransportURI");
+        assert_eq!(inner(&sent, "CurrentURI").map(|u| unescape(&u)).as_deref(), Some(RADIO));
+        only_asked(&member);
+    }
+
+    #[test]
+    fn a_playlist_goes_in_the_leaders_queue_and_the_question_names_the_leader() {
+        let (member, kitchen, rooms) = grouped(stocked());
+        let (sp, _) = the_leader(&rooms, &member);
+        kitchen.set("QueueSize", "5");
+        let list = favourites::favourites(&sp).unwrap();
+        let Started::Replaces(r) = favourites::start(&sp, &list[1], false).unwrap() else { panic!("five songs would go, so it must ask") };
+        assert_eq!(r.question(), "This replaces the queue in Kitchen (5 tracks). Go on? [y/N]");
+        assert_eq!(kitchen.get("cleared"), "");
+        assert_eq!(favourites::start(&sp, &list[1], true).unwrap(), Started::Playing);
+        assert_eq!(kitchen.get("cleared"), "1");
+        assert_eq!(inner(&kitchen.get("last:SetAVTransportURI"), "CurrentURI").as_deref(), Some("x-rincon-queue:RINCON_KITCHEN#0"));
+        only_asked(&member);
+    }
+
+    #[test]
+    fn a_queue_goes_to_the_leader_instead_of_being_refused() {
+        let (member, kitchen, rooms) = grouped(Fake::start());
+        // asked of the member, as before: refused, nothing sent
+        let songs = Songs::new("lead-queue", 3);
+        let e = queue::load(&member.speaker(), &LocalServer, &FileTags, &songs.files(), Mode::Replace).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains("plays together with another room"), "{e}");
+        only_asked(&member);
+        // asked of the leader: its queue, its question
+        let (sp, _) = the_leader(&rooms, &member);
+        kitchen.set("QueueSize", "7");
+        let ask = queue::prepare(&sp, Mode::Replace, false).unwrap().unwrap();
+        assert_eq!(ask.question(), "This replaces the queue in Kitchen (7 tracks). Go on? [y/N]");
+        let mut player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Replace).unwrap();
+        assert_eq!(calls(&kitchen), ["RemoveAllTracksFromQueue:0", "AddMultipleURIsToQueue:3", "SeekTrack:1"]);
+        assert_eq!(kitchen.get("MediaURI"), "x-rincon-queue:RINCON_KITCHEN#0");
+        assert_eq!(player.poll(&sp).unwrap(), queue::QStep::Same);
+        // a takeover on the leader ends the sharing; stopping would stop the leader
+        kitchen.set("MediaURI", "x-sonos-spotify:abc");
+        let mut step = queue::QStep::Same;
+        for _ in 0..4 {
+            step = player.poll(&sp).unwrap();
+        }
+        assert!(step.is_over());
+        only_asked(&member);
+    }
+
+    #[test]
+    fn adding_to_the_leaders_queue_leaves_what_plays_alone() {
+        let (member, kitchen, rooms) = grouped(Fake::start());
+        let (sp, _) = the_leader(&rooms, &member);
+        let songs = Songs::new("lead-add", 2);
+        let before = kitchen.get("MediaURI");
+        let _player = queue::load(&sp, &LocalServer, &FileTags, &songs.files(), Mode::Add).unwrap();
+        assert_eq!(calls(&kitchen), ["AddMultipleURIsToQueue:2"]);
+        assert_eq!(kitchen.get("MediaURI"), before);
+        only_asked(&member);
+    }
+
+    #[test]
+    fn a_leader_that_cannot_be_found_is_refused_and_nothing_is_sent() {
+        let (member, kitchen, _) = grouped(Fake::start());
+        // the layout has no address for Kitchen and the network doesn't know it either
+        for f in [&member, &kitchen] {
+            f.set("Layout", &kitchen_leads(&member.addr, None));
+        }
+        let nobody = Rooms(vec![member.player()]);
+        let e = leading(&nobody, member.speaker()).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains("Couldn't find the room that leads the group Fake Room is in") && e.contains("try again"), "{e}");
+        member.set("fail:GetZoneGroupState", "1");
+        let e = leading(&Rooms(vec![member.player()]), member.speaker()).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains("Couldn't check whether Fake Room plays together with another room"), "{e}");
+        only_asked(&member);
+        assert_eq!(kitchen.get("last:SetAVTransportURI"), "");
+    }
+
+    #[test]
+    fn a_member_shows_and_presses_what_the_leader_plays() {
+        let (member, kitchen, _) = grouped(Fake::start());
+        spotify_playing(&kitchen);
+        member.set("MediaURI", "x-rincon:RINCON_KITCHEN");
+        member.set("TrackURI", "x-rincon:RINCON_KITCHEN");
+        let sp = member.speaker();
+        let open = |p: Player| -> Box<dyn Speaker> { Box::new(UpnpSpeaker::new(p)) };
+        let ours = |_: &dyn Speaker| None;
+        let nobody = || -> Vec<Player> { panic!("the layout of the room itself was enough") };
+        // alone, the member has nothing to press
+        assert_eq!(playback::now(&sp, None).unwrap().source, Source::Following("RINCON_KITCHEN".into()));
+        let n = playback::now_following(&sp, &ours, &nobody, &open).unwrap();
+        assert_eq!((n.source, n.title.as_str()), (Source::Spotify, "Tom & Jerry"));
+        assert!(n.controls.pause && n.controls.next && n.controls.seek, "the window shows the buttons");
+        let said = playback::act_following(&sp, &ours, &nobody, &open, Action::Pause).unwrap();
+        assert_eq!(said, "paused Kitchen. Fake Room plays together with it.");
+        assert_eq!(kitchen.get("TransportState"), "PAUSED_PLAYBACK");
+        playback::act_following(&sp, &ours, &nobody, &open, Action::Next).unwrap();
+        assert_eq!(kitchen.get("Pressed"), "next");
+        playback::act_following(&sp, &ours, &nobody, &open, Action::Seek(Duration::from_secs(95))).unwrap();
+        assert_eq!(kitchen.get("Pressed"), "seek 0:01:35");
+        only_asked(&member);
     }
 }

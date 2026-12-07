@@ -8,9 +8,10 @@ pub mod events;
 pub mod http;
 pub mod library;
 pub mod now;
+pub mod queue;
 pub mod speaker;
 pub mod xml;
 
 pub use discovery::UpnpNetwork;
 pub use events::UpnpEvents;
-pub use speaker::UpnpSpeaker;
+pub use speaker::{leading, UpnpSpeaker};

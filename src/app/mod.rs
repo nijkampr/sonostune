@@ -6,6 +6,7 @@ pub mod alarms;
 pub mod connect;
 pub mod control;
 pub mod favourites;
+pub mod leader;
 pub mod live;
 pub mod grouping;
 pub mod play;
@@ -13,6 +14,7 @@ pub mod playlist;
 pub mod playback;
 pub mod ports;
 pub mod queue;
+pub mod queue_edit;
 pub mod sleep;
 pub mod tuning;
 

@@ -13,13 +13,16 @@ use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
 use crate::adapters::clock::LocalWall;
 use crate::adapters::tags::FileTags;
-use crate::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
+use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
 use crate::app::favourites::{self, Started};
+use crate::app::leader::Lead;
 use crate::app::{auto, control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
+use crate::app::queue_edit::{self, Snapshot};
+use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
@@ -229,6 +232,12 @@ enum Cmd {
         time: Option<String>,
     },
 
+    /// See the speaker's queue and change it: play a track, remove, move, empty, save. Alone, it lists the tracks
+    Queue {
+        #[command(subcommand)]
+        action: Option<QueueCmd>,
+    },
+
     /// Switch profiles by themselves while this runs, following your rules. Ctrl-C ends it and puts the sound back.
     Auto {
         #[command(subcommand)]
@@ -306,6 +315,54 @@ enum TuningCmd {
     Show { file: PathBuf },
 }
 
+// A minus sign stays a value in these, so our own message can explain it; "--room" is still the room.
+#[derive(Subcommand)]
+enum QueueCmd {
+    /// Show the tracks in the queue, numbered, with the one that plays marked
+    List,
+    /// Play the queue from this track on
+    Play {
+        #[arg(allow_negative_numbers = true)]
+        number: String,
+    },
+    /// Take a track out of the queue, or a block of them, for example: queue remove 4 or queue remove 4-6
+    Remove {
+        #[arg(allow_negative_numbers = true)]
+        tracks: String,
+        /// Don't ask. The tracks that go are still named
+        #[arg(long)]
+        yes: bool,
+        /// With --yes: the name of the first track you mean. If track N has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
+    },
+    /// Move a track to another place, for example: queue move 5 to 2
+    Move {
+        #[arg(num_args = 2..=3, allow_negative_numbers = true, value_names = ["FROM", "to", "TO"])]
+        words: Vec<String>,
+        /// Don't ask
+        #[arg(long)]
+        yes: bool,
+        /// With --yes: the name of the track you mean to move. If it has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
+    },
+    /// Empty the queue. It asks first, because it can't be put back
+    Clear {
+        /// Don't ask
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Keep the queue as a Sonos playlist, for example: queue save Friday night
+    Save {
+        #[arg(required = true, num_args = 1..)]
+        name: Vec<String>,
+        /// Don't ask when a playlist with this name exists (a second one is made)
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
 #[derive(Subcommand)]
 enum AlarmCmd {
     /// Show every alarm, in every room
@@ -380,6 +437,13 @@ fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
         Connected::Ready(p) => Ok(UpnpSpeaker::new(p)),
         Connected::Pick(list) => Err(pick_message(&list).into()),
     }
+}
+
+/// The speaker to ask to play something directly: the room that leads the
+/// group when the room we picked plays together with others (asking a member
+/// takes it out of the group), and the line to say when a group plays it.
+fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
+    leading(&UpnpNetwork, speaker(room)?)
 }
 
 fn pick_message(list: &[Player]) -> String {
@@ -481,9 +545,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::Now => {
             let sp = speaker(room)?;
-            let n = playback::now(&sp, ours(&sp).as_deref())?;
+            let rooms = || UpnpNetwork.find().unwrap_or_default();
+            let (n, leader) = playback::now_with_leader(&sp, &ours, &rooms, &open)?;
             println!();
             println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
+            if let Some(leader) = leader {
+                println!("  plays together with {leader}");
+            }
             for (name, val) in now_lines(&n) {
                 println!("  {name:9} {val}");
             }
@@ -528,6 +596,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 }
             );
         }
+
+        Cmd::Queue { action } => queue_command(room, queue_plan(action.unwrap_or(QueueCmd::List))?)?,
 
         Cmd::Auto { cmd } => match cmd {
             Some(AutoCmd::Add { rule }) => println!("{}", auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
@@ -583,9 +653,9 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             if shuffle {
                 return Err("--shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.".into());
             }
-            let sp = speaker(room)?;
+            let (sp, lead) = playing_speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
-            println!("playing {} on {}", name_of(&file), sp.player().room);
+            println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| format!("playing {} on {}", name_of(&file), sp.player().room)));
             println!("{}", paint.dim("Keep this window open while it plays. Ctrl-C stops it."));
             if timing {
                 let t0 = Instant::now();
@@ -640,6 +710,15 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Tuning { .. } => Some("tuning"),
         Cmd::Auto { cmd: None } => Some("auto"),
         Cmd::Window => Some("window"),
+        // only looking at the queue has a JSON answer; changes to it stay plain text
+        Cmd::Queue { action: Some(a) } => match a {
+            QueueCmd::List => None,
+            QueueCmd::Play { .. } => Some("queue play"),
+            QueueCmd::Remove { .. } => Some("queue remove"),
+            QueueCmd::Move { .. } => Some("queue move"),
+            QueueCmd::Clear { .. } => Some("queue clear"),
+            QueueCmd::Save { .. } => Some("queue save"),
+        },
         #[cfg(feature = "measure")]
         Cmd::Measure { .. } => Some("measure"),
         #[cfg(feature = "spectrum")]
@@ -791,6 +870,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             }
         }
 
+        Cmd::Queue { .. } => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
         Cmd::Favourites => json::favourites(&favourites::favourites(&speaker(room)?)?),
         Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
@@ -830,9 +910,14 @@ fn nothing_changed() {
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
 /// queue holds songs, ask first, the same way `play --queue` does.
 fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> R<()> {
-    let sp = speaker(room)?;
+    let (sp, lead) = playing_speaker(room)?;
     let (noun, list) = if favourite { ("favourite", favourites::favourites(&sp)?) } else { ("playlist", favourites::playlists(&sp)?) };
     let entry = library::pick(&list, noun, query)?;
+    if matches!(entry.how(), library::How::Queue) {
+        if let Some(note) = lead.queue() {
+            println!("{note}");
+        }
+    }
     if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
         if !ask(&replacing.question()) {
             nothing_changed();
@@ -840,7 +925,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
         }
         favourites::start(&sp, entry, true)?;
     }
-    println!("playing {} on {}", clean_text(&entry.title), sp.player().room);
+    println!("{}", lead.playing(&entry.title).unwrap_or_else(|| format!("playing {} on {}", clean_text(&entry.title), sp.player().room)));
     Ok(())
 }
 
@@ -870,6 +955,139 @@ fn alarm_table(l: &alarms::Listing) -> String {
     out
 }
 
+/// What a `queue` command asks for, read before the speaker is asked anything.
+#[derive(Debug, PartialEq, Eq)]
+enum QueuePlan {
+    List,
+    Play(usize),
+    Remove { block: Block, yes: bool, expect: Option<String> },
+    Move { from: usize, to: usize, yes: bool, expect: Option<String> },
+    Clear { yes: bool },
+    Save { name: String, yes: bool },
+}
+
+fn queue_plan(action: QueueCmd) -> R<QueuePlan> {
+    Ok(match action {
+        QueueCmd::List => QueuePlan::List,
+        QueueCmd::Play { number } => QueuePlan::Play(pq::parse_number(&number)?),
+        QueueCmd::Remove { tracks, yes, expect } => QueuePlan::Remove { block: pq::parse_block(&tracks)?, yes, expect },
+        QueueCmd::Move { words, yes, expect } => {
+            let (from, to) = pq::parse_move(&words)?;
+            QueuePlan::Move { from, to, yes, expect }
+        }
+        QueueCmd::Clear { yes } => QueuePlan::Clear { yes },
+        QueueCmd::Save { name, yes } => {
+            let name = clean_text(&name.join(" "));
+            if name.is_empty() {
+                return Err("Give the playlist a name, like: sonostune queue save \"Friday night\"".into());
+            }
+            QueuePlan::Save { name, yes }
+        }
+    })
+}
+
+/// The speaker whose queue it is: this room's, or the room that leads its group, and what to say when it is the leader's.
+fn queue_target(room: Option<&str>) -> R<(UpnpSpeaker, Option<String>)> {
+    let sp = speaker(room)?;
+    let t = queue_edit::target(&UpnpNetwork, &sp)?;
+    Ok(match t.note {
+        None => (sp, None),
+        Some(note) => (UpnpSpeaker::new(t.player), Some(note)),
+    })
+}
+
+fn queue_speaker(room: Option<&str>) -> R<UpnpSpeaker> {
+    let (sp, note) = queue_target(room)?;
+    if let Some(note) = note {
+        println!("{note}");
+    }
+    Ok(sp)
+}
+
+fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
+    let sp = queue_speaker(room)?;
+    match plan {
+        QueuePlan::List => print!("{}", queue_table(&queue_edit::read(&sp)?)),
+        QueuePlan::Play(n) => println!("{}", queue_edit::play(&sp, &queue_edit::read(&sp)?, n)?),
+        // what goes is shown and asked about first; the speaker also checks the queue is the one we read
+        QueuePlan::Remove { block, yes, expect } => {
+            let snap = queue_edit::read(&sp)?;
+            let question = queue_edit::remove_question(&snap, block)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, block.first, t)?;
+            }
+            if yes || ask(&question) {
+                println!("{}", queue_edit::remove(&sp, &snap, block)?);
+            } else {
+                declined("go ahead without asking");
+            }
+        }
+        QueuePlan::Move { from, to, yes, expect } => {
+            let snap = queue_edit::read(&sp)?;
+            let question = queue_edit::move_question(&snap, from, to)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, from, t)?;
+            }
+            if yes || ask(&question) {
+                println!("{}", queue_edit::move_track(&sp, &snap, from, to)?);
+            } else {
+                declined("go ahead without asking");
+            }
+        }
+        QueuePlan::Save { name, yes } => match queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, yes)? {
+            queue_edit::Saved::Done(said) => println!("{said}"),
+            queue_edit::Saved::NameTaken(question) => {
+                if ask(&question) {
+                    if let queue_edit::Saved::Done(said) = queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, true)? {
+                        println!("{said}");
+                    }
+                } else {
+                    declined("save a second one without asking");
+                }
+            }
+        },
+        QueuePlan::Clear { yes } => {
+            let e = queue_edit::emptying(&sp)?;
+            if e.tracks == 0 {
+                println!("The queue in {} is already empty.", e.room);
+            } else if yes || ask(&e.question()) {
+                println!("{}", queue_edit::clear(&sp, &e.room)?);
+            } else {
+                declined("empty the queue without asking");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The question was not answered with yes. In a script (a pipe) nobody could answer, so say how to.
+fn declined(what: &str) {
+    println!("Nothing changed.");
+    if !std::io::stdin().is_terminal() {
+        println!("Add --yes to {what}.");
+    }
+}
+
+/// The queue as lines of text: the number, a marker on the track that plays, the track and its length.
+fn queue_table(s: &Snapshot) -> String {
+    if s.tracks.is_empty() {
+        return format!("The queue in {} is empty.\nPut songs in it with: sonostune play <folder> --queue\n", s.room);
+    }
+    let w = s.tracks.len().to_string().len();
+    let mut out = format!("  Queue in {}: {}\n\n", s.room, pq::tracks(s.tracks.len()));
+    for (i, t) in s.tracks.iter().enumerate() {
+        let mark = if s.current == Some(i + 1) { '>' } else { ' ' };
+        let len = pq::length(t);
+        let len = if len.is_empty() { len } else { format!("  {len}") };
+        out += &format!("{mark} {:>w$}  {}{len}\n", i + 1, pq::label(t));
+    }
+    if s.current.is_some() {
+        out += "\n  > is playing.";
+    }
+    out += "\n  Change it with: sonostune queue play <number>, remove <number or 3-5>, move <number> to <place>, clear, save <name>\n";
+    out
+}
+
 /// The time `seek` was given, or a sentence on what to type instead.
 fn seek_time(text: &str) -> R<Duration> {
     if text.trim_start().starts_with('-') {
@@ -891,7 +1109,12 @@ fn do_action(room: Option<&str>, action: Action) -> R<()> {
 fn act(room: Option<&str>, action: Action) -> R<String> {
     let sp = speaker(room)?;
     let rooms = || UpnpNetwork.find().unwrap_or_default();
-    playback::act_with(&sp, ours(&sp).as_deref(), &rooms, action)
+    playback::act_following(&sp, &ours, &rooms, &open, action)
+}
+
+/// The speaker of another room, for what a room that plays together with it shows and does.
+fn open(p: Player) -> Box<dyn Speaker> {
+    Box::new(UpnpSpeaker::new(p))
 }
 
 /// What `sonostune now` prints: only what the speaker said and the source allows.
@@ -1036,8 +1259,9 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
 fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R<()> {
     let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
     let found = playlist::load(path, seed)?;
-    let sp = speaker(room)?;
-    println!("{} to play on {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    let (sp, lead) = playing_speaker(room)?;
+    let shown = name_of(path);
+    println!("{} to play{}{}", plural(found.tracks.len(), "track"), at(&sp, lead.playing(&shown)), if shuffle { " (shuffled)" } else { "" });
     if let Some(left) = found.left_out() {
         println!("{left}");
     }
@@ -1104,8 +1328,11 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
     } else {
         playlist::load(path, seed)?
     };
-    let sp = speaker(room)?;
+    let (sp, lead) = playing_speaker(room)?;
     println!("{} for the queue in {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(line) = lead.queue().or_else(|| lead.playing(&name_of(path))) {
+        println!("{line}");
+    }
     if let Some(left) = found.left_out() {
         println!("{left}");
     }
@@ -1154,6 +1381,14 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
     }
 }
 
+/// " on Kitchen", or when a group plays it, the sentence that names the rooms.
+fn at(sp: &UpnpSpeaker, together: Option<String>) -> String {
+    match together {
+        Some(t) => format!(". {t}"),
+        None => format!(" on {}", sp.player().room),
+    }
+}
+
 fn plural(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
@@ -1179,11 +1414,11 @@ fn say(room: Option<&str>, text: &str) -> R<()> {
         Ok(_) => return Err("macOS couldn't turn that text into speech".into()),
         Err(_) => return Err("this needs the macOS `say` command, so it only works on a Mac".into()),
     }
-    let sp = speaker(room)?;
+    let (sp, lead) = playing_speaker(room)?;
     let before = sp.media().ok();
     let served = play_file(&sp, &LocalServer, &aiff);
     let result = served.map(|served| {
-        println!("speaking on {}", sp.player().room);
+        println!("{}", lead.playing("").map(|t| t.replacen("Playing", "Speaking", 1)).unwrap_or_else(|| format!("speaking on {}", sp.player().room)));
         let t0 = Instant::now();
         let mut started = false;
         while t0.elapsed() < Duration::from_secs(120) {
@@ -1885,5 +2120,61 @@ mod tests {
         assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
         let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1 });
         assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
+    }
+
+    #[test]
+    fn queue_commands_parse_and_numbers_are_read_before_the_speaker_is_asked() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let plan = |args: &[&str]| -> R<QueuePlan> {
+            match Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap().command {
+                Some(Cmd::Queue { action }) => queue_plan(action.unwrap_or(QueueCmd::List)),
+                _ => panic!("not a queue command"),
+            }
+        };
+        assert_eq!(plan(&["queue"]).unwrap(), QueuePlan::List);
+        assert_eq!(plan(&["queue", "list"]).unwrap(), QueuePlan::List);
+        assert_eq!(plan(&["queue", "play", "4"]).unwrap(), QueuePlan::Play(4));
+        assert_eq!(plan(&["queue", "remove", "4"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "remove", "4-6"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 6 }, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "move", "5", "to", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "move", "5", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "remove", "4", "--yes", "--expect", "So What"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: true, expect: Some("So What".into()) });
+        assert_eq!(plan(&["queue", "move", "5", "to", "2", "--yes", "--expect", "Blue"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: true, expect: Some("Blue".into()) });
+        assert!(Cli::try_parse_from(["sonostune", "queue", "remove", "4", "--expect", "x"]).is_err(), "--expect goes with --yes");
+        assert_eq!(plan(&["queue", "clear"]).unwrap(), QueuePlan::Clear { yes: false });
+        assert_eq!(plan(&["queue", "clear", "--yes"]).unwrap(), QueuePlan::Clear { yes: true });
+        assert_eq!(plan(&["queue", "save", "Friday", "night"]).unwrap(), QueuePlan::Save { name: "Friday night".into(), yes: false });
+        assert_eq!(plan(&["queue", "save", "Mix"]).unwrap(), QueuePlan::Save { name: "Mix".into(), yes: false });
+        // our own sentence for a number that can't be a track, not clap's
+        assert!(plan(&["queue", "play", "-2"]).unwrap_err().to_string().contains("Couldn't read \"-2\""));
+        assert!(plan(&["queue", "play", "0"]).unwrap_err().to_string().starts_with("Track numbers start at 1"));
+        assert!(plan(&["queue", "remove", "5-3"]).unwrap_err().to_string().contains("like 3-5"));
+        assert!(plan(&["queue", "move", "5", "into", "2"]).unwrap_err().to_string().contains("queue move 5 to 2"));
+        assert!(plan(&["queue", "save", " "]).unwrap_err().to_string().contains("Give the playlist a name"));
+        for bad in [&["queue", "play"][..], &["queue", "remove"], &["queue", "move", "5"], &["queue", "save"], &["queue", "juggle"]] {
+            assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+        }
+        let c = Cli::try_parse_from(["sonostune", "queue", "play", "3", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"), "--room after the number is still the room");
+    }
+
+    #[test]
+    fn the_queue_reads_as_a_numbered_list_with_the_playing_track_marked() {
+        use crate::domain::tracklist::TrackInfo;
+        let t = |title: &str, artist: &str, secs: u64| TrackInfo { title: title.into(), artist: artist.into(), duration: (secs > 0).then(|| Duration::from_secs(secs)), ..Default::default() };
+        let mut tracks: Vec<TrackInfo> = (0..9).map(|i| t(&format!("Song {i}"), "", 0)).collect();
+        tracks.push(t("So What", "Miles Davis", 562));
+        let s = Snapshot { room: "Kitchen".into(), tracks, update_id: 1, current: Some(10) };
+        let out = queue_table(&s);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], "  Queue in Kitchen: 10 tracks");
+        assert_eq!(lines[2], "   1  Song 0");
+        assert_eq!(lines[11], "> 10  Miles Davis - So What  9:22");
+        assert!(out.contains("> is playing.") && out.contains("sonostune queue play"), "{out}");
+        let quiet = queue_table(&Snapshot { current: None, ..s.clone() });
+        assert!(!quiet.contains("> is playing") && !quiet.lines().any(|l| l.starts_with('>')), "{quiet}");
+        let empty = queue_table(&Snapshot { room: "Kitchen".into(), ..Default::default() });
+        assert_eq!(empty, "The queue in Kitchen is empty.\nPut songs in it with: sonostune play <folder> --queue\n");
     }
 }

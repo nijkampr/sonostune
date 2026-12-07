@@ -62,6 +62,9 @@ fn a_command_that_keeps_running_is_refused_as_json() {
         &["--json", "auto"],
         &["--json", "tuning", "save"],
         &["--json", "window"],
+        &["--json", "queue", "clear"],
+        &["--json", "queue", "remove", "1"],
+        &["--json", "queue", "play", "2"],
         &["play", "song.mp3", "--json"],
     ];
     #[cfg(feature = "measure")]

@@ -8,6 +8,7 @@
 mod alarms;
 mod favourites;
 mod panel;
+mod queue;
 #[cfg(feature = "measure")]
 mod plot;
 #[cfg(feature = "measure")]

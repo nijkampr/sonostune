@@ -129,11 +129,12 @@ sonostune auto                switch profiles by themselves, following your rule
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
 sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
 sonostune tuning show FILE    read a saved copy
-sonostune play song.flac      play a file from this computer
+sonostune play song.flac      play a file from this computer (in a group, the whole group plays it)
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
 sonostune play --favourite 2  play a favourite by number or name (also --playlist)
 sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
+sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
 sonostune say dinner is ready speak through the speaker (Mac only)
 sonostune measure             measure what Trueplay changed (see below)
 sonostune compare             what changed between your two newest measurements (see below)
@@ -227,7 +228,7 @@ sonostune play ~/Music/Jazz --queue --yes   replace without asking
 
 The speaker keeps the list, so the Sonos app shows every song with its title, artist and length (read from the file's tags, or the file name when there are none: a file without tags, and every WAV file, shows its file name). Next, previous, shuffle and repeat work from the Sonos app, the speaker's buttons and `sonostune next`. The speaker fetches each song itself, so there is no gap between tracks. `--shuffle` mixes the order once before it goes in. A single song works too.
 
-`--queue` can't put the old queue back, so it first says how many tracks it replaces and asks: "This replaces the queue in Kitchen (12 tracks). Go on? [y/N]". An empty queue gets no question, and `--yes` skips it. `--add` never asks and never changes what plays. A room that plays together with another room has no queue of its own: pick the room that leads the group, or run `sonostune ungroup`.
+`--queue` can't put the old queue back, so it first says how many tracks it replaces and asks: "This replaces the queue in Kitchen (12 tracks). Go on? [y/N]". An empty queue gets no question, and `--yes` skips it. `--add` never asks and never changes what plays. A room that plays together with another room has no queue of its own, so the queue of the room that leads the group is used. We say so ("Using Kitchen's queue, because Living Room plays together with Kitchen.") and the question names that room.
 
 The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep sonostune running while the queue plays".
 
@@ -239,6 +240,22 @@ The songs stay on your computer, so sonostune has to keep running while the queu
 After sonostune stops, the songs stay in the queue but won't play until you run the command again.
 
 The window has "queue a folder" and "add a folder to the queue" next to "play a folder". Replacing asks first in a dialog. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
+
+### Seeing and editing the queue
+
+```bash
+sonostune queue                    # the tracks, numbered, with the one that plays marked
+sonostune queue play 4             # play the queue from track 4
+sonostune queue remove 4           # take track 4 out (the numbers after it move down)
+sonostune queue remove 4-6         # take out tracks 4 to 6
+sonostune queue move 5 to 2        # put track 5 in place 2
+sonostune queue clear              # empty the queue; asks first (--yes skips the question)
+sonostune queue save Friday night  # keep the queue as a Sonos playlist
+```
+
+`queue remove` and `queue move` show which tracks they will change and ask first (`--yes` skips the question). In a script, add `--expect "Title"` to `--yes`: if the track at that number has another name, nothing changes. The speaker also checks that the queue is the one sonostune just read, so a change made in the Sonos app in that moment between reading and editing is turned down ("The queue changed in the Sonos app. Run sonostune queue to look again, then retry."). That check does not cover a queue that changed since you last ran `sonostune queue`: the numbers on your screen can be old, which is why the tracks are shown before anything is changed. Emptying and removing can't be undone, so they ask. Saving under the name of a playlist that already exists asks too, because it makes a second one with the same name. In the window, play only starts if the clicked track is still at that number. A room that plays together with another room has no queue of its own: the commands work on the queue of the room that leads the group, and say so.
+
+The window has a **queue** section: play, up, down and remove for each track, **save as playlist**, and **empty the queue** (it asks once more).
 
 ---
 
@@ -403,7 +420,7 @@ sonostune --json volume | jq .value
 {"version":1,"error":{"message":"--secs takes 2 to 60 seconds","what_to_do":"--secs takes 2 to 60 seconds"}}
 ```
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `tuning`, `measure`, `spectrum`, `auto` on its own and the window, because they keep running or ask questions, and says so in the same error shape. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `tuning`, `measure`, `spectrum`, `auto` on its own, the window and the queue changes (`queue play`, `remove`, `move`, `clear`, `save`), because they keep running, ask questions or change the queue, and those stay plain text, and says so in the same error shape. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
 
 | Command | What you get |
 | --- | --- |
@@ -413,6 +430,7 @@ sonostune --json volume | jq .value
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
+| `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
 | `auto list` | `rules`: a list of `number`, `when`, `between`, `profile`, `description`, `never_fires`, and `unreadable_lines` |
 | `sleep` (no time) | `active`, `seconds_left` |
@@ -436,6 +454,9 @@ $ sonostune --json now
 $ sonostune --json favourites
 {"version":1,"favourites":[{"number":1,"id":"FV:2/1","title":"Jazz FM","kind":"radio","artist":null,"album":null,"service":"TuneIn Radio"}]}
 
+$ sonostune --json queue
+{"version":1,"room":"Living","update_id":7,"current":2,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Other song","artist":null,"album":null,"duration_s":null}]}
+
 $ sonostune --json alarm
 {"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","volume":20,"plays":"the Sonos chime","room":"Living","this_room":true}],"unreadable":0}
 
@@ -455,6 +476,7 @@ $ sonostune --json compare
 - **`status`** has null for what this speaker doesn't have: no sub means `"sub": null`. `trueplay` is `on`, `off` or `not_tuned`. `speech_enhancement` is `off`, `low`, `med`, `high` or `max`. `transport` is `playing`, `paused`, `stopped` or `starting`. `tv_input.family` is `atmos`, `dolby`, `pcm`, `silent` or `other`.
 - **A single setting** is `available: false` with the reason in `message` when the speaker doesn't have it (no sub, no TV input). `value` is a number, `true` or `false`, or a word for speech enhancement. It is null when the speaker doesn't say. The names are `volume`, `bass`, `treble`, `loudness`, `sub`, `surround`, `height`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_volume`.
 - **`now`**: `source` is `tv`, `line_in`, `queue`, `spotify`, `radio`, `file`, `stream`, `other_room` or `nothing`. `state` is `playing`, `paused`, `stopped` or `starting`. `controls` says which of `pause`, `next`, `previous`, `seek` this source allows. A radio station has no `duration_s`.
+- **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.
 - **Alarm times** are the speaker's own clock, as in the Sonos app. `number` in `favourites` and `playlists` is what `play --favourite` takes.
 - **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `compare` is only in builds with the measuring feature, like the plain command.
 
@@ -468,10 +490,12 @@ $ sonostune --json compare
 - **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **The speaker's own queue.** `play --queue` and `--add` put a folder or playlist in the speaker's queue, so the Sonos app shows it and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
+- **Edit the speaker's queue.** See it, play a track, remove, move, empty it and save it as a Sonos playlist, from the command line and the window ([#45](https://github.com/nijkampr/sonostune/issues/45)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 - **Switch profiles by themselves.** Rules by source and time of day, in the window and with `sonostune auto` ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 - **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).
+- **Playing in a group.** A file, a folder, a favourite or a queue sent to a room that plays together with others goes to the room that leads the group, so nobody is taken out of the group. We say what plays and where: "Playing song.flac in Living Room and Kitchen." The pause, next and seek buttons, and the track shown, also work from a room that plays together with another: they go to the room that leads ([#59](https://github.com/nijkampr/sonostune/issues/59)).
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
 - **Output for scripts.** `--json` on the commands that show or change something once, with documented field names and errors in JSON too ([#47](https://github.com/nijkampr/sonostune/issues/47)). See [For scripts and home automation](#for-scripts-and-home-automation).

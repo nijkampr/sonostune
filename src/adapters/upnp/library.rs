@@ -57,7 +57,7 @@ pub fn entries(didl: &str) -> Vec<Entry> {
 }
 
 /// The <item> and <container> elements, whole, in order.
-fn blocks(didl: &str) -> Vec<&str> {
+pub(super) fn blocks(didl: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut from = 0;
     loop {
@@ -116,7 +116,7 @@ fn res(block: &str) -> Option<String> {
 
 /// A name as the speaker wrote it, with its entities (&amp;, &#39;, &#x27;) read
 /// once, in one pass: what an entity turns into is never read again.
-fn decode(raw: &str) -> String {
+pub(super) fn decode(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(i) = rest.find('&') {

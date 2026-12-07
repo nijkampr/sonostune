@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::app::alarms::Listing;
+use crate::app::queue_edit::Snapshot;
 use crate::domain::auto::AutoFile;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
@@ -104,7 +105,7 @@ pub fn usage_error(clap_message: &str) -> String {
 pub fn not_for_json(command: &str) -> String {
     error(
         &format!("--json doesn't work with {command}."),
-        &format!("{command} keeps running or needs your answers, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, alarm, auto list, sleep, compare."),
+        &format!("{command} keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare."),
     )
 }
 
@@ -365,6 +366,42 @@ pub fn favourites(list: &[Entry]) -> String {
 /// `playlists`: `number` is what `play --playlist` takes.
 pub fn playlists(list: &[Entry]) -> String {
     line(Playlists { playlists: items(list) })
+}
+
+#[derive(Serialize)]
+struct QueueTrack {
+    number: usize,
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_s: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Queue {
+    room: String,
+    update_id: u64,
+    current: Option<usize>,
+    tracks: Vec<QueueTrack>,
+}
+
+/// `queue`: the speaker's queue. `room` is the room that holds it (the leader when grouped). `update_id` is the
+/// speaker's number for this state of the queue, `current` the number of the track playing from it (null when
+/// something else plays), and `number` is what `queue play` takes.
+pub fn queue(s: &Snapshot) -> String {
+    let tracks = s
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| QueueTrack {
+            number: i + 1,
+            title: text(&t.title),
+            artist: some(&t.artist),
+            album: some(&t.album),
+            duration_s: t.duration.map(|d| d.as_secs()).filter(|s| *s > 0),
+        })
+        .collect();
+    line(Queue { room: text(&s.room), update_id: s.update_id, current: s.current, tracks })
 }
 
 #[derive(Serialize)]
@@ -629,10 +666,13 @@ mod tests {
         fail(auto::remove(&store, "9").unwrap_err());
         fail(auto::add(&store, &["radio", "late"]).unwrap_err());
         fail(grouping::group(&sp, &[], "Kitchen").unwrap_err());
+        sp.fail_queue_size(true);
+        fail(crate::app::queue_edit::read(&sp).unwrap_err());
+        sp.fail_queue_size(false);
         fail(crate::domain::sleep::parse("soon").unwrap_err().into());
         fail(TimeOfDay::parse_typed("25:00").unwrap_err().into());
 
-        assert_eq!(said.len(), 16, "one error per call above");
+        assert_eq!(said.len(), 17, "one error per call above");
         for line in &said {
             assert_error_object(line);
         }
@@ -656,7 +696,7 @@ mod tests {
     fn commands_that_keep_running_are_refused_by_name() {
         let v = assert_error_object(&not_for_json("play"));
         assert_eq!(v["error"]["message"], "--json doesn't work with play.");
-        assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("play keeps running or needs your answers, so run it without --json."));
+        assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("play keeps running, asks questions or is a change to the queue, so run it without --json."));
     }
 
     #[test]
@@ -804,6 +844,29 @@ mod tests {
         );
         assert_eq!(super::favourites(&[]), r#"{"version":1,"favourites":[]}"#);
         assert_eq!(super::playlists(&[]), r#"{"version":1,"playlists":[]}"#);
+    }
+
+    #[test]
+    fn the_queue_has_numbers_the_room_and_the_version() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(queue(&crate::app::queue_edit::read(&sp).unwrap()), format!(r#"{{"version":1,"room":"Fake Room","update_id":{},"current":null,"tracks":[]}}"#, sp.queue_update_id()));
+        sp.fill_queue(2);
+        sp.set_queue_update_id(7);
+        sp.play_from_queue_at(2);
+        assert_eq!(
+            queue(&crate::app::queue_edit::read(&sp).unwrap()),
+            r#"{"version":1,"room":"Fake Room","update_id":7,"current":2,"tracks":[{"number":1,"title":"Old 0","artist":null,"album":null,"duration_s":null},{"number":2,"title":"Old 1","artist":null,"album":null,"duration_s":null}]}"#
+        );
+        let snap = Snapshot {
+            room: "Kit\x1b[2Jchen".into(),
+            tracks: vec![crate::domain::tracklist::TrackInfo { title: "Song".into(), artist: "Band".into(), album: "Record".into(), duration: Some(Duration::from_millis(215_700)) }, crate::domain::tracklist::TrackInfo { title: "Zero".into(), duration: Some(Duration::ZERO), ..Default::default() }],
+            update_id: 3,
+            current: None,
+        };
+        assert_eq!(
+            queue(&snap),
+            r#"{"version":1,"room":"Kit[2Jchen","update_id":3,"current":null,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Zero","artist":null,"album":null,"duration_s":null}]}"#
+        );
     }
 
     #[test]
