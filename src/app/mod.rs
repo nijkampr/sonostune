@@ -3,6 +3,7 @@
 
 pub mod connect;
 pub mod control;
+pub mod live;
 pub mod grouping;
 pub mod play;
 pub mod playlist;

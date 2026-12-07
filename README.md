@@ -223,7 +223,11 @@ sonostune next           and sonostune previous (or prev)
 sonostune seek 1:23      or seek 83, in seconds
 ```
 
-A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It refreshes every 2 seconds. Album art is only fetched from your own network, so art that lives on the internet (some Spotify art) shows as a plain square.
+A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It updates at once when the speaker changes (see [Live updates](#live-updates)). Album art is only fetched from your own network, so art that lives on the internet (some Spotify art) shows as a plain square.
+
+### Live updates
+
+The window now updates at once. When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it again right away. It still checks every 10 seconds as a safety net. The first time, your Mac may ask whether sonostune may accept incoming connections. That is the speaker sending its news. Saying no is fine: the window then checks every 2 seconds like before, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
 
 ### Sleep timer
 
@@ -264,6 +268,7 @@ In the window, a line under the room name shows who the room plays together with
 - **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
+- **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 
 **Next**
 
@@ -274,7 +279,6 @@ In the window, a line under the room name shows who the room plays together with
 **Ideas**
 
 - **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
-- **Live updates.** The window and `now` change the moment the track does, instead of every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 
 **Known limitations**
 
