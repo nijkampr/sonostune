@@ -35,7 +35,7 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 
 ## Releases
 
-**Changelog rule:** a PR that changes something people can see adds its bullet under `## Unreleased` at the top of `CHANGELOG.md`. The release PR renames that heading to `## X.Y.Z (date)` and bumps `Cargo.toml`. The checks only look at the `Cargo.toml` version's heading, so an `Unreleased` section never counts as a release's notes.
+**Changelog rule:** a PR that changes something people can see adds its bullet under `## Unreleased` at the top of `CHANGELOG.md`. The release PR renames that heading to `## X.Y.Z (date)` and bumps `Cargo.toml`. The release also stops when the tag is not on main. The checks only look at the `Cargo.toml` version's heading, so an `Unreleased` section is ignored by the release checks.
 
 Pushing a tag `vX.Y.Z` (matching `version` in `Cargo.toml`) makes `.github/workflows/release.yml` build a universal Mac app, a Windows zip and a Linux tarball and publish the release. The notes are the `## X.Y.Z` section of `CHANGELOG.md`; the workflow fails if the tag and `Cargo.toml` disagree or the section is empty. The Mac app is ad-hoc signed only; the README tells users how to open it.
 

@@ -12,7 +12,7 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
   exit 2
 fi
 version=$1
-changelog=${CHANGELOG:-CHANGELOG.md}
+changelog=${CHANGELOG_FILE:-CHANGELOG.md}
 
 section=$(awk -v want="$version" '
   /^## / { if (found) exit; split(substr($0, 4), a, " "); if (a[1] == want) { found = 1; seen = 1 } next }
