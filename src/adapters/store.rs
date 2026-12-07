@@ -78,13 +78,21 @@ impl FileStore {
     }
 
     fn write(&self, path: PathBuf, text: &str) -> R<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         // write a copy next to it, then swap it in: a crash or a full disk
         // halfway never leaves a saved profile empty or cut short
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, text)
+        // (named per process, so two running copies don't share one)
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{}.tmp", std::process::id()));
+        let tmp = path.with_file_name(name);
+        let flush = || -> std::io::Result<()> {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut f = fs::File::create(&tmp)?;
+            std::io::Write::write_all(&mut f, text.as_bytes())?;
+            f.sync_all()
+        };
+        flush()
             .and_then(|_| fs::rename(&tmp, &path))
             .map_err(|e| {
                 let _ = fs::remove_file(&tmp);
@@ -331,6 +339,35 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sonostune-store-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         FileStore::at(d)
+    }
+
+    fn tmp_files(d: &Path) -> Vec<PathBuf> {
+        fs::read_dir(d).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "tmp")).collect()
+    }
+
+    #[test]
+    fn a_save_leaves_no_temp_file_behind() {
+        let s = temp_store("tmp-ok");
+        let dir = s.dir().to_path_buf();
+        s.write(dir.join("a.txt"), "one").unwrap();
+        s.write(dir.join("a.txt"), "two").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "two");
+        assert!(tmp_files(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_that_fails_says_what_to_do_and_leaves_no_temp_file() {
+        let s = temp_store("tmp-fail");
+        let dir = s.dir().to_path_buf();
+        fs::create_dir_all(&dir).unwrap();
+        // a file where the folder should be: the save can't work
+        let blocker = dir.join("blocker");
+        fs::write(&blocker, "x").unwrap();
+        let err = s.write(blocker.join("a.txt"), "one").unwrap_err().to_string();
+        assert!(err.contains("Check that you can write to"), "{err}");
+        assert!(tmp_files(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -328,6 +328,13 @@ pub fn needs_play(uri: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn room_db_is_flat_at_1k_and_rises_3_db_an_octave() {
+        assert_eq!(room_db(1000.0, -42.5), -42.5);
+        assert!((room_db(2000.0, -42.5) - (-42.5) - 3.01).abs() < 0.01);
+        assert!((room_db(500.0, -42.5) - (-42.5) + 3.01).abs() < 0.01);
+    }
+
+    #[test]
     fn few_passes_get_a_wide_interval() {
         assert!((t95(2) - 4.30).abs() < 0.01);
         assert!(t95(4) > 2.7);

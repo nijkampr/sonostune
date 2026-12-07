@@ -136,7 +136,7 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 
 The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
-The results are saved as CSV files, so you can compare runs or open them in a spreadsheet. `sonostune paths` shows where.
+The results are saved as CSV files, so you can compare runs or open them in a spreadsheet. `sonostune paths` shows where. The columns `on_db` and `off_db` are the raw band levels, which fall about 3 dB per octave with pink noise even in a flat room. `room_on_db` and `room_off_db` add that back, so they show the room's own response and a flat room reads flat.
 
 ---
 
@@ -208,7 +208,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 |---|---|---|
 | `gui` | the window | yes |
 | `measure` | `sonostune measure` and the measure section in the window | yes |
-| `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal | no |
+| `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal (shows the first 13 seconds or so of the file) | no |
 
 `cargo install --path . --no-default-features` gives a command-line-only build with no window or audio libraries.
 

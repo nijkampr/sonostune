@@ -42,12 +42,15 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
-          # not a pull request, or GitHub can't list the files: check everything
-          if [ -z "$PR" ] || ! files=$(gh pr diff "$PR" --repo "$REPO" --name-only); then
+          # not a pull request, or GitHub can't list the files: check everything.
+          # The list has the old name of a renamed file too, so moving code
+          # into the docs still counts as a code change.
+          if [ -z "$PR" ] || ! files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)'); then
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "$files"
+          # indented, so a crafted file name can't start a :: workflow command
+          echo "$files" | sed 's/^/  /'
           if echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE$)'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
@@ -143,10 +146,10 @@ jobs:
 
   # The one required check in the ruleset: green when every job above passed,
   # or had nothing to check (a docs-only change). Anything else is red.
-  # Tip: re-run the newest run only; re-running an older one cancels it.
   ci-ok:
-    # not in a cancelled run: a newer run replaces it and reports instead
-    if: ${{ !cancelled() }}
+    # always(): a cancelled run must not leave a skipped ci-ok, because a
+    # skipped required check counts as passed
+    if: ${{ always() }}
     needs: [changes, linux, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
