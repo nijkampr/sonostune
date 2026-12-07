@@ -326,7 +326,7 @@ pub fn now(p: &Player, n: &NowPlaying) -> String {
 struct Item {
     number: usize,
     id: String,
-    title: String,
+    title: Option<String>,
     kind: &'static str,
     artist: Option<String>,
     album: Option<String>,
@@ -339,7 +339,7 @@ fn items(list: &[Entry]) -> Vec<Item> {
         .map(|(i, e)| Item {
             number: i + 1,
             id: text(&e.id),
-            title: text(&e.title),
+            title: some(&e.title),
             kind: e.kind.label(),
             artist: some(&e.artist),
             album: some(&e.album),
@@ -371,7 +371,7 @@ pub fn playlists(list: &[Entry]) -> String {
 #[derive(Serialize)]
 struct QueueTrack {
     number: usize,
-    title: String,
+    title: Option<String>,
     artist: Option<String>,
     album: Option<String>,
     duration_s: Option<u64>,
@@ -395,7 +395,7 @@ pub fn queue(s: &Snapshot) -> String {
         .enumerate()
         .map(|(i, t)| QueueTrack {
             number: i + 1,
-            title: text(&t.title),
+            title: some(&t.title),
             artist: some(&t.artist),
             album: some(&t.album),
             duration_s: t.duration.map(|d| d.as_secs()).filter(|s| *s > 0),
@@ -867,6 +867,19 @@ mod tests {
             queue(&snap),
             r#"{"version":1,"room":"Kit[2Jchen","update_id":3,"current":null,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Zero","artist":null,"album":null,"duration_s":null}]}"#
         );
+    }
+
+    #[test]
+    fn an_empty_title_is_null_everywhere_never_an_empty_string() {
+        let no_title = crate::domain::tracklist::TrackInfo::default();
+        let snap = Snapshot { room: "Den".into(), tracks: vec![no_title], update_id: 1, current: None };
+        assert_eq!(queue(&snap), r#"{"version":1,"room":"Den","update_id":1,"current":null,"tracks":[{"number":1,"title":null,"artist":null,"album":null,"duration_s":null}]}"#);
+        assert!(queue(&Snapshot { tracks: vec![crate::domain::tracklist::TrackInfo { title: " \x1b ".into(), ..Default::default() }], ..snap }).contains(r#""title":null"#), "a title of only control characters is empty too");
+        assert!(super::favourites(&[entry(1, "", Kind::Radio, "")]).contains(r#""title":null"#));
+        assert!(super::playlists(&[entry(1, "", Kind::Playlist, "")]).contains(r#""title":null"#));
+        let silent = Player { address: "192.0.2.1".into(), uuid: "RINCON_X".into(), room: "Den".into() };
+        assert!(now(&silent, &NowPlaying::default()).contains(r#""title":null"#));
+        assert!(now(&silent, &NowPlaying { title: "  ".into(), ..Default::default() }).contains(r#""title":null"#));
     }
 
     #[test]

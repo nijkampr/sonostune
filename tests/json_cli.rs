@@ -65,10 +65,16 @@ fn a_command_that_keeps_running_is_refused_as_json() {
         &["--json", "queue", "clear"],
         &["--json", "queue", "remove", "1"],
         &["--json", "queue", "play", "2"],
+        &["--json", "queue", "move", "1", "to", "2"],
+        &["--json", "queue", "save", "mine"],
         &["play", "song.mp3", "--json"],
     ];
     #[cfg(feature = "measure")]
     cmds.push(&["--json", "measure", "--mic-test"]);
+    #[cfg(feature = "measure")]
+    cmds.push(&["--json", "measure"]);
+    #[cfg(feature = "spectrum")]
+    cmds.push(&["--json", "spectrum", "song.mp3"]);
     for args in cmds {
         let v = failed(&home.run(args), 1);
         assert!(v["error"]["message"].as_str().unwrap().starts_with("--json doesn't work with "), "{args:?}: {v}");

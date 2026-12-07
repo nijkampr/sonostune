@@ -447,7 +447,7 @@ fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
 }
 
 fn pick_message(list: &[Player]) -> String {
-    let mut s = String::from("there's more than one room. Pick the one to control (sonostune remembers it):");
+    let mut s = String::from("There's more than one room. Pick the one to control (sonostune remembers it):");
     for p in list {
         s += &format!("\n  sonostune use {}", p.room_arg());
     }
@@ -870,12 +870,17 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             }
         }
 
-        Cmd::Queue { .. } => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
+        Cmd::Queue { action: None | Some(QueueCmd::List) } => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
+        Cmd::Queue { .. } => return Err("--json doesn't work with that command".into()),
         Cmd::Favourites => json::favourites(&favourites::favourites(&speaker(room)?)?),
         Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
-        // refused by not_for_json before this runs
-        _ => return Err("--json doesn't work with that command".into()),
+        // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
+        Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Window => return Err("--json doesn't work with that command".into()),
+        #[cfg(feature = "measure")]
+        Cmd::Measure { .. } => return Err("--json doesn't work with that command".into()),
+        #[cfg(feature = "spectrum")]
+        Cmd::Spectrum { .. } => return Err("--json doesn't work with that command".into()),
     })
 }
 
@@ -1764,6 +1769,39 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
 mod tests {
     use super::*;
     use crate::domain::Capabilities;
+
+    /// Every command is on one side: answered in JSON, or refused by name. json_answer names the refused ones
+    /// too, so a new command doesn't compile until it is put on a side; this keeps the two lists agreeing.
+    #[test]
+    fn every_command_is_answered_in_json_or_refused_by_name() {
+        let answered: &[&[&str]] = &[
+            &["rooms"], &["use", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
+            &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
+            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
+            &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+            &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
+            &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"],
+            #[cfg(feature = "measure")]
+            &["compare"],
+        ];
+        let refused: &[(&[&str], &str)] = &[
+            (&["paths"], "paths"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
+            (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
+            (&["queue", "save", "mine"], "queue save"),
+            #[cfg(feature = "measure")]
+            (&["measure"], "measure"),
+            #[cfg(feature = "spectrum")]
+            (&["spectrum", "a.mp3"], "spectrum"),
+        ];
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}")).command.unwrap();
+        for args in answered {
+            assert_eq!(not_for_json(&parse(args)), None, "{args:?} should have a JSON answer");
+        }
+        for (args, name) in refused {
+            assert_eq!(not_for_json(&parse(args)), Some(*name), "{args:?} should be refused");
+        }
+    }
 
     #[test]
     fn status_hides_hardware_the_speaker_lacks() {
