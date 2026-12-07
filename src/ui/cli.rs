@@ -3,19 +3,23 @@
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 
 use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
-use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use crate::adapters::clock::LocalWall;
+use crate::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::connect::{connect, Connected, NOT_FOUND};
-use crate::app::{control, grouping};
+use crate::app::{auto, control, grouping};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
+use crate::app::live::{SystemClock, Watcher};
 use crate::app::sleep;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::player::is_tv;
@@ -39,6 +43,20 @@ pub struct Cli {
 
     #[command(subcommand)]
     command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum AutoCmd {
+    /// Add a rule, for example: auto add tv 22:00-07:00 Late
+    Add {
+        /// tv, music, line-in or any; then optionally a time window like 22:00-07:00; then a profile name
+        #[arg(required = true, num_args = 1.., value_name = "WHEN [HH:MM-HH:MM] PROFILE")]
+        rule: Vec<String>,
+    },
+    /// Show the rules, in the order they are tried
+    List,
+    /// Remove a rule by its number from "auto list"
+    Remove { number: String },
 }
 
 #[derive(Subcommand)]
@@ -195,6 +213,12 @@ enum Cmd {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
         #[arg(allow_negative_numbers = true)]
         time: Option<String>,
+    },
+
+    /// Switch profiles by themselves while this runs, following your rules. Ctrl-C ends it and puts the sound back.
+    Auto {
+        #[command(subcommand)]
+        cmd: Option<AutoCmd>,
     },
 
     /// Play an audio file from this computer on the speaker
@@ -403,6 +427,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             );
         }
 
+        Cmd::Auto { cmd } => match cmd {
+            Some(AutoCmd::Add { rule }) => println!("{}", auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
+            Some(AutoCmd::Remove { number }) => println!("{}", auto::remove(&store, &number)?),
+            Some(AutoCmd::List) => auto_list(room, &store)?,
+            None => auto_run(room, &store)?,
+        },
+
         Cmd::Play { file, timing, shuffle } => {
             if is_list(&file) {
                 if timing {
@@ -519,6 +550,59 @@ fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
 
 fn name_of(file: &Path) -> String {
     file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.display().to_string())
+}
+
+/// `auto list`: the rules, marking any this speaker can't use when it can be asked.
+fn auto_list(room: Option<&str>, store: &FileStore) -> R<()> {
+    let file = store.load_auto()?;
+    if file.rules.is_empty() && file.unread.is_empty() {
+        println!("No rules yet. Add one, for example: sonostune auto add tv 22:00-07:00 Late");
+        return Ok(());
+    }
+    let caps = speaker(room).ok().and_then(|sp| sp.read().ok()).map(|st| st.caps);
+    for line in auto::list(&file, caps.as_ref()) {
+        println!("  {line}");
+    }
+    println!("\n  The first rule that fits wins. Run sonostune auto to use them. Remove one with sonostune auto remove <number>.");
+    Ok(())
+}
+
+/// `auto`: follow the rules in the foreground until Ctrl-C.
+fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
+    let file = store.load_auto()?;
+    if file.rules.is_empty() {
+        return Err("There are no rules yet. Add one first, for example: sonostune auto add tv 22:00-07:00 Late".into());
+    }
+    let sp = speaker(room)?;
+    let caps = sp.read().ok().map(|st| st.caps);
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    let _ = ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        match presses.fetch_add(1, Ordering::SeqCst) {
+            0 => eprintln!("\nstopping and putting the sound back, one moment"),
+            1 => eprintln!("\nstill putting the sound back. Press Ctrl-C once more to quit without that."),
+            _ => {
+                eprintln!("\nquitting without putting the sound back");
+                std::process::exit(130);
+            }
+        }
+    });
+    println!("Automatic profiles for {}. The rules, first to last:", clean_text(&sp.player().room));
+    for line in auto::list(&file, caps.as_ref()) {
+        println!("  {line}");
+    }
+    println!("Each switch is printed here. Ctrl-C stops it and puts the sound back as it was before the first switch.\n");
+    let wall = LocalWall::new();
+    let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
+    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false };
+    let res = auto::run(&env, &mut watcher, &mut |m| {
+        let now = auto::Wall::minute(&wall);
+        println!("  {:02}:{:02}  {m}", now / 60, now % 60);
+    });
+    watcher.finish();
+    res
 }
 
 /// Play a folder or playlist file track after track. Reads "n" (next), "p"
@@ -951,7 +1035,7 @@ mod tests {
 
     #[test]
     fn status_hides_hardware_the_speaker_lacks() {
-        let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false }, ..Default::default() };
+        let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false, line_in: false }, ..Default::default() };
         let names: Vec<&str> = status_lines(&st).into_iter().map(|(n, _)| n).collect();
         assert!(names.contains(&"sub"));
         assert!(!names.contains(&"surround") && !names.contains(&"height"));
@@ -1177,6 +1261,15 @@ mod tests {
         let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den", "off"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"));
         assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "auto"]).unwrap().command, Some(Cmd::Auto { cmd: None })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "list"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::List) })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "remove", "2"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::Remove { ref number }) }) if number == "2"));
+        let c = Cli::try_parse_from(["sonostune", "auto", "add", "tv", "22:00-07:00", "Late"]).unwrap();
+        assert!(matches!(c.command, Some(Cmd::Auto { cmd: Some(AutoCmd::Add { ref rule }) }) if rule == &["tv", "22:00-07:00", "Late"]));
+        let c = Cli::try_parse_from(["sonostune", "auto", "add", "any", "Movie night", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"), "--room after a rule is still the room");
+        assert!(matches!(c.command, Some(Cmd::Auto { cmd: Some(AutoCmd::Add { ref rule }) }) if rule == &["any", "Movie night"]));
+        assert!(Cli::try_parse_from(["sonostune", "auto", "add"]).is_err(), "a rule needs words");
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }

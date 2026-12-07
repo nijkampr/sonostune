@@ -51,7 +51,7 @@ pub struct Room {
 
 impl Room {
     pub fn load() -> Room {
-        Room { curves: FileStore::open().curves(6), tz: plot::local_offset(), ..Default::default() }
+        Room { curves: FileStore::open().curves(6), tz: crate::adapters::clock::local_offset(), ..Default::default() }
     }
 
     pub fn running(&self) -> bool {

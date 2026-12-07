@@ -125,6 +125,7 @@ sonostune pause               also resume, next, previous and seek 1:23
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune play song.flac      play a file from this computer
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune say dinner is ready speak through the speaker (Mac only)
@@ -258,6 +259,40 @@ Joining makes a room play what the other room plays. A soundbar that was on the 
 
 In the window, a line under the room name shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
 
+## Switching profiles by itself
+
+Rules say which profile to use when. For example: when the TV is on between 22:00 and 07:00, use Late. Night sound and speech enhancement are part of a profile, so a rule can switch those too.
+
+```bash
+sonostune auto add tv 22:00-07:00 Late    when the TV is on, late in the evening
+sonostune auto add tv Film                the rest of the time the TV is on
+sonostune auto add line-in Music          when the line-in plays
+sonostune auto add any 23:00-06:00 late   at those hours, whatever plays
+sonostune auto list                       the rules, in the order they are tried
+sonostune auto remove 2                   remove rule 2
+sonostune auto                            follow the rules; Ctrl-C ends it
+```
+
+A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved). Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
+
+**What it does.** It looks when the speaker says the source changed (see [Live updates](#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When no rule fits for a minute and a half (so a paused film doesn't flip it back and forth), it puts back what the switches changed. It leaves the rest alone, so a volume you set with the remote stays.
+
+**The TV counts as on** when the speaker is on its TV input and the TV is sending sound. A soundbar stays on its TV input all day, so the input alone says nothing.
+
+**It doesn't fight you.** If you change a setting a rule set, it won't set it again until the source or the rule changes.
+
+**Only what the speaker has.** A `tv` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
+
+**It only works while sonostune runs.** `sonostune auto` runs in the terminal and prints each switch. Ctrl-C, closing the window, an error or a crash all put the sound back as it was before the first switch. In the window, the **automatic profiles** section lists the rules, adds and removes them, and has an on/off switch for the whole thing (off until you switch it on). Each switch shows in the line under the controls. The command line ignores that switch.
+
+**Where the rules live.** In `auto.txt` in your settings folder, one rule per line, written the same way as on the command line. `switch on` or `switch off` is the window's switch, and `#` starts a comment. A line sonostune can't read is kept as it is, and `auto list` points it out.
+
+```text
+switch on
+tv 22:00-07:00 Late
+tv Film
+```
+
 ## Roadmap and known limitations
 
 **Done**
@@ -269,16 +304,13 @@ In the window, a line under the room name shows who the room plays together with
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
+- **Switch profiles by themselves.** Rules by source and time of day, in the window and with `sonostune auto` ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 
 **Next**
 
 - **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't ungroup and regroup by hand ([#29](https://github.com/nijkampr/sonostune/issues/29)).
 - **The speaker's own queue.** `play` already plays a folder or `.m3u` playlist track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)). Next comes loading the same list into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
-
-**Ideas**
-
-- **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 
 **Known limitations**
 

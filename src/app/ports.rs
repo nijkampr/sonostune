@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use crate::domain::auto::AutoFile;
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
 
@@ -118,6 +119,9 @@ pub trait Store: Send + Sync {
     fn saved_profiles(&self) -> Vec<String>;
     fn remember(&self, player: &Player);
     fn remembered(&self) -> Option<Player>;
+    /// The rules for switching profiles by themselves. None saved yet reads as no rules.
+    fn load_auto(&self) -> R<AutoFile>;
+    fn save_auto(&self, file: &AutoFile) -> R<()>;
 }
 
 /// Where measurements are kept (only with the `measure` feature).

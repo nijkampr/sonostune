@@ -19,17 +19,20 @@ use eframe::egui::{self, RichText};
 
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
+use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
+use crate::app::auto::{self, Channel, Handle};
 use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
-use crate::app::ports::{Served, Speaker};
+use crate::app::ports::{Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
+use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 pub enum Leave {
@@ -86,6 +89,14 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The rules for switching profiles by themselves, and the form for a new one.
+    auto_file: AutoFile,
+    auto_trigger: Trigger,
+    auto_from: String,
+    auto_to: String,
+    auto_profile: String,
+    /// Switches profiles by itself while the window is open; stopping it puts the sound back.
+    autopilot: Handle,
     scroll: Option<f32>,
     #[cfg(feature = "measure")]
     room: super::room::Room,
@@ -108,6 +119,21 @@ impl Session {
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
+        let autopilot = {
+            let (wake_tx, wake_rx) = channel::<()>();
+            live.wake_on(wake_tx);
+            let (say_tx, ctx) = (status_tx.clone(), ctx.clone());
+            Handle::start(
+                sp.clone(),
+                Arc::new(FileStore::open()),
+                Box::new(Channel::new(wake_rx, live.pace())),
+                Arc::new(LocalWall::new()),
+                Box::new(move |m| {
+                    let _ = say_tx.send(Ok(m));
+                    ctx.request_repaint();
+                }),
+            )
+        };
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
@@ -247,6 +273,12 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            auto_file: FileStore::open().load_auto().unwrap_or_default(),
+            auto_trigger: Trigger::Tv,
+            auto_from: String::new(),
+            auto_to: String::new(),
+            auto_profile: String::new(),
+            autopilot,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
@@ -262,6 +294,11 @@ impl Session {
         return self.room.running();
         #[cfg(not(feature = "measure"))]
         false
+    }
+
+    /// The window is closing: put the sound back first, and wait a moment for that.
+    pub fn finish_automatic(&self) {
+        self.autopilot.finish();
     }
 
     pub fn stop_measuring_then_close(&mut self) {
@@ -393,6 +430,7 @@ impl Session {
                 self.eq(ui);
                 self.modes(ui);
                 self.profiles(ui);
+                self.automatic(ui);
             });
             #[cfg(feature = "measure")]
             if let Some(st) = &self.state {
@@ -657,6 +695,92 @@ impl Session {
                 self.send(Cmd::Save(name));
             }
         });
+    }
+
+    fn automatic(&mut self, ui: &mut egui::Ui) {
+        section(ui, "automatic profiles", Some(mono("only while sonostune is open")));
+        let caps = self.mirror.caps;
+        let store = FileStore::open();
+        let mut result: Option<crate::R<String>> = None;
+        let on = self.auto_file.on;
+        ui.horizontal_wrapped(|ui| {
+            if toggle(ui, if on { "on" } else { "off" }, on)
+                .on_hover_text("Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.")
+                .clicked()
+            {
+                result = Some(auto::set_switch(&store, !on));
+            }
+            ui.label(mono(if on { "following the rules" } else { "not switching" }));
+        });
+        if self.auto_file.rules.is_empty() {
+            ui.label(RichText::new("No rules yet. Pick what to listen to, a profile, and press add.").color(PAPER));
+        }
+        let mut remove = None;
+        for (i, r) in self.auto_file.rules.iter().enumerate() {
+            let never = r.not_applicable(&caps);
+            ui.horizontal_wrapped(|ui| {
+                let text = RichText::new(format!("{}. {}", i + 1, r.says())).color(if never.is_some() { MUTED } else { PAPER });
+                ui.label(text);
+                if let Some(why) = never {
+                    ui.label(mono("never fires")).on_hover_text(why);
+                }
+                if toggle(ui, "remove", false).clicked() {
+                    remove = Some((i + 1).to_string());
+                }
+            });
+        }
+        if let Some(n) = remove {
+            result = Some(auto::remove(&store, &n));
+        }
+        // only what this speaker has: no TV choice without a TV input, no line-in without one
+        let options: Vec<Trigger> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any]
+            .into_iter()
+            .filter(|t| match t {
+                Trigger::Tv => caps.tv,
+                Trigger::LineIn => caps.line_in,
+                _ => true,
+            })
+            .collect();
+        if !options.contains(&self.auto_trigger) {
+            self.auto_trigger = Trigger::Music;
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("when"));
+            for t in &options {
+                if toggle(ui, t.word(), self.auto_trigger == *t).clicked() {
+                    self.auto_trigger = *t;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(mono("between"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("22:00").desired_width(54.0));
+            ui.label(mono("and"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("07:00").desired_width(54.0));
+            ui.label(mono("(both, or leave empty)"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("use"));
+            let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+            names.extend(self.saved.iter().cloned());
+            for n in &names {
+                if toggle(ui, n, self.auto_profile == *n).clicked() {
+                    self.auto_profile = n.clone();
+                }
+            }
+        });
+        if toggle(ui, "add rule", false).on_hover_text("Rules are tried from the top. The first that fits wins.").clicked() {
+            result = Some(auto::add_from_form(&store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
+            if result.as_ref().is_some_and(|r| r.is_ok()) {
+                self.auto_from.clear();
+                self.auto_to.clear();
+            }
+        }
+        if let Some(r) = result {
+            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
+            self.auto_file = store.load_auto().unwrap_or_default();
+        }
     }
 
     fn footer(&mut self, ui: &mut egui::Ui) {

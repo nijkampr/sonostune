@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
 use super::ports::{EventService, Events, MediaHost, Network, Served, Speaker, Store, Subscription};
+use crate::domain::auto::AutoFile;
 use crate::domain::*;
 use crate::R;
 
@@ -328,6 +329,7 @@ pub struct MemStore {
     undo: Mutex<Option<Sound>>,
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
+    auto: Mutex<AutoFile>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
     /// Sentences for saved files that can't be read, as the real store reports them.
@@ -365,6 +367,13 @@ impl Store for MemStore {
     }
     fn remembered(&self) -> Option<Player> {
         self.remembered.lock().unwrap().clone()
+    }
+    fn load_auto(&self) -> R<AutoFile> {
+        Ok(self.auto.lock().unwrap().clone())
+    }
+    fn save_auto(&self, file: &AutoFile) -> R<()> {
+        *self.auto.lock().unwrap() = file.clone();
+        Ok(())
     }
 }
 
@@ -485,6 +494,44 @@ impl super::ports::CurveStore for MemStore {
     fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
         let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();
         found.ok_or_else(|| format!("can't find the measurement {}", path.display()).into())
+    }
+}
+
+/// The time of day, fixed by a test.
+pub struct FixedWall(std::sync::atomic::AtomicU16);
+
+impl FixedWall {
+    pub fn at(minute: u16) -> Self {
+        FixedWall(std::sync::atomic::AtomicU16::new(minute))
+    }
+}
+
+impl super::auto::Wall for FixedWall {
+    fn minute(&self) -> u16 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// A wake-up that always says "something changed" after a moment, and can move a
+/// clock along each time, so a test lets minutes pass without waiting for them.
+#[derive(Default)]
+pub struct FakeWake {
+    pub clock: Option<(FakeClock, Duration)>,
+}
+
+impl FakeWake {
+    pub fn advancing(clock: &FakeClock, step: Duration) -> Self {
+        FakeWake { clock: Some((clock.clone(), step)) }
+    }
+}
+
+impl super::auto::Wake for FakeWake {
+    fn wait(&mut self, _max: Duration) -> bool {
+        if let Some((clock, step)) = &self.clock {
+            clock.advance(*step);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        true
     }
 }
 
