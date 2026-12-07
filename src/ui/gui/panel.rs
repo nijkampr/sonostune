@@ -1,6 +1,7 @@
 //! The controls for one speaker.
 //!
-//! The speaker is read every 1.5 s and the controls follow it. A change you
+//! The speaker is read when it says something changed (and every 1.5 s when
+//! it can't tell us) and the controls follow it. A change you
 //! make wins: it is sent once the control goes quiet (so a drag doesn't flood
 //! the speaker, but a click or a typed value still lands), and the reads
 //! can't snap it back until a moment after the last touch. Controls for
@@ -9,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,8 +21,9 @@ use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
-use crate::adapters::upnp::UpnpSpeaker;
+use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
 use crate::app::control;
+use crate::app::live::Live;
 use crate::app::play::play_file;
 use crate::app::ports::{Served, Speaker};
 use crate::domain::strip::{show_read_problem, Status};
@@ -51,6 +53,8 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     status: Option<Status>,
     strip: Strip,
+    /// The speaker's notices: while it lives, the readers wake on them.
+    live: Live,
     /// The strip's own read problem is in the status line.
     strip_said: Option<String>,
 
@@ -79,7 +83,8 @@ impl Drop for Session {
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         let sp = Arc::new(UpnpSpeaker::new(player));
-        let strip = Strip::start(ctx, sp.clone());
+        let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
+        let strip = Strip::start(ctx, sp.clone(), &live);
         let stop = Arc::new(AtomicBool::new(false));
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
@@ -87,13 +92,21 @@ impl Session {
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
+            let (wake_tx, wake_rx) = channel::<()>();
+            live.wake_on(wake_tx);
+            let pace = live.pace();
             thread::spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
                     if state_tx.send(sp.read().map_err(|e| e.to_string())).is_err() {
                         break;
                     }
                     ctx.request_repaint();
-                    thread::sleep(Duration::from_millis(1500));
+                    match wake_rx.recv_timeout(pace.every(Duration::from_millis(1500))) {
+                        // a burst of notices is one read
+                        Ok(()) => while wake_rx.try_recv().is_ok() {},
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
                 }
             });
         }
@@ -131,6 +144,7 @@ impl Session {
             stop,
             status: None,
             strip,
+            live,
             strip_said: None,
             mirror: State::default(),
             pending: BTreeMap::new(),
@@ -210,6 +224,9 @@ impl Session {
         }
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
+        }
+        if let Some(m) = self.live.note() {
+            self.status = Some(Status::action(Ok(m)));
         }
         self.strip_problem();
         #[cfg(feature = "measure")]

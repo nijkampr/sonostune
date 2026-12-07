@@ -2,10 +2,12 @@
 //! to control them. Pure `std`: no async runtime, no crates.
 
 pub mod discovery;
+pub mod events;
 pub mod http;
 pub mod now;
 pub mod speaker;
 pub mod xml;
 
 pub use discovery::UpnpNetwork;
+pub use events::UpnpEvents;
 pub use speaker::UpnpSpeaker;
