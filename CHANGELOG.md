@@ -8,6 +8,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **Play a folder or a playlist.** `sonostune play` now takes a folder (its songs and the folders inside it, in the order a person would sort them: "2 song" before "10 song") or a `.m3u` / `.m3u8` playlist file. It plays one track after another. Add `--shuffle` to mix the order once. On the command line, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C still stops it. If you pick something else in the Sonos app, the list stops and says so. Playlist lines that point to missing files, other file types or web addresses are left out, and we tell you how many.
 - **The window plays folders and playlists too.** Use "play a folder", or drop a folder or playlist on the window. While a list plays, "previous track" and "next track" buttons show.
+- **A sleep timer.** `sonostune sleep 30m` stops the music after 30 minutes. Use `1h`, `1h30m` or `90` (minutes) for other lengths, `sonostune sleep` to see how much time is left and `sonostune sleep off` to cancel it. The longest is 23 hours and 59 minutes. In the window, the new sleep button under the track has a menu of 15, 30, 45, 60 and 90 minutes and Off, with the time left beside it. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app.
 
 ## 0.2.0 (2026-12-07)
 
