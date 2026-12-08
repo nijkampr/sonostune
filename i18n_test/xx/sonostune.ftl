@@ -64,11 +64,9 @@ recover-failed = xx: Couldn't put back: { $list }. Set that by hand in the Sonos
 recover-now = xx: { $setting } is { $value } now
 # { $level } is a number.
 recover-item-volume = xx: volume { $level }
-# { $state } is a key the program picks: is-on or is-off. Keep the keys.
-recover-item-trueplay = { $state ->
-    [is-on] xx: Trueplay on
-   *[is-off] xx: Trueplay off
-  }
+
+# { $name } is the name of a setting and { $value } its value, for example "sub +4". Made for the list of what was put back.
+recover-item-setting = xx: { $name } { $value }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = xx: the source ({ $label })
 
@@ -76,11 +74,8 @@ recover-item-source = xx: the source ({ $label })
 recover-group-other = xx: { $room } was not put back in its group, because the device at { $other }'s old address is not { $other } any more. { $hint }
 recover-group-silent = xx: { $room } was not put back in its group, because nothing answered at { $other }'s old address. { $hint }
 
-# { $volume } is a number. { $trueplay } is a key the program picks: is-on or is-off. Keep the keys.
-recover-cannot-measure = xx: This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume } and Trueplay was { $trueplay ->
-    [is-on] on
-   *[is-off] off
-  }. Set them in the Sonos app.
+# { $volume } is a number. { $name } is the name of the setting the measurement switched and { $value } what it was.
+recover-cannot-measure = xx: This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume } and { $name } was { $value }. Set them in the Sonos app.
 
 recover-forget-busy = xx: A measurement or automatic profiles is running for { $room }, and it uses the note. Stop that first, then try again.
 recover-forget-none = xx: There is no note for { $room }. Nothing to forget.
@@ -143,7 +138,7 @@ window-shot-failed = xx: screenshot failed: { $why }
 # --- closing the window while the speaker is put back
 
 window-closing = xx: Putting the sound back, then this window closes. It can take a few seconds.
-window-check-measuring = xx: Check the volume, Trueplay and what was playing in the Sonos app.
+window-check-measuring = xx: Check the volume, the sound settings and what was playing in the Sonos app.
 window-check-sound = xx: Check the volume, bass, treble and the other sound settings in the Sonos app.
 window-quit-title = xx: the speaker isn't back yet
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
@@ -442,14 +437,14 @@ window-alarm-footnote = xx: times are the speaker's own clock. new alarms play t
 
 # --- measuring the room
 
-window-lost-measurement = xx: The measurement stopped unexpectedly. Check the volume and Trueplay in the Sonos app and put them back if they changed. Then try again.
+window-lost-measurement = xx: The measurement stopped unexpectedly. Check the volume and the sound settings in the Sonos app and put them back if they changed. Then try again.
 window-measure-stopping = xx: stopping and putting your settings back
 window-measure-done = xx: measured; the speaker is back the way it was
 window-measure-starting = xx: starting
 # { $room } is the name of the room.
 window-measure-grouped-now = xx: { $room } is in a group now. Tick the box to take it out of the group for the measurement, then try again.
 window-section-room = xx: room
-window-room-what-changed = xx: what trueplay changed
+window-room-what-changed = xx: what a setting changes
 # { $elapsed } and { $total } are numbers of seconds. { $log } is what the measurement is doing now.
 window-measuring = xx: measuring, { $elapsed } of about { $total } s: { $log }
 window-measure-stop = xx: stop
@@ -457,7 +452,15 @@ window-measure-stop-tip = xx: Stops the noise and puts everything back.
 window-measure-start = xx: measure the room
 window-measure-noise-title = xx: this makes noise
 # { $quiet } and { $noise } are numbers of seconds. { $volume } is the volume the noise plays at.
-window-measure-explain = xx: First { $quiet } seconds of listening to the quiet room, then about { $noise } seconds of pink noise (a steady hiss) at volume { $volume }. Put the computer where you sit. Trueplay switches on and off underneath; volume, Trueplay and what was playing go back afterwards.
+window-measure-explain = xx: First { $quiet } seconds of listening to the quiet room, then about { $noise } seconds of pink noise (a steady hiss) at volume { $volume }. Put the computer where you sit. The setting you picked is switched underneath; the volume, that setting and what was playing go back afterwards.
+
+window-measure-pick = xx: measure what this changes
+
+# The label of the first of two values a level is measured at, for example "from -2 to +4".
+window-measure-pick-first = xx: from
+
+# The label of the second of two values a level is measured at.
+window-measure-pick-second = xx: to
 # { $room } is the name of this room. { $others } is the names of the rooms it plays together with.
 window-measure-group-ask = xx: { $room } is grouped with { $others }, and the noise would play in all of them. Take it out of the group for the measurement? It joins back when the measurement ends, also if you stop it. If it led the group, the other rooms join it again, but the music they played may not come back.
 window-measure-ungroup-box = xx: yes, take it out of the group and put it back after
@@ -490,6 +493,9 @@ window-khz = xx: { $khz } kHz
 
 # The legend over the chart. The window shows it in capitals.
 window-plot-title = xx: Trueplay on − off
+
+# The legend over the chart for a setting other than Trueplay. The window shows it in capitals. { $name } is the name of a setting. { $first } and { $second } are the two values.
+window-plot-title-change = xx: { $name } { $second } − { $first }
 window-plot-noise = xx: □ noise
 window-plot-real = xx: real
 window-plot-compare-title = xx: older (grey) and newest
@@ -736,7 +742,7 @@ setting-name = { $setting ->
     [speech] xx: speech enhancement
     [light] xx: status light
     [lock] xx: touch lock
-    [trueplay] xx: trueplay
+    [trueplay] xx: Trueplay
     [surrounds] xx: surround speakers
     [musicmode] xx: music at the back
     [musicsurround] xx: music surround level
@@ -920,14 +926,14 @@ note-other-version = xx: it is from a different version of sonostune (note versi
 note-no-room = xx: it doesn't say which room it is for
 # { $volume } and { $set_volume } are numbers.
 note-bad-volume = xx: it holds a volume outside 0 to 100 ({ $volume } and { $set_volume }), so it is not used
+
+# { $why } says what is wrong with the setting in the note.
+note-bad-measured = xx: The setting the measurement switched doesn't make sense ({ $why })
+
+note-no-measured = xx: The note doesn't say which setting the measurement switched, or says it twice.
 note-future = xx: it is dated in the future, so it is not used
 # What a note says the speaker had. The pieces are joined by the list-comma message. { $volume } is a number.
 note-held-volume = xx: the volume was { $volume }
-# { $state } is a key the program picks: is-on or is-off. Keep the keys.
-note-held-trueplay = { $state ->
-    [is-on] xx: Trueplay was on
-   *[is-off] xx: Trueplay was off
-  }
 # { $label } is a source, for example "TV" or a file name.
 note-held-source = xx: it was playing { $label }
 # { $room } is the name of a room.
@@ -938,17 +944,8 @@ note-held-leads = xx: { $rooms } played with it
 note-held-setting = xx: { $name } was { $value }
 # What changed since a run, said when a note is only reported. { $now } is the volume now, { $used } the volume the run used and { $was } the volume before.
 note-theirs-volume = xx: the volume is { $now } (the measurement used { $used }, it was { $was })
-# { $now } and { $was } are keys: is-on or is-off.
-note-theirs-trueplay = { $now ->
-    [is-on] xx: { $was ->
-        [is-on] xx: Trueplay is on, and it was on
-       *[is-off] xx: Trueplay is on, and it was off
-      }
-   *[is-off] xx: { $was ->
-        [is-on] xx: Trueplay is off, and it was on
-       *[is-off] xx: Trueplay is off, and it was off
-      }
-  }
+# What changed since a run, said when a note is only reported. { $name } is the name of a setting. { $now } is its value now and { $was } what it was before the run.
+note-theirs-setting = xx: { $name } is { $now }, and it was { $was }
 note-theirs-group-old = xx: the room is not in its group, but the note is too old to rejoin it
 # { $rooms } is a list of room names.
 note-theirs-grouped = xx: the room is grouped with { $rooms } now
@@ -1057,9 +1054,12 @@ alarm-removed = xx: removed alarm { $id } ({ $time }, { $days })
 alarm-none = xx: There is no alarm { $id }. Run sonostune alarm list to see the alarms.
 # Comparing two saved measurements (src/app/compare.rs). { $skips } is lines about files that were skipped, each ending with a new line, or nothing. { $count } is a whole number.
 compare-need-two = { $count ->
-    [one] xx: { $skips }There is { $count } saved measurement, and comparing needs two. Make another one with: sonostune measure
-   *[other] xx: { $skips }There are { $count } saved measurements, and comparing needs two. Make another one with: sonostune measure
+    [one] xx: { $skips }There is { $count } saved Trueplay measurement, and comparing needs two. Make another one with: sonostune measure
+   *[other] xx: { $skips }There are { $count } saved Trueplay measurements, and comparing needs two. Make another one with: sonostune measure
   }
+
+# { $name } is the name of a setting. { $command } is a command to type. Keep it exactly as it is.
+compare-only-trueplay = xx: Comparing only works on Trueplay measurements for now, and one of these measured { $name }. Give two Trueplay files to compare, or measure Trueplay again. To look at one measurement on its own, run: { $command }
 
 # Putting rooms together (src/app/grouping.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 group-say-which = xx: say which room { $room } should join. Rooms: { $rooms }
@@ -1219,10 +1219,37 @@ queue-saved = { $count ->
 # Measuring what Trueplay changed (src/app/measure.rs).
 measure-stopped = xx: Stopped before the end, so nothing was saved. Measure again whenever you like.
 # { $min } and { $max } are whole numbers of rounds.
-measure-bad-pairs = xx: Measure { $min } to { $max } rounds of Trueplay on and off. The result compares the rounds with each other to know how far to trust it. Pick a number in that range, then try again.
+measure-bad-pairs = xx: Measure { $min } to { $max } rounds, each with the setting at one value and then the other. The result compares the rounds with each other to know how far to trust it. Pick a number in that range, then try again.
 # { $min } and { $max } are numbers of seconds.
 measure-bad-secs = xx: Each pass has to last { $min } to { $max } seconds to be measured reliably. Pick a time in that range, then try again.
 measure-bad-waits = xx: The waiting times have to be numbers from 0 to { $max } seconds. Pick values in that range, then try again.
+
+# { $name } is the name of a setting. { $list } is a list of the words you type for the settings that can be measured. Keep the words.
+measure-not-measurable = xx: { $name } can't be measured. These can: { $list }. Pick one of them with --setting, then try again.
+
+# { $name } is the name of a setting that is on or off.
+measure-values-for-switch = xx: { $name } is on or off, so there are no two values to give. Leave --values out, then try again.
+
+# { $name } is a setting with levels. { $min } and { $max } are its lowest and highest level. { $example } is two numbers with a comma, to copy.
+measure-values-needed = xx: { $name } goes from { $min } to { $max }. Give the two values to compare with --values, for example --values { $example }. Then try again.
+
+# { $raw } is what was typed. { $example } is two numbers with a comma, to copy.
+measure-values-two = xx: --values wants two numbers with a comma between them, for example --values { $example }. We got '{ $raw }'. Try again.
+
+# { $name } is the name of a setting. { $value } is the value that was given. { $min } and { $max } are the lowest and highest level.
+measure-value-range = xx: { $name } goes from { $min } to { $max }, and { $value } is outside that. Pick values in that range, then try again.
+
+# { $name } is the name of a setting. { $value } is the value both times.
+measure-values-same = xx: The two values are the same ({ $value }), so { $name } would not change anything. Give two different values, then try again.
+
+# { $name } is the name of a setting.
+measure-values-mixed-up = xx: The two values for { $name } don't fit it. Pick other values, then try again.
+
+# { $name } is the name of a setting. { $why } says what the speaker lacks, for example "this speaker has no sub connected".
+measure-setting-missing = xx: Can't measure { $name }: { $why }. Pick another setting, then try again.
+
+# { $name } is the name of a setting.
+measure-cant-read-setting = xx: We couldn't read what { $name } is now, so we couldn't put it back afterwards, and nothing was changed. Try again in a moment, or check the speaker in the Sonos app.
 # { $room } is a room name. { $names } is a list of room names.
 measure-grouped = xx: { $room } is grouped with { $names }. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.
 measure-muted = xx: The speaker is muted. Unmute it, then try again.
@@ -1239,10 +1266,11 @@ measure-in-group = xx: { $room } is in its group.
 # { $label } is what played before, for example "TV" or a file name.
 measure-not-back-source = xx: The speaker is not back on { $label }. Switch it back in the Sonos app.
 measure-still-noise = xx: The speaker is still on the test noise. Switch it back to { $label } in the Sonos app.
-# { $got } is how it is now and { $want } how it was.
-measure-trueplay-differs = xx: Trueplay is { $got }, and it was { $want }. Set it back to { $want }.
+# { $name } is the name of a setting. { $got } is how it is now and { $want } how it was.
+measure-setting-differs = xx: The { $name } setting is { $got }, and it was { $want }. Set it back to { $want }.
 measure-volume-differs = xx: The volume is { $got }, and it was { $want }. Set it back to { $want }.
-measure-cant-read-after = xx: We couldn't read the speaker afterwards, so we can't tell if the volume and Trueplay are back. Check them in the Sonos app.
+# { $name } is the name of the setting the measurement switched.
+measure-cant-read-after = xx: We couldn't read the speaker afterwards, so we can't tell if the volume and { $name } are back. Check them in the Sonos app.
 # { $fixes } is what to do, one or more whole sentences.
 measure-saved-speaker = xx: The measurement is saved, but the speaker is not back the way it was. { $fixes }
 measure-saved-group = xx: The measurement is saved, but the group is not back. { $fixes }
@@ -1338,6 +1366,9 @@ csv-too-many-bands = xx: { $file } has more than { $max } bands, which no sonost
 
 # { $file } is a path. { $command } is a command to type. Keep it exactly as it is.
 csv-no-bands = xx: { $file } isn't a sonostune measurement: it has no bands in it. Pick another file, or measure again with: { $command }
+
+# { $file } is a file name. { $command } is a command to type. Keep it exactly as it is.
+csv-bad-setting = xx: { $file } says which setting it measured, but we can't read that. Pick another file, or measure again with: { $command }
 
 # { $host } is the address or name of a device.
 net-cant-find = xx: can't find { $host }
@@ -1928,35 +1959,20 @@ measure-log-silence = xx: listening to the room for { $secs } s (silence)
 # { $db } is a level in dBFS.
 measure-log-noise = xx: room noise { $db } dBFS
 
-# { $state } is a key the program picks: is-on or is-off. Keep the keys. { $n } is the number of this pass and { $total } how many there are.
-measure-log-pass = xx: pass { $n }/{ $total } trueplay { $state ->
-    [is-on] on
-   *[is-off] off
-  }, listening
+# { $n } is the number of this pass and { $total } how many there are. { $name } is the name of the setting and { $state } the value it has in this pass.
+measure-log-pass = xx: pass { $n }/{ $total } { $name } { $state }, listening
 
-# { $state } is a key the program picks: is-on or is-off. Keep the keys. { $db } is a level in dBFS.
-measure-log-heard = xx: pass { $n }/{ $total } trueplay { $state ->
-    [is-on] on{ " " }
-   *[is-off] off
-  }  heard { $db } dBFS
+# { $name } is the name of the setting and { $state } the value it had in this pass. { $db } is a level in dBFS.
+measure-log-heard = xx: pass { $n }/{ $total } { $name } { $state }  heard { $db } dBFS
 
-# { $what } is a key the program picks: trueplay or volume. Keep the keys. { $value } is the value.
-measure-item-ok = { $what ->
-    [trueplay] xx: trueplay { $value }
-   *[volume] xx: volume { $value }
-  }
+# { $what } is the name of a setting, or the volume. { $value } is the value.
+measure-item-ok = xx: { $what } { $value }
 
-# { $what } is a key the program picks: trueplay or volume. Keep the keys. { $got } and { $want } are values.
-measure-item-not-restored = { $what ->
-    [trueplay] xx: trueplay NOT restored (is { $got }, was { $want })
-   *[volume] xx: volume NOT restored (is { $got }, was { $want })
-  }
+# { $what } is the name of a setting, or the volume. { $got } and { $want } are values.
+measure-item-not-restored = xx: { $what } NOT restored (is { $got }, was { $want })
 
-# { $what } is a key the program picks: trueplay or volume. Keep the keys.
-measure-item-unverified = { $what ->
-    [trueplay] xx: trueplay unverified (couldn't read the speaker)
-   *[volume] xx: volume unverified (couldn't read the speaker)
-  }
+# { $what } is the name of a setting, or the volume.
+measure-item-unverified = xx: { $what } unverified (couldn't read the speaker)
 
 # { $why } is the reason from the computer.
 measure-source-not-restored = xx: NOT restored ({ $why }): switch it back in the Sonos app
@@ -1967,11 +1983,11 @@ measure-source-still = xx: NOT restored (still on { $label }): switch it back in
 # { $label } is the name of a source.
 measure-source-unverified = xx: { $label } (unverified: couldn't read it back)
 
-# The line in the log after everything is put back. { $trueplay } and { $volume } are short phrases made by the measure-item messages. { $source } says what was playing.
-measure-put-back = xx: put back: { $trueplay }, { $volume }, source { $source }
+# The line in the log after everything is put back. { $setting } and { $volume } are short phrases made by the measure-item messages. { $source } says what was playing.
+measure-put-back = xx: put back: { $setting }, { $volume }, source { $source }
 
 # As measure-put-back, with { $group } saying what happened to the group.
-measure-put-back-group = xx: put back: { $trueplay }, { $volume }, source { $source }, { $group }
+measure-put-back-group = xx: put back: { $setting }, { $volume }, source { $source }, { $group }
 
 measure-group-not-restored = xx: group NOT restored
 
@@ -2371,12 +2387,19 @@ cli-measure-force = xx: (to measure anyway, add --force)
 
 # Said on two lines. { $secs } and { $noise } are numbers of seconds. { $room } is a room name. { $vol } is a volume.
 cli-measure-intro = xx: This listens to the quiet room for { $secs } seconds, then plays pink noise (a steady hiss) through
-    { $room } for about { $noise } seconds at volume { $vol }, switching Trueplay on and off while this computer's microphone listens.
+    { $room } for about { $noise } seconds at volume { $vol }.
+
+# { $kind } is a key the program picks: switch or levels. Keep the keys. { $name } is the name of a setting. { $first } and { $second } are the two values it is switched between.
+cli-measure-switching = { $kind ->
+    [levels] xx: While it plays, { $name } is switched between { $first } and { $second }, and this computer's microphone listens.
+   *[switch] xx: While it plays, { $name } is switched on and off, and this computer's microphone listens.
+  }
 
 # { $room } is a room name. { $names } is a list of room names.
 cli-measure-grouped = xx: { $room } is grouped with { $names }. It leaves the group for the measurement and joins back at the end, also if you stop it. If it led the group, the other rooms join it again, but the music they played may not come back.
 
-cli-measure-restores = xx: Volume, Trueplay and the source are put back at the end. Put the computer where you sit and keep the room quiet.
+# { $name } is the name of the setting the measurement switches.
+cli-measure-restores = xx: The volume, { $name } and the source are put back at the end. Put the computer where you sit and keep the room quiet.
 
 # Ctrl-C is a key combination: keep it. A space is added after it.
 cli-measure-enter = xx: Press Enter to start, or Ctrl-C to cancel:
@@ -2516,6 +2539,12 @@ cli-compare-explain = xx: Run { $command } for what the numbers mean.
 
 # The title of the chart. Said in capital letters.
 cli-curve-title = xx: WHAT TRUEPLAY CHANGED IN YOUR ROOM
+
+# The title of the chart for a setting other than Trueplay. { $kind } is a key the program picks: switch or levels. Keep the keys. { $name } is the name of a setting. { $first } and { $second } are the two values.
+cli-curve-title-change = { $kind ->
+    [levels] xx: What { $name } at { $second } instead of { $first } changed in your room
+   *[switch] xx: What switching { $name } on changed in your room
+  }
 
 # { $db } is a number of decibels. The signs ◀ │ ▶ and ~ are drawn in the chart: keep them.
 cli-curve-legend = xx: cut ◀ │ ▶ boost, up to { $db } dB, ~ means within the measurement's own noise
