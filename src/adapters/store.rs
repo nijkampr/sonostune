@@ -689,15 +689,17 @@ impl Store for FileStore {
             return Err(broken(&msg!("store-reason-other-room")));
         }
         // the rooms to join again are only trusted when they are on this network, like any room a speaker tells us about
-        if let Job::Measure(m) = &note.job {
-            let players: Vec<&Player> = match &m.group {
+        let players: Vec<&Player> = match &note.job {
+            Job::Measure(m) => match &m.group {
                 Some(Layout::Follows(p)) => vec![p],
                 Some(Layout::Leads(ms)) => ms.iter().collect(),
                 None => Vec::new(),
-            };
-            if let Some(p) = players.iter().find(|p| !is_local_address(&p.address) || p.uuid.is_empty()) {
-                return Err(broken(&msg!("store-reason-bad-address", room = p.room.as_str())));
-            }
+            },
+            Job::Announce(a) => a.volumes.iter().map(|r| &r.room).collect(),
+            Job::Auto { .. } => Vec::new(),
+        };
+        if let Some(p) = players.iter().find(|p| !is_local_address(&p.address) || p.uuid.is_empty()) {
+            return Err(broken(&msg!("store-reason-bad-address", room = p.room.as_str())));
         }
         Ok(Some(note))
     }

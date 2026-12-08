@@ -14,9 +14,10 @@ use crate::adapters::store::FileStore;
 use crate::adapters::clock::LocalWall;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpServers, UpnpSpeaker};
+use crate::adapters::voice::SystemVoice;
 use crate::adapters::web::WebLinks;
 use crate::app::library::{self as music, Started as MusicStarted, Target};
-use crate::app::ports::Servers;
+use crate::app::ports::{QueueSpeaker, Servers};
 use crate::domain::musicserver::{self, Node, Server};
 use crate::app::coded::{code_of, Code, Coded};
 use crate::app::connect::{connect, connect_once, not_found, Connected};
@@ -24,6 +25,7 @@ use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
 use crate::app::{auto, backup, ceiling, control, grouping, rooms, share, volume};
+use crate::app::announce;
 use super::backup::House;
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
@@ -44,7 +46,7 @@ use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
 use crate::domain::library::{self, Entry};
-use crate::domain::player::{find_room, is_tv, looks_like_address, Found};
+use crate::domain::player::{find_room, looks_like_address, Found};
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
 
@@ -486,8 +488,26 @@ enum Cmd {
     },
     /// Share an audio file on the network without playing it
     Serve { file: PathBuf },
-    /// Say something through the speaker (needs a Mac, which has the voice)
-    Say { text: Vec<String> },
+    /// Say something through the speaker, in this room or with --all in every room, then put the music back. Uses the voice of this computer
+    Say {
+        text: Vec<String>,
+        /// Say it in every room (a group once, through its leader)
+        #[arg(long)]
+        all: bool,
+        /// How loud it is, 0 to 100 (default: each room's own volume). The volume goes back afterwards
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..=100))]
+        volume: Option<i64>,
+    },
+    /// Play a sound file as an announcement (a doorbell, say), then put the music back at its place and volume
+    Announce {
+        file: PathBuf,
+        /// Play it in every room (a group once, through its leader)
+        #[arg(long)]
+        all: bool,
+        /// How loud it is, 0 to 100 (default: each room's own volume). The volume goes back afterwards
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..=100))]
+        volume: Option<i64>,
+    },
 
     /// Show a scrolling spectrum of an audio file in the terminal
     #[cfg(feature = "spectrum")]
@@ -615,7 +635,7 @@ pub fn main() {
             if let (true, Cmd::Events { initial }) = (cli.json, &cmd) {
                 events_json(room.as_deref(), *initial);
             } else if let Err(e) = run(cmd, room.as_deref()) {
-                eprintln!("{}", failure_lines(&*e));
+                eprintln!("{}", with_guard(&*e, failure_lines(&*e)));
                 std::process::exit(1);
             }
         }
@@ -1077,7 +1097,14 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("{}", paint.dim(&msg!("cli-share-warning")));
             hold(&srv);
         }
-        Cmd::Say { text } => say(room, &text.join(" "))?,
+        Cmd::Say { text, all, volume } => {
+            let words = text.join(" ");
+            if words.trim().is_empty() {
+                return Err(msg!("cli-say-what", command = "sonostune say dinner is ready").into());
+            }
+            announce_done(&announced(room, all, volume, Heard::Words(words))?)?
+        }
+        Cmd::Announce { file, all, volume } => announce_done(&announced(room, all, volume, Heard::File(file))?)?,
 
         #[cfg(feature = "spectrum")]
         Cmd::Spectrum { file, bands } => super::spectrum::terminal_spectrum(&file, bands.clamp(4, 200))?,
@@ -1112,7 +1139,6 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Recover { .. } => Some("recover"),
         Cmd::Play { .. } => Some("play"),
         Cmd::Serve { .. } => Some("serve"),
-        Cmd::Say { .. } => Some("say"),
         Cmd::Tuning { .. } => Some("tuning"),
         Cmd::Auto { cmd: None } => Some("auto"),
         Cmd::Ceiling { level: Some(w) } if w.trim().eq_ignore_ascii_case("watch") => Some("ceiling watch"),
@@ -1172,7 +1198,7 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
             None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
                 // already an answer of its own, with the fields of what happened
                 Some(s) => s.0.clone(),
-                None => json::error_from(code_of(&*e), &e.to_string()),
+                None => json::error_from(code_of(&*e), &with_guard(&*e, e.to_string())),
             }),
         },
     };
@@ -1182,6 +1208,15 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
             say_line(&line);
             std::process::exit(1);
         }
+    }
+}
+
+/// A failure to reach a speaker with, when the switch for no network is on, the reason why nothing reached it.
+fn with_guard(e: &(dyn std::error::Error + Send + Sync + 'static), text: String) -> String {
+    if matches!(code_of(e), Code::NoSpeaker) && crate::adapters::demo::network_off() {
+        format!("{text} {}", msg!("net-guard", var = crate::adapters::demo::NO_NETWORK))
+    } else {
+        text
     }
 }
 
@@ -1348,11 +1383,19 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let view = music::look(&*UpnpServers.open(server), path.as_deref(), id.as_deref())?;
             json::music_listing(server, &view)
         }
+        Cmd::Say { text, all, volume } => {
+            let words = text.join(" ");
+            if words.trim().is_empty() {
+                return Err(msg!("cli-say-what", command = "sonostune say dinner is ready").into());
+            }
+            json_announced(room, all, volume, Heard::Words(words))?
+        }
+        Cmd::Announce { file, all, volume } => json_announced(room, all, volume, Heard::File(file))?,
         Cmd::Favourites => json::favourites(&favourites::favourites(&speaker(room)?)?),
         Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
-        Cmd::Events { .. } | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Events { .. } | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
         Cmd::Measure { .. } => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
@@ -2417,45 +2460,69 @@ fn hold(_served: &dyn Served) -> ! {
     }
 }
 
-/// Speak with macOS `say`, then put the speaker back on what it was playing.
-fn say(room: Option<&str>, text: &str) -> R<()> {
-    if text.trim().is_empty() {
-        return Err(msg!("cli-say-what", command = "sonostune say dinner is ready").into());
+/// What an announcement plays.
+enum Heard {
+    File(PathBuf),
+    Words(String),
+}
+
+/// \`say\` and \`announce\`: play it in this room (through the room that leads its group) or in every room, and put
+/// everything back. Ctrl-C stops it early, and everything is put back then too. \`json\` keeps stdout clean.
+fn announced(room: Option<&str>, all: bool, volume: Option<i64>, what: Heard) -> R<announce::Report> {
+    if all && room.is_some() {
+        return Err(msg!("cli-all-and-room").into());
     }
-    let tmp = Scratch::new()?;
-    let (txt, aiff) = (tmp.0.join("text.txt"), tmp.0.join("speech.aiff"));
-    std::fs::write(&txt, text)?;
-    let made = std::process::Command::new("say").arg("-o").arg(&aiff).arg("-f").arg(&txt).status();
-    match made {
-        Ok(s) if s.success() => {}
-        Ok(_) => return Err(msg!("cli-say-failed").into()),
-        Err(_) => return Err(msg!("cli-say-mac-only", command = "sonostune play message.mp3").into()),
-    }
-    let (sp, lead) = playing_speaker(room)?;
-    let before = sp.media().ok();
-    let served = play_file(&sp, &LocalServer, &aiff);
-    let result = served.map(|served| {
-        println!("{}", lead.speaking().unwrap_or_else(|| msg!("cli-speaking-on", room = sp.player().room.as_str())));
-        let t0 = Instant::now();
-        let mut started = false;
-        while t0.elapsed() < Duration::from_secs(120) {
-            let playing = sp.transport().is_ok_and(|t| t == "PLAYING");
-            if started && !playing {
-                break;
-            }
-            started |= playing && served.first_fetch_ms() > 0;
-            if !started && t0.elapsed() > Duration::from_secs(10) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(250));
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP: the first ends the announcement and puts everything back, a third quits at once
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping | Signal::Waiting => say_err(&msg!("cli-announce-stopping")),
+        Signal::Quit => {
+            say_err(&msg!("cli-announce-quitting", command = "sonostune recover"));
+            std::process::exit(130);
         }
-    });
-    if let Some(m) = before.filter(|m| !m.uri.is_empty()) {
-        if sp.set_media(&m).is_ok() && is_tv(&m.uri) {
-            let _ = sp.play();
-        }
+    }) {
+        return Err(msg!("cli-auto-no-ctrlc", why = e.to_string()).into());
     }
-    result
+    let speakers: Vec<UpnpSpeaker> = if all { found_rooms()?.into_iter().map(UpnpSpeaker::new).collect() } else { vec![playing_speaker(room)?.0] };
+    let rooms: Vec<&dyn QueueSpeaker> = speakers.iter().map(|s| s as &dyn QueueSpeaker).collect();
+    let (store, o) = (FileStore::open(), announce::Options::new(volume, &stop));
+    let report = match what {
+        Heard::File(file) => announce::announce(&rooms, &LocalServer, &store, &file, &o),
+        Heard::Words(words) => {
+            // the folder for the sound file goes when we leave, whichever way
+            let tmp = Scratch::new()?;
+            announce::say(&SystemVoice, &tmp.0, &words, &rooms, &LocalServer, &store, &o)?
+        }
+    };
+    Ok(report)
+}
+
+/// What an announcement says in plain words, and a failing exit code when it did not play or something is not back.
+fn announce_done(report: &announce::Report) -> R<()> {
+    let text = report.text();
+    if !text.is_empty() {
+        println!("{text}");
+    }
+    if report.stopped {
+        println!("{}", msg!("cli-announce-stopped"));
+    }
+    match report.any_failed() {
+        false => Ok(()),
+        true => Err(msg!("announce-some-failed").into()),
+    }
+}
+
+/// \`--json\` for \`say\` and \`announce\`: the fields of the report, and a failing exit code when it did not play or
+/// something is not back.
+fn json_announced(room: Option<&str>, all: bool, volume: Option<i64>, what: Heard) -> R<String> {
+    let report = announced(room, all, volume, what)?;
+    let line = json::announce(&report);
+    if report.any_failed() {
+        return Err(Box::new(json::Structured(line)));
+    }
+    Ok(line)
 }
 
 /// A fresh private folder for `say`'s files, removed again however we leave.
@@ -2468,7 +2535,12 @@ impl Scratch {
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
             let dir = base.join(format!("sonostune-{}-{nanos:x}-{n}", std::process::id()));
             // create_dir fails if anything, including a planted link, is already there
-            if std::fs::create_dir(&dir).is_ok() {
+            #[allow(unused_mut)] // only changed where there are file modes
+            let mut make = std::fs::DirBuilder::new();
+            // only this person may look in it
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+            if make.create(&dir).is_ok() {
                 return Ok(Scratch(dir));
             }
         }
@@ -2939,12 +3011,12 @@ mod tests {
             &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
             &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
-            &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
+            &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
             #[cfg(feature = "measure")]
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
