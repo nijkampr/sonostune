@@ -220,6 +220,11 @@ impl<C: Clock> Watcher<C> {
         }
     }
 
+    /// The time on the clock this watcher keeps its own time by.
+    pub fn now(&self) -> Duration {
+        self.clock.now()
+    }
+
     /// Tell the speaker we're done.
     pub fn finish(&mut self) {
         if let Some(mut sub) = self.sub.take() {
