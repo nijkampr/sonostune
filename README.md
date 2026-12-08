@@ -213,6 +213,7 @@ sonostune line-in             play the line-in (a cable plugged into the speaker
 sonostune line-in --from Shed play the line-in of the Shed in this room
 
 sonostune film                a profile; also music, late and party
+sonostune late --for 2h       a profile for a while, then back (also profile evening --for 30m)
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
@@ -232,7 +233,7 @@ sonostune history             what played, newest first (off until you run histo
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune move Kitchen        what plays here goes on in Kitchen and stops here
-sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off); add --fade 5m to lower the volume first
 sonostune fade out 20m        lower the volume over 20 minutes, then pause; fade in 10m starts quiet and gets louder
 sonostune ceiling 40          a highest volume for this room, turned down to it while sonostune runs (off, or watch to keep it)
 sonostune auto                switch profiles by themselves, following your rules (see below)
@@ -251,7 +252,9 @@ sonostune say dinner is ready say it through the speaker, then put the music bac
 sonostune announce bell.mp3   play a sound file the same way (a doorbell, say)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
 sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
+sonostune sub-helper          try the sub at a few levels and say which is flattest (see below)
 sonostune compare             what changed between your two newest measurements (see below)
+sonostune suggest             what stands out in your newest measurement, and one small thing to try (see below)
 sonostune blind loudness      listen blind to two values of a setting and pick the better one (see below)
 sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
@@ -310,6 +313,8 @@ The first measurement asks for microphone access: click **Allow**. (On a phone, 
 
 The results are saved as CSV files, so you can open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
 
+**Finding the sub level that fits.** `sonostune sub-helper` is for a room with a Sonos Sub (no sub, no helper: it says so and plays nothing). It measures the sub at its current level against each of a few other levels, 2 and 4 steps either side by default (`--range 4 --step 2`; range 1 to 8, step 1 to 4), then prints the curves between 50 and 150 Hz side by side, each number with its confidence band, and a last row that says how uneven each level is. Lower is flatter. A level is called the flattest only when it beats every other by more than the wobble of both, and by at least half a dB. Otherwise it says "no clear winner" and leaves it to your ears. If too little of that range was heard, it says so and what to try (move the microphone closer to the sub, or measure louder). Each step is a normal measurement with the same safety: the sub, the volume and the source are put back after every step, when it finishes, when you stop it (Ctrl-C), when it fails, when something inside breaks, and after a kill (the next start puts the sub back before it reads what it was). A step that could not put everything back ends the helper before more noise plays. The sub is only set when you pick: answer `y` at the question, or add `--apply` to set a clear winner without asking. It takes `--volume`, `--secs`, `--pairs`, `--force`, `--ungroup` and `--yes` like `measure`, and it is refused with `--json`. With `--force`, music that was playing comes back between steps. Every step is saved as a measurement of the sub (see `measure --show last`). Polarity is not offered: we know of no speaker call that reads it. The window does not have it yet.
+
 **Sharing a measurement as a picture.** `sonostune measure --show last --picture room.png` saves your newest saved measurement as a picture (name a saved .csv file instead of `last` for an older one). It shows the chart, the date and time of the measurement (in this computer's time zone), what was compared (Trueplay on against off, or the two values of another setting), how many bands really changed and how it was measured. The window has a **save as picture** button under the chart that makes the same picture. Nothing plays and no speaker is asked anything. The picture has no room name, no microphone name and no file path: a saved measurement does not keep the name of the room, so add it yourself if you want it said. The file has to end in `.png`, and a file that is already there is not replaced: pick another name or delete it first (the window's save box asks before it replaces one). The picture is drawn in the same language as the program, with the Inter font that the window carries, so accents and Greek and Cyrillic letters come out right. Scripts that need more than that (Arabic, Hindi, Chinese) show the font's empty box for now.
 
 **Comparing two measurements.** Moved the sofa or the sub and want to know if it helped? Measure again, then run:
@@ -347,6 +352,19 @@ sonostune seats --room-only       the same, for the room itself (Trueplay off)
 Each seat is one normal measurement, so the speaker is put back each time, and you have as long as you like to walk over: it starts when you press Enter. `seats` prints one line per seat, the sentence "The seats differ most between 125 and 200 Hz: Sofa is 5 dB louder than Desk there.", and a table of the bands where the seats differ. It uses the same wobble rule as `compare`: a difference smaller than the wobble of both measurements together is not called a difference, and the overall loudness of each seat (the volume, the distance to the speaker) is left out. Measure a seat again and the newest measurement of that name is used (capitals don't matter). A seat name is 1 to 40 characters. **Measure every seat with the same microphone**, in the same spot on the seat and at the same height. If the seats were measured with different microphones, or with different speaker software, `seats` says so, because the difference may be the microphone or an update and not the seat. **A known limit:** "differs most" is the biggest difference found over every pair of seats and every band. The more seats you add, the more chances one band has to stand out by luck, so the difference has to be a little bigger before it counts (about 1.3 times the wobble with three seats, 1.45 with four, 1 with two). It is still a pointer: measure the seat again before you move a sofa for it. Only Trueplay measurements count, seats from another room are left out, and `seats` only reads saved files: it plays nothing. The name is kept in the file as a `# seat=` line, which older versions skip. `seats` has no `--json` yet, and the window has no seat map yet.
 
 In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+
+### A suggestion from a measurement
+
+```
+sonostune suggest          what stands out in your newest measurement and one small thing to try
+sonostune suggest --try    the same, and try it now (undo takes it back)
+```
+
+**It is a suggestion, and the words say so.** It reads your newest saved measurement and the speaker's settings, then names the one part of the sound that stands out and one dial to move: "The bass is 6 dB louder than the rest of the sound around 63 Hz. This is only a suggestion: try sub 0, then measure again." It never plays a sound. It changes nothing unless you add `--try`, and then it moves that one setting by a few steps and keeps an undo step, so `sonostune undo` puts it back.
+
+**Here's how sure it is.** The sound is read against the middle of the sound, and a part only counts when it is heard well above the room noise, stands out by more than the measurement's own wobble and by at least 3 dB, and it does so over at least half an octave (three bands in a row). A flat measurement, a noisy one, or a bump that is smaller than the wobble gives no suggestion, and the command says which. It only offers a dial your speaker has: no sub, no sub suggestion (the bass dial is used instead), and the middle of the sound has no dial, so it says so. A narrow dip or peak in the bass (under three quarters of an octave wide) is usually a room effect that is there at the seat you measured and gone a step away, so it names it and suggests moving the speaker or your seat, or measuring from another seat, instead of touching a dial. A broad dip in the low bass (below about 150 Hz) may be the microphone: laptop and phone microphones roll off there, so the sub and bass dials are left alone. A treble that falls away up to the top may be the microphone and not the room, so it leaves the dial alone. One step is about 3 dB of the difference, never more than three steps, and never past the end of the dial.
+
+**It is a first try, not a correction, and it knows one seat.** The measurement was made at one spot, and the "wobble" it compares with is only how much two runs at that spot differ. The bass can be different a step away, so listen where you sit. Rooms are rarely flat, and a bump may be how you like it. A measurement 30 days old or more still works, but says how old it is and to measure again. Each measurement now keeps where the sub, bass and treble were. If any of them has moved since, the suggestion says so and asks you to measure again, so trying the same suggestion twice is refused and undo always reaches the original. It also only uses a measurement made in this room (the file keeps the room's unit id): one from another room, or from an earlier version that did not keep the room or the dials, is not used, and the message says to measure this room again. In the window, the suggestion shows under the chart with a **try it** button, which reads the dials again first and says "Tried it" only after the change went through. The **undo** button takes it back. When there is nothing to suggest, one quiet line says so.
 
 ---
 
@@ -444,7 +462,7 @@ One folder holds everything we keep: the undo step, the short-lived notes about 
 | Windows | `%APPDATA%\sonostune` |
 | Linux | `~/.config/sonostune` |
 
-Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else. If your computer has no home folder (some servers and containers), sonostune says so and saves nothing until you set `SONOSTUNE_CONFIG`. Files you edit by hand, like profiles and `auto.txt`, can be saved in Notepad: the invisible mark it adds at the start is ignored.
+Only you can read these files on Mac and Linux. A file in the folder that is far bigger than anything sonostune writes (over 64 KB for a profile, an undo step or the last room, over 1 MB for `auto.txt`) is not read: sonostune names the file and says to move it or delete it. Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else. If your computer has no home folder (some servers and containers), sonostune says so and saves nothing until you set `SONOSTUNE_CONFIG`. Files you edit by hand, like profiles and `auto.txt`, can be saved in Notepad: the invisible mark it adds at the start is ignored.
 
 ---
 
@@ -470,7 +488,7 @@ sonostune play https://example.com/talk.mp3         an audio file on the interne
 
 The speaker fetches the link itself, so sonostune doesn't need to keep running: the command starts it and ends. `sonostune pause` stops it. In a group, the room that leads plays it, like a file. The window has a box for the link and a **play link** button.
 
-Before the speaker is asked anything, we check the link, for `https://` links too. Only `http://` and `https://` links work. We ask the server for its headers only, and the whole check (a playlist and the stream inside it together) ends after 8 seconds, so a link that doesn't answer gives "That link didn't answer in time" and nothing is sent. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). So is a playlist link that really gives a web page. In a playlist, a line that isn't a web link is skipped. A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
+Before the speaker is asked anything, we check the link, for `https://` links too. Only `http://` and `https://` links work. We ask the server for its headers only, and the whole check (a playlist and the stream inside it together) ends after 8 seconds, so a link that doesn't answer gives "That link didn't answer in time" and nothing is sent. A name on the internet that leads to a device on your own network or to this computer is refused, also after a redirect, because that is how a web page could make us knock on your router. Give the address or short network name of your own device directly (`http://192.168.1.20:8000/stream`, `http://nas.local/stream`) and it works. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). So is a playlist link that really gives a web page. In a playlist, a line that isn't a web link is skipped. A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
 
 An `https://` stream goes to the speaker as it is. This hasn't been tried on a real speaker yet, so if one won't play it, look for the station's `http://` stream link. Very old stations (Shoutcast version 1) answer in an older way than the web does. We read that too, over `http://` links, and only ever the headers. `https://` Shoutcast links, and a link that redirects to an old server, are still refused. None of this has been tried on a real speaker yet, so if a station won't play, look for another stream link.
 
@@ -675,6 +693,8 @@ sonostune sleep          how much time is left
 sonostune sleep off      cancel it
 ```
 
+Add `--fade` to wind the volume down before it stops: `sonostune sleep 45m --fade 5m` sets the timer for 45 minutes, then over the last 5 minutes lowers the volume, pauses the music and puts the volume back for next time. **This part needs sonostune to stay open.** The speaker's own timer is set first for the whole time, so if sonostune is closed the music still stops at the end, just without the fade. The fade has to be shorter than the timer. No fade happens, and the volume is not touched, when the timer was cancelled or changed in the Sonos app while sonostune waited, or when the music was paused by then. If this computer went to sleep while sonostune waited, it says that instead: the wait runs on a clock that stops during sleep, so the timer on the speaker no longer matches. Ctrl-C while it waits leaves the speaker's timer running and says so (`sonostune sleep off` cancels it). During the fade the rules of a fade apply: a volume you turn by hand is left alone, the room's ceiling is never passed, a speaker that says "busy" counts as playing, and after a kill the next start puts the volume back.
+
 The longest is 23 hours and 59 minutes. Setting a new time replaces the old one. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app. In the window, the **sleep** button under the track has a menu: 15, 30, 45, 60 or 90 minutes, or Off. The time left shows beside it.
 
 ### Wake up and wind down with a fade
@@ -712,6 +732,8 @@ sonostune alarm add 07:30                        a new alarm in this room, once
 sonostune alarm add 07:30 --days weekdays        also daily, weekends, once, or days like mon,wed,fri
 sonostune alarm add 6:45 --volume 15             volume 1 to 100 (20 if you leave it out)
 sonostune alarm add 7:00 --play "Morning radio"  wake up to a Sonos favourite, by its name or its number (see sonostune favourites)
+sonostune alarm add 7:00 --volume 30 --soft 10m  start quiet and climb to 30 over 10 minutes (needs sonostune open, see below)
+sonostune alarm soft                             keep sonostune open to bring soft alarms up when they ring
 sonostune alarm on 14                            turn alarm 14 on (the number is in the list)
 sonostune alarm off 14
 sonostune alarm remove 14
@@ -720,6 +742,8 @@ sonostune alarm remove 14
 A new alarm plays **the Sonos chime** unless you pick a favourite with `--play` (see `sonostune favourites`). Want a playlist or a web radio link? Make a favourite of it in the Sonos app first, then use that favourite: alarms only take favourites, because the speaker describes a favourite in exactly the way an alarm needs. The alarm is stored on the speaker with the favourite as the speaker listed it, so the Sonos app shows it with that favourite and the speaker plays it. We look the favourite up when you make the alarm: one that is gone, or that matches more than one name, is said before anything is made. If a favourite is removed later, the alarm keeps working as long as the speaker can still play what it points at. A favourite from a streaming service plays only while that service is signed in on the speaker; we never sign in anywhere. What the speaker keeps with a favourite can include details of your music account. They go to the speaker as they came and are never shown, logged or saved by us: the alarm list shows the name only. An alarm rings for up to an hour. To stop it, pause the speaker or run `sonostune pause`. Turning an alarm on or off changes nothing else about it, so its music, volume and schedule stay as the app set them. Alarms in other rooms are listed with the room's name.
 
 Times are the speaker's own clock, in the 24-hour format (`07:30`). We never convert them with this computer's clock, so an alarm rings at the time you see even when the speaker is in another time zone. In the window, the **alarms** section lists them with an on/off button, **remove** (it asks once more) and a row to add one. When the speaker has favourites, the row also has a menu to pick what plays: the chime or one of the favourites (nothing else is offered). The menu follows the speaker's list, which is read again every 15 seconds, and hovering shows a long title in full.
+
+**Soft alarms.** The speaker's alarm has a time, days, what to play and a volume, and nothing about fading in, so a soft start is done by sonostune and **only works while sonostune is open**. `alarm add 7:00 --volume 30 --soft 10m` keeps the alarm on the speaker at a start volume you can hear: a third of the volume you asked for, at least 5, and always below it (10 for 30). It remembers that it should climb to 30 over 10 minutes. Leave `sonostune alarm soft` running on a computer that stays on. **If sonostune is not running, the alarm still rings and wakes you, only at the start volume (10) and not at 30.** The answer to `alarm add --soft` says so. While `alarm soft` runs, the climb starts when an alarm of the room rings: its time (by the speaker's own clock) was within the last 5 minutes, today is one of its days, the music has started and the room is at that alarm's start volume. The speaker may set the alarm's volume a moment after the music starts, so it keeps looking for about 20 seconds. A Once alarm that the Sonos app turned off as it rang still counts, but only when sonostune saw it on shortly before: a Once alarm that was off before its time never climbs. An alarm climbs once a day, so music you pause and start again inside the window is left alone. If an alarm starts over music that was already playing, it still climbs, once: inside the alarm's window the room's volume went to the alarm's start volume since the last look (sonostune looks every 5 seconds), or what plays became the alarm's. If the room was already at the start volume before the window, nothing shows that the alarm rang, so it is left alone and sonostune says so; a pause and a play at the start volume after that does not climb either. A climb that could not start (another sonostune holds the room, say) says why once and is not tried again that day. Music you start yourself at any other time, even at the start volume, is left alone, and so is music that already played when `alarm soft` started. With two soft alarms in a room, the one that is ringing is the one that climbs. A soft alarm needs a volume of 2 or more, and a ceiling on the room lowers where it climbs to. Soft alarms whose alarm was removed in the Sonos app are forgotten. The climb is a fade in (see above): a volume you turn by hand is left alone, Ctrl-C leaves it where it got to, and after a kill the next start clears the note. An alarm that you turned off, removed, or gave another volume in the Sonos app is left alone. `alarm remove` forgets that it was soft. What is kept (in `soft_alarms.txt` in your settings folder) is the alarm's number, the room, the volume and the length, never what it plays. `alarm soft` is refused for `--json`; `alarm add --soft` takes it. The window has no soft alarms yet.
 
 If we can't read an alarm (it has no number), the list says how many and points you to the Sonos app.
 
@@ -880,6 +904,22 @@ In the window, the **profiles** part has a row of names under **share a profile*
 
 The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
 
+## A profile for a while, then back
+
+```
+sonostune late --for 2h
+sonostune profile evening --for 30m
+```
+
+`--for` works with film, music, late, party and any profile you saved. It switches to the profile now, and when the time is up it puts the sound from before back. Write the time as `30m`, `2h`, `1h30m` or a bare number of minutes. It can't be longer than 12 hours.
+
+- **Only what is still as the profile left it goes back.** Say it turns the sub to 0 and you turn it up to +3 yourself an hour later: the sub stays at +3, and the rest comes back. The same rule as for automatic profiles and a killed run.
+- **It needs sonostune to keep running.** `sonostune late --for 2h` stays in the terminal until the time is up. Ctrl-C ends it early and puts the sound back. In the window, the **profiles** part has a **for a while** row: pick a length, then a profile. It shows how much time is left and has an **end now** button. Closing the window puts the sound back first. The speaker can't keep time for us, so with sonostune closed nothing ends it. The end is by the computer's clock, not by time awake: a 2 hour hold that starts at 22:00 ends at 24:00 even if the computer slept in between, and the sound comes back as soon as it wakes.
+- **If sonostune is killed or the power goes**, it leaves a note, the same note automatic profiles leave. The next start (any command, or the window) puts back what is still as the profile left it and says what it did. A note older than a day is only reported.
+- **The volume ceiling holds.** A profile with a volume is capped at the room's ceiling, and a volume raised above it while the profile is on is turned down.
+- **One at a time per room.** It takes the room's lock, so it won't start beside automatic profiles, a measurement or another hold for that room, and it says so. In the window, the rules' loop puts its sound back first, waits while the profile is held, and starts again after.
+- **Not with `--json`**, because it keeps running until the time is up. Not in `--demo`. The phone app has no `--for` yet.
+
 ## Switching profiles by itself
 
 Rules say which profile to use when. For example: when the TV is on between 22:00 and 07:00, use Late. Night sound and speech enhancement are part of a profile, so a rule can switch those too.
@@ -1013,6 +1053,8 @@ With `--demo` every answer also has `"demo": true`, right after the version, so 
 
 `say` and `announce` answer with `ok`, `message`, `heard` (the rooms that heard it), `stopped` (Ctrl-C or a stop came before it ended), `failed` (a sentence for each room where it did not play) and `problems` (a sentence for each thing that is not back). `ok` is false and the exit code is 1 when either list has something in it.
 
+`alarm` answers with `alarms` (each with `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room` and `this_room`) and `unreadable`. `days` and `plays` are words for a person and follow the language, so don't test them in a script. Use the fixed words next to them: `recurrence` is `once`, `daily`, `weekdays`, `weekends`, `days` (some days) or `own` (a schedule only the Sonos app makes), `on_days` lists the days as `mon` to `sun` (empty for `once` and `own`), and `source` is `chime`, `named`, `unnamed` or `chosen`.
+
 **A doorbell.** Any script that runs when the bell is pressed can call `announce`. This one rings in every room at volume 45, and writes a line when something did not come back:
 
 ```bash
@@ -1057,7 +1099,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `sub-helper`, `spectrum`, `auto`, `alarm soft`, `window`, `--for`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
@@ -1130,6 +1172,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
 | `auto list` | `rules`: a list of `number`, `when` (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
+| `suggest` | `result`, `message`, `measured_at`, `age_days`, `note`, `setting`, `from`, `to`, `hz`, `from_hz`, `to_hz`, `db`, `wobble_db`, `tried`, `tried_message` |
 | `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files`, and `before_software`, `after_software` and `software_note` (null when a file has no version, or both are the same) |
 
 **Examples**
@@ -1154,7 +1197,7 @@ $ sonostune --json queue
 {"version":1,"room":"Living","update_id":7,"current":2,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Other song","artist":null,"album":null,"duration_s":null}]}
 
 $ sonostune --json alarm
-{"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","volume":20,"plays":"the Sonos chime","room":"Living","this_room":true}],"unreadable":0}
+{"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","recurrence":"weekdays","on_days":["mon","tue","wed","thu","fri"],"volume":20,"plays":"the Sonos chime","source":"chime","room":"Living","this_room":true}],"unreadable":0}
 
 $ sonostune --json auto list
 {"version":1,"rules":[{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":"when the TV is on, between 22:00 and 07:00, use Late","never_fires":null}],"unreadable_lines":[]}
@@ -1175,6 +1218,7 @@ $ sonostune --json compare
 - **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.
 - **`library`**: `number` is what `library` takes for the server and for a step in a path. `kind` is `album`, `artist`, `playlist`, `genre`, `folder` or `song`; `id` is what `--id` takes. `skipped` counts video and pictures that were left out, `elsewhere` songs left out for an address on another machine, `truncated` is true when the folder holds more than the 2000 things we read. Playing (`--play`, `--add`) has no JSON answer. In scripts use the server's name, not its number: numbers follow the order of the list, which changes when a server is switched off.
 - **Alarm times** are the speaker's own clock, as in the Sonos app. `number` in `favourites` and `playlists` is what `play --favourite` takes.
+- **`suggest`**: `result` is one of `try`, `flat`, `noisy`, `no_setting`, `at_limit`, `changed`, `old_file`, `room_dip`, `room_peak`, `rolloff` or `low_rolloff` (fixed words), and `message` is the sentence for a person. The fields about the step (`setting`, `from`, `to`, `hz`, `from_hz`, `to_hz`, `db`, `wobble_db`) are null unless `result` is `try`. `db` is positive when that part is louder than the rest. `tried` is true only when `--try` was given and the step was taken, and `tried_message` then says how to undo it. Only in builds with the measuring feature.
 - **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `before_software` and `after_software` are the software versions the two files were measured at, and `software_note` is a sentence when they differ; all three are null when a file has no version. `compare` is only in builds with the measuring feature, like the plain command.
 
 ## Roadmap and known limitations

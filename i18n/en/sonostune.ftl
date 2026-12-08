@@ -1519,6 +1519,9 @@ store-reason-too-big = it is too big
 # A short reason, used inside other messages. { $size } is a number of bytes.
 store-reason-too-big-size = it is too big ({ $size } bytes)
 
+# { $file } is a path. { $size } is a number of bytes. Said when a file of ours has grown far past anything we wrote.
+store-file-too-big = { $file } is too big ({ $size } bytes), so it was not read. Move it somewhere else or delete it, then try again.
+
 # A short reason, used inside other messages.
 store-reason-not-text = it is not text
 
@@ -1702,6 +1705,9 @@ web-site-error = The site answered with an error ({ $code }). Try again in a min
 
 web-redirect = That link sends us somewhere we can't follow. Try the station's direct stream link.
 
+# { $host } is the name of a web site. Said when a link on the internet points at a device on your own network or this computer.
+web-private = { $host } leads to a device on your own network, and a link from the internet may not do that. If that device is yours, give its address or its network name directly, like http://192.168.1.20:8000/stream. Otherwise try the station's direct stream link.
+
 # { $host } is the name of a web site.
 web-host-not-found = Couldn't find { $host } on the internet. Check the link is copied right and that this computer is online, then try again.
 
@@ -1856,6 +1862,9 @@ playback-no-seek = { $source ->
 
 # { $file } is a path. { $why } is the reason from the computer.
 playlist-cant-read = couldn't read the playlist { $file }: { $why }. Check the file is there and try again.
+
+# { $file } is a path. { $size } is a number of bytes.
+playlist-too-big = The playlist { $file } is too big to be a playlist ({ $size } bytes). Use a shorter list, or give the folder instead.
 
 # { $file } is a path.
 playlist-not-a-playlist = { $file } is not a folder or a playlist (.m3u or .m3u8). Give one of those, or use a single file with play.
@@ -3772,6 +3781,158 @@ picture-exists = There is already a file at { $file }, and it was left as it is.
 # Said in the demo when a backup is asked for: the demo has no real rooms.
 demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
 
+## A suggestion from a measurement (src/domain/suggest.rs, src/app/suggest.rs)
+
+# { $db } is a whole number of dB, { $hz } a frequency in Hz, { $name } the setting (the sub, bass or treble) and { $value } the level to try, for example -2.
+suggest-bass-louder = At the spot where you measured, the bass is { $db } dB louder than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-bass-quieter = At the spot where you measured, the bass is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-treble-louder = At the spot where you measured, the treble is { $db } dB louder than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-treble-quieter = At the spot where you measured, the treble is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+# { $wobble } is a number of dB: how much the measurement differs from itself.
+suggest-confidence = The measurement differs from itself by about { $wobble } dB at that one spot, and this is more than that. It only knows that spot: the sound can be different a step away, so listen where you sit. Rooms are rarely flat, so it may also be how you like it.
+suggest-flat = Nothing in this measurement stands out clearly enough to act on. A difference smaller than the measurement's own wobble (how much it differs from itself when nothing changes) is left out. There is nothing to try.
+suggest-noisy = This measurement is too noisy to suggest anything.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-other-louder = The sound is { $db } dB louder than the rest around { $hz } Hz, but no setting on this speaker moves that part of the sound, so there is nothing to try.
+suggest-other-quieter = The sound is { $db } dB quieter than the rest around { $hz } Hz, but no setting on this speaker moves that part of the sound, so there is nothing to try.
+# { $name } is a setting (the sub, bass or treble) and { $value } the level it is at.
+suggest-at-limit = The setting "{ $name }" is already at { $value }, as far as it goes that way, so there is nothing more to try there.
+# { $name } is the setting that was measured.
+suggest-changed = The setting "{ $name }" was changed after this measurement, so it no longer describes the speaker.
+# { $command } is a command to type, keep it as it is.
+suggest-none-saved = There is no saved measurement yet. Measuring plays a test sound in the room and listens with a microphone. Make one with: { $command }
+# { $skips } is lines about files that were skipped, each ending with a new line, or nothing.
+suggest-skipped = { $skips }A newer measurement could not be read, so a suggestion from an older one could be wrong.
+# { $name } is the setting that was suggested to be changed.
+suggest-moved = The setting "{ $name }" was changed since the suggestion was made, so nothing was changed. Ask for the suggestion again.
+# { $change } is what was changed, for example "sub -> -2". { $command } is a command to type, keep it as it is.
+suggest-tried = Tried it: { $change }. Measure again to see what it did. To take it back, type: { $command }
+# { $command } is a command to type, keep it as it is.
+cli-suggest-try = To try it, type: { $command }
+cli-suggest-title = A SUGGESTION FROM YOUR LAST MEASUREMENT
+# The button under a suggestion in the window, and what it says after it was pressed.
+window-suggest-try = try it
+# { $change } is what was changed, for example "sub -> 0".
+window-suggest-tried = Tried it: { $change }. Measure again to see what changed, or press undo to take it back.
+suggest-old = This measurement is from an older version of sonostune and does not say where the sub, bass and treble were, so a suggestion from it could be wrong.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-dip = The sound is { $db } dB quieter than the rest around { $hz } Hz at the spot where you measured. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
+suggest-rolloff = The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+# The line under the chart in the window when a measurement has nothing to suggest.
+window-suggest-none = Nothing to suggest from this measurement.
+# { $room } is the name of the room.
+suggest-other-room = None of the saved measurements was made in { $room }. Measurements from older versions do not say which room they were made in.
+
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-peak = The sound is { $db } dB louder than the rest around { $hz } Hz at the spot where you measured. A narrow peak in the bass like this is often a room effect that is there at this seat and gone a step away, so the dials are left alone. Try the measurement from another seat, or moving the speaker a little, then measure again.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-low-rolloff = The low bass is { $db } dB quieter than the rest of the sound, around { $hz } Hz and below. Many microphones, especially in laptops and phones, do not pick up low bass well, so this may be the microphone and not your room. The sub and bass dials are left alone. Check with another microphone before you change anything.
+# { $command } is a command to type, keep it as it is.
+suggest-measure-again = Measure again, in a quiet room with the microphone at your seat: { $command }
+# { $button } is the name of the measure button in the window.
+suggest-measure-again-window = Measure again with the "{ $button }" button, in a quiet room with the microphone at your seat.
+# { $days } is a whole number of days. Keep the keys one and other.
+suggest-age = { $days ->
+    [one] This measurement is { $days } day old. Rooms and settings change, so it may no longer fit.
+   *[other] This measurement is { $days } days old. Rooms and settings change, so it may no longer fit.
+  }
+
+# The sub helper (src/app/subfit.rs): it steps the sub through a few levels and says which is flattest.
+# { $room } is a room name.
+subfit-no-sub = { $room } has no Sonos Sub, so there is no sub level to compare. Add a sub to the room in the Sonos app, then try again.
+
+# { $max_range } and { $max_step } are numbers.
+subfit-bad-range = How far to go from the sub's level is a whole number from 1 to { $max_range }, and the step is a whole number from 1 to { $max_step } that is not more than that. Pick numbers in those ranges, then try again.
+
+# { $now } is the sub level now, like +4.
+subfit-nothing-to-try = The sub is at { $now }, and no other level fits between -15 and +15 with that step. Pick a smaller step, then try again.
+
+# Said on two lines. { $room } is a room name. { $now } is the sub level now. { $levels } is a list of the other levels it will be tried at. { $noise } is a number of seconds. { $vol } is a volume.
+subfit-intro = The sub in { $room } is at { $now }. This plays pink noise (a steady hiss) and tries it at { $levels }, for about { $noise } seconds of noise in all at volume { $vol }.
+    The sub goes back to { $now } at the end unless you pick a result. Put the computer where you sit and keep the room quiet.
+
+# { $n } and { $total } are round numbers. { $level } and { $now } are sub levels like +4.
+subfit-round = Round { $n } of { $total }: the sub at { $level }, against { $now }.
+
+# { $level } is a sub level like +4. A column heading, short.
+subfit-column = sub { $level }
+
+# { $level } is a sub level like +4. A column heading, short: the level the sub is at now.
+subfit-column-now = sub { $level } (now)
+
+# The label of the row that says how uneven each column is, in dB. Short.
+subfit-uneven-label = uneven
+
+# { $from } and { $to } are frequencies in Hz.
+subfit-heading = How even the sound is from { $from } to { $to } Hz for each sub level, in dB, with the average of those bands taken out. The number after the plus or minus is how far to trust it. The last row is how uneven each level is: lower is flatter.
+
+# { $level } is a sub level like +4. { $from } and { $to } are frequencies in Hz. { $better } is a number of dB.
+subfit-winner = The sub at { $level } is the flattest between { $from } and { $to } Hz. It is { $better } dB smoother than the next best.
+
+# { $level } is a sub level like +4.
+subfit-winner-now = The sub is already at the flattest level, { $level }. Nothing to change.
+
+# { $flag } is an option: keep it as it is.
+subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or measure again with more rounds ({ $flag }).
+
+# { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
+subfit-too-few = The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the microphone closer to the sub, or measure a little louder ({ $flag }), then try again.
+
+# { $level } is the level that came out flattest, like +4. { $now } is the level the sub is at now.
+subfit-ask = Set the sub to { $level }? Type y and press Enter to set it. Anything else leaves it at { $now }.
+
+# { $now } is a sub level like +4.
+subfit-left = The sub is at { $now }, where it was.
+
+# { $level } is a sub level like +4. { $command } is a command: keep it as it is.
+subfit-hint = To set the sub to { $level }, run { $command }.
+
+# { $level } is a sub level like +4.
+subfit-set = The sub is now at { $level }.
+
+# { $level } is a sub level like +4. { $command } is a command: keep it as it is. { $why } is the reason, which ends the message.
+subfit-set-failed = Could not set the sub to { $level }. Set it yourself with { $command }. The reason: { $why }
+
+# { $now } is a sub level like +4: what the speaker said it is at.
+subfit-set-reads-other = the speaker says it is at { $now }
+
+# --- a profile for a while (src/app/hold.rs)
+
+# { $text } is what the person typed.
+hold-unreadable = Couldn't read "{ $text }" as a length of time. Type it like 30m, 2h or 1h30m.
+hold-too-short = That is too short. Use at least 1 minute, for example 30m.
+# { $hours } is the longest a profile can be held, a whole number made from the program's own limit.
+hold-too-long = { $hours ->
+    [one] That is too long: a profile can be held for { $hours } hour at most. Use a shorter time, for example 2h.
+   *[other] That is too long: a profile can be held for { $hours } hours at most. Use a shorter time, for example 2h.
+  }
+# { $profile } is the name of the profile, { $left } how long it stays on, made by the sleep-left messages.
+hold-on = '{ $profile }' is on for { $left }. Then the sound from before comes back. Anything you change yourself meanwhile stays as you set it.
+hold-time-up = Time is up.
+hold-stopped = Stopped.
+# { $profile } is the name of the profile.
+hold-back = The sound from before '{ $profile }' is back. Anything you changed yourself meanwhile was left as you set it.
+hold-internal-error = sonostune hit an internal error. The sound was put back as far as it could be. Check it with sonostune status.
+# { $why } is the reason from the computer.
+hold-no-ctrlc = Couldn't set up Ctrl-C, so the profile couldn't promise to put the sound back, and didn't start ({ $why }). Try again, or use the window.
+# Ctrl-C is a key combination: keep it.
+cli-hold-intro = Keep sonostune open until then: it puts the sound back when the time is up. Ctrl-C ends it now and puts the sound back.
+cli-hold-stopping = ending now and putting the sound back, one moment
+cli-hold-waiting = still putting the sound back. Press Ctrl-C once more to quit without that.
+cli-hold-quitting = quitting without putting the sound back
+window-hold-title = for a while
+window-hold-needs-open = sonostune has to stay open for the sound to come back
+window-hold-start = which profile
+window-hold-length = how long
+# { $profile } is the name of the profile, { $left } the time left, made by the sleep-left messages.
+window-hold-running = '{ $profile }' is on, { $left } left
+window-hold-end = end now
+window-hold-ending = Putting the sound back.
+window-hold-tip = Switch to the profile above for this long, then put the sound from before back. A setting you change yourself meanwhile stays as you set it.
+
+# The demo has made-up rooms, so a profile can't be held there.
+demo-no-hold = The demo can't wait for hours. Leave out --for to try the profile now.
+
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
@@ -3928,3 +4089,55 @@ window-tag-cancel = Cancel
 window-tag-name-too-long = That room or profile name is too long for a tag. Use a shorter name, then try again.
 # Said when the tag already holds something that is not from sonostune. Nothing was written.
 window-tag-occupied = That tag already holds something else, so nothing was written. Use a blank tag, or one you wrote with sonostune.
+
+# Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
+# { $length } and { $time } are times, made by the sleep-left messages.
+sleep-fade-too-long = The fade ({ $length }) has to be shorter than the sleep timer ({ $time }). Use a shorter fade, or a longer timer.
+# { $room } is a room name. { $length } and { $start } are times, made by the sleep-left messages.
+sleep-fade-plan = The volume on { $room } fades down over the last { $length }, starting in { $start }. Keep sonostune open until then. If it is closed, the sleep timer still stops the music, but without the fade.
+# { $room } is a room name. { $command } is a command, shown as it is.
+sleep-fade-stopped-waiting = Stopped waiting. The volume on { $room } was not changed and there will be no fade. The sleep timer still stops the music when it ends. To cancel the timer, run: { $command }
+# { $room } is a room name.
+sleep-fade-timer-gone = The sleep timer on { $room } was cancelled, so there is no fade. The volume was not changed.
+# { $room } is a room name.
+sleep-fade-timer-changed = The sleep timer on { $room } was changed while sonostune waited, so there is no fade. The timer as it is now still applies, and the volume was not changed.
+# { $room } is a room name.
+sleep-fade-nothing-playing = Nothing is playing on { $room }, so there is no fade. The volume was not changed. The sleep timer is still set.
+# { $room } is a room name. { $why } is the reason, a whole sentence.
+sleep-fade-not-run = The fade on { $room } did not start, so the volume was not changed. The sleep timer still stops the music, but without the fade. { $why }
+# { $room } is a room name.
+sleep-fade-timer-still = The sleep timer on { $room } is still set and stops the music when it ends.
+# Said when --fade is used without a time to fade over. { $command } is a command, shown as it is.
+cli-sleep-fade-needs-time = A fade goes with a sleep time. Give the time first, for example: { $command }
+# { $command } is a command, shown as it is.
+soft-nowhere-to-keep = Sonostune has no settings folder to keep soft alarms in, so it can't make one. Make sure sonostune may write to its settings folder, then try again. To see where it is, run: { $command }
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-soft-cant-read = can't read { $file } ({ $why }). Soft alarms are not brought up until that is fixed. Delete that file and make the soft alarms again.
+# { $least } is a volume (a number). { $room } is a room name.
+soft-volume-low = A soft alarm needs a volume of { $least } or more, so it has somewhere to climb to. A volume ceiling on { $room } counts too. Pick a louder volume with --volume, or lift the ceiling.
+# { $start } is a volume (a number).
+soft-no-number = The speaker did not say which number the alarm got, so sonostune can't bring it up. It rings at volume { $start }, softer than you asked for. Set its volume in the Sonos app.
+# { $why } is the reason from the computer.
+soft-not-kept = The alarm was not made, because sonostune couldn't keep the soft alarm ({ $why }). Make sure sonostune may write to its settings folder, then try again.
+# { $why } is the reason from the computer. { $id } is the number of an alarm. { $command } is a command, shown as it is.
+soft-not-kept-alarm-stays = Sonostune couldn't keep the soft alarm ({ $why }), and the alarm it made (number { $id }) could not be taken away again. It rings at a lower volume than you asked for. To remove it, run: { $command }
+# { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
+soft-capped = { $room } has a volume ceiling of { $level }, so the alarm climbs to { $level } and not to { $asked }.
+# { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
+soft-added = It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is running. Keep this open on a computer that stays on: { $command }. Without it the alarm still rings, but only at volume { $start }, softer than you asked for.
+# { $why } is the reason from the computer.
+soft-log-cant-read = Couldn't read the soft alarms, so none was brought up ({ $why }).
+# { $room } is a room name. { $why } is the reason, a whole sentence.
+soft-log-not-run = A soft alarm started in { $room }, but it was not brought up. { $why }
+# { $room } is a room name.
+cli-soft-header = Watching { $room } for soft alarms. Leave sonostune open. When an alarm starts, the volume climbs to the one you chose. Press Ctrl-C to stop.
+# { $room } is a room name. { $command } is a command, shown as it is.
+cli-soft-none = No soft alarm is set up in { $room }. Make one with: { $command }
+# { $why } is the reason from the computer.
+soft-log-cant-ask = Couldn't ask the speaker about its alarms or its clock, so no soft alarm was brought up ({ $why }).
+# Said when the speaker did not tell what time it is.
+soft-log-no-clock = The speaker did not say what time it is, so sonostune can't tell if an alarm is ringing and no soft alarm was brought up.
+# { $room } is a room name.
+sleep-fade-computer-slept = This computer went to sleep while sonostune waited, so the fade did not start on time and there is no fade. The volume on { $room } was not changed. The sleep timer on the speaker is not affected by this.
+# { $room } is a room name. Said when an alarm started over music that was already playing.
+soft-log-interrupted = An alarm started in { $room } while music was playing at the alarm's own volume, so sonostune could not tell that it rang and left the volume alone.

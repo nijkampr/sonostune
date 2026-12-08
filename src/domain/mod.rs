@@ -19,6 +19,7 @@ pub mod musicserver;
 pub mod note;
 pub mod link;
 pub mod history;
+pub mod hold;
 pub mod now;
 pub mod paused;
 pub mod player;
@@ -28,6 +29,7 @@ pub mod rooms;
 pub mod setting;
 pub mod share;
 pub mod sleep;
+pub mod soft;
 pub mod state;
 pub mod strip;
 pub mod tracklist;
@@ -37,6 +39,10 @@ pub mod tuning;
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measurement;
+#[cfg(feature = "measure")]
+pub mod suggest;
+#[cfg(feature = "measure")]
+pub mod subfit;
 #[cfg(feature = "measure")]
 pub mod seats;
 

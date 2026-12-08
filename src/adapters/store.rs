@@ -126,9 +126,9 @@ impl FileStore {
     /// which must not take "unreadable" for "no limit".
     pub fn key_limit_checked(&self) -> R<Option<i64>> {
         let path = self.file("key_limit.txt")?;
-        let text = match fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        let text = match read_capped(&path, MAX_SMALL_FILE) {
+            Ok(Some(t)) => t,
+            Ok(None) => return Ok(None),
             Err(_) => return Err(msg!("keys-limit-unreadable").into()),
         };
         match text.trim().parse::<i64>() {
@@ -150,42 +150,11 @@ impl FileStore {
         Ok(d)
     }
 
+    /// Save a settings file: write a copy next to it, then swap it in, so a crash or a full disk halfway never leaves
+    /// a saved profile empty or cut short. The copy has a name no other thread or running copy shares, is created
+    /// new (never into a file that is there) and is the owner's alone to read, like the history and the curves.
     fn write(&self, path: PathBuf, text: &str) -> R<()> {
-        // write a copy next to it, then swap it in: a crash or a full disk
-        // halfway never leaves a saved profile empty or cut short
-        // (named per process, so two running copies don't share one)
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(format!(".{}.tmp", std::process::id()));
-        let tmp = path.with_file_name(name);
-        let flush = || -> std::io::Result<()> {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut f = fs::File::create(&tmp)?;
-            std::io::Write::write_all(&mut f, text.as_bytes())?;
-            f.sync_all()
-        };
-        flush()
-            .and_then(|_| fs::rename(&tmp, &path))
-            .map_err(|e| {
-                let _ = fs::remove_file(&tmp);
-                let folder = path.parent().unwrap_or(&path).display();
-                msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
-            })
-    }
-
-    /// Like `write` (a copy next to it, then swapped in), for a file only the owner may read.
-    fn write_private(&self, path: PathBuf, text: &str) -> R<()> {
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(format!(".{}.tmp", std::process::id()));
-        let tmp = path.with_file_name(name);
-        let flush = || -> std::io::Result<()> {
-            let mut f = private(fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&tmp)?;
-            std::io::Write::write_all(&mut f, text.as_bytes())?;
-            f.sync_all()
-        };
-        flush().and_then(|_| fs::rename(&tmp, &path)).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
+        write_swapped(&path, text, || unique_tmp(&path)).map_err(|e| {
             let folder = path.parent().unwrap_or(&path).display();
             msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
         })
@@ -221,8 +190,6 @@ impl FileStore {
     }
 }
 
-/// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
-/// be another sonostune writing right now.
 /// Make a file that is created only the owner's to read (mode 0600) where the system has modes.
 fn private(opts: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
     #[cfg(unix)]
@@ -237,17 +204,105 @@ fn private(opts: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
 /// writes where the person says, and must not take a file of theirs away).
 /// Only the owner can read it, on systems that have such a thing (what played is private).
 pub fn save_new_file(path: &Path, text: &str) -> R<()> {
-    let cant = |why: String| msg!("history-export-cant", file = path.display().to_string(), why = why);
-    match private(fs::OpenOptions::new().write(true).create_new(true)).open(path) {
-        Ok(mut f) => std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| {
-            // no half a file left behind
-            drop(f);
-            let _ = fs::remove_file(path);
-            cant(e.to_string()).into()
-        }),
+    match write_new_private(path, text) {
+        Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(msg!("history-export-exists", file = path.display().to_string()).into()),
-        Err(e) => Err(cant(e.to_string()).into()),
+        Err(e) => Err(msg!("history-export-cant", file = path.display().to_string(), why = e.to_string()).into()),
     }
+}
+
+/// Create a file that is not there yet (`AlreadyExists` when it is: nothing is ever replaced), private to the owner,
+/// and write the text into it. A write that fails takes the half-written file away again.
+fn write_new_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut f = private(fs::OpenOptions::new().write(true).create_new(true)).open(path)?;
+    std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|_| f.sync_all()).inspect_err(|_| {
+        let _ = fs::remove_file(path);
+    })
+}
+
+/// How many names are tried for a copy before a save gives up: a stale copy of a crashed run with the same process id
+/// and count is stepped over, never a reason to fail.
+const TMP_TRIES: usize = 5;
+
+/// Write `text` to a new copy named by `name` (called again for a next name when one is taken), then swap it in for `path`.
+/// A copy that is not ours (it was already there) is never touched; one that we made and could not finish is taken away.
+fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut taken = None;
+    for _ in 0..TMP_TRIES {
+        let tmp = name();
+        match write_new_private(&tmp, text) {
+            Ok(()) => {
+                return fs::rename(&tmp, path).inspect_err(|_| {
+                    let _ = fs::remove_file(&tmp);
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(taken.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
+/// The name of a copy to write next to `path`: process id and a count, so two threads or two running copies never share one.
+fn unique_tmp(path: &Path) -> PathBuf {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.{}.tmp", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    path.with_file_name(name)
+}
+
+/// The most a small settings file may hold: a saved sound, a profile, the last speaker, a limit. Real ones are under a kilobyte.
+const MAX_SMALL_FILE: u64 = 64 * 1024;
+/// The most the rules file may hold. A few hundred rules are tens of kilobytes.
+const MAX_AUTO_FILE: u64 = 1024 * 1024;
+
+/// Why a settings file could not be read (a file that is not there is not a failure: it comes back as `None`).
+enum Unread {
+    /// Bigger than the cap, in bytes.
+    TooBig(u64),
+    /// The computer's reason.
+    Other(String),
+}
+
+impl Unread {
+    /// A short reason for a message that says what to do next itself.
+    fn why(&self) -> String {
+        match self {
+            // no size here: the reason sits inside brackets in some messages
+            Unread::TooBig(_) => msg!("store-reason-too-big"),
+            Unread::Other(why) => why.clone(),
+        }
+    }
+}
+
+/// The bytes of a settings file, at most `max` of them ever held in memory: the size is checked on the opened file
+/// and the read is cut one byte past the cap, so a file that grows meanwhile is stopped too.
+fn read_capped_bytes(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Unread> {
+    use std::io::Read;
+    let other = |e: std::io::Error| Unread::Other(e.to_string());
+    let f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(other(e)),
+    };
+    let size = f.metadata().map_err(other)?.len();
+    if size > max {
+        return Err(Unread::TooBig(size));
+    }
+    let mut bytes = Vec::new();
+    f.take(max + 1).read_to_end(&mut bytes).map_err(other)?;
+    if bytes.len() as u64 > max {
+        return Err(Unread::TooBig(bytes.len() as u64));
+    }
+    Ok(Some(bytes))
+}
+
+/// Like `read_capped_bytes`, as text. A file that is not text is a failure.
+fn read_capped(path: &Path, max: u64) -> Result<Option<String>, Unread> {
+    read_capped_bytes(path, max)?.map(|b| String::from_utf8(b).map_err(|_| Unread::Other(msg!("store-reason-not-text")))).transpose()
 }
 
 /// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
@@ -289,13 +344,20 @@ impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
         let dir = self.tuning_dir().ok_or_else(no_folder)?;
         let stamp = tuning::stamp(t.saved_unix);
-        // a second save in the same second gets its own file; an old one is never replaced
-        let path = (1..1000)
-            .map(|n| dir.join(if n == 1 { format!("tuning-{stamp}.txt") } else { format!("tuning-{stamp}-{n}.txt") }))
-            .find(|p| !p.exists())
-            .ok_or_else(|| msg!("store-too-many-tunings"))?;
-        self.write(path.clone(), &t.to_text())?;
-        Ok(path)
+        let (text, folder) = (t.to_text(), dir.display().to_string());
+        let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
+        fs::create_dir_all(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        // a second save in the same second gets its own file. The file is created new, so an old one is never replaced,
+        // not even by a save that runs at the same moment
+        for n in 1..1000 {
+            let path = dir.join(if n == 1 { format!("tuning-{stamp}.txt") } else { format!("tuning-{stamp}-{n}.txt") });
+            match write_new_private(&path, &text) {
+                Ok(()) => return Ok(path),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(cant(&path, e.to_string()).into()),
+            }
+        }
+        Err(msg!("store-too-many-tunings").into())
     }
 
     fn load_tuning(&self, path: &Path) -> R<Tuning> {
@@ -318,30 +380,26 @@ const MAX_BACKUP_FILE: u64 = crate::domain::backup::MAX_BYTES as u64;
 
 impl BackupFiles for BackupDisk {
     fn write_new(&self, path: &Path, text: &str) -> R<()> {
-        use std::io::Write;
         let file = path.display().to_string();
-        let mut f = match fs::OpenOptions::new().write(true).create_new(true).open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(msg!("backup-file-exists", file = file.as_str()).into()),
-            Err(e) => return Err(msg!("backup-cant-write", file = file.as_str(), why = e.to_string()).into()),
-        };
-        // a file that is only half there is worse than none: take it away when the write fails
-        if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
-            drop(f);
-            let _ = fs::remove_file(path);
-            return Err(msg!("backup-cant-write", file = file.as_str(), why = e.to_string()).into());
+        // the backup holds the rooms and what was set: private to the owner. A file that is only half there is worse than
+        // none: write_new_private takes it away when the write fails
+        match write_new_private(path, text) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(msg!("backup-file-exists", file = file.as_str()).into()),
+            Err(e) => Err(msg!("backup-cant-write", file = file.as_str(), why = e.to_string()).into()),
         }
-        Ok(())
     }
 
     fn read(&self, path: &Path) -> R<String> {
         let file = path.display().to_string();
         let cant = |e: std::io::Error| msg!("backup-cant-read", file = file.as_str(), why = e.to_string());
-        if fs::metadata(path).map_err(cant)?.len() > MAX_BACKUP_FILE {
-            return Err(msg!("backup-too-big").into());
-        }
+        let bytes = match read_capped_bytes(path, MAX_BACKUP_FILE) {
+            Ok(Some(b)) => b,
+            Ok(None) => return Err(cant(std::io::Error::from(std::io::ErrorKind::NotFound)).into()),
+            Err(Unread::TooBig(_)) => return Err(msg!("backup-too-big").into()),
+            Err(Unread::Other(why)) => return Err(msg!("backup-cant-read", file = file.as_str(), why = why).into()),
+        };
         // not text at all (a picture, a zip) is not a backup either
-        let bytes = fs::read(path).map_err(cant)?;
         String::from_utf8(bytes).map_err(|_| msg!("backup-not-ours", command = crate::domain::backup::COMMAND).into())
     }
 }
@@ -354,10 +412,10 @@ impl Store for FileStore {
     fn load_undo(&self, room: &str) -> R<Option<Sound>> {
         // no settings folder: nothing was saved, and saving says why
         let Ok(path) = self.undo_path(room) else { return Ok(None) };
-        let text = match fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(unreadable_undo(&path, &e.to_string())),
+        let text = match read_capped(&path, MAX_SMALL_FILE) {
+            Ok(Some(t)) => t,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err(unreadable_undo(&path, &e.why())),
         };
         let sound = from_text(&text);
         if sound.is_empty() {
@@ -380,10 +438,10 @@ impl Store for FileStore {
 
     fn load_group_undo(&self, room: &str) -> R<Option<GroupStep>> {
         let Ok(path) = self.group_undo_path(room) else { return Ok(None) };
-        let text = match fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(unreadable_undo(&path, &e.to_string())),
+        let text = match read_capped(&path, MAX_SMALL_FILE) {
+            Ok(Some(t)) => t,
+            Ok(None) => return Ok(None),
+            Err(e) => return Err(unreadable_undo(&path, &e.why())),
         };
         let mut lead = None;
         let mut volumes = Vec::new();
@@ -417,11 +475,11 @@ impl Store for FileStore {
 
     fn load_profile(&self, name: &str) -> R<Option<Sound>> {
         let Ok(path) = self.profile_path(name) else { return Ok(None) };
-        match fs::read_to_string(&path) {
-            Ok(t) => Ok(Some(from_text(&t))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        match read_capped(&path, MAX_SMALL_FILE) {
+            Ok(t) => Ok(t.map(|t| from_text(&t))),
+            Err(Unread::TooBig(size)) => Err(msg!("store-file-too-big", file = path.display().to_string(), size = size).into()),
             // not "no such profile": say the file is there and can't be read
-            Err(e) => Err(msg!("store-profile-cant-read", name = name, file = path.display().to_string(), why = e.to_string()).into()),
+            Err(e) => Err(msg!("store-profile-cant-read", name = name, file = path.display().to_string(), why = e.why()).into()),
         }
     }
 
@@ -448,11 +506,11 @@ impl Store for FileStore {
 
     fn load_auto(&self) -> R<AutoFile> {
         let Ok(path) = self.file("auto.txt") else { return Ok(AutoFile::default()) };
-        match fs::read_to_string(&path) {
-            Ok(t) => Ok(AutoFile::from_text(&t)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AutoFile::default()),
+        match read_capped(&path, MAX_AUTO_FILE) {
+            Ok(t) => Ok(t.map_or_else(AutoFile::default, |t| AutoFile::from_text(&t))),
+            Err(Unread::TooBig(size)) => Err(msg!("store-file-too-big", file = path.display().to_string(), size = size).into()),
             // not read as "no rules": the next save would wipe the real ones
-            Err(e) => Err(msg!("store-cant-read-file", file = path.display().to_string(), why = e.to_string()).into()),
+            Err(e) => Err(msg!("store-cant-read-file", file = path.display().to_string(), why = e.why()).into()),
         }
     }
 
@@ -509,8 +567,25 @@ impl Store for FileStore {
         self.write(self.file("pinned.txt")?, &rooms::to_text(pinned))
     }
 
+    fn load_soft(&self) -> R<Vec<crate::domain::soft::Soft>> {
+        let Ok(path) = self.file("soft_alarms.txt") else { return Ok(Vec::new()) };
+        let cant = |why: &str| msg!("store-soft-cant-read", file = path.display().to_string(), why = why);
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PINS_FILE) {
+            return Err(cant(&msg!("store-reason-too-big")).into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(t) => Ok(crate::domain::soft::from_text(&t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn save_soft(&self, list: &[crate::domain::soft::Soft]) -> R<()> {
+        self.write(self.file("soft_alarms.txt")?, &crate::domain::soft::to_text(list))
+    }
+
     fn load_update_told(&self, room: &str) -> Option<String> {
-        let text = fs::read_to_string(self.file("update_told").ok()?.join(format!("{}.txt", safe_name(room)))).ok()?;
+        let text = read_capped(&self.file("update_told").ok()?.join(format!("{}.txt", safe_name(room))), MAX_SMALL_FILE).ok()??;
         Some(crate::domain::check::scrub(text.lines().next()?.trim())).filter(|s| !s.is_empty())
     }
 
@@ -520,7 +595,7 @@ impl Store for FileStore {
 
     fn load_key_limit(&self) -> Option<i64> {
         let path = self.file("key_limit.txt").ok()?;
-        let text = fs::read_to_string(path).ok()?;
+        let text = read_capped(&path, MAX_SMALL_FILE).ok()??;
         text.trim().parse::<i64>().ok().filter(|n| (1..=100).contains(n))
     }
 
@@ -611,7 +686,7 @@ impl Store for FileStore {
         if size > history::MAX_FILE {
             // cut it back to the newest; a file that can't be read is left as it is, not overwritten
             let all = self.load_history()?;
-            self.write_private(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
+            self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
         }
         Ok(())
     }
@@ -619,7 +694,11 @@ impl Store for FileStore {
     fn clear_history(&self) -> R<usize> {
         let Ok(path) = self.file("history.txt") else { return Ok(0) };
         // a file too big or unreadable still goes: that is the way out
-        let count = fs::read(&path).map(|b| history::from_text(&String::from_utf8_lossy(&b)).len()).unwrap_or(0);
+        let count = match read_capped_bytes(&path, history::MAX_READ) {
+            Ok(b) => b.map_or(0, |b| history::from_text(&String::from_utf8_lossy(&b)).len()),
+            // too big to hold (or unreadable): it goes without a count
+            Err(_) => 0,
+        };
         match fs::remove_file(&path) {
             Ok(()) => Ok(count),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
@@ -726,7 +805,7 @@ impl Store for FileStore {
     }
 
     fn remembered(&self) -> Option<Player> {
-        let txt = fs::read_to_string(self.file("speaker").ok()?).ok()?;
+        let txt = read_capped(&self.file("speaker").ok()?, MAX_SMALL_FILE).ok()??;
         player_line(txt.trim_end_matches('\n'))
     }
 
@@ -740,7 +819,7 @@ impl Store for FileStore {
     }
 
     fn remembered_house(&self) -> Vec<Player> {
-        let kept = self.file("house").ok().and_then(|p| fs::read_to_string(p).ok()).map(|t| house_of(&t)).unwrap_or_default();
+        let kept = self.file("house").ok().and_then(|p| read_capped(&p, MAX_SMALL_FILE).ok().flatten()).map(|t| house_of(&t)).unwrap_or_default();
         if kept.is_empty() {
             self.remembered().into_iter().filter(|p| super::upnp::http::is_local_address(&p.address)).collect()
         } else {
@@ -755,7 +834,7 @@ impl crate::app::ports::CurveStore for FileStore {
     fn save_curve(&self, c: &crate::domain::measurement::Curve) -> R<PathBuf> {
         let path = self.sub("curves")?.join(format!("{}-{}.csv", c.change.setting.key(), c.when));
         // it names the room (its unit id): only the owner reads it, like the history
-        self.write_private(path.clone(), &curve_csv::to_csv(c))?;
+        self.write(path.clone(), &curve_csv::to_csv(c))?;
         Ok(path)
     }
 
@@ -871,6 +950,10 @@ pub mod curve_csv {
             // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
             s += &format!("# setting={}\n# first={}\n# second={}\n", c.change.setting.key(), c.change.first.text(), c.change.second.text());
         }
+        // where the sub, bass and treble were: a suggestion from this file holds only while they are still there
+        if !c.dials.is_empty() {
+            s += &format!("# dials={}\n", c.dials.iter().map(|(d, n)| format!("{}:{n}", d.key())).collect::<Vec<_>>().join(","));
+        }
         s += "# on_db and off_db are band averages, so with pink noise they fall about 3 dB per octave.\n";
         s += "# room_on_db and room_off_db add that back (relative to 1 kHz): the room's response, flat when the room is.\n";
         s += "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant,room_on_db,room_off_db\n";
@@ -891,6 +974,19 @@ pub mod curve_csv {
             );
         }
         s
+    }
+
+    /// The dials line of a file, read as strictly as the rest: only the sub, bass and treble, only whole numbers in their
+    /// range. Anything else is left out, and a file with none is one without a record.
+    fn curve_dials(raw: &str) -> Vec<(Setting, i64)> {
+        raw.split(',')
+            .filter_map(|part| {
+                let (key, n) = part.trim().split_once(':')?;
+                let setting = Setting::from_key(key).filter(|s| matches!(s, Setting::Sub | Setting::Bass | Setting::Treble))?;
+                let n: i64 = n.trim().parse().ok()?;
+                setting.in_range(n).then_some((setting, n))
+            })
+            .collect()
     }
 
     /// Read a saved curve (older one-pass files load too, without statistics).
@@ -988,6 +1084,7 @@ pub mod curve_csv {
             mic_sr: num("mic_sr").unwrap_or(0.0) as u32,
             when,
             change,
+            dials: meta.get("dials").map(|v| curve_dials(v)).unwrap_or_default(),
             // read from a file anyone may have edited: scrubbed again, and one line
             software: meta.get("software").map(|v| crate::domain::check::scrub(v)).unwrap_or_default(),
             room: meta.get("room").map(|v| crate::domain::now::clean_text(v).chars().take(80).collect()).unwrap_or_default(),
@@ -1002,9 +1099,31 @@ pub mod curve_csv {
         use super::*;
 
         #[test]
+        fn the_dials_are_kept_and_a_bad_line_is_read_as_far_as_it_goes() {
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), dials: vec![(Setting::Sub, 2), (Setting::Bass, -1), (Setting::Treble, 0)], software: String::new(), room: String::new(), seat: String::new(), file: None };
+            let dir = std::env::temp_dir().join(format!("sonostune-dials-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("a.csv");
+            let csv = to_csv(&c);
+            assert!(csv.contains("# dials=sub:2,bass:-1,treble:0\n"), "{csv}");
+            fs::write(&path, &csv).unwrap();
+            assert_eq!(load(&path).unwrap().dials, c.dials);
+            // only the three dials, only numbers in their range (sub 99 and bass x are left out)
+            fs::write(&path, csv.replace("sub:2,bass:-1,treble:0", "sub:99,bass:x,volume:5,treble:3, bass : 2")).unwrap();
+            assert_eq!(load(&path).unwrap().dials, vec![(Setting::Treble, 3), (Setting::Bass, 2)], "spaces are let go, the rest is not");
+            // no record: no line, and an old file loads with none
+            c.dials.clear();
+            let csv = to_csv(&c);
+            assert!(!csv.contains("# dials"), "{csv}");
+            fs::write(&path, csv).unwrap();
+            assert!(load(&path).unwrap().dials.is_empty());
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
         fn the_seat_is_kept_one_line_and_a_file_without_one_has_none() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), dials: Vec::new(), file: None };
             let dir = std::env::temp_dir().join(format!("sonostune-seat-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join("a.csv");
@@ -1029,7 +1148,7 @@ pub mod curve_csv {
 
         #[test]
         fn the_software_version_is_kept_one_line_and_an_old_file_has_none() {
-            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), seat: String::new(), file: None };
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), dials: Vec::new(), seat: String::new(), file: None };
             let dir = std::env::temp_dir().join(format!("sonostune-sw-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join("a.csv");
@@ -1076,7 +1195,7 @@ pub mod curve_csv {
                 change: Change::trueplay(),
                 software: "98.1-83231 (16.2)".into(),
                 room: "RINCON_A01400".into(),
-                seat: String::new(), file: None,
+                dials: Vec::new(), seat: String::new(), file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
             let csv = to_csv(&c);
@@ -1099,7 +1218,7 @@ pub mod curve_csv {
         #[test]
         fn a_measurement_of_another_setting_keeps_what_it_switched() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), seat: String::new(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), dials: Vec::new(), seat: String::new(), file: None };
             let csv = to_csv(&c);
             assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
             let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));
@@ -1467,7 +1586,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let store = temp_store("curve-private");
         let band = crate::domain::measurement::Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), seat: String::new(), file: None };
+        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), dials: Vec::new(), seat: String::new(), file: None };
         let path = store.save_curve(&c).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(store.load_curve(&path).unwrap().room, "RINCON_A01400");
@@ -1509,6 +1628,29 @@ mod tests {
             let e = store.load_ceilings().unwrap_err().to_string();
             assert!(e.contains("Line 2") && e.contains("ceilings.txt") && e.contains("delete the file"), "{bad:?}: {e}");
         }
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_soft_alarms_are_kept_as_plain_lines_and_a_bad_file_is_said() {
+        use crate::domain::soft::Soft;
+        let store = temp_store("soft-alarms");
+        assert!(store.load_soft().unwrap().is_empty(), "nothing saved is none");
+        let list = vec![Soft { id: "14".into(), room: "RINCON_A".into(), to: 30, length: std::time::Duration::from_secs(600) }];
+        store.save_soft(&list).unwrap();
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("soft_alarms.txt")).unwrap(), "14 RINCON_A 30 600\n");
+        assert_eq!(store.load_soft().unwrap(), list);
+        // a line that does not read is dropped, never guessed at
+        fs::write(store.dir().unwrap().join("soft_alarms.txt"), "junk\n14 RINCON_A 30 600\n").unwrap();
+        assert_eq!(store.load_soft().unwrap(), list);
+        // a file that can't be read is an error that says what to do
+        fs::write(store.dir().unwrap().join("soft_alarms.txt"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
+        let e = store.load_soft().unwrap_err().to_string();
+        assert!(e.contains("soft_alarms.txt") && e.contains("Delete that file"), "{e}");
+        // no settings folder: nothing can be kept, and that is said
+        let nowhere = FileStore { dir: None };
+        assert!(nowhere.load_soft().unwrap().is_empty());
+        assert!(nowhere.save_soft(&list).is_err());
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
@@ -1573,6 +1715,127 @@ mod tests {
         fs::write(&path, "Den\n\n\x1b[2J\nden\nKitchen").unwrap();
         assert_eq!(store.load_pins().unwrap(), vec!["Den".to_string(), "Kitchen".to_string()]);
         let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    /// A file of exactly `len` bytes that takes no disk (sparse).
+    fn sparse(path: &Path, len: u64) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::File::create(path).unwrap().set_len(len).unwrap();
+    }
+
+    #[test]
+    fn settings_files_over_their_cap_are_refused_unread_and_say_what_to_do() {
+        use crate::app::coded::{code_of, Code};
+        let s = temp_store("caps");
+        let d = s.dir().unwrap().to_path_buf();
+        // undo, group undo: the undo error, with the size in it
+        sparse(&d.join("undo").join("RINCON_K.kv"), MAX_SMALL_FILE + 1);
+        let e = s.load_undo("RINCON_K").unwrap_err();
+        assert_eq!(code_of(&*e), Code::UndoUnreadable);
+        assert!(e.to_string().contains("too big"), "{e}");
+        sparse(&d.join("undo-group").join("RINCON_K.kv"), MAX_SMALL_FILE + 1);
+        assert_eq!(code_of(&*s.load_group_undo("RINCON_K").unwrap_err()), Code::UndoUnreadable);
+        // a profile and the rules
+        sparse(&d.join("profiles").join("big.kv"), MAX_SMALL_FILE + 1);
+        let e = s.load_profile("big").unwrap_err().to_string();
+        assert!(e.contains("too big") && e.contains("big.kv") && e.contains("delete it"), "{e}");
+        sparse(&d.join("auto.txt"), MAX_AUTO_FILE + 1);
+        let e = s.load_auto().unwrap_err().to_string();
+        assert!(e.contains("too big") && e.contains("auto.txt") && e.contains("try again"), "{e}");
+        // the last speaker, the house, the update note and the keys' limit are skipped, never read whole
+        for name in ["speaker", "house", "key_limit.txt"] {
+            sparse(&d.join(name), MAX_SMALL_FILE + 1);
+        }
+        sparse(&d.join("update_told").join("RINCON_K.txt"), MAX_SMALL_FILE + 1);
+        assert!(s.remembered().is_none() && s.remembered_house().is_empty() && s.load_key_limit().is_none() && s.load_update_told("RINCON_K").is_none());
+        assert!(s.key_limit_checked().is_err(), "the keys must not take a file too big for no limit");
+        // a backup
+        sparse(&d.join("backup.txt"), MAX_BACKUP_FILE + 1);
+        assert!(BackupDisk.read(&d.join("backup.txt")).unwrap_err().to_string().contains("too big"));
+        assert!(BackupDisk.read(&d.join("nothing.txt")).unwrap_err().to_string().contains("nothing.txt"));
+        // clearing a history that is too big still works, without reading it
+        sparse(&d.join("history.txt"), history::MAX_READ + 1);
+        assert_eq!(s.clear_history().unwrap(), 0);
+        assert!(!d.join("history.txt").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_exactly_at_its_cap_is_still_read() {
+        let s = temp_store("caps-edge");
+        let d = s.dir().unwrap().to_path_buf();
+        let mut text = String::from("sub=+3\n");
+        text.push_str(&" ".repeat(MAX_SMALL_FILE as usize - text.len()));
+        fs::create_dir_all(d.join("profiles")).unwrap();
+        fs::write(d.join("profiles").join("edge.kv"), &text).unwrap();
+        assert_eq!(s.load_profile("edge").unwrap(), Some(vec![(Setting::Sub, Value::Level(3))]));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn copies_have_their_own_names_and_settings_files_are_private() {
+        let s = temp_store("tmp-names");
+        let p = s.dir().unwrap().join("x.txt");
+        let (a, b) = (unique_tmp(&p), unique_tmp(&p));
+        assert_ne!(a, b, "two copies in one process never share a name");
+        assert!(a.to_string_lossy().ends_with(".tmp"));
+        // many threads saving the same file at once: every save lands whole, none leaves a copy behind
+        let s = std::sync::Arc::new(s);
+        let handles: Vec<_> = (0..8).map(|i| { let s = s.clone(); std::thread::spawn(move || { for n in 0..10 { s.save_profile("race", &vec![(Setting::Sub, Value::Level(i + n))]).unwrap(); } }) }).collect();
+        handles.into_iter().for_each(|h| h.join().unwrap());
+        assert!(s.load_profile("race").unwrap().is_some());
+        let left: Vec<_> = fs::read_dir(s.dir().unwrap().join("profiles")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(left, ["race.kv"], "no half-written copy is left");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            s.save_undo("RINCON_K", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+            s.save_auto(&AutoFile::default()).unwrap();
+            for f in ["profiles/race.kv", "undo/RINCON_K.kv", "auto.txt"] {
+                let mode = fs::metadata(s.dir().unwrap().join(f)).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "{f}");
+            }
+        }
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn a_stale_copy_from_a_crashed_run_never_makes_a_save_fail() {
+        let s = temp_store("stale-tmp");
+        let d = s.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&d).unwrap();
+        let (path, stale1, stale2, fresh) = (d.join("x.txt"), d.join("x.txt.1.0.tmp"), d.join("x.txt.1.1.tmp"), d.join("x.txt.1.2.tmp"));
+        fs::write(&stale1, "old").unwrap();
+        fs::write(&stale2, "older").unwrap();
+        let mut names = vec![stale1.clone(), stale2.clone(), fresh].into_iter();
+        write_swapped(&path, "new", || names.next().unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&stale1).unwrap(), "old", "a copy that is not ours is left alone");
+        assert!(!d.join("x.txt.1.2.tmp").exists(), "ours was swapped in");
+        // every name taken: an error that says so, and nothing replaced
+        fs::write(&path, "kept").unwrap();
+        let e = write_swapped(&path, "newer", || stale1.clone()).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_tuning_file_is_created_new_even_when_the_name_is_taken_meanwhile() {
+        let s = temp_store("tuning-new");
+        let t = some_tuning(1_700_000_000);
+        let first = s.save_tuning(&t).unwrap();
+        fs::write(&first, "mine").unwrap();
+        // the same second again: a new name, and the file that was there is untouched
+        let second = s.save_tuning(&t).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(&first).unwrap(), "mine");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&second).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let _ = fs::remove_dir_all(s.dir().unwrap());
     }
 
     #[test]

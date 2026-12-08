@@ -301,7 +301,7 @@ mod tests {
             when: 1,
             change: crate::domain::Change::trueplay(),
             software: String::new(), room: String::new(),
-            seat: String::new(), file: None,
+            dials: Vec::new(), seat: String::new(), file: None,
         }
     }
 

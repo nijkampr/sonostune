@@ -158,6 +158,10 @@ pub struct Auto {
     /// The ceiling of the rule that fits now, for this room. It is only a cap on the volume while the rule fits:
     /// nothing is written for it, so there is nothing to put back.
     rule_ceiling: Option<i64>,
+    /// A profile held for a while (app/hold.rs): the switch says nothing of its own, the hold says it.
+    holding: bool,
+    /// A final put back left something on the speaker (kept in the note).
+    not_back: bool,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -198,6 +202,22 @@ impl Auto {
         }
         let touched = before.iter().map(|(s, _)| *s).collect();
         Some(Auto { before: Some(Before { sound: before.clone(), touched, wrote: last }), wrote_all: wrote.clone(), grouped: group.clone(), ..Auto::default() })
+    }
+
+    /// Switch to the profile `name` now, for a hold (app/hold.rs). Like `apply_rule`, but it says only what went
+    /// wrong or what could not be kept (None when all is well): the hold says the rest.
+    pub fn hold_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Option<String>> {
+        let st = sp.read().map_err(|_| unreachable())?;
+        let rule = Rule { trigger: Trigger::Any, window: None, action: Action::Profile(name.to_string()), regroup: false, light: None, lock: None, ceiling: None };
+        self.holding = true;
+        let said = self.switch(sp, store, &st, &rule, Duration::ZERO);
+        self.holding = false;
+        said.map(|s| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+    }
+
+    /// A final put back left something on the speaker: the note keeps it for the next start.
+    pub fn left_over(&self) -> bool {
+        self.not_back
     }
 
     /// Switch to `rule` now, once, whatever the source is. The note comes before the first write, like for every switch.
@@ -484,6 +504,7 @@ impl Auto {
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
         let said = match name {
+            Some(_) if self.holding => String::new(),
             Some(name) => msg!("auto-switched", profile = name, because = rule.because()),
             None => msg!("auto-set-switches", list = capital(&list_and(&done)), because = rule.because()),
         };
@@ -563,6 +584,8 @@ impl Auto {
     fn put_back(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
         let had = self.switched();
         let said = self.put_back_inner(sp, store, undo, seen, way, now);
+        // the note takes what is left from the fields below: remember that something was left
+        self.not_back |= self.leftover.is_some() || self.leftover_group.is_some();
         // the note follows what is left: gone when everything is back, kept (and cut down) when not
         match (had.then(|| self.sync_note(sp, store)).flatten(), said) {
             (Some(warning), Some(said)) => Some(format!("{said} {warning}")),
@@ -959,8 +982,34 @@ impl Handle {
         store: Arc<dyn Store>,
         mut wake: Box<dyn Wake + Send>,
         wall: Arc<dyn Wall>,
+        say: Box<dyn FnMut(Told) + Send>,
+        after: Option<Receiver<()>>,
+    ) -> Handle {
+        Handle::spawn(sp, store, say, after, move |sp, store, stop, on_air, say| {
+            let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, switched: Some(on_air) };
+            if let Err(e) = run(&env, &mut *wake, say) {
+                say(Told::News(e.to_string()));
+            }
+        })
+    }
+
+    /// A profile held for a while on a thread of its own (app/hold.rs), for the window. It is a loop like the
+    /// others: the room's lock, stopping, and the sound put back before the lock goes.
+    pub fn start_hold(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, profile: String, length: Duration, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>) -> Handle {
+        Handle::spawn(sp, store, say, after, move |sp, store, stop, on_air, say| {
+            let env = super::hold::Env { sp, store, clock: &SystemClock, stop, tick: Duration::from_millis(250), switched: Some(on_air) };
+            if let Err(e) = super::hold::run(&env, &profile, length, &mut super::hold::Nap, say) {
+                say(Told::News(e.to_string()));
+            }
+        })
+    }
+
+    fn spawn(
+        sp: Arc<dyn Speaker>,
+        store: Arc<dyn Store>,
         mut say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
+        work: impl FnOnce(&dyn Speaker, &dyn Store, &AtomicBool, &AtomicBool, &mut dyn FnMut(Told)) + Send + 'static,
     ) -> Handle {
         let stop = Arc::new(AtomicBool::new(false));
         let (done_tx, done) = channel();
@@ -987,10 +1036,7 @@ impl Handle {
                     return;
                 }
             };
-            let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true, switched: Some(&on_air) };
-            if let Err(e) = run(&env, &mut *wake, &mut *say) {
-                say(Told::News(e.to_string()));
-            }
+            work(&*sp, &*store, &flag, &on_air, &mut *say);
             // the lock goes only after the sound is back
             drop(lock);
             let _ = done_tx.send(());

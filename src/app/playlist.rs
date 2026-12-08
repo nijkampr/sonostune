@@ -16,6 +16,27 @@ use crate::i18n::msg;
 use crate::R;
 
 /// Past this far into a track, "previous" starts the track again.
+/// The most a playlist file may hold. A list of tens of thousands of songs is a few megabytes; more is not a playlist.
+const MAX_LIST_FILE: u64 = 8 * 1024 * 1024;
+
+/// A playlist file's bytes, never more than `MAX_LIST_FILE` of them held in memory.
+fn read_list(path: &Path) -> R<Vec<u8>> {
+    use std::io::Read;
+    let cant = |e: std::io::Error| msg!("playlist-cant-read", file = path.display().to_string(), why = e.to_string());
+    let too_big = |size: u64| msg!("playlist-too-big", file = path.display().to_string(), size = size);
+    let f = std::fs::File::open(path).map_err(cant)?;
+    let size = f.metadata().map_err(cant)?.len();
+    if size > MAX_LIST_FILE {
+        return Err(too_big(size).into());
+    }
+    let mut bytes = Vec::new();
+    f.take(MAX_LIST_FILE + 1).read_to_end(&mut bytes).map_err(cant)?;
+    if bytes.len() as u64 > MAX_LIST_FILE {
+        return Err(too_big(bytes.len() as u64).into());
+    }
+    Ok(bytes)
+}
+
 const RESTART_AFTER: Duration = Duration::from_secs(3);
 /// A track the speaker hasn't started within this long is given up on.
 const START_WITHIN: Duration = Duration::from_secs(20);
@@ -39,7 +60,7 @@ pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
         sort_paths(&mut found.tracks);
         found
     } else if is_playlist(path) {
-        let bytes = std::fs::read(path).map_err(|e| msg!("playlist-cant-read", file = path.display().to_string(), why = e.to_string()))?;
+        let bytes = read_list(path)?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
         parse_m3u(&String::from_utf8_lossy(&bytes), &base, &|p| p.is_file())
     } else {
@@ -449,6 +470,20 @@ mod tests {
         assert!(e.contains("couldn't read the playlist"), "{e}");
         let e = load(&d.file("song.mp3"), None).unwrap_err().to_string();
         assert!(e.contains("not a folder or a playlist"), "{e}");
+    }
+
+    #[test]
+    fn a_playlist_file_that_is_far_too_big_is_refused_and_says_what_to_do() {
+        let d = Dir::new("m3u-big");
+        let list = d.0.join("huge.m3u");
+        let f = std::fs::File::create(&list).unwrap();
+        // a sparse file: no real disk used
+        f.set_len(MAX_LIST_FILE + 1).unwrap();
+        let e = load(&list, None).unwrap_err().to_string();
+        assert!(e.contains("too big") && e.contains("huge.m3u") && e.contains("Use a shorter list"), "{e}");
+        // exactly at the cap is still read (and has no songs)
+        f.set_len(MAX_LIST_FILE).unwrap();
+        assert!(load(&list, None).unwrap_err().to_string().contains("no songs I can play"));
     }
 
     #[test]

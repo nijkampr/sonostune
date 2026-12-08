@@ -54,7 +54,7 @@ fn the_update_notice_and_the_compare_note_say_everything_in_the_language() {
         let cli = u.cli_text("sonostune compare");
         assert!(marked(&cli) && cli.contains("sonostune compare"), "{cli}");
         let band = Band { hz: 100.0, on_db: -20.0, off_db: -20.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
-        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), seat: String::new(), file: None };
+        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), dials: Vec::new(), seat: String::new(), file: None };
         let note = software_note(&curve("98.1"), &curve("99.9")).unwrap();
         assert!(marked(&note), "{note}");
     });
@@ -230,6 +230,140 @@ fn groups_rooms_and_the_sleep_timer_speak_the_language() {
         assert!(marked(&sleep::status(&sp).unwrap()));
         assert!(marked(&crate::domain::sleep::parse("soon").unwrap_err()));
         assert!(marked(&crate::app::upnp_off::text()));
+    });
+}
+
+#[test]
+fn a_sleep_timer_with_a_fade_speaks_the_language() {
+    use crate::app::fade::Pace;
+    use crate::app::fakes::MemStore;
+    use crate::app::ports::Store;
+    use std::time::Duration;
+    struct Quick;
+    impl Pace for Quick {
+        fn wait(&self, _: Duration) -> bool {
+            true
+        }
+    }
+    struct Stop;
+    impl Pace for Stop {
+        fn wait(&self, _: Duration) -> bool {
+            false
+        }
+    }
+    in_language("xx", || {
+        let secs = Duration::from_secs;
+        // the whole way through, with the progress lines
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let mut lines = Vec::new();
+        let f = crate::app::sleep::set_fading(&sp, &store, secs(200), secs(150), &Quick, &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(marked(&f.said), "{}", f.said);
+        assert!(lines.iter().all(|l| marked(l)) && lines.len() >= 2, "{lines:?}");
+        // a fade as long as the timer
+        let e = crate::app::sleep::set_fading(&sp, &store, secs(200), secs(200), &Quick, &mut |_| {}).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        // stopped while waiting
+        let f = crate::app::sleep::set_fading(&sp, &store, secs(200), secs(150), &Stop, &mut |_| {}).unwrap();
+        assert!(marked(&f.said), "{}", f.said);
+        // a timer that was changed, a timer that was cancelled, nothing playing, a room that is busy
+        let f = crate::app::sleep::set_fading(&sp, &store, secs(600), secs(150), &Quick, &mut |_| {}).unwrap();
+        assert!(marked(&f.said), "changed: {}", f.said);
+        // the computer slept while it waited
+        struct Slept;
+        impl Pace for Slept {
+            fn wait(&self, _: Duration) -> bool {
+                true
+            }
+            fn wall_since(&self, _: std::time::SystemTime) -> Duration {
+                Duration::from_secs(3 * 3600)
+            }
+        }
+        let f = crate::app::sleep::set_fading(&sp, &store, secs(600), secs(150), &Slept, &mut |_| {}).unwrap();
+        assert!(marked(&f.said) && f.said.contains("went to sleep"), "slept: {}", f.said);
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Paused, ..Default::default() });
+        let f = crate::app::sleep::set_fading(&sp, &store, secs(200), secs(150), &Quick, &mut |_| {}).unwrap();
+        assert!(marked(&f.said), "paused: {}", f.said);
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        let f = crate::app::sleep::set_fading(&sp, &store, secs(200), secs(150), &Quick, &mut |_| {}).unwrap();
+        assert!(marked(&f.said), "busy: {}", f.said);
+        drop(held);
+    });
+}
+
+#[test]
+fn soft_alarms_speak_the_language() {
+    use crate::app::fade::Pace;
+    use crate::app::fakes::MemStore;
+    use crate::app::ports::Store;
+    use crate::app::soft;
+    use crate::domain::alarm::{Recurrence, TimeOfDay};
+    use std::time::Duration;
+    struct Quick;
+    impl Pace for Quick {
+        fn wait(&self, _: Duration) -> bool {
+            true
+        }
+    }
+    in_language("xx", || {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 10);
+        sp.set_clock(Some(crate::domain::alarm::SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+        let at = TimeOfDay { hour: 7, minute: 0 };
+        let said = soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
+        assert!(marked(&said) && said.contains("xx: 10 min"), "{said}");
+        let e = soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 1, None, Duration::from_secs(600)).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        let (mut watch, mut lines) = (soft::Watch::default(), Vec::new());
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        assert!(!lines.is_empty() && lines.iter().all(|l| marked(l)), "{lines:?}");
+        // another sonostune holds the room: the line that says why
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 10);
+        sp.set_clock(Some(crate::domain::alarm::SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+        soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
+        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        let (mut watch, mut lines) = (soft::Watch::default(), Vec::new());
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        assert!(lines.len() == 1 && marked(&lines[0]), "{lines:?}");
+        drop(held);
+        // the store that can't be read, and the one that can't keep
+        store.fail_soft_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut lines = Vec::new();
+        let mut watch = soft::Watch::default();
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |_| {});
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        assert!(lines.len() == 1 && marked(&lines[0]), "{lines:?}");
+        store.fail_soft_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        // the speaker gives no clock, and no alarms
+        let mut lines = Vec::new();
+        let mut watch = soft::Watch::default();
+        sp.set_clock(None);
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |_| {});
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        assert!(lines.len() == 1 && marked(&lines[0]), "no clock: {lines:?}");
+        sp.refuse_alarms(true);
+        let mut lines = Vec::new();
+        let mut watch = soft::Watch::default();
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |_| {});
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        assert!(lines.len() == 1 && marked(&lines[0]), "no alarms: {lines:?}");
+        sp.refuse_alarms(false);
+        store.fail_soft_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
     });
 }
 
@@ -744,6 +878,83 @@ fn the_history_says_everything_in_the_language() {
             assert!(marked(&e.what()), "{}", e.what());
         }
         assert!(marked(&crate::app::history::exported(2, "a.csv")) && marked(&clear(&store).unwrap()));
+    });
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
+    use crate::app::ports::CurveStore;
+    use crate::app::suggest::{run, suggest_saved, tried_text, try_it};
+    use crate::domain::measurement::{band_centres, Band, Curve};
+    use crate::domain::suggest::Verdict;
+    use crate::domain::{Change, Setting};
+    let tuned = || {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.trueplay = crate::domain::Trueplay::On;
+            s.sub = 2;
+        });
+        sp
+    };
+    let curve = |bass_db: f64, when: u64| {
+        let bands = band_centres(48_000)
+            .into_iter()
+            .map(|hz| {
+                let raw = (if hz < 90.0 { bass_db } else { 0.0 }) - 10.0 * (hz / 1000.0).log10();
+                Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
+            })
+            .collect();
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned().read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), seat: String::new(), file: None }
+    };
+    in_language("xx", || {
+        let sp = tuned();
+        let store = MemStore::default();
+        // nothing saved, and a newer file that can't be read
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player(), 5).err().unwrap().to_string()));
+        store.save_curve(&curve(6.0, 1)).unwrap();
+        store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: broken.".into());
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player(), 5).err().unwrap().to_string()));
+        let elsewhere = MemStore::default();
+        elsewhere.save_curve(&crate::domain::measurement::Curve { room: "RINCON_OTHER01400".into(), ..curve(6.0, 1) }).unwrap();
+        assert!(marked(&suggest_saved(&elsewhere, &sp.read().unwrap(), sp.player(), 5).err().unwrap().to_string()));
+        let store = MemStore::default();
+        store.save_curve(&curve(6.0, 1)).unwrap();
+        // the suggestion, the way it was tried, and the refusal when the dial moved
+        let got = run(&sp, &store, false).unwrap();
+        let Verdict::Try(s) = &got.suggested.verdict else { panic!("a suggestion") };
+        assert!(marked(&got.suggested.verdict.say()) && marked(&s.confidence()));
+        sp.edit(|st| st.sub = 5);
+        assert!(marked(&try_it(&sp, &MemStore::default(), s).err().unwrap().to_string()));
+        sp.edit(|st| st.sub = 2);
+        let said = try_it(&sp, &MemStore::default(), s).unwrap();
+        assert!(marked(&tried_text(&said)));
+        // every other verdict
+        for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: 6.0 }, Verdict::NoSetting { hz: 800.0, db: -6.0 }, Verdict::AtLimit { setting: Setting::Sub, value: -15 }, Verdict::Changed(Setting::Sub), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }] {
+            assert!(marked(&v.say()), "{v:?}");
+        }
+    });
+}
+
+#[test]
+fn a_profile_for_a_while_says_everything_in_the_language() {
+    use crate::app::fakes::{FakeClock, FakeWake};
+    use crate::app::hold::{run, Env};
+    use crate::app::recover::Told;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+    in_language("xx", || {
+        let (sp, store, clock, stop) = (FakeSpeaker::new(), MemStore::default(), FakeClock::default(), AtomicBool::new(false));
+        let env = Env { sp: &sp, store: &store, clock: &clock, stop: &stop, tick: Duration::from_millis(250), switched: None };
+        let mut said = Vec::new();
+        run(&env, "late", Duration::from_secs(600), &mut FakeWake::advancing(&clock, Duration::from_secs(60)), &mut |t: Told| said.push(t)).unwrap();
+        assert_eq!(said.len(), 2);
+        for t in &said {
+            assert!(marked(t.text()), "not in the language: {}", t.text());
+        }
+        assert!(marked(&crate::domain::hold::parse("soon").unwrap_err()));
+        assert!(marked(&crate::domain::hold::parse("0").unwrap_err()));
+        assert!(marked(&crate::domain::hold::parse("13h").unwrap_err()));
     });
 }
 

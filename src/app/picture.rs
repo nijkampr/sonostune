@@ -37,6 +37,7 @@ mod tests {
             change: crate::domain::Change::trueplay(),
             file: None,
             software: String::new(),
+            dials: Vec::new(),
             room: String::new(),
             seat: String::new(),
         }

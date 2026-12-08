@@ -116,6 +116,7 @@ pub struct FakeSpeaker {
     alarm_rooms: Mutex<Vec<Player>>,
     alarm_unreadable: Mutex<usize>,
     alarm_calls: Mutex<Vec<String>>,
+    clock: Mutex<Option<crate::domain::alarm::SpeakerTime>>,
     next_alarm: Mutex<u64>,
     refuse_alarms: AtomicBool,
     refuse_alarm_changes: AtomicBool,
@@ -299,6 +300,7 @@ impl FakeSpeaker {
             alarm_rooms: Mutex::new(Vec::new()),
             alarm_unreadable: Mutex::new(0),
             alarm_calls: Mutex::new(Vec::new()),
+            clock: Mutex::new(None),
             next_alarm: Mutex::new(1),
             refuse_alarms: AtomicBool::new(false),
             refuse_alarm_changes: AtomicBool::new(false),
@@ -643,6 +645,10 @@ impl FakeSpeaker {
     /// The alarm changes that were sent, in order ("create", "update 14", "destroy 14").
     pub fn alarm_calls(&self) -> Vec<String> {
         self.alarm_calls.lock().unwrap().clone()
+    }
+    /// What the speaker's own clock says. It says nothing until this is called.
+    pub fn set_clock(&self, now: Option<crate::domain::alarm::SpeakerTime>) {
+        *self.clock.lock().unwrap() = now;
     }
     /// The other rooms the speaker knows by (uuid, name).
     pub fn set_rooms(&self, rooms: &[(&str, &str)]) {
@@ -1351,6 +1357,10 @@ impl AlarmClock for FakeSpeaker {
         self.alarm_calls.lock().unwrap().push(format!("update {}", alarm.id));
         Ok(())
     }
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
+        self.alarms_reachable()?;
+        Ok(*self.clock.lock().unwrap())
+    }
     fn destroy(&self, id: &str) -> R<()> {
         self.alarm_change_allowed()?;
         let mut all = self.alarms.lock().unwrap();
@@ -1427,6 +1437,11 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
+    soft: Mutex<Vec<crate::domain::soft::Soft>>,
+    /// Reading the soft alarms fails while this is set.
+    pub fail_soft_loads: AtomicBool,
+    /// Keeping the soft alarms fails while this is set (no settings folder).
+    pub fail_soft_saves: AtomicBool,
     ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
@@ -1701,6 +1716,19 @@ impl Store for MemStore {
     }
     fn clear_history(&self) -> R<usize> {
         Ok(std::mem::take(&mut *self.history.lock().unwrap()).len())
+    }
+    fn load_soft(&self) -> R<Vec<crate::domain::soft::Soft>> {
+        if self.fail_soft_loads.load(Ordering::SeqCst) {
+            return Err("the soft alarms can't be read".into());
+        }
+        Ok(self.soft.lock().unwrap().clone())
+    }
+    fn save_soft(&self, list: &[crate::domain::soft::Soft]) -> R<()> {
+        if self.fail_soft_saves.load(Ordering::SeqCst) {
+            return Err("the soft alarms can't be kept".into());
+        }
+        *self.soft.lock().unwrap() = list.to_vec();
+        Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {
         *self.key_limit.lock().unwrap()

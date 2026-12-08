@@ -116,6 +116,14 @@ enum AutoCmd {
     Remove { number: String },
 }
 
+/// A profile for a while: `late --for 2h`.
+#[derive(clap::Args, Clone, Debug, Default)]
+struct Hold {
+    /// Keep it on for this long (for example 30m, 2h or 1h30m, at most 12h), then put back the sound from before. Only what is still as the profile left it is put back. Keep sonostune running until then; Ctrl-C ends it early.
+    #[arg(long = "for", value_name = "TIME")]
+    for_a_while: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Show everything: volume, EQ, the TV audio format, what's playing
@@ -235,15 +243,19 @@ enum Cmd {
     },
 
     /// Film profile: more sub and height
-    Film,
+    Film(Hold),
     /// Music profile: close to flat, a little sub
-    Music,
+    Music(Hold),
     /// Late profile: night sound and clearer speech
-    Late,
+    Late(Hold),
     /// Party profile: more sub and bass
-    Party,
+    Party(Hold),
     /// Apply a profile by name (built in or one you saved)
-    Profile { name: String },
+    Profile {
+        name: String,
+        #[command(flatten)]
+        hold: Hold,
+    },
     /// Save the current sound as a profile
     Save { name: String },
     /// List the profiles
@@ -342,6 +354,39 @@ enum Cmd {
         room_only: bool,
     },
 
+    /// Step the sub through a few levels, measure each, and say which is flattest where the sub and the bar meet (50 to 150 Hz).
+    /// Plays pink noise and listens with this computer's microphone. The sub is put back at the end unless you pick a result.
+    #[cfg(feature = "measure")]
+    SubHelper {
+        /// Volume to measure at (default: the current volume; never above 40)
+        #[arg(long)]
+        volume: Option<i64>,
+        /// Seconds of noise per pass
+        #[arg(long, default_value_t = 8.0)]
+        secs: f64,
+        /// How many pairs of passes per level (at least 2)
+        #[arg(long, default_value_t = 3)]
+        pairs: usize,
+        /// How far either side of the sub's level to go, 1 to 8
+        #[arg(long, default_value_t = 4)]
+        range: i64,
+        /// The size of a step, 1 to 4 and not more than the range
+        #[arg(long, default_value_t = 2)]
+        step: i64,
+        /// Measure even though the TV or music is playing
+        #[arg(long)]
+        force: bool,
+        /// If the room is grouped, take it out of the group for the measurement and put it back after
+        #[arg(long)]
+        ungroup: bool,
+        /// Start without asking first
+        #[arg(long, short)]
+        yes: bool,
+        /// Set the sub to the flattest level when one is clearly the flattest, without asking
+        #[arg(long)]
+        apply: bool,
+    },
+
     /// Compare two saved measurements, for example before and after moving the sofa. Reads saved files only:
     /// it never touches a speaker or the microphone. No files: the newest against the one before it.
     #[cfg(feature = "measure")]
@@ -356,6 +401,15 @@ enum Cmd {
         /// Always explain what the numbers mean (otherwise only when something is marked or couldn't be judged)
         #[arg(long)]
         explain: bool,
+    },
+
+    /// Say what stands out in your newest measurement and one small thing to try. It is only a suggestion: it reads
+    /// saved measurements and the speaker's settings, never plays a sound, and changes nothing unless you add --try.
+    #[cfg(feature = "measure")]
+    Suggest {
+        /// Try the suggestion now. Undo takes it back
+        #[arg(long = "try")]
+        try_it: bool,
     },
 
     /// Show what's playing: the track, where it comes from and how far in it is
@@ -424,6 +478,9 @@ enum Cmd {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
         #[arg(allow_negative_numbers = true)]
         time: Option<String>,
+        /// Fade the volume down over the last part of the time, for example --fade 5m, then stop and put the volume back. Only works while sonostune stays open; without it the timer still stops the music
+        #[arg(long, value_name = "LENGTH")]
+        fade: Option<String>,
     },
 
     /// See the speaker's queue and change it: play a track, remove, move, empty, save. Alone, it lists the tracks
@@ -624,7 +681,12 @@ enum AlarmCmd {
         /// Play a Sonos favourite, by its number or its name (see: sonostune favourites), instead of the chime
         #[arg(long, value_name = "FAVOURITE")]
         play: Option<String>,
+        /// Start quiet and climb to the volume over this long, for example --soft 10m. Only works while "alarm soft" runs on a computer that stays on; otherwise the alarm rings at the quietest volume
+        #[arg(long, value_name = "LENGTH")]
+        soft: Option<String>,
     },
+    /// Keep sonostune open to bring soft alarms up from quiet when they ring (it stays running)
+    Soft,
     /// Turn an alarm on (the number is in alarm list)
     On { id: String },
     /// Turn an alarm off without removing it
@@ -932,11 +994,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Tv => println!("{}", control::select_tv(&speaker(room)?)?),
         Cmd::LineIn { from } => println!("{}", select_line_in(room, from.as_deref())?),
 
-        Cmd::Film => apply(room, &store, "film")?,
-        Cmd::Music => apply(room, &store, "music")?,
-        Cmd::Late => apply(room, &store, "late")?,
-        Cmd::Party => apply(room, &store, "party")?,
-        Cmd::Profile { name } => apply(room, &store, &name)?,
+        Cmd::Film(hold) => apply_or_hold(room, &store, "film", &hold)?,
+        Cmd::Music(hold) => apply_or_hold(room, &store, "music", &hold)?,
+        Cmd::Late(hold) => apply_or_hold(room, &store, "late", &hold)?,
+        Cmd::Party(hold) => apply_or_hold(room, &store, "party", &hold)?,
+        Cmd::Profile { name, hold } => apply_or_hold(room, &store, &name, &hold)?,
         Cmd::Save { name } => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => {
             for (name, saved) in control::profiles(&store) {
@@ -960,6 +1022,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         }
 
         #[cfg(feature = "measure")]
+        Cmd::SubHelper { volume, secs, pairs, range, step, force, ungroup, yes, apply } => {
+            sub_helper_cmd(room, &store, volume, secs, pairs, range, step, force, ungroup, yes, apply)?
+        }
+
+        #[cfg(feature = "measure")]
         Cmd::Seats { room_only } => print!("{}", seats_text(&store, room_only, &paint)?),
 
         #[cfg(feature = "measure")]
@@ -967,6 +1034,9 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let files = compare_files(before, after)?;
             print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
         }
+
+        #[cfg(feature = "measure")]
+        Cmd::Suggest { try_it } => print!("{}", suggest_text(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?, &paint)),
 
         Cmd::Now => {
             let sp = speaker(room)?;
@@ -1029,7 +1099,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => println!("{}", ceiling::show(&store)?),
         },
-        Cmd::Sleep { time } => {
+        Cmd::Sleep { time, fade: Some(fade) } => println!("{}", sleep_fading(room, time.as_deref(), &fade, &store, false)?),
+        Cmd::Sleep { time, fade: None } => {
             let sp = speaker(room)?;
             println!(
                 "{}",
@@ -1050,14 +1121,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(AutoCmd::List) => auto_list(room, &store)?,
             None => auto_run(room, &store)?,
         },
+        Cmd::Alarm { action: Some(AlarmCmd::Soft) } => alarm_soft_run(room, &store)?,
         Cmd::Alarm { action } => {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => print!("{}", alarm_table(&alarms::list(&sp, sp.player())?)),
-                AlarmCmd::Add { time, days, volume, play } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play, soft } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref())?),
                 AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
-                AlarmCmd::Remove { id } => println!("{}", alarms::remove(&sp, &id)?),
+                AlarmCmd::Remove { id } => println!("{}", crate::app::soft::remove(&sp, &store, &id)?),
+                AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }
         }
 
@@ -1171,6 +1244,7 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Restore { yes: false, .. } => Some("restore"),
         Cmd::Check { watch: true, .. } => Some("check --watch"),
         Cmd::Paths => Some("paths"),
+        Cmd::Alarm { action: Some(AlarmCmd::Soft) } => Some("alarm soft"),
         Cmd::Recover { .. } => Some("recover"),
         Cmd::Play { .. } => Some("play"),
         Cmd::Serve { .. } => Some("serve"),
@@ -1179,6 +1253,9 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Ceiling { level: Some(w) } if w.trim().eq_ignore_ascii_case("watch") => Some("ceiling watch"),
         Cmd::History { cmd: Some(HistoryCmd::Record), .. } => Some("history record"),
         Cmd::Window => Some("window"),
+        // a profile for a while keeps running until the time is up
+        Cmd::Film(Hold { for_a_while: Some(_) }) | Cmd::Music(Hold { for_a_while: Some(_) }) | Cmd::Late(Hold { for_a_while: Some(_) }) | Cmd::Party(Hold { for_a_while: Some(_) }) => Some("--for"),
+        Cmd::Profile { hold: Hold { for_a_while: Some(_) }, .. } => Some("--for"),
         // looking around a music server has a JSON answer; putting something on the speaker doesn't
         Cmd::Library { play: true, .. } => Some("library play"),
         Cmd::Library { add: true, .. } => Some("library add"),
@@ -1193,6 +1270,8 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         },
         #[cfg(feature = "measure")]
         Cmd::Measure { .. } => Some("measure"),
+        #[cfg(feature = "measure")]
+        Cmd::SubHelper { .. } => Some("sub-helper"),
         #[cfg(feature = "spectrum")]
         Cmd::Spectrum { .. } => Some("spectrum"),
         _ => None,
@@ -1319,11 +1398,12 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Tv => json::ok(&control::select_tv(&speaker(room)?)?),
         Cmd::LineIn { from } => json::ok(&select_line_in(room, from.as_deref())?),
 
-        Cmd::Film => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
-        Cmd::Music => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
-        Cmd::Late => json::ok(&control::apply_profile(&speaker(room)?, &store, "late")?),
-        Cmd::Party => json::ok(&control::apply_profile(&speaker(room)?, &store, "party")?),
-        Cmd::Profile { name } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
+        // a profile for a while is refused by not_for_json before this runs
+        Cmd::Film(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
+        Cmd::Music(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
+        Cmd::Late(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "late")?),
+        Cmd::Party(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "party")?),
+        Cmd::Profile { name, .. } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
         Cmd::Save { name } => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => json::profiles(&control::profiles(&store)),
         Cmd::Export { name } => json::ok(&share::export(&store, &name)?),
@@ -1342,6 +1422,9 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
             json::compare(&compare_saved(&store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?)
         }
+
+        #[cfg(feature = "measure")]
+        Cmd::Suggest { try_it } => json::suggest(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?),
 
         Cmd::Now => {
             let sp = speaker(room)?;
@@ -1369,7 +1452,8 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => json::ceilings(&ceiling::all(&store)?),
         },
-        Cmd::Sleep { time } => {
+        Cmd::Sleep { time, fade: Some(fade) } => json::ok(&sleep_fading(room, time.as_deref(), &fade, &store, true)?),
+        Cmd::Sleep { time, fade: None } => {
             let sp = speaker(room)?;
             match time {
                 Some(t) => json::ok(&sleep::set(&sp, crate::domain::sleep::parse(&t)?)?),
@@ -1400,10 +1484,11 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => json::alarms(&alarms::list(&sp, sp.player())?, sp.player()),
-                AlarmCmd::Add { time, days, volume, play } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play, soft } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref())?),
                 AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
-                AlarmCmd::Remove { id } => json::ok(&alarms::remove(&sp, &id)?),
+                AlarmCmd::Remove { id } => json::ok(&crate::app::soft::remove(&sp, &store, &id)?),
+                AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }
         }
 
@@ -1431,7 +1516,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
         Cmd::Events { .. } | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
-        Cmd::Measure { .. } | Cmd::Seats { .. } => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Measure { .. } | Cmd::SubHelper { .. } | Cmd::Seats { .. } => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
         Cmd::Spectrum { .. } => return Err(msg!("cli-json-not-that").into()),
     })
@@ -1598,10 +1683,14 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
 
 /// Make an alarm from what was typed. Everything typed is read, and the favourite looked up (one that is
 /// gone, or that matches twice, is said), before the speaker is asked to make anything.
-fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>) -> R<String> {
+fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>, soft: Option<&str>) -> R<String> {
     let (time, days, volume) = (TimeOfDay::parse_typed(time)?, Recurrence::parse_typed(days)?, parse_volume(volume)?);
+    let length = soft.map(crate::domain::fade::parse).transpose()?;
     let program = play.map(|q| alarms::resolve(sp, q)).transpose()?;
-    alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref())
+    match length {
+        Some(length) => crate::app::soft::add(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref(), length),
+        None => alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref()),
+    }
 }
 
 /// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
@@ -1989,6 +2078,56 @@ fn import_room(room: Option<&str>) -> share::Room {
     .unwrap_or(share::Room::Unchecked)
 }
 
+/// A profile now, or with `--for` for a while. The length is read before anything is looked for on the network.
+fn apply_or_hold(room: Option<&str>, store: &FileStore, name: &str, hold: &Hold) -> R<()> {
+    match &hold.for_a_while {
+        None => apply(room, store, name),
+        Some(text) => {
+            let length = crate::domain::hold::parse(text)?;
+            // a profile that isn't there is said before the speaker is looked for
+            control::profile_sound(store, name)?;
+            hold_profile(room, store, name, length)
+        }
+    }
+}
+
+/// `late --for 2h`: switch, wait in the foreground, put the sound back. Ctrl-C ends it early.
+fn hold_profile(room: Option<&str>, store: &FileStore, name: &str, length: Duration) -> R<()> {
+    use crate::app::hold;
+    let sp = speaker(room)?;
+    // one run per room on this computer, the same lock the automatic profiles use: held until the sound is back
+    let _lock = match store.lock_auto(&sp.player().uuid)? {
+        LockOutcome::Got(l) => l,
+        LockOutcome::HeldHere => return Err(auto::busy_here().into()),
+        LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): all of them end it the same way. Without the handler
+    // a Ctrl-C would leave the profile on, so it doesn't start then.
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => eprintln!("\n{}", msg!("cli-hold-stopping")),
+        Signal::Waiting => eprintln!("\n{}", msg!("cli-hold-waiting")),
+        Signal::Quit => {
+            eprintln!("\n{}", msg!("cli-hold-quitting"));
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("hold-no-ctrlc", why = e.to_string()).into());
+    }
+    println!("{}\n", msg!("cli-hold-intro"));
+    let env = hold::Env { sp: &sp, store, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), switched: None };
+    hold::run(&env, name, length, &mut hold::Nap, &mut |told| match told {
+        // a closed pipe must not end the run before the sound is back
+        crate::app::recover::Told::News(m) => {
+            let _ = writeln!(std::io::stdout(), "{m}");
+        }
+        crate::app::recover::Told::Stuck(m) => say_err(&m),
+    })
+    .map(|_| ())
+}
+
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
     let said = control::apply_profile(&speaker(room)?, store, name)?;
     println!("{}", msg!("cli-undo-hint", said = said, command = "sonostune undo"));
@@ -2225,6 +2364,17 @@ fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<i64>, store
     use crate::domain::fade::{self as plan, Way};
     let length = plan::parse(time)?;
     let sp = speaker(room)?;
+    let stop = fade_stop_flag(&sp)?;
+    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
+    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    if done.trouble {
+        return Err(done.said.into());
+    }
+    Ok(done.said)
+}
+
+/// The flag that a Ctrl-C sets, for a command that changes the volume and must put it right on the way out.
+fn fade_stop_flag(sp: &UpnpSpeaker) -> R<Arc<AtomicBool>> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
@@ -2240,12 +2390,51 @@ fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<i64>, store
     }) {
         return Err(msg!("cli-fade-no-ctrlc", why = e.to_string()).into());
     }
-    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
-    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    Ok(stop)
+}
+
+/// The time of a sleep timer that has a fade: "off" and no time have nothing to fade.
+fn sleep_fade_time(time: Option<&str>) -> R<Duration> {
+    match time.map(crate::domain::sleep::parse).transpose()?.flatten() {
+        Some(after) => Ok(after),
+        None => Err(msg!("cli-sleep-fade-needs-time", command = "sonostune sleep 30m --fade 5m").into()),
+    }
+}
+
+/// `sleep <time> --fade <length>`: the timer, and a fade down over its last part. It stays open until it is done.
+fn sleep_fading(room: Option<&str>, time: Option<&str>, fade: &str, store: &FileStore, json: bool) -> R<String> {
+    use crate::app::fade::Waiting;
+    let after = sleep_fade_time(time)?;
+    let length = crate::domain::fade::parse(fade)?;
+    let sp = speaker(room)?;
+    let stop = fade_stop_flag(&sp)?;
+    let done = sleep::set_fading(&sp, store, after, length, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
     if done.trouble {
         return Err(done.said.into());
     }
     Ok(done.said)
+}
+
+/// `alarm soft`: bring soft alarms up from quiet when they ring, in the foreground until Ctrl-C.
+fn alarm_soft_run(room: Option<&str>, store: &FileStore) -> R<()> {
+    use crate::app::fade::{Pace, Waiting};
+    use crate::app::soft;
+    let sp = speaker(room)?;
+    let room_name = clean_text(&sp.player().room);
+    // alarms that were removed in the Sonos app are forgotten first; a failure here costs nothing
+    let _ = soft::prune(&sp, store, &sp.player().uuid);
+    if !store.load_soft()?.iter().any(|s| s.room == sp.player().uuid) {
+        return Err(msg!("cli-soft-none", room = room_name.as_str(), command = "sonostune alarm add 07:00 --volume 30 --soft 10m").into());
+    }
+    let stop = fade_stop_flag(&sp)?;
+    println!("{}", msg!("cli-soft-header", room = room_name.as_str()));
+    let (mut watch, pace) = (soft::Watch::default(), Waiting(&stop));
+    loop {
+        soft::step(&sp, &sp, store, &mut watch, &pace, &mut |m| println!("{m}"));
+        if !pace.wait(Duration::from_secs(5)) {
+            return Ok(());
+        }
+    }
 }
 
 /// `auto`: follow the rules in the foreground until Ctrl-C.
@@ -2604,7 +2793,7 @@ fn measure_cmd(
     seat: Option<String>,
 ) -> R<()> {
     use std::io::{BufRead, Write};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
     use crate::adapters::mic::CpalMic;
@@ -2677,34 +2866,7 @@ fn measure_cmd(
     }
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let flag = cancel.clone();
-    let presses = std::sync::atomic::AtomicU8::new(0);
-    // said on the third press: when the room left its group, how to join it again
-    let group_hint = if ungroup && !st.grouped_with.is_empty() {
-        let room = clean_text(&sp.player().room);
-        let how = match crate::app::regroup::remember(&sp, &st.grouped_with) {
-            Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
-            // we can't say who was with whom, so no command that might be wrong
-            Err(_) => msg!("cli-measure-join-menu", command = "sonostune group"),
-        };
-        format!("\n{}", msg!("cli-measure-out-of-group", room = room.as_str(), how = how))
-    } else {
-        String::new()
-    };
-    // without this handler a Ctrl-C would end the program with the speaker still measuring: don't start then
-    if let Err(e) = ctrlc::set_handler(move || {
-        flag.store(true, Ordering::SeqCst);
-        match presses.fetch_add(1, Ordering::SeqCst) {
-            0 => eprintln!("\n{}", msg!("cli-measure-stopping")),
-            1 => eprintln!("\n{}", msg!("cli-measure-waiting")),
-            _ => {
-                eprintln!("\n{}{group_hint}", msg!("cli-measure-quitting"));
-                std::process::exit(130);
-            }
-        }
-    }) {
-        return Err(msg!("cli-measure-no-ctrlc", why = e.to_string()).into());
-    }
+    stop_on_ctrl_c(&cancel, group_hint(&sp, &st, ungroup))?;
     let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
     let c = match measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}")) {
         Ok(c) => c,
@@ -2723,6 +2885,125 @@ fn measure_cmd(
     Ok(())
 }
 
+/// Said on the third Ctrl-C: when the room left its group, how to join it again (empty when it did not).
+#[cfg(feature = "measure")]
+fn group_hint(sp: &dyn crate::app::ports::Speaker, st: &State, ungroup: bool) -> String {
+    if ungroup && !st.grouped_with.is_empty() {
+        let room = clean_text(&sp.player().room);
+        let how = match crate::app::regroup::remember(sp, &st.grouped_with) {
+            Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
+            // we can't say who was with whom, so no command that might be wrong
+            Err(_) => msg!("cli-measure-join-menu", command = "sonostune group"),
+        };
+        format!("\n{}", msg!("cli-measure-out-of-group", room = room.as_str(), how = how))
+    } else {
+        String::new()
+    }
+}
+
+/// The first Ctrl-C stops the measurement and puts everything back, the second waits for that, the third quits.
+/// Without this handler a Ctrl-C would end the program with the speaker still measuring: don't start then.
+#[cfg(feature = "measure")]
+fn stop_on_ctrl_c(cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>, group_hint: String) -> R<()> {
+    use std::sync::atomic::Ordering;
+    let flag = cancel.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        match presses.fetch_add(1, Ordering::SeqCst) {
+            0 => eprintln!("\n{}", msg!("cli-measure-stopping")),
+            1 => eprintln!("\n{}", msg!("cli-measure-waiting")),
+            _ => {
+                eprintln!("\n{}{group_hint}", msg!("cli-measure-quitting"));
+                std::process::exit(130);
+            }
+        }
+    })
+    .map_err(|e| msg!("cli-measure-no-ctrlc", why = e.to_string()).into())
+}
+
+/// Step the sub through a few levels, measure each, and say which is flattest where the sub and the bar meet.
+#[cfg(feature = "measure")]
+#[allow(clippy::too_many_arguments)]
+fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, secs: f64, pairs: usize, range: i64, step: i64, force: bool, ungroup: bool, yes: bool, apply: bool) -> R<()> {
+    use std::io::{BufRead, Write};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    use crate::adapters::mic::CpalMic;
+    use crate::app::measure::preflight;
+    use crate::app::ports::Microphone;
+    use crate::app::subfit::{self, Plan};
+    use crate::domain::measurement::{measurement_volume, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
+    use crate::domain::Change;
+
+    if !(MIN_SECS..=MAX_SECS).contains(&secs) {
+        return Err(msg!("cli-bad-secs", min = format!("{MIN_SECS:.0}"), max = format!("{MAX_SECS:.0}")).into());
+    }
+    if !(MIN_PAIRS..=MAX_PAIRS).contains(&pairs) {
+        return Err(msg!("cli-bad-pairs", min = MIN_PAIRS.to_string(), max = MAX_PAIRS.to_string()).into());
+    }
+    // the range and the step are checked before anyone is asked anything
+    subfit::levels(0, range, step)?;
+    ask_first(yes, std::io::stdin().is_terminal())?;
+    let sp = speaker(room)?;
+    // automatic profiles would change the sound in the middle of the measurement: hold the room's lock
+    let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
+    // an old note is dealt with before the speaker is read, so the levels the person agrees to are the real ones
+    let subfit::Start { state: st, tried } = subfit::start(&sp, store, range, step, &mut |m| println!("  {m}"))?;
+    // the same checks as a measurement of the sub, so a refusal is said before any noise
+    let probe = Change { setting: Setting::Sub, first: crate::domain::Value::Level(st.sub), second: crate::domain::Value::Level(tried[0]) };
+    if let Err(b) = preflight(&st, &sp.player().room, force, ungroup, &probe) {
+        let hint = if b.can_force { format!("\n{}", msg!("cli-measure-force")) } else { String::new() };
+        return Err(format!("{}{hint}", b.why).into());
+    }
+    let plan = Plan { opts: Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() }, range, step };
+    println!("{}", subfit::intro(&sp.player().room, st.sub, &tried, subfit::noise_seconds(&plan, tried.len()), measurement_volume(volume, st.volume)));
+    if ungroup && !st.grouped_with.is_empty() {
+        println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));
+    }
+    if !yes && std::io::stdin().is_terminal() {
+        print!("{} ", msg!("cli-measure-enter"));
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    stop_on_ctrl_c(&cancel, group_hint(&sp, &st, ungroup))?;
+    let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
+    let out = subfit::fit(&sp, &LocalServer, store, &mut open, &plan, &cancel, &mut |m| println!("  {m}"))?;
+    println!();
+    println!("{}", out.text());
+    let Some(level) = out.better_level() else {
+        println!("{}", msg!("subfit-left", now = Setting::Sub.shown(crate::domain::Value::Level(out.was))));
+        return Ok(());
+    };
+    let now = Setting::Sub.shown(crate::domain::Value::Level(out.was));
+    // a Ctrl-C while the answer is awaited ends it here: nothing is set
+    let stopped = || cancel.load(std::sync::atomic::Ordering::SeqCst);
+    let go = if apply {
+        true
+    } else if std::io::stdin().is_terminal() {
+        print!("{} ", msg!("subfit-ask", level = Setting::Sub.shown(crate::domain::Value::Level(level)), now = now.as_str()));
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        line.trim().eq_ignore_ascii_case("y") && !stopped()
+    } else {
+        false
+    };
+    if stopped() {
+        println!("{}", msg!("subfit-left", now = now.as_str()));
+        return Ok(());
+    }
+    if go {
+        println!("{}", subfit::pick(&sp, level)?);
+    } else {
+        println!("{}", msg!("subfit-left", now = now.as_str()));
+        println!("{}", msg!("subfit-hint", level = Setting::Sub.shown(crate::domain::Value::Level(level)), command = format!("sonostune sub {level}")));
+    }
+    Ok(())
+}
 
 /// `blind`: the questions go to the screen, or to stderr with --json so that stdout holds only the result.
 fn blind_cmd(room: Option<&str>, store: &FileStore, setting: &str, values: &[String], rounds: usize, keep: bool, json: bool) -> R<crate::app::blind::Outcome> {
@@ -3144,6 +3425,24 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     Ok(s)
 }
 
+/// What `sonostune suggest` prints.
+#[cfg(feature = "measure")]
+fn suggest_text(o: &crate::app::suggest::Outcome, paint: &Paint) -> String {
+    use crate::domain::suggest::Verdict;
+    let mut s = format!("\n  {}\n\n  {}\n", paint.bold(&msg!("cli-suggest-title")), o.suggested.verdict.say());
+    if let Some(old) = o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_for(&o.suggested.verdict, d, crate::domain::suggest::Surface::Command)) {
+        s += &format!("  {old}\n");
+    }
+    if let Verdict::Try(t) = &o.suggested.verdict {
+        s += &format!("  {}\n\n", paint.dim(&t.confidence()));
+        match &o.tried {
+            Some(done) => s += &format!("  {}\n", crate::app::suggest::tried_text(done)),
+            None => s += &format!("  {}\n", msg!("cli-suggest-try", command = "sonostune suggest --try")),
+        }
+    }
+    s + "\n"
+}
+
 /// The measurement as a terminal chart: cuts to the left, boosts to the right.
 #[cfg(feature = "measure")]
 fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
@@ -3235,6 +3534,17 @@ mod tests {
 
     #[cfg(feature = "measure")]
     #[test]
+    fn the_sub_helper_has_its_own_command_with_a_range_and_a_step() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+        let Ok(Some(Cmd::SubHelper { range, step, apply, yes, .. })) = parse(&["sub-helper"]) else { panic!("should parse") };
+        assert_eq!((range, step, apply, yes), (4, 2, false, false), "nothing is set unless asked");
+        let Ok(Some(Cmd::SubHelper { range, step, apply, .. })) = parse(&["sub-helper", "--range", "6", "--step", "3", "--apply"]) else { panic!("should parse") };
+        assert_eq!((range, step, apply), (6, 3, true));
+        assert!(parse(&["sub-helper", "--range", "x"]).is_err());
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
     fn measure_takes_a_setting_and_two_values_for_a_level() {
         let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
         let Ok(Some(Cmd::Measure { setting, values, .. })) = parse(&["measure", "--setting", "sub", "--values", "0,4"]) else { panic!("should parse") };
@@ -3274,15 +3584,19 @@ mod tests {
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
             &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
             #[cfg(feature = "measure")]
             &["compare"],
+            #[cfg(feature = "measure")]
+            &["suggest"],
+            #[cfg(feature = "measure")]
+            &["suggest", "--try"],
         ];
         let refused: &[(&[&str], &str)] = &[
             (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
-            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
+            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
             #[cfg(feature = "measure")]
@@ -3521,7 +3835,7 @@ mod tests {
             change: crate::domain::Change::trueplay(),
             software: software.into(),
             room: room.into(),
-            seat: String::new(), file: None,
+            dials: Vec::new(), seat: String::new(), file: None,
         };
         store.save_curve(&c).unwrap()
     }
@@ -3558,6 +3872,35 @@ mod tests {
         assert_eq!(update_line(&sp, &store, &store, &Change::levels(Setting::Sub, 0, 4).unwrap()), None, "compare is for Trueplay only");
         sp.set_software(Some("98.1-83231 (16.2)"));
         assert_eq!(update_line(&sp, &store, &store, &Change::trueplay()), None);
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn suggest_reads_its_flag_and_prints_a_sentence_a_button_and_how_to_try() {
+        use crate::app::suggest::Outcome;
+        use crate::app::suggest::Suggested;
+        use crate::domain::suggest::{Suggestion, Verdict};
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command.unwrap());
+        assert!(matches!(parse(&["suggest"]).unwrap(), Cmd::Suggest { try_it: false }));
+        assert!(matches!(parse(&["suggest", "--try"]).unwrap(), Cmd::Suggest { try_it: true }));
+        assert!(parse(&["suggest", "--now"]).is_err());
+        let s = Suggestion { setting: Setting::Sub, from: 2, to: 0, hz: 63.0, from_hz: 50.0, to_hz: 80.0, db: 6.0, wobble_db: 0.5 };
+        let asked = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s.clone()) }, tried: None };
+        let text = suggest_text(&asked, &Paint { on: false });
+        assert!(text.contains("the bass is 6 dB louder") && text.contains("only a suggestion") && text.contains("sonostune suggest --try") && text.contains("differs from itself by about 0.5 dB at that one spot") && text.contains("a step away"), "{text}");
+        assert!(!text.contains('\x1b'));
+        let tried = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s) }, tried: Some("sub -> 0".into()) };
+        let text = suggest_text(&tried, &Paint { on: false });
+        assert!(text.contains("Tried it: sub -> 0") && text.contains("sonostune undo") && !text.contains("To try it"), "{text}");
+        let none = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Flat }, tried: None };
+        // an old one says how old, in words that name a command
+        let old = Outcome { suggested: Suggested { when: 1, age_days: Some(45), verdict: Verdict::Flat }, tried: None };
+        let text = suggest_text(&old, &Paint { on: false });
+        assert!(text.contains("45 days old") && text.contains("sonostune measure"), "{text}");
+        let young = Outcome { suggested: Suggested { when: 1, age_days: Some(29), verdict: Verdict::Flat }, tried: None };
+        assert!(!suggest_text(&young, &Paint { on: false }).contains("days old"));
+        let text = suggest_text(&none, &Paint { on: false });
+        assert!(text.contains("nothing to try") && !text.contains("--try"), "{text}");
     }
 
     #[cfg(feature = "measure")]
@@ -3953,20 +4296,40 @@ mod tests {
         assert_eq!(c.room.as_deref(), Some("Den"), "a flag after the time is still a flag");
         let c = Cli::try_parse_from(["sonostune", "--room", "Den", "seek", "1:23"]).unwrap();
         assert!(matches!(c.command, Some(Cmd::Seek { ref time }) if time == "1:23"));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Sleep { time: None })));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "1h30m"));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "-5"), "-5 reaches our own message");
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Sleep { time: None, .. })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "1h30m"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "off"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "-5"), "-5 reaches our own message");
         assert!(crate::domain::sleep::parse("-5").unwrap_err().starts_with("Couldn't read \"-5\""));
         let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"), "--room is the room, not the time");
-        assert!(matches!(c.command, Some(Cmd::Sleep { time: None })));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: None, .. })));
         let c = Cli::try_parse_from(["sonostune", "sleep", "30m", "--room", "Den"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"));
-        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "30m"));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "30m"));
         let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den", "off"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"));
-        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "off"));
+        // the fade goes with the time, before or after it
+        for args in [&["sonostune", "sleep", "30m", "--fade", "5m"][..], &["sonostune", "sleep", "--fade", "5m", "30m"][..]] {
+            assert!(matches!(Cli::try_parse_from(args).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), fade: Some(ref f) }) if t == "30m" && f == "5m"), "{args:?}");
+        }
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "30m"]).unwrap().command, Some(Cmd::Sleep { fade: None, .. })));
+        assert!(Cli::try_parse_from(["sonostune", "sleep", "30m", "--fade"]).is_err(), "--fade needs a length");
+        assert_eq!(sleep_fade_time(Some("30m")).unwrap(), Duration::from_secs(1800));
+        for none in [None, Some("off")] {
+            let e = sleep_fade_time(none).unwrap_err().to_string();
+            assert!(e.contains("sonostune sleep 30m --fade 5m"), "{e}");
+        }
+        assert!(sleep_fade_time(Some("soon")).is_err());
+        // a soft alarm, and the command that brings it up
+        let soft = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { soft, .. }) }) => soft,
+            _ => panic!("not an alarm add"),
+        };
+        assert_eq!(soft(&["sonostune", "alarm", "add", "07:00", "--soft", "10m"]).as_deref(), Some("10m"));
+        assert_eq!(soft(&["sonostune", "alarm", "add", "07:00"]), None);
+        assert!(matches!(Cli::try_parse_from(["sonostune", "alarm", "soft"]).unwrap().command, Some(Cmd::Alarm { action: Some(AlarmCmd::Soft) })));
         assert!(matches!(Cli::try_parse_from(["sonostune", "auto"]).unwrap().command, Some(Cmd::Auto { cmd: None })));
         assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "list"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::List) })));
         assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "remove", "2"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::Remove { ref number }) }) if number == "2"));
