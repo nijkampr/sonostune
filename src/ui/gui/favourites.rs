@@ -6,6 +6,7 @@
 //! or album goes into the queue and replaces it, so when the queue holds songs
 //! it asks first. What a favourite is comes from `domain::library`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -14,7 +15,6 @@ use eframe::egui;
 
 use super::panel::direct;
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
-use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::favourites::{self, Started};
 use crate::app::queue::Replacing;
 use crate::domain::library::Entry;
@@ -51,13 +51,13 @@ pub struct Favourites {
 }
 
 impl Favourites {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> Favourites {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Favourites {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let (said_tx, said_rx) = channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let read = |sp: &UpnpSpeaker| list_tx.send(favourites::favourites(sp).map_err(|e| e.to_string())).is_ok();
+            let read = |sp: &Arc<dyn Device>| list_tx.send(favourites::favourites(&**sp).map_err(|e| e.to_string())).is_ok();
             if !read(&sp) {
                 return;
             }
