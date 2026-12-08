@@ -29,6 +29,8 @@ use crate::R;
 
 enum Progress {
     Log(String),
+    /// What a test without a change found, sent just before it ends.
+    Report(String),
     /// How it ended, and whether the speaker is not back the way it was (the window then stays open to say so).
     Done(Result<Curve, String>, bool),
 }
@@ -64,6 +66,10 @@ pub struct Room {
     chosen: Option<Change>,
     force: bool,
     ungroup: bool,
+    /// "test without a change" was pressed instead of "play the noise".
+    null_run: bool,
+    /// What the test without a change found, until the run is over.
+    report: Option<String>,
     running: Option<(Instant, f64)>,
     rx: Option<Receiver<Progress>>,
     cancel: Option<Arc<AtomicBool>>,
@@ -109,7 +115,7 @@ impl Room {
         loop {
             match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
                 Ok(Progress::Done(..)) | Err(_) => break,
-                Ok(Progress::Log(_)) => {}
+                Ok(Progress::Log(_) | Progress::Report(_)) => {}
             }
         }
     }
@@ -126,6 +132,7 @@ impl Room {
         loop {
             match rx.try_recv() {
                 Ok(Progress::Log(l)) => self.log = l,
+                Ok(Progress::Report(r)) => self.report = Some(r),
                 Ok(Progress::Done(r, not_back)) => done = Some((r, not_back)),
                 Err(TryRecvError::Empty) => break,
                 // the thread ended without saying how: it crashed. Without this the window could never be closed.
@@ -138,12 +145,16 @@ impl Room {
         let (r, not_back) = done?;
         // a speaker that is not back the way it was keeps the window open, so the person reads what to do
         let close = closes_after(self.close_after, not_back);
+        let report = self.report.take();
         *self = Room { tz: self.tz, ..fresh() };
         if close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         Some(match r {
-            Ok(_) => Ok(msg!("window-measure-done")),
+            Ok(_) => Ok(match report {
+                Some(found) => format!("{} {found}", msg!("window-measure-done")),
+                None => msg!("window-measure-done"),
+            }),
             Err(e) => Err(e),
         })
     }
@@ -156,11 +167,13 @@ impl Room {
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
     pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, loop_end: Option<Receiver<()>>) {
-        let o = Opts { force: self.force, ungroup: self.ungroup, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
+        let o = Opts { force: self.force, ungroup: self.ungroup, null: self.null_run, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.rx = Some(rx);
         self.cancel = Some(cancel.clone());
+        // a person leaving the screen on a phone stops it from outside the window (see app::leave); registered before the thread starts
+        let running = crate::app::leave::global().register(&cancel);
         self.running = Some((Instant::now(), o.secs + noise_seconds(&o) + 4.0));
         self.confirm = false;
         self.log = if loop_end.is_some() { msg!("window-putting-back-before-measuring") } else { msg!("window-measure-starting") };
@@ -180,8 +193,17 @@ impl Room {
                 let _ = tx2.send(Progress::Log(m.to_string()));
                 c2.request_repaint();
             };
-            let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
+            // on a phone the microphone has the name the phone gives it now (a headset may have been plugged in)
+            let mut open = || -> R<Box<dyn Microphone>> {
+                let name = crate::app::phone_mic::phone().map(|p| crate::app::phone_mic::input_name(p.input().as_deref()));
+                Ok(Box::new(CpalMic::open_named(name)?))
+            };
             let r = measure(&*sp, &LocalServer, &FileStore::open(), &mut open, &o, &cancel, &mut log);
+            // the speaker is back (or as back as it gets) by now: a window that is waiting to leave may go
+            drop(running);
+            if let (true, Ok(c)) = (o.null, &r) {
+                let _ = tx.send(Progress::Report(crate::app::measure::null_verdict(c)));
+            }
             // the room is free again before the window hears we are done, so its loop can start
             drop(guard);
             let room = clean_text(&sp.player().room);
@@ -223,6 +245,7 @@ impl Room {
         if !self.confirm {
             if primary(ui, &msg!("window-measure-start"), false).clicked() {
                 self.confirm = true;
+                self.null_run = false;
                 self.force = false;
                 self.ungroup = false;
             }
@@ -249,6 +272,14 @@ impl Room {
             Err(why) => Some(crate::app::measure::Blocked { why: why.clone(), can_force: false, can_ungroup: false }),
         };
         let vol = measurement_volume(None, st.volume);
+        // on a phone the microphone needs the person's yes first, and is named before anything plays
+        let phone = crate::app::phone_mic::phone();
+        let mic_step = phone.map(|p| crate::app::phone_mic::next(p.access()));
+        let mic_ready = mic_step.as_ref().is_none_or(|n| *n == crate::app::phone_mic::Next::Ready);
+        if !mic_ready {
+            // the answer comes from the phone's own screen: look again soon
+            ctx.request_repaint_after(Duration::from_millis(300));
+        }
         egui::Frame::new()
             .fill(INK_2)
             .stroke(egui::Stroke::new(1.0, ACCENT_DEEP))
@@ -259,10 +290,20 @@ impl Room {
                 ui.label(mono(msg!("window-measure-noise-title")).color(ACCENT));
                 ui.add(
                     egui::Label::new(
-                        RichText::new(msg!("window-measure-explain", quiet = format!("{:.0}", o.secs), noise = format!("{:.0}", noise_seconds(&o)), volume = vol)).color(PAPER),
+                        RichText::new(if phone.is_some() {
+                            msg!("window-measure-explain-phone", quiet = format!("{:.0}", o.secs), noise = format!("{:.0}", noise_seconds(&o)), volume = vol)
+                        } else {
+                            msg!("window-measure-explain", quiet = format!("{:.0}", o.secs), noise = format!("{:.0}", noise_seconds(&o)), volume = vol)
+                        })
+                        .color(PAPER),
                     )
                     .wrap(),
                 );
+                if let Some(p) = phone {
+                    ui.add_space(4.0);
+                    let name = crate::app::phone_mic::input_name(p.input().as_deref());
+                    ui.add(egui::Label::new(RichText::new(msg!("window-measure-mic", name = name)).color(PAPER)).wrap());
+                }
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(mono(msg!("window-measure-pick")));
@@ -300,8 +341,32 @@ impl Room {
                     }
                 }
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui.add_enabled_ui(blocked.is_none(), |ui| primary(ui, &msg!("window-measure-play"), true)).inner.clicked() {
+                match (&mic_step, phone) {
+                    (Some(crate::app::phone_mic::Next::Wait(text)), _) => {
+                        ui.add(egui::Label::new(RichText::new(text).color(PAPER)).wrap());
+                    }
+                    (Some(crate::app::phone_mic::Next::Ask { text, button }), Some(p)) => {
+                        ui.add(egui::Label::new(RichText::new(text).color(PAPER)).wrap());
+                        if primary(ui, button, false).clicked() {
+                            p.ask();
+                        }
+                    }
+                    (Some(crate::app::phone_mic::Next::Settings { text, button }), Some(p)) => {
+                        ui.add(egui::Label::new(RichText::new(text).color(PAPER)).wrap());
+                        if primary(ui, button, false).clicked() {
+                            p.open_settings();
+                        }
+                    }
+                    _ => {}
+                }
+                ui.horizontal_wrapped(|ui| {
+                    let go = blocked.is_none() && mic_ready;
+                    if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.clicked() {
+                        self.null_run = false;
+                        self.wanted = true;
+                    }
+                    if ui.add_enabled_ui(go, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.clicked() {
+                        self.null_run = true;
                         self.wanted = true;
                     }
                     if toggle(ui, &msg!("window-cancel"), false).clicked() {

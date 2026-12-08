@@ -37,6 +37,18 @@ pub fn pause(address: &str) -> String {
     on_speaker(address, |sp| Ok(json::ok(&playback::act(sp, None, Action::Pause)?)))
 }
 
+/// The window is no longer on the screen (`MainActivity.onStop`, #38): any measurement is told to stop and puts the
+/// speaker back on its own thread. This waits a moment for that, so the put back is more likely to be finished before
+/// Android freezes or ends the app (a put back that is cut short is finished at the next start, from the note on disk).
+/// Called on the phone's main thread: it returns within `LEAVE_WAIT`. The answer is `{"version":1,"stopped":N,"back":true}`.
+pub fn window_stopped() -> String {
+    let left = sonostune::app::leave::leave(LEAVE_WAIT);
+    format!(r#"{{"version":1,"stopped":{},"back":{}}}"#, left.stopped, left.back)
+}
+
+/// How long `onStop` may wait for the speaker to be put back. Android allows a few seconds on the main thread.
+pub const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_millis(2500);
+
 /// One command for the favourite room, as the JSON of the matching command line command. `folder` is the settings folder
 /// (the app's files folder, `sonostune` in it). The commands are the words of `favourite::Command`: `now` (`now --json`),
 /// `status` (`status --json`), and the changes `play`, `pause`, `louder`, `quieter`, `night_on`, `night_off`, `speech_on`, `speech_off`, which answer with

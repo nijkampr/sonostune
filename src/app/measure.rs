@@ -336,6 +336,14 @@ fn nap(secs: f64, cancel: &AtomicBool) {
     }
 }
 
+/// What a test without a change says: from which frequency up a result can be trusted.
+pub fn null_verdict(c: &Curve) -> String {
+    match c.trusted_from() {
+        Some(hz) => msg!("measure-null-trusted", hz = format!("{hz:.0}"), db = format!("{:.1}", c.typical_null_db())),
+        None => msg!("measure-null-none"),
+    }
+}
+
 /// Listen for a few seconds without playing anything: does the microphone work?
 pub fn mic_check(mic: &mut dyn Microphone, secs: f64) -> R<String> {
     let x = mic.capture(secs);
@@ -585,6 +593,8 @@ mod tests {
         assert!(c.file.is_none() && store.curve_count() == 0, "a check of the method is not a measurement of the room");
         assert_eq!(store.note_count(), 0);
         assert!(!c.bands.is_empty() && c.bands.iter().all(|b| b.diff_db.is_finite()), "there is something to read the answer from");
+        let said = null_verdict(&c);
+        assert!(said.contains(" Hz up") || said.contains("did not agree"), "{said}");
     }
 
     #[test]
@@ -609,6 +619,34 @@ mod tests {
             assert_eq!(store.note_count(), 0, "{way}");
             assert_eq!(store.curve_count(), 0, "{way}");
         }
+    }
+
+    #[test]
+    fn leaving_the_screen_mid_measurement_puts_everything_back() {
+        use crate::app::leave::Registry;
+        let reg: &'static Registry = Box::leak(Box::new(Registry::new()));
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.volume = 33;
+            s.trueplay = Trueplay::On;
+        });
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let running = reg.register(&cancel);
+        let mut left = None;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &cancel, &mut |l| {
+            if l.starts_with("pass 2/") {
+                // onStop: the window goes off the screen while the noise plays
+                left = Some(reg.leave(Duration::ZERO));
+            }
+        })
+        .unwrap_err();
+        drop(running);
+        assert_eq!(left.map(|l| l.stopped), Some(1));
+        assert_eq!(e.to_string(), stopped_text());
+        assert_eq!((sp.state().volume, sp.state().trueplay), (33, Trueplay::On));
+        assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri(), "back on the TV input, not on the noise");
+        assert_eq!((store.note_count(), store.curve_count()), (0, 0));
+        assert_eq!(reg.running(), 0);
     }
 
     #[test]
