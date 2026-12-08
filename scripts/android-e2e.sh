@@ -105,6 +105,11 @@ wait_for 30 "the media session is up" media_session_up
 media_notification_up() { adb shell dumpsys notification --noredact | grep -q 'MediaStyle'; }
 wait_for 30 "the notification is a media notification" media_notification_up
 adb shell dumpsys media_session > "$OUT/media-session-paused.txt" 2>&1
+# the phone's volume keys are the phone's own while the speaker is paused, and the speaker's only while it plays
+session_volume() { adb shell dumpsys media_session | awk '/^ *sonostune nl.itsrene.tune.debug/ {f=1} f && /volumeType=/ {print $1; exit}'; }
+paused_keys_are_local() { session_volume | grep -q 'volumeType=LOCAL'; }
+playing_keys_are_remote() { session_volume | grep -q 'volumeType=REMOTE'; }
+wait_for 30 "the volume keys are the phone's own while the speaker is paused" paused_keys_are_local
 # A media key, the way Android routes it: `cmd media_session dispatch`. Android sends it to the session it takes for the
 # media button session, and which that is depends on the system's own bookkeeping (on the emulator image it stayed unset
 # for a session that had played, see media-session-paused.txt). When it does not arrive, the same key goes to the session
@@ -125,6 +130,20 @@ press_media_key play 126 "asked Play"
 # give the service a moment to read the speaker again, so the session says playing before the next key
 sleep 5
 press_media_key next 87 "asked Next"
+wait_for 30 "the volume keys are the speaker's while it plays" playing_keys_are_remote
+# the window names the speaker's unit id for the address; a different unit there is refused, and nothing is sent to it
+nexts() { grep -c 'asked Next' "$FAKE_LOG"; }
+before=$(nexts)
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.NEXT --es address "$ADDRESS" --es unit RINCON_SOMEONE_ELSE || fail "the service did not take the next button"
+sleep 6
+[ "$(nexts)" = "$before" ] || fail "a button reached a speaker that is not the one the window named"
+adb exec-out screencap -p > "$OUT/other-speaker.png" 2>/dev/null || true
+adb shell dumpsys notification --noredact > "$OUT/notification-other-speaker.txt" 2>&1
+grep -q 'Open sonostune\|open sonostune' "$OUT/notification-other-speaker.txt" || fail "the notification does not say to open sonostune when another speaker answers"
+echo "ok: a different speaker at the address is refused and the notification says to open sonostune"
+# the right unit again, so the rest of the run is as before
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.REFRESH --es address "$ADDRESS" --es unit RINCON_FAKE01400 || fail "the service did not take the unit again"
+sleep 4
 adb shell dumpsys media_session > "$OUT/media-session-playing.txt" 2>&1
 # the volume keys with the screen off, outside the app: the session's remote volume takes them while it plays
 volume_asked() { fake_said "asked SetRelative"; }

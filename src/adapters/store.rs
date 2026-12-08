@@ -113,6 +113,22 @@ impl FileStore {
     }
 
     /// The settings folder, `None` when there is no home folder.
+    /// The limit for the phone's volume keys, read so that a file we cannot read is told apart from no limit: nothing saved is
+    /// `Ok(None)`, a file that is there but cannot be read or holds nonsense is an error. For the keys that act without the window,
+    /// which must not take "unreadable" for "no limit".
+    pub fn key_limit_checked(&self) -> R<Option<i64>> {
+        let path = self.file("key_limit.txt")?;
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(msg!("keys-limit-unreadable").into()),
+        };
+        match text.trim().parse::<i64>() {
+            Ok(n) if (1..=100).contains(&n) => Ok(Some(n)),
+            _ => Err(msg!("keys-limit-unreadable").into()),
+        }
+    }
+
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
     }
@@ -890,6 +906,27 @@ mod tests {
         store.save_key_limit(None).unwrap();
         assert_eq!(store.load_key_limit(), None);
         store.save_key_limit(None).unwrap();
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_checked_key_limit_tells_a_file_it_cannot_read_from_no_limit() {
+        let store = temp_store("key-limit-checked");
+        assert_eq!(store.key_limit_checked().unwrap(), None, "nothing saved is no limit");
+        store.save_key_limit(Some(45)).unwrap();
+        assert_eq!(store.key_limit_checked().unwrap(), Some(45));
+        let file = store.dir().unwrap().join("key_limit.txt");
+        for junk in ["", "loud", "0", "101", "4.5"] {
+            fs::write(&file, junk).unwrap();
+            assert!(store.key_limit_checked().unwrap_err().to_string().contains("Open sonostune"), "{junk:?} is not a limit we can trust");
+        }
+        // bytes that are not text
+        fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(store.key_limit_checked().is_err());
+        // a folder where the file should be cannot be read
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(store.key_limit_checked().is_err());
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 

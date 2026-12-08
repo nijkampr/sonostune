@@ -10,10 +10,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.os.Build;
 import android.os.IBinder;
 import android.view.KeyEvent;
 import android.os.PowerManager;
@@ -24,9 +27,8 @@ import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 
 import java.io.File;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -42,6 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class PlayerService extends Service {
     static final String EXTRA_ADDRESS = "address";
+    /** The speaker's unit id, from the window: an address that now answers as another unit is refused. */
+    static final String EXTRA_UNIT = "unit";
     static final String ACTION_PAUSE = "nl.itsrene.tune.PAUSE";
     static final String ACTION_PLAY = "nl.itsrene.tune.PLAY";
     static final String ACTION_VOLUME = "nl.itsrene.tune.VOLUME";
@@ -54,7 +58,7 @@ public class PlayerService extends Service {
     /** Asking again soon after a button, because the speaker takes a moment to show the new track. */
     private static final long AFTER_BUTTON_MS = 2_000;
 
-    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1);
     private NotificationManager notifications;
     private MediaSession session;
     private PowerManager power;
@@ -64,6 +68,15 @@ public class PlayerService extends Service {
     private boolean destroyed;
     private NowStatus current = new NowStatus("", "sonostune", "Asking the speaker...", false, false);
     private ScheduledFuture<?> next;
+    /** When the ask that is waiting runs (on {@link SystemClock#elapsedRealtime}), or -1 when none is waiting. */
+    private long nextAt = -1;
+    /** The player is being hidden: nothing is shown or asked any more, and the service ends when the worker is free. */
+    private boolean stopping;
+    /** The remote volume provider, and whether the session has it now (the phone's keys are the speaker's) or the phone's own. */
+    private android.media.VolumeProvider volume;
+    private boolean remote;
+    /** When the person last used a notification button or opened the app (elapsedRealtime), or -1. A Play key from elsewhere needs it to be recent. */
+    private volatile long lastUse = -1;
     /** Names this service as the media button receiver. */
     private PendingIntent mediaButton;
     /** Has the receiver been named while the session was playing? Android only remembers it from the session that is playing. */
@@ -89,12 +102,23 @@ public class PlayerService extends Service {
         super.onCreate();
         notifications = getSystemService(NotificationManager.class);
         power = getSystemService(PowerManager.class);
+        // delayed asks that are still waiting when the service ends must not run after it
+        worker.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        worker.setRemoveOnCancelPolicy(true);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.player_channel), NotificationManager.IMPORTANCE_LOW));
         session = new MediaSession(this, "sonostune");
         session.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
-                request(ACTION_PLAY);
+                // The notification's and the lock screen's own Play always works. A Play from anywhere else (a headset, a car, a
+                // Bluetooth connect that sends Play by itself) resumes the speaker only when the person used the app lately.
+                long now = SystemClock.elapsedRealtime();
+                if (PlayerRules.playKeyAllowed(fromSystemUi(), lastUse, now)) {
+                    lastUse = now;
+                    request(ACTION_PLAY);
+                } else {
+                    Log.i(TAG, "a play key from outside was ignored: nothing was used in the last few minutes");
+                }
             }
 
             @Override
@@ -114,24 +138,25 @@ public class PlayerService extends Service {
 
             @Override
             public void onStop() {
-                stopSelf();
+                stop();
             }
 
             @Override
             public void onCustomAction(String action, android.os.Bundle extras) {
                 if (ACTION_STOP.equals(action)) {
-                    stopSelf();
+                    stop();
                 }
             }
         });
         // The phone's volume keys move the speaker while it plays, with the screen off and outside the app: relative
         // steps, so the system never needs to know how loud the speaker is. The Rust side holds a burst to a few steps and to the limit.
-        session.setPlaybackToRemote(new android.media.VolumeProvider(android.media.VolumeProvider.VOLUME_CONTROL_RELATIVE, 100, 50) {
+        volume = new android.media.VolumeProvider(android.media.VolumeProvider.VOLUME_CONTROL_RELATIVE, 100, 50) {
             @Override
             public void onAdjustVolume(int direction) {
                 keyPressed(MediaMap.direction(direction));
             }
-        });
+        };
+        // the session takes the keys only while the speaker plays (see show): until the first answer they are the phone's own
         // Android sends a media key (the play key, the headset button) to the session it takes for the media button
         // session, and with none set it goes nowhere: so name this service as the receiver (the same as androidx's
         // MediaButtonReceiver). The flags are deprecated and ignored on new systems, and cost nothing on old ones.
@@ -139,7 +164,7 @@ public class PlayerService extends Service {
         // mutable: the system fills the key into the intent when it sends it
         mediaButton = PendingIntent.getForegroundService(this, 0, new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, PlayerService.class), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         session.setMediaButtonReceiver(mediaButton);
-        session.setActive(true);
+        session.setActive(mayNotify());
         ContextCompat.registerReceiver(this, screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON), ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
@@ -152,10 +177,21 @@ public class PlayerService extends Service {
         if (valid != null) {
             address = valid;
         }
+        // the window names the unit for the address: a speaker that answers there as another unit later is refused (Rust)
+        String unit = intent == null ? null : intent.getStringExtra(EXTRA_UNIT);
+        if (valid != null && unit != null && !unit.trim().isEmpty()) {
+            final String named = valid;
+            post(() -> Bridge.expect(named, unit.trim()));
+        }
+        // opening the app, or a button of the notification, is use: a Play key from outside is believed for a few minutes after it
+        if (action == null || ACTION_PLAY.equals(action) || ACTION_PAUSE.equals(action) || ACTION_NEXT.equals(action) || ACTION_PREVIOUS.equals(action)) {
+            lastUse = SystemClock.elapsedRealtime();
+        }
         // Android wants the notification within seconds of the start, before any network call
         ServiceCompat.startForeground(this, NOTIFICATION, build(current), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        if (ACTION_STOP.equals(action)) {
-            stopSelf();
+        // hiding the player (or being told to) ends here; a button pressed while it is going does not bring it back
+        if (ACTION_STOP.equals(action) || stopping) {
+            stop();
             return START_NOT_STICKY;
         }
         if (BuildConfig.DEBUG && ACTION_VOLUME.equals(action)) {
@@ -182,6 +218,34 @@ public class PlayerService extends Service {
         return START_NOT_STICKY;
     }
 
+    /** Was this call made by the system's own player (the notification shade or the lock screen) and not by a headset or another app? */
+    private boolean fromSystemUi() {
+        return Build.VERSION.SDK_INT >= 28 && "com.android.systemui".equals(session.getCurrentControllerInfo().getPackageName());
+    }
+
+    /** May a notification be shown? Android 13 and newer ask for it. */
+    private boolean mayNotify() {
+        return Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Hide the player. The notification goes at once. The service ends when the worker is free, so a call into the speaker
+     * that is half done (a Pause, a volume step) finishes first and is not cut off by the end of the service.
+     */
+    private void stop() {
+        synchronized (lock) {
+            stopping = true;
+            if (next != null) {
+                next.cancel(false);
+                next = null;
+                nextAt = -1;
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            notifications.cancel(NOTIFICATION);
+        }
+        post(this::stopSelf);
+    }
+
     /** A button, or the start: do it on the worker, then show what the speaker says. */
     private void request(String action) {
         post(() -> run(action));
@@ -193,12 +257,16 @@ public class PlayerService extends Service {
             worker.execute(work);
         } catch (java.util.concurrent.RejectedExecutionException gone) {
             Log.i(TAG, "the service is gone, dropped a late request");
+            if (stopping) {
+                stopSelf();
+            }
         }
     }
 
     /** The phone's volume key: only counted here (this runs on the main thread), the worker sends it. */
     private void keyPressed(int direction) {
-        if (direction == 0) {
+        // only while the session has the keys (the speaker plays); a press that was already on its way when that ended is dropped
+        if (direction == 0 || !remote) {
             return;
         }
         presses.addAndGet(direction);
@@ -220,6 +288,15 @@ public class PlayerService extends Service {
     }
 
     private void run(String action) {
+        synchronized (lock) {
+            // this is the ask that was waiting, now running: it is not waiting any more
+            if (nextAt >= 0 && nextAt <= SystemClock.elapsedRealtime()) {
+                nextAt = -1;
+            }
+            if (stopping || destroyed) {
+                return;
+            }
+        }
         try {
             work(address, action);
         } catch (Throwable t) {
@@ -274,25 +351,43 @@ public class PlayerService extends Service {
         }
     }
 
-    /** Ask the speaker again after `ms`, in place of an ask that was already waiting. */
+    /** Ask the speaker again after `ms`, unless an ask that comes sooner is already waiting (that one is not pushed away). */
     private void schedule(long ms) {
         synchronized (lock) {
-            if (destroyed) {
+            if (destroyed || stopping) {
+                return;
+            }
+            long at = SystemClock.elapsedRealtime() + ms;
+            if (next != null && nextAt > SystemClock.elapsedRealtime() && !PlayerRules.replacesPending(nextAt, at)) {
                 return;
             }
             if (next != null) {
                 next.cancel(false);
             }
+            nextAt = at;
             next = worker.schedule(() -> run(null), ms, TimeUnit.MILLISECONDS);
         }
     }
 
     private void show(NowStatus status) {
         synchronized (lock) {
-            if (destroyed) {
+            if (destroyed || stopping) {
                 return;
             }
             current = status;
+            boolean may = mayNotify();
+            // Without the notification permission nobody sees that the session exists, so it takes no keys and is not active.
+            session.setActive(MediaMap.sessionActive(may));
+            // The phone's volume keys are the speaker's only while it plays; paused or idle they are the phone's own.
+            boolean wantRemote = MediaMap.remoteVolume(status, may);
+            if (wantRemote != remote) {
+                if (wantRemote) {
+                    session.setPlaybackToRemote(volume);
+                } else {
+                    session.setPlaybackToLocal(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+                }
+                remote = wantRemote;
+            }
             session.setMetadata(new MediaMetadata.Builder()
                     .putString(MediaMetadata.METADATA_KEY_TITLE, status.track.isEmpty() ? status.title : status.track)
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, status.artist)
@@ -379,7 +474,8 @@ public class PlayerService extends Service {
             session.release();
         }
         unregisterReceiver(screenOn);
-        worker.shutdownNow();
+        // let a call that is under way finish (it is in the speaker's hands by now); nothing new starts
+        worker.shutdown();
         super.onDestroy();
     }
 

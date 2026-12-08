@@ -108,6 +108,16 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_previous<'a>(env: EnvUnowned<
     answer(env, address, bridge::previous)
 }
 
+/// The window picked a speaker: this address means this unit (its id) from now on. Nothing is sent to another speaker at the address.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_expect<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>, unit: JString<'a>) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        bridge::expect(&address.to_string(), &unit.to_string());
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// The phone's volume keys outside the window: `presses` is up minus down since the last call, `config` the settings folder
 /// (the service's process does not get it from the environment). Held to a few steps, and to the key limit, in Rust.
 #[no_mangle]

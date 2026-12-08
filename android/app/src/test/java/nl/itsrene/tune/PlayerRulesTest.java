@@ -47,6 +47,41 @@ public class PlayerRulesTest {
     }
 
     @Test
+    public void theNotificationsOwnButtonsAlwaysPlay() {
+        assertTrue(PlayerRules.playKeyAllowed(true, -1, 0));
+        assertTrue(PlayerRules.playKeyAllowed(true, 0, 100 * MINUTE));
+    }
+
+    @Test
+    public void aPlayKeyFromAnywhereElseNeedsRecentUse() {
+        long now = 100 * MINUTE;
+        assertFalse("a Bluetooth connect with nobody having touched anything", PlayerRules.playKeyAllowed(false, -1, now));
+        assertTrue("a button pressed a minute ago", PlayerRules.playKeyAllowed(false, now - MINUTE, now));
+        assertTrue("right at the limit", PlayerRules.playKeyAllowed(false, now - PlayerRules.RECENT_USE_MS, now));
+        assertFalse("just past it", PlayerRules.playKeyAllowed(false, now - PlayerRules.RECENT_USE_MS - 1, now));
+        assertFalse("long ago", PlayerRules.playKeyAllowed(false, 0, now));
+        assertFalse("a clock that went backwards is no use", PlayerRules.playKeyAllowed(false, now + 1, now));
+        assertEquals(5 * MINUTE, PlayerRules.RECENT_USE_MS);
+    }
+
+    @Test
+    public void aSoonerAskIsNeverPushedFurtherAway() {
+        assertTrue("nothing waiting", PlayerRules.replacesPending(-1, 15_000));
+        assertFalse("2 s after a button is waiting; the 15 s ask after the answer must not replace it", PlayerRules.replacesPending(2_000, 15_000));
+        assertTrue("a sooner one replaces a later one", PlayerRules.replacesPending(300_000, 2_000));
+        assertFalse("the same time changes nothing", PlayerRules.replacesPending(2_000, 2_000));
+    }
+
+    @Test
+    public void theNotificationQuestionIsAskedTwiceAtMostAndOnceARun() {
+        assertTrue(PlayerRules.askForNotifications(false, 0, false));
+        assertTrue("a not now is asked once more, later", PlayerRules.askForNotifications(false, 1, false));
+        assertFalse("never a third time", PlayerRules.askForNotifications(false, 2, false));
+        assertFalse("not twice in one run", PlayerRules.askForNotifications(false, 0, true));
+        assertFalse("already allowed", PlayerRules.askForNotifications(true, 0, false));
+    }
+
+    @Test
     public void theLimitIsFifteenMinutes() {
         assertEquals(15 * MINUTE, PlayerRules.IDLE_LIMIT_MS);
     }

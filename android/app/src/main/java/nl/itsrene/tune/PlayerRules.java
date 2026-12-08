@@ -17,7 +17,44 @@ final class PlayerRules {
     /** The notification goes away when the speaker has not been playing for this long (paused, stopped, or not reachable). */
     static final long IDLE_LIMIT_MS = 15 * 60_000;
 
+    /**
+     * A Play key that is not from the notification or the lock screen (a headset, a car, a Bluetooth connect) resumes the
+     * speaker only when the person used a notification button or the app within this time.
+     */
+    static final long RECENT_USE_MS = 5 * 60_000;
+    /** How many times the notification question is asked in all: the first time a speaker is chosen, and once more later if the answer was not now. */
+    static final int NOTIFICATION_ASKS = 2;
+
     private long idleSince = -1;
+
+    /**
+     * Should a Play key resume the speaker? The notification's and the lock screen's own buttons always do
+     * ({@code fromSystemUi}). Any other source (a headset button, a car, a Bluetooth connect that sends Play by itself) only
+     * when the person used a notification button or opened the app within {@link #RECENT_USE_MS}
+     * ({@code lastUseMs} is when, on the same clock as {@code nowMs}; negative means never).
+     */
+    static boolean playKeyAllowed(boolean fromSystemUi, long lastUseMs, long nowMs) {
+        if (fromSystemUi) {
+            return true;
+        }
+        return lastUseMs >= 0 && nowMs - lastUseMs >= 0 && nowMs - lastUseMs <= RECENT_USE_MS;
+    }
+
+    /**
+     * Should the next ask of the speaker, wanted at {@code newAtMs}, replace the one already waiting for {@code pendingAtMs}
+     * (negative: none waiting)? Only when it is sooner: a slow ask after a button press must not push the quick follow-up away.
+     */
+    static boolean replacesPending(long pendingAtMs, long newAtMs) {
+        return pendingAtMs < 0 || newAtMs < pendingAtMs;
+    }
+
+    /**
+     * Ask the person about notifications now? Only when they are not allowed yet, not already asked in this run, and not asked
+     * {@link #NOTIFICATION_ASKS} times before (a "not now" is asked once more, later).
+     */
+    static boolean askForNotifications(boolean allowed, int timesAsked, boolean askedThisRun) {
+        return !allowed && !askedThisRun && timesAsked < NOTIFICATION_ASKS;
+    }
 
     /** How long to wait before asking the speaker again. */
     static long delayMs(boolean screenOn, boolean playing) {

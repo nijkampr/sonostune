@@ -73,6 +73,24 @@ public class MediaMapTest {
     }
 
     @Test
+    public void theKeysAreTheSpeakersOnlyWhilePlayingAndAllowedToNotify() {
+        NowStatus playing = status(PLAYING);
+        assertTrue(MediaMap.remoteVolume(playing, true));
+        assertFalse("without the notification permission the keys stay the phone's", MediaMap.remoteVolume(playing, false));
+        assertFalse("paused: the phone's own keys", MediaMap.remoteVolume(status(PLAYING.replace("playing", "paused")), true));
+        assertFalse("stopped", MediaMap.remoteVolume(status(PLAYING.replace("playing", "stopped")), true));
+        assertFalse("starting", MediaMap.remoteVolume(status(PLAYING.replace("playing", "starting")), true));
+        assertFalse("a problem", MediaMap.remoteVolume(NowStatus.unreadable(), true));
+        assertFalse("before the first answer", MediaMap.remoteVolume(new NowStatus("", "sonostune", "Asking the speaker...", false, false), true));
+    }
+
+    @Test
+    public void theSessionIsActiveOnlyWithTheNotificationPermission() {
+        assertTrue(MediaMap.sessionActive(true));
+        assertFalse(MediaMap.sessionActive(false));
+    }
+
+    @Test
     public void aProblemOffersOnlyStop() {
         NowStatus bad = NowStatus.unreadable();
         assertEquals(PlaybackState.ACTION_STOP, MediaMap.actions(bad));

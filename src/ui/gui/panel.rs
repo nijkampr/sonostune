@@ -331,6 +331,8 @@ impl Drop for Session {
 
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
+        // the phone may show a media notification for this speaker (no effect on a computer)
+        crate::app::find::speaker_chosen(&player);
         let sp = Arc::new(UpnpSpeaker::new(player));
         let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
         let strip = Strip::start(ctx, sp.clone(), &live);

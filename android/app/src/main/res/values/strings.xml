@@ -5,10 +5,10 @@
     <string name="player_play">Play</string>
     <string name="player_next">Next</string>
     <string name="player_previous">Previous</string>
-    <string name="player_stop">Stop</string>
-    <string name="notifications_title">Show what is playing?</string>
-    <string name="notifications_reason">sonostune can show the song and the play, next and previous buttons on your lock screen and in the notification shade. Android needs your OK to show notifications. Without it, the app and your volume keys inside it still work, but there is no player on the lock screen and no buttons with the screen off.</string>
+    <string name="player_stop">Hide player</string>
+    <string name="notifications_title">Show the player on your lock screen?</string>
+    <string name="notifications_reason">The lock screen player shows the song with play, next and previous, and the volume keys on your phone move the speaker while it plays, also with the screen off. Both come with notifications, and Android needs your OK to show them. Without it, there is no lock screen player and the volume keys stay the phone\'s own. The app itself works as before.</string>
     <string name="notifications_allow">Allow</string>
     <string name="notifications_no">Not now</string>
-    <string name="notifications_declined">No lock screen player. You can switch notifications on for sonostune in the phone\'s settings.</string>
+    <string name="notifications_declined">No lock screen player and no volume keys for the speaker. You can switch notifications on for sonostune in the phone\'s settings.</string>
 </resources>

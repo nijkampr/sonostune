@@ -19,7 +19,12 @@ import com.google.androidgamesdk.GameActivity;
 public class MainActivity extends GameActivity {
     private static final String PREFS = "player";
     /** Kept once the person has been asked about notifications, so the question is not asked at every start. */
-    private static final String ASKED_NOTIFICATIONS = "asked_notifications";
+    private static final String ASKED_NOTIFICATIONS = "notification_asks";
+    private static final String UNIT = "unit";
+    /** The open window, for the Rust side to reach (it calls from its own thread). */
+    private static volatile MainActivity current;
+    /** The question about notifications was asked in this run of the app: not twice. */
+    private static boolean askedThisRun;
     /** Debug builds only: {@code --ez no_multicast_lock true} searches without the multicast lock, to see what it changes. */
     private static final String EXTRA_NO_LOCK = "no_multicast_lock";
 
@@ -36,7 +41,7 @@ public class MainActivity extends GameActivity {
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
         super.onCreate(savedInstanceState);
-        askForNotifications();
+        current = this;
         startPlayer();
     }
 
@@ -75,6 +80,9 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
+        if (current == this) {
+            current = null;
+        }
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
         // before the system tells the Rust side: it keeps calling into a dead activity if it is not told (#102)
@@ -83,19 +91,41 @@ public class MainActivity extends GameActivity {
     }
 
     /**
-     * The lock screen player needs the notification permission on Android 13 and newer. It is asked for once, with the reason
-     * in words, before Android's own question. The service starts either way: without the permission it still runs,
-     * only the notification may be hidden.
+     * The window has a speaker (the Rust side says so, from its own thread): remember it, ask about notifications if that is still
+     * to do, and start the media notification for it. Not at the first launch: until a speaker is chosen there is nothing to show.
+     */
+    static void speakerChosen(String address, String unit) {
+        MainActivity window = current;
+        if (window != null) {
+            window.runOnUiThread(() -> window.chosen(address, unit));
+        }
+    }
+
+    private void chosen(String address, String unit) {
+        String valid = LocalAddress.clean(address);
+        if (valid == null || valid.isEmpty()) {
+            return;
+        }
+        // this process is the only one that writes the saved address and its unit
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PlayerService.EXTRA_ADDRESS, valid).putString(UNIT, unit == null ? "" : unit).apply();
+        askForNotifications();
+        startPlayer();
+    }
+
+    /**
+     * The lock screen player needs the notification permission on Android 13 and newer. It is asked for when the first speaker
+     * is chosen, with the reason in words, before Android's own question. A "not now" is asked once more at a later start, and
+     * never a third time. The service starts either way: without the permission the buttons and the keys are left to the phone.
      */
     private void askForNotifications() {
-        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        if (prefs.getBoolean(ASKED_NOTIFICATIONS, false)) {
+        boolean allowed = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        int asked = prefs.getInt(ASKED_NOTIFICATIONS, 0);
+        if (!PlayerRules.askForNotifications(allowed, asked, askedThisRun)) {
             return;
         }
-        prefs.edit().putBoolean(ASKED_NOTIFICATIONS, true).apply();
+        askedThisRun = true;
+        prefs.edit().putInt(ASKED_NOTIFICATIONS, asked + 1).apply();
         new AlertDialog.Builder(this)
                 .setTitle(R.string.notifications_title)
                 .setMessage(R.string.notifications_reason)
@@ -128,11 +158,12 @@ public class MainActivity extends GameActivity {
         // This process is the only one that writes the saved address; the service gets it in the intent and keeps none.
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         if (given != null) {
-            prefs.edit().putString(PlayerService.EXTRA_ADDRESS, given).apply();
+            // an address typed on the command line has no unit: the first speaker seen there is the one
+            prefs.edit().putString(PlayerService.EXTRA_ADDRESS, given).putString(UNIT, "").apply();
         }
         String address = given != null ? given : LocalAddress.clean(prefs.getString(PlayerService.EXTRA_ADDRESS, ""));
         if (address != null && !address.isEmpty()) {
-            ContextCompat.startForegroundService(this, new Intent(this, PlayerService.class).putExtra(PlayerService.EXTRA_ADDRESS, address));
+            ContextCompat.startForegroundService(this, new Intent(this, PlayerService.class).putExtra(PlayerService.EXTRA_ADDRESS, address).putExtra(PlayerService.EXTRA_UNIT, prefs.getString(UNIT, "")));
         }
     }
 }

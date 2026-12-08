@@ -48,6 +48,17 @@ final class Bridge {
 
     static native String now(String address);
 
+    /**
+     * The window picked this speaker: from now on this address means this unit id. A speaker that answers at the address as
+     * another unit later is refused by every press (the notification says to open sonostune). Runs no network call.
+     */
+    static native void expect(String address, String unit);
+
+    /** Called by the Rust side when the window has a speaker (picked or found again): the media notification starts for it, after asking about notifications once. */
+    static void speakerChosen(String address, String unit) {
+        MainActivity.speakerChosen(address, unit);
+    }
+
     static native String pause(String address);
 
     /** Play again after a pause: the JSON of `sonostune resume --json`. */

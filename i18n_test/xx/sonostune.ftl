@@ -835,6 +835,10 @@ control-partly = xx: { $partly }: { $failed }. { $then }
 
 # { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
 volume-at-key-limit = xx: volume stays at { $limit }, the most the volume keys may take it to
+# Said by the media notification's volume keys when the file that holds the limit for the keys can't be read. Nothing was changed.
+keys-limit-unreadable = xx: The volume limit could not be read, so the volume keys changed nothing. Open sonostune, then switch the limit off or set it again.
+# Said by the media notification and the volume keys when another speaker answers at the address of the one you picked.
+player-unit-changed = xx: Another speaker answers at this address now, so nothing was sent. Open sonostune and pick your speaker again.
 volume-still-moving = xx: The volume is still being set. Wait a moment and try again.
 volume-restarted = xx: Volume changes hit a problem and were started again. Try once more.
 volume-stopped = xx: Volume changes stopped working. Close the window and open it again.

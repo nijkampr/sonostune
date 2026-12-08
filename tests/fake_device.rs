@@ -3210,6 +3210,61 @@ fn the_bridge_volume_keys_move_the_speaker_a_few_steps_and_stop_at_the_limit() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn the_bridge_refuses_a_key_limit_it_cannot_read_instead_of_taking_it_for_no_limit() {
+    let fake = Fake::start();
+    let dir = std::env::temp_dir().join(format!("sonostune-it-bridge-badlimit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let level = || fake.get("Volume").parse::<i64>().unwrap();
+    let start = level();
+    for junk in ["loud", "0", "101", ""] {
+        std::fs::write(dir.join("key_limit.txt"), junk).unwrap();
+        let v = json_of(&bridge::volume_keys(&fake.addr, 2, dir.to_str().unwrap()));
+        assert!(v.get("ok").is_none(), "{junk:?}: {v}");
+        assert!(v["error"]["message"].as_str().unwrap().contains("limit"), "{v}");
+        assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty(), "{v}");
+        assert_eq!(level(), start, "{junk:?}: no volume change at all");
+    }
+    // a folder where the file should be, which cannot be read
+    std::fs::remove_file(dir.join("key_limit.txt")).unwrap();
+    std::fs::create_dir(dir.join("key_limit.txt")).unwrap();
+    assert!(json_of(&bridge::volume_keys(&fake.addr, -1, dir.to_str().unwrap())).get("error").is_some());
+    assert_eq!(level(), start, "not even a step down");
+    std::fs::remove_dir_all(&dir).unwrap();
+    // no file at all is no limit
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap()))["ok"], true);
+    assert_eq!(level(), start + 1);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_bridge_acts_only_on_the_speaker_the_window_named_for_the_address() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let dir = std::env::temp_dir().join(format!("sonostune-it-bridge-unit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // the window said another speaker lives at this address: nothing is sent, and every press says to open sonostune
+    bridge::expect(&fake.addr, "RINCON_SOMEONE_ELSE");
+    let before = fake.events.lock().unwrap().actions.len();
+    for line in [bridge::now(&fake.addr), bridge::pause(&fake.addr), bridge::resume(&fake.addr), bridge::next(&fake.addr), bridge::previous(&fake.addr), bridge::volume_keys(&fake.addr, 2, dir.to_str().unwrap())] {
+        let v = json_of(&line);
+        assert!(v.get("ok").is_none(), "{v}");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
+    }
+    let sent = fake.events.lock().unwrap().actions[before..].iter().filter(|a| a.starts_with("Set") || matches!(a.as_str(), "Pause" | "Play" | "Next" | "Previous" | "SnapshotGroupVolume")).count();
+    assert_eq!(sent, 0, "nothing was pressed on the other speaker");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    // the right unit: it works again
+    bridge::expect(&fake.addr, "RINCON_FAKE01400");
+    assert_eq!(json_of(&bridge::pause(&fake.addr))["ok"], true);
+    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
+    // an address nobody named: the first speaker seen there is the one
+    let other = Fake::start();
+    assert_eq!(json_of(&bridge::now(&other.addr))["room"], "Fake Room");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Finding speakers on a phone (#35): the speakers' own announcements as a second way, and the multicast lock.
 mod on_a_phone {
     use super::*;

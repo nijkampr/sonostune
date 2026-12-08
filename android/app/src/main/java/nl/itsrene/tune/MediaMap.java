@@ -63,6 +63,19 @@ final class MediaMap {
         return actions;
     }
 
+    /**
+     * Does the session take the phone's volume keys? Only while the speaker plays and the notification may be shown: when it is
+     * paused or idle the keys are the phone's own, and without the notification permission nobody sees that they are taken.
+     */
+    static boolean remoteVolume(NowStatus s, boolean mayNotify) {
+        return mayNotify && s.playing();
+    }
+
+    /** Is the session active (found by media keys and the lock screen)? Not without the notification permission. */
+    static boolean sessionActive(boolean mayNotify) {
+        return mayNotify;
+    }
+
     /** How many buttons come before Stop in the notification: previous, play or pause, next, in that order. The shade's small view shows them all. */
     static int transportButtons(NowStatus s) {
         if (s.failed) {
