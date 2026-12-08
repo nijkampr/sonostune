@@ -790,8 +790,13 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     Ok(Some(Undo::Pins(old.clone())))
                 }
                 Step::Rules { to, old } => {
-                    store.save_auto(to)?;
-                    Ok(Some(Undo::Rules(old.clone())))
+                    // read again: a rule edited by hand since the preview is what is put back on a failure, and its
+                    // switch is the one kept. If it can't be read, what the preview saw stands.
+                    let now = store.load_auto().unwrap_or_else(|_| old.clone());
+                    let mut to = to.clone();
+                    to.on = now.on;
+                    store.save_auto(&to)?;
+                    Ok(Some(Undo::Rules(now)))
                 }
                 Step::Join { room, name, lead_room, lead_name } => {
                     // the group's real leader plays or can't be told: joining would start sound
@@ -1525,6 +1530,32 @@ mod tests {
         let q = plan(&b, &rooms, &l, &store2);
         assert!(!q.text().contains("Turn them on yourself"), "{}", q.text());
         assert!(apply_now(&q, &rooms, &l, &store2).is_ok() && store2.load_auto().unwrap().on);
+    }
+
+    #[test]
+    fn rules_edited_by_hand_after_the_preview_are_the_ones_put_back_on_a_failure_and_keep_their_switch() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        store.save_auto(&AutoFile::from_text("switch off\nany 01:00-02:00 late")).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        // the person edits the rules in a terminal while the dialog is open, and switches them on
+        let edited = AutoFile::from_text("switch on\nany 03:00-04:00 late");
+        store.save_auto(&edited).unwrap();
+        // the group step fails after the rules were written, so the rules are rolled back
+        k.fail_join(true);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok(), "{}", report.text());
+        assert_eq!(store.load_auto().unwrap().to_text(), edited.to_text(), "the edit is back, not the rules the preview saw");
+        // and a restore that works keeps the switch as it is now
+        let (l2, k2, store2) = wrecked();
+        store2.save_auto(&AutoFile::from_text("switch off\nany 01:00-02:00 late")).unwrap();
+        let rooms2: [&dyn Speaker; 2] = [&l2, &k2];
+        let p2 = plan(&b, &rooms2, &l2, &store2);
+        store2.save_auto(&edited).unwrap();
+        assert!(apply_now(&p2, &rooms2, &l2, &store2).is_ok());
+        let after = store2.load_auto().unwrap();
+        assert!(after.on && after.to_text().contains("tv 22:00-07:00 late"), "{}", after.to_text());
     }
 
     #[test]

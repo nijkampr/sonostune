@@ -338,6 +338,37 @@ pub fn still_waiting(sound_pending: bool, restoring: bool) -> bool {
     sound_pending || restoring
 }
 
+/// Why a restore may not start now.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Refusal {
+    Measuring,
+    Closing,
+    Rules,
+}
+
+impl Refusal {
+    fn message(self) -> String {
+        match self {
+            Refusal::Measuring => msg!("window-restore-measuring"),
+            Refusal::Closing => msg!("window-restore-closing"),
+            Refusal::Rules => msg!("window-restore-rules-on", off = msg!("window-auto-not-switching")),
+        }
+    }
+}
+
+/// The cause that is told, when several hold: a measurement first, then the window closing, then the rules.
+fn restore_refusal(measuring: bool, closing: bool, rules: bool) -> Option<Refusal> {
+    if measuring {
+        Some(Refusal::Measuring)
+    } else if closing {
+        Some(Refusal::Closing)
+    } else if rules {
+        Some(Refusal::Rules)
+    } else {
+        None
+    }
+}
+
 /// Said while the window waits for the sound to come back.
 pub fn closing() -> String {
     msg!("window-closing")
@@ -2371,7 +2402,7 @@ impl Session {
     }
 
     /// What a restore would change, and the question. Nothing is written until the answer is yes.
-    fn restore_dialog(&mut self, ctx: &egui::Context, measuring: bool) {
+    fn restore_dialog(&mut self, ctx: &egui::Context, busy: bool) {
         let Some(ask) = &self.restoring else { return };
         let mut answer = None;
         egui::Window::new(msg!("window-restore-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
@@ -2381,7 +2412,7 @@ impl Session {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 // a restore that has nothing to write has nothing to agree to
-                if ui.add_enabled(ask.plan.can_apply() && !measuring, egui::Button::new(msg!("window-restore-yes"))).clicked() {
+                if ui.add_enabled(ask.plan.can_apply() && !busy, egui::Button::new(msg!("window-restore-yes"))).clicked() {
                     answer = Some(true);
                 }
                 if toggle(ui, &msg!("window-restore-no"), false).clicked() {
@@ -2389,19 +2420,20 @@ impl Session {
                 }
             });
         });
-        if let Some(yes) = answer {
-            if let Some(ask) = self.restoring.take().filter(|_| yes) {
-                // checked again at the click: the rules may have started while the preview was open
-                if self.rules_busy() || self.measuring() || self.closing {
-                    self.status = Some(Status::action(Err(msg!("window-restore-rules-on", off = msg!("window-auto-not-switching")))));
-                    return;
-                }
+        // checked again at the click: the rules may have started while the preview was open. The preview stays.
+        let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
+        match (answer, refusal) {
+            (Some(false), _) => self.restoring = None,
+            (Some(true), Some(why)) => self.status = Some(Status::action(Err(why.message()))),
+            (Some(true), None) => {
+                let Some(ask) = self.restoring.take() else { return };
                 self.restore_stop = self.busy.begin_restore();
                 self.send(Cmd::PutBack(ask.players, ask.plan, self.restore_stop.clone()));
                 if self.broken {
                     self.busy.restore_ended();
                 }
             }
+            (None, _) => {}
         }
     }
 
@@ -2477,7 +2509,7 @@ impl Session {
                     if toggle(ui, &msg!("window-put-back"), false).on_hover_text(msg!("window-put-back-tip")).clicked() {
                         // automatic profiles hold values in the rooms: they must be off, and the sound back, first
                         if self.rules_busy() {
-                            self.status = Some(Status::action(Err(msg!("window-restore-rules-on", off = msg!("window-auto-not-switching")))));
+                            self.status = Some(Status::action(Err(Refusal::Rules.message())));
                         } else if let Some(file) = rfd::FileDialog::new().set_title(msg!("window-put-back-title")).pick_file() {
                             self.send(Cmd::PlanRestore(file));
                         }
@@ -2829,6 +2861,17 @@ mod tests {
         assert!(still_waiting(true, true) && still_waiting(false, true));
         assert!(!still_waiting(false, false), "both done: it closes");
         assert_eq!(close_plan(false, false, true, true, false, false), Close::AskToQuit, "asked again while the sound is not back");
+    }
+
+    #[test]
+    fn a_refused_yes_names_its_own_cause() {
+        assert_eq!(restore_refusal(false, false, false), None);
+        assert_eq!(restore_refusal(true, true, true), Some(Refusal::Measuring));
+        assert_eq!(restore_refusal(false, true, true), Some(Refusal::Closing));
+        assert_eq!(restore_refusal(false, false, true), Some(Refusal::Rules));
+        let (m, c, r) = (Refusal::Measuring.message(), Refusal::Closing.message(), Refusal::Rules.message());
+        assert!(m.contains("measurement") && c.contains("closing") && r.contains("try again") && r.contains("not switching"), "{m} / {c} / {r}");
+        assert!(m != c && c != r && m != r);
     }
 
     #[test]
