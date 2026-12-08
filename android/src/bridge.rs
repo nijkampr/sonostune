@@ -57,6 +57,8 @@ pub fn pause(address: &str) -> String {
 /// Android freezes or ends the app (a put back that is cut short is finished at the next start, from the note on disk).
 /// Called on the phone's main thread: it returns within `LEAVE_WAIT`. The answer is `{"version":1,"stopped":N,"back":true}`.
 pub fn window_stopped() -> String {
+    // the readers that poll on a timer pause until the window is back
+    sonostune::app::screen::set_on_screen(false);
     let left = sonostune::app::leave::leave(LEAVE_WAIT);
     format!(r#"{{"version":1,"stopped":{},"back":{}}}"#, left.stopped, left.back)
 }
