@@ -18,6 +18,7 @@ struct Phone1 {
     link: Mutex<Link>,
     held: AtomicUsize,
     released: AtomicUsize,
+    chosen: Mutex<Vec<(String, String)>>,
 }
 
 static PHONE: Mutex<Option<Arc<Phone1>>> = Mutex::new(None);
@@ -35,6 +36,9 @@ impl Phone for Phone1 {
     fn link(&self) -> Link {
         *self.link.lock().unwrap()
     }
+    fn speaker_chosen(&self, address: &str, unit: &str) {
+        self.chosen.lock().unwrap().push((address.to_string(), unit.to_string()));
+    }
 }
 
 /// A network where nothing answers.
@@ -50,13 +54,13 @@ impl Network for Silence {
 
 #[test]
 fn a_search_on_a_phone_that_finds_nothing_says_why_and_the_window_closing_lets_the_lock_go() {
-    let phone = Arc::new(Phone1 { link: Mutex::new(Link::Wifi), held: AtomicUsize::new(0), released: AtomicUsize::new(0) });
+    let phone = Arc::new(Phone1 { link: Mutex::new(Link::Wifi), held: AtomicUsize::new(0), released: AtomicUsize::new(0), chosen: Mutex::default() });
     *PHONE.lock().unwrap() = Some(phone.clone());
     assert!(platform().is_none() && sonostune::app::find::nothing_found_text().is_none(), "a computer before the phone is registered");
     assert!(!not_found_text().contains("guest network, or your router"), "the computer's own checklist");
     install(phone.clone());
     // a second registration changes nothing
-    install(Arc::new(Phone1 { link: Mutex::new(Link::Vpn), held: AtomicUsize::new(0), released: AtomicUsize::new(0) }));
+    install(Arc::new(Phone1 { link: Mutex::new(Link::Vpn), held: AtomicUsize::new(0), released: AtomicUsize::new(0), chosen: Mutex::default() }));
 
     let dir = std::env::temp_dir().join(format!("sonostune-phone-{}", std::process::id()));
     let store = FileStore::at(dir.clone());
@@ -80,4 +84,9 @@ fn a_search_on_a_phone_that_finds_nothing_says_why_and_the_window_closing_lets_t
     drop(guard);
     assert_eq!(phone.released.load(Ordering::SeqCst), released_before + 1);
     let _ = std::fs::remove_dir_all(dir);
+
+    // the window has a speaker: the phone hears which one, so it can start its media notification for it
+    let den = Player { address: "192.168.1.20".into(), uuid: "RINCON_DEN".into(), room: "Den".into() };
+    sonostune::app::find::speaker_chosen(&den);
+    assert_eq!(*phone.chosen.lock().unwrap(), [("192.168.1.20".to_string(), "RINCON_DEN".to_string())]);
 }

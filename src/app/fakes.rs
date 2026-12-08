@@ -1124,6 +1124,11 @@ pub struct MemStore {
     /// Only keeping it fails while this is set.
     pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
+    paused: Mutex<Vec<crate::domain::paused::Paused>>,
+    /// Reading the paused rooms fails while this is set.
+    pub fail_paused_loads: AtomicBool,
+    /// Keeping the paused rooms fails while this is set (no settings folder).
+    pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
@@ -1303,6 +1308,19 @@ impl Store for MemStore {
             return Err("can't read pinned.txt".into());
         }
         Ok(self.pins.lock().unwrap().clone())
+    }
+    fn load_paused(&self) -> R<Vec<crate::domain::paused::Paused>> {
+        if self.fail_paused_loads.load(Ordering::SeqCst) {
+            return Err("can't read paused.txt".into());
+        }
+        Ok(self.paused.lock().unwrap().clone())
+    }
+    fn save_paused(&self, list: &[crate::domain::paused::Paused]) -> R<()> {
+        if self.fail_paused_saves.load(Ordering::SeqCst) {
+            return Err("can't save paused.txt".into());
+        }
+        *self.paused.lock().unwrap() = list.to_vec();
+        Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {
         *self.key_limit.lock().unwrap()
@@ -1768,6 +1786,70 @@ impl super::auto::Wake for FakeWake {
         }
         std::thread::sleep(Duration::from_millis(1));
         true
+    }
+}
+
+/// A survey where speakers stop answering and come back while a test runs: for the watch for drop-offs.
+pub struct FlakySurvey {
+    inner: FakeSurvey,
+    /// Addresses that do not answer now.
+    down: Mutex<Vec<String>>,
+    /// Addresses where some other device answers now.
+    taken_over: Mutex<Vec<String>>,
+    links: Mutex<BTreeMap<String, crate::domain::dropoff::Link>>,
+    describes: AtomicUsize,
+}
+
+impl FlakySurvey {
+    pub fn new(inner: FakeSurvey) -> Self {
+        FlakySurvey { inner, down: Mutex::default(), taken_over: Mutex::default(), links: Mutex::default(), describes: AtomicUsize::new(0) }
+    }
+
+    fn set(list: &Mutex<Vec<String>>, address: &str, on: bool) {
+        let mut list = list.lock().unwrap();
+        list.retain(|a| a != address);
+        if on {
+            list.push(address.to_string());
+        }
+    }
+
+    pub fn set_down(&self, address: &str, down: bool) {
+        Self::set(&self.down, address, down);
+    }
+
+    pub fn set_taken_over(&self, address: &str, on: bool) {
+        Self::set(&self.taken_over, address, on);
+    }
+
+    pub fn set_link(&self, address: &str, link: crate::domain::dropoff::Link) {
+        self.links.lock().unwrap().insert(address.to_string(), link);
+    }
+
+    /// How many descriptions were asked for.
+    pub fn describes(&self) -> usize {
+        self.describes.load(Ordering::SeqCst)
+    }
+}
+
+impl Survey for FlakySurvey {
+    fn search(&self) -> Searched {
+        self.inner.search()
+    }
+    fn describe(&self, address: &str) -> R<Described> {
+        self.describes.fetch_add(1, Ordering::SeqCst);
+        if self.down.lock().unwrap().iter().any(|a| a == address) {
+            return Err(self.inner.failure(address));
+        }
+        if self.taken_over.lock().unwrap().iter().any(|a| a == address) {
+            return Ok(Described { unit: "RINCON_SOMETHING_ELSE".into(), ..Described::default() });
+        }
+        self.inner.describe(address)
+    }
+    fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing> {
+        self.inner.pairing(address, unit)
+    }
+    fn link(&self, address: &str) -> crate::domain::dropoff::Link {
+        self.links.lock().unwrap().get(address).copied().unwrap_or_default()
     }
 }
 

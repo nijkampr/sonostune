@@ -17,13 +17,36 @@ final class NowStatus {
     final boolean canPause;
     /** The answer was an error, or could not be read. */
     final boolean failed;
+    /** The speaker's own word for what it is doing ("playing", "paused", "stopped", "starting"), or "" when the answer has none. */
+    final String state;
+    /** The track's name, or "" when the speaker gave none (the media notification shows the room then). */
+    final String track;
+    /** The artist, or "". */
+    final String artist;
+    /** Whether the speaker says there is a next track, and a track before. */
+    final boolean canNext;
+    final boolean canPrevious;
 
     NowStatus(String room, String title, String text, boolean canPause, boolean failed) {
+        this(room, title, text, canPause, failed, "", "", "", false, false);
+    }
+
+    NowStatus(String room, String title, String text, boolean canPause, boolean failed, String state, String track, String artist, boolean canNext, boolean canPrevious) {
         this.room = room;
         this.title = title;
         this.text = text;
         this.canPause = canPause;
         this.failed = failed;
+        this.state = state;
+        this.track = track;
+        this.artist = artist;
+        this.canNext = canNext;
+        this.canPrevious = canPrevious;
+    }
+
+    /** Is the speaker playing right now? */
+    boolean playing() {
+        return !failed && "playing".equals(state);
     }
 
     /** No speaker address yet, so there is nothing to ask. */
@@ -52,7 +75,9 @@ final class NowStatus {
             String second = artist.isEmpty() ? state : (state.isEmpty() ? artist : artist + ", " + state);
             JSONObject controls = o.optJSONObject("controls");
             boolean canPause = controls != null && controls.optBoolean("pause", false);
-            return new NowStatus(room, title, second, canPause, false);
+            boolean canNext = controls != null && controls.optBoolean("next", false);
+            boolean canPrevious = controls != null && controls.optBoolean("previous", false);
+            return new NowStatus(room, title, second, canPause, false, state, track, artist, canNext, canPrevious);
         } catch (org.json.JSONException e) {
             return unreadable();
         }

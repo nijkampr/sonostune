@@ -14,6 +14,7 @@ use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
 use crate::domain::musicserver::{Listing, Server};
 use crate::domain::note::Note;
+use crate::domain::paused::Paused;
 use crate::domain::link::Link;
 use crate::domain::tuning::{Field, Tuning};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
@@ -424,6 +425,10 @@ pub trait Survey: Send + Sync {
     /// How the speaker with id `unit` is set up with others, asked of the speaker at `address` (a control call).
     /// A speaker with UPnP switched off fails with `UpnpOff`.
     fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing>;
+    /// How the speaker at `address` is connected, when that can be told. Most of the time it can't be.
+    fn link(&self, _address: &str) -> crate::domain::dropoff::Link {
+        crate::domain::dropoff::Link::Unknown
+    }
 }
 
 /// Finding music servers on the network (a NAS, a media server app).
@@ -519,6 +524,15 @@ pub trait Store: Send + Sync {
     }
     /// Keep it. Fails when there is nowhere to keep it, with a sentence that says what to do.
     fn save_clock(&self, _file: &ClockFile) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
+    /// The rooms "pause everywhere" paused and has not resumed. Nothing kept reads as empty; a file that can't be
+    /// read is an error that says what to do.
+    fn load_paused(&self) -> R<Vec<Paused>> {
+        Ok(Vec::new())
+    }
+    /// Keep them (replacing the list). Fails when there is nowhere to keep them, with a sentence that says what to do.
+    fn save_paused(&self, _list: &[Paused]) -> R<()> {
         Err(msg!("store-no-folder").into())
     }
 }

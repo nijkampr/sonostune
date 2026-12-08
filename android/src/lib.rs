@@ -105,6 +105,41 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_pause<'a>(env: EnvUnowned<'a>
     answer(env, address, bridge::pause)
 }
 
+// The calls the media notification makes (nl.itsrene.tune.Bridge): the same, one line of JSON each, off the main thread.
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_resume<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::resume)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_next<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::next)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_previous<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::previous)
+}
+
+/// The window picked a speaker: this address means this unit (its id) from now on. Nothing is sent to another speaker at the address.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_expect<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>, unit: JString<'a>) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        bridge::expect(&address.to_string(), &unit.to_string());
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The phone's volume keys outside the window: `presses` is up minus down since the last call, `config` the settings folder
+/// (the service's process does not get it from the environment). Held to a few steps, and to the key limit, in Rust.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKeys<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>, presses: jni::sys::jint, config: JString<'a>, recheck: jni::sys::jint) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::volume_keys(&address.to_string(), i64::from(presses), &config.to_string(), recheck != 0)) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// The widget and the quick settings tile (#40): one command for the room last used. `folder` is the app's settings folder
 /// (this process never runs `android_main`, so Java says where it is) and `command` is one of the words of `favourite::Command`.
 /// Like the calls above it does network work: call it off the main thread.

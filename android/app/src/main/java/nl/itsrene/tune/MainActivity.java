@@ -1,6 +1,7 @@
 package nl.itsrene.tune;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -8,6 +9,7 @@ import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 
@@ -16,6 +18,13 @@ import com.google.androidgamesdk.GameActivity;
 /** The window. All the work happens in the Rust library named in the manifest. */
 public class MainActivity extends GameActivity {
     private static final String PREFS = "player";
+    /** Kept once the person has been asked about notifications, so the question is not asked at every start. */
+    private static final String ASKED_NOTIFICATIONS = "notification_asks";
+    private static final String UNIT = "unit";
+    /** The open window, for the Rust side to reach (it calls from its own thread). */
+    private static volatile MainActivity current;
+    /** The question about notifications was asked in this run of the app: not twice. */
+    private static boolean askedThisRun;
     /** Debug builds only: {@code --ez no_multicast_lock true} searches without the multicast lock, to see what it changes. */
     private static final String EXTRA_NO_LOCK = "no_multicast_lock";
 
@@ -33,12 +42,18 @@ public class MainActivity extends GameActivity {
         Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
+        // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
+        current = this;
         super.onCreate(savedInstanceState);
-        // The notification needs this on Android 13 and newer. The service starts either way: without it
-        // the service still runs, only the notification is hidden.
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
-        }
+    }
+
+    /**
+     * Every time the window comes to the front: the media notification starts if it is not there, so a player that was hidden
+     * ("Hide player" lasts until the app is opened again) comes back. A window that stays open keeps it hidden.
+     */
+    @Override
+    protected void onStart() {
+        super.onStart();
         startPlayer();
     }
 
@@ -77,6 +92,9 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
+        if (current == this) {
+            current = null;
+        }
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
         ClockAlarm.detach(this);
@@ -85,9 +103,58 @@ public class MainActivity extends GameActivity {
         super.onDestroy();
     }
 
+    /**
+     * The window has a speaker (the Rust side says so, from its own thread): remember it, ask about notifications if that is still
+     * to do, and start the media notification for it. Not at the first launch: until a speaker is chosen there is nothing to show.
+     */
+    static void speakerChosen(String address, String unit) {
+        MainActivity window = current;
+        if (window != null) {
+            window.runOnUiThread(() -> window.chosen(address, unit));
+        }
+    }
+
+    private void chosen(String address, String unit) {
+        String valid = LocalAddress.clean(address);
+        if (valid == null || valid.isEmpty()) {
+            return;
+        }
+        // this process is the only one that writes the saved address and its unit
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(PlayerService.EXTRA_ADDRESS, valid).putString(UNIT, unit == null ? "" : unit).apply();
+        askForNotifications();
+        startPlayer();
+    }
+
+    /**
+     * The lock screen player needs the notification permission on Android 13 and newer. It is asked for when the first speaker
+     * is chosen, with the reason in words, before Android's own question. A "not now" is asked once more at a later start, and
+     * never a third time. The service starts either way: without the permission the buttons and the keys are left to the phone.
+     */
+    private void askForNotifications() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        boolean allowed = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        int asked = prefs.getInt(ASKED_NOTIFICATIONS, 0);
+        if (!PlayerRules.askForNotifications(allowed, asked, askedThisRun)) {
+            return;
+        }
+        askedThisRun = true;
+        prefs.edit().putInt(ASKED_NOTIFICATIONS, asked + 1).apply();
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.notifications_title)
+                .setMessage(R.string.notifications_reason)
+                .setPositiveButton(R.string.notifications_allow, (dialog, which) -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1))
+                .setNegativeButton(R.string.notifications_no, (dialog, which) -> Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show())
+                // Back or a tap outside the box is a Not now as well, and says the same
+                .setOnCancelListener(dialog -> Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show())
+                .show();
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (grantResults.length > 0 && grantResults[0] != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show();
+        }
         // now the notification can show: start again, which only refreshes it
         startPlayer();
     }
@@ -100,17 +167,21 @@ public class MainActivity extends GameActivity {
     private void startPlayer() {
         // Any app can start this activity with an extra, so only a debug build reads it, and only a home network address counts.
         String given = null;
+        String debugUnit = null;
         if (BuildConfig.DEBUG && getIntent() != null) {
             given = LocalAddress.clean(getIntent().getStringExtra(PlayerService.EXTRA_ADDRESS));
+            // the unit id of that speaker, so the buttons accept it (the emulator test's fake); a phone's window gets it from the Rust side
+            debugUnit = getIntent().getStringExtra(PlayerService.EXTRA_UNIT);
         }
         // This process is the only one that writes the saved address; the service gets it in the intent and keeps none.
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         if (given != null) {
-            prefs.edit().putString(PlayerService.EXTRA_ADDRESS, given).apply();
+            // an address typed on the command line has no unit unless one is given: until the window picks the speaker, nothing acts on it
+            prefs.edit().putString(PlayerService.EXTRA_ADDRESS, given).putString(UNIT, debugUnit == null ? "" : debugUnit.trim()).apply();
         }
         String address = given != null ? given : LocalAddress.clean(prefs.getString(PlayerService.EXTRA_ADDRESS, ""));
         if (address != null && !address.isEmpty()) {
-            ContextCompat.startForegroundService(this, new Intent(this, PlayerService.class).putExtra(PlayerService.EXTRA_ADDRESS, address));
+            ContextCompat.startForegroundService(this, new Intent(this, PlayerService.class).putExtra(PlayerService.EXTRA_ADDRESS, address).putExtra(PlayerService.EXTRA_UNIT, prefs.getString(UNIT, "")));
         }
     }
 }
