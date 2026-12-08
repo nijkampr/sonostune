@@ -80,6 +80,13 @@ impl<R: Resolver> Resolver for Guarded<R> {
 
 /// Whether an address is this computer or on this network (or unspecified, which connects to this computer).
 fn local_ip(ip: std::net::IpAddr) -> bool {
+    if let std::net::IpAddr::V6(v6) = ip {
+        let s = v6.segments();
+        // an IPv4 address inside an IPv6 one: the NAT64 range 64:ff9b::/96 and the old IPv4-compatible form ::a.b.c.d
+        if (s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] || s[..6] == [0; 6]) && local_ip(std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8).into()) {
+            return true;
+        }
+    }
     ip.is_unspecified() || crate::adapters::upnp::http::is_local_ip(ip)
 }
 
@@ -87,7 +94,9 @@ fn local_ip(ip: std::net::IpAddr) -> bool {
 /// the kind a home network gives its machines (`nas`, `nas.local`, `nas.lan`). Their redirects may go anywhere.
 fn lives_here(link: &Link) -> bool {
     let host = link.host.trim_end_matches('.').to_ascii_lowercase();
-    on_this_network(&host) || !host.contains('.') || [".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"].iter().any(|s| host.ends_with(s))
+    // a single label counts only without a trailing dot: "nas" is a home name, "ai." is a top-level domain on the internet
+    let single = !host.contains('.') && !link.host.ends_with('.');
+    on_this_network(&host) || single || [".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"].iter().any(|s| host.ends_with(s))
 }
 
 impl WebLinks {
@@ -571,6 +580,10 @@ mod tests {
 
     #[test]
     fn a_name_that_leads_to_this_network_is_refused_unless_the_link_lives_here() {
+        // an IPv4 address inside an IPv6 one counts as that IPv4 address
+        for (text, local) in [("64:ff9b::a00:5", true), ("64:ff9b::c0a8:101", true), ("64:ff9b::7f00:1", true), ("64:ff9b::808:808", false), ("::a00:5", true), ("::c0a8:101", true), ("::808:808", false), ("2001:db8::a00:5", false)] {
+            assert_eq!(local_ip(text.parse().unwrap()), local, "{text}");
+        }
         let names = || Fake(vec![("pub.example", ip("93.184.216.34", 80)), ("router.example", ip("192.168.1.1", 80)), ("mixed.example", ip("93.184.216.34", 80)), ("loop.example", ip("127.0.0.1", 80)), ("v6.example", ip("fd00::1", 80)), ("mapped.example", ip("::ffff:10.0.0.5", 80)), ("zero.example", ip("0.0.0.0", 80))]);
         let guard = |allow_local| Guarded { inner: names(), allow_local, local: local_ip };
         assert!(resolve(&guard(false), "pub.example").is_ok());
@@ -590,7 +603,7 @@ mod tests {
         for yes in ["http://192.168.1.9/x", "http://127.0.0.1:8000/x", "http://localhost/x", "http://nas/x", "http://nas.local:8000/x", "http://Nas.LAN./x", "http://box.home.arpa/x"] {
             assert!(lives_here(&l(yes)), "{yes}");
         }
-        for no in ["https://radio.example/x", "http://8.8.8.8/x", "http://nas.example.com/x", "http://192.168.1.9.evil.example/x"] {
+        for no in ["http://ai./x", "http://nas./x", "https://radio.example/x", "http://8.8.8.8/x", "http://nas.example.com/x", "http://192.168.1.9.evil.example/x"] {
             assert!(!lives_here(&l(no)), "{no}");
         }
         // so a name on the internet can't send us to a home name, but a home name may send us anywhere

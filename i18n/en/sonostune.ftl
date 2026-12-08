@@ -1520,7 +1520,7 @@ store-reason-too-big = it is too big
 store-reason-too-big-size = it is too big ({ $size } bytes)
 
 # { $file } is a path. { $size } is a number of bytes. Said when a file of ours has grown far past anything we wrote.
-store-file-too-big = { $file } is too big to be one of ours ({ $size } bytes), so it was not read. Move it somewhere else or delete it, then try again.
+store-file-too-big = { $file } is too big ({ $size } bytes), so it was not read. Move it somewhere else or delete it, then try again.
 
 # A short reason, used inside other messages.
 store-reason-not-text = it is not text

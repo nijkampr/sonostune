@@ -154,15 +154,7 @@ impl FileStore {
     /// a saved profile empty or cut short. The copy has a name no other thread or running copy shares, is created
     /// new (never into a file that is there) and is the owner's alone to read, like the history and the curves.
     fn write(&self, path: PathBuf, text: &str) -> R<()> {
-        let tmp = unique_tmp(&path);
-        let flush = || -> std::io::Result<()> {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            write_new_private(&tmp, text)
-        };
-        flush().and_then(|_| fs::rename(&tmp, &path)).map_err(|e| {
-            let _ = fs::remove_file(&tmp);
+        write_swapped(&path, text, || unique_tmp(&path)).map_err(|e| {
             let folder = path.parent().unwrap_or(&path).display();
             msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
         })
@@ -228,6 +220,32 @@ fn write_new_private(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
+/// How many names are tried for a copy before a save gives up: a stale copy of a crashed run with the same process id
+/// and count is stepped over, never a reason to fail.
+const TMP_TRIES: usize = 5;
+
+/// Write `text` to a new copy named by `name` (called again for a next name when one is taken), then swap it in for `path`.
+/// A copy that is not ours (it was already there) is never touched; one that we made and could not finish is taken away.
+fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut taken = None;
+    for _ in 0..TMP_TRIES {
+        let tmp = name();
+        match write_new_private(&tmp, text) {
+            Ok(()) => {
+                return fs::rename(&tmp, path).inspect_err(|_| {
+                    let _ = fs::remove_file(&tmp);
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(taken.unwrap_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists)))
+}
+
 /// The name of a copy to write next to `path`: process id and a count, so two threads or two running copies never share one.
 fn unique_tmp(path: &Path) -> PathBuf {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -253,10 +271,8 @@ impl Unread {
     /// A short reason for a message that says what to do next itself.
     fn why(&self) -> String {
         match self {
-            Unread::TooBig(size) => {
-                let size = *size;
-                msg!("store-reason-too-big-size", size = size)
-            }
+            // no size here: the reason sits inside brackets in some messages
+            Unread::TooBig(_) => msg!("store-reason-too-big"),
             Unread::Other(why) => why.clone(),
         }
     }
@@ -1701,6 +1717,27 @@ mod tests {
             }
         }
         let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn a_stale_copy_from_a_crashed_run_never_makes_a_save_fail() {
+        let s = temp_store("stale-tmp");
+        let d = s.dir().unwrap().to_path_buf();
+        fs::create_dir_all(&d).unwrap();
+        let (path, stale1, stale2, fresh) = (d.join("x.txt"), d.join("x.txt.1.0.tmp"), d.join("x.txt.1.1.tmp"), d.join("x.txt.1.2.tmp"));
+        fs::write(&stale1, "old").unwrap();
+        fs::write(&stale2, "older").unwrap();
+        let mut names = vec![stale1.clone(), stale2.clone(), fresh].into_iter();
+        write_swapped(&path, "new", || names.next().unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&stale1).unwrap(), "old", "a copy that is not ours is left alone");
+        assert!(!d.join("x.txt.1.2.tmp").exists(), "ours was swapped in");
+        // every name taken: an error that says so, and nothing replaced
+        fs::write(&path, "kept").unwrap();
+        let e = write_swapped(&path, "newer", || stale1.clone()).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "kept");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
