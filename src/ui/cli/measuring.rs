@@ -276,7 +276,7 @@ pub(super) fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Opti
         return Ok(());
     }
     if go {
-        println!("{}", subfit::pick(&sp, level)?);
+        println!("{}", subfit::pick(&sp, store, level)?);
     } else {
         println!("{}", msg!("subfit-left", now = now.as_str()));
         println!("{}", msg!("subfit-hint", level = Setting::Sub.shown(crate::domain::Value::Level(level)), command = format!("sonostune sub {level}")));

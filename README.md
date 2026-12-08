@@ -96,7 +96,7 @@ If nothing is found, check these:
 
 ### Try it without a speaker
 
-No speaker yet, or you want a screenshot? **Try it without a speaker** on the "nothing found" screen opens the window on a made-up one, and `sonostune --demo` does the same from the command line.
+No speaker yet, or you want a screenshot? **try it without a speaker** on the "nothing found" screen opens the window on a made-up one, and `sonostune --demo` does the same from the command line.
 
 - **Nothing leaves your computer.** The demo never searches the network and never sends anything. A real speaker is never touched.
 - **Nothing is saved.** Changes live in memory and are gone when you close the window or the command ends. Your settings folder stays as it is.
@@ -127,7 +127,7 @@ To leave the demo, close the window. Start sonostune again without `--demo` for 
 
 ### Check my system, and copy a report
 
-Not sure what is wrong? Run `sonostune check`, or choose **Check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
+Not sure what is wrong? Run `sonostune check`, or choose **check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
 
 - the room name, model and software version
 - how it is set up: a stereo pair, a sub, surround speakers, the rooms it plays together with (only what applies is shown)
@@ -140,7 +140,7 @@ When nothing is found, the report says what we tried: how many network connectio
 
 **Nothing changes and nothing plays.** The check only reads. It does not try playing a file from this computer, because that makes a sound on the speaker. The report says so.
 
-**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **Copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
+**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
 
 `sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
 
@@ -260,7 +260,20 @@ sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
-`sonostune --help` and `sonostune <command> --help` explain the rest.
+`sonostune --help` lists every command under a heading (Sound, Profiles, Measure, Play, Rooms, Rules and timers, Help), and `sonostune <command> --help` explains the rest.
+
+### Only on the command line
+
+The window does not have these yet. They work in a terminal, and `--json` works with the ones that answer once.
+
+- **`blind`:** a blind listening test of a setting ([more](#a-blind-listening-test)).
+- **`sub-helper`:** finds the flattest sub level ([more](#what-did-trueplay-change)).
+- **`seats`:** the measured seats side by side ([more](#measure-more-than-one-seat)).
+- **`say` and `announce`:** speak or play a sound through the speaker and put the music back.
+- **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open.
+- **`sleep 45m --fade 5m`:** the fade before the sleep timer ends. The window's **Fade...** button has `fade`, not this.
+- **`spectrum`:** a scrolling spectrum of a file in the terminal. It is only in a build with the `spectrum` feature.
+- **`tuning`:** keeps a copy of the room tuning the speaker reports.
 
 ---
 
@@ -408,7 +421,7 @@ sonostune restore house.txt --yes   for scripts: no question
 - **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
 - **Anything from your account:** no tokens, no service details.
 
-**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **Back up** asks for a folder and **Put back** asks for the file, then shows the same list with **Put back** and **Cancel**.
+**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **back up** asks for a folder and **restore a backup** asks for the file, then shows the same list with **put back** and **cancel**.
 
 - **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
 - **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
@@ -608,7 +621,7 @@ sonostune resume --all           start again only what pause --all paused
 
 A group is paused once, through the room that leads it. Rooms playing the TV are left alone, because a TV can't be paused. The same goes for a room that plays a line-in. They are said in the answer, and that is not a failure. `pause --all` remembers which rooms it paused, together with a number made from the source, title, artist and album, in `paused.txt` in your settings folder. That is how a later run, even from another terminal or after a restart, knows what to start. `resume --all` starts a room only when it is still paused with the same music. A room you started, changed or grouped since is left alone and forgotten, so nothing starts that you did not mean to. A room that could not be reached is kept for the next try. A pause older than a day is not resumed. If a room could not be reached or refused, the command says which and ends with a failing exit code, so a script notices. `--all` looks at every room of the house, so it can't be combined with `--room`. `--json` has fields for what happened to each room (see [For scripts](#for-scripts-and-home-automation)).
 
-The window has **Pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **Resume what I paused** shows beside it, also when the rooms were paused from the command line.
+The window has **pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **resume what I paused** shows beside it, also when the rooms were paused from the command line.
 
 ### Announce something, and put the music back
 
@@ -709,18 +722,18 @@ sonostune fade in 10m --to 25    the same, up to volume 25
 
 The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in is for starting quietly: it sets the volume to 0, starts the music if it is stopped, and climbs to the volume you asked for, never past it. If music is already playing, a fade in climbs from the volume it has now, and only when you ask for a louder one with `--to`. Music that plays at that volume or louder is refused, with what to do. A fade never goes above the room's volume ceiling (see `sonostune ceiling`), also when it puts the volume back. A speaker that holds the volume below the one you asked for (a volume limit) ends the fade where it can.
 
-The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **Fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
+The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
 
 The volume ends up where you expect, however the fade ends:
 
 - **Nothing plays.** A fade out on paused or stopped music says so and changes nothing.
 - **Done.** A fade in stays at the volume you asked for. A fade out pauses the music and puts the volume back to what it was, so the next song is not silent. If the music will not pause, the volume stays at 0 and we say so, so a loud volume never meets music that is still playing.
-- **Stopped** (Ctrl-C, or **Stop the fade** in the window). The volume goes back to what it was before the fade. Stopping a fade out leaves the music playing, at the volume it had. Music that a fade in started is paused. A fade in on music that was already playing has nothing to go back to: the volume stays where the fade got to, and we say so.
+- **Stopped** (Ctrl-C, or **stop the fade** in the window). The volume goes back to what it was before the fade. Stopping a fade out leaves the music playing, at the volume it had. Music that a fade in started is paused. A fade in on music that was already playing has nothing to go back to: the volume stays where the fade got to, and we say so.
 - **Failed, or a bug.** Same as stopped. If the speaker does not answer, we say what the volume is and what to do.
 - **You turned the volume yourself.** Before it puts anything back, the fade checks the volume is the one it left. If you changed it, the fade stops, also when you press Ctrl-C after, and leaves it where you put it.
 - **Killed or a power cut.** The next start pauses music that the fade started, then puts the volume back, but only while it is still a volume the fade could have set. One you set since is left alone, and we say so. If the music will not pause, the volume stays where it is.
 
-In the window, the **Fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While music plays, the fade in choices are greyed out, with the reason on hover, because a fade in is for starting quietly. While a fade runs, the button changes to the time left and **Stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
+In the window, the **fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While music plays, the fade in choices are greyed out, with the reason on hover, because a fade in is for starting quietly. While a fade runs, the button changes to the time left and **stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
 
 ### Alarms
 
@@ -785,7 +798,7 @@ In another app, open the share menu and pick sonostune to send an audio file or 
 Switch the sound without opening the app.
 
 - **The app icon.** Long-press the sonostune icon. The menu lists **Film**, **Music**, **Late**, **Party** and the profiles you saved. Pick one and it is applied to your **favourite room**, the room you used last. A short message says what happened, also when the app is closed. The list is made when the app opens and again when it leaves the screen, so a profile you just saved is on the menu once you close or leave the app. Before you have picked a room, the message says to open sonostune once.
-- **An NFC tag.** In the app's profiles part, **Write a profile to an NFC tag** lists your profiles. Pick one, then hold the back of the phone against a blank tag until the app says it is done. Tap the tag later and the room switches to that profile, even when sonostune is closed. If the tag is too small the app says so (a tag with about 100 bytes of room works, for example an NTAG215), and a locked tag is not written. A tag that already holds something else is not overwritten: the app says so, and you use a blank tag or one you wrote with sonostune. A room or profile name that is too long for a tag is refused with a message to use a shorter one. The section does not show on a phone without NFC, and says so when NFC is switched off.
+- **An NFC tag.** In the app's profiles part, **Write a profile to an NFC tag** lists your profiles. Pick one, then hold the back of the phone against a blank tag until the app says it is done. Tap the tag later and the room switches to that profile, even when sonostune is closed. The longest link we allow needs a tag with room for about 250 bytes, and a usual profile about 90. An NTAG215 (about 500 bytes) holds any of them. An NTAG213 (about 140 bytes) holds only short room and profile names. If the tag is too small the app says so, and a locked tag is not written. A tag that already holds something else is not overwritten: the app says so, and you use a blank tag or one you wrote with sonostune. A room or profile name that is too long for a tag is refused with a message to use a shorter one. The section does not show on a phone without NFC, and says so when NFC is switched off.
 - **What is on the tag.** Only the room's name and the profile's name, and a record that makes the phone open sonostune. No address, no account, nothing about the speaker.
 - **What is checked.** The tag must be one sonostune wrote, the profile must exist on this phone, and the room must be one the app already knows. The speaker's address always comes from the app's own list, never from the tag. If the room does not answer, or another speaker has its address now, you get a short message and nothing changes. The phone can't prove a tag was really tapped: an app that handled a real tag could send a forged tap. So the protection is that strict check, the profile existing and the room being known. The worst a forged tap can do is apply a profile you made to a room of yours.
 - Both only change settings. Nothing plays, and the change can be undone from the app like any profile.
@@ -1006,7 +1019,7 @@ A rule with a time and no source (`any 21:00-23:00 Late`, or `any 22:00-07:00 +l
 - **Only the speaker you used last.** The rules go to the room the app remembers.
 - **Alarms & reminders.** The first clock rule asks for this access, and says why first. Without it the rules still run, but up to an hour late, and the screen says so.
 - **A profile that could not be put back** (the speaker was out of reach when the rule ended) is tried again every quarter of an hour for four hours, and the window puts it back when you open it. Taking a rule out while its profile is on puts the sound back at once.
-- **A rule that was missed is never applied late by itself.** If the speaker could not be reached at 21:00, or another sonostune had the room, the app keeps a note. The next time you open it, it lists what was missed, and you choose **Apply now** (only while that rule is still in charge) or **Skip**.
+- **A rule that was missed is never applied late by itself.** If the speaker could not be reached at 21:00, or another sonostune had the room, the app keeps a note. The next time you open it, it lists what was missed, and you choose **apply now** (only while that rule is still in charge) or **skip**.
 - **Rules for the TV or for music** need the app open, or a computer.
 
 ## Room tuning (experimental)
@@ -1250,11 +1263,36 @@ $ sonostune --json compare
 - **Measure what any setting changes.** `sonostune measure --setting loudness`, or `--setting sub --values 0,4` for two levels of a setting, and a setting picker in the window ([#85](https://github.com/nijkampr/sonostune/issues/85)). The setting goes back in every case, also after a kill.
 - **Safer on the network.** The file server only answers the speaker, with one time limit for each request. Searching uses every network connection and only trusts addresses on your own network. Album art only comes from the speaker. An answer that is cut off is an error, and the "can't find a speaker" message has Mac, Windows and Linux steps ([#72](https://github.com/nijkampr/sonostune/issues/72)).
 - **Say so when UPnP is switched off.** A speaker that is found but has the UPnP switch off gets its own message in the window and on the command line, with its own `upnp_off` code in `--json`. The README explains the switch and what Sonos advises ([#81](https://github.com/nijkampr/sonostune/issues/81)).
+- **Volume ceiling.** `ceiling 40` sets the highest volume of a room, and sonostune turns the volume down to it while it runs ([#124](https://github.com/nijkampr/sonostune/issues/124)).
+- **A history of what played.** A list you can search, export and clear, off until you turn it on ([#138](https://github.com/nijkampr/sonostune/issues/138)).
+- **Say and announce.** Speak or play a sound through the speaker, then put the music back ([#126](https://github.com/nijkampr/sonostune/issues/126)).
+- **Line-in.** Play a room's line-in, or another room's ([#84](https://github.com/nijkampr/sonostune/issues/84)).
+- **Fades.** `fade in` and `fade out` to wake up and wind down ([#132](https://github.com/nijkampr/sonostune/issues/132)), and fades for the sleep timer and for alarms ([#169](https://github.com/nijkampr/sonostune/issues/169)).
+- **A profile for a while.** `--for 2h` puts the sound back when the time is up ([#134](https://github.com/nijkampr/sonostune/issues/134)).
+- **A blind listening test.** Switch a setting at random and pick the better one ([#130](https://github.com/nijkampr/sonostune/issues/130)).
+- **A sub helper.** Tries the sub at a few levels and says which is flattest ([#127](https://github.com/nijkampr/sonostune/issues/127)).
+- **A suggestion from a measurement.** One small thing to try, and `undo` takes it back ([#129](https://github.com/nijkampr/sonostune/issues/129)).
+- **A seat map.** Measure more than one seat and compare them ([#128](https://github.com/nijkampr/sonostune/issues/128)).
+- **A measurement as a picture.** Save the chart to share ([#131](https://github.com/nijkampr/sonostune/issues/131)).
+- **Tell me when an update changed the sound.** The speaker's software version is kept with each measurement ([#125](https://github.com/nijkampr/sonostune/issues/125)).
+- **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)).
+- **Share a profile.** `export` and `import` turn a profile into a short text ([#146](https://github.com/nijkampr/sonostune/issues/146)).
+- **Rules.** Rules can group rooms ([#91](https://github.com/nijkampr/sonostune/issues/91)), follow the sound format of the TV ([#123](https://github.com/nijkampr/sonostune/issues/123)) and switch the status light and the button lock ([#137](https://github.com/nijkampr/sonostune/issues/137)).
+- **Move the music to another room.** `move Kitchen` ([#135](https://github.com/nijkampr/sonostune/issues/135)).
+- **Check my system.** A report you can copy, and `check --watch` for speakers that drop off ([#86](https://github.com/nijkampr/sonostune/issues/86), [#140](https://github.com/nijkampr/sonostune/issues/140)).
+- **Try it without a speaker.** `--demo` and a button in the window ([#142](https://github.com/nijkampr/sonostune/issues/142)).
+- **More home theatre settings.** Surround speakers, music at the back, delay and crossover ([#87](https://github.com/nijkampr/sonostune/issues/87)).
+- **Why is there no Atmos?** The window and `status --why` say what to check ([#141](https://github.com/nijkampr/sonostune/issues/141)).
+- **Group rooms and fast volume.** The window remembers every room ([#36](https://github.com/nijkampr/sonostune/issues/36)), keeps up with a fast drag ([#37](https://github.com/nijkampr/sonostune/issues/37)) and has a layout for a phone ([#34](https://github.com/nijkampr/sonostune/issues/34)).
+- **Messages that can be translated.** Every text comes from one language file; only English exists so far ([#96](https://github.com/nijkampr/sonostune/issues/96)).
+- **Safer files and links.** Files are private and capped, and a web link can't lead to your own network ([#74](https://github.com/nijkampr/sonostune/issues/74)).
+- **A start that fits on Windows.** More stack for the program at start ([#155](https://github.com/nijkampr/sonostune/issues/155)).
+- **An Android test build.** It finds speakers, shows a lock screen player, has a widget and a tile, runs clock rules, applies profiles from the app icon and from NFC tags, takes shared audio and measures with the phone's microphone ([#33](https://github.com/nijkampr/sonostune/issues/33), [#38](https://github.com/nijkampr/sonostune/issues/38), [#39](https://github.com/nijkampr/sonostune/issues/39), [#40](https://github.com/nijkampr/sonostune/issues/40), [#41](https://github.com/nijkampr/sonostune/issues/41), [#88](https://github.com/nijkampr/sonostune/issues/88), [#145](https://github.com/nijkampr/sonostune/issues/145)). There is no phone app to install yet.
 
 **Next**
 
 - **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
-- **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). A test build that only opens the window is there to try ([#33](https://github.com/nijkampr/sonostune/issues/33), see `android/README.md`). No iPhone version: Apple charges a yearly fee for that.
+- **An Android app you can install** ([#5](https://github.com/nijkampr/sonostune/issues/5)). The test build does a lot already (see Done), but there is still no phone app to install: it is for trying things out (see `android/README.md`). No iPhone version: Apple charges a yearly fee for that.
 
 **Known limitations**
 
@@ -1300,7 +1338,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 
 ### Releases
 
-Push a tag like `v0.1.0` and `.github/workflows/release.yml` builds the Mac app, the Windows and Linux downloads, and attaches them to a GitHub release.
+A release is a tag `vX.Y.Z` on a commit that is on `main`. The version in `Cargo.toml` must be `X.Y.Z`, and `CHANGELOG.md` must have a `## X.Y.Z` section: the release stops before it builds anything if the tag and the version differ, if the section is missing or empty, or if the tag is not on `main`. Then `.github/workflows/release.yml` builds the Mac app (one app for both kinds of Mac, signed only ad hoc), the Windows zip and the Linux tarball, and publishes them with `SHA256SUMS.txt`, a signed proof of where they were built, and the changelog section as the release notes. `AGENTS.md` has the steps.
 
 ### Testing
 

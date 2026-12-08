@@ -109,11 +109,17 @@ fn house_of(text: &str) -> Vec<Player> {
 
 impl FileStore {
     pub fn open() -> FileStore {
-        FileStore { dir: config_dir() }
+        let dir = config_dir();
+        if let Some(d) = &dir {
+            tighten_root(d, std::env::var_os("SONOSTUNE_CONFIG").is_none_or(|v| v.is_empty()));
+        }
+        FileStore { dir }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> FileStore {
-        FileStore { dir: Some(dir.into()) }
+        let dir = dir.into();
+        tighten_root(&dir, false);
+        FileStore { dir: Some(dir) }
     }
 
     /// The settings folder, `None` when there is no home folder.
@@ -134,6 +140,13 @@ impl FileStore {
         match text.trim().parse::<i64>() {
             Ok(n) if (1..=100).contains(&n) => Ok(Some(n)),
             _ => Err(msg!("keys-limit-unreadable").into()),
+        }
+    }
+
+    /// Make the settings folder, with our marker, when it is not there yet (see `make_root`).
+    fn mark_root(&self) {
+        if let Some(d) = &self.dir {
+            make_root(d);
         }
     }
 
@@ -158,7 +171,8 @@ impl FileStore {
     #[cfg(feature = "measure")]
     fn sub(&self, name: &str) -> R<PathBuf> {
         let d = self.file(name)?;
-        fs::create_dir_all(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = e.to_string()))?;
+        self.mark_root();
+        make_private_dir(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = e.to_string()))?;
         Ok(d)
     }
 
@@ -166,6 +180,8 @@ impl FileStore {
     /// a saved profile empty or cut short. The copy has a name no other thread or running copy shares, is created
     /// new (never into a file that is there) and is the owner's alone to read, like the history and the curves.
     fn write(&self, path: PathBuf, text: &str) -> R<()> {
+        self.mark_root();
+        sweep_tmp(path.parent());
         write_swapped(&path, text, || unique_tmp(&path)).map_err(|e| {
             let folder = path.parent().unwrap_or(&path).display();
             msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
@@ -200,6 +216,52 @@ impl FileStore {
     pub fn tuning_dir(&self) -> Option<PathBuf> {
         self.file("tuning").ok()
     }
+}
+
+/// Make a folder and the ones above it that are missing. Where the system has modes, each folder made is the owner's
+/// alone (0700): the settings hold what played and which rooms are in the house.
+pub(super) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut make = fs::DirBuilder::new();
+    make.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(dir)
+}
+
+/// The small file sonostune puts in a settings folder it makes. A folder with it is ours to close to others; a folder
+/// without it (a home folder that `SONOSTUNE_CONFIG` points at, a shared one) is never changed.
+const MARKER: &str = ".sonostune";
+
+/// Make the settings folder when it is not there yet, with the marker in it. A folder that is already there is never
+/// marked: we did not make it, and it may be a person's own.
+pub(super) fn make_root(dir: &Path) {
+    if dir.exists() || make_private_dir(dir).is_err() {
+        return;
+    }
+    let _ = write_new_private(&dir.join(MARKER), "This folder holds sonostune's settings.\n");
+}
+
+/// A settings folder that is already there, ours and open to others (an older version made it with the system's
+/// default), is closed to everyone but the owner. Only a folder sonostune made: the default settings folder (`is_default`),
+/// or one with our marker, so a `SONOSTUNE_CONFIG` that points at a home or shared folder is never changed.
+/// A link, a folder that is someone else's and a folder that is not there are left alone too. Nothing here may fail
+/// the program: when it cannot be done, the folder stays as it was.
+fn tighten_root(dir: &Path, is_default: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let Ok(m) = fs::symlink_metadata(dir) else { return };
+        if !is_default && !dir.join(MARKER).is_file() {
+            return;
+        }
+        // SAFETY: geteuid has no arguments and cannot fail
+        let me = unsafe { libc::geteuid() };
+        if m.is_dir() && m.uid() == me && m.mode() & 0o077 != 0 {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (dir, is_default);
 }
 
 /// Make a file that is created only the owner's to read (mode 0600) where the system has modes.
@@ -240,7 +302,7 @@ const TMP_TRIES: usize = 5;
 /// A copy that is not ours (it was already there) is never touched; one that we made and could not finish is taken away.
 fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        make_private_dir(parent)?;
     }
     let mut taken = None;
     for _ in 0..TMP_TRIES {
@@ -317,17 +379,36 @@ fn read_capped(path: &Path, max: u64) -> Result<Option<String>, Unread> {
     read_capped_bytes(path, max)?.map(|b| String::from_utf8(b).map_err(|_| Unread::Other(msg!("store-reason-not-text")))).transpose()
 }
 
-/// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
-/// be another sonostune writing right now.
-fn sweep_tmp(dir: Option<&Path>) {
-    let Some(dir) = dir else { return };
+/// Whether a file name is one of our half-written copies, exactly the form `unique_tmp` writes:
+/// `name.<process id>.<count>.tmp`. Nothing else is ours: a person's own `report.2024.tmp` or `notes.tmp` is not.
+fn is_our_tmp(name: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let Some(stem) = name.strip_suffix(".tmp") else { return false };
+    let Some((rest, count)) = stem.rsplit_once('.') else { return false };
+    let Some((base, pid)) = rest.rsplit_once('.') else { return false };
+    digits(count) && digits(pid) && !base.is_empty() && !base.ends_with('.')
+}
+
+/// Remove half-written copies (`name.<pid>.<count>.tmp`) that a killed run left behind, once they are a minute old. A
+/// younger one may be another sonostune writing right now.
+fn sweep_old_tmp(dir: &Path) {
     let old = std::time::Duration::from_secs(60);
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = e.path();
         let aged = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= old);
-        if p.extension().is_some_and(|x| x == "tmp") && aged {
-            let _ = fs::remove_file(p);
+        if is_our_tmp(&e.file_name().to_string_lossy()) && aged {
+            let _ = fs::remove_file(e.path());
         }
+    }
+}
+
+/// `sweep_old_tmp` before a save, but once per folder and process: a dead run's copies are there when we start, so the
+/// folder is not read again on every save.
+fn sweep_tmp(dir: Option<&Path>) {
+    static SWEPT: std::sync::Mutex<Option<std::collections::HashSet<PathBuf>>> = std::sync::Mutex::new(None);
+    let Some(dir) = dir else { return };
+    let first = SWEPT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(dir.to_path_buf());
+    if first {
+        sweep_old_tmp(dir);
     }
 }
 
@@ -355,10 +436,11 @@ const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
         let dir = self.tuning_dir().ok_or_else(no_folder)?;
+        self.mark_root();
         let stamp = tuning::stamp(t.saved_unix);
         let (text, folder) = (t.to_text(), dir.display().to_string());
         let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
-        fs::create_dir_all(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        make_private_dir(&dir).map_err(|e| cant(&dir, e.to_string()))?;
         // a second save in the same second gets its own file. The file is created new, so an old one is never replaced,
         // not even by a save that runs at the same moment
         for n in 1..1000 {
@@ -680,11 +762,12 @@ impl Store for FileStore {
 
     fn append_history(&self, entry: &Played) -> R<()> {
         let path = self.file("history.txt")?;
+        self.mark_root();
         let cant = |why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = path.parent().unwrap_or(&path).display().to_string());
         let line = history::to_text(std::slice::from_ref(entry));
         let add = || -> std::io::Result<u64> {
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
+                make_private_dir(parent)?;
             }
             let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
             std::io::Write::write_all(&mut f, line.as_bytes())?;
@@ -746,7 +829,6 @@ impl Store for FileStore {
             return Err(msg!("store-note-too-big").into());
         }
         let path = self.note_path(&note.room)?;
-        sweep_tmp(path.parent());
         self.write(path, &text)
     }
 
@@ -2303,16 +2385,165 @@ mod tests {
     }
 
     #[test]
+    fn only_our_own_copy_names_are_swept() {
+        for ours in ["x.txt.1.2.tmp", "RINCON_A.json.222.0.tmp", "a.kv.4242.17.tmp", "x.1.2.tmp"] {
+            assert!(is_our_tmp(ours), "{ours}");
+        }
+        for not in ["notes.tmp", "x.txt", "x.tmp", ".tmp", "x.txt.12.tmp.bak", "x.txt..1.tmp", "my.draft.tmp", ".1.2.tmp", "report.2024.tmp", "x.txt.111.tmp", "RINCON_A.json.222.tmp", "a.b.1.tmp", "x.1.b.tmp", "x.1.2.3.tmp.tmp"] {
+            assert!(!is_our_tmp(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn old_copies_are_swept_once_per_folder_and_other_tmp_files_are_left() {
+        let store = temp_store("sweep-any");
+        let dir = store.dir().unwrap().join("profiles");
+        fs::create_dir_all(&dir).unwrap();
+        let (old, young, theirs, report) = (dir.join("a.kv.111.0.tmp"), dir.join("a.kv.222.0.tmp"), dir.join("draft.tmp"), dir.join("report.2024.tmp"));
+        for p in [&old, &young, &theirs, &report] {
+            fs::write(p, "half").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for p in [&old, &theirs, &report] {
+            fs::File::options().write(true).open(p).unwrap().set_modified(long_ago).unwrap();
+        }
+        store.save_profile("b", &vec![(Setting::Sub, Value::Level(2))]).unwrap();
+        assert!(!old.exists(), "an old copy of ours goes");
+        assert!(young.exists(), "a young one may be live");
+        assert!(theirs.exists() && report.exists(), "a file that is not our pattern is never touched");
+        // the folder is read once per process: a copy that turns up later waits for the next start
+        let later = dir.join("a.kv.333.0.tmp");
+        fs::write(&later, "half").unwrap();
+        fs::File::options().write(true).open(&later).unwrap().set_modified(long_ago).unwrap();
+        store.save_profile("c", &vec![(Setting::Sub, Value::Level(3))]).unwrap();
+        assert!(later.exists(), "no second sweep in the same process");
+        sweep_old_tmp(&dir);
+        assert!(!later.exists());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tuning_and_history_folders_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let tuning = temp_store("private-tuning");
+        tuning.save_tuning(&some_tuning(1_700_000_000)).unwrap();
+        let root = tuning.dir().unwrap().to_path_buf();
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(&root.join("tuning")), 0o700);
+        let _ = fs::remove_dir_all(&root);
+        let history = temp_store("private-history");
+        history.append_history(&played(1, "One")).unwrap();
+        let root = history.dir().unwrap().to_path_buf();
+        assert_eq!(mode(&root), 0o700, "a root made by the first thing played");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_folder_and_what_is_made_in_it_is_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let store = temp_store("private-dirs");
+        let root = store.dir().unwrap().to_path_buf();
+        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        store.save_undo("RINCON_K", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert_eq!(mode(&root), 0o700, "a root made by a save");
+        for sub in ["profiles", "undo"] {
+            assert_eq!(mode(&root.join(sub)), 0o700, "{sub}");
+        }
+        #[cfg(feature = "measure")]
+        {
+            let d = store.sub("curves").unwrap();
+            assert_eq!(mode(&d), 0o700);
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_settings_folder_we_make_gets_the_marker_and_one_that_was_there_does_not() {
+        let store = temp_store("marker");
+        let root = store.dir().unwrap().to_path_buf();
+        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert!(root.join(MARKER).is_file(), "made by us, so marked");
+        let _ = fs::remove_dir_all(&root);
+        // a folder that was already there (someone's home) is not marked by saving in it
+        fs::create_dir_all(&root).unwrap();
+        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert!(!root.join(MARKER).exists());
+        let _ = fs::remove_dir_all(&root);
+        // the first thing played makes it too
+        store.append_history(&played(1, "One")).unwrap();
+        assert!(root.join(MARKER).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_open_settings_folder_of_ours_is_closed_at_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("sonostune-store-tighten-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        // a folder with nothing of ours in it (a home folder, a shared one) is not ours to change
+        let _ = FileStore::at(&d);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o755, "no sign of sonostune, so it is left alone");
+        fs::write(d.join("somebody-elses.txt"), "x").unwrap();
+        tighten_root(&d, false);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o755);
+        // the default folder is ours even when it is empty
+        tighten_root(&d, true);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+        // one with the marker is closed
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        // a folder that only has a "notes" folder in it, as a home folder may, is still not ours
+        fs::create_dir_all(d.join("notes")).unwrap();
+        fs::write(d.join("history.txt"), "x").unwrap();
+        tighten_root(&d, false);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o755, "our file names are no sign");
+        fs::write(d.join(MARKER), "x").unwrap();
+        let _ = FileStore::at(&d);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+        // already tighter: left as it is
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o500)).unwrap();
+        let _ = FileStore::at(&d);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o500);
+        // a link to a folder is not followed
+        let target = std::env::temp_dir().join(format!("sonostune-store-tighten-target-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&target);
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = std::env::temp_dir().join(format!("sonostune-store-tighten-link-{}", std::process::id()));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        fs::write(target.join(MARKER), "x").unwrap();
+        let _ = FileStore::at(&link);
+        tighten_root(&link, true);
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755, "the folder behind a link is not ours to change");
+        // not there: nothing is made by looking
+        let nothing = std::env::temp_dir().join(format!("sonostune-store-tighten-none-{}", std::process::id()));
+        let _ = FileStore::at(&nothing);
+        assert!(!nothing.exists());
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&target);
+        let _ = fs::remove_file(&link);
+    }
+
+    #[test]
     fn half_written_copies_from_a_killed_run_are_swept_when_a_note_is_saved() {
         let store = temp_store("notes-sweep");
-        store.save_note(&a_note("RINCON_A")).unwrap();
         let notes = store.dir().unwrap().join("notes");
-        let (old, young) = (notes.join("RINCON_A.json.111.tmp"), notes.join("RINCON_A.json.222.tmp"));
+        fs::create_dir_all(&notes).unwrap();
+        let (old, young) = (notes.join("RINCON_A.json.111.0.tmp"), notes.join("RINCON_A.json.222.0.tmp"));
         for p in [&old, &young] {
             fs::write(p, "half").unwrap();
         }
         let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        store.save_note(&a_note("RINCON_A")).unwrap();
         store.save_note(&a_note("RINCON_B")).unwrap();
         assert!(!old.exists(), "a copy from an hour ago is a dead run's");
         assert!(young.exists(), "a copy from a moment ago may be another sonostune writing right now");

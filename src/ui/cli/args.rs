@@ -6,10 +6,12 @@ use super::*;
 #[command(
     name = "sonostune",
     version,
-    about = "Control a Sonos speaker from your computer: volume, EQ, sub and surround levels, speech enhancement, \
-undo, profiles, the TV audio format, playing local files, and measuring what Trueplay changed.",
+    about = "Control your Sonos speakers from your computer: sound and EQ levels, profiles that switch by themselves, \
+playing files, web radio and favourites, rooms and groups, alarms and a sleep timer, announcements, \
+and measuring what Trueplay or any other setting changed.",
     after_help = "Run sonostune without a command to open the window.\n\
-Examples:\n  sonostune status\n  sonostune sub 4\n  sonostune film\n  sonostune undo\n  sonostune --room Kitchen volume 20"
+Examples:\n  sonostune status\n  sonostune sub 4\n  sonostune film\n  sonostune undo\n  sonostune --room Kitchen volume 20\n  sonostune play song.flac\n  sonostune sleep 30m\n\n\
+Run sonostune <command> --help for the options of one command."
 )]
 pub struct Cli {
     /// Which room to control: its name, or the speaker's address. Without it,

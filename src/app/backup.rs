@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use super::alarms::Row;
-use super::ports::{AlarmClock, BackupFiles, Speaker, Store};
+use super::ports::{AlarmClock, BackupFiles, LockOutcome, Speaker, Store};
 use crate::domain::alarm::{Alarm, Recurrence, CHIME};
 use crate::domain::auto::AutoFile;
 use crate::domain::backup::{self, AlarmEntry, Backup, Grouping, Has, RoomEntry, RulesEntry};
@@ -388,8 +388,14 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
                 left.push(s.name());
                 continue;
             }
+            // a volume is never put above the room's ceiling, so the preview says the volume that will be written (a
+            // ceiling that can't be read is left for the write, which stops there)
+            let to = match (s, *to) {
+                (Setting::Volume, Value::Level(v)) => Value::Level(crate::domain::ceiling::capped(v, super::ceiling::standing(store, &entry.id).ok().flatten())),
+                (_, to) => to,
+            };
             match st.value(s) {
-                Some(from) if from != *to => sets.push(Step::Set { room: index, name: name.clone(), setting: s, from, to: *to }),
+                Some(from) if from != to => sets.push(Step::Set { room: index, name: name.clone(), setting: s, from, to }),
                 _ => {}
             }
         }
@@ -410,18 +416,40 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
     plan
 }
 
-/// The refusal when a rule holds a value in one of these rooms (by a note), else nothing.
+/// The refusal when a note is pending in one of these rooms, else nothing. A note means something changed the
+/// speaker and has not put it back (a rule, a measurement, a fade, an announcement): a restore would write over it, and
+/// the put-back would then write over the restore. A note that can't be read counts as pending.
 fn rule_note_in(here: &[usize], rooms: &[&dyn Speaker], store: &dyn Store) -> Option<String> {
     here.iter().find_map(|&i| {
         let sp = rooms.get(i)?;
+        let name = Some(clean_text(&sp.player().room)).filter(|n| !n.is_empty()).unwrap_or_else(|| clean_text(&sp.player().uuid));
         match store.load_note(&sp.player().uuid) {
-            Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) => {
-                let name = Some(clean_text(&sp.player().room)).filter(|n| !n.is_empty()).unwrap_or_else(|| clean_text(&sp.player().uuid));
-                Some(msg!("backup-rules-running", room = name))
+            Ok(None) => None,
+            Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) => Some(msg!("backup-rules-running", room = name)),
+            _ => {
+                let command = format!("sonostune recover --room {}", super::regroup::shell_word(&name));
+                Some(msg!("backup-note-pending", room = name, command = command))
             }
-            _ => None,
         }
     })
+}
+
+/// Hold the lock of every room the plan writes to, in one order so two restores can't wait on each other. A room that
+/// something else holds (a measurement, a fade, a loop) refuses the restore before anything is written.
+fn lock_rooms(plan: &Plan, rooms: &[&dyn Speaker], store: &dyn Store) -> Result<Vec<Box<dyn Send>>, String> {
+    let mut each: Vec<(String, String)> = plan.rooms_here.iter().filter_map(|&i| rooms.get(i)).map(|sp| (sp.player().uuid.clone(), clean_text(&sp.player().room))).collect();
+    each.sort();
+    each.dedup();
+    let mut held = Vec::new();
+    for (uuid, room) in each {
+        let name = Some(room).filter(|n| !n.is_empty()).unwrap_or_else(|| clean_text(&uuid));
+        match store.lock_auto(&uuid) {
+            Ok(LockOutcome::Got(lock)) => held.push(lock),
+            Ok(_) => return Err(msg!("backup-room-busy", room = name)),
+            Err(e) => return Err(msg!("backup-room-cant-lock", room = name, why = e.to_string())),
+        }
+    }
+    Ok(held)
 }
 
 fn plan_alarms(plan: &mut Plan, b: &Backup, rooms: &[&dyn Speaker], here: &[(usize, &RoomEntry)], clock: &dyn AlarmClock) {
@@ -750,7 +778,16 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         report.failed = Some(why.to_string());
         return report;
     }
-    // a rule may have taken a room since the preview, in the time the person took to say yes
+    // The rooms are held until the restore is done (and put back), so nothing else changes them meanwhile. This comes
+    // before the guard: the guard puts things back when it is dropped, and that must happen under the locks.
+    let _locks = match lock_rooms(plan, rooms, store) {
+        Ok(held) => held,
+        Err(why) => {
+            report.failed = Some(why);
+            return report;
+        }
+    };
+    // a note may have been left since the preview, in the time the person took to say yes
     if let Some(why) = rule_note_in(&plan.rooms_here, rooms, store) {
         report.failed = Some(why);
         return report;
@@ -781,7 +818,12 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     let before = fresh.iter().find(|(r, _)| r == room).and_then(|(_, st)| st.as_ref()).and_then(|st| st.value(*setting)).unwrap_or(*from);
                     // kept in the guard before the write: a write that fails or panics halfway is put back too
                     guard.attempt = Some((said.clone(), Undo::Set { room: *room, setting: *setting, from: before }));
-                    sp.write(*setting, *to)?;
+                    // the same cap again, for a ceiling set since the preview (a ceiling that can't be read stops the step)
+                    let to = match (*setting, *to) {
+                        (Setting::Volume, Value::Level(v)) => Value::Level(crate::domain::ceiling::capped(v, super::ceiling::standing(store, &sp.player().uuid)?)),
+                        (_, to) => to,
+                    };
+                    sp.write(*setting, to)?;
                     Ok(guard.attempt.take().map(|(_, undo)| undo))
                 }
                 Step::Alarm { alarm, .. } => Ok(Some(Undo::Alarm(clock.create(alarm)?))),
@@ -1294,6 +1336,85 @@ mod tests {
         assert!(!report.is_ok() && report.text().contains("Turn automatic profiles off"), "{}", report.text());
         assert_eq!((l.state().sound(), k.state().sound()), was);
         assert!(l.writes().is_empty() && k.writes().is_empty() && store.saved_profiles().is_empty());
+    }
+
+    #[test]
+    fn a_note_of_any_job_in_a_room_refuses_the_restore_even_when_it_came_after_the_preview() {
+        use crate::domain::note::{Fade, Job, Note};
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let was = (l.state().sound(), k.state().sound());
+        // the preview was made while the room was free; a fade left its note in the time the person took to say yes
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(p.can_apply(), "{}", p.text());
+        store.save_note(&Note { room: "RINCON_K".into(), name: "Kitchen".into(), since: 1, job: Job::Fade(Fade { before: 20, low: 0, high: 20, started: false, restore: true }) }).unwrap();
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && report.text().contains("Something that was cut short has left Kitchen changed") && report.text().contains(&format!("sonostune recover --room {}", crate::app::regroup::shell_word("Kitchen"))), "{}", report.text());
+        assert_eq!((l.state().sound(), k.state().sound()), was);
+        assert!(l.writes().is_empty() && k.writes().is_empty() && l.stored_alarms().is_empty() && store.saved_profiles().is_empty());
+        // and a preview made with the note there says so up front
+        assert!(plan(&b, &rooms, &l, &store).refused().unwrap().contains("Kitchen"));
+        // a note that can't be read is pending too
+        store.clear_note("RINCON_K").unwrap();
+        store.fail_note_reads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && l.writes().is_empty() && k.writes().is_empty(), "{}", report.text());
+    }
+
+    #[test]
+    fn a_room_that_something_else_holds_refuses_the_restore_and_the_locks_are_let_go_after() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let was = (l.state().sound(), k.state().sound());
+        {
+            // a measurement or a fade in the kitchen
+            let _busy = store.lock_auto("RINCON_K").unwrap().got().expect("free");
+            let report = apply_now(&p, &rooms, &l, &store);
+            assert!(!report.is_ok() && report.text().contains("Kitchen is busy right now"), "{}", report.text());
+            assert_eq!((l.state().sound(), k.state().sound()), was);
+            assert!(l.writes().is_empty() && k.writes().is_empty() && l.stored_alarms().is_empty());
+            assert!(store.lock_auto("RINCON_L").unwrap().got().is_some(), "the living room's lock was not kept by the refused restore");
+        }
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(report.is_ok(), "{}", report.text());
+        assert!(store.lock_auto("RINCON_L").unwrap().got().is_some() && store.lock_auto("RINCON_K").unwrap().got().is_some(), "both are free again");
+    }
+
+    fn ceiling_after_preview(store: &MemStore) {
+        store.save_ceilings(&crate::domain::ceiling::with(&[], "RINCON_L", "Living room", Some(25))).unwrap();
+    }
+
+    #[test]
+    fn a_restored_volume_stays_under_the_rooms_ceiling() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        // the backup has the living room at 33 and the kitchen at 20
+        store.save_ceilings(&crate::domain::ceiling::with(&store.load_ceilings().unwrap(), "RINCON_L", "Living room", Some(25))).unwrap();
+        let p = plan(&b, &rooms, &l, &store);
+        let text = p.text();
+        assert!(text.contains("Living room: volume from 50 to 25") && text.contains("Kitchen: volume from 5 to 20"), "the preview says what will be written: {text}");
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(report.is_ok(), "{}", report.text());
+        assert_eq!((l.state().volume, k.state().volume), (25, 20), "the ceiling holds in one room and not in the other");
+        // a ceiling set after the preview holds too: the write caps again
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(p.text().contains("Living room: volume from 50 to 33"), "{}", p.text());
+        ceiling_after_preview(&store);
+        assert!(apply_now(&p, &rooms, &l, &store).is_ok());
+        assert_eq!(l.state().volume, 25);
+        // a ceiling file that can't be read stops the step: nothing is written under a ceiling we can't see
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok(), "{}", report.text());
+        assert_eq!((l.state().volume, k.state().volume), (50, 5));
     }
 
     #[test]

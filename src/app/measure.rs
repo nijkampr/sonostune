@@ -149,6 +149,20 @@ fn preflight_with(st: &State, room: &str, force: bool, ungroup: bool, refused: O
 pub trait MeasureStore: CurveStore + Store {}
 impl<T: CurveStore + Store> MeasureStore for T {}
 
+/// Where a measurement is, for a caller that shows plain progress and not the numbers (the window). Chosen by the
+/// variant, never by the log text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Listening to the quiet room, before any noise.
+    Quiet,
+    /// Playing noise: pass `n` of `total`.
+    Noise { n: usize, total: usize },
+    /// The passes are done and the result is being worked out.
+    Analysing,
+    /// The speaker is being put back, whichever way the run ended.
+    PuttingBack,
+}
+
 /// Run the whole measurement and save the result. `open_mic` is called once
 /// the checks have passed. The caller holds the room's lock.
 pub fn measure(
@@ -160,8 +174,27 @@ pub fn measure(
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
 ) -> R<Curve> {
+    measure_staged(sp, host, store, open_mic, o, cancel, log, &mut |_| {})
+}
+
+/// `measure`, which also says which stage it is at (see `Stage`) as it goes.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_staged(
+    sp: &dyn Speaker,
+    host: &dyn MediaHost,
+    store: &dyn MeasureStore,
+    open_mic: &mut dyn FnMut() -> R<Box<dyn Microphone>>,
+    o: &Opts,
+    cancel: &AtomicBool,
+    log: &mut dyn FnMut(&str),
+    stage: &mut dyn FnMut(Stage),
+) -> R<Curve> {
     check_opts(o)?;
     let notes: &dyn Store = store;
+    // a clock rule's profile that is on stays on: this would have to put it back first
+    if let Some(said) = recover::held_by_clock(sp, notes) {
+        return Err(said.into());
+    }
     // a note from a run that died comes first: its speaker is put back before we look at it again
     match recover::recover_locked(sp, notes) {
         Recovery::Nothing | Recovery::Done(None) => {}
@@ -225,13 +258,10 @@ pub fn measure(
             group: layout.clone(),
         })),
     };
-    let kept = match notes.save_note(&note) {
-        Ok(()) => true,
-        Err(e) => {
-            log(&recover::no_note(&e.to_string()));
-            false
-        }
-    };
+    // without the note a kill could leave the speaker changed, so nothing is changed
+    if let Err(e) = notes.save_note(&note) {
+        return Err(recover::refuse_no_note(&e.to_string()).into());
+    }
     // Out of the group first, so the noise plays in this room only. Whatever goes wrong from here on,
     // the group is put back after everything else, so the volume and Trueplay go back on the right player.
     if let Some(l) = &layout {
@@ -252,15 +282,27 @@ pub fn measure(
     }
     let prev = sp.media().ok();
     // the source is read after the room left its group, so it joins the note only now
-    if let (true, Job::Measure(m)) = (kept, &mut note.job) {
+    if let Job::Measure(m) = &mut note.job {
         m.media = prev.clone();
-        let _ = notes.save_note(&note);
+        // without the source in the note a kill could leave the noise on the speaker, so nothing is played: the group
+        // goes back, the note goes, and the run does not start
+        if let Err(e) = notes.save_note(&note) {
+            let back = layout.as_ref().map(|l| put_group_back(sp, l));
+            let mut said = recover::refuse_no_note(&e.to_string());
+            match back {
+                Some(Err(by_hand)) => said = format!("{said} {by_hand}"),
+                _ => {
+                    let _ = notes.clear_note(&uuid);
+                }
+            }
+            return Err(said.into());
+        }
     }
 
     // whatever happens inside, including a bug that panics, we get here and
     // put the speaker back
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(sp, host, open_mic, &before, o, cancel, log)
+        run(sp, host, open_mic, &before, o, cancel, log, stage)
     }))
     .unwrap_or_else(|_| Err(msg!("measure-internal").into()))
     // the seat is kept with the result on every way out, so a result that could not be saved shows it too
@@ -269,6 +311,7 @@ pub fn measure(
         c
     });
 
+    stage(Stage::PuttingBack);
     // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
     let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
@@ -394,6 +437,7 @@ pub fn mic_check(mic: &mut dyn Microphone, secs: f64) -> R<String> {
     Ok(msg!("measure-mic-works", name = mic.name().to_string(), rate = mic.rate().to_string(), db = format!("{:.1}", rms_db(&x))))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     sp: &dyn Speaker,
     host: &dyn MediaHost,
@@ -402,6 +446,7 @@ fn run(
     o: &Opts,
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
+    stage: &mut dyn FnMut(Stage),
 ) -> R<Curve> {
     let stopped = || -> R<()> {
         if cancel.load(Ordering::SeqCst) {
@@ -415,6 +460,7 @@ fn run(
     let mut mic = open_mic()?;
     log(&msg!("measure-log-mic", name = mic.name().to_string(), rate = mic.rate().to_string()));
     log(&msg!("measure-log-silence", secs = format!("{:.0}", o.secs)));
+    stage(Stage::Quiet);
     let floor = mic.capture_or_stop(o.secs, cancel);
     stopped()?;
     if floor.iter().all(|&s| s == 0.0) {
@@ -454,6 +500,7 @@ fn run(
             let (n, state) = (i * 2 + if setting { 1 } else { 2 }, if o.null { msg!("measure-shown-same") } else { change.shown(change.at(setting)) });
             let total = o.pairs * 2;
             // said before listening, so the line always matches what the speaker is doing now
+            stage(Stage::Noise { n, total });
             log(&msg!("measure-log-pass", n = n.to_string(), total = total.to_string(), name = change.setting.name(), state = state.as_str()));
             nap(o.settle, cancel);
             stopped()?;
@@ -474,6 +521,7 @@ fn run(
     drop(served);
     let _ = sp.stop();
 
+    stage(Stage::Analysing);
     let bands = analyze(&on, &off, &floor, mic.rate());
     let offset_db = offset_of(&bands);
     let when = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -567,6 +615,24 @@ mod tests {
         assert!(e.to_string().contains("internal error"), "{e}");
         assert_eq!((sp.state().volume, sp.state().trueplay), (12, Trueplay::On));
         assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn the_stages_come_in_order_without_a_number_of_decibels() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let mut stages = Vec::new();
+        let mut lines = Vec::new();
+        measure_staged(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string()), &mut |s| stages.push(s)).unwrap();
+        // two pairs: four passes, after the quiet room
+        let noise = |n| Stage::Noise { n, total: 4 };
+        assert_eq!(stages, vec![Stage::Quiet, noise(1), noise(2), noise(3), noise(4), Stage::Analysing, Stage::PuttingBack]);
+        assert!(lines.iter().any(|l| l.contains("dBFS")), "the command line still gets its numbers");
+        // a run that is stopped before the first pass says only that it listened
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let e = measure_staged(&sp, &host, &store, &mut mic, &quick(), &cancel, &mut |_| cancel.store(true, Ordering::SeqCst), &mut |s| seen.push(s)).unwrap_err();
+        assert!(!e.to_string().is_empty());
+        assert_eq!(seen, vec![Stage::Quiet, Stage::PuttingBack], "listened once, then went straight to putting back");
     }
 
     #[test]
@@ -1672,14 +1738,41 @@ mod tests {
     }
 
     #[test]
-    fn without_a_place_for_notes_the_run_goes_on_and_says_so() {
+    fn a_clock_rules_profile_that_is_on_is_not_put_back_by_a_measurement() {
+        let (sp, store) = (tuned_off(60), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.hold_by_clock(ME);
+        let mut m = mic;
+        let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("A profile from a clock rule is on Fake Room") && e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no noise, no change");
+        assert_eq!((sp.state().sub, store.note_count()), (0, 1), "the rule's profile and its note stay");
+    }
+
+    #[test]
+    fn a_note_that_cannot_take_the_source_stops_the_run_before_any_noise_and_the_group_comes_back() {
+        for fail_from in [1, 2] {
+            let sp = follower();
+            let store = MemStore::default();
+            store.fail_note_saves_from.store(fail_from, Ordering::SeqCst);
+            let mut m = mic;
+            let e = measure(&sp, &FakeHost::default(), &store, &mut m, &ungrouping(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("nothing was changed") && e.contains("try again"), "{fail_from}: {e}");
+            assert!(sp.actions().is_empty() && sp.writes().is_empty(), "no noise: {:?}", sp.actions());
+            assert_eq!(sp.grouped_with().unwrap(), names(&["Kitchen", "Office"]), "{fail_from}: the group is back");
+            assert_eq!((sp.state().volume, store.note_count()), (60, 0), "{fail_from}");
+        }
+    }
+
+    #[test]
+    fn without_a_place_for_notes_the_run_does_not_start() {
         let (sp, store) = (tuned_off(60), MemStore::default());
         store.fail_note_saves.store(true, Ordering::SeqCst);
-        let mut lines = Vec::new();
         let mut m = mic;
-        measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
-        assert!(lines.iter().any(|l| l.starts_with("Couldn't keep a note of what the speaker had")), "{lines:?}");
-        assert_eq!((sp.state().volume, sp.state().trueplay), (60, Trueplay::Off));
+        let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no noise, no change");
+        assert_eq!((sp.state().volume, sp.state().trueplay, store.note_count()), (60, Trueplay::Off, 0));
     }
 
     #[test]

@@ -1,7 +1,13 @@
-# sonostune on Android: a spike
+# sonostune on Android: the test build
 
-This folder is a test build, not an app you can use yet. It proves that the
-window opens on an Android phone. Nothing else works so far.
+This folder is a test build, not a release and not an app you can install from a
+store. It runs the same window as the computer, with a layout for a phone. It finds
+speakers, shows a media notification and lock screen player, uses the phone's volume
+keys, has a widget and a quick settings tile, runs clock rules with the app closed,
+applies profiles from the app icon and from NFC tags, takes audio shared from other
+apps, and measures with the phone's microphone. The README in the main folder has a
+part for each. The sections below were written during the first spike and say how
+the pieces are put together and what to check on a phone.
 
 ## What is here
 

@@ -33,6 +33,8 @@ pub enum Refused {
     BadTarget { room: String },
     /// A fade in on music that already plays at the target volume or louder.
     InPlaying { room: String, was: i64, to: i64 },
+    /// A fade in that may only run on music that plays (`Opts::only_if_playing`), and nothing does.
+    NotPlaying { room: String },
 }
 
 impl std::fmt::Display for Refused {
@@ -43,6 +45,7 @@ impl std::fmt::Display for Refused {
                 let (was, to): (i64, i64) = (*was, *to);
                 msg!("fade-in-playing", room = room.as_str(), was = was, to = to)
             }
+            Refused::NotPlaying { room } => msg!("fade-not-playing", room = room.as_str()),
         })
     }
 }
@@ -56,6 +59,9 @@ pub struct Opts {
     pub length: Duration,
     /// How loud a fade in gets to. None: the volume the room has now. Not used by a fade out.
     pub to: Option<i64>,
+    /// A fade in goes ahead only when music plays; with nothing playing it is refused and nothing is changed, instead of
+    /// starting the music. For an alarm that was stopped meanwhile: it must stay stopped. Not used by a fade out.
+    pub only_if_playing: bool,
 }
 
 /// How a fade ended.
@@ -142,6 +148,10 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         LockOutcome::Got(l) => l,
         _ => return Err(msg!("fade-busy", room = room.as_str()).into()),
     };
+    // a clock rule's profile that is on stays on: this would have to put it back first
+    if let Some(said) = recover::held_by_clock(sp, store) {
+        return Err(said.into());
+    }
     // a note from a run that died comes first: its volume is put back before we look at it again
     match recover::recover_locked(sp, store) {
         Recovery::Nothing | Recovery::Done(None) => {}
@@ -162,6 +172,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         // a fade out on music that is not playing has nothing to ramp, pause or put back
         Way::Out if !music => return Err(msg!("fade-nothing-playing", room = room.as_str()).into()),
         Way::Out => (was, 0, true),
+        Way::In if o.only_if_playing && !music => return Err(Box::new(Refused::NotPlaying { room: room.clone() })),
         Way::In => {
             let to = crate::domain::ceiling::capped(o.to.unwrap_or(real), cap);
             if !(1..=100).contains(&to) {
@@ -189,13 +200,10 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     // Written before the first change, taken away once the volume is back. If this process is killed in
     // between, the next start puts back what it finds still ours.
     let note = Note { room: uuid.clone(), name: room.clone(), since: recover::unix_now(), job: Job::Fade(Fade { before: was, low, high, started: start_music, restore }) };
-    let kept = match store.save_note(&note) {
-        Ok(()) => true,
-        Err(e) => {
-            log(&recover::no_note(&e.to_string()));
-            false
-        }
-    };
+    // without the note a kill could leave the volume changed, so nothing is changed
+    if let Err(e) = store.save_note(&note) {
+        return Err(recover::refuse_no_note(&e.to_string()).into());
+    }
 
     let mut started = false;
     // what the speaker said the volume was after our last write (it may clamp), and the write that may be in flight
@@ -305,13 +313,14 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         }
     }
     // the note goes once the volume is where it should be; otherwise it stays, and the next start tries again
-    if settled && kept && !music_left {
+    if settled && !music_left {
         if let Err(e) = store.clear_note(&uuid) {
             log(&msg!("fade-log-note-stays", why = e.to_string()));
         }
     }
     let room_s = room.as_str();
-    let shown = |n: Option<i64>| n.map_or_else(|| msg!("fade-volume-unknown"), |n| n.to_string());
+    // the messages pick their sentence by this key (see the fade-* messages), so a volume that can't be read is never shown as a word
+    let shown = |n: Option<i64>| n.map_or_else(|| "unknown".to_string(), |n| n.to_string());
     let mut said = Vec::new();
     if music_left {
         said.push(msg!("fade-music-left", room = room_s, now = shown(volume(sp).ok()), command = format!("sonostune recover --room {}", super::regroup::shell_word(room_s))));
@@ -387,7 +396,7 @@ mod tests {
     }
 
     fn opts(way: Way, m: u64, to: Option<i64>) -> Opts {
-        Opts { way, length: mins(m), to }
+        Opts { way, length: mins(m), to, only_if_playing: false }
     }
 
     fn room(volume: i64, playing: bool) -> (FakeSpeaker, MemStore) {
@@ -403,6 +412,28 @@ mod tests {
 
     fn loudest(sp: &FakeSpeaker) -> i64 {
         *sp.volumes_written().iter().max().unwrap()
+    }
+
+    #[test]
+    fn a_volume_that_could_not_be_read_is_never_shown_as_a_word_in_a_sentence() {
+        let (room, command) = ("Den", "sonostune recover --room Den");
+        let unread = [
+            msg!("fade-stopped-left", room = room, now = "unknown"),
+            msg!("fade-by-hand", room = room, now = "unknown"),
+            msg!("fade-failed-left", room = room, now = "unknown"),
+            msg!("fade-internal-left", room = room, now = "unknown"),
+        ];
+        for said in unread {
+            assert!(!said.contains("unknown") && said.contains("could not be read") && said.contains("Sonos app"), "{said}");
+        }
+        for said in [msg!("fade-stopped-left", room = room, now = "20"), msg!("fade-by-hand", room = room, now = "20"), msg!("fade-failed-left", room = room, now = "20"), msg!("fade-internal-left", room = room, now = "20")] {
+            assert!(said.contains("20") && !said.contains("could not be read"), "a volume that is known is said: {said}");
+        }
+        let said = msg!("fade-not-back", room = room, now = "unknown", was = 20, command = command);
+        assert!(!said.contains("unknown") && said.contains("could not be read") && said.contains(command), "{said}");
+        let said = msg!("fade-music-left", room = room, now = "unknown", command = command);
+        assert!(!said.contains("unknown") && said.contains("could not be read") && said.contains(command), "{said}");
+        assert!(msg!("fade-music-left", room = room, now = "20", command = command).contains("left at 20"));
     }
 
     #[test]
@@ -423,6 +454,69 @@ mod tests {
         assert!(seen.get(), "the note was there while it ran");
         assert_eq!(store.note_count(), 0, "and is gone at the end");
         assert_eq!(sp.actions(), ["play"], "the music starts once the volume is low");
+    }
+
+    #[test]
+    fn without_a_note_a_fade_does_not_start_either_way() {
+        for way in [Way::In, Way::Out] {
+            let (sp, store) = room(30, way == Way::Out);
+            store.fail_note_saves.store(true, Ordering::SeqCst);
+            let e = fade(&sp, &store, &opts(way, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("nothing was changed") && e.contains("try again"), "{e}");
+            assert!(sp.volumes_written().is_empty() && sp.actions().is_empty(), "{way:?}");
+            assert_eq!(sp.state().volume, 30);
+        }
+    }
+
+    #[test]
+    fn a_clock_rules_profile_that_is_on_is_not_put_back_by_a_fade() {
+        let (sp, store) = room(30, true);
+        sp.edit(|s| s.sub = 0);
+        store.hold_by_clock(&sp.player().uuid);
+        let e = fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("A profile from a clock rule is on Fake Room") && e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
+        assert_eq!((sp.state().sub, sp.state().volume, store.note_count()), (0, 30, 1), "the rule's profile and its note stay");
+        // a rule whose time is over, that the phone did not put back, is put back first, and the fade goes ahead
+        let (sp, store) = room(30, true);
+        sp.edit(|s| s.sub = 0);
+        store.hold_by_clock_until(&sp.player().uuid, recover::unix_now() - 60);
+        let mut said = Vec::new();
+        assert!(fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |l| said.push(l.to_string())).is_ok());
+        assert_eq!(sp.state().sub, 4, "the profile was put back: {said:?}");
+        // a note that is not a clock rule's (a killed fade) is still put back first, as before
+        let (sp, store) = room(30, true);
+        store.hold_by_clock("RINCON_OTHER_ROOM");
+        store.clear_note("RINCON_OTHER_ROOM").unwrap();
+        assert!(fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).is_ok());
+    }
+
+    #[test]
+    fn a_clock_file_that_cannot_be_read_stops_a_fade_instead_of_starting_it() {
+        let (sp, store) = room(30, true);
+        store.fail_clock.store(true, Ordering::SeqCst);
+        let e = fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("Couldn't check whether a clock rule") && e.contains("nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
+        assert_eq!(sp.state().volume, 30);
+    }
+
+    #[test]
+    fn a_fade_in_that_may_only_run_on_music_does_not_start_it() {
+        let (sp, store) = room(20, false);
+        let o = Opts { only_if_playing: true, ..opts(Way::In, 5, Some(20)) };
+        let e = fade(&sp, &store, &o, &script(&on), &mut |_| {}).unwrap_err();
+        assert_eq!(e.downcast_ref::<Refused>(), Some(&Refused::NotPlaying { room: "Fake Room".into() }));
+        assert!(e.to_string().contains("did not start"), "{e}");
+        assert!(sp.volumes_written().is_empty() && sp.actions().is_empty());
+        assert_eq!((sp.state().volume, store.note_count()), (20, 0));
+        // on music that plays it climbs as usual, and the way without the option still starts the music
+        let (sp, store) = room(20, true);
+        sp.edit(|s| s.volume = 5);
+        assert_eq!(fade(&sp, &store, &o, &script(&on), &mut |_| {}).unwrap().ended, Ended::Finished);
+        let (sp, store) = room(20, false);
+        assert_eq!(run(&sp, &store, opts(Way::In, 5, None), &on).ended, Ended::Finished);
+        assert_eq!(sp.actions(), ["play"]);
     }
 
     #[test]

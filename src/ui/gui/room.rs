@@ -16,7 +16,7 @@ use super::plot;
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::mic::CpalMic;
-use crate::app::measure::{measure, preflight};
+use crate::app::measure::{measure_staged, preflight, Stage};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
 use crate::domain::compare::{wobble_lines, Comparison, Which};
@@ -156,6 +156,16 @@ impl UpdateState {
                 self.failed = None;
             }
         }
+    }
+}
+
+/// What the window says while a measurement runs: where it is, with no decibels or hertz.
+fn stage_words(s: Stage) -> String {
+    match s {
+        Stage::Quiet => msg!("window-measure-stage-quiet"),
+        Stage::Noise { n, total } => msg!("window-measure-stage-noise", n = n, total = total),
+        Stage::Analysing => msg!("window-measure-stage-analysing"),
+        Stage::PuttingBack => msg!("window-measure-stage-putting-back"),
     }
 }
 
@@ -389,7 +399,13 @@ impl Room {
                     let name = crate::app::phone_mic::phone().map(|p| crate::app::phone_mic::input_name(p.input().as_deref()));
                     Ok(Box::new(CpalMic::open_named(name)?))
                 };
-                measure(&*sp, &LocalServer, &store_with_curves(), &mut open, &o, &cancel, &mut log)
+                // the window shows where the run is in plain words; the numbers stay in the command line
+                let (tx3, c3) = (tx.clone(), ctx.clone());
+                let mut stage = move |s: Stage| {
+                    let _ = tx3.send(Progress::Log(stage_words(s)));
+                    c3.request_repaint();
+                };
+                measure_staged(&*sp, &LocalServer, &store_with_curves(), &mut open, &o, &cancel, &mut |_| {}, &mut stage)
             };
             // the speaker is back (or as back as it gets) by now: a window that is waiting to leave may go
             drop(running);
@@ -412,7 +428,7 @@ impl Room {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
         let ctx = ui.ctx().clone();
-        section(ui, &msg!("window-section-room"), Some(mono(msg!("window-room-what-changed"))));
+        section(ui, &msg!("window-section-measure"), Some(mono(msg!("window-measure-what-changed"))));
         self.chart(ui);
         self.suggestion(ui, st, sp.player());
         ui.add_space(6.0);
@@ -936,6 +952,20 @@ mod tests {
             assert_eq!(extremes_line((None, Some((99.0, 1.0)))).unwrap(), "xx: Biggest lift +1.0 dB at xx: 99 Hz.");
             assert_eq!(extremes_line((Some((99.0, -1.0)), None)).unwrap(), "xx: Deepest cut -1.0 dB at xx: 99 Hz.");
         });
+    }
+
+    #[test]
+    fn a_running_measurement_says_where_it_is_in_plain_words() {
+        assert_eq!(stage_words(Stage::Quiet), "listening to the quiet room");
+        assert_eq!(stage_words(Stage::Noise { n: 2, total: 6 }), "playing noise, 2 of 6");
+        assert_eq!(stage_words(Stage::Analysing), "working out the result");
+        assert_eq!(stage_words(Stage::PuttingBack), "putting your settings back");
+        in_language("xx", || {
+            assert_eq!(stage_words(Stage::Quiet), "xx: listening to the quiet room");
+            assert_eq!(stage_words(Stage::Noise { n: 2, total: 6 }), "xx: playing noise, 2 of 6");
+        });
+        assert_eq!(msg!("window-section-measure"), "measure");
+        assert_eq!(msg!("window-measure-what-changed"), "what Trueplay and the settings change");
     }
 
     #[test]
