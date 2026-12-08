@@ -46,7 +46,7 @@ While the window is open and shows a speaker, the phone's volume keys move the s
 - The Rust side (`src/ui/gui/keys.rs`) counts the press and wakes the window, on the activity's own thread, with no network. It answers true when the window took the key, and Java then returns true, so the phone's own volume does not change. The matching key up is taken too.
 - It answers false, and the phone's volume moves as always, when there is no speaker yet, the window is closing, or a measurement runs.
 - A held key repeats. Every repeat counts, and the window folds the presses into one change (volume has its own thread, one request at a time, last level wins).
-- An optional limit (switch under the slider, off by default, kept in `key_limit.txt` in the settings folder) stops the keys, and the window's plus button, going up past it. With a limit set, a press up asks the speaker how loud it is and sets a level (the limit at most), so a window that shows an old level cannot take the speaker past it. Down always works.
+- An optional limit (switch under the slider, off by default, kept in `key_limit.txt` in the settings folder) stops the keys, and the window's plus button, going up past it. With a limit set, a press up asks the speaker how loud it is and sets a level (the limit at most), so a window that shows an old level cannot take the speaker past it. At or above the limit a press up does nothing: it never makes the speaker quieter. Down always works.
 - At most 3 presses are acted on per turn of the window.
 - Keys with the screen off are [#39], not this.
 

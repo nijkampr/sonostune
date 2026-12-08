@@ -492,7 +492,7 @@ The window shows the group in the volume section: the big slider is the whole gr
 
 Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
 
-On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is above the limit, a press up brings it down to the limit. Going down always works, and the slider ignores the limit. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
+On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. Going down always works, and the slider ignores the limit. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
 
 ## Switching profiles by itself
 

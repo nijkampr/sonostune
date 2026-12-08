@@ -129,14 +129,14 @@ impl Waiting {
 
 /// What the keys or a tap should ask for. `level` is how loud it is on screen now, `delta` is how far to go
 /// (up is positive), and `limit` is the most the person allowed the keys to reach (None: no limit). Going up
-/// never passes the limit: above it, the step brings the volume down to the limit, and at it nothing happens.
+/// never passes the limit and never lowers the volume: at or above the limit nothing happens.
 /// Going down always works. This is for what the window shows; the speaker's own level is checked again when the step is sent.
 pub fn key_request(level: i64, delta: i64, limit: Option<i64>) -> Option<Want> {
     match limit {
         Some(max) if delta > 0 => {
-            if level == max {
+            if level >= max {
                 None
-            } else if level > max || level + delta > max {
+            } else if level + delta > max {
                 Some(Want::Level(max))
             } else {
                 Some(Want::Shift(delta))
@@ -337,15 +337,15 @@ fn real_level(sp: &dyn Speaker, aim: &Aim) -> R<i64> {
 fn send(sp: &dyn Speaker, store: &dyn Store, aim: &Aim, request: &Request) -> R<String> {
     let undoable = request.undoable;
     // A step up under a limit goes by the speaker's own level, not the one the window showed: it asks first and
-    // goes to the limit at most (down to it, when the speaker was above it).
+    // goes to the limit at most, and does nothing when the speaker is already at or above it.
     if let (Want::Shift(d), Some(max), Aim::Own | Aim::Group) = (request.want, request.limit, aim) {
         if d > 0 {
             let now = real_level(sp, aim)?;
-            let target = (now + d).min(max);
-            if target == now {
+            // at or above the limit a press up does nothing: it never makes the speaker quieter
+            if now >= max {
                 return Ok(msg!("volume-at-key-limit", limit = max));
             }
-            return send(sp, store, aim, &Request { want: Want::Level(target), limit: None, ..*request });
+            return send(sp, store, aim, &Request { want: Want::Level((now + d).min(max)), limit: None, ..*request });
         }
     }
     match (aim, request.want) {
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(key_request(39, 2, Some(40)), Some(Want::Level(40)), "up to the limit, not past it");
         assert_eq!(key_request(40, 2, Some(40)), None, "at the limit up does nothing");
         assert_eq!(key_request(30, 1, Some(40)), Some(Want::Shift(1)));
-        assert_eq!(key_request(55, 2, Some(40)), Some(Want::Level(40)), "above the limit, up brings it to the limit and no higher");
+        assert_eq!(key_request(55, 2, Some(40)), None, "above the limit, up does nothing and does not pull it down");
         assert_eq!(key_request(55, -2, Some(40)), Some(Want::Shift(-2)), "down always works");
         assert_eq!(key_request(0, 0, None), None);
     }
@@ -614,9 +614,21 @@ mod tests {
         let (actor, rx, _) = started(&sp, 0);
         actor.step(Aim::Own, STEP, Some(40), false);
         let d = done(&rx);
-        assert_eq!(sp.volume_of(&me), 40, "brought to the limit, never above it");
-        assert!(matches!(d.now, Some(Reading::Own(40))), "{d:?}");
+        assert_eq!(sp.volume_of(&me), 50, "already above the limit: a press up never makes it quieter");
+        assert!(d.said.as_ref().is_ok_and(|m| m.contains("40")), "it says why nothing happened: {d:?}");
+        assert!(matches!(d.now, Some(Reading::Own(50))), "{d:?}");
+        assert!(sp.writes().is_empty() && sp.step_log().is_empty(), "nothing was sent");
+        // a press up from just under the limit goes to the limit at most, as an absolute level
+        sp.edit(|s| s.volume = 39);
+        actor.step(Aim::Own, 5, Some(40), false);
+        done(&rx);
+        assert_eq!(sp.volume_of(&me), 40);
         assert!(sp.step_log().is_empty(), "an absolute level, not a relative step");
+        // going down works as normal, whatever the limit
+        sp.edit(|s| s.volume = 50);
+        actor.step(Aim::Own, -STEP, Some(40), false);
+        done(&rx);
+        assert_eq!(sp.volume_of(&me), 50 - STEP, "down is never held back");
         // below the limit it is a normal step, from the real level
         sp.edit(|s| s.volume = 20);
         actor.step(Aim::Own, STEP, Some(40), false);
@@ -633,6 +645,21 @@ mod tests {
         actor.step(Aim::Own, -STEP, Some(40), false);
         done(&rx);
         assert_eq!(sp.volume_of(&me), 40 - STEP);
+    }
+
+    #[test]
+    fn a_group_above_the_limit_is_left_alone_by_a_press_up_and_comes_down_on_a_press_down() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let (me, den) = a_group(&sp); // 20 and 40: the group is at 30
+        let (actor, rx, _) = started(&sp, 0);
+        actor.step(Aim::Group, 1, Some(25), false);
+        let d = done(&rx);
+        assert!(d.said.is_ok());
+        assert_eq!((sp.volume_of(&me.uuid), sp.volume_of(&den.uuid)), (20, 40), "nothing moved");
+        assert!(sp.group_log().is_empty());
+        actor.step(Aim::Group, -3, Some(25), false);
+        done(&rx);
+        assert_eq!(sp.group_volume(&me).unwrap(), 27);
     }
 
     #[test]
