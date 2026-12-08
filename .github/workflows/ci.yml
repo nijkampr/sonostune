@@ -167,6 +167,33 @@ jobs:
           sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
       - run: cargo check --locked --all-features --all-targets
 
+  # The Android code (the window's Android parts and the android/ crate) only
+  # compiles for an Android target, so nothing above sees it. This checks it
+  # builds, nothing more: no APK. cargo-ndk points the C compiler at the NDK that
+  # the runner image already has. Not in ci-ok on purpose: it needs the NDK and a
+  # downloaded tool, and a hiccup there should not block a merge. Make it
+  # required once it has proven steady (#89).
+  android:
+    name: check the Android build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-android-check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo install cargo-ndk --locked --version 4.1.2
+      - run: cargo ndk -t arm64-v8a check --locked -p sonostune-android
+
   # known security holes in the crates we use (RustSec). Not a required check:
   # an advisory can land any day, and shouldn't block an unrelated change.
   audit:

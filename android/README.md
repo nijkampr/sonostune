@@ -33,25 +33,30 @@ Choices made for this spike:
 - Not tried yet, so unknown: everything in the list below, on a real phone.
 - Not built on purpose: finding speakers (needs the multicast lock, [#35]),
   a layout for a phone screen ([#34]), the microphone, picking files.
-  Expect "no speaker found" or a desktop-shaped window.
+  Expect a short search, then a screen headed "no speaker yet" with a message
+  under it and a box for a room name or address, in a desktop-shaped window.
+- Not safe yet: swiping the app away skips the window's exit step (`on_exit`),
+  which is where the speaker is put back after a change. Automatic profiles on
+  Android need [#80] and [#82] before they are switched on.
 
 [#34]: https://github.com/nijkampr/sonostune/issues/34
 [#35]: https://github.com/nijkampr/sonostune/issues/35
+[#80]: https://github.com/nijkampr/sonostune/issues/80
 [#82]: https://github.com/nijkampr/sonostune/issues/82
 
 ## What to check on a phone
 
 Each line is pass or fail. Write the result on [#33](https://github.com/nijkampr/sonostune/issues/33).
 
-1. The window opens and shows "no speaker yet".
+1. The window opens, searches for a moment, then shows "no speaker yet" with a message under it (the same text as in "What works").
 2. Tapping the address box opens the keyboard. Digits, dots and backspace work.
 3. Nothing is drawn under the status bar, the notch or the gesture bar, upright and sideways.
-4. Back goes one screen back, and leaves the app from the first screen.
+4. Back goes one screen back. With only one screen open, Back leaves the app.
 5. Screen off for a minute, then on: the window draws and still reacts.
-6. The phone's largest font size: the text grows and nothing is cut off.
-7. Ten minutes open and untouched: the app does not keep redrawing.
-8. TalkBack reads every control with its name and value, says a switch's new state after a tap, and can move a slider.
-9. glow or wgpu: which one, and why.
+6. The phone's largest font size (Settings > Display > Font size and style, the exact name differs per phone): the text grows and nothing is cut off.
+7. Ten minutes open and untouched: then check the app's battery use (Settings > Battery > Battery usage). It should be close to nothing, because the app does not keep redrawing.
+8. Turn on TalkBack (Settings > Accessibility > TalkBack). It reads every control with its name and value, says a switch's new state after a tap, and can move a slider.
+9. glow: works or not, and anything that looks wrong. Only glow is built; wgpu is a later comparison.
 
 ## Get the APK
 
@@ -59,14 +64,21 @@ Each line is pass or fail. Write the result on [#33](https://github.com/nijkampr
    You need write access to the repository for that.
 2. When it is green, open the run and download `sonostune-debug-apk`. You need to be
    logged in to GitHub for that, and the download is deleted after 14 days. Unzip it.
-3. Install it. With the phone plugged in and USB debugging on: `adb install app-debug.apk`.
-   Or copy `app-debug.apk` to the phone and open it.
-   Android asks you to allow installing from that source first, and Play Protect
+3. Install it with `adb`, a small tool that talks to the phone over a cable. If you have not used it before:
+   1. Install Android's "platform-tools" on the computer: download them from
+      https://developer.android.com/tools/releases/platform-tools, unzip, and run `adb` from that folder.
+   2. On the phone, open Settings > About phone and tap **Build number** 7 times. This switches on Developer options.
+   3. In Settings > System > Developer options, switch on **USB debugging**.
+   4. Connect the phone with a cable and accept the "Allow USB debugging?" prompt on the phone.
+   5. `adb devices` should list the phone. Then run `adb install app-debug.apk`.
+      If an older sonostune debug build is on the phone, uninstall it first (`adb uninstall nl.itsrene.tune.debug`),
+      because each build is signed with a different key.
+
+   Or copy `app-debug.apk` to the phone and open it. Android asks you to allow installing from that source first, and Play Protect
    or an "unknown app" warning will probably show up, because the APK is not from a
    store. That is expected for a debug build.
 
-The APK is signed with a throwaway debug key that changes with each build. To
-install a newer build, uninstall the old one first.
+The APK is signed with a throwaway debug key that changes with each build.
 
 ## Build it yourself
 

@@ -2,6 +2,12 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### Behind the scenes
+
+- **An Android test build exists.** It only opens the window on a phone for now, and is not an app you can use. Nothing changes on the computer.
+
 ## 0.3.0 (2026-12-08)
 
 ### Before you upgrade
@@ -55,10 +61,6 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A measurement tells you when something is not back.** If the volume, Trueplay, the source or the group could not be put back, the result says which one and how to set it right. The measurement is still saved.
 - **A crash in one part of the window no longer traps you.** The window says so and can be closed again.
 - **Odd measuring values are refused** before the speaker is touched, in plain words.
-
-### Behind the scenes
-
-- **An Android test build exists.** It only opens the window on a phone for now, and is not an app you can use. Nothing changes on the computer.
 
 ## 0.2.0 (2026-12-07)
 
