@@ -2,6 +2,20 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### New
+
+- **A clear message when the speaker's UPnP switch is off.** If the Sonos app has UPnP switched off (Account > Privacy & Security > UPnP), the speaker still shows up but turns away every command. Before, that ended as "GetVolume failed (HTTP 403)". Now the window and the command line say the speaker was found, that its UPnP setting is off, where to switch it on, and that Sonos advises leaving it off for security. Scripts get a new error code, `upnp_off`. The README has a section on what the switch is and what you give up.
+
+### Better
+
+- **Live updates say why they don't work** when UPnP is off, instead of blaming the firewall. The window keeps reading every few seconds and asks again once a minute.
+
+### Fixed
+
+- **`tuning save` no longer keeps the whole notice from the speaker.** It keeps the tuning values and the names of what else the notice held, not the other values. Files from earlier versions still open, and the old notice text in them is ignored.
+
 ## 0.3.0 (2026-12-08)
 
 ### Before you upgrade

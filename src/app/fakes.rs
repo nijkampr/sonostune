@@ -25,6 +25,7 @@ pub struct FakeSpeaker {
     now: Mutex<NowPlaying>,
     actions: Mutex<Vec<String>>,
     fail_buttons: AtomicBool,
+    upnp_off: AtomicBool,
     cut_buttons: AtomicBool,
     read_answers_no: AtomicBool,
     fail_group_check: AtomicBool,
@@ -114,6 +115,7 @@ impl FakeSpeaker {
             now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
             actions: Mutex::new(Vec::new()),
             fail_buttons: AtomicBool::new(false),
+            upnp_off: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
             read_answers_no: AtomicBool::new(false),
             fail_group_check: AtomicBool::new(false),
@@ -369,8 +371,15 @@ impl FakeSpeaker {
     pub fn edit(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap())
     }
+    fn check_upnp(&self) -> R<()> {
+        if self.upnp_off.load(Ordering::SeqCst) {
+            return Err(Box::new(super::upnp_off::UpnpOff));
+        }
+        Ok(())
+    }
     /// The buttons can't be pressed: the speaker answers no, or can't be reached.
     fn buttons_work(&self) -> R<()> {
+        self.check_upnp()?;
         if self.cut_buttons.load(Ordering::SeqCst) {
             return Err("can't reach 192.0.2.49: timed out".into());
         }
@@ -388,6 +397,10 @@ impl FakeSpeaker {
         self.cut_buttons.store(on, Ordering::SeqCst)
     }
     /// Make the playback buttons fail while reads keep working.
+    /// The speaker's UPnP switch is off: every read, change and button answers 403.
+    pub fn upnp_off(&self, on: bool) {
+        self.upnp_off.store(on, Ordering::SeqCst)
+    }
     pub fn fail_buttons(&self, on: bool) {
         self.fail_buttons.store(on, Ordering::SeqCst)
     }
@@ -437,6 +450,7 @@ impl Speaker for FakeSpeaker {
         self.play()
     }
     fn read(&self) -> R<State> {
+        self.check_upnp()?;
         if self.fail_next_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
             return Err("GetBass failed (HTTP 500)".into());
         }
@@ -446,6 +460,7 @@ impl Speaker for FakeSpeaker {
         Ok(self.state())
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {
             return Err(format!("Set{} failed (HTTP 500)", setting.name()).into());
         }
@@ -945,19 +960,30 @@ impl Store for MemStore {
 
 pub struct FakeNet {
     players: Vec<Player>,
+    upnp_off: bool,
 }
 
 impl FakeNet {
     pub fn new(players: Vec<Player>) -> Self {
-        FakeNet { players }
+        FakeNet { players, upnp_off: false }
+    }
+    /// Speakers that answer a search and describe themselves, but turn every control call away with a 403.
+    pub fn with_upnp_off(players: Vec<Player>) -> Self {
+        FakeNet { players, upnp_off: true }
     }
 }
 
 impl Network for FakeNet {
     fn find(&self) -> R<Vec<Player>> {
+        if self.upnp_off && !self.players.is_empty() {
+            return Err(Box::new(super::upnp_off::UpnpOff));
+        }
         Ok(self.players.clone())
     }
     fn resolve(&self, address: &str) -> R<Player> {
+        if self.upnp_off && self.players.iter().any(|p| p.address == address) {
+            return Err(Box::new(super::upnp_off::UpnpOff));
+        }
         self.players.iter().find(|p| p.address == address).cloned().ok_or_else(|| "connection refused".into())
     }
 }
@@ -1366,6 +1392,8 @@ struct EventLog {
     subscribes: Vec<Vec<EventService>>,
     /// The next this-many subscribes fail.
     refuse_subscribes: usize,
+    /// Every subscribe answers 403.
+    upnp_off: bool,
     /// Renewals fail while this is set.
     refuse_renewals: bool,
     renews: usize,
@@ -1393,6 +1421,10 @@ impl FakeEvents {
     }
     pub fn refuse_subscribes(&self, n: usize) {
         self.log.lock().unwrap().refuse_subscribes = n;
+    }
+    /// Every subscribe is answered with a 403: the speaker's UPnP switch is off.
+    pub fn upnp_off(&self) {
+        self.log.lock().unwrap().upnp_off = true;
     }
     pub fn slow_goodbye(&self, takes: Duration) {
         self.log.lock().unwrap().goodbye = takes;
@@ -1443,6 +1475,9 @@ impl Events for FakeEvents {
         }
         let mut log = self.log.lock().unwrap();
         log.subscribes.push(services.to_vec());
+        if log.upnp_off {
+            return Err(Box::new(super::upnp_off::UpnpOff));
+        }
         if log.refuse_subscribes > 0 {
             log.refuse_subscribes -= 1;
             return Err("the speaker said no".into());

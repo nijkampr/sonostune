@@ -2,6 +2,7 @@
 //! stays the same from one version to the next. The set is closed: a new code is a new feature.
 
 use super::ports::SaidNo;
+use super::upnp_off::UpnpOff;
 
 /// Why a command failed, in a word a script can switch on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub enum Code {
     UndoUnreadable,
     /// The speaker (or a music server) refused the request.
     SpeakerSaidNo,
+    /// The speaker was found, but its UPnP switch in the Sonos app is off.
+    UpnpOff,
     /// The command line could not be read.
     Usage,
     /// `--json` with a command that has no JSON answer.
@@ -36,7 +39,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, as the README lists them.
-    pub const ALL: [Code; 13] = [
+    pub const ALL: [Code; 14] = [
         Code::NoSpeaker,
         Code::NoSuchRoom,
         Code::SeveralRooms,
@@ -46,6 +49,7 @@ impl Code {
         Code::NothingToUndo,
         Code::UndoUnreadable,
         Code::SpeakerSaidNo,
+        Code::UpnpOff,
         Code::Usage,
         Code::NotForJson,
         Code::Bug,
@@ -64,6 +68,7 @@ impl Code {
             Code::NothingToUndo => "nothing_to_undo",
             Code::UndoUnreadable => "undo_unreadable",
             Code::SpeakerSaidNo => "speaker_said_no",
+            Code::UpnpOff => "upnp_off",
             Code::Usage => "usage",
             Code::NotForJson => "not_for_json",
             Code::Bug => "bug",
@@ -95,6 +100,8 @@ impl std::error::Error for Coded {}
 pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
     if let Some(c) = e.downcast_ref::<Coded>() {
         c.0
+    } else if e.downcast_ref::<UpnpOff>().is_some() {
+        Code::UpnpOff
     } else if e.downcast_ref::<SaidNo>().is_some() {
         Code::SpeakerSaidNo
     } else {
@@ -116,6 +123,7 @@ mod tests {
     #[test]
     fn other_errors_are_a_refusal_or_plain_failure() {
         assert_eq!(code_of(&SaidNo("no".into())), Code::SpeakerSaidNo);
+        assert_eq!(code_of(&UpnpOff), Code::UpnpOff);
         let plain: Box<dyn std::error::Error + Send + Sync> = "boom".into();
         assert_eq!(code_of(&*plain), Code::Failed);
     }

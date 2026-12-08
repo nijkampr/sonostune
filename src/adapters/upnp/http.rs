@@ -7,6 +7,7 @@ use std::net::{IpAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use super::xml::tag;
+use crate::app::upnp_off::UpnpOff;
 use crate::R;
 
 /// Sonos speakers listen here.
@@ -37,6 +38,11 @@ impl SoapError {
     pub fn is_absent(&self) -> bool {
         matches!(self.upnp, Some(401 | 402))
     }
+
+    /// A speaker with its UPnP switch off answers 403 and nothing else, so no UPnP error code comes with it.
+    pub fn is_off(&self) -> bool {
+        self.http == 403 && self.upnp.is_none()
+    }
 }
 
 impl fmt::Display for SoapError {
@@ -54,6 +60,12 @@ impl std::error::Error for SoapError {}
 /// The SOAP error inside a boxed error, if that's what it is.
 pub fn soap_error<'a>(e: &'a (dyn std::error::Error + Send + Sync + 'static)) -> Option<&'a SoapError> {
     e.downcast_ref::<SoapError>()
+}
+
+/// A speaker's answer to a control call: a 403 means its UPnP switch is off, which is its own error (the
+/// same 403 from a music server is that server's business, so `soap_to` doesn't do this).
+fn from_speaker(r: R<String>) -> R<String> {
+    r.map_err(|e| if soap_error(&*e).is_some_and(SoapError::is_off) { Box::new(UpnpOff) as Box<dyn std::error::Error + Send + Sync> } else { e })
 }
 
 /// `192.168.1.20` means port 1400; `host:port` is used as given (the tests
@@ -286,7 +298,7 @@ pub fn status_code(resp: &[u8]) -> u16 {
 /// Send one SOAP action and return the reply body, or a `SoapError`.
 pub fn soap(address: &str, svc: Service, action: &str, args: &str) -> R<String> {
     let (path, name) = svc;
-    soap_to(address, path, &format!("urn:schemas-upnp-org:service:{name}:1"), action, args)
+    from_speaker(soap_to(address, path, &format!("urn:schemas-upnp-org:service:{name}:1"), action, args))
 }
 
 /// Like `soap`, for a service whose control path and full type came from the device's own description
@@ -298,7 +310,7 @@ pub fn soap_to(address: &str, path: &str, service: &str, action: &str, args: &st
 /// Like `soap`, in no more than `total` altogether.
 pub fn soap_within(address: &str, svc: Service, action: &str, args: &str, total: Duration) -> R<String> {
     let (path, name) = svc;
-    soap_to_within(address, path, &format!("urn:schemas-upnp-org:service:{name}:1"), action, args, total)
+    from_speaker(soap_to_within(address, path, &format!("urn:schemas-upnp-org:service:{name}:1"), action, args, total))
 }
 
 fn soap_to_within(address: &str, path: &str, service: &str, action: &str, args: &str, total: Duration) -> R<String> {
@@ -508,5 +520,51 @@ mod tests {
         assert_eq!(soap_error(boxed.as_ref()).and_then(|e| e.upnp), Some(402));
         let other: Box<dyn std::error::Error + Send + Sync> = "timed out".into();
         assert!(soap_error(other.as_ref()).is_none());
+    }
+
+    /// A server that answers every request with `reply`.
+    fn answers_with(reply: &'static str) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                let mut c = c;
+                let mut req = [0u8; 4096];
+                let _ = c.read(&mut req);
+                let _ = c.write_all(reply.as_bytes());
+            }
+        });
+        at
+    }
+
+    const FORBIDDEN: &str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    #[test]
+    fn a_403_from_a_speaker_is_the_upnp_switch_being_off() {
+        let at = answers_with(FORBIDDEN);
+        let e = soap(&at, RENDER, "GetVolume", "").unwrap_err();
+        assert!(e.downcast_ref::<UpnpOff>().is_some(), "{e}");
+        let e = soap_within(&at, TOPOLOGY, "GetZoneGroupState", "", Duration::from_secs(3)).unwrap_err();
+        assert!(e.downcast_ref::<UpnpOff>().is_some(), "{e}");
+    }
+
+    #[test]
+    fn a_403_from_a_music_server_is_not_blamed_on_the_speaker() {
+        let at = answers_with(FORBIDDEN);
+        let e = soap_to(&at, "/ctl", "urn:schemas-upnp-org:service:ContentDirectory:1", "Browse", "").unwrap_err();
+        assert!(e.downcast_ref::<UpnpOff>().is_none(), "{e}");
+        assert_eq!(soap_error(&*e).map(|s| s.http), Some(403));
+    }
+
+    #[test]
+    fn other_refusals_stay_as_they_were() {
+        for (reply, http) in [("HTTP/1.1 500 Oops\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 500), ("HTTP/1.1 401 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 401)] {
+            let e = soap(&answers_with(reply), RENDER, "GetVolume", "").unwrap_err();
+            assert_eq!(soap_error(&*e).map(|s| s.http), Some(http), "{e}");
+        }
+        // a 403 that carries a UPnP error code is the speaker answering about this one action
+        let with_code: &'static str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 40\r\nConnection: close\r\n\r\n<errorCode>402</errorCode>0123456789012345";
+        let e = soap(&answers_with(with_code), RENDER, "GetVolume", "").unwrap_err();
+        assert!(soap_error(&*e).is_some_and(|s| s.upnp == Some(402)), "{e}");
     }
 }
