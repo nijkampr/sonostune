@@ -337,10 +337,14 @@ widget play
 sleep 10
 [ "$(fake_count 'asked Play$')" -eq "$plays" ] || fail "a stale Play was sent to the fake speaker"
 echo "ok: a stale Play button sent nothing"
+# Count each button's own volume change. An earlier step already made the fake hear one, so "heard any" is true from the
+# start and a late Quieter would land after the profile step's noise count (#179 failed that way).
+louds=$(fake_count 'asked SetRelativeVolume')
 widget louder
-wait_for 60 "the widget's Louder reached the fake speaker" fake_said "asked SetRelativeVolume"
+wait_for 60 "the widget's Louder reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -gt $louds ]"
+louds=$(fake_count 'asked SetRelativeVolume')
 widget quieter
-wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -ge 2 ]"
+wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -gt $louds ]"
 echo "ok: the widget's buttons work the fake speaker"
 
 # the tile: the quick settings panel adds it, then a click is the tap. A tile may not start a service, so this is a short background call.
@@ -377,6 +381,19 @@ done
 echo "ok: the four built-in profiles are on the app icon"
 eq_writes() { grep -c 'asked SetEQ' "$FAKE_LOG" 2>/dev/null; }
 loud() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2>/dev/null; }
+# Anything still on its way from the steps before (a slow widget button, a late read) must have landed before the count is
+# taken: wait until the fake has heard nothing but reads for 3 seconds (the app reads all the time, so only the
+# lines that are not reads count).
+not_reads() { grep -v -E 'asked (Get|Browse)' "$FAKE_LOG" | wc -l | tr -d ' '; }
+settled_for=0
+last=$(not_reads)
+for _ in $(seq 1 60); do
+  sleep 1
+  now=$(not_reads)
+  if [ "$now" = "$last" ]; then settled_for=$((settled_for + 1)); else settled_for=0; last=$now; fi
+  [ "$settled_for" -ge 3 ] && break
+done
+[ "$settled_for" -ge 3 ] || fail "the fake speaker kept hearing changes for a minute before the profile step"
 noise_before=$(loud)
 writes=$(eq_writes)
 adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile film || fail "the shortcut did not start"
