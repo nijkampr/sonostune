@@ -24,7 +24,7 @@ impl AudioFormat {
 
     /// The name, from the speaker's own table.
     pub fn name(self) -> String {
-        let n = match self.0 {
+        match self.0 {
             0 => msg!("format-no-input-connected"),
             2 => msg!("format-stereo"),
             7 => "Dolby 2.0".to_string(),
@@ -42,9 +42,8 @@ impl AudioFormat {
             84934716 => "Dolby TrueHD 5.1".to_string(),
             84934721 => "DTS 5.1".to_string(),
             118489146 => "Dolby Digital Plus 7.1".to_string(),
-            code => return msg!("format-unknown", code = code.to_string()),
-        };
-        n
+            code => msg!("format-unknown", code = code.to_string()),
+        }
     }
 
     pub fn family(self) -> Family {

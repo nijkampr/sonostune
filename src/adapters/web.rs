@@ -145,7 +145,7 @@ fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
     if link.https {
         return Err(old_server().into());
     }
-    let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| slow());
+    let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(slow);
     let open = |e: std::io::Error| msg!("web-cant-open", host = link.host.as_str(), why = e.to_string());
     let addrs = (link.host.as_str(), link.port).to_socket_addrs().map_err(open)?;
     let mut last = None;
@@ -159,7 +159,7 @@ fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
             Err(e) => last = Some(e),
         }
     }
-    let mut stream = stream.ok_or_else(|| last.map(open).unwrap_or_else(|| old_server()))?;
+    let mut stream = stream.ok_or_else(|| last.map(open).unwrap_or_else(old_server))?;
     let host = if link.host.contains(':') { format!("[{}]:{}", link.host, link.port) } else { format!("{}:{}", link.host, link.port) };
     let stopped = |e: std::io::Error| if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) { slow() } else { stopped_text() };
     stream.set_write_timeout(Some(left()?))?;

@@ -1394,20 +1394,21 @@ fn now_lines(n: &NowPlaying) -> Vec<(String, String)> {
     out
 }
 
+/// What `get` prints. The fixed key and value, not the words of the language: scripts read this line.
+fn get_line(st: &crate::domain::State, s: Setting) -> String {
+    if let Some(why) = st.missing(s) { return why; }
+    match st.value(s) {
+        Some(v) => msg!("cli-get-value", setting = s.key(), value = v.text()),
+        None => msg!("cli-get-unknown", setting = s.key()),
+    }
+}
+
 /// Show a setting, or change it.
 fn setting(room: Option<&str>, store: &FileStore, s: Setting, value: Option<String>) -> R<()> {
     let sp = speaker(room)?;
     let Some(raw) = value else {
         let st = sp.read()?;
-        if let Some(why) = st.missing(s) {
-            println!("{why}");
-        } else {
-            // the fixed key and value, not the words of the language: scripts read this line
-            match st.value(s) {
-                Some(v) => println!("{}", msg!("cli-get-value", setting = s.key(), value = v.text())),
-                None => println!("{}", msg!("cli-get-unknown", setting = s.key())),
-            }
-        }
+        println!("{}", get_line(&st, s));
         return Ok(());
     };
     let msg = control::change(&sp, store, s, s.parse(&raw)?, true)?;
@@ -2068,6 +2069,17 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
 mod tests {
     use super::*;
     use crate::domain::Capabilities;
+
+    #[test]
+    fn get_prints_the_fixed_key_in_every_language() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::ports::Speaker;
+        let st = FakeSpeaker::new().read().unwrap();
+        let en = get_line(&st, Setting::Volume);
+        assert!(en.starts_with("vol is "), "{en}");
+        let xx = crate::i18n::tests::in_language("xx", || get_line(&st, Setting::Volume));
+        assert!(xx.contains("vol is "), "the key is not translated: {xx}");
+    }
 
     #[cfg(feature = "measure")]
     #[test]
