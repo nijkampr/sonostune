@@ -117,12 +117,12 @@ pub fn seat_map(seats: Vec<Curve>, which: Which) -> SeatMap {
     let mut runs: Vec<(f64, f64, f64, usize, usize)> = Vec::new();
     for p in &pairs {
         let mut open: Option<(f64, f64, f64)> = None;
-        for at in 0..keys.len() {
+        for (at, &here) in hz.iter().enumerate() {
             match (strict(p, at), open) {
-                (Some(d), Some((from, _, top))) if (d > 0.0) == (top > 0.0) => open = Some((from, hz[at], if d.abs() > top.abs() { d } else { top })),
+                (Some(d), Some((from, _, top))) if (d > 0.0) == (top > 0.0) => open = Some((from, here, if d.abs() > top.abs() { d } else { top })),
                 (Some(d), shut) => {
                     runs.extend(shut.map(|(f, t, m)| (f, t, m, p.0, p.1)));
-                    open = Some((hz[at], hz[at], d));
+                    open = Some((here, here, d));
                 }
                 (None, shut) => {
                     runs.extend(shut.map(|(f, t, m)| (f, t, m, p.0, p.1)));

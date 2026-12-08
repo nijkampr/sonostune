@@ -296,11 +296,14 @@ enum Cmd {
         #[arg(long, short)]
         yes: bool,
         /// Only check the microphone; nothing plays
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["show", "picture"])]
         mic_test: bool,
         /// Show a saved measurement instead ("last", or the path of a .csv)
         #[arg(long, value_name = "WHICH")]
         show: Option<String>,
+        /// With --show: save the chart as a picture (a .png file) instead of printing it. Nothing plays.
+        #[arg(long, value_name = "FILE", requires = "show")]
+        picture: Option<PathBuf>,
         /// The setting to measure: trueplay (the default), loudness, night, sub, surround, height, bass or treble
         #[arg(long, value_name = "SETTING")]
         setting: Option<String>,
@@ -895,8 +898,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Restore { file, yes } => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values, seat } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values, seat)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat)?
         }
 
         #[cfg(feature = "measure")]
@@ -2398,6 +2401,7 @@ fn measure_cmd(
     yes: bool,
     mic_test: bool,
     show: Option<String>,
+    picture: Option<PathBuf>,
     setting: Option<String>,
     values: Option<String>,
     seat: Option<String>,
@@ -2407,9 +2411,8 @@ fn measure_cmd(
     use std::sync::Arc;
 
     use crate::adapters::mic::CpalMic;
-    use crate::adapters::store::curve_csv;
     use crate::app::measure::{measure, mic_check, preflight};
-    use crate::app::ports::{CurveStore, Microphone};
+    use crate::app::ports::Microphone;
     use crate::domain::measurement::{measurement_volume, noise_seconds, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
     use crate::domain::Change;
 
@@ -2419,12 +2422,14 @@ fn measure_cmd(
         return Ok(());
     }
     if let Some(which) = show {
-        let c = if which == "last" {
-            store.curves(1).into_iter().next().ok_or_else(|| msg!("cli-no-saved-measurements"))?
-        } else {
-            curve_csv::load(Path::new(&which))?
-        };
-        print_curve(&c, paint);
+        let c = crate::app::picture::pick(store, &which)?;
+        match picture {
+            Some(file) => {
+                crate::ui::picture::save(&c, crate::adapters::clock::local_offset(), &file, false)?;
+                println!("{}", msg!("picture-saved", file = file.display().to_string()));
+            }
+            None => print_curve(&c, paint),
+        }
         return Ok(());
     }
     if !(MIN_SECS..=MAX_SECS).contains(&secs) {
@@ -2673,7 +2678,7 @@ fn another_seat(seat: &str) -> &'static str {
 
 /// What `sonostune seats` prints: the seats side by side and where they differ most. Only reads saved files.
 #[cfg(feature = "measure")]
-pub(crate) fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint: &Paint) -> R<String> {
+fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint: &Paint) -> R<String> {
     use crate::domain::compare::Which;
 
     let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
