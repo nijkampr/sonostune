@@ -11,9 +11,14 @@ use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JClass, JString};
 use jni::EnvUnowned;
 
+/// Logging to logcat. Safe to call again; both the window's process and the service's process need it.
+fn init_log() {
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("sonostune"));
+}
+
 #[no_mangle]
 fn android_main(app: AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("sonostune"));
+    init_log();
     // Settings live in the app's own folder. Set this before anything reads it.
     if let Some(dir) = app.internal_data_path() {
         std::env::set_var("SONOSTUNE_CONFIG", dir.join("sonostune"));
@@ -45,6 +50,7 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(_env: EnvUnown
 
 /// Run `call` on the address Java gave, and hand its answer back as a Java string.
 fn answer<'a>(mut env: EnvUnowned<'a>, address: JString<'a>, call: fn(&str) -> String) -> JString<'a> {
+    init_log();
     env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, call(&address.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
 }
 

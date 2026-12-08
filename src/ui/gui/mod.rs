@@ -93,13 +93,14 @@ fn after_turn(ended: bool, seen: usize, now: usize) -> Turn {
 }
 
 /// Runs the window's loop one turn at a time until it ends or the activity is destroyed, and puts the speaker
-/// back on the way out (once, however it ended). `pump` turns the loop once and says whether it ended.
+/// back on the way out (once, however it ended). `pump` turns the loop once and says whether it ended; a pump
+/// that panics (eframe's own exit on a window that is already gone) counts as ended.
 #[cfg(any(target_os = "android", test))]
 fn drive_loop(seen: usize, mut pump: impl FnMut() -> bool, now: impl Fn() -> usize, mut put_back: impl FnMut()) {
     loop {
         // checked before the first turn too: the activity may be gone before the loop starts
         let step = match after_turn(false, seen, now()) {
-            Turn::Carry => after_turn(pump(), seen, now()),
+            Turn::Carry => after_turn(std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut pump)).unwrap_or(true), seen, now()),
             gone => gone,
         };
         if step != Turn::Carry {
@@ -116,10 +117,12 @@ struct Once {
 }
 
 impl Once {
+    /// `done` is set only after `f` returns: if `f` panics partway (eframe's exit on a dead window), the next
+    /// way out tries again. That is safe, a put-back only restores what it saved.
     fn run(&mut self, f: impl FnOnce()) {
         if !self.done {
-            self.done = true;
             f();
+            self.done = true;
         }
     }
 }
@@ -152,11 +155,7 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     let mut winit_app = eframe::create_native("sonostune", options, creator, &event_loop);
     drive_loop(
         seen,
-        || {
-            // eframe's own exit can panic on a window that is already gone: that ends the loop like any exit
-            let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| winit_app.pump_eframe_app(&mut event_loop, None)));
-            !matches!(turn, Ok(eframe::EframePumpStatus::Continue(_)))
-        },
+        || !matches!(winit_app.pump_eframe_app(&mut event_loop, None), eframe::EframePumpStatus::Continue(_)),
         || ACTIVITIES_DESTROYED.load(Ordering::SeqCst),
         || {
             eprintln!("sonostune: the window is over, putting the speaker back");
@@ -733,6 +732,25 @@ mod tests {
         assert_eq!(drive(0, 1, None, None), (0, 1));
         // a destroy from an earlier window does not stop this one
         assert_eq!(drive(1, 1, Some(4), None), (4, 1));
+    }
+
+    #[test]
+    fn a_pump_that_panics_ends_the_loop_and_puts_back_once() {
+        use std::cell::Cell;
+        let puts = Cell::new(0);
+        drive_loop(0, || panic!("eframe's exit on a dead window"), || 0, || puts.set(puts.get() + 1));
+        assert_eq!(puts.get(), 1);
+    }
+
+    #[test]
+    fn a_put_back_that_panics_partway_is_tried_again_and_then_runs_once() {
+        let mut once = Once::default();
+        let mut finished = 0;
+        let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| once.run(|| panic!("halfway"))));
+        assert!(first.is_err());
+        once.run(|| finished += 1);
+        once.run(|| finished += 1);
+        assert_eq!(finished, 1);
     }
 
     #[test]
