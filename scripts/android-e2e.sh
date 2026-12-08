@@ -337,10 +337,14 @@ widget play
 sleep 10
 [ "$(fake_count 'asked Play$')" -eq "$plays" ] || fail "a stale Play was sent to the fake speaker"
 echo "ok: a stale Play button sent nothing"
+# Count each button's own volume change. An earlier step already made the fake hear one, so "heard any" is true from the
+# start and a late Quieter would land after the profile step's noise count (#179 failed that way).
+louds=$(fake_count 'asked SetRelativeVolume')
 widget louder
-wait_for 60 "the widget's Louder reached the fake speaker" fake_said "asked SetRelativeVolume"
+wait_for 60 "the widget's Louder reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -gt $louds ]"
+louds=$(fake_count 'asked SetRelativeVolume')
 widget quieter
-wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -ge 2 ]"
+wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -gt $louds ]"
 echo "ok: the widget's buttons work the fake speaker"
 
 # the tile: the quick settings panel adds it, then a click is the tap. A tile may not start a service, so this is a short background call.
