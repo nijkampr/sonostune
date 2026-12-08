@@ -71,6 +71,8 @@ recover-item-trueplay = { $state ->
   }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = xx: the source ({ $label })
+# The group a rule made, in the list of what was put back.
+recover-item-group = xx: the group
 
 # { $other } is the name of a room. { $hint } is a whole sentence that says how to join the group by hand.
 recover-group-other = xx: { $room } was not put back in its group, because the device at { $other }'s old address is not { $other } any more. { $hint }
@@ -576,21 +578,27 @@ rule-times-same = xx: The start and the end of '{ $text }' are the same time, so
 # Keep "tv 22:00-07:00 Late": it is what to type.
 rule-needs-source = xx: A rule needs a source and a profile, like: tv 22:00-07:00 Late
 rule-needs-profile = xx: This rule has no profile. Add the name of one, like: tv 22:00-07:00 Late (sonostune profiles lists them).
+# Keep "any 06:55-07:30 +join Kitchen" and "+lead Kitchen, Office": they are what to type.
+rule-needs-room = xx: This rule has no room to join. Add the name of one, like: any 06:55-07:30 +join Kitchen
+rule-needs-rooms = xx: This rule has no rooms to group. Add the names, separated by commas, like: any 06:55-07:30 +lead Kitchen, Office
+# +regroup is what to type. It goes with tv rules only.
+rule-regroup-tv-only = xx: +regroup only goes with a tv rule, because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
+rule-join-tv = xx: A tv rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
 rule-no-tv = xx: this speaker has no TV input
 rule-no-line-in = xx: this speaker has no line-in
-# The rule in a sentence. { $trigger } is a key the program picks: tv, music, line-in or any. Keep the keys. { $profile } is the name of a profile.
+# The rule in a sentence. { $trigger } is a key the program picks: tv, music, line-in or any. Keep the keys. { $action } is what the rule does, made by the rule-action messages.
 rule-says = { $trigger ->
-    [tv] xx: when the TV is on, use { $profile }
-    [music] xx: when music is playing, use { $profile }
-    [line-in] xx: when the line-in is playing, use { $profile }
-   *[any] xx: always, use { $profile }
+    [tv] xx: when the TV is on, use { $action }
+    [music] xx: when music is playing, use { $action }
+    [line-in] xx: when the line-in is playing, use { $action }
+   *[any] xx: always, use { $action }
   }
 # The same with a time window. { $from } and { $to } are times like 22:00 and 07:00.
 rule-says-window = { $trigger ->
-    [tv] xx: when the TV is on, between { $from } and { $to }, use { $profile }
-    [music] xx: when music is playing, between { $from } and { $to }, use { $profile }
-    [line-in] xx: when the line-in is playing, between { $from } and { $to }, use { $profile }
-   *[any] xx: between { $from } and { $to }, use { $profile }
+    [tv] xx: when the TV is on, between { $from } and { $to }, use { $action }
+    [music] xx: when music is playing, between { $from } and { $to }, use { $action }
+    [line-in] xx: when the line-in is playing, between { $from } and { $to }, use { $action }
+   *[any] xx: between { $from } and { $to }, use { $action }
   }
 # Why a rule is in charge now. It fills "switched to ... because ...", so it has no full stop. { $trigger } is a key the program picks: keep the keys.
 rule-because = { $trigger ->
@@ -605,6 +613,13 @@ rule-because-window = { $trigger ->
     [line-in] xx: the line-in is playing, between { $from } and { $to }
    *[any] xx: it is between { $from } and { $to }
   }
+# What a rule does, after "when the TV is on, ...". { $profile } is the name of a profile. { $room } is a room name. { $rooms } is a list of room names.
+rule-action-profile = xx: use { $profile }
+rule-action-join = xx: join the group of { $room }
+rule-action-lead = xx: lead a group with { $rooms }
+# { $action } is one of the messages above.
+rule-action-and-regroup = xx: { $action }, and put the room back in its group when it ends
+rule-action-regroup = xx: put the room back in its group when it ends
 
 # Picking a favourite, playlist, server or item by number or name (src/domain/library.rs). { $noun } is a key the program picks: favourite, playlist, server or item. Keep the keys and translate only the text after them.
 # { $command } is a command to type, for example sonostune playlists.
@@ -809,6 +824,29 @@ auto-set-by-hand = xx: Set { $list } by hand, or run sonostune undo.
 # { $name } is the name of a setting, { $value } the value it had.
 setting-set-to = xx: { $name } to { $value }
 auto-put-back-done = xx: Put the sound back as it was before the automatic switch.
+
+# Rules that group rooms (src/app/rulegroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
+# { $rule } is the rule in a sentence. { $why } is a whole sentence that says what is wrong.
+auto-cant-group = xx: Can't group for the rule '{ $rule }': { $why } Change or remove that rule.
+auto-group-itself = xx: a rule can't group { $room } with itself.
+# { $wanted } is the name that was typed.
+auto-group-several = xx: two rooms are called '{ $wanted }'. Write the address or the id of the one you mean.
+auto-group-leads = xx: { $room } leads a group of its own, and moving it would take those rooms along. Take it out of its group first.
+auto-group-failed = xx: { $room } could not be grouped: the speaker didn't take it. Check that the rooms are on and on the same Wi-Fi.
+# { $because } is why the rule is in charge, made by the rule-because messages.
+auto-grouped = xx: Grouped by itself: { $room } now plays together with { $rooms } ({ $because }). It is put back when the rule ends.
+auto-group-already = xx: { $room } already plays together as the rule says. Nothing changed.
+auto-group-partly = xx: Couldn't move { $rooms } into the group. They stay as they were.
+auto-group-undone = xx: The rule is over: the group is put back as it was before.
+auto-group-theirs-alone = xx: The group was left alone, because it changed since: { $room } plays on its own now.
+auto-group-theirs = xx: The group was left alone, because it changed since: { $room } plays together with { $rooms } now.
+# { $hand } is whole sentences that say what to type to put the group back.
+auto-group-final-left = xx: Couldn't put the group back for { $room }. { $hand }
+auto-group-keep-trying = xx: Couldn't put the group back for { $room }. We keep trying; if it stays, check the Sonos app.
+# Putting a room back in the group Sonos took it out of when the TV started. { $level } is the volume.
+auto-regroup-theirs = xx: { $room } plays together with { $rooms } now, so it was not put back in its old group.
+auto-regrouped-follows = xx: The TV is off: { $room } is back with { $other }, at volume { $level }.
+auto-regrouped-leads = xx: The TV is off: { $room } is back with { $rooms }, at volume { $level }.
 auto-internal-error = xx: sonostune hit an internal error. The sound was put back; start automatic profiles again.
 # { $room } is the name of a room.
 auto-already-running = xx: Another sonostune is already running automatic profiles for { $room }. Close it, then try again.
@@ -926,6 +964,10 @@ note-held-source = xx: it was playing { $label }
 note-held-follows = xx: it played with { $room }
 # { $rooms } is a list of room names, for example "Den and Kitchen".
 note-held-leads = xx: { $rooms } played with it
+# Said when a note about a group a rule made is only reported.
+note-held-alone = xx: it played on its own
+# { $rooms } is a list of room names.
+note-held-ruled = xx: a rule had grouped it with { $rooms }
 # { $name } is the name of a setting and { $value } the value it had.
 note-held-setting = xx: { $name } was { $value }
 # What changed since a run, said when a note is only reported. { $now } is the volume now, { $used } the volume the run used and { $was } the volume before.
@@ -944,6 +986,7 @@ note-theirs-trueplay = { $now ->
 note-theirs-group-old = xx: the room is not in its group, but the note is too old to rejoin it
 # { $rooms } is a list of room names.
 note-theirs-grouped = xx: the room is grouped with { $rooms } now
+note-theirs-alone = xx: the room plays on its own now
 
 # What a comparison of two measurements says (src/domain/compare.rs). One idea per line; the lines are shown one under the other.
 compare-wobble-1 = xx: A band is a slice of the sound, from low to high.

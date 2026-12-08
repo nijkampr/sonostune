@@ -39,6 +39,7 @@ pub struct FakeSpeaker {
     fail_group_change: AtomicBool,
     /// Only joining fails; leaving works.
     fail_join: AtomicBool,
+    fail_leave_room: AtomicBool,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -176,6 +177,7 @@ impl FakeSpeaker {
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
             fail_join: AtomicBool::new(false),
+            fail_leave_room: AtomicBool::new(false),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -409,6 +411,10 @@ impl FakeSpeaker {
     /// Joining fails (this room and the rooms it joins for), leaving works.
     pub fn fail_join(&self, on: bool) {
         self.fail_join.store(on, Ordering::SeqCst)
+    }
+    /// Taking another room out of its group fails.
+    pub fn fail_leave_room(&self, on: bool) {
+        self.fail_leave_room.store(on, Ordering::SeqCst)
     }
     /// (volume, Trueplay) at the moment of each join, in order.
     pub fn joined_at(&self) -> Vec<(i64, Trueplay)> {
@@ -873,7 +879,19 @@ impl Speaker for FakeSpeaker {
                     s.grouped_with.push(room.room.clone())
                 }
             });
+        } else {
+            // it followed this room and follows another now
+            self.edit(|s| s.grouped_with.retain(|n| *n != room.room));
         }
+        Ok(())
+    }
+    fn leave_room(&self, room: &Player) -> R<()> {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
+            return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("{} leaves", room.uuid));
+        self.coordinators.lock().unwrap().remove(&room.uuid);
+        self.edit(|s| s.grouped_with.retain(|n| *n != room.room));
         Ok(())
     }
 }
@@ -1570,6 +1588,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
+    fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }
     fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
     fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
