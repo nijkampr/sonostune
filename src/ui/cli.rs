@@ -23,7 +23,7 @@ use crate::app::connect::{connect, connect_once, not_found, Connected};
 use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
-use crate::app::{auto, control, grouping, rooms, volume};
+use crate::app::{auto, control, grouping, rooms, share, volume};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
@@ -192,6 +192,16 @@ enum Cmd {
     /// List the profiles
     #[command(alias = "ls")]
     Profiles,
+    /// Turn a profile into a short text to send to someone, or to use on another computer or phone
+    Export { name: String },
+    /// Save a profile from a text made by export. It only saves: apply it with profile <name>
+    Import {
+        /// The text that starts with sonostune1:
+        text: String,
+        /// Save it under this name instead of the one it came with
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Put back the sound from before the last change
     Undo,
 
@@ -684,6 +694,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
         }
+        Cmd::Export { name } => println!("{}", share::export(&store, &name)?),
+        Cmd::Import { text, name } => println!("{}", share::import(import_room(room).as_ref().map(|s| s as &dyn Speaker), &store, &text, name.as_deref())?),
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
@@ -996,6 +1008,8 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Profile { name } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
         Cmd::Save { name } => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => json::profiles(&control::profiles(&store)),
+        Cmd::Export { name } => json::ok(&share::export(&store, &name)?),
+        Cmd::Import { text, name } => json::ok(&share::import(import_room(room).as_ref().map(|s| s as &dyn Speaker), &store, &text, name.as_deref())?),
         Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
@@ -1509,6 +1523,12 @@ fn json_volume(room: Option<&str>, store: &FileStore, value: Option<String>, way
         Some(l) => json::ok_in_group(&said, &l),
         None => json::ok(&said),
     })
+}
+
+/// The room to compare an imported profile with, when one can be found: without one, the import still works and
+/// just can't say what the room is missing. It reads only.
+fn import_room(room: Option<&str>) -> Option<UpnpSpeaker> {
+    speaker_without_recovery(room).ok()
 }
 
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
@@ -2210,7 +2230,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
+            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["now"], &["pause"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],

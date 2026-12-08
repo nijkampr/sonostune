@@ -13,7 +13,7 @@ What it does:
   - Trueplay on or off
   - the volume the speaker jumps to when the TV turns on
 - **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step. A volume change to a group of rooms keeps how loud every room was, and undo puts them all back.
-- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
+- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now. A profile can be shared as a short text (see "Sharing a profile").
 - **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this.
 - **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
 - **Play a file from this computer** on the speaker. It starts quickly because we serve it the way Sonos likes it.
@@ -179,6 +179,8 @@ sonostune film                a profile; also music, late and party
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
+sonostune export evening      the profile as a short text to send to someone
+sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
 
 sonostune watch               print each change of the TV audio format
@@ -508,6 +510,21 @@ The window shows the group in the volume section: the big slider is the whole gr
 Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
 
 On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
+
+## Sharing a profile
+
+A profile can travel as a short text, for the same sound on two computers or phones, or to give a tuning to a friend with the same speakers.
+
+```
+sonostune export evening
+sonostune import sonostune1:... 
+```
+
+`export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If you have a speaker on the network, it also says which settings the profile sets in that room and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
+
+In the window, the **profiles** part has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
+
+The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it. There is no QR code yet: the text is short enough to send as a message.
 
 ## Switching profiles by itself
 

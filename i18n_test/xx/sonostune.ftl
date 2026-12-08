@@ -2712,3 +2712,27 @@ window-clock-apply-now = xx: Apply now
 window-clock-skip = xx: Skip
 window-clock-over = xx: Its time is over.
 window-clock-dismiss = xx: Got it
+
+## Sharing a profile as a text (src/domain/share.rs, src/app/share.rs)
+
+share-not-ours = xx: That text isn't a sonostune profile. Copy the whole text that starts with sonostune1: and try again.
+share-newer = xx: That profile was made by a newer sonostune. Update sonostune, then try again.
+share-too-long = xx: That text is too long to be a profile. Copy just the profile text, from sonostune1: to the end, and try again.
+share-damaged = xx: That profile text is damaged or cut short. Ask for it again and copy all of it, then try again.
+share-empty = xx: That profile has no sound settings in it. Ask for a new copy and try again.
+# { $name } is the name of a profile.
+share-nothing-to-share = xx: There is nothing in '{ $name }' to share.
+share-needs-name = xx: That profile has no name this program can use. Give it one and import it again (with --name on the command line, or the name box in the window).
+share-name-taken = xx: You already have a profile called '{ $name }'. Import it again under another name (with --name on the command line, or the name box in the window).
+share-imported = xx: Saved '{ $name }'. It sets { $sets }. Apply it with: sonostune profile { $name }
+# { $sets } is a list like "Bass 3, Sub -2". { $skipped } is a list of settings this room doesn't have.
+share-imported-skipped = xx: Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: sonostune profile { $name }
+share-imported-nothing = xx: Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
+
+window-share-title = xx: share a profile (copies its text)
+window-share-tip = xx: Copy this profile as a text you can send to someone
+# { $name } is the name of a profile.
+window-share-copied = xx: Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
+window-share-paste-hint = xx: paste a shared profile
+window-share-name-hint = xx: name (if you want another)
+window-share-import = xx: import

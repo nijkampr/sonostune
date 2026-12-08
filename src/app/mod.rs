@@ -25,6 +25,7 @@ pub mod queue_edit;
 pub mod retry;
 pub mod recover;
 pub mod rooms;
+pub mod share;
 pub mod sleep;
 pub mod tuning;
 pub mod upnp_off;

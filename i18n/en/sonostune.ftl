@@ -2711,3 +2711,27 @@ window-clock-apply-now = Apply now
 window-clock-skip = Skip
 window-clock-over = Its time is over.
 window-clock-dismiss = Got it
+
+## Sharing a profile as a text (src/domain/share.rs, src/app/share.rs)
+
+share-not-ours = That text isn't a sonostune profile. Copy the whole text that starts with sonostune1: and try again.
+share-newer = That profile was made by a newer sonostune. Update sonostune, then try again.
+share-too-long = That text is too long to be a profile. Copy just the profile text, from sonostune1: to the end, and try again.
+share-damaged = That profile text is damaged or cut short. Ask for it again and copy all of it, then try again.
+share-empty = That profile has no sound settings in it. Ask for a new copy and try again.
+# { $name } is the name of a profile.
+share-nothing-to-share = There is nothing in '{ $name }' to share.
+share-needs-name = That profile has no name this program can use. Give it one and import it again (with --name on the command line, or the name box in the window).
+share-name-taken = You already have a profile called '{ $name }'. Import it again under another name (with --name on the command line, or the name box in the window).
+share-imported = Saved '{ $name }'. It sets { $sets }. Apply it with: sonostune profile { $name }
+# { $sets } is a list like "Bass 3, Sub -2". { $skipped } is a list of settings this room doesn't have.
+share-imported-skipped = Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: sonostune profile { $name }
+share-imported-nothing = Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
+
+window-share-title = share a profile (copies its text)
+window-share-tip = Copy this profile as a text you can send to someone
+# { $name } is the name of a profile.
+window-share-copied = Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
+window-share-paste-hint = paste a shared profile
+window-share-name-hint = name (if you want another)
+window-share-import = import

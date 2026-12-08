@@ -17,6 +17,7 @@ pub mod playqueue;
 pub mod profile;
 pub mod rooms;
 pub mod setting;
+pub mod share;
 pub mod sleep;
 pub mod state;
 pub mod strip;
