@@ -56,6 +56,17 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(_env: EnvUnowne
     sonostune::ui::gui::set_text_scale(scale);
 }
 
+/// Another app shared something (#41), passed on by MainActivity: a file ("file", with the content address) or a text. It is only kept,
+/// after a check, until a room is picked and the person says yes. Never logged: the address is the person's.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_shared<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, kind: JString<'a>, value: JString<'a>, name: JString<'a>, mime: JString<'a>) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        sonostune::app::incoming::receive(&kind.to_string(), &value.to_string(), &name.to_string(), &mime.to_string());
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// MainActivity.onDestroy calls this, so the Rust side knows to stop (winit does not pass the event on).
 #[no_mangle]
 pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {

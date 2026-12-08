@@ -54,9 +54,22 @@ fn the_update_notice_and_the_compare_note_say_everything_in_the_language() {
         let cli = u.cli_text("sonostune compare");
         assert!(marked(&cli) && cli.contains("sonostune compare"), "{cli}");
         let band = Band { hz: 100.0, on_db: -20.0, off_db: -20.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
-        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), file: None };
+        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), seat: String::new(), file: None };
         let note = software_note(&curve("98.1"), &curve("99.9")).unwrap();
         assert!(marked(&note), "{note}");
+    });
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn the_seat_messages_say_everything_in_the_language() {
+    use crate::domain::compare::Which;
+    in_language("xx", || {
+        let store = MemStore::default();
+        let e = crate::app::seats::seats(&store, Which::TrueplayOn).err().unwrap().to_string();
+        assert!(marked(&e) && e.contains("sonostune measure --seat"), "{e}");
+        let bad = crate::domain::seats::clean_name(" ").unwrap_err();
+        assert!(marked(&bad), "{bad}");
     });
 }
 
@@ -307,6 +320,48 @@ fn measuring_and_comparing_speak_the_language() {
         assert!(wobble_lines().iter().all(|l| marked(l)));
         assert!(marked(&Which::TrueplayOn.describe()));
         assert!(marked(&crate::app::grouping::tv_gone("Den")));
+    });
+}
+
+#[test]
+fn a_fade_says_what_it_did_in_the_language() {
+    use crate::app::fade::{fade, Opts, Pace};
+    use crate::app::fakes::{FakeSpeaker, MemStore};
+    use crate::domain::fade::Way;
+    use std::time::Duration;
+    struct Quick(bool);
+    impl Pace for Quick {
+        fn wait(&self, _: Duration) -> bool {
+            self.0
+        }
+    }
+    in_language("xx", || {
+        let o = |way| Opts { way, length: Duration::from_secs(300), to: None };
+        for (way, carry_on) in [(Way::In, true), (Way::Out, true), (Way::Out, false)] {
+            let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+            if way == Way::In {
+                sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+            }
+            let mut lines = Vec::new();
+            let done = fade(&sp, &store, &o(way), &Quick(carry_on), &mut |l| lines.push(l.to_string())).unwrap();
+            assert!(marked(&done.said), "{}", done.said);
+            assert!(lines.iter().all(|l| marked(l)), "{lines:?}");
+        }
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        assert!(marked(&fade(&sp, &store, &o(Way::In), &Quick(true), &mut |_| {}).unwrap_err().to_string()), "fade in on music");
+        assert!(marked(&crate::domain::fade::parse("soon").unwrap_err()));
+        assert!(marked(&crate::domain::fade::parse("0").unwrap_err()));
+        assert!(marked(&crate::domain::fade::parse("9h").unwrap_err()));
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 0);
+        assert!(marked(&fade(&sp, &store, &o(Way::Out), &Quick(true), &mut |_| {}).unwrap_err().to_string()));
+        assert!(marked(&fade(&sp, &store, &o(Way::In), &Quick(true), &mut |_| {}).unwrap_err().to_string()));
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.fail_buttons(true);
+        sp.ignore_stop(true);
+        let done = fade(&sp, &store, &o(Way::Out), &Quick(true), &mut |_| {}).unwrap();
+        assert!(marked(&done.said), "{}", done.said);
     });
 }
 
@@ -684,5 +739,53 @@ fn a_profile_for_a_while_says_everything_in_the_language() {
         assert!(marked(&crate::domain::hold::parse("soon").unwrap_err()));
         assert!(marked(&crate::domain::hold::parse("0").unwrap_err()));
         assert!(marked(&crate::domain::hold::parse("13h").unwrap_err()));
+    });
+}
+
+#[test]
+fn what_another_app_shared_says_everything_in_the_language() {
+    use crate::app::incoming::{accept, play, read_file, Files, Inbox};
+    use crate::app::fakes::{FakeHost, FakeWeb};
+    use crate::app::ports::Probe;
+    struct Phone(Option<Vec<u8>>);
+    impl Files for Phone {
+        fn open(&self, _uri: &str) -> Option<crate::app::incoming::Opened> {
+            self.0.clone().map(|b| crate::app::incoming::Opened { size: Some(b.len() as u64), reader: Box::new(std::io::Cursor::new(b)) })
+        }
+    }
+    in_language("xx", || {
+        for (kind, value) in [("video", "x"), ("text", ""), ("text", "no link here"), ("text", "https://open.spotify.com/track/1"), ("text", "https://s.example/a.html"), ("text", "https://u:p@s.example/a"), ("file", "file:///x")] {
+            assert!(marked(&accept(kind, value, "", "").unwrap_err().to_string()), "{kind} {value}");
+        }
+        assert!(marked(&read_file(&Phone(None), "content://x/1", 10).unwrap_err().to_string()));
+        assert!(marked(&read_file(&Phone(Some(vec![0; 11])), "content://x/1", 10).unwrap_err().to_string()));
+        {
+            struct Broken;
+            impl std::io::Read for Broken {
+                fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                    Err(std::io::ErrorKind::BrokenPipe.into())
+                }
+            }
+            struct Cut;
+            impl Files for Cut {
+                fn open(&self, _uri: &str) -> Option<crate::app::incoming::Opened> {
+                    Some(crate::app::incoming::Opened { size: Some(4), reader: Box::new(Broken) })
+                }
+            }
+            let file = accept("file", "content://x/1", "a.mp3", "").unwrap();
+            let cut = play(&FakeSpeaker::new(), &FakeHost::default(), &FakeWeb::default(), Some(&Cut), &file, &mut || {}).err().expect("a cut read");
+            assert!(marked(&cut.to_string()), "{cut}");
+        }
+        // the name given to a file that came without one
+        let Ok(crate::app::incoming::Thing::File { name, .. }) = accept("file", "content://x/1", "", "audio/mpeg") else { panic!("a file") };
+        assert!(marked(&name), "{name}");
+        let mut inbox = Inbox::default();
+        inbox.receive("text", "nothing", "", "");
+        assert!(marked(&inbox.take_notice().unwrap()));
+        // a page that only shows itself as one when the server is asked
+        let sp = FakeSpeaker::new();
+        let web = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html".into()), station: None });
+        let page = accept("text", "https://s.example/listen", "", "").unwrap();
+        assert!(marked(&play(&sp, &FakeHost::default(), &web, None, &page, &mut || {}).err().expect("a page").to_string()));
     });
 }

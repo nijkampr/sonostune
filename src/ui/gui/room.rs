@@ -27,6 +27,8 @@ use crate::domain::{Change, Kind, Setting, State, Value};
 use crate::i18n::msg;
 use crate::R;
 
+// one of these is sent per measurement, so the size of the biggest is of no concern
+#[allow(clippy::large_enum_variant)]
 enum Progress {
     Log(String),
     /// What a test without a change found, sent just before it ends.
@@ -813,7 +815,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), file: None }
     }
 
     #[test]

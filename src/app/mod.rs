@@ -17,6 +17,7 @@ pub mod dropoff;
 pub mod control;
 pub mod fast_volume;
 pub mod events;
+pub mod fade;
 pub mod player_guard;
 pub mod favourite;
 pub mod favourites;
@@ -27,6 +28,7 @@ pub mod library;
 pub mod line_in;
 pub mod live;
 pub mod grouping;
+pub mod incoming;
 pub mod history;
 pub mod hold;
 pub mod move_music;
@@ -56,6 +58,8 @@ pub mod compare;
 pub mod measure;
 #[cfg(feature = "measure")]
 pub mod picture;
+#[cfg(feature = "measure")]
+pub mod seats;
 #[cfg(feature = "measure")]
 pub mod update_notice;
 

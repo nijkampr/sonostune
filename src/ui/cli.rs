@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
@@ -324,6 +324,18 @@ enum Cmd {
         /// For a level (sub, surround, height, bass, treble): the two values to compare, like 0,4
         #[arg(long, value_name = "A,B", requires = "setting", allow_hyphen_values = true)]
         values: Option<String>,
+        /// Name the seat you measure at (like sofa), to compare seats later with: sonostune seats
+        #[arg(long, value_name = "NAME")]
+        seat: Option<String>,
+    },
+
+    /// Put the seats you measured side by side and say where they differ most. Reads saved files only: it never
+    /// touches a speaker or the microphone. Measure each seat with: sonostune measure --seat sofa
+    #[cfg(feature = "measure")]
+    Seats {
+        /// Compare the room itself (Trueplay off) instead of what you hear now (Trueplay on)
+        #[arg(long)]
+        room_only: bool,
     },
 
     /// Compare two saved measurements, for example before and after moving the sofa. Reads saved files only:
@@ -384,6 +396,18 @@ enum Cmd {
         /// Remove the note and put nothing back: the speaker stays as it is now
         #[arg(long)]
         forget: bool,
+    },
+    /// Change the volume slowly: "in" starts quiet and gets louder (waking up), "out" gets quieter and then pauses (winding down).
+    /// Give the length: 10m, 1h, 1h30m or 90 (minutes). Keep this open until it is done; Ctrl-C stops it and puts the volume back
+    Fade {
+        #[arg(value_enum)]
+        way: FadeWay,
+        // a minus sign stays a value, so our own message can explain it
+        #[arg(allow_negative_numbers = true)]
+        time: String,
+        /// For "in": how loud it gets to, 1 to 100. Without it, the volume the room has now
+        #[arg(long)]
+        to: Option<i64>,
     },
     /// A highest volume for a room: "ceiling 40" sets it, "ceiling off" takes it away, "ceiling" shows them, and "ceiling watch" keeps them (it stays running). Only works while sonostune runs. It only ever turns a volume down
     Ceiling {
@@ -924,9 +948,12 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Restore { file, yes } => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat)?
         }
+
+        #[cfg(feature = "measure")]
+        Cmd::Seats { room_only } => print!("{}", seats_text(&store, room_only, &paint)?),
 
         #[cfg(feature = "measure")]
         Cmd::Compare { before, after, room_only, explain } => {
@@ -989,6 +1016,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
         },
+        Cmd::Fade { way, time, to } => println!("{}", fade_cmd(room, way, &time, to, &store, false)?),
         Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
             Some(w) if w.eq_ignore_ascii_case("watch") => ceiling_watch(room, &store)?,
             Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
@@ -1330,6 +1358,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         }
         Cmd::Ungroup => json::ok(&grouping::ungroup(&speaker(room)?)?),
         Cmd::Move { to_room } => json::ok(&move_music_to(room, &to_room)?),
+        Cmd::Fade { way, time, to } => json::ok(&fade_cmd(room, way, &time, to, &store, true)?),
         Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
             Some(w) if w.eq_ignore_ascii_case("watch") => return Err(msg!("cli-json-not-that").into()),
             Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
@@ -1397,7 +1426,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
         Cmd::Events { .. } | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
-        Cmd::Measure { .. } => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Measure { .. } | Cmd::Seats { .. } => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
         Cmd::Spectrum { .. } => return Err(msg!("cli-json-not-that").into()),
     })
@@ -2227,6 +2256,43 @@ fn say_err(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
+/// Which way `fade` goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FadeWay {
+    In,
+    Out,
+}
+
+/// `fade`: change the volume slowly, in the foreground, until it is done or Ctrl-C. The volume is put back on every
+/// way out. Progress goes to stdout (stderr in JSON mode, which has the answer alone on stdout).
+fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<i64>, store: &FileStore, json: bool) -> R<String> {
+    use crate::app::fade::{fade, Opts, Waiting};
+    use crate::domain::fade::{self as plan, Way};
+    let length = plan::parse(time)?;
+    let sp = speaker(room)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    let command = format!("sonostune recover --room {}", crate::app::regroup::shell_word(&sp.player().room));
+    // without this handler a Ctrl-C would end the program with the volume half way: don't start then
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => say_err(&msg!("cli-fade-stopping")),
+        Signal::Waiting => say_err(&msg!("cli-fade-waiting")),
+        Signal::Quit => {
+            say_err(&msg!("cli-fade-quitting", command = command.as_str()));
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("cli-fade-no-ctrlc", why = e.to_string()).into());
+    }
+    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
+    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    if done.trouble {
+        return Err(done.said.into());
+    }
+    Ok(done.said)
+}
+
 /// `auto`: follow the rules in the foreground until Ctrl-C.
 fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let file = store.load_auto()?;
@@ -2580,6 +2646,7 @@ fn measure_cmd(
     picture: Option<PathBuf>,
     setting: Option<String>,
     values: Option<String>,
+    seat: Option<String>,
 ) -> R<()> {
     use std::io::{BufRead, Write};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -2618,6 +2685,8 @@ fn measure_cmd(
         None => Change::trueplay(),
         Some(key) => Change::parse(Setting::from_key(&key).ok_or_else(|| msg!("control-no-setting", key = key.as_str()))?, values.as_deref())?,
     };
+    // the name is read before the speaker is asked anything
+    let seat = seat.map(|s| crate::domain::seats::clean_name(&s)).transpose()?;
     // the noise is never started for nobody: with no one at a keyboard to say it is fine, the person has to say so up front
     ask_first(yes, std::io::stdin().is_terminal())?;
     let sp = speaker(room)?;
@@ -2629,7 +2698,7 @@ fn measure_cmd(
         let hint = if b.can_force { format!("\n{}", msg!("cli-measure-force")) } else { String::new() };
         return Err(format!("{}{hint}", b.why).into());
     }
-    let o = Opts { vol: volume, secs, pairs, force, ungroup, change, ..Opts::default() };
+    let o = Opts { vol: volume, secs, pairs, force, ungroup, change, seat: seat.clone().unwrap_or_default(), ..Opts::default() };
     let vol = measurement_volume(volume, st.volume);
     println!("{}", msg!("cli-measure-intro", secs = format!("{secs:.0}"), room = sp.player().room.as_str(), noise = format!("{:.0}", noise_seconds(&o)), vol = vol.to_string()));
     if ungroup && !st.grouped_with.is_empty() {
@@ -2641,6 +2710,10 @@ fn measure_cmd(
     }
     println!("{}", msg!("cli-measure-switching", kind = change.kind_key(), name = change.setting.name(), first = change.shown(change.first), second = change.shown(change.second)));
     println!("{}", msg!("cli-measure-restores", name = change.setting.name()));
+    // the walk to the seat: the person has the time between this line and Enter
+    if let Some(seat) = &seat {
+        println!("{}", msg!("cli-measure-seat", seat = seat.as_str()));
+    }
     if !yes && std::io::stdin().is_terminal() {
         print!("{} ", msg!("cli-measure-enter"));
         let _ = std::io::stdout().flush();
@@ -2689,6 +2762,9 @@ fn measure_cmd(
         }
     };
     print_curve(&c, paint);
+    if let Some(seat) = &seat {
+        println!("  {}\n", msg!("cli-measure-seat-saved", seat = seat.as_str(), next = format!("sonostune measure --seat {}", another_seat(seat)), compare = "sonostune seats"));
+    }
     Ok(())
 }
 
@@ -2834,6 +2910,85 @@ fn update_line(sp: &dyn crate::app::ports::Speaker, curves: &dyn crate::app::por
         return None;
     }
     crate::app::update_notice::check(sp, curves, store).map(|u| u.cli_text("sonostune compare"))
+}
+
+/// A name to show in the hint for the next seat: one that is not the seat just measured.
+#[cfg(feature = "measure")]
+fn another_seat(seat: &str) -> &'static str {
+    if seat.to_lowercase() == "desk" { "sofa" } else { "desk" }
+}
+
+/// What `sonostune seats` prints: the seats side by side and where they differ most. Only reads saved files.
+#[cfg(feature = "measure")]
+fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint: &Paint) -> R<String> {
+    use crate::domain::compare::Which;
+
+    let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
+    let found = crate::app::seats::seats(store, which)?;
+    let map = &found.map;
+    let hz = |hz: f64| if hz >= 1000.0 { format!("{:.1}k", hz / 1000.0) } else { format!("{hz:.0}") };
+    let mut s = format!("\n  {}   {}\n\n", paint.bold(&msg!("cli-seats-title")), paint.dim(&which.describe()));
+    for skip in &found.skipped {
+        s += &format!("  {skip}\n");
+    }
+    for c in &map.seats {
+        let file = c.file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| msg!("cli-compare-unnamed", when = c.when.to_string()));
+        s += &format!("  {}\n", msg!("cli-seats-line", name = c.seat.as_str(), vol = c.vol.to_string(), file = file));
+    }
+    if found.other_room > 0 {
+        s += &format!("  {}\n", msg!("seats-other-room", count = (found.other_room as i64)));
+    }
+    s += "\n";
+    let sentence = if map.nothing_in_common {
+        msg!("seats-no-bands")
+    } else if map.cannot_judge {
+        msg!("seats-cant-judge")
+    } else if let Some(w) = &map.widest {
+        let db = format!("{:.0}", w.db.max(1.0));
+        if (w.to_hz - w.from_hz).abs() < 1.0 {
+            msg!("seats-widest-one", hz = hz(w.from_hz), louder = w.louder.as_str(), quieter = w.quieter.as_str(), db = db)
+        } else {
+            msg!("seats-widest", from = hz(w.from_hz), to = hz(w.to_hz), louder = w.louder.as_str(), quieter = w.quieter.as_str(), db = db)
+        }
+    } else {
+        msg!("seats-none-differ")
+    };
+    s += &format!("  {sentence}\n");
+    if map.too_quiet > 0 {
+        s += &format!("  {}\n", msg!("seats-too-quiet", count = (map.too_quiet as i64)));
+    }
+    // a difference between seats may be the microphone or an update: said plainly, whatever was found
+    if map.mixed_mics {
+        s += &format!("  {}\n", msg!("seats-different-mic"));
+    }
+    if map.mixed_software {
+        s += &format!("  {}\n", msg!("seats-different-software"));
+    }
+    let differing: Vec<_> = map.rows.iter().filter(|r| r.differs).collect();
+    if !differing.is_empty() {
+        s += &format!("\n  {}\n\n", paint.dim(&msg!("cli-seats-table")));
+        let width = map.seats.iter().map(|c| c.seat.chars().count()).max().unwrap_or(0).max(7);
+        s += &format!("  {:>6}   ", "Hz");
+        for c in &map.seats {
+            s += &format!("{:>width$}  ", c.seat);
+        }
+        s += "\n";
+        for r in differing {
+            s += &format!("  {:>6}   ", hz(r.hz));
+            for l in &r.levels {
+                s += &format!("{l:>width$.1}  ");
+            }
+            s += "\n";
+        }
+    }
+    if map.widest.is_some() || map.cannot_judge {
+        s += "\n";
+        for line in crate::domain::compare::wobble_lines() {
+            s += &format!("  {}\n", paint.dim(&line));
+        }
+    }
+    s += "\n";
+    Ok(s)
 }
 
 /// What `sonostune compare` prints. Only reads saved files.
@@ -3009,7 +3164,7 @@ mod tests {
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
             &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
             #[cfg(feature = "measure")]
@@ -3256,7 +3411,7 @@ mod tests {
             change: crate::domain::Change::trueplay(),
             software: software.into(),
             room: room.into(),
-            file: None,
+            seat: String::new(), file: None,
         };
         store.save_curve(&c).unwrap()
     }
@@ -3310,6 +3465,156 @@ mod tests {
         assert!(!text.contains('\x1b'), "no colour codes when not on a terminal");
         let room = compare_text(&store, None, true, false, &Paint { on: false }).unwrap();
         assert!(room.contains("Trueplay off (the room itself)"), "{room}");
+    }
+
+    /// Save a seat measurement (a bump of `bass_db` at 63 Hz) and let `tweak` change it before it is saved.
+    #[cfg(feature = "measure")]
+    fn put_seat(store: &crate::app::fakes::MemStore, name: &str, when: u64, bass_db: f64, tweak: impl FnOnce(&mut crate::domain::measurement::Curve)) {
+        use crate::app::ports::CurveStore;
+        let mut c = store.load_curve(&saved_as(store, when, bass_db, "", "R")).unwrap();
+        c.seat = name.into();
+        c.when = when + 100;
+        tweak(&mut c);
+        store.save_curve(&c).unwrap();
+    }
+
+    #[cfg(feature = "measure")]
+    fn plain() -> Paint {
+        Paint { on: false }
+    }
+
+    /// The rows of the table in the text: the frequency and then a level per seat.
+    #[cfg(feature = "measure")]
+    fn table_rows(text: &str) -> Vec<Vec<String>> {
+        text.lines().map(|l| l.split_whitespace().map(str::to_string).collect::<Vec<_>>()).filter(|w| w.len() >= 3 && w.iter().all(|t| t.trim_end_matches('k').parse::<f64>().is_ok())).collect()
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn seats_show_side_by_side_and_name_where_they_differ_most() {
+        let store = crate::app::fakes::MemStore::default();
+        put_seat(&store, "Desk", 1, 0.0, |_| {});
+        put_seat(&store, "Sofa", 2, 6.0, |_| {});
+        let text = seats_text(&store, false, &plain()).unwrap();
+        assert!(text.contains("The seats differ most around 63 Hz: Sofa is 6 dB louder than Desk there."), "{text}");
+        assert_eq!(table_rows(&text), vec![vec!["63", "0.0", "6.0"]], "{text}");
+        assert!(!text.contains('\x1b'));
+        assert!(!text.contains("same microphone") && !text.contains("different speaker software"), "nothing to flag: {text}");
+        // one seat is not a map, and the error says what to do
+        let one = crate::app::fakes::MemStore::default();
+        put_seat(&one, "Desk", 1, 0.0, |_| {});
+        let e = seats_text(&one, false, &plain()).unwrap_err().to_string();
+        assert!(e.contains("sonostune measure --seat"), "{e}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn three_seats_have_every_level_on_the_scale_of_the_sentence() {
+        let store = crate::app::fakes::MemStore::default();
+        // Bed is 3 dB louder overall, which is not a difference of the seat; Sofa has 6 dB more bass
+        put_seat(&store, "Bed", 1, 0.0, |c| c.bands.iter_mut().for_each(|b| (b.on_db, b.off_db) = (b.on_db + 3.0, b.off_db + 3.0)));
+        put_seat(&store, "Desk", 2, 0.0, |_| {});
+        put_seat(&store, "Sofa", 3, 6.0, |_| {});
+        let text = seats_text(&store, false, &plain()).unwrap();
+        assert!(text.contains("Sofa is 6 dB louder than"), "{text}");
+        // only the bass row differs; the seats come in name order, each on the scale of the first (Bed)
+        assert_eq!(table_rows(&text), vec![vec!["63", "3.0", "3.0", "9.0"]], "{text}");
+        let header = text.lines().find(|l| l.contains("Bed") && l.contains("Desk") && l.contains("Sofa")).expect("a header with the seat names");
+        assert!(header.find("Bed") < header.find("Desk") && header.find("Desk") < header.find("Sofa"), "{header}");
+        // a seat's own line says its volume and file
+        assert_eq!(text.lines().filter(|l| l.contains("was measured at volume 12")).count(), 3, "{text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn seats_say_when_nothing_can_be_judged_or_a_band_was_too_quiet() {
+        let none = crate::app::fakes::MemStore::default();
+        for (name, when) in [("Desk", 1), ("Sofa", 2)] {
+            put_seat(&none, name, when, 6.0 * (when - 1) as f64, |c| c.bands.iter_mut().for_each(|b| b.ci_db = f64::NAN));
+        }
+        let text = seats_text(&none, false, &plain()).unwrap();
+        assert!(text.contains("older version") && text.contains("nothing could be judged"), "{text}");
+        assert!(!text.contains("differ most"), "no claim without a wobble: {text}");
+        assert!(table_rows(&text).is_empty(), "{text}");
+
+        let quiet = crate::app::fakes::MemStore::default();
+        put_seat(&quiet, "Desk", 1, 0.0, |_| {});
+        put_seat(&quiet, "Sofa", 2, 6.0, |c| c.bands.iter_mut().filter(|b| b.hz > 1000.0).for_each(|b| b.snr_db = 2.0));
+        let text = seats_text(&quiet, false, &plain()).unwrap();
+        assert!(text.contains("1 band was too quiet to judge"), "{text}");
+        assert!(text.contains("Sofa is 6 dB louder than Desk"), "the quiet band does not stop the others: {text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn seats_say_when_the_microphone_or_the_software_was_not_the_same() {
+        let store = crate::app::fakes::MemStore::default();
+        put_seat(&store, "Desk", 1, 0.0, |c| c.software = "98.1-83231".into());
+        put_seat(&store, "Sofa", 2, 6.0, |c| (c.mic, c.software) = ("Headset".into(), "99.9-12345".into()));
+        let text = seats_text(&store, false, &plain()).unwrap();
+        assert!(text.contains("not measured with the same microphone") && text.contains("may come from the microphone"), "{text}");
+        assert!(text.contains("different speaker software") && text.contains("update"), "{text}");
+        assert!(text.contains("Sofa is 6 dB louder"), "the result is still shown: {text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_next_seat_hint_has_a_real_name_in_it() {
+        assert_eq!(another_seat("sofa"), "desk");
+        assert_eq!(another_seat("Desk"), "sofa");
+        assert_eq!(another_seat("a b"), "desk");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_whole_seats_text_and_the_measure_hints_come_from_the_language_file() {
+        let store = crate::app::fakes::MemStore::default();
+        let wide = |c: &mut crate::domain::measurement::Curve| c.bands.iter_mut().filter(|b| b.hz <= 100.0).for_each(|b| (b.on_db, b.off_db) = (b.on_db + 6.0, b.off_db + 6.0));
+        put_seat(&store, "Cabin", 0, 0.0, |c| c.room = "OTHER".into());
+        put_seat(&store, "Desk", 1, 0.0, |c| c.software = "98.1-83231".into());
+        put_seat(&store, "Sofa", 2, 0.0, |c| {
+            wide(c);
+            c.mic = "Headset".into();
+            c.software = "99.9-12345".into();
+            c.bands.iter_mut().filter(|b| b.hz > 1000.0).for_each(|b| b.snr_db = 2.0);
+        });
+        let marked = |text: &str| -> Vec<String> { text.lines().filter(|l| !l.trim().is_empty()).filter(|l| !l.contains(" Hz") || l.contains("xx:")).filter(|l| !l.trim_start().starts_with("xx: ") && table_rows(l).is_empty()).map(str::to_string).collect() };
+        let text = crate::i18n::tests::in_language("xx", || seats_text(&store, false, &plain()).unwrap());
+        assert!(text.contains("xx: The seats differ most between 63 and 100 Hz"), "{text}");
+        assert!(text.contains("xx: 1 seat was measured in another room"), "{text}");
+        assert!(text.contains("xx: THE SEATS, SIDE BY SIDE") && text.contains("xx: 1 band was too quiet"), "{text}");
+        let unmarked = marked(&text);
+        // what is left is the header of the table (the seat names), not a message
+        assert!(unmarked.iter().all(|l| l.contains("Desk") && l.contains("Sofa")), "{unmarked:?}");
+        // one band wide
+        let one = crate::app::fakes::MemStore::default();
+        put_seat(&one, "Desk", 1, 0.0, |_| {});
+        put_seat(&one, "Sofa", 2, 6.0, |_| {});
+        let single = crate::i18n::tests::in_language("xx", || seats_text(&one, true, &plain()).unwrap());
+        assert!(single.contains("xx: The seats differ most around 63 Hz"), "{single}");
+        // no seats: the error and the other messages
+        let said = crate::i18n::tests::in_language("xx", || {
+            let e = seats_text(&crate::app::fakes::MemStore::default(), false, &plain()).unwrap_err().to_string();
+            [e, msg!("seat-bad-name", max = 40, command = "x"), msg!("cli-measure-seat", seat = "Sofa"), msg!("cli-measure-seat-saved", seat = "Sofa", next = "sonostune measure --seat desk", compare = "sonostune seats"), msg!("seats-no-bands"), msg!("seats-cant-judge"), msg!("seats-none-differ")]
+        });
+        for m in &said {
+            assert!(m.starts_with("xx: "), "{m}");
+        }
+        assert!(said[3].contains("sonostune measure --seat desk") && !said[3].contains('<'), "{}", said[3]);
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_seat_flag_and_the_seats_command_parse() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+        let Ok(Some(Cmd::Measure { seat, .. })) = parse(&["measure", "--seat", "sofa left"]) else { panic!("should parse") };
+        assert_eq!(seat.as_deref(), Some("sofa left"));
+        let Ok(Some(Cmd::Measure { seat, .. })) = parse(&["measure"]) else { panic!("should parse") };
+        assert_eq!(seat, None);
+        assert!(matches!(parse(&["seats"]), Ok(Some(Cmd::Seats { room_only: false }))));
+        assert!(matches!(parse(&["seats", "--room-only"]), Ok(Some(Cmd::Seats { room_only: true }))));
+        // a seat name that is empty is refused before anything is asked of the speaker
+        assert!(crate::domain::seats::clean_name("  ").is_err());
     }
 
     #[cfg(feature = "measure")]
