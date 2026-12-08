@@ -15,7 +15,7 @@ use std::thread;
 use eframe::egui;
 
 use super::panel::direct;
-use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::adapters::upnp::UpnpServers;
 use crate::app::library::{self as music, Children, Started, Target};
 use crate::app::ports::Servers;
@@ -178,7 +178,9 @@ impl Music {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-music"), Some(mono(msg!("window-music-on-network"))));
+        if !folded(ui, "music", &msg!("window-section-music"), Some(mono(msg!("window-music-on-network")))) {
+            return;
+        }
         if let Some(p) = &self.problem {
             ui.label(mono_sized(p, 10.5).color(PAPER));
         }

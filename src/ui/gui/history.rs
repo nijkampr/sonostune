@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, section, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{mono, mono_sized, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::app::history as hist;
 use crate::domain::history::{self, Entry};
 use crate::i18n::msg;
@@ -145,8 +145,11 @@ impl History {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        if !folded(ui, "history", &msg!("window-history"), None) {
+            return;
+        }
+        // only a part that is open is on the screen: the worker reads for it then
         self.shown.drawn();
-        section(ui, &msg!("window-history"), None);
         let Some(kept) = &self.kept else {
             ui.label(mono(msg!("window-history-reading")));
             return;

@@ -319,7 +319,8 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         }
     }
     let room_s = room.as_str();
-    let shown = |n: Option<i64>| n.map_or_else(|| msg!("fade-volume-unknown"), |n| n.to_string());
+    // the messages pick their sentence by this key (see the fade-* messages), so a volume that can't be read is never shown as a word
+    let shown = |n: Option<i64>| n.map_or_else(|| "unknown".to_string(), |n| n.to_string());
     let mut said = Vec::new();
     if music_left {
         said.push(msg!("fade-music-left", room = room_s, now = shown(volume(sp).ok()), command = format!("sonostune recover --room {}", super::regroup::shell_word(room_s))));
@@ -411,6 +412,28 @@ mod tests {
 
     fn loudest(sp: &FakeSpeaker) -> i64 {
         *sp.volumes_written().iter().max().unwrap()
+    }
+
+    #[test]
+    fn a_volume_that_could_not_be_read_is_never_shown_as_a_word_in_a_sentence() {
+        let (room, command) = ("Den", "sonostune recover --room Den");
+        let unread = [
+            msg!("fade-stopped-left", room = room, now = "unknown"),
+            msg!("fade-by-hand", room = room, now = "unknown"),
+            msg!("fade-failed-left", room = room, now = "unknown"),
+            msg!("fade-internal-left", room = room, now = "unknown"),
+        ];
+        for said in unread {
+            assert!(!said.contains("unknown") && said.contains("could not be read") && said.contains("Sonos app"), "{said}");
+        }
+        for said in [msg!("fade-stopped-left", room = room, now = "20"), msg!("fade-by-hand", room = room, now = "20"), msg!("fade-failed-left", room = room, now = "20"), msg!("fade-internal-left", room = room, now = "20")] {
+            assert!(said.contains("20") && !said.contains("could not be read"), "a volume that is known is said: {said}");
+        }
+        let said = msg!("fade-not-back", room = room, now = "unknown", was = 20, command = command);
+        assert!(!said.contains("unknown") && said.contains("could not be read") && said.contains(command), "{said}");
+        let said = msg!("fade-music-left", room = room, now = "unknown", command = command);
+        assert!(!said.contains("unknown") && said.contains("could not be read") && said.contains(command), "{said}");
+        assert!(msg!("fade-music-left", room = room, now = "20", command = command).contains("left at 20"));
     }
 
     #[test]

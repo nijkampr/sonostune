@@ -18,7 +18,12 @@ pub fn not_found_text() -> String {
 
 /// Nothing answered on the network: the `no_speaker` error, with `not_found_text` as its text.
 pub fn not_found() -> Box<dyn std::error::Error + Send + Sync> {
-    Box::new(Searched(not_found_text()))
+    let text = not_found_text();
+    // a phone is told one likely cause; a computer gets the sentence and the checklist, which a window shows apart
+    Box::new(match super::find::nothing_found_text() {
+        Some(why) => Searched { text, short: why, details: None },
+        None => Searched { text, short: msg!("connect-none-found-short"), details: Some(msg!("connect-none-found-details")) },
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -202,6 +207,19 @@ mod tests {
 
     fn p(room: &str, uuid: &str, ip: &str) -> Player {
         Player { address: ip.into(), uuid: uuid.into(), room: room.into() }
+    }
+
+    #[test]
+    fn a_search_that_found_nothing_keeps_its_sentence_apart_from_its_checklist() {
+        use crate::app::coded::Searched;
+        let e = not_found();
+        let s = e.downcast_ref::<Searched>().expect("typed, so the window can tell it from any other failure");
+        assert_eq!(s.short, "We could not find a Sonos speaker on this network.");
+        let details = s.details.as_deref().expect("a computer gets the checklist");
+        assert!(details.contains("ufw") && !s.short.contains("ufw"), "the technical part is only in the details");
+        // the command line and --json still get all of it, in the same order
+        assert_eq!(e.to_string(), format!("{}\n{}", s.short, details));
+        assert_eq!(code_of(&*e), Code::NoSpeaker);
     }
 
     #[test]
