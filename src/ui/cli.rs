@@ -110,7 +110,11 @@ enum Cmd {
     },
 
     /// Print one line for each change on the speaker: volume, mute, play state, track, source, group and TV audio format. With --json, one line of JSON each, for scripts. Ctrl-C stops it
-    Events,
+    Events {
+        /// Start with the current value of every kind of change, marked "initial"
+        #[arg(long)]
+        initial: bool,
+    },
 
     /// Volume, 0 to 100 (no number: show it). In a group of rooms it sets the whole group and keeps the balance
     #[command(alias = "vol")]
@@ -478,14 +482,14 @@ pub fn main() {
     };
     let room = cli.room.clone();
     // `events` keeps running and prints a line per change, so it takes --json itself
-    if cli.json && !matches!(cli.command, Some(Cmd::Events)) {
+    if cli.json && !matches!(cli.command, Some(Cmd::Events { .. })) {
         return main_json(cli.command, room.as_deref());
     }
     match cli.command {
         None | Some(Cmd::Window) => open_window(room),
         Some(cmd) => {
-            if cli.json {
-                events_json(room.as_deref());
+            if let (true, Cmd::Events { initial }) = (cli.json, &cmd) {
+                events_json(room.as_deref(), *initial);
             } else if let Err(e) = run(cmd, room.as_deref()) {
                 eprintln!("{}", failure_lines(&*e));
                 std::process::exit(1);
@@ -664,7 +668,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             })?;
         }
 
-        Cmd::Events => events_cmd(room, false)?,
+        Cmd::Events { initial } => events_cmd(room, false, initial)?,
 
         Cmd::Volume { value, room_only, level_all } => volume_cmd(room, &store, value, volume_way(room_only, level_all))?,
         Cmd::Bass { value } => setting(room, &store, Setting::Bass, value)?,
@@ -930,9 +934,9 @@ fn json_panic_hook() {
 }
 
 /// `events --json`: a line of JSON for each change; a failure is the error object, as for every other command.
-fn events_json(room: Option<&str>) {
+fn events_json(room: Option<&str>, initial: bool) {
     json_panic_hook();
-    if let Err(e) = events_cmd(room, true) {
+    if let Err(e) = events_cmd(room, true, initial) {
         say_line(&json::error_from(code_of(&*e), &e.to_string()));
         std::process::exit(1);
     }
@@ -955,6 +959,12 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
             std::process::exit(1);
         }
     }
+}
+
+/// One line on stdout, flushed. False when nobody reads it any more (a closed pipe).
+fn try_say_line(line: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|_| out.flush()).is_ok()
 }
 
 /// One line on stdout. A reader that went away (a closed pipe, `| head -0`) is its own business: no panic, no second message.
@@ -1098,7 +1108,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
-        Cmd::Events | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Events { .. } | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
         Cmd::Measure { .. } => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
@@ -1616,13 +1626,15 @@ fn change_text(c: &Change) -> String {
 }
 
 /// `events`: say each change until Ctrl-C. Reads only; nothing on the speaker changes. In JSON mode stdout holds
-/// nothing but the JSON lines (the note about live updates goes to stderr).
-fn events_cmd(room: Option<&str>, json: bool) -> R<()> {
+/// nothing but the JSON lines (the note about live updates goes to stderr). Every line is flushed at once. A
+/// closed pipe (`| head -1`) or a signal ends it with exit code 0 after telling the speaker we are done.
+fn events_cmd(room: Option<&str>, json: bool, initial: bool) -> R<()> {
     let sp = speaker(room)?;
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
-    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): the speaker is told we are done before it ends
+    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): the speaker is told we are done before it ends.
+    // A second press quits at once; the speaker's subscription then lapses on its own.
     if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
         Signal::Stopping | Signal::Waiting => eprintln!("\n{}", msg!("cli-events-stopping")),
         Signal::Quit => {
@@ -1633,24 +1645,26 @@ fn events_cmd(room: Option<&str>, json: bool) -> R<()> {
         return Err(msg!("cli-auto-no-ctrlc", why = e.to_string()).into());
     }
     let name = sp.player().room.clone();
-    if !json {
-        println!("{}", msg!("cli-events-start", room = clean_text(&name)));
+    if !json && !try_say_line(&msg!("cli-events-start", room = clean_text(&name))) {
+        return Ok(());
     }
     let t0 = Instant::now();
+    let prefix = ours(&sp);
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
+    let plan = events::Plan { tick: Duration::from_millis(250), fast: Duration::from_secs(2), gap: Duration::from_millis(250), initial };
     events::run(
         &sp,
+        prefix.as_deref(),
         &mut watcher,
         &stop,
-        Duration::from_millis(250),
-        Duration::from_secs(2),
-        &mut |c| {
+        plan,
+        &mut |c, first| {
             if json {
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-                say_line(&json::event(&name, at, &c));
+                try_say_line(&json::event(&name, at, c, first))
             } else {
                 let s = t0.elapsed().as_secs();
-                say_line(&format!("  {}", msg!("cli-events-line", time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), what = change_text(&c))));
+                try_say_line(&format!("  {}", msg!("cli-events-line", time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), what = change_text(c))))
             }
         },
         &mut |note| eprintln!("{note}"),

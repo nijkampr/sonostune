@@ -518,10 +518,12 @@ struct Event {
     room: String,
     /// When we saw it, in seconds since 1 January 1970 (UTC).
     at: u64,
+    /// True on the lines `--initial` starts with: how things are, not a change.
+    initial: bool,
 }
 
 /// `events`: one line for one change. Only the fields named here: nothing from the speaker's notices.
-pub fn event(room: &str, at: u64, change: &Change) -> String {
+pub fn event(room: &str, at: u64, change: &Change, initial: bool) -> String {
     let what = match change {
         Change::Volume(v) => What::Volume { volume: *v },
         Change::Muted(m) => What::Mute { muted: *m },
@@ -531,7 +533,7 @@ pub fn event(room: &str, at: u64, change: &Change) -> String {
         Change::Group(rooms) => What::Group { with: rooms.iter().map(|r| text(r)).collect() },
         Change::Format(f) => What::Format { code: f.code(), name: f.name(), family: family_word(f.family()) },
     };
-    line(Event { what, room: text(room), at })
+    line(Event { what, room: text(room), at, initial })
 }
 
 // ------------------------------------------------------------------ lists
@@ -918,15 +920,15 @@ mod tests {
             (Change::Format(AudioFormat(59)), "format", &["code", "name", "family"]),
         ];
         for (change, kind, fields) in all {
-            let line = event("Living", 1_796_718_000, &change);
+            let line = event("Living", 1_796_718_000, &change, false);
             assert!(!line.contains('\n'), "one line: {line}");
             let v: serde_json::Value = serde_json::from_str(&line).unwrap();
             let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
             keys.sort();
-            let mut want: Vec<&str> = ["version", "event", "room", "at"].iter().chain(fields.iter()).copied().collect();
+            let mut want: Vec<&str> = ["version", "event", "room", "at", "initial"].iter().chain(fields.iter()).copied().collect();
             want.sort();
             assert_eq!(keys, want, "{line}");
-            assert_eq!((v["version"].as_i64(), v["event"].as_str(), v["room"].as_str(), v["at"].as_u64()), (Some(1), Some(kind), Some("Living"), Some(1_796_718_000)));
+            assert_eq!((v["version"].as_i64(), v["event"].as_str(), v["room"].as_str(), v["at"].as_u64(), v["initial"].as_bool()), (Some(1), Some(kind), Some("Living"), Some(1_796_718_000), Some(false)));
             // the README row for this kind names exactly these fields
             let row = readme.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_else(|| panic!("README has no row for {kind}"));
             for f in fields {
@@ -936,9 +938,17 @@ mod tests {
     }
 
     #[test]
+    fn an_initial_line_says_so_and_a_change_does_not() {
+        use crate::app::events::Change;
+        let v = |initial| -> serde_json::Value { serde_json::from_str(&event("Living", 1, &Change::Volume(3), initial)).unwrap() };
+        assert_eq!(v(true)["initial"], true);
+        assert_eq!(v(false)["initial"], false);
+    }
+
+    #[test]
     fn a_change_line_has_the_values_and_cleans_text() {
         use crate::app::events::Change;
-        let v = |c: Change| -> serde_json::Value { serde_json::from_str(&event("Li\u{202e}ving", 5, &c)).unwrap() };
+        let v = |c: Change| -> serde_json::Value { serde_json::from_str(&event("Li\u{202e}ving", 5, &c, false)).unwrap() };
         let t = v(Change::Track { title: "So\u{1b}ng".into(), artist: "".into(), album: "".into() });
         assert_eq!((t["title"].as_str(), t["artist"].is_null(), t["album"].is_null(), t["room"].as_str()), (Some("Song"), true, true, Some("Living")));
         assert_eq!(v(Change::State(Play::Busy))["state"], "starting");
@@ -946,7 +956,7 @@ mod tests {
         let f = v(Change::Format(crate::domain::AudioFormat(61)));
         assert_eq!((f["code"].as_i64(), f["family"].as_str()), (Some(61), Some("atmos")));
         assert_eq!(v(Change::Source(Source::Following("RINCON_1".into())))["source"], "other_room");
-        assert!(!event("Living", 1, &Change::Source(Source::Following("RINCON_SECRET".into()))).contains("RINCON"), "no room id in the line");
+        assert!(!event("Living", 1, &Change::Source(Source::Following("RINCON_SECRET".into())), false).contains("RINCON"), "no room id in the line");
     }
 
     /// The shape every failure has, whatever went wrong: these three fields, all with words in them, and a code from the closed set.

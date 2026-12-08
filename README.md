@@ -182,7 +182,7 @@ sonostune profiles            list them
 sonostune undo                put back the sound from before the last change
 
 sonostune watch               print each change of the TV audio format
-sonostune events              print a line for each change: volume, mute, play state, track, source, group, TV format
+sonostune events              print a line for each change (--initial: how things are now first): volume, mute, play state, track, source, group, TV format
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
 sonostune group Kitchen       this room plays together with Kitchen
@@ -641,13 +641,13 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 
 ```
 $ sonostune --room Living --json events
-{"version":1,"event":"volume","volume":34,"room":"Living","at":1796718000}
-{"version":1,"event":"track","title":"Song","artist":"Band","album":null,"room":"Living","at":1796718012}
+{"version":1,"event":"volume","volume":34,"room":"Living","at":1796718000,"initial":false}
+{"version":1,"event":"track","title":"Song","artist":"Band","album":null,"room":"Living","at":1796718012,"initial":false}
 ```
 
-Without `--json` you get one short sentence per change, with how long it has been since you started. It prints nothing for what is true when it starts: ask `status` or `now` for that. It only reads. Nothing on the speaker changes, and it opens no port beyond the one [live updates](#live-updates) already use. When the speaker's notices can't reach this computer it checks every 2 seconds instead and says so on stderr, so the lines still come, a little later. Ctrl-C tells the speaker we are done and ends it. If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
+Without `--json` you get one short sentence per change, with how long it has been since you started. It prints nothing for what is true when it starts, unless you add `--initial`: then it first prints the current value of every kind (one line each, `"initial": true`), and after that only changes. Without it, ask `status` or `now` for how things are. It only reads. Nothing on the speaker changes, and it opens no port beyond the one [live updates](#live-updates) already use. When the speaker's notices can't reach this computer it checks every 2 seconds instead and says so on stderr, so the lines still come, a little later. Ctrl-C tells the speaker we are done and ends it. If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
 
-The speaker's notices are only used as a nudge to read again. Their text is never printed or kept, so what an account or a service puts in a notice can't reach your script. Every line has `event`, `room`, `at` (whole seconds since 1 January 1970, UTC) and `version`. The rest depends on `event`:
+The speaker's notices are only used as a nudge to read again. Their text is never printed or kept, so what an account or a service puts in a notice can't reach your script. Every line has `event`, `room`, `at`, `initial` and `version`. `at` is when sonostune saw the change, in whole seconds since 1 January 1970 (UTC), not when it happened on the speaker (a change can be seen up to 2 seconds late when live updates are blocked, and a quick run of changes can be one line each, read together). `initial` is `true` only on the lines `--initial` starts with. The rest depends on `event`:
 
 | `event` | When | Other fields |
 | --- | --- | --- |
@@ -659,7 +659,7 @@ The speaker's notices are only used as a nudge to read again. Their text is neve
 | `group` | The room joined or left a group, or the group changed | `with`: the names of the other rooms, sorted, empty when it plays alone |
 | `format` | The TV audio format changed (only a speaker with a TV input) | `code`, `name`, `family` (`atmos`, `dolby`, `pcm`, `silent` or `other`) |
 
-One reading can give several lines, always in this order: `group`, `source`, `play_state`, `track`, `volume`, `mute`, `format`. The address of what plays is left out on purpose, because a stream address can carry an account key. The volume is this room's own, not the group's.
+The speaker is read at most 4 times a second, so a burst of changes becomes a few lines, not hundreds. A read that fails is tried again until it works, so a change is not lost. One reading can give several lines, always in this order: `group`, `source`, `play_state`, `track`, `volume`, `mute`, `format`. Every line is flushed as soon as it is written, so `sonostune --json events | while read line` sees it at once. When the program reading the output goes away (`| head -1`), or you press Ctrl-C once (or the terminal closes, or the process gets SIGTERM), it tells the speaker we are done and exits with code 0. A second Ctrl-C quits at once with code 130 and does not tell the speaker; the speaker then drops the subscription by itself, within about ten minutes. A file played from this computer shows as `file`. If sonostune can't tell which address belongs to this computer (for example when the computer has no usable network address), it shows as `stream`. The address of what plays is left out on purpose, because a stream address can carry an account key. The volume is this room's own, not the group's.
 
 **Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
 
