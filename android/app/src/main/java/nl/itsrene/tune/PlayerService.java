@@ -15,6 +15,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.IBinder;
+import android.view.KeyEvent;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
@@ -126,6 +127,12 @@ public class PlayerService extends Service {
                 keyPressed(MediaMap.direction(direction));
             }
         });
+        // Android sends a media key (the play key, the headset button) to the session it takes for the media button
+        // session, and with none set it goes nowhere: so name this service as the receiver (the same as androidx's
+        // MediaButtonReceiver). The flags are deprecated and ignored on new systems, and cost nothing on old ones.
+        session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        // mutable: the system fills the key into the intent when it sends it
+        session.setMediaButtonReceiver(PendingIntent.getForegroundService(this, 0, new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, PlayerService.class), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         session.setActive(true);
         ContextCompat.registerReceiver(this, screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON), ContextCompat.RECEIVER_NOT_EXPORTED);
     }
@@ -143,6 +150,14 @@ public class PlayerService extends Service {
         ServiceCompat.startForeground(this, NOTIFICATION, build(current), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         if (ACTION_STOP.equals(action)) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (Intent.ACTION_MEDIA_BUTTON.equals(action)) {
+            // a media key that came in as an intent: hand it to the session, which calls the callbacks above
+            KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class);
+            if (key != null) {
+                session.getController().dispatchMediaButtonEvent(key);
+            }
             return START_NOT_STICKY;
         }
         request(action);
