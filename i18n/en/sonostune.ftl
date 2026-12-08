@@ -1020,8 +1020,8 @@ alarm-removed = removed alarm { $id } ({ $time }, { $days })
 alarm-none = There is no alarm { $id }. Run sonostune alarm list to see the alarms.
 # Comparing two saved measurements (src/app/compare.rs). { $skips } is lines about files that were skipped, each ending with a new line, or nothing. { $count } is a whole number.
 compare-need-two = { $count ->
-    [one] { $skips }There is { $count } saved measurement, and comparing needs two. Make another one with: sonostune measure
-   *[other] { $skips }There are { $count } saved measurements, and comparing needs two. Make another one with: sonostune measure
+    [one] { $skips }There is { $count } saved Trueplay measurement, and comparing needs two. Make another one with: sonostune measure
+   *[other] { $skips }There are { $count } saved Trueplay measurements, and comparing needs two. Make another one with: sonostune measure
   }
 
 # { $name } is the name of a setting. { $command } is a command to type. Keep it exactly as it is.

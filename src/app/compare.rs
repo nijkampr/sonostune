@@ -95,6 +95,17 @@ mod tests {
     }
 
     #[test]
+    fn only_measurements_of_other_settings_count_as_none() {
+        let store = MemStore::default();
+        for when in [1, 2] {
+            let other = Curve { change: crate::domain::Change::levels(crate::domain::Setting::Sub, 0, 4).unwrap(), ..curve(when, 0.0) };
+            store.save_curve(&other).unwrap();
+        }
+        let e = compare_saved(&store, None, Which::TrueplayOn).err().expect("needs two").to_string();
+        assert!(e.contains("There are 0 saved Trueplay measurements, and comparing needs two") && e.contains("sonostune measure"), "{e}");
+    }
+
+    #[test]
     fn the_newest_is_compared_with_the_one_before_it() {
         let store = MemStore::default();
         for (when, bass) in [(1, 0.0), (2, 0.0), (3, 4.0)] {
@@ -135,10 +146,10 @@ mod tests {
     fn fewer_than_two_says_how_to_make_one() {
         let store = MemStore::default();
         let none = compare_saved(&store, None, Which::TrueplayOn).err().unwrap().to_string();
-        assert!(none.contains("0 saved measurements") && none.contains("sonostune measure"), "{none}");
+        assert!(none.contains("0 saved Trueplay measurements") && none.contains("sonostune measure"), "{none}");
         store.save_curve(&curve(1, 0.0)).unwrap();
         let one = compare_saved(&store, None, Which::TrueplayOn).err().unwrap().to_string();
-        assert!(one.contains("1 saved measurement,") && one.contains("sonostune measure"), "{one}");
+        assert!(one.contains("1 saved Trueplay measurement,") && one.contains("sonostune measure"), "{one}");
     }
 
     #[test]
