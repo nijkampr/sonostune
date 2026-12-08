@@ -211,6 +211,8 @@ adb shell cmd statusbar expand-settings
 wait_for 60 "the tile read the speaker when the panel opened" sh -c "adb logcat -d -s sonostune | grep -q 'tile: read took'"
 adb shell cmd statusbar click-tile "$TILE" || fail "could not tap the tile"
 wait_for 60 "the tile's tap paused the fake speaker" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused ]"
+# the tile logs after its read that follows the press, a moment after the fake saw Pause
+wait_for 30 "the tile logged how long its call took" sh -c "adb logcat -d -s sonostune | grep -q 'tile: pause took'"
 adb logcat -d -s sonostune > "$OUT/logcat-tile.txt"
 grep 'tile: ' "$OUT/logcat-tile.txt"
 grep -q 'tile: pause took' "$OUT/logcat-tile.txt" || fail "the tile did not log how long its call took"
