@@ -51,6 +51,8 @@ const MAX_PROFILES: usize = 200;
 const MAX_PINS: usize = 100;
 const MAX_RULES: usize = 500;
 const MAX_TEXT: usize = 120;
+/// A rule can name several rooms, so it gets more room than a name does.
+pub const MAX_RULE_LINE: usize = 1000;
 
 /// What hardware a room had, so a restore can tell a room that lost its sub from another speaker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -148,13 +150,39 @@ pub struct Backup {
     pub rooms: Vec<RoomEntry>,
     pub profiles: Vec<(String, Sound)>,
     pub alarms: Vec<AlarmEntry>,
-    pub pins: Vec<String>,
+    /// None when they could not be read: a restore leaves the pinned rooms alone then.
+    pub pins: Option<Vec<String>>,
     pub rules: Option<RulesEntry>,
 }
 
 /// A line value with nothing in it that could break a line or a file: no control characters, bounded.
 fn plain(s: &str) -> String {
     clean_text(s).chars().take(MAX_TEXT).collect()
+}
+
+/// The same for a rule, which is never cut (a cut rule is a different rule): the caller checks the length first.
+fn plain_rule(s: &str) -> String {
+    clean_text(s)
+}
+
+/// Can this alarm be written to a backup and read back? The speaker's own words only, and only the characters they
+/// use, because they go back to the speaker as they are. One check for both ways, so a file that is written can be read.
+pub fn alarm_ok(a: &AlarmEntry) -> bool {
+    let word = |s: &str| !s.is_empty() && s.len() <= 24 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b',' | b'-'));
+    !plain(&a.room).is_empty()
+        && plain(&a.room) == a.room
+        && TimeOfDay::parse(&a.start).is_some()
+        && TimeOfDay::parse(&a.duration).is_some()
+        && word(&a.recurrence)
+        && !matches!(Recurrence::from_speaker(&a.recurrence), Recurrence::Other(_))
+        && word(&a.play_mode)
+        && a.volume.parse::<u8>().is_ok_and(|v| v <= 100)
+        && matches!(a.include_linked.as_str(), "0" | "1")
+}
+
+/// Can this rule line be kept whole?
+pub fn rule_fits(line: &str) -> bool {
+    plain_rule(line).chars().count() <= MAX_RULE_LINE
 }
 
 /// The text of the file.
@@ -185,16 +213,16 @@ pub fn encode(b: &Backup) -> String {
             plain(&a.play_mode), plain(&a.volume), plain(&a.include_linked), if a.chime { "yes" } else { "no" }, plain(&a.plays)
         ));
     }
-    if !b.pins.is_empty() {
+    if let Some(pins) = &b.pins {
         t.push_str("\n[pins]\n");
-        for p in &b.pins {
+        for p in pins {
             t.push_str(&format!("pin = {}\n", plain(p)));
         }
     }
     if let Some(r) = &b.rules {
         t.push_str(&format!("\n[rules]\nswitch = {}\n", if r.on { "on" } else { "off" }));
         for l in &r.lines {
-            t.push_str(&format!("rule = {}\n", plain(l)));
+            t.push_str(&format!("rule = {}\n", plain_rule(l)));
         }
     }
     t.push_str("\nend\n");
@@ -256,7 +284,10 @@ pub fn decode(text: &str) -> Result<Backup, String> {
                 "room" => Section::Room(RoomEntry { id: String::new(), name: String::new(), model: String::new(), has: Has::default(), settings: Vec::new(), group: Grouping::Alone }),
                 "profile" => Section::Profile(None, Vec::new()),
                 "alarm" => Section::Alarm(AlarmEntry { room: String::new(), start: String::new(), duration: String::new(), recurrence: String::new(), enabled: true, play_mode: "NORMAL".into(), volume: "20".into(), include_linked: "0".into(), chime: false, plays: String::new() }),
-                "pins" => Section::Pins,
+                "pins" => {
+                    b.pins = Some(Vec::new());
+                    Section::Pins
+                }
                 "rules" => {
                     b.rules = Some(RulesEntry::default());
                     Section::Rules
@@ -266,7 +297,7 @@ pub fn decode(text: &str) -> Result<Backup, String> {
             continue;
         }
         let (key, value) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or_else(bad)?;
-        if value.chars().count() > MAX_TEXT {
+        if value.chars().count() > if key == "rule" { MAX_RULE_LINE } else { MAX_TEXT } {
             return Err(bad());
         }
         match &mut section {
@@ -309,10 +340,11 @@ pub fn decode(text: &str) -> Result<Backup, String> {
             },
             Section::Pins => {
                 if key == "pin" {
-                    if b.pins.len() >= MAX_PINS || value.is_empty() {
+                    let pins = b.pins.get_or_insert_with(Vec::new);
+                    if pins.len() >= MAX_PINS || value.is_empty() {
                         return Err(bad());
                     }
-                    b.pins.push(value.into());
+                    pins.push(value.into());
                 }
             }
             Section::Rules => {
@@ -365,17 +397,7 @@ fn close(b: &mut Backup, section: Section) -> Result<(), ()> {
             b.profiles.push((name, sound));
         }
         Section::Alarm(a) => {
-            // the speaker's own words, and only the characters they use: they go back to the speaker as they are
-            let word = |s: &str| !s.is_empty() && s.len() <= 24 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b',' | b'-'));
-            let ok = !a.room.is_empty()
-                && TimeOfDay::parse(&a.start).is_some()
-                && TimeOfDay::parse(&a.duration).is_some()
-                && word(&a.recurrence)
-                && !matches!(Recurrence::from_speaker(&a.recurrence), Recurrence::Other(_))
-                && word(&a.play_mode)
-                && a.volume.parse::<u8>().is_ok_and(|v| v <= 100)
-                && matches!(a.include_linked.as_str(), "0" | "1");
-            if !ok || b.alarms.len() >= MAX_ALARMS {
+            if !alarm_ok(&a) || b.alarms.len() >= MAX_ALARMS {
                 return Err(());
             }
             b.alarms.push(a);
@@ -406,7 +428,7 @@ mod tests {
             ],
             profiles: vec![("evening".into(), vec![(Setting::Bass, Value::Level(2))])],
             alarms: vec![AlarmEntry { room: "RINCON_L".into(), start: "07:30:00".into(), duration: "01:00:00".into(), recurrence: "WEEKDAYS".into(), enabled: true, play_mode: "NORMAL".into(), volume: "25".into(), include_linked: "0".into(), chime: true, plays: String::new() }],
-            pins: vec!["Kitchen".into()],
+            pins: Some(vec!["Kitchen".into()]),
             rules: Some(RulesEntry { on: true, lines: vec!["tv 22:00-07:00 late".into()] }),
         }
     }
@@ -563,11 +585,50 @@ end
     fn names_with_line_breaks_or_marks_cannot_break_the_file() {
         let mut b = small();
         b.rooms[0].name = "Living\nroom\u{202e}[room]".into();
-        b.pins = vec!["a\r\nend".into()];
+        b.pins = Some(vec!["a\r\nend".into()]);
         let again = decode(&encode(&b)).unwrap();
         assert_eq!(again.rooms[0].name, "Livingroom[room]");
-        assert_eq!(again.pins, ["aend"]);
+        assert_eq!(again.pins.unwrap(), ["aend"]);
         assert_eq!(again.rooms.len(), 2);
+    }
+
+    #[test]
+    fn no_pins_and_pins_that_could_not_be_read_are_not_the_same() {
+        let mut b = small();
+        b.pins = Some(Vec::new());
+        assert_eq!(decode(&encode(&b)).unwrap().pins, Some(Vec::new()));
+        b.pins = None;
+        assert!(!encode(&b).contains("[pins]"));
+        assert_eq!(decode(&encode(&b)).unwrap().pins, None);
+    }
+
+    #[test]
+    fn a_long_rule_is_kept_whole_and_one_too_long_is_a_problem_not_a_cut() {
+        let long = format!("any 06:55-07:30 +lead {}", (0..12).map(|i| format!("Room number {i}")).collect::<Vec<_>>().join(", "));
+        assert!(long.chars().count() > MAX_TEXT && rule_fits(&long));
+        let mut b = small();
+        b.rules = Some(RulesEntry { on: false, lines: vec![long.clone()] });
+        assert_eq!(decode(&encode(&b)).unwrap().rules.unwrap().lines, [long]);
+        assert!(!rule_fits(&"x".repeat(MAX_RULE_LINE + 1)));
+    }
+
+    #[test]
+    fn the_alarm_check_is_the_one_both_ways_use() {
+        let mut a = small().alarms[0].clone();
+        assert!(alarm_ok(&a));
+        for bad in [
+            AlarmEntry { volume: String::new(), ..a.clone() },
+            AlarmEntry { duration: String::new(), ..a.clone() },
+            AlarmEntry { play_mode: "SHUFFLE NO REPEAT".into(), ..a.clone() },
+            AlarmEntry { include_linked: String::new(), ..a.clone() },
+            AlarmEntry { recurrence: "SOMETIMES".into(), ..a.clone() },
+            AlarmEntry { room: String::new(), ..a.clone() },
+            AlarmEntry { room: "RIN\nCON".into(), ..a.clone() },
+        ] {
+            assert!(!alarm_ok(&bad), "{bad:?}");
+        }
+        a.volume = "100".into();
+        assert!(alarm_ok(&a));
     }
 
     #[test]

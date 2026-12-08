@@ -451,7 +451,7 @@ fn backup_and_restore_say_everything_in_the_language() {
         let (l, k, store) = (FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc"), FakeSpeaker::with_player(player("Attic", "RINCON_A")).with_model("Sonos One"), MemStore::default());
         l.put_alarm(Alarm { id: "1".into(), ..Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_D", 20) });
         l.set_coordinator("RINCON_A", "RINCON_D");
-        store.save_profile("late", &vec![(Setting::Bass, crate::domain::Value::Level(1))]).unwrap();
+        store.save_profile("mine", &vec![(Setting::Bass, crate::domain::Value::Level(1))]).unwrap();
         store.save_pins(&["Den".to_string()]).unwrap();
         let taken = take(&[&l, &k], &l, &store, 1).unwrap();
         let (l2, other, store2) = (FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc"), FakeSpeaker::with_player(player("Attic", "RINCON_A")).with_model("Sonos Five"), MemStore::default());

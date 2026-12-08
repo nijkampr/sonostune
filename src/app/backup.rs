@@ -38,7 +38,8 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
     let mut groups_ok = true;
     for sp in rooms {
         let p = sp.player();
-        let name = clean_text(&p.room);
+        // a room with no name we can show is still a room: its id stands for it
+        let name = Some(clean_text(&p.room)).filter(|n| !n.is_empty()).unwrap_or_else(|| clean_text(&p.uuid));
         let st = match sp.read() {
             Ok(st) => st,
             Err(_) => {
@@ -72,6 +73,11 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
     let mut names = store.saved_profiles();
     names.sort();
     for name in names {
+        // a name the file could not hold and read back (a profile file written by hand) is left out and said
+        if crate::domain::profile::check_name(&name).is_err() {
+            problems.push(msg!("backup-profile-unread", name = clean_text(&name)));
+            continue;
+        }
         match store.load_profile(&name) {
             Ok(Some(sound)) => b.profiles.push((name, sound.into_iter().filter(|(s, _)| *s != Setting::TvVolume).collect())),
             _ => problems.push(msg!("backup-profile-unread", name = name)),
@@ -89,7 +95,7 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
                 let chime = a.program_uri == CHIME;
                 // the music of an alarm is only kept as words: its description can hold account data
                 let plays = if chime { String::new() } else { clean_text(&a.plays()) };
-                b.alarms.push(AlarmEntry {
+                let entry = AlarmEntry {
                     room: a.room_uuid.clone(),
                     start: a.start.clone(),
                     duration: a.duration.clone(),
@@ -100,7 +106,13 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
                     include_linked: a.include_linked.clone(),
                     chime,
                     plays,
-                });
+                };
+                // an alarm that the file could not hold and read back is not written
+                if backup::alarm_ok(&entry) {
+                    b.alarms.push(entry);
+                } else {
+                    odd += 1;
+                }
             }
             if odd > 0 {
                 problems.push(msg!("backup-alarms-odd", count = (odd as i64)));
@@ -109,11 +121,19 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
         Err(_) => problems.push(msg!("backup-alarms-unread")),
     }
     match store.load_pins() {
-        Ok(pins) => b.pins = pins,
+        Ok(pins) => b.pins = Some(pins),
         Err(_) => problems.push(msg!("backup-pins-unread")),
     }
     match store.load_auto() {
-        Ok(file) => b.rules = Some(RulesEntry::of(&file)),
+        Ok(file) => {
+            let rules = RulesEntry::of(&file);
+            // a rule is never cut to fit: one that is too long to keep whole is left out with the rest
+            if rules.lines.iter().all(|l| backup::rule_fits(l)) {
+                b.rules = Some(rules);
+            } else {
+                problems.push(msg!("backup-rules-unread"));
+            }
+        }
         Err(_) => problems.push(msg!("backup-rules-unread")),
     }
     Ok(Taken { backup: b, problems })
@@ -126,7 +146,10 @@ pub fn is_default(path: &Path) -> bool {
 
 /// Write a backup to a new file. A file that is already there is never replaced.
 pub fn save(files: &dyn BackupFiles, path: &Path, b: &Backup) -> R<()> {
-    files.write_new(path, &backup::encode(b))
+    let text = backup::encode(b);
+    // a file that could not be read back is never written
+    backup::decode(&text)?;
+    files.write_new(path, &text)
 }
 
 /// Read a backup file. Nothing is changed.
@@ -180,7 +203,11 @@ impl Step {
                 }
             }
             Step::Pins { to, .. } => msg!("backup-line-pins", rooms = if to.is_empty() { msg!("backup-none") } else { list_comma(to) }),
-            Step::Rules { to, old } => msg!("backup-line-rules", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
+            Step::Rules { to, old } => match (to.on != old.on, to.on) {
+                (false, _) => msg!("backup-line-rules", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
+                (true, true) => msg!("backup-line-rules-on", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
+                (true, false) => msg!("backup-line-rules-off", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
+            },
             Step::Join { name, lead_name, .. } => msg!("backup-line-join", room = name.as_str(), lead = lead_name.as_str()),
             Step::Leave { name, .. } => msg!("backup-line-leave", room = name.as_str()),
         }
@@ -239,8 +266,11 @@ impl Plan {
             lines.push(a.clone());
         }
         lines.extend(self.warnings.iter().cloned());
-        if self.steps.is_empty() {
+        // "nothing to change" only when nothing was left out either
+        if self.steps.is_empty() && self.skipped.is_empty() && self.alarms_unplaced.is_empty() && self.warnings.is_empty() && self.left_out.is_empty() {
             lines.push(msg!("backup-nothing-to-change"));
+        } else if self.steps.is_empty() {
+            lines.push(msg!("backup-nothing-else-to-change"));
         }
         lines.push(msg!("backup-no-tuning"));
         lines.join("\n")
@@ -338,10 +368,13 @@ fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store) {
             Err(_) => plan.warnings.push(msg!("backup-profile-unchecked", name = name.as_str())),
         }
     }
-    match store.load_pins() {
-        Ok(old) if old != b.pins => plan.steps.push(Step::Pins { to: b.pins.clone(), old }),
-        Ok(_) => {}
-        Err(_) => plan.warnings.push(msg!("backup-pins-unchecked")),
+    // pins that were not read for the backup are left alone, never read as "no pins"
+    if let Some(pins) = &b.pins {
+        match store.load_pins() {
+            Ok(old) if old != *pins => plan.steps.push(Step::Pins { to: pins.clone(), old }),
+            Ok(_) => {}
+            Err(_) => plan.warnings.push(msg!("backup-pins-unchecked")),
+        }
     }
     if let Some(rules) = &b.rules {
         match store.load_auto() {
@@ -383,6 +416,8 @@ fn plan_groups(plan: &mut Plan, rooms: &[&dyn Speaker], here: &[(usize, &RoomEnt
             Grouping::Follows(_) => {}
         }
     }
+    // leaving first: a room that still follows another group is not joined to a new one
+    moves.sort_by_key(|m| matches!(m, Step::Join { .. }));
     plan.steps.extend(moves);
 }
 
@@ -462,21 +497,24 @@ enum Undo {
 pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store) -> Report {
     let mut report = Report::default();
     let mut log: Vec<(String, Undo)> = Vec::new();
-    // a room's sound before the first write, so `undo` can put it back too
-    let mut kept: Vec<usize> = Vec::new();
+    // a room's sound read fresh before the first write to it (the preview may be minutes old): `undo` and the
+    // put-back use it. A room that can't be read is put back to what the plan saw.
+    let mut fresh: Vec<(usize, Option<crate::domain::State>)> = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
         let said = step.words();
         let outcome: R<Undo> = (|| match step {
             Step::Set { room, setting, from, to, .. } => {
                 let sp = room_at(rooms, *room)?;
-                if !kept.contains(room) {
-                    kept.push(*room);
-                    if let Ok(st) = sp.read() {
+                if !fresh.iter().any(|(r, _)| r == room) {
+                    let st = sp.read().ok();
+                    if let Some(st) = &st {
                         super::control::keep_undo(store, &sp.player().uuid, Some(&st.sound()));
                     }
+                    fresh.push((*room, st));
                 }
+                let before = fresh.iter().find(|(r, _)| r == room).and_then(|(_, st)| st.as_ref()).and_then(|st| st.value(*setting)).unwrap_or(*from);
                 sp.write(*setting, *to)?;
-                Ok(Undo::Set { room: *room, setting: *setting, from: *from })
+                Ok(Undo::Set { room: *room, setting: *setting, from: before })
             }
             Step::Alarm { alarm, .. } => Ok(Undo::Alarm(clock.create(alarm)?)),
             Step::Profile { name, sound, old } => {
@@ -829,12 +867,112 @@ mod tests {
         store.fail_auto_loads.store(true, std::sync::atomic::Ordering::SeqCst);
         let taken = take(&[&l, &k], &l, &store, 1).unwrap();
         assert_eq!(taken.problems.len(), 4, "{:?}", taken.problems);
-        assert!(taken.backup.rooms.iter().all(|r| r.group == Grouping::Unknown) && taken.backup.rules.is_none() && taken.backup.pins.is_empty());
+        assert!(taken.backup.rooms.iter().all(|r| r.group == Grouping::Unknown) && taken.backup.rules.is_none() && taken.backup.pins.is_none());
         // a restore of that, onto rooms that are grouped now, leaves the groups alone
         let (l2, k2) = (living(), kitchen());
         l2.set_coordinator("RINCON_K", "RINCON_L");
         let p = plan(&decode(&encode(&taken.backup)).unwrap(), &[&l2, &k2], &l2, &MemStore::default());
         assert!(!p.text().contains("leaves its group") && !p.text().contains("joins"), "{}", p.text());
+        // and pins that could not be read are not "no pins": the pins a person has now stay
+        let keep = MemStore::default();
+        keep.save_pins(&["Den".to_string()]).unwrap();
+        keep.save_auto(&AutoFile::from_text("switch on\nany 21:00-23:00 late")).unwrap();
+        let p = plan(&decode(&encode(&taken.backup)).unwrap(), &[&l2, &k2], &l2, &keep);
+        assert!(!p.text().contains("Pinned rooms") && !p.text().contains("Automatic rules"), "{}", p.text());
+        assert!(apply(&p, &[&l2, &k2], &l2, &keep).is_ok());
+        assert_eq!(keep.load_pins().unwrap(), ["Den"]);
+        assert_eq!(keep.load_auto().unwrap().rules.len(), 1);
+    }
+
+    #[test]
+    fn what_a_real_speaker_can_send_never_makes_a_file_that_cannot_be_read() {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        // an alarm with an empty volume, and one with a word the file can't hold
+        l.put_alarm(Alarm { volume: String::new(), ..alarm_at(7, 0, "RINCON_L", 20) });
+        l.put_alarm(Alarm { id: "6".into(), play_mode: "SHUFFLE NOREPEAT".into(), ..alarm_at(8, 0, "RINCON_L", 20) });
+        l.put_alarm(Alarm { id: "7".into(), ..alarm_at(9, 0, "RINCON_L", 20) });
+        // a rule that names many rooms, longer than a name may be
+        let long = format!("any 06:55-07:30 +lead {}", (0..12).map(|i| format!("Room number {i}")).collect::<Vec<_>>().join(", "));
+        assert!(long.chars().count() > 150);
+        store.save_auto(&AutoFile::from_text(&long)).unwrap();
+        // a room with no name
+        let nameless = FakeSpeaker::with_player(player("", "RINCON_Z"));
+        let taken = take(&[&l, &k, &nameless], &l, &store, 9).unwrap();
+        let text = encode(&taken.backup);
+        let again = decode(&text).expect("what take writes can be read");
+        assert_eq!(again, taken.backup);
+        assert_eq!(taken.backup.alarms.len(), 1, "only the alarm the file can hold");
+        assert!(taken.problems.iter().any(|p| p.contains("left out of the backup: 2")), "{:?}", taken.problems);
+        assert_eq!(again.rules.unwrap().lines[0], AutoFile::from_text(&long).rules[0].to_line(), "the rule is whole");
+        assert_eq!(again.rooms[2].name, "RINCON_Z");
+        // and a backup that could not be read back is never written
+        let files = MemFiles::default();
+        let mut broken = taken.backup.clone();
+        broken.alarms[0].volume = "loud".into();
+        assert!(save(&files, Path::new("b.txt"), &broken).is_err());
+        assert!(files.get("b.txt").is_none());
+    }
+
+    #[test]
+    fn a_profile_with_a_name_the_file_cannot_hold_is_left_out_and_said() {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        store.save_profile("film", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        store.save_profile("fine one", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        assert_eq!(taken.backup.profiles.len(), 1);
+        assert!(taken.problems[0].contains("'film'"), "{:?}", taken.problems);
+        assert!(decode(&encode(&taken.backup)).is_ok());
+    }
+
+    #[test]
+    fn nothing_to_change_is_not_said_when_rooms_were_skipped() {
+        let (b, store) = made();
+        let l = living();
+        let p = plan(&b, &[&l], &l, &store);
+        let text = p.text();
+        assert!(text.contains("Kitchen: not on the network now"), "{text}");
+        assert!(!text.contains("Everything is already as it is"), "{text}");
+    }
+
+    #[test]
+    fn turning_the_automatic_rules_on_is_said_in_the_preview() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        store.save_auto(&AutoFile::from_text("switch off\ntv 22:00-07:00 late")).unwrap();
+        let p = plan(&b, &[&l, &k], &l, &store);
+        assert!(p.text().contains("switch automatic profiles on") && p.text().contains("by themselves"), "{}", p.text());
+        let store2 = MemStore::default();
+        store2.save_auto(&AutoFile::from_text("switch on\ntv 22:00-07:00 late")).unwrap();
+        let q = plan(&b, &[&l, &k], &l, &store2);
+        assert!(!q.text().contains("switch automatic profiles"), "{}", q.text());
+    }
+
+    #[test]
+    fn rooms_leave_their_group_before_others_join() {
+        let mut b = made().0;
+        // the living room and the kitchen swap places: the kitchen leads and the living room follows it
+        b.rooms[0].group = Grouping::Follows("RINCON_K".into());
+        b.rooms[1].group = Grouping::Alone;
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        l.set_coordinator("RINCON_K", "RINCON_L");
+        let p = plan(&b, &[&l, &k], &l, &store);
+        let text = p.text();
+        let (leave, join) = (text.find("Kitchen leaves its group").unwrap(), text.find("Living room joins Kitchen").unwrap());
+        assert!(leave < join, "{text}");
+    }
+
+    #[test]
+    fn a_room_changed_since_the_preview_is_put_back_to_what_it_was_when_the_write_began() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        // someone turns the kitchen's bass up while the dialog is open
+        k.edit(|s| s.bass = 9);
+        k.fail_writes_of(Setting::Treble);
+        let report = apply(&p, &rooms, &l, &store);
+        assert!(!report.is_ok());
+        assert_eq!(k.state().bass, 9, "put back to what it was when the write began, not to what the preview saw");
     }
 
     #[test]
