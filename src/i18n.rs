@@ -141,6 +141,49 @@ pub mod tests {
         }
     }
 
+    /// Load `language` from `assets` the way the program does and check that it is really in use and that
+    /// every message English has is in its own file and not only found through the English behind it. A file
+    /// with a broken message loads (the loader only logs the error) but the message is missing.
+    fn check(assets: &dyn I18nAssets, language: &str) {
+        let loader = build(assets, language);
+        assert_eq!(loader.current_language().to_string(), language, "{language} is not loaded");
+        for id in ids(&english()) {
+            let first = std::cell::Cell::new(true);
+            let found = std::cell::Cell::new(false);
+            loader.with_bundles_mut(|bundle| {
+                if first.replace(false) {
+                    found.set(bundle.has_message(&id));
+                }
+            });
+            assert!(found.get(), "{language} has no working message {id}");
+        }
+    }
+
+    #[test]
+    fn every_shipped_language_loads_and_has_every_message() {
+        let mut languages: Vec<String> = Words::iter().filter_map(|f| f.split_once('/').map(|(l, _)| l.to_string())).collect();
+        languages.sort();
+        languages.dedup();
+        assert!(languages.contains(&"en".to_string()), "{languages:?}");
+        for language in languages {
+            check(&Words, &language);
+        }
+    }
+
+    #[test]
+    fn the_made_up_language_loads_the_same_way() {
+        check(&AssetsMultiplexor::new([Box::new(MadeUp) as Box<dyn I18nAssets + Send + Sync>, Box::new(Words)]), "xx");
+    }
+
+    #[test]
+    fn a_broken_message_is_caught_by_the_check() {
+        #[derive(RustEmbed)]
+        #[folder = "i18n_broken/"]
+        struct Broken;
+        let assets = AssetsMultiplexor::new([Box::new(Broken) as Box<dyn I18nAssets + Send + Sync>, Box::new(Words)]);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&assets, "yy"))).is_err());
+    }
+
     #[test]
     fn the_made_up_language_has_every_message_english_has() {
         let made_up = String::from_utf8(MadeUp::get("xx/sonostune.ftl").unwrap().data.to_vec()).unwrap();
