@@ -46,11 +46,14 @@ impl Network for UpnpNetwork {
     }
 
     fn house(&self, address: &str) -> R<Vec<Player>> {
-        match house_within(address, ASK_ONE) {
-            Ok(rooms) if !rooms.is_empty() => Ok(rooms),
-            Err(e) if is_off(&*e) => Err(e),
-            // no layout from there: at least the room itself
-            _ => self.resolve(address).map(|p| vec![p]),
+        self.house_within(address, ASK_ONE)
+    }
+
+    fn house_within(&self, address: &str, within: Duration) -> R<Vec<Player>> {
+        // the room layout only: no layout, or an empty one, is an error and never a house of one room
+        match house_within(address, within.min(ASK_ONE)) {
+            Ok(rooms) if rooms.is_empty() => Err(msg!("upnp-no-layout").into()),
+            other => other,
         }
     }
 }

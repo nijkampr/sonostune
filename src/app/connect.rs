@@ -4,6 +4,7 @@ use super::coded::{Code, Coded, Searched};
 use super::ports::{Network, NotASpeaker, Store};
 use super::rooms;
 use super::upnp_off::is_off;
+use std::time::{Duration, Instant};
 use crate::domain::player::{choose, looks_like_address, Choice};
 use crate::domain::Player;
 use crate::i18n::{list_comma, msg};
@@ -54,9 +55,14 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         // found, but its UPnP switch is off: that is its own message, not "no speaker answered"
         let p = net.resolve(w).map_err(|e| if is_off(&*e) { e } else { Coded::boxed(Code::NoSpeaker, no_answer(w, &*e)) })?;
         remember(&p);
-        // one address gives the whole house: keep every room, so the next start can ask them before any search
-        if let Ok(house) = net.house(w) {
-            store.remember_house(&house);
+        // One address gives the whole house: keep every room, so the next start can ask them before any search.
+        // A one-off `--room <address>` is not a new default and must not replace the house we keep, unless it
+        // is a room of that house (or there is none yet).
+        let kept = store.remembered_house();
+        if make_default || kept.is_empty() || kept.iter().any(|k| k.uuid == p.uuid) {
+            if let Ok(house) = net.house(w) {
+                keep_house(store, &house);
+            }
         }
         return Ok(Connected::Ready(p));
     }
@@ -75,13 +81,11 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         }
     }
     // the rooms we kept are asked before any search: no multicast, so it works where a search does not
-    let found = match from_remembered(net, store) {
+    let found = match from_remembered(net, store, wanted, ASK_KEPT_BUDGET) {
         Some(house) => house,
         None => net.find()?,
     };
-    if !found.is_empty() {
-        store.remember_house(&found);
-    }
+    keep_house(store, &found);
     match choose(found, wanted, last.as_ref().map(|p| p.uuid.as_str())) {
         Choice::Use(p) => {
             remember(&p);
@@ -105,9 +109,45 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
     }
 }
 
-/// The whole house, from the first of the rooms we kept that still answers. At most a few are asked.
-fn from_remembered(net: &dyn Network, store: &dyn Store) -> Option<Vec<Player>> {
-    store.remembered_house().iter().take(3).find_map(|p| net.house(&p.address).ok().filter(|h| !h.is_empty()))
+/// The most time asking the rooms we kept may take, in all, before the search starts.
+const ASK_KEPT_BUDGET: Duration = Duration::from_secs(3);
+
+/// The whole house, from the first of the rooms we kept that still answers (at most a few are asked, in no more than
+/// `budget` in all). An answer counts only when it is the same household: it has a room we kept (by id). Another
+/// house at an old address (a new network, a neighbour's) is ignored. With a room asked for by name, the answer must
+/// have that room too, else the search runs.
+fn from_remembered(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, budget: Duration) -> Option<Vec<Player>> {
+    let kept = store.remembered_house();
+    let end = Instant::now() + budget;
+    for k in kept.iter().take(3) {
+        let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        let Ok(house) = net.house_within(&k.address, left) else { continue };
+        let same_household = house.iter().any(|p| kept.iter().any(|k| k.uuid == p.uuid));
+        let has_wanted = wanted.is_none_or(|w| house.iter().any(|p| p.room.eq_ignore_ascii_case(w) || p.uuid == w || p.address == w));
+        if same_household && has_wanted {
+            return Some(house);
+        }
+    }
+    None
+}
+
+/// Is the room we kept still at its address? The room as it answers now, None when nothing answers there in
+/// `within`, or another speaker does: one tap on a kept room must not start a session with the wrong speaker.
+pub fn confirm_kept(net: &dyn Network, kept: &Player, within: Duration) -> Option<Player> {
+    net.house_within(&kept.address, within).ok()?.into_iter().find(|p| p.uuid == kept.uuid)
+}
+
+/// Keep the rooms of a house we found. Nothing to keep, or one room that would replace a bigger list that has it (a
+/// layout read that came back short), changes nothing.
+fn keep_house(store: &dyn Store, house: &[Player]) {
+    if house.is_empty() {
+        return;
+    }
+    let kept = store.remembered_house();
+    if house.len() == 1 && kept.len() > 1 && kept.iter().any(|k| k.uuid == house[0].uuid) {
+        return;
+    }
+    store.remember_house(house);
 }
 
 /// What to say when the address someone gave doesn't answer.
@@ -305,6 +345,123 @@ mod tests {
         assert_eq!(store.remembered_house()[0].room, "Den", "the list is replaced by the house we found");
     }
 
+    fn kept_house() -> (MemStore, Vec<Player>) {
+        let house = vec![p("Den", "A", "192.0.2.10"), p("Kitchen", "B", "192.0.2.11")];
+        let store = MemStore::default();
+        store.remember_house(&house);
+        (store, house)
+    }
+
+    #[test]
+    fn the_same_household_at_new_addresses_is_used_without_a_search() {
+        let (store, _) = kept_house();
+        // Den moved; Kitchen did not: asking Kitchen's kept address gives the house (same ids)
+        let net = Counting { house: vec![p("Den", "A", "192.0.2.77"), p("Kitchen", "B", "192.0.2.11")], searches: 0.into() };
+        let Connected::Pick(list) = connect(&net, &store, None).unwrap() else { panic!("two rooms ask") };
+        assert_eq!(list.iter().find(|r| r.room == "Den").unwrap().address, "192.0.2.77");
+        assert_eq!(net.searches.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(store.remembered_house()[0].address, "192.0.2.77", "the new address is kept");
+    }
+
+    #[test]
+    fn another_household_at_an_old_address_is_ignored_and_the_search_runs() {
+        let (store, house) = kept_house();
+        // a neighbour's speaker has Den's old address: its house has none of our ids
+        let net = Counting { house: vec![p("Garage", "X", "192.0.2.10")], searches: 0.into() };
+        assert!(connect(&net, &store, None).is_err(), "the search found nothing, and the neighbour's house was not used");
+        assert_eq!(net.searches.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(store.remembered_house(), house, "the list is untouched");
+        assert!(from_remembered(&net, &store, None, Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn a_room_asked_for_by_name_that_the_kept_house_lacks_runs_the_search() {
+        let (store, _) = kept_house();
+        let net = Counting { house: vec![p("Den", "A", "192.0.2.10"), p("Kitchen", "B", "192.0.2.11")], searches: 0.into() };
+        assert!(from_remembered(&net, &store, Some("kitchen"), Duration::from_secs(1)).is_some());
+        assert!(from_remembered(&net, &store, Some("Garage"), Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn a_one_off_address_does_not_replace_the_kept_house() {
+        let (store, house) = kept_house();
+        let elsewhere = Counting { house: vec![p("Friend", "X", "192.0.2.50")], searches: 0.into() };
+        // --room <address>: for this command only
+        assert_eq!(connect_once(&elsewhere, &store, Some("192.0.2.50")).unwrap(), Connected::Ready(p("Friend", "X", "192.0.2.50")));
+        assert_eq!(store.remembered_house(), house);
+        // a room of the kept house may refresh it (an address moved)
+        let moved = Counting { house: vec![p("Den", "A", "192.0.2.77"), p("Kitchen", "B", "192.0.2.11")], searches: 0.into() };
+        connect_once(&moved, &store, Some("192.0.2.77")).unwrap();
+        assert_eq!(store.remembered_house()[0].address, "192.0.2.77");
+        // `use` is a new default: it replaces the house
+        connect(&elsewhere, &store, Some("192.0.2.50")).unwrap();
+        assert_eq!(store.remembered_house(), [p("Friend", "X", "192.0.2.50")]);
+        // and with nothing kept yet, a one-off address is kept
+        let empty = MemStore::default();
+        connect_once(&elsewhere, &empty, Some("192.0.2.50")).unwrap();
+        assert_eq!(empty.remembered_house().len(), 1);
+    }
+
+    #[test]
+    fn a_short_answer_never_stands_for_a_bigger_kept_house() {
+        let (store, house) = kept_house();
+        // the speaker at Den's address can only say its own room (the layout read came back short)
+        struct Short;
+        impl Network for Short {
+            fn find(&self) -> R<Vec<Player>> {
+                Ok(vec![])
+            }
+            fn resolve(&self, _: &str) -> R<Player> {
+                Ok(p("Den", "A", "192.0.2.10"))
+            }
+        }
+        connect(&Short, &store, Some("192.0.2.10")).unwrap();
+        assert_eq!(store.remembered_house(), house, "one room did not replace two");
+        keep_house(&store, &[]);
+        assert_eq!(store.remembered_house(), house);
+        // a bigger answer does replace
+        keep_house(&store, &[house[0].clone(), house[1].clone(), p("Office", "C", "192.0.2.12")]);
+        assert_eq!(store.remembered_house().len(), 3);
+    }
+
+    /// A network whose speakers do not answer: each call takes the whole time it is given.
+    struct Hangs;
+    impl Network for Hangs {
+        fn find(&self) -> R<Vec<Player>> {
+            Ok(vec![])
+        }
+        fn resolve(&self, _: &str) -> R<Player> {
+            Err("no answer".into())
+        }
+        fn house_within(&self, _: &str, within: Duration) -> R<Vec<Player>> {
+            std::thread::sleep(within);
+            Err("no answer".into())
+        }
+    }
+
+    #[test]
+    fn asking_the_kept_rooms_takes_no_more_than_the_budget_in_all() {
+        let store = MemStore::default();
+        store.remember_house(&[p("A", "A", "192.0.2.10"), p("B", "B", "192.0.2.11"), p("C", "C", "192.0.2.12")]);
+        let t = Instant::now();
+        assert!(from_remembered(&Hangs, &store, None, Duration::from_millis(300)).is_none());
+        let took = t.elapsed();
+        assert!(took >= Duration::from_millis(250) && took < Duration::from_millis(900), "three hanging rooms share one budget: {took:?}");
+    }
+
+    #[test]
+    fn a_kept_room_is_trusted_only_when_the_same_speaker_still_answers_there() {
+        let kept = p("Den", "A", "192.0.2.10");
+        let same = FakeNet::new(vec![p("Den renamed", "A", "192.0.2.10")]);
+        assert_eq!(confirm_kept(&same, &kept, Duration::from_secs(1)).unwrap().room, "Den renamed", "as it answers now");
+        let other = FakeNet::new(vec![p("Garage", "X", "192.0.2.10")]);
+        assert_eq!(confirm_kept(&other, &kept, Duration::from_secs(1)), None, "another speaker is there now");
+        assert_eq!(confirm_kept(&FakeNet::new(vec![]), &kept, Duration::from_secs(1)), None, "nothing answers");
+        let t = Instant::now();
+        assert_eq!(confirm_kept(&Hangs, &kept, Duration::from_millis(200)), None);
+        assert!(t.elapsed() < Duration::from_millis(800));
+    }
+
     #[test]
     fn a_missing_room_has_its_own_code() {
         let net = FakeNet::new(vec![p("Den", "A", "192.0.2.10")]);
@@ -342,12 +499,9 @@ mod tests {
         store.remember(&p("Den", "A", "192.0.2.10"));
         assert_eq!(connect(&net, &store, Some("den")).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.10")));
         // another room's name, or a different speaker now at that address: no guessing
-        // the kept address answers with its house, which has no Kitchen: the message names the rooms there are
-        assert!(connect(&net, &store, Some("Kitchen")).unwrap_err().to_string().contains("no room called 'Kitchen'"));
+        assert!(connect(&net, &store, Some("Kitchen")).unwrap_err().to_string().contains("could not find a Sonos speaker"));
         let swapped = Hidden(vec![p("Den", "B", "192.0.2.10")]);
-        // another speaker now answers there, and its house has a room called Den: that one is used, and kept
-        assert_eq!(connect(&swapped, &store, Some("Den")).unwrap(), Connected::Ready(p("Den", "B", "192.0.2.10")));
-        assert_eq!(store.remembered().unwrap().uuid, "B");
+        assert!(connect(&swapped, &store, Some("Den")).is_err());
         assert!(connect(&net, &MemStore::default(), Some("Den")).is_err(), "nothing remembered, nothing to try");
     }
 

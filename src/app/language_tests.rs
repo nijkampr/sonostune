@@ -297,3 +297,14 @@ fn what_a_phone_says_when_nothing_is_found_comes_out_in_the_language() {
         }
     });
 }
+
+#[test]
+fn the_windows_words_about_kept_rooms_come_out_in_the_language() {
+    use crate::i18n::msg;
+    in_language("xx", || {
+        assert!(marked(&msg!("window-searching-kept")));
+        assert!(marked(&msg!("window-kept-checking")));
+        let gone = msg!("window-kept-gone", room = "Den");
+        assert!(marked(&gone) && gone.contains("Den"), "{gone}");
+    });
+}

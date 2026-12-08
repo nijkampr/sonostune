@@ -76,11 +76,29 @@ pub fn from_text(txt: &str) -> Sound {
 /// The most rooms kept in the list of the house: a real home has a handful.
 const MAX_HOUSE: usize = 16;
 
-/// One remembered room: "address, id, name" with tabs between. None when the line is not one.
+/// The longest address, id and room name read back from the settings folder, in characters.
+const MAX_ADDRESS: usize = 64;
+const MAX_ID: usize = 64;
+const MAX_ROOM: usize = 80;
+
+/// One remembered room: "address, id, name" with tabs between. None when the line is not one. What is read from a
+/// file is not trusted: control characters go, the fields are cut short, and the address must be one on this network.
 fn player_line(line: &str) -> Option<Player> {
     let mut f = line.splitn(3, '\t');
-    let (address, uuid, room) = (f.next()?, f.next()?, f.next().unwrap_or(""));
-    (!address.is_empty() && !uuid.is_empty()).then(|| Player { address: address.into(), uuid: uuid.into(), room: room.into() })
+    let tidy = |s: &str, max: usize| s.chars().filter(|c| !c.is_control()).take(max).collect::<String>();
+    let (address, uuid, room) = (tidy(f.next()?, MAX_ADDRESS), tidy(f.next()?, MAX_ID), tidy(f.next().unwrap_or(""), MAX_ROOM));
+    (!address.is_empty() && !uuid.is_empty()).then(|| Player::new(&address, &uuid, &room))
+}
+
+/// The rooms of a list file: lines that are not rooms, rooms off this network and repeats of an id are left out.
+fn house_of(text: &str) -> Vec<Player> {
+    let mut out: Vec<Player> = Vec::new();
+    for p in text.lines().filter_map(player_line) {
+        if super::upnp::http::is_local_address(&p.address) && !out.iter().any(|o| o.uuid == p.uuid) && out.len() < MAX_HOUSE {
+            out.push(p);
+        }
+    }
+    out
 }
 
 impl FileStore {
@@ -404,8 +422,12 @@ impl Store for FileStore {
     }
 
     fn remembered_house(&self) -> Vec<Player> {
-        let kept: Vec<Player> = self.file("house").ok().and_then(|p| fs::read_to_string(p).ok()).map(|t| t.lines().filter_map(player_line).take(MAX_HOUSE).collect()).unwrap_or_default();
-        if kept.is_empty() { self.remembered().into_iter().collect() } else { kept }
+        let kept = self.file("house").ok().and_then(|p| fs::read_to_string(p).ok()).map(|t| house_of(&t)).unwrap_or_default();
+        if kept.is_empty() {
+            self.remembered().into_iter().filter(|p| super::upnp::http::is_local_address(&p.address)).collect()
+        } else {
+            kept
+        }
     }
 }
 
@@ -1003,6 +1025,35 @@ mod tests {
         // a damaged line is skipped, the good ones stay
         fs::write(store.dir().unwrap().join("house"), "garbage\n192.168.1.5\tRINCON_A\tDen\n\t\t\n").unwrap();
         assert_eq!(store.remembered_house(), [room("Den", "RINCON_A", "192.168.1.5")]);
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_list_read_back_is_not_trusted() {
+        let store = temp_store("house-read");
+        let long = "x".repeat(500);
+        let kit = "Kit\u{1b}[2Jchen\u{202E}";
+        let file = format!(
+            "192.168.1.5\tRINCON_A\tDen\n\
+             8.8.8.8\tRINCON_PUBLIC\tOn the internet\n\
+             evil.example.com\tRINCON_NAME\tA name\n\
+             192.168.1.6\tRINCON_A\tDen again\n\
+             192.168.1.7\tRINCON_B\t{kit}\n\
+             192.168.1.8\t{long}\t{long}\n"
+        );
+        fs::create_dir_all(store.dir().unwrap()).unwrap();
+        fs::write(store.dir().unwrap().join("house"), file).unwrap();
+        let kept = store.remembered_house();
+        let rooms: Vec<&str> = kept.iter().map(|p| p.room.as_str()).collect();
+        assert_eq!(kept.len(), 3, "{rooms:?}");
+        assert_eq!(kept[0].room, "Den", "an id is kept once, the first time");
+        assert!(kept.iter().all(|p| crate::adapters::upnp::http::is_local_address(&p.address)), "addresses off this network are skipped");
+        assert_eq!(kept[1].room, "Kit[2Jchen", "control and direction characters are gone");
+        assert!(kept[2].room.chars().count() <= MAX_ROOM && kept[2].uuid.chars().count() <= MAX_ID);
+        // the same checks for the one speaker note
+        fs::write(store.dir().unwrap().join("speaker"), "8.8.8.8\tRINCON_PUBLIC\tOn the internet\n").unwrap();
+        fs::remove_file(store.dir().unwrap().join("house")).unwrap();
+        assert!(store.remembered_house().is_empty(), "the single room has to be on this network too");
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 

@@ -108,6 +108,10 @@ window-cant-open = xx: couldn't open the window: { $why }
 window-searching = xx: Looking for Sonos speakers on this network. This takes a few seconds.
 # Over the rooms the app kept from last time, shown while it searches. Tapping a room uses it at once.
 window-searching-kept = xx: Rooms from last time. Tap one to start right away.
+# Under a room kept from last time, while the app checks that the speaker is still there.
+window-kept-checking = xx: checking that it is still there
+# Said when a kept room did not answer at its old address. { $room } is its name. The search is still going.
+window-kept-gone = xx: { $room } did not answer at its old address, so it is not in this list now. The search is still going.
 window-pick-title = xx: which room?
 window-pick-hint = xx: sonostune remembers your choice. You can switch rooms later from the top of the window.
 window-pin = xx: pin

@@ -342,9 +342,14 @@ pub trait Network {
     /// The main player of the room the speaker at `address` belongs to.
     fn resolve(&self, address: &str) -> R<Player>;
     /// Every room of the house, asked of the speaker at `address` (one address gives the whole house). A speaker that
-    /// can't give the layout gives just its own room.
+    /// can't give the room layout is an error here, not a house of one room: a short answer must never stand for the house.
+    /// (The in-memory networks of the tests have no layout to read and answer with the one room.)
     fn house(&self, address: &str) -> R<Vec<Player>> {
         self.resolve(address).map(|p| vec![p])
+    }
+    /// `house`, but taking no longer than `within` (a speaker that does not answer must not hold anyone up).
+    fn house_within(&self, address: &str, _within: Duration) -> R<Vec<Player>> {
+        self.house(address)
     }
 }
 

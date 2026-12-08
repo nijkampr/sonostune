@@ -3178,6 +3178,22 @@ mod by_address {
     }
 
     #[test]
+    fn a_layout_that_cannot_be_read_does_not_shrink_the_kept_house() {
+        let f = Fake::start();
+        f.set("Layout", &two_groups(&f.addr));
+        let dir = folder("short");
+        let store = FileStore::at(dir.clone());
+        connect(&UpnpNetwork, &store, Some(&f.addr)).unwrap();
+        assert_eq!(store.remembered_house().len(), 3);
+        // the speaker still answers for itself, but not with the room layout
+        f.set("fail:GetZoneGroupState", "1");
+        assert!(UpnpNetwork.house(&f.addr).is_err(), "no layout is an error, not a house of one room");
+        connect(&UpnpNetwork, &store, Some(&f.addr)).unwrap();
+        assert_eq!(store.remembered_house().len(), 3, "one room did not replace the house");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn an_address_that_is_not_a_speaker_is_not_kept() {
         // something answers on this port, but it is not a speaker
         let web = TcpListener::bind("127.0.0.1:0").unwrap();
