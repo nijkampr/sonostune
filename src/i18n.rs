@@ -296,10 +296,12 @@ pub mod tests {
 
     #[test]
     fn only_a_message_made_of_references_to_real_messages_passes_without_a_mark() {
-        let made_up = String::from_utf8(MadeUp::get("xx/sonostune.ftl").unwrap().data.to_vec()).unwrap();
+        // a checkout on Windows may have CRLF line ends
+        let made_up = String::from_utf8(MadeUp::get("xx/sonostune.ftl").unwrap().data.to_vec()).unwrap().replace("\r\n", "\n");
         let known = ids(&made_up);
         let composed = "connect-none-found = { connect-none-found-short }\n    { connect-none-found-details }";
         assert!(only_references(composed, &known));
+        assert!(only_references(&composed.replace('\n', "\r\n"), &known), "CRLF line ends are only spaces");
         // an unmarked message, even in lowercase words, is not a reference
         assert!(!only_references("window-details = details", &known));
         assert!(!only_references("window-details = { window-details } and more", &known), "text besides the references");
