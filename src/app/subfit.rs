@@ -427,7 +427,7 @@ mod tests {
                 Band { hz, on_db: flat, off_db: flat + if low { 4.0 } else { 0.0 }, diff_db: if low { diff } else { 0.0 }, null_db: 0.2, ci_db: ci, snr_db: 20.0 }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 3, secs: 8.0, vol: 20, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), file: None }
+        Curve { bands, offset_db: 0.0, pairs: 3, secs: 8.0, vol: 20, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), dials: Vec::new(), file: None }
     }
 
     fn run_with(ci: f64) -> Outcome {

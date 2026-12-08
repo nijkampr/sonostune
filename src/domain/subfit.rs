@@ -160,7 +160,7 @@ mod tests {
             software: String::new(),
             room: String::new(),
             seat: String::new(),
-            file: None,
+            dials: Vec::new(), file: None,
         }
     }
 

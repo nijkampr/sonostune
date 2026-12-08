@@ -22,12 +22,13 @@ use crate::app::compare::compare_curves;
 use crate::domain::compare::{wobble_lines, Comparison, Which};
 use crate::domain::change::measurable_settings;
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
+use crate::domain::suggest::{judge, Suggestion, Verdict};
 use crate::domain::now::clean_text;
-use crate::domain::{Change, Kind, Setting, State, Value};
+use crate::domain::{Change, Kind, Player, Setting, State, Value};
 use crate::i18n::msg;
 use crate::R;
 
-// one of these is sent per measurement, so the size of the biggest is of no concern
+// one of these is sent per measurement, so the size of the curve in the last variant costs nothing
 #[allow(clippy::large_enum_variant)]
 enum Progress {
     Log(String),
@@ -86,6 +87,10 @@ pub struct Room {
     wanted: bool,
     log: String,
     tz: i64,
+    /// A newer measurement file than the newest readable one could not be read.
+    unread: bool,
+    /// "try it" was pressed under a suggestion: for the window to hand on once.
+    try_wanted: Option<Suggestion>,
 }
 
 /// The software update line of one room (#125): what the last look found, why "ignore this update" could not be
@@ -174,7 +179,14 @@ fn store_with_curves() -> crate::adapters::store::FileStore {
 
 impl Room {
     pub fn load() -> Room {
-        Room { curves: if crate::adapters::demo::active() { Vec::new() } else { crate::adapters::store::FileStore::open().curves(6) }, tz: crate::adapters::clock::local_offset(), ..Default::default() }
+        let (curves, unread) = if crate::adapters::demo::active() {
+            (Vec::new(), false)
+        } else {
+            let store = crate::adapters::store::FileStore::open();
+            // a newer file that can't be read stops the suggestion, the same as on the command line
+            (store.curves(6), !store.recent(1).1.is_empty())
+        };
+        Room { curves, unread, tz: crate::adapters::clock::local_offset(), ..Default::default() }
     }
 
     pub fn running(&self) -> bool {
@@ -256,6 +268,88 @@ impl Room {
         std::mem::take(&mut self.wanted)
     }
 
+    /// The suggestion to try, once, after "try it" was pressed. The window hands it to the speaker's own worker, which
+    /// reads the dials again first and refuses when one has moved.
+    pub fn take_try(&mut self) -> Option<Suggestion> {
+        self.try_wanted.take()
+    }
+
+    /// The newest measurement made in this room (the unit id in its file). One from another room, or from before the room
+    /// was kept, says nothing about this one.
+    fn ours(&self, here: &Player) -> Option<&Curve> {
+        self.curves.iter().find(|c| !c.room.is_empty() && c.room == here.uuid)
+    }
+
+    /// What the newest measurement of this room says for the speaker as it is now. Nothing while a measurement runs.
+    fn verdict(&self, st: &State, here: &Player) -> Option<Verdict> {
+        if self.running.is_some() {
+            return None;
+        }
+        self.ours(here).map(|newest| judge(newest, st))
+    }
+
+    /// Why there is no suggestion before the maths even starts, in the window's words: a newer file that could not be
+    /// read, or no measurement made in this room. Nothing while a measurement runs or when none are saved.
+    fn refusal(&self, here: &Player) -> Option<String> {
+        use crate::domain::suggest::{measure_again, Surface};
+        if self.running.is_some() || self.curves.is_empty() {
+            return None;
+        }
+        if self.unread {
+            return Some(format!("{} {}", msg!("suggest-skipped", skips = ""), measure_again(Surface::Window)));
+        }
+        self.ours(here).is_none().then(|| format!("{} {}", msg!("suggest-other-room", room = clean_text(&here.room)), measure_again(Surface::Window)))
+    }
+
+    /// The suggestion to show under the chart, when there is one.
+    #[cfg(test)]
+    fn offered(&self, st: &State, here: &Player) -> Option<Suggestion> {
+        match self.verdict(st, here)? {
+            Verdict::Try(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The suggestion line, its confidence and its button; when there is none, one quiet line says why. After a try the
+    /// speaker's dials have moved, so the same measurement is not offered again by itself.
+    fn suggestion(&mut self, ui: &mut egui::Ui, st: &State, here: &Player) {
+        if let Some(said) = self.refusal(here) {
+            ui.add(egui::Label::new(mono_sized(said, 10.0)).wrap());
+            return;
+        }
+        match self.verdict(st, here) {
+            Some(Verdict::Try(s)) => {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(s.sentence()).color(PAPER)).wrap());
+                ui.add(egui::Label::new(mono_sized(s.confidence(), 10.0)).wrap());
+                if toggle(ui, &msg!("window-suggest-try"), false).clicked() {
+                    self.try_wanted = Some(s);
+                }
+            }
+            // flat or too noisy: a short line, not the long explanation
+            Some(Verdict::Flat | Verdict::Noisy) => {
+                ui.add(egui::Label::new(mono_sized(msg!("window-suggest-none"), 10.0)).wrap());
+            }
+            Some(other) => {
+                ui.add(egui::Label::new(mono_sized(other.say_window(), 10.0)).wrap());
+            }
+            None => {}
+        }
+        // the short Flat and Noisy line does not ask to measure again, every other line is judged by age_note_for
+        let verdict = self.verdict(st, here);
+        let note = self.ours(here).filter(|c| c.when > 0).and_then(|c| {
+            use crate::domain::suggest::{age_days, age_note_for, age_note_from_days, Surface};
+            let days = age_days(c.when, crate::app::recover::unix_now());
+            match &verdict {
+                Some(Verdict::Flat | Verdict::Noisy) | None => age_note_from_days(days, Surface::Window),
+                Some(v) => age_note_for(v, days, Surface::Window),
+            }
+        });
+        if let Some(old) = note {
+            ui.add(egui::Label::new(mono_sized(old, 10.0)).wrap());
+        }
+    }
+
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
     pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, loop_end: Option<Receiver<()>>) {
@@ -320,6 +414,7 @@ impl Room {
         let ctx = ui.ctx().clone();
         section(ui, &msg!("window-section-room"), Some(mono(msg!("window-room-what-changed"))));
         self.chart(ui);
+        self.suggestion(ui, st, sp.player());
         ui.add_space(6.0);
         self.update_line(ui, sp, st);
 
@@ -815,7 +910,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), seat: String::new(), file: None }
     }
 
     #[test]
@@ -864,6 +959,96 @@ mod tests {
         assert_eq!(chosen_setting(Some(Setting::Sub), &picks(&full)), Setting::Sub);
         assert_eq!(chosen_setting(Some(Setting::Sub), &picks(&bar)), Setting::Bass, "a pick the speaker lost falls back to what it has");
         assert_eq!(chosen_setting(None, &[]), Setting::Trueplay);
+    }
+
+    /// The newest measurement of a speaker with a bump in the bass (or none).
+    fn bass_curve(bass_db: f64, when: u64) -> Curve {
+        use crate::domain::measurement::{band_centres, Band};
+        let bands = band_centres(48_000)
+            .into_iter()
+            .map(|hz| {
+                let raw = (if hz < 90.0 { bass_db } else { 0.0 }) - 10.0 * (hz / 1000.0).log10();
+                Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
+            })
+            .collect();
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned()), software: String::new(), room: here().uuid, seat: String::new(), file: None }
+    }
+
+    fn here() -> Player {
+        Player::new("192.0.2.49", "RINCON_HERE01400", "Den")
+    }
+
+    fn tuned() -> State {
+        State { trueplay: crate::domain::Trueplay::On, sub: 2, ..State::default() }
+    }
+
+    #[test]
+    fn a_suggestion_is_offered_for_a_clear_bump_only_and_trying_it_asks_for_one_change() {
+        let st = tuned();
+        let mut room = Room { curves: vec![bass_curve(6.0, 9)], ..Default::default() };
+        let s = room.offered(&st, &here()).expect("a clear bump gives a suggestion");
+        assert_eq!((s.setting, s.to), (Setting::Sub, 0));
+        assert_eq!(room.take_try(), None, "offering changes nothing");
+        // flat, noisy or no measurement: nothing is shown
+        assert!(Room { curves: vec![bass_curve(0.0, 9)], ..Default::default() }.offered(&st, &here()).is_none());
+        assert!(Room::default().offered(&st, &here()).is_none());
+        let mut noisy = bass_curve(6.0, 9);
+        noisy.bands.iter_mut().for_each(|b| b.ci_db = 8.0);
+        assert!(Room { curves: vec![noisy], ..Default::default() }.offered(&st, &here()).is_none());
+        // not while a measurement runs
+        room.running = Some((Instant::now(), 10.0));
+        assert!(room.offered(&st, &here()).is_none());
+        room.running = None;
+        // pressing the button is the same as the person asking: it leaves one change for the window to send, once
+        room.try_wanted = Some(s.clone());
+        assert_eq!(room.take_try(), Some(s));
+        assert_eq!(room.take_try(), None);
+        // once the speaker's sub has moved (the try worked), the same measurement is not offered again
+        assert!(room.offered(&State { sub: 0, ..tuned() }, &here()).is_none(), "the same measurement does not suggest a second step");
+        assert!(matches!(room.verdict(&State { sub: 0, ..tuned() }, &here()), Some(Verdict::Changed(Setting::Sub))));
+        room.curves.insert(0, Curve { dials: crate::domain::measurement::dials_of(&State { sub: 0, ..tuned() }), ..bass_curve(6.0, 10) });
+        assert!(room.offered(&State { sub: 0, ..tuned() }, &here()).is_some(), "a new measurement does");
+        // another room's measurement, or one with no room in its file, is not this room's
+        let elsewhere = Curve { room: "RINCON_OTHER01400".into(), ..bass_curve(6.0, 11) };
+        let unnamed = Curve { room: String::new(), ..bass_curve(6.0, 12) };
+        let mixed = Room { curves: vec![elsewhere.clone(), unnamed.clone()], ..Default::default() };
+        assert!(mixed.ours(&here()).is_none() && mixed.offered(&st, &here()).is_none() && mixed.verdict(&st, &here()).is_none());
+        let mixed = Room { curves: vec![elsewhere, unnamed, bass_curve(6.0, 9)], ..Default::default() };
+        assert_eq!(mixed.ours(&here()).map(|c| c.when), Some(9), "the newest of this room, past newer ones from elsewhere");
+        // flat and noisy say it in one short line, which is a message of its own
+        assert!(matches!(Room { curves: vec![bass_curve(0.0, 9)], ..Default::default() }.verdict(&st, &here()), Some(Verdict::Flat)));
+        assert!(matches!(Room { curves: vec![Curve { dials: Vec::new(), ..bass_curve(6.0, 9) }], ..Default::default() }.verdict(&st, &here()), Some(Verdict::Old)));
+    }
+
+    #[test]
+    fn the_window_says_why_there_is_none_in_its_own_words_and_never_names_a_command() {
+        let st = tuned();
+        let ours = bass_curve(6.0, 9);
+        // a newer file that could not be read stops it, like the command line
+        let room = Room { curves: vec![ours.clone()], unread: true, ..Default::default() };
+        let said = room.refusal(&here()).expect("refused");
+        assert!(said.contains("could not be read") && said.contains("measure the room") && !said.contains("sonostune measure"), "{said}");
+        // another room's, or an old file with no room
+        let room = Room { curves: vec![Curve { room: "RINCON_OTHER01400".into(), ..ours.clone() }], ..Default::default() };
+        let said = room.refusal(&here()).expect("refused");
+        assert!(said.contains("Den") && said.contains("measure the room") && !said.contains("sonostune measure"), "{said}");
+        // nothing saved, one of ours, or a measurement running: nothing to say here
+        assert!(Room::default().refusal(&here()).is_none());
+        assert!(Room { curves: vec![ours.clone()], ..Default::default() }.refusal(&here()).is_none());
+        assert!(Room { curves: vec![Curve { room: "RINCON_OTHER01400".into(), ..ours.clone() }], running: Some((Instant::now(), 1.0)), ..Default::default() }.refusal(&here()).is_none());
+        // the other reasons are said without a command too
+        for v in [Verdict::Noisy, Verdict::Old, Verdict::Changed(Setting::Sub)] {
+            let said = v.say_window();
+            assert!(said.contains("measure the room") && !said.contains("sonostune measure"), "{said}");
+        }
+        let _ = st;
+    }
+
+    #[test]
+    fn the_suggestion_words_come_out_in_the_chosen_language() {
+        in_language("xx", || {
+            assert!(msg!("window-suggest-try").starts_with("xx: ") && msg!("window-suggest-tried", change = "sub -> 0").starts_with("xx: ") && msg!("window-suggest-none").starts_with("xx: ") && msg!("suggest-measure-again-window", button = "b").starts_with("xx: "));
+        });
     }
 
     #[test]
