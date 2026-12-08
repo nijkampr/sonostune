@@ -80,6 +80,19 @@ pub fn volume_key(direction: i32) -> bool {
     keys::press(direction)
 }
 
+/// Set when the phone was given what a search was missing (the person allowed the home network in the settings and came back).
+static LOOK_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Ask the window to look for speakers again, when it is showing that it found none. Called from the activity's thread.
+pub fn look_again() {
+    LOOK_AGAIN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// True once for each `look_again`.
+fn take_look_again() -> bool {
+    LOOK_AGAIN.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
 /// How many activities the system has destroyed in this process. The Java side adds one in `onDestroy`.
 #[cfg(target_os = "android")]
 static ACTIVITIES_DESTROYED: AtomicUsize = AtomicUsize::new(0);
@@ -556,7 +569,8 @@ impl eframe::App for App {
                 }
             }
         }
-        let mut next = None;
+        // the person allowed the home network while the window said it found nothing: look again, as the button does
+        let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
         let mut start_demo = false;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
@@ -850,6 +864,15 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
 mod tests {
     use super::*;
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn a_look_again_from_the_phone_counts_once() {
+        assert!(!take_look_again(), "nothing asked yet");
+        look_again();
+        look_again();
+        assert!(take_look_again());
+        assert!(!take_look_again(), "once for each ask, however many came");
+    }
 
     #[test]
     fn a_destroyed_activity_puts_the_speaker_back_and_stops_the_loop() {

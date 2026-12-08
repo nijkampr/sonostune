@@ -37,6 +37,14 @@ final class Bridge {
 
     // The calls below are made by the Rust side, by name, from its search thread (src/app/find.rs, android/src/phone.rs).
 
+    /** The first thing a search does: wait for the question about the home network, when one is on screen. Not under any lock of the Rust side. */
+    static void awaitLocalNetwork() {
+        Finder.awaitLocalNetwork();
+    }
+
+    /** The person came back from the settings and the home network is now allowed: a window that found nothing looks again. */
+    static native void lookAgain();
+
     /** Take ({@code true}) or let go ({@code false}) of the multicast lock. */
     static void multicast(boolean on) {
         Finder.multicast(on);
