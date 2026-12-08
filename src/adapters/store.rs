@@ -1547,7 +1547,7 @@ mod tests {
     fn measure_note(group_address: &str) -> Note {
         use crate::domain::note::{Job, Layout, Measure};
         let kitchen = Player { address: group_address.into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), null: false, media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
         Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Measure(Box::new(m)) }
     }
 
