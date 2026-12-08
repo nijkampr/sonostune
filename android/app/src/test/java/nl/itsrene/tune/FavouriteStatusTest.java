@@ -131,6 +131,30 @@ public class FavouriteStatusTest {
     }
 
     @Test
+    public void aPressIsDrawnFromItsAnswerWithNoSecondRead() {
+        FavouriteStatus playing = FavouriteStatus.from(SPOTIFY, null);
+        FavouriteStatus paused = playing.afterPress("pause", "{\"version\":1,\"ok\":true,\"message\":\"paused Living room\"}");
+        assertFalse(paused.playing);
+        assertEquals("paused Living room", paused.text);
+        assertEquals(FavouriteStatus.TILE_INACTIVE, paused.tileState());
+        assertEquals("play", paused.playWord());
+        assertEquals("the next press goes the other way", "pause", paused.afterPress("play", DONE).playWord());
+        assertTrue(paused.afterPress("play", DONE).playing);
+        // the room was in that state already: the answer is ok too, and the card shows that state
+        FavouriteStatus already = FavouriteStatus.from(PAUSED, null).afterPress("pause", "{\"version\":1,\"ok\":true,\"message\":\"It is not playing, so nothing was paused.\"}");
+        assertFalse(already.playing);
+        assertEquals("It is not playing, so nothing was paused.", already.text);
+        // an error changes no state: the card stays as it was, with the error's words
+        String refused = "{\"version\":1,\"error\":{\"message\":\"Couldn't read the group's lead, so nothing was sent.\",\"what_to_do\":\"Try again.\",\"code\":\"failed\"}}";
+        FavouriteStatus kept = playing.afterPress("pause", refused);
+        assertTrue(kept.playing);
+        assertTrue(kept.text.contains("group's lead"));
+        assertFalse(kept.failed);
+        assertTrue("garbage changes nothing", playing.afterPress("pause", "garbage").playing);
+        assertTrue(playing.afterPress("pause", null).playing);
+    }
+
+    @Test
     public void theTileFollowsTheState() {
         assertEquals(FavouriteStatus.TILE_ACTIVE, FavouriteStatus.from(SPOTIFY, null).tileState());
         assertEquals(FavouriteStatus.TILE_INACTIVE, FavouriteStatus.from(PAUSED, null).tileState());

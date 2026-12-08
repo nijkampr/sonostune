@@ -5,11 +5,11 @@
 
 use super::coded::{Code, Coded};
 use super::fast_volume::{key_request, Want, STEP};
-use super::playback::{self, Action, Open};
+use super::playback::{self, Open};
 use super::ports::{Network, Speaker, Store};
 use super::volume::{self, Way};
 use super::control;
-use crate::domain::{NowPlaying, Play, Player, Setting, State};
+use crate::domain::{NowPlaying, Player, Setting, State};
 use crate::i18n::msg;
 use crate::R;
 
@@ -79,11 +79,11 @@ pub fn kept(store: &dyn Store, net: &dyn Network) -> R<Player> {
 /// the caller draws the real state. A room that plays together with another gets the button on the leader, as the command
 /// line does, and the state is the leader's.
 fn press_play(sp: &dyn Speaker, open: Open, play: bool) -> R<String> {
-    let playing = playback::now_following(sp, &|_| None, &Vec::new, open)?.state == Play::Playing;
-    if playing == play {
-        return Ok(if play { msg!("widget-already-playing") } else { msg!("widget-not-playing") });
-    }
-    playback::act_following(sp, &|_| None, &Vec::new, open, if play { Action::Resume } else { Action::Pause })
+    Ok(match playback::act_to_state(sp, &|_| None, &Vec::new, open, play)? {
+        Some(said) => said,
+        None if play => msg!("widget-already-playing"),
+        None => msg!("widget-not-playing"),
+    })
 }
 
 /// One press of a volume button, held to the limit for the phone's volume keys (#37) when one is set: going up never passes
@@ -129,7 +129,7 @@ mod tests {
     use super::*;
     use crate::app::coded::code_of;
     use crate::app::fakes::{FakeNet, FakeSpeaker, MemStore};
-    use crate::domain::{Source, Speech};
+    use crate::domain::{Play, Source, Speech};
     use std::sync::Arc;
 
     fn room() -> Player {
@@ -304,7 +304,8 @@ mod tests {
             leader.set_now(playing(leader_state, Source::Spotify));
             leader.fail_reads(true);
             let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
-            let _ = run(&member, &store, &open, word);
+            let e = run(&member, &store, &open, word).err().expect("a follower whose leader can't be read is an error").to_string();
+            assert!(e.contains("group's lead"), "the answer says the lead couldn't be read, not what the member shows: {e}");
             assert!(leader.actions().is_empty() && member.actions().is_empty(), "{word:?} with the leader {leader_state:?}: nothing may be sent");
         }
     }

@@ -2648,3 +2648,6 @@ widget-already-on = xx: { $name } is already on, so nothing was changed.
 
 # { $name } is the name of a setting, for example "night sound". Said when a widget button would switch it off but it is off already.
 widget-already-off = xx: { $name } is already off, so nothing was changed.
+
+# Said when a room plays together with another, a button needs the state of the room that leads, and that room didn't answer. Nothing was sent.
+playback-leader-unreadable = xx: Couldn't read the group's lead, so nothing was sent. Check that it is on and on the same Wi-Fi, then try again.

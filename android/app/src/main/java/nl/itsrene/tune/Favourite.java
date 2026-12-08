@@ -28,6 +28,14 @@ final class Favourite {
         return FavouriteStatus.from(now, status);
     }
 
+    /**
+     * Press play or pause for the tile and draw what it leaves from the answer, with no read after it: the library already read the
+     * room before it pressed, and the tile reads again the next time the panel opens.
+     */
+    static FavouriteStatus press(Context context, FavouriteStatus drawn, String word) {
+        return drawn.afterPress(word, Bridge.favourite(folder(context), word));
+    }
+
     /** Press a button (play, pause, louder, quieter, night, speech), then read the state again. */
     static FavouriteStatus act(Context context, String command) {
         String done = Bridge.favourite(folder(context), command);

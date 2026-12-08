@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::ports::{SaidNo, Speaker};
 use crate::domain::now::{clean_text, clock};
-use crate::domain::{NowPlaying, Player, Source};
+use crate::domain::{NowPlaying, Play, Player, Source};
 use crate::i18n::msg;
 use crate::R;
 
@@ -84,6 +84,29 @@ pub fn act_following(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Playe
     let playing = now(&*leader, ours(&*leader).as_deref())?;
     let said = press(&*leader, &playing, rooms, action)?;
     Ok(msg!("playback-with-leader", said = said, room = clean_text(&sp.player().room)))
+}
+
+/// A button that says which way it goes (Play or Pause, from what the person was shown): read the state once, and press only when the
+/// room is not in that state yet. `Ok(None)` means it already was, and nothing was sent. A room that plays together with another is
+/// read and pressed on its leader, as `act_following` does; a leader that can't be read is an error and nothing is sent (never the
+/// member's own state, which says only that it follows).
+pub fn act_to_state(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open, play: bool) -> R<Option<String>> {
+    let action = if play { Action::Resume } else { Action::Pause };
+    let mine = now(sp, ours(sp).as_deref())?;
+    match leader_of(sp, &mine, rooms, open) {
+        Some(leader) => {
+            let theirs = now(&*leader, ours(&*leader).as_deref()).map_err(|_| -> Box<dyn std::error::Error + Send + Sync> { msg!("playback-leader-unreadable").into() })?;
+            if (theirs.state == Play::Playing) == play {
+                return Ok(None);
+            }
+            let said = press(&*leader, &theirs, rooms, action)?;
+            Ok(Some(msg!("playback-with-leader", said = said, room = clean_text(&sp.player().room))))
+        }
+        // follows a room that can't be found: the usual refusal says so
+        None if matches!(mine.source, Source::Following(_)) => press(sp, &mine, rooms, action).map(Some),
+        None if (mine.state == Play::Playing) == play => Ok(None),
+        None => press(sp, &mine, rooms, action).map(Some),
+    }
 }
 
 /// Press a button for what `playing` shows on `sp`.

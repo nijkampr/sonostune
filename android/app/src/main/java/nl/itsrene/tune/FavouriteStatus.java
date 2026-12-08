@@ -104,6 +104,20 @@ final class FavouriteStatus {
         return o.optBoolean("ok", false) ? withText(said) : this;
     }
 
+    /**
+     * The state a play or pause press leaves, drawn from the answer alone, with no second read: when the library says it is done
+     * (it pressed, or the room was in that state already) the room now plays exactly when the word is {@code play}. An error
+     * changes no state: the same card with what went wrong and what to do.
+     */
+    FavouriteStatus afterPress(String word, String changeJson) {
+        JSONObject o = parse(changeJson);
+        if (o == null || o.optJSONObject("error") != null || !o.optBoolean("ok", false)) {
+            return after(changeJson);
+        }
+        String said = NowStatus.fromJson(changeJson).title;
+        return new FavouriteStatus(room, title, said, failed, "play".equals(word), showToggle, showSound, night, speech, opensApp);
+    }
+
     private FavouriteStatus withText(String text) {
         return new FavouriteStatus(room, title, text, failed, playing, showToggle, showSound, night, speech, opensApp);
     }

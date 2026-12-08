@@ -30,7 +30,8 @@ public class FavouriteTile extends TileService {
     @Override
     public void onStartListening() {
         listening = true;
-        run(null);
+        // a read when the panel opens keeps what the tile shows: it is greyed out only for a press
+        run(null, null, false);
     }
 
     @Override
@@ -43,15 +44,15 @@ public class FavouriteTile extends TileService {
         FavouriteStatus s = shown;
         if (s == null) {
             // nothing was drawn yet, so there is no label to follow: read first
-            run(null);
+            run(null, null, true);
         } else if (s.failed && s.opensApp) {
             // no room, or another room at that address: the app is where to fix it
             openApp();
         } else if (s.failed) {
             // the speaker did not answer: try again
-            run(null);
+            run(null, null, true);
         } else {
-            run(s.playWord());
+            run(s, s.playWord(), true);
         }
     }
 
@@ -65,20 +66,25 @@ public class FavouriteTile extends TileService {
         }
     }
 
-    /** Press the button, or only read when {@code command} is null; then show the state. */
-    private void run(final String command) {
+    /**
+     * Press the button ({@code word} is play or pause, from what {@code drawn} showed) and show what it leaves, or only read when
+     * {@code word} is null. {@code busy} greys the tile out while the call runs: a press does it, the read at panel open does not.
+     */
+    private void run(final FavouriteStatus drawn, final String word, boolean busy) {
         final Context app = getApplicationContext();
-        showBusy();
+        if (busy) {
+            showBusy();
+        }
         WORKER.execute(() -> {
             long start = SystemClock.elapsedRealtime();
             FavouriteStatus s;
             try {
-                s = command == null ? Favourite.refresh(app) : Favourite.act(app, command);
+                s = word == null ? Favourite.refresh(app) : Favourite.press(app, drawn, word);
             } catch (Throwable t) {
                 // a panic in the Rust library arrives here as an exception
                 s = FavouriteStatus.unreadable();
             }
-            Log.i("sonostune", "tile: " + (command == null ? "read" : command) + " took " + (SystemClock.elapsedRealtime() - start) + " ms");
+            Log.i("sonostune", "tile: " + (word == null ? "read" : word) + " took " + (SystemClock.elapsedRealtime() - start) + " ms");
             final FavouriteStatus shown = s;
             main.post(() -> show(shown));
         });
