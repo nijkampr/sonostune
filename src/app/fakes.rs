@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::note::Note;
@@ -1619,5 +1619,57 @@ impl Subscription for FakeSubscription {
 impl Drop for FakeSubscription {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// What a fake speaker answers when asked how it is set up.
+pub enum FakePairing {
+    Answers(crate::domain::check::Pairing),
+    /// Its UPnP switch is off: 403 to every control call.
+    UpnpOff,
+    /// It does not answer.
+    Silent,
+}
+
+/// One speaker for the system check: its address, its description (None: it does not describe itself) and its layout answer.
+pub struct FakeUnit {
+    pub address: String,
+    pub described: Option<Described>,
+    pub pairing: FakePairing,
+}
+
+/// The system check's view of a network, kept in memory.
+pub struct FakeSurvey {
+    pub searched: Searched,
+    pub units: Vec<FakeUnit>,
+    /// What a speaker that fails says about it, when it is not the plain "no answer". A test puts what must never be shown here.
+    pub error_text: String,
+}
+
+impl FakeSurvey {
+    /// A search that finds these speakers, from one connection.
+    pub fn with(units: Vec<FakeUnit>) -> Self {
+        let addresses = units.iter().map(|u| u.address.clone()).collect();
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new() }
+    }
+
+    fn failure(&self, address: &str) -> Box<dyn std::error::Error + Send + Sync> {
+        if self.error_text.is_empty() { format!("no answer from {address}").into() } else { self.error_text.clone().into() }
+    }
+}
+
+impl Survey for FakeSurvey {
+    fn search(&self) -> Searched {
+        self.searched.clone()
+    }
+    fn describe(&self, address: &str) -> R<Described> {
+        self.units.iter().find(|u| u.address == address).and_then(|u| u.described.clone()).ok_or_else(|| self.failure(address))
+    }
+    fn pairing(&self, address: &str, _unit: &str) -> R<crate::domain::check::Pairing> {
+        match self.units.iter().find(|u| u.address == address).map(|u| &u.pairing) {
+            Some(FakePairing::Answers(p)) => Ok(p.clone()),
+            Some(FakePairing::UpnpOff) => Err(Box::new(super::upnp_off::UpnpOff)),
+            _ => Err(self.failure(address)),
+        }
     }
 }

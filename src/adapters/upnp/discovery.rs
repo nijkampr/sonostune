@@ -13,6 +13,7 @@ use super::http::{get_within, is_local_address, soap_within, PORT, TOPOLOGY};
 use super::xml::{attr, elements, tag};
 use crate::app::ports::Network;
 use crate::app::upnp_off::{is_off, UpnpOff};
+use crate::domain::check::Pairing;
 use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::i18n::msg;
@@ -198,7 +199,7 @@ fn leave_by(sock: &UdpSocket, src: Ipv4Addr) {
 fn leave_by(_sock: &UdpSocket, _src: Ipv4Addr) {}
 
 /// This computer's IPv4 addresses on the networks it is connected to: one per connection, no loopback.
-fn local_ipv4s() -> Vec<Ipv4Addr> {
+pub fn local_ipv4s() -> Vec<Ipv4Addr> {
     // what the system would pick for a few destinations: finds the connections where the list can't be read.
     // These come first, so the cap never cuts one of them off.
     let mut all = Vec::new();
@@ -226,6 +227,13 @@ pub fn sources_of(all: Vec<Ipv4Addr>) -> Vec<Ipv4Addr> {
 
 #[cfg(unix)]
 fn interface_addresses() -> Vec<Ipv4Addr> {
+    interfaces(true).into_iter().map(|(_, a)| a).collect()
+}
+
+/// The IPv4 connections that are up, with their names (`en0`, `utun3`). `multicast_only` leaves out the ones that
+/// can't take a search, which is what a search wants; a look for a VPN wants them all.
+#[cfg(unix)]
+pub fn interfaces(multicast_only: bool) -> Vec<(String, Ipv4Addr)> {
     let mut out = Vec::new();
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: getifaddrs fills `list` with a chain we only read, then give back with freeifaddrs.
@@ -237,10 +245,11 @@ fn interface_addresses() -> Vec<Ipv4Addr> {
         while !at.is_null() {
             let i = &*at;
             let flags = i.ifa_flags;
-            let wanted = flags & libc::IFF_UP as u32 != 0 && flags & libc::IFF_RUNNING as u32 != 0 && flags & libc::IFF_MULTICAST as u32 != 0 && flags & libc::IFF_LOOPBACK as u32 == 0;
+            let wanted = flags & libc::IFF_UP as u32 != 0 && flags & libc::IFF_RUNNING as u32 != 0 && (!multicast_only || flags & libc::IFF_MULTICAST as u32 != 0) && flags & libc::IFF_LOOPBACK as u32 == 0;
             if wanted && !i.ifa_addr.is_null() && (*i.ifa_addr).sa_family as i32 == libc::AF_INET {
                 let sin = &*(i.ifa_addr as *const libc::sockaddr_in);
-                out.push(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
+                let name = std::ffi::CStr::from_ptr(i.ifa_name).to_string_lossy().into_owned();
+                out.push((name, Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))));
             }
             at = i.ifa_next;
         }
@@ -252,6 +261,22 @@ fn interface_addresses() -> Vec<Ipv4Addr> {
 #[cfg(not(unix))]
 fn interface_addresses() -> Vec<Ipv4Addr> {
     Vec::new()
+}
+
+/// Windows has no list here.
+#[cfg(not(unix))]
+pub fn interfaces(_multicast_only: bool) -> Vec<(String, Ipv4Addr)> {
+    Vec::new()
+}
+
+/// Does one of these connections look like a VPN? By the name the system gives it (`utun`, `tun`, `tap`, `wg`, `ppp`,
+/// `ipsec`, `tailscale`, `zt`), or an address in the range VPNs hand out (100.64.0.0 to 100.127.255.255). A guess:
+/// the report says "may be".
+pub fn vpn_looks_on(connections: &[(String, Ipv4Addr)]) -> bool {
+    connections.iter().any(|(name, a)| {
+        let n = name.to_ascii_lowercase();
+        ["utun", "tun", "tap", "wg", "ppp", "ipsec", "tailscale", "zt"].iter().any(|p| n.starts_with(p)) || (a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]))
+    })
 }
 
 /// Addresses of the Sonos speakers that answer a search. Other UPnP devices
@@ -321,7 +346,7 @@ pub fn topology(address: &str) -> R<String> {
     topology_within(address, Duration::from_secs(10))
 }
 
-fn topology_within(address: &str, total: Duration) -> R<String> {
+pub fn topology_within(address: &str, total: Duration) -> R<String> {
     let b = soap_within(address, TOPOLOGY, "GetZoneGroupState", "", total)?;
     tag(&b, "ZoneGroupState").ok_or_else(|| msg!("upnp-no-layout").into())
 }
@@ -391,6 +416,20 @@ pub fn coordinator_of(layout: &str, uuid: &str) -> Option<String> {
     })
 }
 
+/// How the speaker `uuid` is set up with others, from the room layout: a stereo pair, a sub, surrounds, the rooms
+/// it plays together with, and whether it is itself only part of a room (a sub, a surround, the second half of a pair).
+/// A speaker the layout doesn't list reads as alone and a room of its own.
+pub fn pairing_in(layout: &str, uuid: &str) -> Pairing {
+    let members = elements(layout, "ZoneGroupMember");
+    let member = members.iter().find(|m| attr(m, "UUID").as_deref() == Some(uuid));
+    let hidden_member = member.is_some_and(|m| attr(m, "Invisible").as_deref() == Some("1"));
+    let satellite = hidden_member || elements(layout, "Satellite").iter().any(|s| attr(s, "UUID").as_deref() == Some(uuid));
+    let (sub, surrounds) = satellites(layout, uuid).unwrap_or((false, false));
+    // "RINCON_A:LF,LF;RINCON_B:RF,RF": two units share the room's two channels
+    let stereo_pair = member.and_then(|m| attr(m, "ChannelMapSet")).is_some_and(|map| map.split(';').filter(|e| e.contains(':')).count() >= 2);
+    Pairing { satellite, stereo_pair, sub, surrounds, group: group_mates(layout, uuid).unwrap_or_default() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,6 +443,39 @@ mod tests {
 <ZoneGroupMember UUID="RINCON_L01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" ChannelMapSet="RINCON_L01400:LF,LF;RINCON_R01400:RF,RF"/>
 <ZoneGroupMember UUID="RINCON_R01400" Location="http://192.168.1.61:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" Invisible="1"/>
 </ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+
+    #[test]
+    fn pairing_is_read_from_the_layout() {
+        // a bar with a sub: the sub is hidden, the bar is the room
+        let bar = pairing_in(LAYOUT, "RINCON_BAR01400");
+        assert_eq!(bar, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: false, group: vec![] });
+        let sub = pairing_in(LAYOUT, "RINCON_SUB01400");
+        assert!(sub.satellite && !sub.sub, "the sub is part of the room, not a room");
+        // a stereo pair: the left one is the room, the right one is hidden
+        let left = pairing_in(LAYOUT, "RINCON_L01400");
+        assert!(left.stereo_pair && !left.satellite && !left.sub && !left.surrounds);
+        let right = pairing_in(LAYOUT, "RINCON_R01400");
+        assert!(right.satellite);
+        // not listed: alone, a room of its own
+        assert_eq!(pairing_in(LAYOUT, "RINCON_NOPE"), Pairing::default());
+        // surrounds and a group
+        let g = r#"<ZoneGroups><ZoneGroup Coordinator="A" ID="A:1"><ZoneGroupMember UUID="A" ZoneName="Den" HTSatChanMapSet="A:LF,RF;L:LR;R:RR"/><ZoneGroupMember UUID="K" ZoneName="Kitchen"/></ZoneGroup></ZoneGroups>"#;
+        let den = pairing_in(g, "A");
+        assert!(den.surrounds && !den.sub && !den.stereo_pair);
+        assert_eq!(den.group, ["Kitchen"]);
+    }
+
+    #[test]
+    fn a_vpn_is_guessed_from_the_name_or_the_address() {
+        let a = |n: &str, ip: [u8; 4]| (n.to_string(), Ipv4Addr::from(ip));
+        assert!(vpn_looks_on(&[a("en0", [192, 168, 1, 5]), a("utun3", [10, 8, 0, 2])]));
+        assert!(vpn_looks_on(&[a("wg0", [10, 0, 0, 2])]));
+        assert!(vpn_looks_on(&[a("en0", [100, 64, 0, 9])]), "the range VPNs hand out");
+        assert!(vpn_looks_on(&[a("en0", [100, 127, 255, 1])]));
+        assert!(!vpn_looks_on(&[a("en0", [100, 128, 0, 1])]));
+        assert!(!vpn_looks_on(&[a("en0", [192, 168, 1, 5]), a("eth0", [10, 0, 0, 2]), a("wlan0", [172, 16, 0, 3])]));
+        assert!(!vpn_looks_on(&[]));
+    }
 
     fn heard(text: &str, from: &str) -> Answer {
         answer(text, from)

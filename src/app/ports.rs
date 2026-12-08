@@ -353,6 +353,42 @@ pub trait Network {
     }
 }
 
+/// What a search for speakers found, and how it was made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Searched {
+    /// The Sonos speakers that answered, as addresses we may talk to.
+    pub addresses: Vec<String>,
+    /// This computer's network connections the search went out from.
+    pub sources: Vec<String>,
+    /// False where the list of connections can't be read here.
+    pub sources_known: bool,
+    /// A connection that looks like a VPN is up.
+    pub vpn_may_be_on: bool,
+    /// The search could not start.
+    pub failed: bool,
+}
+
+/// What one speaker says about itself in its description, which it gives even with UPnP switched off.
+/// `unit` is its id, which holds its hardware address: only for matching, never shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Described {
+    pub unit: String,
+    pub room: String,
+    pub model: String,
+    pub software: String,
+}
+
+/// Looking at the speakers for "check my system". Read-only, and quiet: nothing here changes a speaker or plays a sound.
+pub trait Survey: Send + Sync {
+    /// Search the network for Sonos speakers.
+    fn search(&self) -> Searched;
+    /// The description of the speaker at `address`.
+    fn describe(&self, address: &str) -> R<Described>;
+    /// How the speaker with id `unit` is set up with others, asked of the speaker at `address` (a control call).
+    /// A speaker with UPnP switched off fails with `UpnpOff`.
+    fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing>;
+}
+
 /// Finding music servers on the network (a NAS, a media server app).
 pub trait Servers: Send + Sync {
     /// Every music server that answers. An empty list is not an error.
