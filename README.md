@@ -532,7 +532,7 @@ The volume ends up where you expect, however the fade ends:
 - **You turned the volume yourself.** Before it puts anything back, the fade checks the volume is the one it left. If you changed it, the fade stops, also when you press Ctrl-C after, and leaves it where you put it.
 - **Killed or a power cut.** The next start pauses music that the fade started, then puts the volume back, but only while it is still a volume the fade could have set. One you set since is left alone, and we say so. If the music will not pause, the volume stays where it is.
 
-In the window, the **Fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While a fade runs, the button changes to the time left and **Stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
+In the window, the **Fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While music plays, the fade in choices are greyed out, with the reason on hover, because a fade in is for starting quietly. While a fade runs, the button changes to the time left and **Stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
 
 ### Alarms
 

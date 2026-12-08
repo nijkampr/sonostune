@@ -236,11 +236,10 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
 
     // Music that the fade started is not left playing when the fade did not get to the end. It goes before the
     // volume does, so nobody hears it come back loud.
-    if started && !matches!(ended, Ended::Finished | Ended::ByHand) {
-        let _ = sp.pause();
-    }
+    let pause_started = started && !matches!(ended, Ended::Finished | Ended::ByHand);
     let mut still_playing = false;
-    if ended == Ended::Finished && o.way == Way::Out {
+    // the same check after a fade out got to the end and after music that the fade started had to be paused
+    if pause_started || (ended == Ended::Finished && o.way == Way::Out) {
         if sp.pause().is_err() {
             let _ = sp.stop();
         }
@@ -254,6 +253,9 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         // read it back rather than trust the answer: a loud volume must not meet music that is still going
         still_playing = may_play(sp);
     }
+    // music that the fade started and that may still play: the volume stays where it is and the note stays, so the next
+    // start pauses it and then puts the volume back (the same as `recover`)
+    let music_left = pause_started && still_playing;
     // where the volume should be now; None leaves it alone
     let want = match (&ended, o.way) {
         (Ended::ByHand, _) => None,
@@ -261,18 +263,25 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         (Ended::Finished, Way::In) => Some(last),
         // music that would not pause must not meet the volume we had
         (Ended::Finished, Way::Out) if still_playing => Some(0),
+        _ if music_left => None,
         _ if restore => Some(was),
         _ => None,
     };
     let (mut settled, mut now) = (true, None);
     if let Some(v) = want {
         // a fade in that got to the end has just set it
-        let set = if ended == Ended::Finished && o.way == Way::In { Ok(()) } else { retry(|| put(sp, v, ceiling.max(v))) };
-        now = volume(sp).ok();
-        settled = set.is_ok() && now == Some(v);
+        if ended == Ended::Finished && o.way == Way::In {
+            // nothing is left to put back, so nothing is read again: a read that fails now must not leave a note that
+            // makes the next start pause music that played on purpose
+            now = Some(last);
+        } else {
+            let set = retry(|| put(sp, v, ceiling.max(v)));
+            now = volume(sp).ok();
+            settled = set.is_ok() && now == Some(v);
+        }
     }
     // the note goes once the volume is where it should be; otherwise it stays, and the next start tries again
-    if settled && kept {
+    if settled && kept && !music_left {
         if let Err(e) = store.clear_note(&uuid) {
             log(&msg!("fade-log-note-stays", why = e.to_string()));
         }
@@ -280,7 +289,9 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     let room_s = room.as_str();
     let shown = |n: Option<i64>| n.map_or_else(|| msg!("fade-volume-unknown"), |n| n.to_string());
     let mut said = Vec::new();
-    if !settled {
+    if music_left {
+        said.push(msg!("fade-music-left", room = room_s, now = shown(volume(sp).ok()), command = format!("sonostune recover --room {}", super::regroup::shell_word(room_s))));
+    } else if !settled {
         match ended {
             Ended::Failed => said.push(msg!("fade-failed", room = room_s)),
             Ended::Crashed => said.push(msg!("fade-internal", room = room_s)),
@@ -291,7 +302,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         let left = shown(volume(sp).ok());
         let back = want.is_some();
         said.push(match (&ended, o.way) {
-            (Ended::Finished, Way::In) => msg!("fade-done-in", room = room_s, to = left),
+            (Ended::Finished, Way::In) => msg!("fade-done-in", room = room_s, to = last),
             (Ended::Finished, Way::Out) if still_playing => msg!("fade-done-out-playing", room = room_s),
             (Ended::Finished, Way::Out) => msg!("fade-done-out", room = room_s, was = was),
             (Ended::Stopped, _) if back => msg!("fade-stopped", room = room_s, was = was),
@@ -679,6 +690,30 @@ mod tests {
         assert_eq!(d.ended, Ended::Failed);
         assert!(sp.actions().is_empty());
         assert_eq!(sp.state().volume, 20);
+    }
+
+    #[test]
+    fn a_stopped_fade_in_whose_music_will_not_pause_leaves_the_volume_and_keeps_the_note() {
+        let (sp, store) = room(20, false);
+        let mid = Cell::new(0);
+        let d = run(&sp, &store, opts(Way::In, 10, None), &|n| {
+            if n == 3 {
+                // the speaker stops taking the pause (and the stop) just as the person stops the fade
+                sp.fail_buttons(true);
+                sp.ignore_stop(true);
+                mid.set(sp.state().volume);
+                return false;
+            }
+            true
+        });
+        assert_eq!(d.ended, Ended::Stopped);
+        assert!(d.trouble);
+        assert!(d.said.contains("might still be playing") && d.said.contains("sonostune recover --room"), "{}", d.said);
+        assert_eq!(sp.state().volume, mid.get(), "not put back loud under music that may play");
+        assert_eq!(store.note_count(), 1, "the next start pauses it and puts the volume back");
+        sp.fail_buttons(false);
+        assert!(matches!(recover::recover_locked(&sp, &store), Recovery::Done(Some(_))));
+        assert_eq!((sp.state().volume, store.note_count()), (20, 0));
     }
 
     #[test]

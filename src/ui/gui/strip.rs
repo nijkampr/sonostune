@@ -409,8 +409,8 @@ impl Strip {
         let mut chosen = None;
         if let Some(f) = &self.fade {
             let left = f.ends.saturating_duration_since(Instant::now());
-            ui.label(mono_sized(msg!("window-fade-left", time = when::left(left)), 11.5));
-            if ui.button(mono_sized(msg!("window-fade-stop"), 11.5).color(ACCENT)).clicked() {
+            ui.label(mono_sized(msg!("window-fade-left", time = when::left(left)), 11.5)).on_hover_text(msg!("window-fade-stop-hover"));
+            if ui.button(mono_sized(msg!("window-fade-stop"), 11.5).color(ACCENT)).on_hover_text(msg!("window-fade-stop-hover")).clicked() {
                 chosen = Some(None);
             }
             // the time left counts down
