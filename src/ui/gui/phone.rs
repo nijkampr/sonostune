@@ -84,6 +84,8 @@ pub enum Part {
     /// The switch for automatic profiles, shown while they are on or running: they change the speaker by themselves,
     /// so the phone must be able to turn them off.
     Automatic,
+    /// Clock rules that run with the app closed (#88). Only where the phone can schedule alarms.
+    Clock,
     Undo,
     /// The way back to [Screen::Room].
     Back,
@@ -103,10 +105,12 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
     if running.measuring {
         return &[Measurement, Status];
     }
-    match (screen, running.automatic) {
-        (Screen::Room, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status],
-        (Screen::Room, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Undo, Status],
-        (Screen::Sound, _) => &[Back, Eq, Modes, Status],
+    match (screen, running.automatic, running.clock) {
+        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status],
+        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Undo, Status],
+        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Undo, Status],
+        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Undo, Status],
+        (Screen::Sound, _, _) => &[Back, Eq, Modes, Status],
     }
 }
 
@@ -117,6 +121,8 @@ pub struct Running {
     pub measuring: bool,
     /// Automatic profiles are switched on, or their loop is still running.
     pub automatic: bool,
+    /// The phone can run clock rules with the app closed (#88): the rules and the missed ones are shown.
+    pub clock: bool,
 }
 
 /// The width of a box that shares a row with something else, so it never spills over a narrow screen: what is
@@ -230,12 +236,23 @@ mod tests {
     #[test]
     fn automatic_profiles_can_be_switched_off_while_they_are_on() {
         use Part::*;
-        let auto = Running { measuring: false, automatic: true };
+        let auto = Running { measuring: false, automatic: true, clock: false };
         assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Undo, Status]);
         // off: no switch on the phone, nothing to stop
         assert!(!parts(Screen::Room, Running::default()).contains(&Automatic));
         // the sound screen is only sound
         assert!(!parts(Screen::Sound, auto).contains(&Automatic));
+    }
+
+    #[test]
+    fn clock_rules_are_on_the_room_screen_only_where_the_phone_has_alarms() {
+        use Part::*;
+        let clock = Running { measuring: false, automatic: false, clock: true };
+        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Undo, Status]);
+        let both = Running { measuring: false, automatic: true, clock: true };
+        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Undo, Status]);
+        assert!(!parts(Screen::Room, Running::default()).contains(&Clock), "not on a computer");
+        assert!(!parts(Screen::Sound, clock).contains(&Clock), "the sound screen is only sound");
     }
 
     #[test]
@@ -256,7 +273,7 @@ mod tests {
         use Part::*;
         // also with automatic profiles on: the measurement takes the room over from them
         for automatic in [false, true] {
-            let r = Running { measuring: true, automatic };
+            let r = Running { measuring: true, automatic, clock: true };
             assert_eq!(parts(Screen::Room, r), [Measurement, Status]);
             assert_eq!(parts(Screen::Sound, r), [Measurement, Status]);
         }

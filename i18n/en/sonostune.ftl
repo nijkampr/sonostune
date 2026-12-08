@@ -2649,4 +2649,35 @@ widget-already-on = { $name } is already on, so nothing was changed.
 widget-already-off = { $name } is already off, so nothing was changed.
 
 # Said when a room plays together with another, a button needs the state of the room that leads, and that room didn't answer. Nothing was sent.
-playback-leader-unreadable = Couldn't read the group's lead, so nothing was sent. Check that it is on and on the same Wi-Fi, then try again.
+playback-leader-unreadable = Couldn't read the room that leads the group, so nothing was sent. Check that it is on and on the same Wi-Fi, then try again.
+
+## Use cases: clock rules with the app closed (src/app/clock.rs, #88)
+
+clock-nothing = Nothing to do for the clock rules right now.
+clock-past = That rule's time is over, so nothing was changed.
+clock-away = Couldn't reach the speaker, so a clock rule did not run. It is kept. Open sonostune at home to apply it now or skip it.
+clock-busy = Another sonostune is using this room, so a clock rule did not run. It is kept. Open sonostune to apply it now or skip it.
+# { $why } is the reason.
+clock-cant-keep = We couldn't keep a note of this: { $why } Free some space on the phone, then open sonostune.
+clock-cant-read = Couldn't read what the clock rules did: { $why } Nothing was changed.
+clock-skipped = Skipped. That rule runs again at its next time.
+# { $time } is a time like 21:00. { $rule } is a rule in words.
+clock-missed-away = At { $time } the speaker was out of reach, so this did not run: { $rule }
+clock-missed-busy = At { $time } another sonostune was using the room, so this did not run: { $rule }
+
+## The window: clock rules on a phone
+
+window-clock-title = Clock rules
+window-clock-where = Clock rules run by themselves while the phone is at home, even with the app closed. A computer running sonostune auto is the other way.
+window-clock-only = Only rules with a time and no source (any) run with the app closed. Rules for the TV or music need the app open, or a computer.
+window-clock-exact = The phone runs them on the minute.
+window-clock-late = "Alarms & reminders" is off for sonostune, so a rule can run up to an hour late. Switch it on in the phone's settings to run them on the minute.
+window-clock-none = No clock rules yet. Add one below.
+window-clock-add = Add clock rule
+window-clock-add-tip = Switches to the profile between the two times, every day, and puts the sound back at the end.
+window-clock-need-times = Fill in both times, like 21:00 and 23:00.
+window-clock-missed = Missed while the phone was away
+window-clock-apply-now = Apply now
+window-clock-skip = Skip
+window-clock-over = Its time is over.
+window-clock-dismiss = Got it

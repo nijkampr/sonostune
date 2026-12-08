@@ -10,14 +10,20 @@
 //! `favourite` is for the home screen widget and the quick settings tile (#40). They have no window and no address
 //! of their own: the favourite room is the room last used, the one the window kept in the settings folder
 //! (`speaker`, see `Store::remembered`). This code only reads that file. The window's process is the only one that writes it.
+//! The clock rules (#88) are the other calls: the alarm's job asks for the minutes when a rule starts or ends, and to
+//! make the speaker match the rules at one minute. They name the settings folder (the service's process never ran
+//! `android_main`, which is where the window's process sets it) and use the speaker the window remembered.
 
 use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use sonostune::app::clock::{self, Outcome};
 use sonostune::app::coded::code_of;
 use sonostune::app::favourite::{self, Answer, Command};
 use sonostune::app::playback::{self, Action};
 use sonostune::app::ports::{Network, Speaker, Store};
 use sonostune::domain::Player;
+use sonostune::app::recover::unix_now;
+use sonostune::domain::clock::edges;
 use sonostune::ui::json;
 use sonostune::R;
 
@@ -33,7 +39,7 @@ pub fn pause(address: &str) -> String {
 
 /// One command for the favourite room, as the JSON of the matching command line command. `folder` is the settings folder
 /// (the app's files folder, `sonostune` in it). The commands are the words of `favourite::Command`: `now` (`now --json`),
-/// `status` (`status --json`), and the changes `play`, `pause`, `louder`, `quieter`, `night`, `speech`, which answer with
+/// `status` (`status --json`), and the changes `play`, `pause`, `louder`, `quieter`, `night_on`, `night_off`, `speech_on`, `speech_off`, which answer with
 /// `{"ok":true,"message":...}` like every change on the command line.
 pub fn favourite(folder: &str, command: &str) -> String {
     let folder = folder.trim();
@@ -61,4 +67,35 @@ pub fn favourite_in(store: &dyn Store, command: &str) -> String {
 fn on_speaker(address: &str, run: impl FnOnce(&UpnpSpeaker) -> R<String>) -> String {
     let result = UpnpNetwork.resolve(address.trim()).and_then(|player| run(&UpnpSpeaker::new(player)));
     result.unwrap_or_else(|e| json::error_from(code_of(&*e), &e.to_string()))
+}
+
+/// The minutes of the day (after midnight, local time) when a clock rule starts or ends, as `{"edges":[420,1260],"retry":false}`,
+/// and whether to try again soon (`minute` is now). No edges and no retry: the alarm is cancelled.
+pub fn clock_edges(dir: &str, minute: i32) -> String {
+    let store = FileStore::at(dir);
+    match store.load_auto() {
+        Ok(file) => {
+            let retry = u16::try_from(minute).ok().filter(|m| *m < 24 * 60).is_some_and(|m| clock::retry_wanted(&store, m, unix_now()));
+            json::clock_edges(&edges(&file.rules), retry)
+        }
+        Err(e) => json::error_from(code_of(&*e), &e.to_string()),
+    }
+}
+
+/// Make the speaker match the clock rules at `minute` (local time, minutes after midnight), once. The answer is
+/// `{"result": "...", "message": "..."}` (see `Outcome::word`). The speaker is the one the window remembered:
+/// when it is not there at that address, or another speaker answers, the rule is a miss for the person to see.
+pub fn clock_apply(dir: &str, minute: i32) -> String {
+    let store = FileStore::at(dir);
+    let Some(minute) = u16::try_from(minute).ok().filter(|m| *m < 24 * 60) else { return json::clock_result("problem", "That is not a time of day.") };
+    let now = unix_now();
+    let outcome = match store.remembered() {
+        None => clock::away(&store, minute, now),
+        Some(known) => match UpnpNetwork.resolve(known.address.trim()) {
+            // the address must still be the same speaker: a router that handed it to something else is no reason to write
+            Ok(found) if found.uuid == known.uuid => clock::apply_due(&UpnpSpeaker::new(found), &store, minute, now),
+            _ => clock::away(&store, minute, now),
+        },
+    };
+    json::clock_result(Outcome::word(&outcome), &outcome.message())
 }

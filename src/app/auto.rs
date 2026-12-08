@@ -158,6 +158,26 @@ impl Auto {
         self.before.is_some()
     }
 
+    /// The state of a loop that is gone, read from its note: what it changed and what it left in each setting. For a
+    /// one-shot use (a clock rule on the phone, app/clock.rs): the next switch goes on from the same "before", so the
+    /// sound from before the first switch is still what comes back. None for a note of another kind.
+    pub fn resume(note: &Note) -> Option<Auto> {
+        let Job::Auto { before, wrote } = &note.job else { return None };
+        let mut last: Sound = Vec::new();
+        for &(s, v) in wrote {
+            last.retain(|(k, _)| *k != s);
+            last.push((s, v));
+        }
+        let touched = before.iter().map(|(s, _)| *s).collect();
+        Some(Auto { before: Some(Before { sound: before.clone(), touched, wrote: last }), wrote_all: wrote.clone(), ..Auto::default() })
+    }
+
+    /// Switch to `rule` now, once, whatever the source is. The note comes before the first write, like for every switch.
+    pub fn apply_rule(&mut self, sp: &dyn Speaker, store: &dyn Store, rule: &Rule) -> R<Option<String>> {
+        let st = sp.read().map_err(|_| unreachable())?;
+        self.switch(sp, store, &st, rule)
+    }
+
     /// Look at the speaker and the clock, and switch if the rule in charge changed.
     /// `now` only has to grow; the grace period is measured on it. An error means we
     /// couldn't tell, and nothing was touched.
@@ -1522,6 +1542,37 @@ mod tests {
         assert_eq!(sp.state().sub, 5, "the refused one touched nothing, and the first still runs");
         drop(first);
         assert_eq!(sp.state().sub, 4);
+    }
+
+    #[test]
+    fn a_clock_alarm_does_not_put_back_a_live_loops_or_a_live_measurements_switch() {
+        use crate::app::clock::{apply_due, Outcome};
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let first = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| first.switched());
+        let uuid = sp.player().uuid.clone();
+        assert!(store.note_text(&uuid).is_some(), "the loop keeps its note while it holds the sound");
+        // no clock rule is due and none is held, but there is a note: the loop has the room, so the alarm leaves it alone
+        let out = apply_due(&*sp, &*store, 12 * 60, recover::unix_now());
+        assert!(matches!(out, Outcome::Busy(_)), "{out:?}");
+        assert_eq!(sp.state().sub, 5, "the loop's profile is still on");
+        assert!(store.note_text(&uuid).is_some());
+        drop(first);
+        assert_eq!(sp.state().sub, 4);
+        // a measurement holds the room by the same lock for as long as its note lives
+        let _measuring = measure_guard(&*store, &uuid, "Fake Room").unwrap();
+        store.put_note_text(&uuid, &store_note_text());
+        let out = apply_due(&*sp, &*store, 12 * 60, recover::unix_now());
+        assert!(matches!(out, Outcome::Busy(_)), "{out:?}");
+        assert!(store.note_text(&uuid).is_some(), "left alone");
+    }
+
+    /// An auto note as a run that is still going would have written it.
+    fn store_note_text() -> String {
+        use crate::domain::note::{Job, Note};
+        Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![] } }.to_text()
     }
 
     #[test]

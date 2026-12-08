@@ -36,7 +36,7 @@ final class Favourite {
         return drawn.afterPress(word, Bridge.favourite(folder(context), word));
     }
 
-    /** Press a button (play, pause, louder, quieter, night, speech), then read the state again. */
+    /** Press a button (play, pause, louder, quieter, night_on, night_off, speech_on, speech_off), then read the state again. */
     static FavouriteStatus act(Context context, String command) {
         String done = Bridge.favourite(folder(context), command);
         return refresh(context).after(done);

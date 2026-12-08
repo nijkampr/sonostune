@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::auto::AutoFile;
+use crate::domain::clock::ClockFile;
 use crate::i18n::msg;
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
@@ -506,6 +507,14 @@ pub trait Store: Send + Sync {
     /// Changes whenever the rules file does, so it is read again only then.
     fn auto_version(&self) -> u64 {
         0
+    }
+    /// What the clock rules on the phone did: the profile they hold and the rules they missed (#88). Nothing kept reads as empty.
+    fn load_clock(&self) -> R<ClockFile> {
+        Ok(ClockFile::default())
+    }
+    /// Keep it. Fails when there is nowhere to keep it, with a sentence that says what to do.
+    fn save_clock(&self, _file: &ClockFile) -> R<()> {
+        Err(msg!("store-no-folder").into())
     }
 }
 

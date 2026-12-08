@@ -541,6 +541,17 @@ tv 22:00-07:00 Late
 tv Film
 ```
 
+### On an Android phone, with the app closed
+
+A rule with a time and no source (`any 21:00-23:00 Late`) is a **clock rule**. On the Android test build it runs with the app closed: Android wakes sonostune at 21:00, the profile goes on, and at 23:00 the sound is put back, with the same note as above, so a phone that is switched off or killed in between is put right the next time the app opens. The room screen has a **Clock rules** part to add and remove them.
+
+- **This works while the phone is at home.** The phone has to reach the speaker on your Wi-Fi. A computer running `sonostune auto` is the other way: it also follows the TV and music.
+- **Only the speaker you used last.** The rules go to the room the app remembers.
+- **Alarms & reminders.** The first clock rule asks for this access, and says why first. Without it the rules still run, but up to an hour late, and the screen says so.
+- **A profile that could not be put back** (the speaker was out of reach when the rule ended) is tried again every quarter of an hour for four hours, and the window puts it back when you open it. Taking a rule out while its profile is on puts the sound back at once.
+- **A rule that was missed is never applied late by itself.** If the speaker could not be reached at 21:00, or another sonostune had the room, the app keeps a note. The next time you open it, it lists what was missed, and you choose **Apply now** (only while that rule is still in charge) or **Skip**.
+- **Rules for the TV or for music** need the app open, or a computer.
+
 ## Room tuning (experimental)
 
 `sonostune tuning save` asks the speaker what room tuning it holds (what Trueplay made) and keeps a copy in a file in your settings folder, in a `tuning` folder, named with the date and time. `sonostune tuning show FILE` prints a saved file in a readable way. `sonostune paths` shows the folder.

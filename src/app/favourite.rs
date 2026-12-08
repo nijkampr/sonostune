@@ -305,7 +305,7 @@ mod tests {
             leader.fail_reads(true);
             let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
             let e = run(&member, &store, &open, word).err().expect("a follower whose leader can't be read is an error").to_string();
-            assert!(e.contains("group's lead"), "the answer says the lead couldn't be read, not what the member shows: {e}");
+            assert!(e.contains("room that leads the group"), "the answer says the lead couldn't be read, not what the member shows: {e}");
             assert!(leader.actions().is_empty() && member.actions().is_empty(), "{word:?} with the leader {leader_state:?}: nothing may be sent");
         }
     }

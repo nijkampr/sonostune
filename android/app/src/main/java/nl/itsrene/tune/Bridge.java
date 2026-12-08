@@ -46,13 +46,29 @@ final class Bridge {
         return Finder.link();
     }
 
+    /** The clock rules (#88). The Rust side calls this when the window changed the rules: set the alarm again, and ask for the exact-alarm access the first time. */
+    static void clockRulesChanged() {
+        ClockAlarm.rulesChanged();
+    }
+
+    /** The Rust side asks: may a clock rule come up to an hour late (the exact-alarm access is not given)? */
+    static boolean clockMayBeLate() {
+        return ClockAlarm.mayBeLate();
+    }
+
+    /** The minutes of the day when a clock rule starts or ends, and whether to try again soon, as JSON. Reads the settings folder {@code dir}; {@code minute} is now. */
+    static native String clockEdges(String dir, int minute);
+
+    /** Make the speaker match the clock rules at {@code minute} (local time, after midnight), once. Talks to the network: not on the main thread. */
+    static native String clockApply(String dir, int minute);
+
     static native String now(String address);
 
     static native String pause(String address);
 
     /**
      * One command for the favourite room, the room last used, for the widget and the tile (#40). {@code folder} is the settings
-     * folder (see {@link Favourite#folder}). The commands: now, status, play, pause, louder, quieter, night, speech. The answer is the JSON
+     * folder (see {@link Favourite#folder}). The commands: now, status, play, pause, louder, quieter, night_on, night_off, speech_on, speech_off. The answer is the JSON
      * of the matching command line command. It talks to the network: never call it on the main thread.
      */
     static native String favourite(String folder, String command);
