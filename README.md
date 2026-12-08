@@ -622,13 +622,15 @@ Rules say which profile to use when. For example: when the TV is on between 22:0
 sonostune auto add tv 22:00-07:00 Late    when the TV is on, late in the evening
 sonostune auto add tv Film                the rest of the time the TV is on
 sonostune auto add line-in Music          when the line-in plays
+sonostune auto add atmos Film             when the TV sends Dolby Atmos
+sonostune auto add stereo Music           when the TV sends plain stereo
 sonostune auto add any 23:00-06:00 late   at those hours, whatever plays
 sonostune auto list                       the rules, in the order they are tried
 sonostune auto remove 2                   remove rule 2
 sonostune auto                            follow the rules; Ctrl-C ends it
 ```
 
-A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved), or one of the group actions below. Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
+A rule is a source (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved), or one of the group actions below. Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
 
 **Rules that group rooms.** A rule can also put rooms together instead of switching a profile. `+join` makes this room join another room's group, and `+lead` makes this room the leader that other rooms join. Separate several rooms with commas.
 
@@ -663,7 +665,9 @@ Rules that group run on a computer or in the window. The phone's clock rules (be
 
 **It doesn't fight you.** If you change a setting a rule set, it won't set it again until the source or the rule changes. A setting you changed by hand stays as you left it when the sound goes back, unless a later rule sets the same thing.
 
-**Only what the speaker has.** A `tv` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
+**Rules that follow the sound format.** `atmos`, `surround` and `stereo` are `tv` rules that also look at what the TV sends: `atmos` is Dolby Atmos, `surround` is five channels or more without Atmos (Dolby 5.1 or 7.1, DTS, multichannel PCM) and `stereo` is two channels. A format we don't know matches none of them. "When Dolby Atmos, use Film; when stereo, use Music" is two rules. A film that drops to stereo for a moment does not flip the profile back and forth: the rule in charge keeps it until the format has been away for 90 seconds, the same wait as for a source that goes away. Then the next rule fits, or the sound goes back as it was. They can set a profile, `+lead`, `+light` and `+lock` like a `tv` rule, but not `+join` (a room that joins a group loses the TV sound) or `+regroup`.
+
+**Only what the speaker has.** A `tv`, `atmos`, `surround` or `stereo` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
 
 **One at a time per room.** Only one sonostune on this computer runs the rules for a room. A second one says "Another sonostune is already running automatic profiles for <room>. Close it, then try again." and doesn't start. In the window that means its own switch shows as off and says why; the switch saved in `auto.txt` is left alone, so the sonostune that is running keeps going. Press the switch to try again. The operating system holds the lock while sonostune runs and lets go of it when sonostune ends, however it ends, so nothing is left behind. The lock may not work on a network drive, so keep the settings folder on this computer.
 
@@ -829,7 +833,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
 | `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
-| `auto list` | `rules`: a list of `number`, `when`, `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
+| `auto list` | `rules`: a list of `number`, `when` (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
 | `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
 

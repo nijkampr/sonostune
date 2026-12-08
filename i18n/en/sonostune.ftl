@@ -278,6 +278,9 @@ window-auto-when = when
 window-trigger-tv = tv
 window-trigger-music = music
 window-trigger-line-in = line-in
+window-trigger-atmos = atmos
+window-trigger-surround = surround
+window-trigger-stereo = stereo
 window-trigger-any = any
 window-auto-between = between
 window-auto-and = and
@@ -598,9 +601,9 @@ alarm-plays-chime = the Sonos chime
 alarm-plays-unnamed = nothing we can name
 alarm-plays-chosen = music chosen in the Sonos app
 
-# Automatic profile rules (src/domain/auto.rs). tv, music, line-in and any are words the person types: keep them as they are.
+# Automatic profile rules (src/domain/auto.rs). tv, atmos, surround, stereo, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.
-rule-trigger-unknown = '{ $text }' isn't something a rule can listen to. Use tv, music, line-in or any.
+rule-trigger-unknown = '{ $text }' isn't something a rule can listen to. Use tv, atmos, surround, stereo, music, line-in or any.
 # { $text } is what was typed. 22:00-07:00 is what to type: keep that form.
 rule-times-unreadable = Couldn't read the times '{ $text }'. Write the start and the end in 24-hour time, like 22:00-07:00.
 rule-times-same = The start and the end of '{ $text }' are the same time, so the rule would never or always apply. Pick two different times.
@@ -611,21 +614,24 @@ rule-needs-profile = This rule has no profile. Add the name of one, like: tv 22:
 rule-needs-room = This rule has no room to join. Add the name of one, like: any 06:55-07:30 +join Kitchen
 rule-needs-rooms = This rule has no rooms to group. Add the names, separated by commas, like: any 06:55-07:30 +lead Kitchen, Office
 # +regroup is what to type. It goes with tv rules only.
-rule-regroup-tv-only = +regroup only goes with a tv rule, because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
+rule-regroup-tv-only = +regroup only goes with a tv rule (not atmos, surround or stereo), because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
 rule-regroup-last = Put +regroup at the end of the rule, like: tv Film +regroup
 # +light and +lock are what to type, and so are on and off. { $word } is +light or +lock.
 rule-switch-value = { $word } needs on or off after it, like: any 22:00-07:00 +light off
 rule-extras-twice = { $word } is in this rule twice. Use each one once.
 rule-extras-last = Put +light and +lock at the end of the rule, after the profile, like: tv Film +light off +lock on
 rule-extras-no-group = +light and +lock can't go in the same rule as +join or +lead. Make a second rule for them, like: any 22:00-07:00 +light off
-rule-join-tv = A tv rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
+rule-join-tv = A tv, atmos, surround or stereo rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
 rule-no-tv = this speaker has no TV input
 rule-no-line-in = this speaker has no line-in
-# The rule in a sentence. { $trigger } is a key the program picks: tv, music, line-in or any. Keep the keys. { $action } is what the rule does, made by the rule-action messages.
+# The rule in a sentence. { $trigger } is a key the program picks: tv, atmos, surround, stereo, music, line-in or any. Keep the keys. { $action } is what the rule does, made by the rule-action messages.
 rule-says = { $trigger ->
     [tv] when the TV is on, { $action }
     [music] when music is playing, { $action }
     [line-in] when the line-in is playing, { $action }
+    [atmos] when the TV sends Dolby Atmos, { $action }
+    [surround] when the TV sends surround sound, { $action }
+    [stereo] when the TV sends stereo, { $action }
    *[any] always, { $action }
   }
 # The same with a time window. { $from } and { $to } are times like 22:00 and 07:00.
@@ -633,6 +639,9 @@ rule-says-window = { $trigger ->
     [tv] when the TV is on, between { $from } and { $to }, { $action }
     [music] when music is playing, between { $from } and { $to }, { $action }
     [line-in] when the line-in is playing, between { $from } and { $to }, { $action }
+    [atmos] when the TV sends Dolby Atmos, between { $from } and { $to }, { $action }
+    [surround] when the TV sends surround sound, between { $from } and { $to }, { $action }
+    [stereo] when the TV sends stereo, between { $from } and { $to }, { $action }
    *[any] between { $from } and { $to }, { $action }
   }
 # Why a rule is in charge now. It fills "switched to ... because ...", so it has no full stop. { $trigger } is a key the program picks: keep the keys.
@@ -640,12 +649,18 @@ rule-because = { $trigger ->
     [tv] the TV is on
     [music] music is playing
     [line-in] the line-in is playing
+    [atmos] the TV sends Dolby Atmos
+    [surround] the TV sends surround sound
+    [stereo] the TV sends stereo
    *[any] a rule for any time says so
   }
 rule-because-window = { $trigger ->
     [tv] the TV is on, between { $from } and { $to }
     [music] music is playing, between { $from } and { $to }
     [line-in] the line-in is playing, between { $from } and { $to }
+    [atmos] the TV sends Dolby Atmos, between { $from } and { $to }
+    [surround] the TV sends surround sound, between { $from } and { $to }
+    [stereo] the TV sends stereo, between { $from } and { $to }
    *[any] it is between { $from } and { $to }
   }
 # What a rule does, after "when the TV is on, ...". { $profile } is the name of a profile. { $room } is a room name. { $rooms } is a list of room names.
