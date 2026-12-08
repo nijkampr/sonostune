@@ -14,7 +14,7 @@ What it does:
   - the volume the speaker jumps to when the TV turns on
 - **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step. A volume change to a group of rooms keeps how loud every room was, and undo puts them all back.
 - **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
-- **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this.
+- **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this. On a speaker that plays Atmos, when the TV sends something lesser, the window says why in one line and lists what to check (the TV's sound output setting, the HDMI port and cable, the app, the content), and `sonostune status --why` prints the same. It shows only while the speaker plays the TV. A speaker counts as an Atmos speaker when it answers a height level or is a known Atmos model (Arc, Arc SL, Arc Ultra, Beam (Gen 2), Era 300). Nothing shows when the TV already sends Atmos, for a format we don't know, or on a speaker without Atmos. `status --why` says in one sentence when it can't tell whether the speaker plays Atmos, or when the TV is not the source.
 - **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
 - **Play a file from this computer** on the speaker. It starts quickly because we serve it the way Sonos likes it.
 
@@ -200,6 +200,7 @@ sonostune profile evening     apply it
 sonostune profiles            list them
 sonostune undo                put back the sound from before the last change
 
+sonostune status --why        on a speaker that plays Atmos: why the TV is not sending it
 sonostune watch               print each change of the TV audio format
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
@@ -663,7 +664,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | --- | --- |
 | `check` | `sonostune`, `system`, `speakers` (`number`, `room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) and `text` (the same report as plain text) |
 | `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
-| `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `transport`, `now_playing` |
+| `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `atmos_why`, `transport`, `now_playing` |
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
@@ -683,7 +684,7 @@ $ sonostune --json rooms
 {"version":1,"rooms":[{"room":"Living","address":"192.168.1.20","uuid":"RINCON_000E58AAAAAA01400","in_use":true,"pinned":false}]}
 
 $ sonostune --json status
-{"version":1,"room":"Living","address":"192.168.1.20","volume":33,"muted":false,"bass":0,"treble":0,"sub":2,"surround":null,"height":0,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":59,"name":"Dolby Atmos (DD+)","family":"atmos"},"transport":"playing","now_playing":"TV"}
+{"version":1,"room":"Living","address":"192.168.1.20","volume":33,"muted":false,"bass":0,"treble":0,"sub":2,"surround":null,"height":0,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":59,"name":"Dolby Atmos (DD+)","family":"atmos"},"atmos_why":null,"transport":"playing","now_playing":"TV"}
 
 $ sonostune --json sub
 {"version":1,"setting":"sub","available":true,"value":2,"message":null}
@@ -713,7 +714,7 @@ $ sonostune --json compare
 **What the fields mean**
 
 - **Units are in the name** where there is one: `position_s`, `duration_s`, `seconds_left` are whole seconds, `_db` is decibels (two decimals), `hz` is hertz. `volume` is 0 to 100. `bass`, `treble`, `sub`, `surround`, `height` are the same steps the commands take (`bass` and `treble` -10 to 10, `sub` and `surround` -15 to 15, `height` -10 to 10). `music_surround` is -15 to 15, `audio_delay` is 0 to 5 steps (not milliseconds) and `sub_crossover_hz` is 50 to 110.
-- **`status`** has null for what this speaker doesn't have: no sub means `"sub": null`. The same goes for the home theatre extras (`surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`): null when the speaker doesn't have the hardware, and also when it gave a number Sonos doesn't allow. `trueplay` is `on`, `off` or `not_tuned`. `speech_enhancement` is `off`, `low`, `med`, `high` or `max`. `transport` is `playing`, `paused`, `stopped` or `starting`. `tv_input.family` is `atmos`, `dolby`, `pcm`, `silent` or `other`.
+- **`status`** has null for what this speaker doesn't have: no sub means `"sub": null`. The same goes for the home theatre extras (`surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`): null when the speaker doesn't have the hardware, and also when it gave a number Sonos doesn't allow. `trueplay` is `on`, `off` or `not_tuned`. `speech_enhancement` is `off`, `low`, `med`, `high` or `max`. `transport` is `playing`, `paused`, `stopped` or `starting`. `tv_input.family` is `atmos`, `dolby`, `pcm`, `silent` or `other`. `atmos_why` is null unless the speaker plays Atmos and the TV sends a lesser format. Then it is `{"summary": "...", "causes": ["..."]}`: one sentence and the things to check, in the language of the program.
 - **A single setting** is `available: false` with the reason in `message` when the speaker doesn't have it (no sub, no TV input). `value` is a number, `true` or `false`, or a word for speech enhancement. It is null when the speaker doesn't say. The names are `volume`, `bass`, `treble`, `loudness`, `sub`, `surround`, `height`, `night_sound`, `speech_enhancement`, `surrounds_on`, `music_surround_mode` (`ambient` or `full`), `music_surround`, `audio_delay`, `sub_crossover_hz`, `status_light`, `touch_lock`, `trueplay`, `tv_volume`.
 - **`now`**: `source` is `tv`, `line_in`, `queue`, `spotify`, `radio`, `file`, `stream`, `other_room` or `nothing`. `state` is `playing`, `paused`, `stopped` or `starting`. `controls` says which of `pause`, `next`, `previous`, `seek` this source allows. A radio station has no `duration_s`.
 - **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.

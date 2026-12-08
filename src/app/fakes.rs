@@ -127,6 +127,19 @@ impl FakeSpeaker {
         });
         self
     }
+    /// A bar with no up-firing drivers and no height answer, a Ray: it does not play Atmos.
+    pub fn without_height(self) -> Self {
+        self.edit(|s| {
+            s.caps.height = false;
+            s.model = "Sonos Ray".into();
+        });
+        self
+    }
+    /// What the speaker's description says its model is.
+    pub fn with_model(self, model: &str) -> Self {
+        self.edit(|s| s.model = model.into());
+        self
+    }
     /// A Sonos Amp: it has a crossover, set to 80 Hz.
     pub fn amp(self) -> Self {
         self.edit(|s| s.crossover = Some(80));

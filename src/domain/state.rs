@@ -74,6 +74,8 @@ pub struct State {
     /// What plays is the TV input and nothing named it: the program reads this, never the words of `now`.
     pub now_is_tv: bool,
     pub caps: Capabilities,
+    /// The model name from the speaker's description ("Sonos Arc"), empty when it could not be read. Matched, never shown.
+    pub model: String,
     /// The names of the other rooms in this room's Sonos group. Empty when
     /// the room is on its own, or when the layout didn't say.
     pub grouped_with: Vec<String>,

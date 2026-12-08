@@ -91,7 +91,11 @@ enum AutoCmd {
 #[derive(Subcommand)]
 enum Cmd {
     /// Show everything: volume, EQ, the TV audio format, what's playing
-    Status,
+    Status {
+        /// On a speaker that plays Atmos: why the TV is not sending it, and what to check
+        #[arg(long)]
+        why: bool,
+    },
     /// List the rooms sonostune can see on the network
     #[command(alias = "discover")]
     Rooms,
@@ -667,10 +671,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 _ => println!("  {}", msg!("cli-paths-none", variable = "SONOSTUNE_CONFIG")),
             }
         }
-        Cmd::Status => {
+        Cmd::Status { why } => {
             let sp = speaker(room)?;
             let st = sp.read()?;
             show_status(sp.player(), &st, &paint);
+            if why {
+                println!();
+                for line in crate::app::atmos::lines(&st) {
+                    println!("  {line}");
+                }
+            }
         }
         Cmd::Watch { interval } => {
             let sp = speaker(room)?;
@@ -995,7 +1005,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             Connected::Ready(p) => json::ok(&msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
-        Cmd::Status => {
+        Cmd::Status { .. } => {
             let sp = speaker(room)?;
             json::status(sp.player(), &sp.read()?)
         }

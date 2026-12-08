@@ -310,6 +310,13 @@ struct TvInput {
     family: &'static str,
 }
 
+/// Why the TV is not sending Atmos: only on a speaker that plays Atmos, and only when a lesser format comes in.
+#[derive(Serialize)]
+struct AtmosWhy {
+    summary: String,
+    causes: Vec<String>,
+}
+
 #[derive(Serialize)]
 struct Status {
     room: String,
@@ -333,6 +340,7 @@ struct Status {
     touch_lock: Option<bool>,
     trueplay: &'static str,
     tv_input: Option<TvInput>,
+    atmos_why: Option<AtmosWhy>,
     transport: Option<&'static str>,
     now_playing: Option<String>,
 }
@@ -376,6 +384,7 @@ pub fn status(p: &Player, st: &State) -> String {
                 Family::Other => "other",
             },
         }),
+        atmos_why: crate::app::atmos::why(st).map(|w| AtmosWhy { summary: w.summary, causes: w.causes }),
         transport: (!st.transport.is_empty()).then(|| Play::from_transport(&st.transport).word()),
         now_playing: some(&st.now),
     })
@@ -1031,7 +1040,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"transport":"playing","now_playing":"TV"}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"atmos_why":null,"transport":"playing","now_playing":"TV"}"#
         );
         sp.edit(|s| {
             s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
@@ -1045,7 +1054,7 @@ mod tests {
         });
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"transport":null,"now_playing":null}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"atmos_why":null,"transport":null,"now_playing":null}"#
         );
     }
 
@@ -1058,6 +1067,37 @@ mod tests {
             assert_eq!(v["tv_input"]["family"], family);
             assert_eq!(v["tv_input"]["code"], code);
         }
+    }
+
+    #[test]
+    fn atmos_why_is_there_only_for_a_lesser_format_on_a_speaker_that_plays_atmos() {
+        let sp = FakeSpeaker::new();
+        let why = |code: i64| {
+            sp.edit(|s| s.format = crate::domain::AudioFormat(code));
+            let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+            v["atmos_why"].clone()
+        };
+        for code in [2, 33554434, 84934658, 7, 84934714, 84934721] {
+            let w = why(code);
+            assert!(w["summary"].as_str().is_some_and(|s| !s.is_empty()), "{code}");
+            assert!(w["causes"].as_array().is_some_and(|c| c.len() >= 3 && c.iter().all(|x| x.is_string())), "{code}");
+        }
+        for code in [59, 61, 63, 0, 21, 22, 999] {
+            assert!(why(code).is_null(), "{code}");
+        }
+        // a speaker without height speakers never gets one, whatever the TV sends
+        let plain = FakeSpeaker::new().without_height();
+        plain.edit(|s| s.format = crate::domain::AudioFormat(2));
+        let v: serde_json::Value = serde_json::from_str(&status(plain.player(), &plain.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
+        // nor when we can't tell, nor when the speaker plays something other than the TV
+        let unsure = FakeSpeaker::new().without_height().with_model("");
+        unsure.edit(|s| s.format = crate::domain::AudioFormat(2));
+        let v: serde_json::Value = serde_json::from_str(&status(unsure.player(), &unsure.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
+        sp.edit(|s| (s.format, s.now, s.now_is_tv) = (crate::domain::AudioFormat(2), "Artist · Song".into(), false));
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
     }
 
     #[test]

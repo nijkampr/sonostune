@@ -2791,3 +2791,26 @@ demo-no-such-track = xx: That song is not in the queue. Look at the list again, 
 
 # Said in the demo when --room was given: the demo has one room.
 demo-room-ignored = xx: The demo has one room, so --room is ignored.
+
+## Why a speaker that plays Atmos is not getting it (src/app/atmos.rs)
+## Each line is one sentence. The causes are things to check, in the order people usually find them.
+
+atmos-why-stereo = xx: The TV is sending plain stereo, so the speaker can't play Atmos.
+atmos-why-multi-pcm = xx: The TV is sending surround as PCM, which has no Atmos in it.
+atmos-why-dolby = xx: The TV is sending Dolby sound without Atmos.
+atmos-why-dts = xx: The TV is sending DTS, which is a different format from Atmos.
+atmos-fix-stereo-tv = xx: In the TV's sound settings, set the digital or HDMI output to Dolby, Auto or Pass-through. PCM or Stereo means plain stereo.
+atmos-fix-multi-pcm-tv = xx: In the TV's sound settings, set the digital or HDMI output to Dolby, Auto or Pass-through, so the TV hands the sound on as it is.
+atmos-fix-dolby-tv = xx: In the TV's sound settings, set the digital or HDMI output to Auto or Pass-through. Some TVs turn Atmos into plain Dolby Digital.
+atmos-fix-dts-tv = xx: In the TV app or on the player, pick a Dolby or Atmos audio track if there is one. Atmos is Dolby's format, and DTS never carries it.
+atmos-fix-cable = xx: Plug the speaker into the TV's HDMI port marked eARC (or ARC), with a cable made for it. Atmos from the TV's own apps needs eARC or ARC, not optical.
+atmos-fix-app = xx: In the app you are watching, look for an audio setting and choose Dolby Atmos, or surround, instead of stereo.
+atmos-fix-content = xx: Not everything has Atmos. Try a film or show that says Dolby Atmos on it.
+atmos-why-no-atmos = xx: This speaker doesn't play Atmos, so there is nothing to explain.
+atmos-why-no-tv-input = xx: This speaker has no TV input, so there is nothing to explain.
+atmos-why-best = xx: The TV is already sending Atmos, the best this speaker plays.
+atmos-why-quiet = xx: The TV is not sending sound right now. Play something on the TV, then try again.
+atmos-why-cant-tell = xx: We can't tell whether this speaker plays Atmos. Check the speaker's model name in the Sonos app. Arc, Arc SL, Arc Ultra, Beam (Gen 2) and Era 300 play Atmos.
+atmos-why-not-tv = xx: The speaker is not playing the TV right now, so there is nothing to explain. Switch it to the TV, then try again.
+atmos-why-unknown-format = xx: The TV is sending a format we don't know, so we can't say why there is no Atmos.
+window-hud-why = xx: what to check

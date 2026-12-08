@@ -4,6 +4,7 @@
 pub mod auto;
 pub mod clock;
 pub mod alarms;
+pub mod atmos;
 pub mod check;
 pub mod coded;
 #[cfg(feature = "measure")]
