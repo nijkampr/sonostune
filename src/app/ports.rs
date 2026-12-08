@@ -31,6 +31,11 @@ pub trait Speaker: Send + Sync {
     fn write(&self, setting: Setting, value: Value) -> R<()>;
     /// Just the TV audio format: cheap enough to poll.
     fn input_format(&self) -> R<AudioFormat>;
+    /// Does this speaker have a line-in? Asked cheaply, so the window can ask it of every room. None when
+    /// it can't be told right now.
+    fn has_line_in(&self) -> Option<bool> {
+        self.read().ok().map(|s| s.caps.line_in)
+    }
     fn media(&self) -> R<Media>;
     fn set_media(&self, media: &Media) -> R<()>;
     /// Point the speaker at a URL and start it.
@@ -178,6 +183,9 @@ pub trait QueueSpeaker: Speaker {
     fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()>;
     /// Switch the speaker to its queue, at this track (counted from 1), and play.
     fn play_track(&self, number: usize) -> R<()>;
+    /// Switch the speaker to its queue and go to this track (counted from 1), without playing it. A
+    /// speaker that was paused or stopped stays so.
+    fn queue_to_track(&self, number: usize) -> R<()>;
     /// Keep the queue as a Sonos playlist with this name.
     fn save_queue(&self, name: &str) -> R<()>;
     /// Put these at the end of the queue, in order: each an address the speaker fetches by itself
