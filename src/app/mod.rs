@@ -20,6 +20,7 @@ pub mod leader;
 pub mod library;
 pub mod live;
 pub mod grouping;
+pub mod history;
 pub mod pause_all;
 pub mod play;
 pub mod playlist;

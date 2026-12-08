@@ -13,6 +13,7 @@ use crate::i18n::msg;
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
 use crate::domain::musicserver::{Listing, Server};
+use crate::domain::history::Entry as Played;
 use crate::domain::note::Note;
 use crate::domain::paused::Paused;
 use crate::domain::link::Link;
@@ -534,6 +535,27 @@ pub trait Store: Send + Sync {
     /// Keep them (replacing the list). Fails when there is nowhere to keep them, with a sentence that says what to do.
     fn save_paused(&self, _list: &[Paused]) -> R<()> {
         Err(msg!("store-no-folder").into())
+    }
+    /// Is the history of what played switched on? Off until the person turns it on. Read each time it matters,
+    /// never kept, so turning it off stops the writing at once, in every running copy.
+    fn history_enabled(&self) -> bool {
+        false
+    }
+    /// Switch the history on or off. Off keeps what was kept; "clear" empties it. Fails when there is nowhere to keep it.
+    fn set_history_enabled(&self, _on: bool) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
+    /// What was kept, oldest first. Nothing kept reads as empty; a file that can't be read is an error that says what to do.
+    fn load_history(&self) -> R<Vec<Played>> {
+        Ok(Vec::new())
+    }
+    /// Add one entry. The store keeps the file within its size limit, dropping the oldest.
+    fn append_history(&self, _entry: &Played) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
+    /// Take everything away. Returns how many entries there were. Nothing kept is not an error.
+    fn clear_history(&self) -> R<usize> {
+        Ok(0)
     }
 }
 

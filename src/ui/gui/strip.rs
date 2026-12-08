@@ -21,7 +21,11 @@ use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::live::Live;
+use crate::adapters::store::FileStore;
+use crate::app::history::Recorder;
 use crate::app::playback::{self, Action};
+use crate::app::recover::unix_now;
+use crate::domain::history::Heard;
 use crate::app::ports::{MediaHost, Network, Speaker};
 use crate::app::sleep;
 use crate::domain::sleep as when;
@@ -110,8 +114,15 @@ impl Strip {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             thread::spawn(move || {
                 let rooms = || UpnpNetwork.find().unwrap_or_default();
+                // keeps what plays in the history while it is switched on: only the words of the track, never its address
+                let (store, mut recorder, room) = (FileStore::open(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
                 loop {
-                    if now_tx.send(playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string())).is_err() {
+                    let read = playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string());
+                    if let Ok(n) = &read {
+                        // a history that can't be kept is said by its own part of the window, which reads the same file
+                        let _ = recorder.observe(&store, &room, &Heard::of(n), unix_now());
+                    }
+                    if now_tx.send(read).is_err() {
                         break;
                     }
                     // a failed read leaves what is shown as it was
