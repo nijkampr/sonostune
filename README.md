@@ -213,6 +213,7 @@ sonostune line-in             play the line-in (a cable plugged into the speaker
 sonostune line-in --from Shed play the line-in of the Shed in this room
 
 sonostune film                a profile; also music, late and party
+sonostune late --for 2h       a profile for a while, then back (also profile evening --for 30m)
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
@@ -778,6 +779,22 @@ In the window, the **profiles** part has a row of names under **share a profile*
 
 The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
 
+## A profile for a while, then back
+
+```
+sonostune late --for 2h
+sonostune profile evening --for 30m
+```
+
+`--for` works with film, music, late, party and any profile you saved. It switches to the profile now, and when the time is up it puts the sound from before back. Write the time as `30m`, `2h`, `1h30m` or a bare number of minutes. It can't be longer than 12 hours.
+
+- **Only what is still as the profile left it goes back.** Say it turns the sub to 0 and you turn it up to +3 yourself an hour later: the sub stays at +3, and the rest comes back. The same rule as for automatic profiles and a killed run.
+- **It needs sonostune to keep running.** `sonostune late --for 2h` stays in the terminal until the time is up. Ctrl-C ends it early and puts the sound back. In the window, the **profiles** part has a **for a while** row: pick a length, then a profile. It shows how much time is left and has an **end now** button. Closing the window puts the sound back first. The speaker can't keep time for us, so with sonostune closed nothing ends it.
+- **If sonostune is killed or the power goes**, it leaves a note, the same note automatic profiles leave. The next start (any command, or the window) puts back what is still as the profile left it and says what it did. A note older than a day is only reported.
+- **The volume ceiling holds.** A profile with a volume is capped at the room's ceiling, and a volume raised above it while the profile is on is turned down.
+- **One at a time per room.** It takes the room's lock, so it won't start beside automatic profiles, a measurement or another hold for that room, and it says so. In the window, the rules' loop puts its sound back first, waits while the profile is held, and starts again after.
+- **Not with `--json`**, because it keeps running until the time is up. Not in `--demo`. The phone app has no `--for` yet.
+
 ## Switching profiles by itself
 
 Rules say which profile to use when. For example: when the TV is on between 22:00 and 07:00, use Late. Night sound and speech enhancement are part of a profile, so a rule can switch those too.
@@ -940,7 +957,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `--for`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 

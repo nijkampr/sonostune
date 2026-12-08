@@ -3522,3 +3522,35 @@ picture-exists = There is already a file at { $file }, and it was left as it is.
 
 # Said in the demo when a backup is asked for: the demo has no real rooms.
 demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
+
+# --- a profile for a while (src/app/hold.rs)
+
+# { $text } is what the person typed.
+hold-unreadable = Couldn't read "{ $text }" as a length of time. Type it like 30m, 2h or 1h30m.
+hold-too-short = That is too short. Use at least 1 minute, for example 30m.
+hold-too-long = That is too long: a profile can be held for 12 hours at most. Use a shorter time, for example 2h.
+# { $profile } is the name of the profile, { $left } how long it stays on, made by the sleep-left messages.
+hold-on = '{ $profile }' is on for { $left }. Then the sound from before comes back. Anything you change yourself meanwhile stays as you set it.
+hold-time-up = Time is up.
+hold-stopped = Stopped.
+# { $profile } is the name of the profile.
+hold-back = The sound from before '{ $profile }' is back. Anything you changed yourself meanwhile was left as you set it.
+hold-internal-error = sonostune hit an internal error. The sound was put back as far as it could be. Check it with sonostune status.
+# { $why } is the reason from the computer.
+hold-no-ctrlc = Couldn't set up Ctrl-C, so the profile couldn't promise to put the sound back, and didn't start ({ $why }). Try again, or use the window.
+# Ctrl-C is a key combination: keep it.
+cli-hold-intro = Keep sonostune open until then: it puts the sound back when the time is up. Ctrl-C ends it now and puts the sound back.
+cli-hold-stopping = ending now and putting the sound back, one moment
+cli-hold-waiting = still putting the sound back. Press Ctrl-C once more to quit without that.
+cli-hold-quitting = quitting without putting the sound back
+window-hold-title = for a while
+window-hold-needs-open = sonostune has to stay open for the sound to come back
+window-hold-start = use for
+# { $profile } is the name of the profile, { $left } the time left, made by the sleep-left messages.
+window-hold-running = '{ $profile }' is on, { $left } left
+window-hold-end = end now
+window-hold-ending = Putting the sound back.
+window-hold-tip = Switch to the profile above for this long, then put the sound from before back. A setting you change yourself meanwhile stays as you set it.
+
+# The demo has made-up rooms, so a profile can't be held there.
+demo-no-hold = The demo can't wait for hours. Leave out --for to try the profile now.

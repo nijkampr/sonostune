@@ -441,6 +441,12 @@ pub fn quit_anyway() -> bool {
     QUIT_ANYWAY.load(Ordering::SeqCst)
 }
 
+/// A profile that is on for a while, and when it ends.
+struct Held {
+    profile: String,
+    ends: Instant,
+}
+
 pub struct Session {
     pub sp: Arc<dyn Device>,
     state: Option<State>,
@@ -552,6 +558,11 @@ pub struct Session {
     auto_refused: bool,
     /// A loop that was switched off and is still putting the sound back on its own thread.
     retiring: Option<Ending>,
+    /// A profile held for a while: its run is the `autopilot` handle, so closing the window, measuring and the
+    /// restore treat it like the rules' loop. The rules wait until it ends.
+    held: Option<Held>,
+    /// The length the "for a while" row will use, in minutes.
+    hold_minutes: u64,
     auto_say: Sender<Result<String, String>>,
     /// Clock rules that did not run while the app was closed, for the person to apply or skip (#88).
     clock_missed: Vec<clock::Waiting>,
@@ -1017,6 +1028,8 @@ impl Session {
             auto_lock: None,
             autopilot,
             auto_refused: false,
+            held: None,
+            hold_minutes: 120,
             clock_missed: Vec::new(),
             retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
@@ -2241,6 +2254,7 @@ impl Session {
                 self.send(Cmd::Save(name));
             }
         });
+        self.hold(ui);
         self.share(ui);
     }
 
@@ -2302,6 +2316,15 @@ impl Session {
             self.auto_version = version;
             self.auto_file = self.auto_store.load_auto().unwrap_or_default();
         }
+        // a profile held for a while has the room until it ends: the rules wait, and start again after
+        if self.held.is_some() {
+            if self.autopilot.as_ref().is_none_or(|h| h.is_done()) {
+                self.held = None;
+                self.autopilot = None;
+            } else {
+                return;
+            }
+        }
         // another sonostune runs the loop for this room: say so (the loop did) and leave the switch off
         if self.autopilot.as_ref().is_some_and(|h| h.refused()) {
             self.auto_refused = true;
@@ -2348,6 +2371,88 @@ impl Session {
             None => self.retiring.take().map(Ending::into_receiver),
         };
         self.room.start(ctx, &self.sp, ending);
+    }
+
+    /// Switch to `profile` for `hold_minutes`: the rules' loop (if it runs) puts the sound back first, then the hold
+    /// takes the room. It ends by itself, or with the button, and puts back what is still as the profile left it.
+    fn start_hold(&mut self, ctx: &egui::Context, profile: String) {
+        let ending = match self.autopilot.take() {
+            Some(h) => {
+                if h.switched() {
+                    self.status = Some(Status::action(Ok(msg!("window-putting-back"))));
+                }
+                Some(h.release())
+            }
+            None => self.retiring.take().map(Ending::into_receiver),
+        };
+        let length = Duration::from_secs(self.hold_minutes * 60);
+        let (say, ctx2) = (self.auto_say.clone(), ctx.clone());
+        self.autopilot = Some(Handle::start_hold(
+            self.sp.clone(),
+            store(),
+            profile.clone(),
+            length,
+            Box::new(move |told| {
+                let _ = say.send(told.into_result());
+                ctx2.request_repaint();
+            }),
+            ending,
+        ));
+        self.held = Some(Held { profile, ends: Instant::now() + length });
+        ctx.request_repaint();
+    }
+
+    /// "end now": the run puts the sound back on its own thread; the window stays free.
+    fn end_hold(&mut self, ctx: &egui::Context) {
+        self.held = None;
+        if let Some(h) = self.autopilot.take() {
+            self.status = Some(Status::action(Ok(msg!("window-hold-ending"))));
+            self.retiring = Some(Ending::new(h.release()));
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+
+    /// A profile for a while, then back.
+    fn hold(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.label(mono(msg!("window-hold-title")));
+        if let Some(h) = &self.held {
+            let left = h.ends.saturating_duration_since(Instant::now());
+            let text = msg!("window-hold-running", profile = h.profile.as_str(), left = crate::domain::sleep::left(left));
+            let mut end = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(text);
+                end = toggle(ui, &msg!("window-hold-end"), false).clicked();
+            });
+            ui.label(mono(msg!("window-hold-needs-open")));
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            if end {
+                self.end_hold(&ui.ctx().clone());
+            }
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for m in crate::domain::hold::MENU_MINUTES {
+                if toggle(ui, &crate::domain::sleep::menu_label(m), self.hold_minutes == m).clicked() {
+                    self.hold_minutes = m;
+                }
+            }
+        });
+        let mut pick = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono(msg!("window-hold-start")));
+            let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+            names.extend(self.saved.iter().cloned());
+            for name in names {
+                if toggle(ui, &name, false).on_hover_text(msg!("window-hold-tip")).clicked() {
+                    pick = Some(name);
+                }
+            }
+        });
+        ui.label(mono(msg!("window-hold-needs-open")));
+        if let Some(n) = pick {
+            self.start_hold(&ui.ctx().clone(), n);
+        }
     }
 
     fn automatic(&mut self, ui: &mut egui::Ui) {
