@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
+use crate::i18n::msg;
+
 use super::theme::{mono, mono_sized, toggle, ACCENT, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
@@ -204,7 +206,7 @@ impl Strip {
         self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
         let mut said: Vec<_> = self.msg_rx.try_iter().collect();
         if crashed {
-            said.push(Err(super::WORKER_GONE.to_string()));
+            said.push(Err(super::worker_gone()));
         }
         said
     }
@@ -254,13 +256,13 @@ impl Strip {
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                    if b.previous && toggle(ui, "previous", false).clicked() {
+                    if b.previous && toggle(ui, &msg!("window-strip-previous"), false).clicked() {
                         press = Some(Action::Previous);
                     }
-                    if b.play_pause && toggle(ui, if b.playing { "pause" } else { "play" }, false).clicked() {
+                    if b.play_pause && toggle(ui, &if b.playing { msg!("window-strip-pause") } else { msg!("window-strip-play") }, false).clicked() {
                         press = Some(if b.playing { Action::Pause } else { Action::Resume });
                     }
-                    if b.next && toggle(ui, "next", false).clicked() {
+                    if b.next && toggle(ui, &msg!("window-strip-next"), false).clicked() {
                         press = Some(Action::Next);
                     }
                     sleeping = self.sleep_menu(ui, sleep_button);
@@ -295,21 +297,21 @@ impl Strip {
     fn sleep_menu(&self, ui: &mut egui::Ui, button: bool) -> Option<Option<Duration>> {
         let mut chosen = None;
         if button {
-            ui.menu_button(mono_sized("sleep", 11.5).color(if self.sleep.is_some() { ACCENT } else { PAPER }), |ui| {
+            ui.menu_button(mono_sized(msg!("window-sleep"), 11.5).color(if self.sleep.is_some() { ACCENT } else { PAPER }), |ui| {
                 for m in when::MENU_MINUTES {
                     if ui.button(when::menu_label(m)).clicked() {
                         chosen = Some(Some(Duration::from_secs(m * 60)));
                         ui.close();
                     }
                 }
-                if ui.button("Off").clicked() {
+                if ui.button(msg!("window-sleep-off")).clicked() {
                     chosen = Some(None);
                     ui.close();
                 }
             });
         }
         if let Some(left) = self.sleep {
-            ui.label(mono_sized(format!("{} left", when::left(left)), 11.5));
+            ui.label(mono_sized(msg!("window-sleep-left", time = when::left(left)), 11.5));
         }
         chosen
     }

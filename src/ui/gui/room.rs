@@ -23,6 +23,7 @@ use crate::domain::compare::{Comparison, Which, WOBBLE_LINES};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::now::clean_text;
 use crate::domain::State;
+use crate::i18n::msg;
 use crate::R;
 
 enum Progress {
@@ -38,7 +39,9 @@ fn closes_after(asked: bool, not_back: bool) -> bool {
 }
 
 /// The measuring thread ended without a word: it crashed. The speaker may be changed.
-const LOST: &str = "The measurement stopped unexpectedly. Check the volume and Trueplay in the Sonos app and put them back if they changed. Then try again.";
+fn lost() -> String {
+    msg!("window-lost-measurement")
+}
 
 #[derive(Default)]
 pub struct Room {
@@ -79,7 +82,7 @@ impl Room {
             c.store(true, Ordering::SeqCst);
         }
         self.close_after |= close;
-        self.log = "stopping and putting your settings back".into();
+        self.log = msg!("window-measure-stopping");
     }
 
     /// Was it told to stop, and has not finished putting things back yet?
@@ -119,7 +122,7 @@ impl Room {
                 Err(TryRecvError::Empty) => break,
                 // the thread ended without saying how: it crashed. Without this the window could never be closed.
                 Err(TryRecvError::Disconnected) => {
-                    done.get_or_insert((Err(LOST.into()), true));
+                    done.get_or_insert((Err(lost()), true));
                     break;
                 }
             }
@@ -132,7 +135,7 @@ impl Room {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         Some(match r {
-            Ok(_) => Ok("measured; the speaker is back the way it was".into()),
+            Ok(_) => Ok(msg!("window-measure-done")),
             Err(e) => Err(e),
         })
     }
@@ -152,7 +155,7 @@ impl Room {
         self.cancel = Some(cancel.clone());
         self.running = Some((Instant::now(), o.secs + noise_seconds(&o) + 4.0));
         self.confirm = false;
-        self.log = if loop_end.is_some() { "Putting the sound back before measuring...".into() } else { "starting".into() };
+        self.log = if loop_end.is_some() { msg!("window-putting-back-before-measuring") } else { msg!("window-measure-starting") };
         let (sp, ctx) = (sp.clone(), ctx.clone());
         thread::spawn(move || {
             let uuid = sp.player().uuid.clone();
@@ -177,7 +180,7 @@ impl Room {
             let not_back = r.as_ref().err().is_some_and(|e| e.downcast_ref::<crate::app::measure::NotPutBack>().is_some());
             let said = r.map_err(|e| match e.downcast_ref::<crate::app::measure::StillGrouped>() {
                 // it joined a group after the question was asked: the box is the answer
-                Some(_) => format!("{room} is in a group now. Tick the box to take it out of the group for the measurement, then try again."),
+                Some(_) => msg!("window-measure-grouped-now", room = room.as_str()),
                 None => e.to_string(),
             });
             let _ = tx.send(Progress::Done(said, not_back));
@@ -187,7 +190,7 @@ impl Room {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<UpnpSpeaker>, st: &State) {
         let ctx = ui.ctx().clone();
-        section(ui, "room", Some(mono("what trueplay changed")));
+        section(ui, &msg!("window-section-room"), Some(mono(msg!("window-room-what-changed"))));
         self.chart(ui);
         ui.add_space(6.0);
 
@@ -198,11 +201,11 @@ impl Room {
             ui.painter().rect_filled(rect, 0, LINE);
             ui.painter().rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * frac, 2.0)), 0, ACCENT);
             ui.add(
-                egui::Label::new(mono(format!("measuring, {:.0} of about {:.0} s: {}", el.min(total), total, self.log)).color(ACCENT))
+                egui::Label::new(mono(msg!("window-measuring", elapsed = format!("{:.0}", el.min(total)), total = format!("{total:.0}"), log = self.log.as_str())).color(ACCENT))
                     .wrap(),
             );
             let stopping = self.cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst));
-            if !stopping && toggle(ui, "stop", false).on_hover_text("Stops the noise and puts everything back.").clicked() {
+            if !stopping && toggle(ui, &msg!("window-measure-stop"), false).on_hover_text(msg!("window-measure-stop-tip")).clicked() {
                 self.stop(false);
             }
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -210,7 +213,7 @@ impl Room {
         }
 
         if !self.confirm {
-            if primary(ui, "measure the room", false).clicked() {
+            if primary(ui, &msg!("window-measure-start"), false).clicked() {
                 self.confirm = true;
                 self.force = false;
                 self.ungroup = false;
@@ -228,17 +231,10 @@ impl Room {
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(mono("this makes noise").color(ACCENT));
+                ui.label(mono(msg!("window-measure-noise-title")).color(ACCENT));
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!(
-                            "First {:.0} seconds of listening to the quiet room, then about {:.0} seconds of pink noise \
-                             (a steady hiss) at volume {vol}. Put the computer where you sit. Trueplay switches on and \
-                             off underneath; volume, Trueplay and what was playing go back afterwards.",
-                            o.secs,
-                            noise_seconds(&o)
-                        ))
-                        .color(PAPER),
+                        RichText::new(msg!("window-measure-explain", quiet = format!("{:.0}", o.secs), noise = format!("{:.0}", noise_seconds(&o)), volume = vol)).color(PAPER),
                     )
                     .wrap(),
                 );
@@ -246,32 +242,25 @@ impl Room {
                     ui.add_space(4.0);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(format!(
-                                "{} is grouped with {}, and the noise would play in all of them. Take it out of the group for the \
-                                 measurement? It joins back when the measurement ends, also if you stop it. If it led the group, the other rooms \
-                                 join it again, but the music they played may not come back.",
-                                clean_text(&sp.player().room),
-                                crate::app::grouping::names(&st.grouped_with)
-                            ))
-                            .color(PAPER),
+                            RichText::new(msg!("window-measure-group-ask", room = clean_text(&sp.player().room), others = crate::app::grouping::names(&st.grouped_with))).color(PAPER),
                         )
                         .wrap(),
                     );
-                    ui.checkbox(&mut self.ungroup, "yes, take it out of the group and put it back after");
+                    ui.checkbox(&mut self.ungroup, msg!("window-measure-ungroup-box"));
                 }
                 if let Some(b) = blocked.as_ref().filter(|b| !b.can_ungroup) {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(&b.why).color(PAPER)).wrap());
                     if b.can_force {
-                        ui.checkbox(&mut self.force, "measure anyway");
+                        ui.checkbox(&mut self.force, msg!("window-measure-force-box"));
                     }
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.add_enabled_ui(blocked.is_none(), |ui| primary(ui, "play the noise", true)).inner.clicked() {
+                    if ui.add_enabled_ui(blocked.is_none(), |ui| primary(ui, &msg!("window-measure-play"), true)).inner.clicked() {
                         self.wanted = true;
                     }
-                    if toggle(ui, "cancel", false).clicked() {
+                    if toggle(ui, &msg!("window-cancel"), false).clicked() {
                         self.confirm = false;
                     }
                 });
@@ -281,9 +270,9 @@ impl Room {
     /// Pick an older run to draw next to the newest one. Reads what is already loaded: nothing plays.
     fn compare(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(mono("compare newest with"));
+            ui.label(mono(msg!("window-compare-title")));
             ui.add_space(4.0);
-            if toggle(ui, "none", self.against.is_none()).clicked() {
+            if toggle(ui, &msg!("window-compare-none"), self.against.is_none()).clicked() {
                 self.against = None;
             }
             for i in 1..self.curves.len() {
@@ -298,7 +287,7 @@ impl Room {
             self.against = None;
         }
         let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
-        ui.checkbox(&mut self.room_only, "the room itself (Trueplay off)");
+        ui.checkbox(&mut self.room_only, msg!("window-compare-room-only"));
         let which = if self.room_only { Which::RoomOnly } else { Which::TrueplayOn };
         let key = (self.against.unwrap_or(0), self.room_only, self.curves[0].when, old.when);
         if self.shown.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -318,43 +307,19 @@ impl Room {
     fn chart(&mut self, ui: &mut egui::Ui) {
         let Some(c) = self.curves.get(self.sel) else {
             ui.label(
-                RichText::new(
-                    "The Sonos app never shows what Trueplay changed. This measures it: pink noise from the speaker, \
-                     Trueplay switched on and off underneath, this computer's microphone listening from your seat.",
-                )
-                .color(PAPER),
+                RichText::new(msg!("window-room-intro")).color(PAPER),
             );
             return;
         };
         let ghosts: Vec<&Curve> = self.curves.iter().enumerate().filter(|(i, _)| *i != self.sel).map(|(_, c)| c).take(3).collect();
         plot::curve(ui, c, &ghosts, 210.0);
-        let real = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
-        ui.label(mono_sized(
-            format!(
-                "{real} of {} bands changed for real, measurement noise ±{:.1} db, {} pairs of {:.0} s at volume {}",
-                c.bands.len(),
-                c.typical_null_db(),
-                c.pairs,
-                c.secs,
-                c.vol
-            ),
-            10.0,
-        ));
-        let (cut, lift) = plot::extremes(c);
-        let hz = |hz: f64| plot::hz_label(hz).to_lowercase().replace("khz", "kHz").replace("hz", "Hz");
-        let mut words = Vec::new();
-        if let Some((f, db)) = cut {
-            words.push(format!("Deepest cut {db:+.1} dB at {}", hz(f)));
-        }
-        if let Some((f, db)) = lift {
-            words.push(format!("biggest lift {db:+.1} dB at {}", hz(f)));
-        }
-        if !words.is_empty() {
-            ui.label(RichText::new(format!("{}.", words.join(", "))).color(PAPER));
+        ui.label(mono_sized(chart_summary(c), 10.0));
+        if let Some(line) = extremes_line(plot::extremes(c)) {
+            ui.label(RichText::new(line).color(PAPER));
         }
         if self.curves.len() > 1 {
             ui.horizontal_wrapped(|ui| {
-                ui.label(mono("runs"));
+                ui.label(mono(msg!("window-chart-runs")));
                 ui.add_space(4.0);
                 for i in 0..self.curves.len() {
                     let label = plot::when_label(self.curves[i].when, self.tz);
@@ -368,9 +333,35 @@ impl Room {
     }
 }
 
+/// How many bands really changed in this run, and how it was measured.
+fn chart_summary(c: &Curve) -> String {
+    let real = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
+    msg!(
+        "window-chart-summary",
+        real = (real as i64),
+        bands = (c.bands.len() as i64),
+        noise = format!("{:.1}", c.typical_null_db()),
+        pairs = (c.pairs as i64),
+        secs = format!("{:.0}", c.secs),
+        volume = c.vol
+    )
+}
+
+/// The deepest cut and the biggest lift, in one sentence; nothing when there is neither.
+fn extremes_line((cut, lift): (Option<plot::Point>, Option<plot::Point>)) -> Option<String> {
+    let said = |(f, db): plot::Point| (format!("{db:+.1}"), plot::hz_label(f));
+    Some(match (cut.map(said), lift.map(said)) {
+        (Some((cut, cut_hz)), Some((lift, lift_hz))) => msg!("window-chart-extremes-both", cut = cut, cut_hz = cut_hz, lift = lift, lift_hz = lift_hz),
+        (Some((cut, cut_hz)), None) => msg!("window-chart-extremes-cut", cut = cut, cut_hz = cut_hz),
+        (None, Some((lift, lift_hz))) => msg!("window-chart-extremes-lift", lift = lift, lift_hz = lift_hz),
+        (None, None) => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::in_language;
 
     fn running_room(rx: Receiver<Progress>, cancel: Arc<AtomicBool>) -> Room {
         Room { rx: Some(rx), cancel: Some(cancel), running: Some((Instant::now(), 10.0)), ..Default::default() }
@@ -384,9 +375,9 @@ mod tests {
         let mut room = running_room(rx, Arc::default());
         room.close_after = true;
         let said = room.drain_with(&egui::Context::default(), Room::default).expect("it ends the run");
-        assert_eq!(said, Err(LOST.into()));
+        assert_eq!(said, Err(lost()));
         assert!(!room.running(), "the window can be closed again");
-        assert!(LOST.contains("Sonos app") && LOST.contains("try again"));
+        assert!(lost().contains("Sonos app") && lost().contains("try again"));
     }
 
     #[test]
@@ -445,5 +436,47 @@ mod tests {
         let t0 = Instant::now();
         Room::default().stop_and_wait(Duration::from_secs(30));
         assert!(t0.elapsed() < Duration::from_secs(1));
+    }
+
+    fn curve(bands: usize, real: usize, pairs: usize) -> Curve {
+        use crate::domain::measurement::Band;
+        // a band is real when it differs by more than its interval
+        let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, file: None }
+    }
+
+    #[test]
+    fn the_summary_under_the_chart_is_one_message_with_plurals() {
+        assert_eq!(chart_summary(&curve(12, 3, 4)), "3 of 12 bands changed for real, measurement noise ±0.5 db, 4 pairs of 6 s at volume 25");
+        // one pair is "1 pair", which used to read "1 pairs"
+        assert_eq!(chart_summary(&curve(12, 3, 1)), "3 of 12 bands changed for real, measurement noise ±0.5 db, 1 pair of 6 s at volume 25");
+        in_language("xx", || {
+            assert_eq!(chart_summary(&curve(12, 3, 4)), "xx: 3 of 12 xx: bands changed for real, measurement noise ±0.5 db, xx: 4 pairs of 6 s at volume 25");
+            assert_eq!(chart_summary(&curve(1, 0, 1)), "xx: 0 of 1 xx: band changed for real, measurement noise ±0.5 db, xx: 1 pair of 6 s at volume 25");
+        });
+    }
+
+    #[test]
+    fn the_deepest_cut_and_biggest_lift_are_whole_sentences() {
+        let both = extremes_line((Some((120.0, -3.24)), Some((6349.6, 2.0)))).unwrap();
+        assert_eq!(both, "Deepest cut -3.2 dB at 120 Hz, biggest lift +2.0 dB at 6.3 kHz.");
+        assert_eq!(extremes_line((Some((120.0, -3.24)), None)).unwrap(), "Deepest cut -3.2 dB at 120 Hz.");
+        // alone, it starts with a capital like any sentence
+        assert_eq!(extremes_line((None, Some((6349.6, 2.0)))).unwrap(), "Biggest lift +2.0 dB at 6.3 kHz.");
+        assert_eq!(extremes_line((None, None)), None);
+        in_language("xx", || {
+            assert_eq!(extremes_line((None, Some((99.0, 1.0)))).unwrap(), "xx: Biggest lift +1.0 dB at xx: 99 Hz.");
+            assert_eq!(extremes_line((Some((99.0, -1.0)), None)).unwrap(), "xx: Deepest cut -1.0 dB at xx: 99 Hz.");
+        });
+    }
+
+    #[test]
+    fn the_rooms_words_come_out_in_the_chosen_language() {
+        in_language("xx", || {
+            assert_eq!(lost(), "xx: The measurement stopped unexpectedly. Check the volume and Trueplay in the Sonos app and put them back if they changed. Then try again.");
+            assert_eq!(msg!("window-measuring", elapsed = "4", total = "60", log = "pass 1/6"), "xx: measuring, 4 of about 60 s: pass 1/6");
+            assert_eq!(msg!("window-measure-grouped-now", room = "Den"), "xx: Den is in a group now. Tick the box to take it out of the group for the measurement, then try again.");
+            assert!(msg!("window-measure-explain", quiet = "6", noise = "30", volume = 25).starts_with("xx: First 6 seconds"));
+        });
     }
 }

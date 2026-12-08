@@ -427,6 +427,8 @@ enum AlarmCmd {
 }
 
 pub fn main() {
+    // one language for the whole run, from the environment; English when it is not set
+    crate::i18n::init_from_env();
     // with --json even a command line we can't read is answered in JSON; help and the version are not errors
     // (what follows a lone "--" is a value, not a flag)
     let json_asked = std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--json");
@@ -491,7 +493,7 @@ fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
     let sp = speaker_without_recovery(room)?;
     // a run that was killed halfway left a note: put the speaker back first. Said on stderr, so --json stays clean.
     use crate::app::recover::Looked;
-    if let Looked::Said(said) | Looked::LockFailed(said) = crate::app::recover::recover(&sp, &FileStore::open()) {
+    if let Looked::Said(said) | Looked::Stuck(said) | Looked::LockFailed(said) = crate::app::recover::recover(&sp, &FileStore::open()) {
         eprintln!("{said}");
     }
     Ok(sp)
@@ -509,7 +511,7 @@ fn speaker_without_recovery(room: Option<&str>) -> R<UpnpSpeaker> {
 /// `recover`: the start of any command already puts the speaker back, so this says where things stand; with
 /// `--forget` it throws the note away instead.
 fn recover_cmd(room: Option<&str>, forget: bool) -> R<()> {
-    use crate::app::recover::{is_stuck, recover, Looked};
+    use crate::app::recover::{recover, Looked};
     let store = FileStore::open();
     let sp = speaker_without_recovery(room)?;
     if forget {
@@ -519,7 +521,7 @@ fn recover_cmd(room: Option<&str>, forget: bool) -> R<()> {
     let name = clean_text(&sp.player().room);
     match recover(&sp, &store) {
         Looked::Nothing => println!("Nothing is waiting to be put back for {name}."),
-        Looked::Said(m) if is_stuck(&m) => return Err(m.into()),
+        Looked::Stuck(m) => return Err(m.into()),
         Looked::Said(m) => println!("{m}"),
         Looked::Busy => return Err("Another sonostune is using this room right now. Wait for it to finish or stop it, then try again.".into()),
         Looked::LockFailed(m) => return Err(m.into()),

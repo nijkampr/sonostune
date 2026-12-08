@@ -36,6 +36,18 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 - **No rustfmt.** The code isn't formatted with it and uses long lines on purpose. Don't run `cargo fmt`; it rewrites every file.
 - **Commit messages, tags and pull requests:** no session links or `Claude-Session:` lines.
 
+## Messages and languages
+
+Every text a person reads comes from `i18n/en/sonostune.ftl` (Fluent, built into the program, debug builds too) through `msg!("id", name = value)` from `src/i18n.rs`. One language per process, chosen once at start (`SONOSTUNE_LANGUAGE`; the Android app will pass the phone's language to `i18n::choose`). Converted so far: `app/recover.rs` and the window (`ui/gui`, ids start with `window-`). The rest (use cases, domain, adapters) follows in #97; until then new messages there may still be written in the code, but write them as below so they move easily. In the window, text the program builds (a title, a count, a time) is a message too, and an enum shown as a word (a setting, a source) is matched in the window to its own message, never shown through its command-line word.
+
+- **A message is whole sentences with named values.** No sentence glued from parts, no word or phrase that changes by case or number made in code, no plural made by adding an "s": use a Fluent plural (see `recover-age-minutes`). Whole messages may follow each other (joined with a space); fragments may not be put inside a sentence.
+- **The program decides by type, never by words.** No `starts_with`, `contains` or `==` on a message to find out what happened. Use a variant, a flag or an error type (`Looked::Stuck`, `Told::Stuck`, `Unreachable`, `NotASpeaker`). A translation must never change what the program does.
+- **Commands, flags, file names and `error.code` values are never translated.** Build them in Rust and pass them in as a value (`{ $command }`). Fluent's invisible direction marks are off, so a pasted command still matches; a test checks the `recover --forget` hint.
+- **Fluent selector keys are fixed keys, not words.** When a message changes with a value (on or off), the program passes a key such as `is-on` (see `on_off` in `app/recover.rs`), never an English word, and a comment above the message tells translators to keep the keys. Every message whose value is not obvious has a `#` comment saying what it holds.
+- **`--json`: `error.code` is fixed, `error.message` follows the language** (it is for a person, the code is for a program).
+- **Command-line help (clap) stays English.**
+- The `.ftl` file follows the writing rules above: no dashes, plain words, an error says what to do next. A new message goes in `i18n/en/sonostune.ftl` and in `i18n_test/xx/sonostune.ftl` (the made-up test language; a test checks both have the same messages). Test a converted use case in the made-up language with `i18n::tests::in_language("xx", || ...)` (per thread, so other tests stay English).
+
 ## Releases
 
 **Changelog rule:** a PR that changes something people can see adds its bullet under `## Unreleased` at the top of `CHANGELOG.md`. The release PR renames that heading to `## X.Y.Z (date)` and bumps `Cargo.toml`. The release also stops when the tag is not on main. The checks only look at the `Cargo.toml` version's heading, so an `Unreleased` section is ignored by the release checks.

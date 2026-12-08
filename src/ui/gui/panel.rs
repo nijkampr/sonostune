@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 
+use crate::i18n::msg;
+
 use super::alarms::Alarms;
 use super::favourites::Favourites;
 use super::music::Music;
@@ -114,14 +116,16 @@ pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing:
 }
 
 /// Said while the window waits for the sound to come back.
-pub const CLOSING: &str = "Putting the sound back, then this window closes. It can take a few seconds.";
+pub fn closing() -> String {
+    msg!("window-closing")
+}
 
 /// What to check by hand when the window closes before the speaker is back.
-fn check_by_hand(measuring: bool) -> &'static str {
+fn check_by_hand(measuring: bool) -> String {
     if measuring {
-        "Check the volume, Trueplay and what was playing in the Sonos app."
+        msg!("window-check-measuring")
     } else {
-        "Check the volume, bass, treble and the other sound settings in the Sonos app."
+        msg!("window-check-sound")
     }
 }
 
@@ -131,14 +135,14 @@ pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
     let mut choice = None;
     egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, ACCENT_DEEP)).corner_radius(2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(mono("the speaker isn't back yet").color(ACCENT));
-        ui.add(egui::Label::new(RichText::new(format!("Close anyway? {}", check_by_hand(measuring))).color(PAPER)).wrap());
+        ui.label(mono(msg!("window-quit-title")).color(ACCENT));
+        ui.add(egui::Label::new(RichText::new(msg!("window-quit-question", check = check_by_hand(measuring))).color(PAPER)).wrap());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if toggle(ui, "keep waiting", false).clicked() {
+            if toggle(ui, &msg!("window-keep-waiting"), false).clicked() {
                 choice = Some(false);
             }
-            if toggle(ui, "close anyway", false).clicked() {
+            if toggle(ui, &msg!("window-close-anyway"), false).clicked() {
                 choice = Some(true);
             }
         });
@@ -150,7 +154,7 @@ pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
 /// The person chose to close with the speaker not back: nothing waits any more, and the terminal says what to check.
 pub fn close_anyway(ctx: &egui::Context, measuring: bool) {
     QUIT_ANYWAY.store(true, Ordering::SeqCst);
-    let _ = writeln!(std::io::stderr(), "sonostune closed before the speaker was back. {}", check_by_hand(measuring));
+    let _ = writeln!(std::io::stderr(), "{}", msg!("window-closed-early", check = check_by_hand(measuring)));
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }
 
@@ -163,14 +167,14 @@ pub struct Session {
     pub sp: Arc<UpnpSpeaker>,
     state: Option<State>,
     /// Why the last read failed, while it keeps failing.
-    lost: Option<String>,
+    lost: Option<super::Trouble>,
     /// The thread that reads the speaker, or the one that runs the commands, ended: it crashed.
     broken: bool,
     /// The window was asked to close while automatic profiles had the sound changed: it waits for them.
     closing: bool,
     /// Closing was asked twice while the speaker is not back: the window asks whether to close anyway.
     quit_asked: bool,
-    state_rx: Receiver<Result<State, String>>,
+    state_rx: Receiver<Result<State, super::Trouble>>,
     status_rx: Receiver<Result<String, String>>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
@@ -297,14 +301,14 @@ impl Session {
         if autopilot.is_none() {
             let (sp, say, ctx) = (sp.clone(), status_tx.clone(), ctx.clone());
             thread::spawn(move || {
-                use crate::app::recover::{is_stuck, Looked};
+                use crate::app::recover::Looked;
                 match crate::app::recover::recover(&*sp, &FileStore::open()) {
                     // a speaker that is not back is a problem, not news
                     Looked::Said(m) => {
-                        let _ = say.send(if is_stuck(&m) { Err(m) } else { Ok(m) });
+                        let _ = say.send(Ok(m));
                         ctx.request_repaint();
                     }
-                    Looked::LockFailed(m) => {
+                    Looked::Stuck(m) | Looked::LockFailed(m) => {
                         let _ = say.send(Err(m));
                         ctx.request_repaint();
                     }
@@ -335,7 +339,7 @@ impl Session {
                         });
                     }
                     round = round.wrapping_add(1);
-                    if state_tx.send(sp.read().map_err(|e| e.to_string())).is_err() {
+                    if state_tx.send(sp.read().map_err(|e| super::Trouble::of(&*e))).is_err() {
                         break;
                     }
                     ctx.request_repaint();
@@ -425,7 +429,7 @@ impl Session {
                                 queues.push((q, lead));
                                 sharing.store(queues.len(), Ordering::SeqCst);
                                 asked = Instant::now();
-                                Ok(Some([Some(said), together, left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
+                                Ok(Some([Some(said), together, left, Some(msg!("window-sharing"))].into_iter().flatten().collect::<Vec<_>>().join(" ")))
                             })
                             .map(Option::unwrap_or_default),
                         Cmd::StopSharing => {
@@ -449,7 +453,7 @@ impl Session {
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
                         Cmd::Undo => control::undo(&*sp, &store),
                         Cmd::Group(to) => rooms_on_network(&sp.player().address)
-                            .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
+                            .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
                         Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
@@ -458,7 +462,7 @@ impl Session {
                                 // the speaker takes it from the internet now: nothing of ours is served for it
                                 (serving, list) = (None, None);
                                 listing.store(false, Ordering::SeqCst);
-                                Ok(who.playing(&ready.title).unwrap_or_else(|| format!("playing {}", ready.title)))
+                                Ok(who.playing(&ready.title).unwrap_or_else(|| msg!("window-playing-name", name = ready.title.as_str())))
                             })
                         }),
                         Cmd::Play(path) => direct(&sp).and_then(|(lead, who)| {
@@ -467,7 +471,7 @@ impl Session {
                                 listing.store(false, Ordering::SeqCst);
                                 serving = Some(served);
                                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                                who.playing(&name).unwrap_or_else(|| format!("playing {name}"))
+                                who.playing(&name).unwrap_or_else(|| msg!("window-playing-name", name = name.as_str()))
                             })
                         }),
                     };
@@ -730,7 +734,7 @@ impl Session {
             if self.closing {
                 // the speaker is being put back: nothing new starts
             } else if busy {
-                self.status = Some(Status::action(Err("measuring right now; drop the file again when the noise stops".into())));
+                self.status = Some(Status::action(Err(msg!("window-measuring-drop"))));
             } else if is_list(&path) {
                 self.send(Cmd::PlayList(path));
             } else {
@@ -748,14 +752,14 @@ impl Session {
                 leave = Some(Leave::SwitchRoom);
             }
             if self.closing {
-                ui.label(RichText::new(CLOSING).color(ACCENT));
+                ui.label(RichText::new(closing()).color(ACCENT));
                 ui.add_space(6.0);
             }
             if self.quit_asked && (self.closing || self.measuring()) {
                 self.quit_dialog(ui);
             }
             if self.broken {
-                ui.label(RichText::new(super::WORKER_GONE).color(PAPER));
+                ui.label(RichText::new(super::worker_gone()).color(PAPER));
                 ui.add_space(6.0);
             }
             // nothing else may be touched while the speaker is being put back
@@ -763,13 +767,13 @@ impl Session {
                 ui.disable();
             }
             if let Some(e) = &self.lost {
-                ui.label(RichText::new(super::lost_text(e)).color(PAPER)).on_hover_text(e.to_string());
+                ui.label(RichText::new(e.lost_text()).color(PAPER)).on_hover_text(&e.why);
                 ui.add_space(6.0);
             }
             if self.state.is_none() {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(mono("reading the speaker"));
+                    ui.label(mono(msg!("window-reading-speaker")));
                 });
                 return;
             }
@@ -818,8 +822,8 @@ impl Session {
         ui.horizontal(|ui| {
             ui.label(big("sonostune", 18.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, "switch room", false)).inner;
-                switch = r.on_hover_text("Pick another Sonos room on this network.").clicked();
+                let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, &msg!("window-switch-room"), false)).inner;
+                switch = r.on_hover_text(msg!("window-switch-room-tip")).clicked();
                 ui.label(mono(&self.sp.player().room).color(PAPER));
             });
         });
@@ -847,13 +851,13 @@ impl Session {
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if !mates.is_empty() {
-                ui.label(mono(format!("plays together with {}", mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>().join(", "))).color(PAPER));
-                if toggle(ui, "leave group", false).on_hover_text("Play on this room's own again.").clicked() {
+                ui.label(mono(msg!("window-plays-together", rooms = mates.iter().map(|m| clean_text(m)).collect::<Vec<_>>().join(", "))).color(PAPER));
+                if toggle(ui, &msg!("window-leave-group"), false).on_hover_text(msg!("window-leave-group-tip")).clicked() {
                     cmd = Some(Cmd::Ungroup);
                 }
             }
             if !others.is_empty() {
-                ui.menu_button(mono_sized("join...", 11.5).color(PAPER), |ui| {
+                ui.menu_button(mono_sized(msg!("window-join"), 11.5).color(PAPER), |ui| {
                     for (name, shown) in &others {
                         if ui.button(shown).clicked() {
                             cmd = Some(Cmd::Group(name.clone()));
@@ -861,10 +865,10 @@ impl Session {
                         }
                     }
                     ui.separator();
-                    ui.label(mono_sized("plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.", 10.0).color(MUTED));
+                    ui.label(mono_sized(msg!("window-join-note"), 10.0).color(MUTED));
                 })
                 .response
-                .on_hover_text("Play together with another room.");
+                .on_hover_text(msg!("window-join-tip"));
             }
         });
         if let Some(c) = cmd {
@@ -874,24 +878,7 @@ impl Session {
 
     fn hud(&mut self, ui: &mut egui::Ui) {
         let Some(st) = &self.state else { return };
-        let (word, col, line) = if st.caps.tv {
-            let line = if st.format.family() == Family::Silent { "no sound from the tv".to_string() } else { st.format.name() };
-            match st.format.family() {
-                Family::Atmos => ("atmos", ACCENT, line),
-                Family::Dolby => ("dolby", PAPER, line),
-                Family::Pcm => ("pcm", PAPER, line),
-                Family::Silent => ("idle", MUTED, line),
-                Family::Other => ("signal", PAPER, line),
-            }
-        } else {
-            let word = match st.transport.as_str() {
-                "PLAYING" => "playing",
-                "PAUSED_PLAYBACK" => "paused",
-                "TRANSITIONING" => "loading",
-                _ => "stopped",
-            };
-            (word, if word == "playing" { ACCENT } else { MUTED }, String::new())
-        };
+        let (word, col, line) = hud_words(st);
         let live = st.caps.tv && st.format.family() == Family::Atmos;
         egui::Frame::new()
             .fill(INK_2)
@@ -901,16 +888,16 @@ impl Session {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(mono(if st.caps.tv { "tv input" } else { "now" }));
+                    ui.label(mono(if st.caps.tv { msg!("window-hud-tv-input") } else { msg!("window-hud-now") }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let tp = match st.trueplay {
-                            Trueplay::On => mono("trueplay on").color(ACCENT),
-                            Trueplay::Off => mono("trueplay off"),
-                            Trueplay::NotTuned => mono("room not tuned"),
+                            Trueplay::On => mono(msg!("window-trueplay-on")).color(ACCENT),
+                            Trueplay::Off => mono(msg!("window-trueplay-off")),
+                            Trueplay::NotTuned => mono(msg!("window-trueplay-not-tuned")),
                         };
                         ui.label(tp);
                         if st.mute {
-                            ui.label(mono("muted").color(PAPER)).on_hover_text("Unmute it in the Sonos app or on the speaker.");
+                            ui.label(mono(msg!("window-muted")).color(PAPER)).on_hover_text(msg!("window-muted-tip"));
                         }
                     });
                 });
@@ -922,7 +909,7 @@ impl Session {
                 if !st.now.is_empty() {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        ui.label(mono("playing"));
+                        ui.label(mono(msg!("window-hud-playing-label")));
                         ui.label(RichText::new(&st.now).color(PAPER));
                     });
                 }
@@ -930,7 +917,7 @@ impl Session {
     }
 
     fn volume(&mut self, ui: &mut egui::Ui) {
-        section(ui, "volume", None);
+        section(ui, &msg!("window-section-volume"), None);
         let full = ui.available_width();
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = (full - 84.0).max(140.0);
@@ -944,7 +931,7 @@ impl Session {
     }
 
     fn eq(&mut self, ui: &mut egui::Ui) {
-        section(ui, "eq", Some(mono("0 = flat")));
+        section(ui, &msg!("window-section-eq"), Some(mono(msg!("window-eq-flat"))));
         let caps = self.mirror.caps;
         let full = ui.available_width();
         let mut changed = None;
@@ -963,7 +950,7 @@ impl Session {
                     continue;
                 }
                 let Kind::Level { min, max } = s.kind() else { continue };
-                ui.label(mono_sized(s.key(), 11.5).color(PAPER));
+                ui.label(mono_sized(setting_label(s), 11.5).color(PAPER));
                 let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
                 ui.label(mono_sized(signed(*val), 13.0).color(if *val == 0 { MUTED } else { PAPER }));
                 if r.changed() {
@@ -978,16 +965,16 @@ impl Session {
     }
 
     fn modes(&mut self, ui: &mut egui::Ui) {
-        section(ui, "modes", None);
+        section(ui, &msg!("window-section-modes"), None);
         let tv = self.mirror.caps.tv;
         ui.horizontal_wrapped(|ui| {
-            if toggle(ui, "loudness", self.mirror.loudness).on_hover_text("Fuller bass and treble at low volume.").clicked() {
+            if toggle(ui, &msg!("window-mode-loudness"), self.mirror.loudness).on_hover_text(msg!("window-mode-loudness-tip")).clicked() {
                 self.mirror.loudness = !self.mirror.loudness;
                 self.edit(Setting::Loudness, Value::On(self.mirror.loudness));
             }
             if tv
-                && toggle(ui, "night", self.mirror.night)
-                    .on_hover_text("Quiet sounds louder and loud ones softer, for late evenings.")
+                && toggle(ui, &msg!("window-mode-night"), self.mirror.night)
+                    .on_hover_text(msg!("window-mode-night-tip"))
                     .clicked()
             {
                 self.mirror.night = !self.mirror.night;
@@ -995,12 +982,8 @@ impl Session {
             }
             let tuned = self.mirror.trueplay != Trueplay::NotTuned;
             let on = self.mirror.trueplay == Trueplay::On;
-            let r = ui.add_enabled_ui(tuned, |ui| toggle(ui, "trueplay", on)).inner;
-            let r = r.on_hover_text(if tuned {
-                "Sonos room tuning. Switch it off and on to hear what it does."
-            } else {
-                crate::domain::setting::NOT_TUNED
-            });
+            let r = ui.add_enabled_ui(tuned, |ui| toggle(ui, &msg!("window-mode-trueplay"), on)).inner;
+            let r = r.on_hover_text(if tuned { msg!("window-mode-trueplay-tip") } else { crate::domain::setting::NOT_TUNED.to_string() });
             if r.clicked() {
                 self.mirror.trueplay = if on { Trueplay::Off } else { Trueplay::On };
                 self.edit(Setting::Trueplay, Value::On(!on));
@@ -1009,10 +992,10 @@ impl Session {
         if tv {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(mono("speech")).on_hover_text("Makes voices easier to follow.");
+                ui.label(mono(msg!("window-mode-speech"))).on_hover_text(msg!("window-mode-speech-tip"));
                 ui.add_space(4.0);
                 for opt in Speech::ALL {
-                    if toggle(ui, opt.word(), self.mirror.speech == opt).clicked() && self.mirror.speech != opt {
+                    if toggle(ui, &speech_label(opt), self.mirror.speech == opt).clicked() && self.mirror.speech != opt {
                         self.mirror.speech = opt;
                         self.edit(Setting::Speech, Value::Speech(opt));
                     }
@@ -1022,7 +1005,7 @@ impl Session {
     }
 
     fn profiles(&mut self, ui: &mut egui::Ui) {
-        section(ui, "profiles", Some(mono("undo puts the sound back")));
+        section(ui, &msg!("window-section-profiles"), Some(mono(msg!("window-profiles-undo"))));
         let mut apply = None;
         ui.horizontal_wrapped(|ui| {
             for name in profile::BUILT_IN {
@@ -1033,7 +1016,7 @@ impl Session {
         });
         if !self.saved.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(mono("yours"));
+                ui.label(mono(msg!("window-profiles-yours")));
                 ui.add_space(4.0);
                 for name in &self.saved {
                     if toggle(ui, name, false).clicked() {
@@ -1048,11 +1031,11 @@ impl Session {
         ui.horizontal(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.new_name)
-                    .hint_text("name for the current sound")
+                    .hint_text(msg!("window-profiles-name-hint"))
                     .desired_width((ui.available_width() - 90.0).max(120.0)),
             );
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (toggle(ui, "save", false).clicked() || entered) && !self.new_name.trim().is_empty() {
+            if (toggle(ui, &msg!("window-profiles-save"), false).clicked() || entered) && !self.new_name.trim().is_empty() {
                 let name = self.new_name.trim().to_string();
                 self.new_name.clear();
                 self.send(Cmd::Save(name));
@@ -1095,7 +1078,7 @@ impl Session {
                 if let Some(h) = self.autopilot.take() {
                     // the loop puts the sound back on its own thread; the window stays free
                     if h.switched() {
-                        self.status = Some(Status::action(Ok("Putting the sound back...".into())));
+                        self.status = Some(Status::action(Ok(msg!("window-putting-back"))));
                     }
                     self.retiring = Some(Ending::new(h.release()));
                     ctx.request_repaint_after(Duration::from_millis(250));
@@ -1112,7 +1095,7 @@ impl Session {
         let ending = match self.autopilot.take() {
             Some(h) => {
                 if h.switched() {
-                    self.status = Some(Status::action(Ok("Putting the sound back before measuring...".into())));
+                    self.status = Some(Status::action(Ok(msg!("window-putting-back-before-measuring"))));
                 }
                 Some(h.release())
             }
@@ -1122,7 +1105,7 @@ impl Session {
     }
 
     fn automatic(&mut self, ui: &mut egui::Ui) {
-        section(ui, "automatic profiles", Some(mono("only while sonostune is open")));
+        section(ui, &msg!("window-section-auto"), Some(mono(msg!("window-auto-only-open"))));
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
@@ -1132,29 +1115,30 @@ impl Session {
         }
         let on = self.auto_file.on && !self.auto_refused;
         ui.horizontal_wrapped(|ui| {
-            if toggle(ui, if on { "on" } else { "off" }, on)
-                .on_hover_text("Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.")
+            if toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on)
+                .on_hover_text(msg!("window-auto-switch-tip"))
                 .clicked()
             {
                 // pressing it is a new try, here
                 self.auto_refused = false;
                 result = Some(auto::set_switch(&self.auto_store, !on));
             }
-            ui.label(mono(if on { "following the rules" } else { "not switching" }));
+            ui.label(mono(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }));
         });
         if self.auto_file.rules.is_empty() {
-            ui.label(RichText::new("No rules yet. Pick what to listen to, a profile, and press add.").color(PAPER));
+            ui.label(RichText::new(msg!("window-auto-no-rules")).color(PAPER));
         }
         let mut remove = None;
         for (i, r) in self.auto_file.rules.iter().enumerate() {
             let never = r.not_applicable(&caps);
             ui.horizontal_wrapped(|ui| {
-                let text = RichText::new(format!("{}. {}", i + 1, r.says())).color(if never.is_some() { MUTED } else { PAPER });
+                let number = (i + 1) as i64;
+                let text = RichText::new(msg!("window-auto-rule", number = number, rule = r.says())).color(if never.is_some() { MUTED } else { PAPER });
                 ui.label(text);
                 if let Some(why) = never {
-                    ui.label(mono("never fires")).on_hover_text(why);
+                    ui.label(mono(msg!("window-auto-never"))).on_hover_text(why);
                 }
-                if toggle(ui, "remove", false).clicked() {
+                if toggle(ui, &msg!("window-auto-remove"), false).clicked() {
                     remove = Some((i + 1).to_string());
                 }
             });
@@ -1176,29 +1160,29 @@ impl Session {
         }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(mono("when"));
+            ui.label(mono(msg!("window-auto-when")));
             for t in &options {
-                if toggle(ui, t.word(), self.auto_trigger == *t).clicked() {
+                if toggle(ui, &trigger_label(*t), self.auto_trigger == *t).clicked() {
                     self.auto_trigger = *t;
                 }
             }
         });
         ui.horizontal(|ui| {
-            ui.label(mono("between"));
+            ui.label(mono(msg!("window-auto-between")));
             ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("22:00").desired_width(54.0));
-            ui.label(mono("and"));
+            ui.label(mono(msg!("window-auto-and")));
             ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("07:00").desired_width(54.0));
-            ui.label(mono("(both, or leave empty)"));
+            ui.label(mono(msg!("window-auto-both-or-empty")));
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(mono("use"));
+            ui.label(mono(msg!("window-auto-use")));
             for n in &names {
                 if toggle(ui, n, self.auto_profile == *n).clicked() {
                     self.auto_profile = n.clone();
                 }
             }
         });
-        if toggle(ui, "add rule", false).on_hover_text("Rules are tried from the top. The first that fits wins.").clicked() {
+        if toggle(ui, &msg!("window-auto-add"), false).on_hover_text(msg!("window-auto-add-tip")).clicked() {
             result = Some(auto::add_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
@@ -1215,14 +1199,14 @@ impl Session {
     fn replace_dialog(&mut self, ctx: &egui::Context) {
         let Some(ask) = &self.asking else { return };
         let mut answer = None;
-        egui::Window::new("Replace the queue?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.label(format!("{} The queue can't be put back afterwards.", ask.notice));
+        egui::Window::new(msg!("window-replace-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(msg!("window-replace-question", notice = ask.notice.as_str()));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if toggle(ui, "replace it", false).clicked() {
+                if toggle(ui, &msg!("window-replace-it"), false).clicked() {
                     answer = Some(true);
                 }
-                if toggle(ui, "cancel", false).clicked() {
+                if toggle(ui, &msg!("window-cancel"), false).clicked() {
                     answer = Some(false);
                 }
             });
@@ -1239,40 +1223,40 @@ impl Session {
         hairline(ui);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if toggle(ui, "undo", false).on_hover_text("Put back the sound from before the last change.").clicked() {
+            if toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip")).clicked() {
                 self.send(Cmd::Undo);
             }
             // no file picker on a phone (picking files comes later)
             #[cfg(not(target_os = "android"))]
             {
-                if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
+                if toggle(ui, &msg!("window-play-file"), false).on_hover_text(msg!("window-play-file-tip")).clicked() {
                     if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("audio", crate::domain::tracklist::AUDIO_EXTENSIONS)
+                        .add_filter(msg!("window-audio-files"), crate::domain::tracklist::AUDIO_EXTENSIONS)
                         .pick_file()
                     {
                         self.send(Cmd::Play(path));
                     }
                 }
-                if toggle(ui, "play a folder", false).on_hover_text("Play every song in a folder, one after another.").clicked() {
+                if toggle(ui, &msg!("window-play-folder"), false).on_hover_text(msg!("window-play-folder-tip")).clicked() {
                     if let Some(path) = rfd::FileDialog::new().pick_folder() {
                         self.send(Cmd::PlayList(path));
                     }
                 }
-                ui.label(mono("or drop a file, folder or playlist"));
+                ui.label(mono(msg!("window-drop-hint")));
             }
         });
         ui.horizontal(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.link)
-                    .hint_text("paste a radio stream or audio link (http:// or https://)")
+                    .hint_text(msg!("window-link-hint"))
                     .desired_width((ui.available_width() - 110.0).max(120.0)),
             );
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if toggle(ui, "play link", false).on_hover_text("Play a web radio stream or an audio link on this speaker. The speaker plays it from the internet.").clicked() || entered {
+            if toggle(ui, &msg!("window-play-link"), false).on_hover_text(msg!("window-play-link-tip")).clicked() || entered {
                 // an empty box is answered by the same sentence the command line gives
                 let text = self.link.trim().to_string();
                 if self.measuring() {
-                    self.status = Some(Status::action(Err("measuring right now; play the link when the noise stops".into())));
+                    self.status = Some(Status::action(Err(msg!("window-measuring-link"))));
                 } else {
                     self.send(Cmd::PlayLink(text));
                 }
@@ -1281,12 +1265,12 @@ impl Session {
         // folders are picked with the file picker, which a phone does not have yet
         #[cfg(not(target_os = "android"))]
         ui.horizontal(|ui| {
-            if toggle(ui, "queue a folder", false).on_hover_text("Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.").clicked() {
+            if toggle(ui, &msg!("window-queue-folder"), false).on_hover_text(msg!("window-queue-folder-tip")).clicked() {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     self.send(Cmd::Queue(path, Mode::Replace, false));
                 }
             }
-            if toggle(ui, "add a folder to the queue", false).on_hover_text("Put every song in a folder at the end of the speaker's queue. What plays now carries on.").clicked() {
+            if toggle(ui, &msg!("window-queue-add-folder"), false).on_hover_text(msg!("window-queue-add-folder-tip")).clicked() {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     self.send(Cmd::Queue(path, Mode::Add, false));
                 }
@@ -1295,8 +1279,8 @@ impl Session {
         if self.sharing.load(Ordering::SeqCst) > 0 {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(mono("sharing your songs for the queue: keep this window open"));
-                if toggle(ui, "stop sharing", false).on_hover_text("Stop sharing your songs with the speaker. What plays carries on, but the songs in the queue won't play.").clicked() {
+                ui.label(mono(msg!("window-sharing-label")));
+                if toggle(ui, &msg!("window-stop-sharing"), false).on_hover_text(msg!("window-stop-sharing-tip")).clicked() {
                     self.send(Cmd::StopSharing);
                 }
             });
@@ -1304,10 +1288,10 @@ impl Session {
         if self.listing.load(Ordering::SeqCst) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if toggle(ui, "previous track", false).on_hover_text("Back one song, or the start of this one.").clicked() {
+                if toggle(ui, &msg!("window-previous-track"), false).on_hover_text(msg!("window-previous-track-tip")).clicked() {
                     self.send(Cmd::PreviousTrack);
                 }
-                if toggle(ui, "next track", false).clicked() {
+                if toggle(ui, &msg!("window-next-track"), false).clicked() {
                     self.send(Cmd::NextTrack);
                 }
             });
@@ -1377,9 +1361,9 @@ fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<Stri
         Arc::new(FileStore::open()),
         Box::new(Channel::new(wake_rx, live.pace())),
         Arc::new(LocalWall::new()),
-        Box::new(move |m| {
+        Box::new(move |told| {
             // a speaker that is not back (a note from a killed loop that can't be dealt with yet) is a problem, not news
-            let _ = say.send(if crate::app::recover::is_stuck(&m) { Err(m) } else { Ok(m) });
+            let _ = say.send(told.into_result());
             ctx.request_repaint();
         }),
         after,
@@ -1404,6 +1388,63 @@ fn starts_burst(last_sent: Option<Instant>, now: Instant) -> bool {
     last_sent.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_millis(2500))
 }
 
+
+/// The big word of the box at the top and the line under it, with the colour of the word.
+fn hud_words(st: &State) -> (String, egui::Color32, String) {
+    if st.caps.tv {
+        let line = if st.format.family() == Family::Silent { msg!("window-hud-no-tv-sound") } else { st.format.name() };
+        match st.format.family() {
+            Family::Atmos => (msg!("window-hud-atmos"), ACCENT, line),
+            Family::Dolby => (msg!("window-hud-dolby"), PAPER, line),
+            Family::Pcm => (msg!("window-hud-pcm"), PAPER, line),
+            Family::Silent => (msg!("window-hud-idle"), MUTED, line),
+            Family::Other => (msg!("window-hud-signal"), PAPER, line),
+        }
+    } else {
+        // the speaker's own transport states, not words we show
+        match st.transport.as_str() {
+            "PLAYING" => (msg!("window-hud-playing"), ACCENT, String::new()),
+            "PAUSED_PLAYBACK" => (msg!("window-hud-paused"), MUTED, String::new()),
+            "TRANSITIONING" => (msg!("window-hud-loading"), MUTED, String::new()),
+            _ => (msg!("window-hud-stopped"), MUTED, String::new()),
+        }
+    }
+}
+
+/// The name of a sound setting next to its slider.
+fn setting_label(s: Setting) -> String {
+    match s {
+        Setting::Sub => msg!("window-setting-sub"),
+        Setting::Bass => msg!("window-setting-bass"),
+        Setting::Treble => msg!("window-setting-treble"),
+        Setting::Surround => msg!("window-setting-surround"),
+        Setting::Height => msg!("window-setting-height"),
+        // the window shows no slider for the others
+        other => other.key().to_string(),
+    }
+}
+
+/// One strength of the speech setting.
+fn speech_label(s: Speech) -> String {
+    match s {
+        Speech::Off => msg!("window-speech-off"),
+        Speech::Low => msg!("window-speech-low"),
+        Speech::Medium => msg!("window-speech-med"),
+        Speech::High => msg!("window-speech-high"),
+        Speech::Max => msg!("window-speech-max"),
+    }
+}
+
+/// What an automatic profile rule listens to.
+fn trigger_label(t: Trigger) -> String {
+    match t {
+        Trigger::Tv => msg!("window-trigger-tv"),
+        Trigger::Music => msg!("window-trigger-music"),
+        Trigger::LineIn => msg!("window-trigger-line-in"),
+        Trigger::Any => msg!("window-trigger-any"),
+    }
+}
+
 /// `+4`, `-2`, `0`: the way a mixing desk shows them.
 fn signed(v: i64) -> String {
     if v == 0 {
@@ -1416,6 +1457,7 @@ fn signed(v: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::in_language;
 
     #[test]
     fn closing_stops_a_measurement_first_then_waits_for_the_sound_and_only_then_closes() {
@@ -1505,5 +1547,49 @@ mod tests {
         assert_eq!(signed(0), "0");
         assert_eq!(signed(4), "+4");
         assert_eq!(signed(-2), "-2");
+    }
+
+    #[test]
+    fn the_windows_texts_come_out_in_the_chosen_language() {
+        use crate::domain::Speech as Sp;
+        in_language("xx", || {
+            assert_eq!(check_by_hand(true), "xx: Check the volume, Trueplay and what was playing in the Sonos app.");
+            assert_eq!(check_by_hand(false), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
+            assert_eq!(closing(), "xx: Putting the sound back, then this window closes. It can take a few seconds.");
+            assert_eq!(msg!("window-quit-question", check = check_by_hand(true)), "xx: Close anyway? xx: Check the volume, Trueplay and what was playing in the Sonos app.");
+            for (s, word) in [(Setting::Sub, "sub"), (Setting::Bass, "bass"), (Setting::Treble, "treble"), (Setting::Surround, "surround"), (Setting::Height, "height")] {
+                assert_eq!(setting_label(s), format!("xx: {word}"));
+            }
+            let speech: Vec<String> = Sp::ALL.iter().map(|s| speech_label(*s)).collect();
+            assert_eq!(speech, ["xx: off", "xx: low", "xx: med", "xx: high", "xx: max"]);
+            let triggers: Vec<String> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any].iter().map(|t| trigger_label(*t)).collect();
+            assert_eq!(triggers, ["xx: tv", "xx: music", "xx: line-in", "xx: any"]);
+            assert_eq!(msg!("window-auto-rule", number = 2_i64, rule = "when tv, use movie"), "xx: 2. when tv, use movie");
+            assert_eq!(msg!("window-plays-together", rooms = "Kitchen, Den"), "xx: plays together with Kitchen, Den");
+            let mut st = State::default();
+            st.caps.tv = false;
+            for (transport, word) in [("PLAYING", "playing"), ("PAUSED_PLAYBACK", "paused"), ("TRANSITIONING", "loading"), ("STOPPED", "stopped")] {
+                st.transport = transport.to_string();
+                assert_eq!(hud_words(&st).0, format!("xx: {word}"));
+            }
+        });
+        // English is unchanged
+        assert_eq!(setting_label(Setting::Bass), "bass");
+        assert_eq!(speech_label(Speech::Medium), "med");
+        assert_eq!(trigger_label(Trigger::LineIn), "line-in");
+        assert_eq!(msg!("window-auto-rule", number = 1_i64, rule = "x"), "1. x");
+    }
+
+    #[test]
+    fn the_big_word_follows_what_the_speaker_does_not_what_it_says() {
+        let mut st = State::default();
+        st.caps.tv = false;
+        st.transport = "PLAYING".into();
+        assert_eq!(hud_words(&st), ("playing".to_string(), ACCENT, String::new()));
+        st.transport = "PAUSED_PLAYBACK".into();
+        assert_eq!(hud_words(&st), ("paused".to_string(), MUTED, String::new()));
+        // anything else is "stopped", also a made-up state
+        st.transport = "playing".into();
+        assert_eq!(hud_words(&st).0, "stopped");
     }
 }

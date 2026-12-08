@@ -2,6 +2,7 @@
 //! stays the same from one version to the next. The set is closed: a new code is a new feature.
 
 use super::ports::SaidNo;
+use super::queue_edit::QueueChanged;
 use super::upnp_off::UpnpOff;
 
 /// Why a command failed, in a word a script can switch on.
@@ -102,7 +103,7 @@ pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
         c.0
     } else if e.downcast_ref::<UpnpOff>().is_some() {
         Code::UpnpOff
-    } else if e.downcast_ref::<SaidNo>().is_some() {
+    } else if e.downcast_ref::<SaidNo>().is_some() || e.downcast_ref::<QueueChanged>().is_some_and(|c| c.refused) {
         Code::SpeakerSaidNo
     } else {
         Code::Failed
@@ -123,6 +124,9 @@ mod tests {
     #[test]
     fn other_errors_are_a_refusal_or_plain_failure() {
         assert_eq!(code_of(&SaidNo("no".into())), Code::SpeakerSaidNo);
+        // a queue that changed under the person is a refusal too, as before it had its own type
+        assert_eq!(code_of(&QueueChanged { refused: true }), Code::SpeakerSaidNo);
+        assert_eq!(code_of(&QueueChanged { refused: false }), Code::Failed, "the list changing while it was read stays a plain failure");
         assert_eq!(code_of(&UpnpOff), Code::UpnpOff);
         let plain: Box<dyn std::error::Error + Send + Sync> = "boom".into();
         assert_eq!(code_of(&*plain), Code::Failed);

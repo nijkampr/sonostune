@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::play::play_file_keeping_url;
-use super::ports::{MediaHost, Served, Speaker};
+use super::ports::{MediaHost, Served, Speaker, Unreachable};
 use crate::domain::tracklist::{is_audio, percent_decode, is_playlist, parse_m3u, shuffle, sort_paths, Listing, AUDIO_EXTENSIONS};
 use crate::R;
 
@@ -260,7 +260,7 @@ impl ListPlayer {
                     self.start_failures += 1;
                     let said = e.to_string();
                     if self.start_failures >= GIVE_UP_AFTER {
-                        if said.contains("can't reach") {
+                        if e.downcast_ref::<Unreachable>().is_some() {
                             return Err(self.lost(&said).into());
                         }
                         let name = self.tracks[i].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -629,7 +629,7 @@ mod tests {
         fn input_format(&self) -> R<crate::domain::AudioFormat> { self.inner.input_format() }
         fn media(&self) -> R<Media> {
             if self.media_down {
-                return Err("can't reach 192.0.2.49: timed out".into());
+                return Err(Unreachable::boxed("192.0.2.49", "timed out"));
             }
             self.inner.media()
         }

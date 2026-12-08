@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use super::control;
 use super::live::{Clock, Pace, SystemClock, Watcher};
 use super::ports::{LockOutcome, Speaker, Store};
-use super::recover::{self, Recovery};
+use super::recover::{self, Recovery, Told};
 use crate::domain::auto::{pick, AutoFile, Input, Rule, Trigger};
 use crate::domain::note::{Job, Note};
 use crate::domain::now::{clean_text, Play};
@@ -467,16 +467,16 @@ pub struct Env<'a> {
 
 /// Run until `stop` is set, saying what happens. Whatever way it ends, including a
 /// bug that panics, the sound from before the first switch is put back.
-pub fn run(env: &Env, wake: &mut dyn Wake, say: &mut dyn FnMut(String)) -> R<()> {
+pub fn run(env: &Env, wake: &mut dyn Wake, say: &mut dyn FnMut(Told)) -> R<()> {
     let mut auto = Auto::default();
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watch(env, &mut auto, wake, say)));
     if let Some(m) = auto.finish(env.sp, env.store) {
-        say(m);
+        say(Told::News(m));
     }
     res.unwrap_or_else(|_| Err("sonostune hit an internal error. The sound was put back; start automatic profiles again.".into()))
 }
 
-fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(String)) -> R<()> {
+fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(Told)) -> R<()> {
     let mut rules: Vec<Rule> = Vec::new();
     let mut on = !env.gated;
     let mut seen_version = None;
@@ -496,10 +496,10 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
                     Recovery::Nothing | Recovery::Done(None) => recovered = true,
                     Recovery::Done(Some(m)) => {
                         recovered = true;
-                        say(m);
+                        say(Told::News(m));
                     }
                     Recovery::Pending(m) => {
-                        once(&mut told_note, m, say);
+                        once(&mut told_note, Told::Stuck(m), say);
                         try_again = Some(Instant::now() + RETRY);
                     }
                 }
@@ -522,13 +522,13 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
                     on = now_on;
                     rules = f.rules;
                 }
-                Err(e) => once(&mut told_file, e.to_string(), say),
+                Err(e) => once(&mut told_file, Told::News(e.to_string()), say),
             }
         }
         if !on {
             // switched off: nothing runs, and whatever a rule changed is put back at once
             if let Some(m) = auto.stand_down(env.sp, env.store, env.clock.now()) {
-                say(m);
+                say(Told::News(m));
             }
             notice = wake.wait(env.tick);
             continue;
@@ -542,15 +542,15 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
                 Ok(m) => {
                     told = None;
                     if let Some(m) = m {
-                        say(m);
+                        say(Told::News(m));
                     }
                 }
                 // the same trouble is said once, not every two seconds
-                Err(e) => once(&mut told, e.to_string(), say),
+                Err(e) => once(&mut told, Told::News(e.to_string()), say),
             }
         }
         if let Some(n) = wake.note() {
-            say(n);
+            say(Told::News(n));
         }
         notice = wake.wait(env.tick);
     }
@@ -558,9 +558,10 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
 }
 
 /// Say `text` unless it is what was said last.
-fn once(last: &mut Option<String>, text: String, say: &mut dyn FnMut(String)) {
+fn once(last: &mut Option<String>, told: Told, say: &mut dyn FnMut(Told)) {
+    let text = told.text().to_string();
     if last.as_deref() != Some(text.as_str()) {
-        say(text.clone());
+        say(told);
     }
     *last = Some(text);
 }
@@ -660,7 +661,7 @@ impl Handle {
         store: Arc<dyn Store>,
         mut wake: Box<dyn Wake + Send>,
         wall: Arc<dyn Wall>,
-        mut say: Box<dyn FnMut(String) + Send>,
+        mut say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
     ) -> Handle {
         let stop = Arc::new(AtomicBool::new(false));
@@ -679,18 +680,18 @@ impl Handle {
                 Ok(LockOutcome::Got(l)) => l,
                 other => {
                     turned_away.store(true, Ordering::SeqCst);
-                    say(match other {
+                    say(Told::News(match other {
                         Err(e) => e.to_string(),
                         Ok(LockOutcome::HeldHere) => BUSY_HERE.to_string(),
                         _ => already_running(&room),
-                    });
+                    }));
                     let _ = done_tx.send(());
                     return;
                 }
             };
             let env = Env { sp: &*sp, store: &*store, wall: &*wall, clock: &SystemClock, stop: &flag, tick: Duration::from_millis(250), gated: true, switched: Some(&on_air) };
             if let Err(e) = run(&env, &mut *wake, &mut *say) {
-                say(e.to_string());
+                say(Told::News(e.to_string()));
             }
             // the lock goes only after the sound is back
             drop(lock);
@@ -705,7 +706,7 @@ impl Handle {
         store: Arc<dyn Store>,
         wake: Box<dyn Wake + Send>,
         wall: Arc<dyn Wall>,
-        say: Box<dyn FnMut(String) + Send>,
+        say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
     ) -> Option<Handle> {
         store.load_auto().ok().filter(|f| f.on).map(|_| Handle::start(sp, store, wake, wall, say, after))
@@ -1319,6 +1320,7 @@ mod tests {
         let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
         let mut said = Vec::new();
         run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") {
                 assert_eq!(sp.state().sub, 5);
                 stop.store(true, Ordering::SeqCst); // Ctrl-C
@@ -1337,6 +1339,7 @@ mod tests {
         let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
         let mut said = Vec::new();
         run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::advancing(&clock, GRACE / 3), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") {
                 tv_off(&sp);
             } else if m.starts_with("No rule fits") {
@@ -1357,6 +1360,7 @@ mod tests {
         let mut said = Vec::new();
         let mut waited = 0;
         run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") {
                 sp.fail_reads(true);
             } else if m == UNREACHABLE {
@@ -1384,6 +1388,7 @@ mod tests {
         let mut boom = true;
         let mut said = Vec::new();
         let res = run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") && std::mem::take(&mut boom) {
                 panic!("a bug in the code that says things");
             }
@@ -1402,6 +1407,7 @@ mod tests {
         let mut gated = env(&sp, &store, &wall, &clock, &stop);
         gated.gated = true;
         run(&gated, &mut FakeWake::advancing(&clock, GRACE / 3), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") {
                 let mut f = store.load_auto().unwrap();
                 f.on = false;
@@ -1423,6 +1429,7 @@ mod tests {
         gated.gated = true;
         let mut said = Vec::new();
         run(&gated, &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") {
                 let mut f = store.load_auto().unwrap();
                 f.on = false;
@@ -1457,7 +1464,7 @@ mod tests {
             }
         }
         let mut said = Vec::new();
-        run(&gated, &mut Count(&stop, &mut looks), &mut |m| said.push(m)).unwrap();
+        run(&gated, &mut Count(&stop, &mut looks), &mut |m| said.push(m.text().to_string())).unwrap();
         assert!(said.is_empty() && sp.writes().is_empty(), "{said:?}");
         assert_eq!(store.auto_loads.load(Ordering::SeqCst), 1, "the file is read once, not on every look");
     }
@@ -1483,7 +1490,7 @@ mod tests {
         let (_tx, rx) = channel();
         let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let log = said.clone();
-        let handle = Handle::start(sp.clone(), store, Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(move |m| log.lock().unwrap().push(m)), None);
+        let handle = Handle::start(sp.clone(), store, Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(move |m| log.lock().unwrap().push(m.text().to_string())), None);
         let t = Instant::now();
         while !handle.switched() && t.elapsed() < Duration::from_secs(5) {
             sleep(Duration::from_millis(5));
@@ -1497,7 +1504,7 @@ mod tests {
 
     fn loop_for(sp: &Arc<FakeSpeaker>, store: &Arc<MemStore>, after: Option<Receiver<()>>, said: Arc<std::sync::Mutex<Vec<String>>>) -> Handle {
         let (_tx, rx) = channel();
-        Handle::start(sp.clone(), store.clone(), Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(move |m| said.lock().unwrap().push(m)), after)
+        Handle::start(sp.clone(), store.clone(), Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(move |m| said.lock().unwrap().push(m.text().to_string())), after)
     }
 
     #[test]
@@ -1594,7 +1601,7 @@ mod tests {
                 true
             }
         }
-        run(&gated, &mut Flaky(&store, &stop, &mut looks), &mut |m| said.push(m)).unwrap();
+        run(&gated, &mut Flaky(&store, &stop, &mut looks), &mut |m| said.push(m.text().to_string())).unwrap();
         assert!(said.iter().any(|m| m.starts_with("Switched")), "{said:?}");
         assert!(!said.iter().any(|m| m.starts_with("Automatic profiles are off") || m.contains("gone")), "an unreadable file is not 'off': {said:?}");
         assert_eq!(said.iter().filter(|m| m.contains("can't read")).count(), 1, "said once: {said:?}");
@@ -1649,6 +1656,7 @@ mod tests {
             }
         }
         run(&env(&sp, &store, &wall, &clock, &stop), &mut AddLater(&store, &mut looks), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") {
                 assert_eq!(sp.state().sub, 5, "film is on when it is said");
                 stop.store(true, Ordering::SeqCst);
@@ -1673,7 +1681,7 @@ mod tests {
             store.clone(),
             Box::new(Channel::new(rx, Pace::default())),
             Arc::new(FixedWall::at(MIN)),
-            Box::new(move |m| log.lock().unwrap().push(m)),
+            Box::new(move |m| log.lock().unwrap().push(m.text().to_string())),
             None,
         );
         let _ = tx.send(());
@@ -1952,6 +1960,7 @@ mod tests {
         let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
         let mut said = Vec::new();
         run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
             if m.starts_with("Switched") {
                 stop.store(true, Ordering::SeqCst);
             }
@@ -1976,6 +1985,7 @@ mod tests {
         let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
         let mut said = Vec::new();
         run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
             said.push(m);
             stop.store(true, Ordering::SeqCst);
         })
@@ -1983,6 +1993,29 @@ mod tests {
         assert!(said[0].contains("couldn't reach the speaker to put things back"), "{said:?}");
         assert_eq!(sp.writes().len(), writes, "nothing was written");
         assert_eq!(store.note_text(ME), Some(note), "the note is untouched");
+    }
+
+    #[test]
+    fn a_stuck_note_is_told_as_a_problem_whatever_the_language() {
+        for language in ["en", "xx"] {
+            crate::i18n::tests::in_language(language, || {
+                let (sp, store) = rig();
+                with_rules(&store, &["tv film"]);
+                let mut auto = Auto::default();
+                auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+                drop(auto);
+                sp.fail_reads(true);
+                let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+                let mut said = Vec::new();
+                run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+                    said.push(m);
+                    stop.store(true, Ordering::SeqCst);
+                })
+                .unwrap();
+                assert!(matches!(&said[0], Told::Stuck(t) if t.contains("couldn't reach the speaker to put things back")), "{language}: {said:?}");
+                assert_eq!(said[0].text().starts_with("xx: "), language == "xx");
+            });
+        }
     }
 
     #[test]

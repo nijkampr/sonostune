@@ -688,7 +688,7 @@ mod tests {
         assert!(e.downcast_ref::<SaidNo>().unwrap().0.contains("no longer has that folder"));
         let other: Box<dyn std::error::Error + Send + Sync> = Box::new(SoapError { action: "Browse".into(), http: 500, upnp: Some(720) });
         assert!(said_no("Synology", other).to_string().contains("media sharing"));
-        let down: Box<dyn std::error::Error + Send + Sync> = "can't reach 192.0.2.5: connection refused".into();
+        let down = crate::app::ports::Unreachable::boxed("192.0.2.5", "connection refused");
         assert!(said_no("Synology", down).downcast_ref::<SaidNo>().is_none());
     }
 }

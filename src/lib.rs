@@ -13,6 +13,7 @@
 pub mod adapters;
 pub mod app;
 pub mod domain;
+pub mod i18n;
 pub mod ui;
 
 /// Every fallible call returns this. The errors are written to be shown to a
