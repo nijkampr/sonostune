@@ -79,6 +79,21 @@ Permissions, and why each is there (the manifest says it too):
 
 What was not checked: the Java and the Android Rust code were written without an SDK or NDK at hand, so they are built by CI only (the `android` job checks the Rust, the `android-spike` workflow builds the APK and runs the Java tests). Whether `getHostAddresses` / `getHost` give an IPv4 address for a Sonos speaker on a real phone is unverified; an IPv6 answer is dropped, so the worst case is a search that falls back to the typed address.
 
+### Add a speaker by its address, and remember the rooms ([#36])
+
+The typed address is the box on the "no speaker yet" screen, the same one as on the computer. What [#36] adds, in `src/app/connect.rs`:
+
+- One address gives the whole house (`Network::house`, the room layout from that speaker), and every room is kept in the settings folder (`house`, next to `speaker`). A search that finds the house keeps it too. An empty search never wipes the list, and an address that does not answer keeps nothing.
+- At the start, the kept rooms are asked before any search (up to three, no multicast, three seconds in all), so a phone where the search is blocked still gets in. An answer counts only when it is the same household: it has a room we kept (by id). Another house at an old address is ignored and the search runs. If none answers, the search runs as before.
+- A one-off `--room <address>` does not replace the kept house, unless that room is part of it. A short answer (one room, from a layout read that failed) never replaces a bigger list.
+- What is read back from the `house` file is not trusted: control characters go, fields are cut short, repeated ids count once, and an address off the home network is skipped.
+- While a search runs, the window lists the rooms from last time with their addresses. Tapping one first asks whether the same speaker is still at that address (in the background, three seconds at most); if it is, the window starts with it, and if not, the room leaves the list with a note and the search carries on. "Look again" reads the list again.
+- A wrong address says what to try (the speaker is on, same network, the address is right, the firewall), already in the desktop message. A test in `tests/fake_device.rs` (`by_address`) covers a dead port and a port that answers but is no speaker.
+
+Check on a phone: type the address of one speaker, open the app again, and see all rooms listed at once with the search still running. Then type a wrong address and read the message.
+
+[#36]: https://github.com/nijkampr/sonostune/issues/36
+
 ### Check it on a phone (reading only, no sound)
 
 Nothing here changes the speaker. Write each result (pass or fail) on [#35].

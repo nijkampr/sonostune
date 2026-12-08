@@ -105,6 +105,12 @@ recover-held-unreadable = It couldn't be read ({ $why }), so we don't know what 
 # { $why } is the reason from the computer.
 window-cant-open = couldn't open the window: { $why }
 window-searching = Looking for Sonos speakers on this network. This takes a few seconds.
+# Over the rooms the app kept from last time, shown while it searches. Tapping a room uses it at once.
+window-searching-kept = Rooms from last time. Tap one to start right away.
+# Under a room kept from last time, while the app checks that the speaker is still there.
+window-kept-checking = checking that it is still there
+# Said when a kept room did not answer at its old address. { $room } is its name. The search is still going.
+window-kept-gone = { $room } did not answer at its old address, so it is not in this list now. The search is still going.
 window-pick-title = which room?
 window-pick-hint = sonostune remembers your choice. You can switch rooms later from the top of the window.
 window-pin = pin

@@ -45,6 +45,18 @@ impl Network for UpnpNetwork {
         let main = rooms.iter().find(|p| p.uuid == own.uuid).or_else(|| rooms.iter().find(|p| p.room == own.room));
         Ok(main.cloned().unwrap_or(own))
     }
+
+    fn house(&self, address: &str) -> R<Vec<Player>> {
+        self.house_within(address, ASK_ONE)
+    }
+
+    fn house_within(&self, address: &str, within: Duration) -> R<Vec<Player>> {
+        // the room layout only: no layout, or an empty one, is an error and never a house of one room
+        match house_within(address, within.min(ASK_ONE)) {
+            Ok(rooms) if rooms.is_empty() => Err(msg!("upnp-no-layout").into()),
+            other => other,
+        }
+    }
 }
 
 /// Every room's main player: an SSDP search, then the room layout from the first speaker that answers.

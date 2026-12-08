@@ -362,6 +362,16 @@ pub trait Network {
     fn find(&self) -> R<Vec<Player>>;
     /// The main player of the room the speaker at `address` belongs to.
     fn resolve(&self, address: &str) -> R<Player>;
+    /// Every room of the house, asked of the speaker at `address` (one address gives the whole house). A speaker that
+    /// can't give the room layout is an error here, not a house of one room: a short answer must never stand for the house.
+    /// (The in-memory networks of the tests have no layout to read and answer with the one room.)
+    fn house(&self, address: &str) -> R<Vec<Player>> {
+        self.resolve(address).map(|p| vec![p])
+    }
+    /// `house`, but taking no longer than `within` (a speaker that does not answer must not hold anyone up).
+    fn house_within(&self, address: &str, _within: Duration) -> R<Vec<Player>> {
+        self.house(address)
+    }
 }
 
 /// What a search for speakers found, and how it was made.
@@ -444,6 +454,13 @@ pub trait Store: Send + Sync {
     fn saved_profiles(&self) -> Vec<String>;
     fn remember(&self, player: &Player);
     fn remembered(&self) -> Option<Player>;
+    /// Keep every room of the house (replacing the last list), so a start can ask them before any search.
+    /// A store that keeps nothing here is fine: the list then is the one remembered room.
+    fn remember_house(&self, _rooms: &[Player]) {}
+    /// The rooms kept by `remember_house`, the one remembered room when there is no list, none when neither.
+    fn remembered_house(&self) -> Vec<Player> {
+        self.remembered().into_iter().collect()
+    }
     /// The rules for switching profiles by themselves. None saved yet reads as no rules.
     fn load_auto(&self) -> R<AutoFile>;
     fn save_auto(&self, file: &AutoFile) -> R<()>;

@@ -362,6 +362,12 @@ struct App {
     phase: Phase,
     /// What someone typed on the problem page.
     address: String,
+    /// The rooms kept from last time, shown while the search runs so one can be used at once.
+    kept: Vec<Player>,
+    /// A kept room that was tapped and is being checked: its id and what the check says (the room as it answers, or none).
+    checking: Option<(String, Receiver<Option<Player>>)>,
+    /// What to tell about the last kept room that did not answer.
+    kept_notice: Option<String>,
     shot: Shot,
     /// The put-back runs once, however many ways out ask for it.
     put_back_once: Once,
@@ -400,7 +406,7 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
-        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env(), put_back_once: Once::default() }
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), put_back_once: Once::default() }
     }
 }
 
@@ -469,6 +475,23 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // a tapped kept room has been checked: start with it, or drop it and carry on with the search
+        if !matches!(self.phase, Phase::Searching(_)) {
+            self.checking = None;
+        }
+        let checked = self.checking.as_ref().map(|(id, rx)| (id.clone(), rx.try_recv()));
+        match checked {
+            Some((_, Ok(Some(p)))) => {
+                self.checking = None;
+                self.phase = Phase::Ready(Box::new(Session::start(&ctx, pick(&FileStore::open(), p))));
+            }
+            Some((id, Ok(None))) | Some((id, Err(std::sync::mpsc::TryRecvError::Disconnected))) => {
+                self.checking = None;
+                self.kept_notice = self.kept.iter().find(|k| k.uuid == id).map(|k| msg!("window-kept-gone", room = k.room.as_str()));
+                self.kept.retain(|k| k.uuid != id);
+            }
+            _ => {}
+        }
         if let Phase::Searching(rx) = &self.phase {
             if let Ok(found) = rx.try_recv() {
                 self.phase = match found {
@@ -491,7 +514,20 @@ impl eframe::App for App {
         let mut next = None;
         let mut open_check = false;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
-            Phase::Searching(_) => searching(ui),
+            Phase::Searching(_) => {
+                let waiting_for = self.checking.as_ref().map(|(id, _)| id.as_str());
+                if let Some(p) = searching(ui, &self.kept, waiting_for, self.kept_notice.as_deref()) {
+                    // not yet: is the same speaker still there? (the check runs in the background; the search goes on)
+                    let (tx, rx) = channel();
+                    let (uuid, ctx2, kept) = (p.uuid.clone(), ctx.clone(), p);
+                    thread::spawn(move || {
+                        let _ = tx.send(crate::app::connect::confirm_kept(&UpnpNetwork, &kept, std::time::Duration::from_secs(3)));
+                        ctx2.request_repaint();
+                    });
+                    self.checking = Some((uuid, rx));
+                    self.kept_notice = None;
+                }
+            }
             Phase::Check(page) => {
                 if page.ui(ui) {
                     next = Some(search(&ctx, None, false));
@@ -520,6 +556,11 @@ impl eframe::App for App {
             next = Some(Phase::Check(check::Page::start(&ctx)));
         }
         if let Some(n) = next {
+            // "look again" reads the kept rooms again: one that did not answer a moment ago may be back
+            if matches!(n, Phase::Searching(_)) {
+                self.kept = kept_rooms();
+                self.kept_notice = None;
+            }
             self.phase = n;
         }
 
@@ -538,12 +579,41 @@ fn title(ui: &mut egui::Ui) {
     ui.add_space(18.0);
 }
 
-fn searching(ui: &mut egui::Ui) {
+/// The rooms from last time, in the order the person set (pinned first).
+fn kept_rooms() -> Vec<Player> {
+    let store = FileStore::open();
+    rooms::ordered(&store, crate::app::ports::Store::remembered_house(&store))
+}
+
+/// The search is running. The rooms kept from last time are shown at once with their addresses: tapping one asks
+/// whether that speaker is still there, and starts with it when it is. `checking` is the id of the one being asked.
+fn searching(ui: &mut egui::Ui, kept: &[Player], checking: Option<&str>, notice: Option<&str>) -> Option<Player> {
     title(ui);
     ui.horizontal(|ui| {
         ui.spinner();
         ui.label(RichText::new(msg!("window-searching")).color(PAPER));
     });
+    if let Some(n) = notice {
+        ui.add_space(8.0);
+        ui.label(RichText::new(n).color(PAPER));
+    }
+    let mut chosen = None;
+    if !kept.is_empty() {
+        ui.add_space(14.0);
+        ui.label(RichText::new(msg!("window-searching-kept")).color(PAPER));
+        ui.add_space(8.0);
+        for p in kept {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(&p.room, 0.0, egui::TextFormat { font_id: egui::FontId::proportional(16.0), color: PAPER, ..Default::default() });
+            let line = if checking == Some(p.uuid.as_str()) { msg!("window-kept-checking") } else { p.address.clone() };
+            job.append(&format!("\n{line}"), 0.0, egui::TextFormat { font_id: egui::FontId::proportional(12.0), color: ACCENT, ..Default::default() });
+            let b = egui::Button::new(job).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
+            if ui.add_enabled(checking.is_none(), b).clicked() {
+                chosen = Some(p.clone());
+            }
+        }
+    }
+    chosen
 }
 
 /// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)
