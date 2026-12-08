@@ -112,7 +112,7 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
             Turn::Carry => {}
             Turn::Done => break,
             Turn::PutBackAndStop => {
-                log::info!("the activity was destroyed: putting the speaker back and stopping");
+                eprintln!("sonostune: the activity was destroyed, putting the speaker back and stopping");
                 if let Some(app) = state.borrow().as_ref() {
                     app.borrow_mut().put_back();
                 }
