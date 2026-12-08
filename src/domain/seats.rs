@@ -171,7 +171,7 @@ mod tests {
             software: String::new(),
             room: "R".into(),
             seat: name.into(),
-            file: None,
+            dials: Vec::new(), file: None,
         }
     }
 

@@ -349,6 +349,7 @@ mod tests {
             change: Change::trueplay(),
             file: Some("/home/rene/measurements/room.csv".into()),
             software: String::new(),
+            dials: Vec::new(),
             room: String::new(),
             seat: String::new(),
         }

@@ -3772,6 +3772,62 @@ picture-exists = There is already a file at { $file }, and it was left as it is.
 # Said in the demo when a backup is asked for: the demo has no real rooms.
 demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
 
+## A suggestion from a measurement (src/domain/suggest.rs, src/app/suggest.rs)
+
+# { $db } is a whole number of dB, { $hz } a frequency in Hz, { $name } the setting (the sub, bass or treble) and { $value } the level to try, for example -2.
+suggest-bass-louder = At the spot where you measured, the bass is { $db } dB louder than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-bass-quieter = At the spot where you measured, the bass is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-treble-louder = At the spot where you measured, the treble is { $db } dB louder than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-treble-quieter = At the spot where you measured, the treble is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+# { $wobble } is a number of dB: how much the measurement differs from itself.
+suggest-confidence = The measurement differs from itself by about { $wobble } dB at that one spot, and this is more than that. It only knows that spot: the sound can be different a step away, so listen where you sit. Rooms are rarely flat, so it may also be how you like it.
+suggest-flat = Nothing in this measurement stands out clearly enough to act on. A difference smaller than the measurement's own wobble (how much it differs from itself when nothing changes) is left out. There is nothing to try.
+suggest-noisy = This measurement is too noisy to suggest anything.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-other-louder = The sound is { $db } dB louder than the rest around { $hz } Hz, but no setting on this speaker moves that part of the sound, so there is nothing to try.
+suggest-other-quieter = The sound is { $db } dB quieter than the rest around { $hz } Hz, but no setting on this speaker moves that part of the sound, so there is nothing to try.
+# { $name } is a setting (the sub, bass or treble) and { $value } the level it is at.
+suggest-at-limit = The setting "{ $name }" is already at { $value }, as far as it goes that way, so there is nothing more to try there.
+# { $name } is the setting that was measured.
+suggest-changed = The setting "{ $name }" was changed after this measurement, so it no longer describes the speaker.
+# { $command } is a command to type, keep it as it is.
+suggest-none-saved = There is no saved measurement yet. Measuring plays a test sound in the room and listens with a microphone. Make one with: { $command }
+# { $skips } is lines about files that were skipped, each ending with a new line, or nothing.
+suggest-skipped = { $skips }A newer measurement could not be read, so a suggestion from an older one could be wrong.
+# { $name } is the setting that was suggested to be changed.
+suggest-moved = The setting "{ $name }" was changed since the suggestion was made, so nothing was changed. Ask for the suggestion again.
+# { $change } is what was changed, for example "sub -> -2". { $command } is a command to type, keep it as it is.
+suggest-tried = Tried it: { $change }. Measure again to see what it did. To take it back, type: { $command }
+# { $command } is a command to type, keep it as it is.
+cli-suggest-try = To try it, type: { $command }
+cli-suggest-title = A SUGGESTION FROM YOUR LAST MEASUREMENT
+# The button under a suggestion in the window, and what it says after it was pressed.
+window-suggest-try = try it
+# { $change } is what was changed, for example "sub -> 0".
+window-suggest-tried = Tried it: { $change }. Measure again to see what changed, or press undo to take it back.
+suggest-old = This measurement is from an older version of sonostune and does not say where the sub, bass and treble were, so a suggestion from it could be wrong.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-dip = The sound is { $db } dB quieter than the rest around { $hz } Hz at the spot where you measured. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
+suggest-rolloff = The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+# The line under the chart in the window when a measurement has nothing to suggest.
+window-suggest-none = Nothing to suggest from this measurement.
+# { $room } is the name of the room.
+suggest-other-room = None of the saved measurements was made in { $room }. Measurements from older versions do not say which room they were made in.
+
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-peak = The sound is { $db } dB louder than the rest around { $hz } Hz at the spot where you measured. A narrow peak in the bass like this is often a room effect that is there at this seat and gone a step away, so the dials are left alone. Try the measurement from another seat, or moving the speaker a little, then measure again.
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-low-rolloff = The low bass is { $db } dB quieter than the rest of the sound, around { $hz } Hz and below. Many microphones, especially in laptops and phones, do not pick up low bass well, so this may be the microphone and not your room. The sub and bass dials are left alone. Check with another microphone before you change anything.
+# { $command } is a command to type, keep it as it is.
+suggest-measure-again = Measure again, in a quiet room with the microphone at your seat: { $command }
+# { $button } is the name of the measure button in the window.
+suggest-measure-again-window = Measure again with the "{ $button }" button, in a quiet room with the microphone at your seat.
+# { $days } is a whole number of days. Keep the keys one and other.
+suggest-age = { $days ->
+    [one] This measurement is { $days } day old. Rooms and settings change, so it may no longer fit.
+   *[other] This measurement is { $days } days old. Rooms and settings change, so it may no longer fit.
+  }
+
 # The sub helper (src/app/subfit.rs): it steps the sub through a few levels and says which is flattest.
 # { $room } is a room name.
 subfit-no-sub = { $room } has no Sonos Sub, so there is no sub level to compare. Add a sub to the room in the Sonos app, then try again.

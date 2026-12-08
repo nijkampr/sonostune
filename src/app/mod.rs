@@ -59,6 +59,8 @@ pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
 #[cfg(feature = "measure")]
+pub mod suggest;
+#[cfg(feature = "measure")]
 pub mod picture;
 #[cfg(feature = "measure")]
 pub mod subfit;
