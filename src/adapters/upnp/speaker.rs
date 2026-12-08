@@ -580,6 +580,10 @@ impl Speaker for UpnpSpeaker {
         self.call(AVT, "Previous", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(plain_button)
     }
 
+    fn seek_track(&self, number: usize) -> R<()> {
+        self.call(AVT, "Seek", &queue::seek_args(number)).map(|_| ()).map_err(|e| queue_said_no("play", e))
+    }
+
     fn seek(&self, to: Duration) -> R<()> {
         let args = format!("<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>{}</Target>", clock_for_speaker(to));
         self.call(AVT, "Seek", &args).map(|_| ()).map_err(plain_button)

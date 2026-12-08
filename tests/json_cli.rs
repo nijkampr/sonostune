@@ -16,7 +16,7 @@ impl Home {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_sonostune")).args(args).env("SONOSTUNE_CONFIG", &self.0).env_remove("NO_COLOR").output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_sonostune")).args(args).env("SONOSTUNE_NO_NETWORK", "1").env("SONOSTUNE_CONFIG", &self.0).env_remove("NO_COLOR").output().unwrap()
     }
 }
 
@@ -58,7 +58,6 @@ fn a_command_that_keeps_running_is_refused_as_json() {
     let mut cmds: Vec<&[&str]> = vec![
         &["--json", "play", "song.mp3"],
         &["--json", "watch"],
-        &["--json", "say", "hello"],
         &["--json", "serve", "song.mp3"],
         &["--json", "paths"],
         &["--json", "auto"],
@@ -90,7 +89,7 @@ fn a_reader_that_went_away_does_not_make_a_panic() {
     use std::process::Stdio;
     let home = Home::new("pipe");
     for _ in 0..5 {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).args(["--json", "profiles"]).env("SONOSTUNE_CONFIG", &home.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).args(["--json", "profiles"]).env("SONOSTUNE_NO_NETWORK", "1").env("SONOSTUNE_CONFIG", &home.0).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         drop(child.stdout.take());
         let o = child.wait_with_output().unwrap();
         assert_eq!(o.status.code(), Some(0));
@@ -235,10 +234,47 @@ fn compare_with_one_file_is_an_error_object_and_reads_no_speaker() {
 /// No home folder and no SONOSTUNE_CONFIG: `paths` says there is no settings folder, names the variable, and shows no made-up folder.
 #[test]
 fn paths_without_a_home_folder_says_so() {
-    let o = Command::new(env!("CARGO_BIN_EXE_sonostune")).arg("paths").env_clear().output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_sonostune")).arg("paths").env_clear().env("SONOSTUNE_NO_NETWORK", "1").output().unwrap();
     let text = stdout(&o);
     assert!(text.contains("no settings folder") || text.contains("There is no settings folder"), "{text}");
     assert!(text.contains("SONOSTUNE_CONFIG"), "{text}");
     assert!(!text.contains("profiles"), "no folder is listed: {text}");
     assert!(!std::path::Path::new("no-settings-folder").exists());
+}
+
+/// The guard the tests rely on: with SONOSTUNE_NO_NETWORK set, a command that needs a speaker fails at once and
+/// never searches or connects. `say` and `announce` are in the list because they make noise on a speaker.
+#[test]
+fn with_the_network_off_a_command_that_needs_a_speaker_fails_at_once() {
+    let home = Home::new("guard");
+    let song = home.0.join("bell.mp3");
+    std::fs::write(&song, b"ID3").unwrap();
+    let song = song.to_str().unwrap().to_string();
+    let cmds: Vec<Vec<&str>> = vec![
+        vec!["--json", "status"],
+        vec!["--json", "volume", "20"],
+        vec!["--json", "--room", "192.0.2.1", "now"],
+        vec!["--json", "say", "hello"],
+        vec!["--json", "say", "hello", "--all"],
+        vec!["--json", "announce", &song],
+        vec!["--json", "announce", &song, "--all", "--volume", "30"],
+        vec!["--json", "pause", "--all"],
+        vec!["--json", "rooms"],
+    ];
+    for args in cmds {
+        let t0 = std::time::Instant::now();
+        let o = home.run(&args);
+        assert!(t0.elapsed() < std::time::Duration::from_secs(5), "{args:?} took {:?}", t0.elapsed());
+        assert_ne!(o.status.code(), Some(0), "{args:?} must not succeed: {}", stdout(&o));
+        let text = stdout(&o);
+        assert!(text.contains("\"error\"") || text.contains("\"ok\":false"), "{args:?}: {text}");
+    }
+}
+
+/// With the switch on, the error says why, so a person who left it set knows what to do.
+#[test]
+fn the_switch_is_named_in_the_error() {
+    let home = Home::new("guard-says");
+    let o = home.run(&["--json", "--room", "192.0.2.1", "now"]);
+    assert!(stdout(&o).contains("SONOSTUNE_NO_NETWORK"), "{}", stdout(&o));
 }
