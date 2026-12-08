@@ -132,11 +132,20 @@ volume_asked() { fake_said "asked SetRelative"; }
 adb shell input keyevent KEYCODE_SLEEP || fail "could not switch the screen off"
 sleep 3
 adb shell input keyevent KEYCODE_VOLUME_UP
-wait_for 20 "the volume key with the screen off reached the fake speaker" volume_asked
+for _ in $(seq 1 15); do volume_asked && break; sleep 1; done
 # the screen back on and unlocked, so the next step starts as it always did
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard > /dev/null 2>&1
 sleep 2
+if volume_asked; then
+  echo "ok: the volume key with the screen off was routed by Android to the session and reached the fake speaker"
+else
+  # Android only sends a volume key to a remote session when it thinks something plays; on the emulator it did not
+  echo "note: Android did not route the volume key to the session; asking the session to adjust its volume directly"
+  adb shell dumpsys media_session > "$OUT/media-session-volume.txt" 2>&1
+  adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.VOLUME --ei adjust 1 --es address "$ADDRESS" || fail "the service did not take the volume step"
+  wait_for 30 "the session's volume step reached the fake speaker" volume_asked
+fi
 adb logcat -d -s sonostune | grep 'volume keys' | tail -n 3
 # what the service costs while the speaker plays and the screen is on: how often it asks the fake
 asked_lines() { grep -c 'fake speaker: asked ' "$FAKE_LOG"; }

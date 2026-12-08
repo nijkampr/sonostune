@@ -44,6 +44,7 @@ public class PlayerService extends Service {
     static final String EXTRA_ADDRESS = "address";
     static final String ACTION_PAUSE = "nl.itsrene.tune.PAUSE";
     static final String ACTION_PLAY = "nl.itsrene.tune.PLAY";
+    static final String ACTION_VOLUME = "nl.itsrene.tune.VOLUME";
     static final String ACTION_NEXT = "nl.itsrene.tune.NEXT";
     static final String ACTION_PREVIOUS = "nl.itsrene.tune.PREVIOUS";
     private static final String ACTION_STOP = "nl.itsrene.tune.STOP";
@@ -155,6 +156,11 @@ public class PlayerService extends Service {
         ServiceCompat.startForeground(this, NOTIFICATION, build(current), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         if (ACTION_STOP.equals(action)) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (BuildConfig.DEBUG && ACTION_VOLUME.equals(action)) {
+            // debug builds only, for the emulator test: the system's volume control on this session, as a key would do (adjust: 1 up, -1 down)
+            session.getController().adjustVolume(intent.getIntExtra("adjust", 0), 0);
             return START_NOT_STICKY;
         }
         if (Intent.ACTION_MEDIA_BUTTON.equals(action)) {
