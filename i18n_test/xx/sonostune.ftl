@@ -3202,6 +3202,70 @@ atmos-why-not-tv = xx: The speaker is not playing the TV right now, so there is 
 atmos-why-unknown-format = xx: The TV is sending a format we don't know, so we can't say why there is no Atmos.
 window-hud-why = xx: what to check
 
+## History of what played (src/domain/history.rs, src/app/history.rs)
+
+# What was played. { $shape } is a key the program picks: keep the keys. { $title }, { $artist } and { $album } come from the music. For radio, { $album } is the station's name.
+history-what = { $shape ->
+    [by-album] xx: { $title } by { $artist }, from { $album }
+    [by] xx: { $title } by { $artist }
+    [radio-song] xx: { $title } by { $artist }, on { $album }
+    [radio-title] xx: { $title }, on { $album }
+    [radio-station] xx: { $title } (radio)
+   *[plain] xx: { $title }
+  }
+# One line of the history. { $time } is a date and a time like 2026-12-08 21:14, { $room } a room name, { $what } what was played.
+history-line = xx: { $time } { $room }: { $what }
+# { $command } is a command to type.
+history-now-on = xx: The history is on. sonostune keeps what plays, with the room and the time, on this computer only. It only sees what plays while sonostune is running: keep the window open, or run { $command }.
+# { $command } is a command to type.
+history-now-off = xx: The history is off. Nothing new is kept. What was kept stays until you empty it with { $command }.
+# { $count } is a number.
+history-cleared = { $count ->
+    [one] xx: The history is empty now. One entry was removed.
+   *[other] xx: The history is empty now. { $count } entries were removed.
+  }
+# { $query } is the words the person looked for.
+history-no-match = xx: Nothing in the history matches "{ $query }". Try fewer words, or leave the words out to see everything.
+# { $command } is a command to type.
+history-empty-on = xx: Nothing has been kept yet. The history only sees what plays while sonostune is running: keep the window open, or run { $command }.
+# { $command } is a command to type.
+history-empty-off = xx: The history is off, so nothing has been kept. Turn it on with { $command }.
+# { $shown } and { $total } are numbers. { $flag } is an option to type.
+history-more = xx: Showing the newest { $shown } of { $total }. Add { $flag } with a bigger number to see more, or 0 to see all.
+# { $command } is a command to type.
+history-export-nothing = xx: There is nothing to export yet, because the history is empty. Turn it on with { $command }, let some music play, then try again.
+# { $count } is a number. { $file } is a path.
+history-exported = { $count ->
+    [one] xx: Saved one entry to { $file }. A spreadsheet program can open it.
+   *[other] xx: Saved { $count } entries to { $file }. A spreadsheet program can open it.
+  }
+# { $file } is a path.
+history-export-exists = xx: { $file } is already there, so nothing was saved. Pick another file name, or move that file first.
+# { $file } is a path. { $why } is the reason from the computer.
+history-export-cant = xx: can't save { $file } ({ $why }). Pick a folder you can write to, then try again.
+# { $file } is a path. { $why } is a short reason, for example "it is too big". { $command } is a command to type.
+store-history-cant-read = xx: can't read { $file } ({ $why }). Run { $command } to empty the history and start again, or delete that file.
+# { $command } is a command to type.
+cli-history-record-off = xx: The history is off, so nothing would be kept. Turn it on with { $command }, then run this again.
+# { $room } is a room name.
+cli-history-recording = xx: Keeping what plays in { $room }. Press Ctrl-C to stop.
+
+window-history = xx: history
+window-history-reading = xx: reading the history
+window-history-on = xx: Keep a history of what plays
+window-history-on-tip = xx: Keeps the title, artist, album, room and time of each song, on this computer only. Nothing is sent anywhere. It only sees what plays while this window is open.
+window-history-search = xx: Search
+window-history-search-tip = xx: Type some words, such as a song, an artist or a room. Every word has to match.
+window-history-empty-off = xx: The history is off. Switch it on above, and what plays from then on is kept here.
+window-history-empty-on = xx: Nothing has been kept yet. What plays while this window is open is kept here.
+window-history-no-match = xx: Nothing matches. Try fewer words.
+# { $shown } and { $total } are numbers.
+window-history-more = xx: Showing the newest { $shown } of { $total }. Search to narrow it down.
+window-history-clear = xx: Empty the history
+window-history-clear-sure = xx: Empty it for good?
+window-history-clear-yes = xx: Yes, empty it
+window-history-clear-no = xx: Keep it
+
 ## The phone's microphone (src/app/phone_mic.rs, #38)
 
 mic-phone-reason = xx: To measure the room, sonostune listens to the noise with your phone's microphone. It listens only while a measurement runs, and keeps no recording.

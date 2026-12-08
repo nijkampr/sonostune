@@ -688,6 +688,19 @@ mod tests {
     use crate::domain::{Setting, Value};
 
     #[test]
+    fn the_demo_keeps_no_history_and_cannot_be_made_to() {
+        use crate::app::history::Recorder;
+        use crate::app::ports::Store;
+        use crate::domain::history::Heard;
+        let store = shared_store();
+        assert!(!store.history_enabled());
+        assert!(store.set_history_enabled(true).is_err(), "there is no folder to turn it on in");
+        let heard = Heard { source: crate::domain::Source::Queue, playing: true, title: "Made up".into(), ..Default::default() };
+        assert!(!Recorder::new().observe(&*store, "Demo", &heard, 1).unwrap(), "nothing is written");
+        assert!(store.load_history().unwrap().is_empty());
+    }
+
+    #[test]
     fn it_has_a_sub_and_no_surround_speakers() {
         let st = DemoSpeaker::new().read().unwrap();
         assert!(st.supports(Setting::Sub) && st.supports(Setting::Height) && st.supports(Setting::Trueplay));

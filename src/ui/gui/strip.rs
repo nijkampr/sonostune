@@ -22,8 +22,11 @@ use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::live::Live;
+use crate::app::history::Recorder;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Speaker};
+use crate::app::recover::unix_now;
+use crate::domain::history::Heard;
 use crate::app::sleep;
 use crate::domain::sleep as when;
 use crate::domain::strip;
@@ -111,9 +114,19 @@ impl Strip {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             thread::spawn(move || {
                 let rooms = || super::network().find().unwrap_or_default();
+                // keeps what plays in the history while it is switched on: only the words of the track, never its address
+                let (store, mut recorder, room) = (super::store(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
                 loop {
-                    if now_tx.send(playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string())).is_err() {
+                    let read = playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string());
+                    let heard = read.as_ref().ok().map(Heard::of);
+                    // the window comes first: keeping a line is a file write and must not hold up what is shown
+                    if now_tx.send(read).is_err() {
                         break;
+                    }
+                    ctx.request_repaint();
+                    if let Some(h) = heard {
+                        // a history that can't be kept is said by the window's history part
+                        super::history::keeping(recorder.observe(&*store, &room, &h, unix_now()).err().map(|e| e.to_string()));
                     }
                     // a failed read leaves what is shown as it was
                     if let Ok(left) = sleep::remaining(&*sp) {

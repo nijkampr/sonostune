@@ -1093,6 +1093,60 @@ fn now_playing_reads_the_track_its_source_and_its_art() {
     assert!(n.controls.pause && n.controls.next && n.controls.previous && n.controls.seek);
 }
 
+/// Put the fake on a radio station that says what it plays now.
+fn radio_playing(fake: &Fake, now: &str) {
+    fake.set("MediaURI", "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=SECRET-ACCOUNT");
+    fake.set("TrackURI", "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=SECRET-ACCOUNT");
+    fake.set("TrackMeta", &format!("<DIDL-Lite><item><dc:title>Radio 2</dc:title><r:streamContent>{now}</r:streamContent></item></DIDL-Lite>"));
+}
+
+#[test]
+fn the_history_keeps_songs_from_a_queue_and_from_a_radio_station_and_stops_when_turned_off() {
+    use sonostune::app::history::{self, Recorder};
+    use sonostune::app::ports::Store;
+    use sonostune::domain::history::Heard;
+    let fake = Fake::start();
+    let (sp, st) = (fake.speaker(), store("history"));
+    let mut recorder = Recorder::new();
+    let mut hear = |at: u64| {
+        let n = playback::now(&sp, None).unwrap();
+        recorder.observe(&st.0 as &dyn Store, "Fake Room", &Heard::of(&n), at).unwrap()
+    };
+    assert!(!hear(1), "off until it is turned on");
+    st.set_history_enabled(true).unwrap();
+    assert!(!hear(2), "the TV is not a song");
+    spotify_playing(&fake);
+    assert!(hear(10));
+    assert!(!hear(11), "the same song again is not a new line");
+    radio_playing(&fake, "Miles - So What");
+    assert!(hear(20));
+    radio_playing(&fake, "Coltrane - Naima");
+    assert!(hear(30));
+    st.set_history_enabled(false).unwrap();
+    radio_playing(&fake, "Monk - Round Midnight");
+    assert!(!hear(40), "switched off: nothing is written");
+    st.set_history_enabled(true).unwrap();
+    radio_playing(&fake, "Monk - Round Midnight");
+    assert!(hear(50), "and on again");
+    let found = history::find(&st.0, "", 0).unwrap();
+    let rows: Vec<(u64, &str, &str, &str, &str)> = found.entries.iter().rev().map(|e| (e.at, e.source.as_str(), e.title.as_str(), e.artist.as_str(), e.album.as_str())).collect();
+    assert_eq!(
+        rows,
+        [
+            (10, "spotify", "Tom & Jerry", "The Band", "Cartoons"),
+            (20, "radio", "So What", "Miles", "Radio 2"),
+            (30, "radio", "Naima", "Coltrane", "Radio 2"),
+            (50, "radio", "Round Midnight", "Monk", "Radio 2")
+        ]
+    );
+    assert_eq!(found.entries.iter().map(|e| e.room.as_str()).collect::<Vec<_>>(), ["Fake Room"; 4]);
+    assert_eq!(history::find(&st.0, "naima", 0).unwrap().entries.len(), 1);
+    let file = std::fs::read_to_string(st.1.join("history.txt")).unwrap();
+    assert!(!file.contains("SECRET") && !file.contains("x-sonos") && !file.contains("sid="), "no address in the file: {file}");
+    assert!(history::clear(&st.0).unwrap().contains('4'));
+    assert!(history::find(&st.0, "", 0).unwrap().entries.is_empty());
+}
+
 #[test]
 fn a_file_from_sonostune_reads_as_a_file() {
     let fake = Fake::start();
