@@ -236,6 +236,16 @@ pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing:
     }
 }
 
+/// Does asking to close also stop the automatic profiles, so the sound they changed is put back?
+pub fn stops_autopilot(close: Close) -> bool {
+    matches!(close, Close::WaitForSound | Close::StopRestoring)
+}
+
+/// A window that was asked to close keeps waiting while the sound is not back or a restore is not done.
+pub fn still_waiting(sound_pending: bool, restoring: bool) -> bool {
+    sound_pending || restoring
+}
+
 /// Said while the window waits for the sound to come back.
 pub fn closing() -> String {
     msg!("window-closing")
@@ -715,6 +725,10 @@ impl Session {
                         Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
                         Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
                         Cmd::BackUp(_) | Cmd::PlanRestore(_) if crate::adapters::demo::active() => Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into()),
+                        Cmd::PutBack(..) if crate::adapters::demo::active() => {
+                            busy.restore_ended();
+                            Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into())
+                        }
                         Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
@@ -901,6 +915,10 @@ impl Session {
             Close::StopRestoring => {
                 self.closing = true;
                 self.restore_stop.stop();
+                // the rules' sound is put back too: the window closes once both are done
+                if let (true, Some(h)) = (stops_autopilot(Close::StopRestoring), &self.autopilot) {
+                    h.stop();
+                }
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
             }
@@ -934,7 +952,7 @@ impl Session {
             self.quit_asked = false;
         }
         if self.closing {
-            if self.sound_pending() || self.restoring() {
+            if still_waiting(self.sound_pending(), self.restoring()) {
                 ctx.request_repaint_after(Duration::from_millis(200));
             } else {
                 self.closing = false;
@@ -2353,7 +2371,7 @@ impl Session {
         // the demo has no real rooms and no network: nothing to back up or put back
         #[cfg(not(target_os = "android"))]
         if !crate::adapters::demo::active() {
-            let busy = self.measuring();
+            let busy = self.measuring() || self.restoring();
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!busy, |ui| {
                     if toggle(ui, &msg!("window-backup"), false).on_hover_text(msg!("window-backup-tip")).clicked() {
@@ -2611,6 +2629,17 @@ mod tests {
         assert_eq!(close_plan(true, false, false, false, false, false), Close::StopMeasuring);
         assert_eq!(close_plan(false, false, true, false, false, false), Close::WaitForSound, "automatic profiles still have the sound changed");
         assert_eq!(close_plan(false, false, false, false, false, false), Close::Now);
+    }
+
+    #[test]
+    fn closing_during_a_restore_also_stops_the_rules_and_waits_for_their_put_back() {
+        assert!(stops_autopilot(Close::StopRestoring) && stops_autopilot(Close::WaitForSound));
+        assert!(!stops_autopilot(Close::StopMeasuring) && !stops_autopilot(Close::Now));
+        // the frame after: the restore has rolled back and ended, the rules still have the sound changed
+        assert!(still_waiting(true, false), "the window stays open until the sound is back");
+        assert!(still_waiting(true, true) && still_waiting(false, true));
+        assert!(!still_waiting(false, false), "both done: it closes");
+        assert_eq!(close_plan(false, false, true, true, false, false), Close::AskToQuit, "asked again while the sound is not back");
     }
 
     #[test]
