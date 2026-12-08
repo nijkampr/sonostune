@@ -358,7 +358,7 @@ mod tests {
         assert!(matches!(&out, Outcome::Switched(m) if m.starts_with("Switched to 'late' by itself")), "{out:?}");
         assert!(sp.state().night, "the profile is on");
         assert!(store.note_text(&room(&sp)).is_some(), "the note that lets a dead phone put it back");
-        assert_eq!(store.load_clock().unwrap().holding.unwrap().rule.profile, "late");
+        assert_eq!(store.load_clock().unwrap().holding.unwrap().rule.profile(), Some("late"));
         assert_ne!(sp.state().sound(), before);
     }
 
@@ -407,7 +407,7 @@ mod tests {
         apply_due(&sp, &store, at(21, 0), now());
         let second = apply_due(&sp, &store, at(22, 0), now());
         assert!(matches!(&second, Outcome::Switched(m) if m.contains("'film'")), "{second:?}");
-        assert_eq!(store.load_clock().unwrap().holding.unwrap().rule.profile, "film");
+        assert_eq!(store.load_clock().unwrap().holding.unwrap().rule.profile(), Some("film"));
         let end = apply_due(&sp, &store, at(23, 0), now());
         assert!(matches!(end, Outcome::PutBack(_)), "{end:?}");
         assert_eq!(sp.state().sound(), before, "not the sound the first profile left");

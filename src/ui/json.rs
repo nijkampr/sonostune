@@ -17,7 +17,7 @@ use crate::domain::musicserver::{Node, Server};
 use crate::app::queue_edit::Snapshot;
 use crate::app::rooms::Listed;
 use crate::app::volume::Levels;
-use crate::domain::auto::AutoFile;
+use crate::domain::auto::{Action, AutoFile};
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 use crate::domain::state::Capabilities;
@@ -747,7 +747,14 @@ struct RuleItem {
     number: usize,
     when: &'static str,
     between: Option<String>,
-    profile: String,
+    /// What the rule does: profile, join, lead or nothing.
+    action: &'static str,
+    /// The profile; null for a rule that groups rooms.
+    profile: Option<String>,
+    /// The rooms a join or lead rule names.
+    rooms: Vec<String>,
+    /// A TV rule that puts the room back in its group when it ends.
+    regroup: bool,
     description: String,
     never_fires: Option<String>,
 }
@@ -768,7 +775,19 @@ pub fn auto_rules(file: &AutoFile, caps: Option<&Capabilities>) -> String {
             number: i + 1,
             when: r.trigger.word(),
             between: r.window.map(|w| w.text()),
-            profile: text(&r.profile),
+            action: match r.action {
+                Action::Profile(_) => "profile",
+                Action::Join(_) => "join",
+                Action::Lead(_) => "lead",
+                Action::Nothing => "nothing",
+            },
+            profile: r.profile().map(text),
+            rooms: match &r.action {
+                Action::Join(room) => vec![text(room)],
+                Action::Lead(rooms) => rooms.iter().map(|r| text(r)).collect(),
+                _ => Vec::new(),
+            },
+            regroup: r.regroup,
             description: r.says(),
             never_fires: caps.and_then(|c| r.not_applicable(c)),
         })
@@ -1320,7 +1339,7 @@ mod tests {
         assert_eq!(
             auto_rules(&file, None),
             format!(
-                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"profile":"film","description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
+                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","action":"profile","profile":"Late","rooms":[],"regroup":false,"description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"action":"profile","profile":"film","rooms":[],"regroup":false,"description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
             )
         );
         let no_tv = Capabilities { tv: false, ..Capabilities::default() };
