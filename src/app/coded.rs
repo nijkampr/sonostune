@@ -26,6 +26,8 @@ pub enum Code {
     NothingToUndo,
     /// The undo step for this room can't be read.
     UndoUnreadable,
+    /// A listening test needs music playing, and nothing is.
+    NothingPlaying,
     /// The speaker (or a music server) refused the request.
     SpeakerSaidNo,
     /// The speaker was found, but its UPnP switch in the Sonos app is off.
@@ -42,7 +44,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, as the README lists them.
-    pub const ALL: [Code; 15] = [
+    pub const ALL: [Code; 16] = [
         Code::NoSpeaker,
         Code::NoSuchRoom,
         Code::SeveralRooms,
@@ -52,6 +54,7 @@ impl Code {
         Code::NothingRestored,
         Code::NothingToUndo,
         Code::UndoUnreadable,
+        Code::NothingPlaying,
         Code::SpeakerSaidNo,
         Code::UpnpOff,
         Code::Usage,
@@ -72,6 +75,7 @@ impl Code {
             Code::NothingRestored => "nothing_restored",
             Code::NothingToUndo => "nothing_to_undo",
             Code::UndoUnreadable => "undo_unreadable",
+            Code::NothingPlaying => "nothing_playing",
             Code::SpeakerSaidNo => "speaker_said_no",
             Code::UpnpOff => "upnp_off",
             Code::Usage => "usage",
