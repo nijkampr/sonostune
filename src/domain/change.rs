@@ -15,11 +15,13 @@ pub struct Change {
 }
 
 /// Can a measurement switch this setting? Any level or switch, except the ones that change nothing a
-/// microphone can hear (the status light, the touch lock) and the volume, which the noise sets itself.
-/// A setting added later with a level or a switch is measurable without a change here.
+/// microphone can hear (the status light, the touch lock, the TV delay, which moves the sound in time and does
+/// not change what it sounds like) and the volume, which the noise sets itself. Music mode is a choice between two
+/// words, not a switch or a level, so a measurement can't switch it. A setting added later with a level or a
+/// switch is measurable without a change here; the Amp's crossover is refused on a speaker that is not an Amp.
 pub fn measurable(s: Setting) -> bool {
     match s.kind() {
-        Kind::Level { .. } | Kind::Switch => !matches!(s, Setting::Volume | Setting::Light | Setting::Lock),
+        Kind::Level { .. } | Kind::Switch => !matches!(s, Setting::Volume | Setting::Light | Setting::Lock | Setting::AudioDelay),
         _ => false,
     }
 }
@@ -156,8 +158,9 @@ mod tests {
     #[test]
     fn switches_and_levels_are_measurable_and_the_rest_is_not() {
         let keys: Vec<&str> = measurable_settings().iter().map(|s| s.key()).collect();
-        assert_eq!(keys, ["bass", "treble", "loudness", "sub", "surround", "height", "night", "trueplay"]);
-        for s in [Setting::Volume, Setting::Light, Setting::Lock, Setting::Speech, Setting::TvVolume] {
+        assert_eq!(keys, ["bass", "treble", "loudness", "sub", "surround", "height", "night", "trueplay", "surrounds", "musicsurround", "crossover"]);
+        // music mode is a choice between two words and the TV delay changes no sound: neither is measured
+        for s in [Setting::Volume, Setting::Light, Setting::Lock, Setting::Speech, Setting::TvVolume, Setting::MusicMode, Setting::AudioDelay] {
             assert!(!measurable(s), "{}", s.key());
         }
     }
@@ -206,6 +209,24 @@ mod tests {
         assert!(Change::trueplay().refuse(&bar).unwrap().contains("Sonos app"));
         let no_tv = State { caps: Capabilities { tv: false, ..Capabilities::default() }, ..State::default() };
         assert!(Change::parse(Setting::Night, None).unwrap().refuse(&no_tv).unwrap().contains("no TV input"));
+    }
+
+    #[test]
+    fn music_mode_and_the_tv_delay_are_refused_with_the_list_of_what_can_be_measured() {
+        for s in [Setting::MusicMode, Setting::AudioDelay] {
+            let e = Change::parse(s, Some("0,1")).unwrap_err();
+            assert!(e.contains("can't be measured") && e.contains("musicsurround") && e.contains("surrounds"), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_amps_crossover_is_refused_on_a_speaker_that_is_not_an_amp() {
+        let c = Change::parse(Setting::Crossover, Some("70,90")).unwrap();
+        let bar = State { crossover: None, ..State::default() };
+        let e = c.refuse(&bar).unwrap();
+        assert!(e.contains("Sonos Amp") && e.contains("Pick another setting"), "{e}");
+        assert_eq!(c.refuse(&State { crossover: Some(80), ..State::default() }), None);
+        assert!(Change::parse(Setting::Crossover, Some("40,90")).is_err(), "outside 50 to 110");
     }
 
     #[test]

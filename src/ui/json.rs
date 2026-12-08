@@ -324,6 +324,11 @@ struct Status {
     loudness: bool,
     night_sound: Option<bool>,
     speech_enhancement: Option<&'static str>,
+    surrounds_on: Option<bool>,
+    music_surround_mode: Option<&'static str>,
+    music_surround: Option<i64>,
+    audio_delay: Option<i64>,
+    sub_crossover_hz: Option<i64>,
     status_light: Option<bool>,
     touch_lock: Option<bool>,
     trueplay: &'static str,
@@ -348,6 +353,11 @@ pub fn status(p: &Player, st: &State) -> String {
         loudness: st.loudness,
         night_sound: tv.then_some(st.night),
         speech_enhancement: tv.then(|| st.speech.word()),
+        surrounds_on: st.surrounds_on.filter(|_| st.supports(Setting::SurroundsOn)),
+        music_surround_mode: st.music_mode.filter(|_| st.supports(Setting::MusicMode)).map(|m| m.word()),
+        music_surround: st.music_surround.filter(|_| st.supports(Setting::MusicSurround)),
+        audio_delay: st.audio_delay.filter(|_| st.supports(Setting::AudioDelay)),
+        sub_crossover_hz: st.crossover.filter(|_| st.supports(Setting::Crossover)),
         status_light: st.light,
         touch_lock: st.lock,
         trueplay: match st.trueplay {
@@ -387,6 +397,11 @@ pub fn setting_name(s: Setting) -> &'static str {
         Setting::Lock => "touch_lock",
         Setting::Trueplay => "trueplay",
         Setting::TvVolume => "tv_volume",
+        Setting::SurroundsOn => "surrounds_on",
+        Setting::MusicMode => "music_surround_mode",
+        Setting::MusicSurround => "music_surround",
+        Setting::AudioDelay => "audio_delay",
+        Setting::Crossover => "sub_crossover_hz",
     }
 }
 
@@ -418,6 +433,7 @@ pub fn setting(s: Setting, st: &State) -> String {
         Value::On(b) => Some(Shown::Switch(b)),
         Value::Speech(w) => Some(Shown::Word(w.word())),
         Value::TvVolume(n) => n.map(Shown::Number),
+        Value::MusicMode(m) => Some(Shown::Word(m.word())),
     });
     let message = value.is_none().then(|| msg!("json-speaker-no-say"));
     line(OneSetting { setting: name, available: true, value, message })
@@ -1015,7 +1031,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"transport":"playing","now_playing":"TV"}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"transport":"playing","now_playing":"TV"}"#
         );
         sp.edit(|s| {
             s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
@@ -1029,7 +1045,7 @@ mod tests {
         });
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"transport":null,"now_playing":null}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"transport":null,"now_playing":null}"#
         );
     }
 
@@ -1061,6 +1077,29 @@ mod tests {
         let no_sub = serde_json::to_string(&st.missing(Setting::Sub).unwrap()).unwrap();
         assert_eq!(setting(Setting::Sub, &st), format!(r#"{{"version":1,"setting":"sub","available":false,"value":null,"message":{no_sub}}}"#));
         assert_eq!(setting(Setting::Light, &st), r#"{"version":1,"setting":"status_light","available":true,"value":null,"message":"The speaker doesn't say."}"#);
+    }
+
+    #[test]
+    fn the_home_theatre_settings_are_in_the_status_and_answer_one_by_one() {
+        let sp = FakeSpeaker::new().amp();
+        sp.edit(|s| (s.music_mode, s.audio_delay) = (Some(crate::domain::setting::MusicMode::Full), Some(3)));
+        let st = sp.read().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &st)).unwrap();
+        assert_eq!((&v["surrounds_on"], &v["music_surround_mode"], &v["music_surround"], &v["audio_delay"], &v["sub_crossover_hz"]), (&true.into(), &"full".into(), &0.into(), &3.into(), &80.into()));
+        assert_eq!(setting(Setting::MusicMode, &st), r#"{"version":1,"setting":"music_surround_mode","available":true,"value":"full","message":null}"#);
+        assert_eq!(setting(Setting::Crossover, &st), r#"{"version":1,"setting":"sub_crossover_hz","available":true,"value":80,"message":null}"#);
+        // a speaker that is not an Amp has no crossover, and a script is told why
+        let plain = FakeSpeaker::new().without_surrounds_or_sub();
+        let st = plain.read().unwrap();
+        let out: serde_json::Value = serde_json::from_str(&setting(Setting::Crossover, &st)).unwrap();
+        assert_eq!(out["available"], false);
+        assert!(out["message"].as_str().unwrap().contains("Sonos Amp"));
+        let out: serde_json::Value = serde_json::from_str(&setting(Setting::MusicSurround, &st)).unwrap();
+        assert_eq!(out["available"], false);
+        assert!(out["message"].as_str().unwrap().contains("no surround speakers"));
+        let v: serde_json::Value = serde_json::from_str(&status(plain.player(), &st)).unwrap();
+        assert!(v["surrounds_on"].is_null() && v["music_surround"].is_null() && v["sub_crossover_hz"].is_null());
+        assert_eq!(v["audio_delay"], 0, "it is still a soundbar with a TV input");
     }
 
     #[test]

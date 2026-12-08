@@ -122,28 +122,67 @@ player_pid=$(adb shell pidof "$PKG:player" | tr -d '\r')
 echo "window process $main_pid, service process $player_pid"
 # Leave the way a person closes an app: Home, open the recent apps, swipe the app's card away. (Home alone only
 # stops the window. "Don't keep activities" and Back did not destroy it on this emulator image.)
-adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
-sleep 3
-adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent apps"
-sleep 3
-adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
+# A flick sometimes misses the card (#116), so each attempt starts from Home again, opens the recent apps afresh,
+# flicks, and checks for the destroy before the next one. If no flick works, the last resort removes the app's task,
+# which is what a swipe does to it (see below). The result of each attempt goes to $OUT/swipe.txt.
 # the screen size, so the swipe fits any emulator: "Physical size: 1080x2400"
 size=$(adb shell wm size | tr -d '\r' | grep -o '[0-9]*x[0-9]*' | tail -n 1)
 width=${size%x*}
 height=${size#*x}
 [ -n "$width" ] && [ -n "$height" ] || fail "could not read the screen size"
 mid_x=$((width / 2))
-# The card of the most recent app sits in the middle; flick it up and off the screen. A few tries, since the
-# card needs a fast enough swipe.
-for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40"; do
-  set -- $flick
-  adb shell input swipe "$mid_x" "$1" "$mid_x" "$2" "$3"
-  for _ in $(seq 1 5); do destroyed && break; sleep 1; done
-  destroyed && break
-done
-if ! destroyed; then
-  echo "swiping the card did not close the window; on top now:"; top_activity
-  adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null
+# wait_destroyed <seconds>: true as soon as the destroy shows in the log
+wait_destroyed() {
+  for _ in $(seq 1 "$1"); do destroyed && return 0; sleep 1; done
+  destroyed
+}
+# the app's task id (the first match: the emulator runs one app), from the system's list of tasks ("Task{4f1c2 #57 type=standard A=10150:nl.itsrene.tune.debug ...")
+task_id() { adb shell dumpsys activity activities | tr -d '\r' | grep -o 'Task{[^}]*' | grep -F "$PKG" | grep -o '#[0-9]*' | head -n 1 | tr -d '#'; }
+: > "$OUT/swipe.txt"
+swiped=no
+# The card of the most recent app sits in the middle; flick it up and off the screen. Different speeds and
+# start points, since the card needs a fast enough swipe, and the recents screen is not always ready.
+# E2E_SKIP_FLICKS=1 skips the flicks, to try the task removal below by itself (a debug switch, see android/README.md).
+attempt=0
+if [ "${E2E_SKIP_FLICKS:-}" = 1 ]; then
+  echo "E2E_SKIP_FLICKS is set: skipping the flicks" | tee -a "$OUT/swipe.txt"
+else
+  for round in 1 2 3; do
+    for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40" "$((height * 11 / 20)) $((height / 12)) 80"; do
+      attempt=$((attempt + 1))
+      read -r from_y to_y ms <<< "$flick"
+      adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
+      sleep 2
+      adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent apps"
+      sleep 3
+      [ "$attempt" -eq 1 ] && { adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null || true; }
+      adb shell input swipe "$mid_x" "$from_y" "$mid_x" "$to_y" "$ms" || fail "could not swipe"
+      if wait_destroyed 10; then
+        echo "attempt $attempt (flick $from_y to $to_y in $ms ms): the window closed" | tee -a "$OUT/swipe.txt"
+        swiped=yes
+        break 2
+      fi
+      echo "attempt $attempt (flick $from_y to $to_y in $ms ms): the window is still there" | tee -a "$OUT/swipe.txt"
+      adb exec-out screencap -p > "$OUT/recents-after-$attempt.png" 2>/dev/null || true
+    done
+  done
+fi
+if [ "$swiped" = no ]; then
+  # Swiping the card makes the system remove the app's task (the same thing as "am stack remove" on its stack), which
+  # finishes its activities and destroys them. Do that by hand if no flick landed, and say so loudly.
+  echo "WARNING: the swipe never landed, used am stack remove" | tee -a "$OUT/swipe.txt"
+  echo "::warning title=android-e2e::the swipe never landed, used am stack remove (the test passed only through the fallback)"
+  id=$(task_id)
+  echo "the app's task id: '$id'" | tee -a "$OUT/swipe.txt"
+  [ -n "$id" ] || fail "could not find the app's task to remove"
+  # API 34 has no "cmd activity remove-task" ("cmd activity help" lists "stack remove <STACK_ID>" only), so find the stack that holds the task
+  adb shell am stack list | tr -d '\r' > "$OUT/stack-list.txt" 2>&1
+  stack=$(awk -v t="taskId=$id:" '/^[[:space:]]*(RootTask|Stack)/ { for (i = 1; i <= NF; i++) if ($i ~ /^id=/) sid = substr($i, 4) } index($0, t) { print sid; exit }' "$OUT/stack-list.txt")
+  echo "the stack of task $id: '$stack' (am stack list is in stack-list.txt)" | tee -a "$OUT/swipe.txt"
+  [ -n "$stack" ] || fail "could not find the stack of the app's task"
+  out=$(adb shell am stack remove "$stack" 2>&1); code=$?
+  echo "am stack remove $stack: exit $code: $out" | tee -a "$OUT/swipe.txt"
+  wait_destroyed 10 || { echo "on top now:"; top_activity; adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null; }
 fi
 destroyed || fail "the system did not close the window"
 echo "ok: the system closed the window"
@@ -177,7 +216,51 @@ grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashe
 [ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
 echo "PASSED: the app stayed quiet when its window closed and opened again"
 
-# 7. A clock rule with the app closed (#88). The settings folder gets a rule that holds the whole day and the fake
+# 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
+# folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
+# window writes when a room is picked: address, id and room name, tab separated. Then press the widget's buttons the way
+# the widget does (the player service's FAVOURITE action) and the tile the way the quick settings panel does.
+fake_count() { grep -c -- "$1" "$FAKE_LOG" 2>/dev/null; }
+adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune; printf \"$ADDRESS\tRINCON_FAKE01400\tFake Room\n\" > files/sonostune/speaker'" || fail "could not keep the fake as the room last used"
+widget() { adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.FAVOURITE --es command "$1" || fail "the service did not take the widget's $1"; }
+# the fake is paused since step 4: the widget's play button starts it
+playing=$(fake_count 'TransportState=PLAYING')
+widget play
+wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
+fake_said "asked Play" || fail "the fake went to playing without being sent Play"
+# a Play button that was drawn before the room started playing sends nothing: the room plays now, so a second Play is stale
+plays=$(fake_count 'asked Play$')
+widget play
+sleep 10
+[ "$(fake_count 'asked Play$')" -eq "$plays" ] || fail "a stale Play was sent to the fake speaker"
+echo "ok: a stale Play button sent nothing"
+widget louder
+wait_for 60 "the widget's Louder reached the fake speaker" fake_said "asked SetRelativeVolume"
+widget quieter
+wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -ge 2 ]"
+echo "ok: the widget's buttons work the fake speaker"
+
+# the tile: the quick settings panel adds it, then a click is the tap. A tile may not start a service, so this is a short background call.
+paused=$(fake_count 'TransportState=PAUSED_PLAYBACK')
+TILE="$PKG/nl.itsrene.tune.FavouriteTile"
+adb shell cmd statusbar add-tile "$TILE" || fail "could not add the tile to the quick settings"
+sleep 3
+# the tile sends play or pause from what it shows, so it must have drawn first: opening the panel makes it read
+adb shell cmd statusbar expand-settings
+wait_for 60 "the tile read the speaker when the panel opened" sh -c "adb logcat -d -s sonostune | grep -q 'tile: read took'"
+adb shell cmd statusbar click-tile "$TILE" || fail "could not tap the tile"
+wait_for 60 "the tile's tap paused the fake speaker" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused ]"
+# the tile logs after its read that follows the press, a moment after the fake saw Pause
+wait_for 30 "the tile logged how long its call took" sh -c "adb logcat -d -s sonostune | grep -q 'tile: pause took'"
+adb logcat -d -s sonostune > "$OUT/logcat-tile.txt"
+grep 'tile: ' "$OUT/logcat-tile.txt"
+grep -q 'tile: pause took' "$OUT/logcat-tile.txt" || fail "the tile did not log how long its call took"
+adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on the widget or the tile"
+adb shell cmd statusbar collapse > /dev/null 2>&1
+adb shell cmd statusbar remove-tile "$TILE" > /dev/null 2>&1
+echo "PASSED: the widget's buttons and the tile worked the fake speaker"
+
+# 8. A clock rule with the app closed (#88). The settings folder gets a rule that holds the whole day and the fake
 # as the remembered speaker, then the alarm's receiver is fired by hand for a minute inside the rule and then one
 # outside it. The fake must be written to (the profile), then written to again (the sound put back). The receiver
 # is not exported: `adb root` may call it. A debug build takes the minute as given (as_given), so the test does not

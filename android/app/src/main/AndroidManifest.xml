@@ -49,6 +49,32 @@
             android:foregroundServiceType="mediaPlayback"
             android:process=":player" />
 
+        <!-- The home screen widget for the favourite room (#40). The player's process, like the service its buttons start. -->
+        <receiver
+            android:name=".FavouriteWidget"
+            android:exported="false"
+            android:label="@string/widget_label"
+            android:process=":player">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/favourite_widget_info" />
+        </receiver>
+
+        <!-- The quick settings tile for the favourite room (#40). Exported with the permission only the system holds, as a tile must be. -->
+        <service
+            android:name=".FavouriteTile"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:process=":player">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <!-- The clock rules' alarm goes off here (#88). In the service's process, which closing the window does not end. Not exported: only our own alarm calls it. -->
         <receiver
             android:name=".ClockReceiver"

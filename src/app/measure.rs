@@ -1683,6 +1683,30 @@ mod tests {
     }
 
     #[test]
+    fn a_hometheatre_level_is_measured_and_put_back_and_recovered_after_a_kill() {
+        let change = Change::parse(Setting::MusicSurround, Some("-2,3")).unwrap();
+        let speaker = || {
+            let sp = untuned(60);
+            sp.edit(|s| s.music_surround = Some(1));
+            sp
+        };
+        let (host, store, sp) = (FakeHost::default(), MemStore::default(), speaker());
+        measure(&sp, &host, &store, &mut mic, &of(change), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(sp.state().music_surround, Some(1), "back where it was");
+        assert!(sp.values_written(Setting::MusicSurround).contains(&Value::Level(3)) && sp.values_written(Setting::MusicSurround).contains(&Value::Level(-2)));
+        assert_eq!(store.note_count(), 0);
+        // killed in the first pass: the next start puts it back
+        let d = die_in_first_pass(&speaker(), &of(change));
+        assert_ne!(d.state.music_surround, Some(1), "it was switched when it died");
+        let (dead, store) = left_behind(&d, speaker());
+        dead.edit(|s| s.music_surround = d.state.music_surround);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("Put back") && m.contains("music surround level +1"), "{m}");
+        assert_eq!(dead.state().music_surround, Some(1));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
     fn a_setting_the_speaker_lacks_is_refused_before_anything_is_touched() {
         let sp = untuned(60);
         sp.edit(|s| s.caps = Capabilities { sub: false, tv: false, ..s.caps });

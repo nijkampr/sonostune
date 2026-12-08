@@ -65,4 +65,11 @@ final class Bridge {
     static native String now(String address);
 
     static native String pause(String address);
+
+    /**
+     * One command for the favourite room, the room last used, for the widget and the tile (#40). {@code folder} is the settings
+     * folder (see {@link Favourite#folder}). The commands: now, status, play, pause, louder, quieter, night_on, night_off, speech_on, speech_off. The answer is the JSON
+     * of the matching command line command. It talks to the network: never call it on the main thread.
+     */
+    static native String favourite(String folder, String command);
 }
