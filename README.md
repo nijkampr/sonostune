@@ -201,7 +201,7 @@ sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --ad
 sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
 sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
 sonostune say dinner is ready speak through the speaker (needs a Mac)
-sonostune measure             measure what Trueplay changed (see below)
+sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
 sonostune compare             what changed between your two newest measurements (see below)
 sonostune paths               where sonostune keeps its files
 ```
@@ -212,7 +212,7 @@ sonostune paths               where sonostune keeps its files
 
 ## What did Trueplay change?
 
-Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start unless you say so, because the noise would play in all of them. Add `--ungroup` (`sonostune measure --ungroup`) and the room leaves its group for the measurement and joins back at the end. The window asks first, with a tick box. The group goes back when the measurement finishes, when you stop it, when it fails and when something inside breaks. It comes back after volume, Trueplay and the source are put back. If it was a member, it joins its old group again. If the room led the group, the other rooms join it again, but the music they played may not come back. If a room can't be put back, we say which one and give the exact command to run, for example `sonostune --room "Kitchen" group "Living Room"`, or you use the **join...** menu in the window. If we can't tell how the room is grouped, we don't touch anything and say so.
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start unless you say so, because the noise would play in all of them. Add `--ungroup` (`sonostune measure --ungroup`) and the room leaves its group for the measurement and joins back at the end. The window asks first, with a tick box. The group goes back when the measurement finishes, when you stop it, when it fails and when something inside breaks. It comes back after the volume, the measured setting and the source are put back. If it was a member, it joins its old group again. If the room led the group, the other rooms join it again, but the music they played may not come back. If a room can't be put back, we say which one and give the exact command to run, for example `sonostune --room "Kitchen" group "Living Room"`, or you use the **join...** menu in the window. If we can't tell how the room is grouped, we don't touch anything and say so.
 
 <p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
 
@@ -224,6 +224,16 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 6. **Real or noise.** Two passes with the same setting show how much the measurement wobbles by itself. A band only counts as a real change when it clearly beats that wobble, rises above the room noise, and is at least half a decibel. Those are drawn solid, the rest hollow. With around 50 bands, the odd band can still look real by chance, so trust the shape more than a single dot.
 
 (The curve in the picture is an illustration, not a real room.)
+
+**Measure another setting.** The same noise and the same passes work for any setting that changes how the room sounds, not only Trueplay. Name it with `--setting`:
+
+```
+sonostune measure --setting loudness            loudness off against on
+sonostune measure --setting night               night sound off against on (needs a TV input)
+sonostune measure --setting sub --values 0,4    the sub at 0 against the sub at +4
+```
+
+A switch (loudness, night sound) is measured off against on. A level (sub, surround, height, bass, treble, musicsurround, and crossover on an Amp) needs `--values` with exactly two numbers, inside the range of that setting, and the result shows the second value against the first. The window has a row of buttons for this in the measure box: it only lists the settings your speaker has (no sub, no sub button), and a level gets two number boxes. We refuse a setting the speaker doesn't have, a value outside the range and two equal values, before anything plays, and say what to type instead. The result has the same confidence band as before. Trueplay is not needed for the others, so a room that was never tuned can measure them. The setting goes back to what it was in every case the volume does: when the measurement finishes, when you stop it, when it fails, when something inside breaks, and after a kill (the note keeps the value it had, and the next start puts it back only while it still looks like ours). Measurements of another setting are saved like the others, with the setting and the two values in the file, and are shown on their own: `compare` only works on Trueplay measurements for now: with no files it takes the newest two Trueplay ones and skips the others.
 
 **Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway. If something could not be put back, the result says what it is and how to set it right by hand, and the window stays open so you can read it. Each pass takes 3 to 60 seconds.
 
@@ -735,6 +745,7 @@ $ sonostune --json compare
 - **Music from a NAS or media server.** Browse a music server on your network and put an album or a song on the speaker, from the command line and the window, with nothing to sign in to ([#46](https://github.com/nijkampr/sonostune/issues/46)).
 - **Pin rooms.** `sonostune pin Kitchen` puts a room at the top of the list, in the order you pinned them; the rest follow from A to Z. `unpin` takes it off. The window's room picker has a **pin** button next to each room, and `--json rooms` has a `pinned` field ([#49](https://github.com/nijkampr/sonostune/issues/49)). A pinned room that is switched off stays pinned and shows up again when it is back.
 - **Put the speaker back after a kill.** A measurement or an automatic switch keeps a note of what the speaker had. If sonostune is killed or the power goes, the next start puts back what still looks like ours, leaves what you changed since, and says what it found ([#80](https://github.com/nijkampr/sonostune/issues/80)). The phone app gets the same rules later.
+- **Measure what any setting changes.** `sonostune measure --setting loudness`, or `--setting sub --values 0,4` for two levels of a setting, and a setting picker in the window ([#85](https://github.com/nijkampr/sonostune/issues/85)). The setting goes back in every case, also after a kill.
 - **Safer on the network.** The file server only answers the speaker, with one time limit for each request. Searching uses every network connection and only trusts addresses on your own network. Album art only comes from the speaker. An answer that is cut off is an error, and the "can't find a speaker" message has Mac, Windows and Linux steps ([#72](https://github.com/nijkampr/sonostune/issues/72)).
 - **Say so when UPnP is switched off.** A speaker that is found but has the UPnP switch off gets its own message in the window and on the command line, with its own `upnp_off` code in `--json`. The README explains the switch and what Sonos advises ([#81](https://github.com/nijkampr/sonostune/issues/81)).
 

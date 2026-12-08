@@ -550,7 +550,7 @@ impl Store for FileStore {
 #[cfg(feature = "measure")]
 impl crate::app::ports::CurveStore for FileStore {
     fn save_curve(&self, c: &crate::domain::measurement::Curve) -> R<PathBuf> {
-        let path = self.sub("curves")?.join(format!("trueplay-{}.csv", c.when));
+        let path = self.sub("curves")?.join(format!("{}-{}.csv", c.change.setting.key(), c.when));
         self.write(path.clone(), &curve_csv::to_csv(c))?;
         Ok(path)
     }
@@ -559,8 +559,7 @@ impl crate::app::ports::CurveStore for FileStore {
         let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
             .unwrap_or_default();
-        files.sort();
-        files.reverse();
+        curve_csv::newest_first(&mut files);
         files.iter().filter_map(|p| curve_csv::load(p).ok()).take(max).collect()
     }
 
@@ -568,8 +567,7 @@ impl crate::app::ports::CurveStore for FileStore {
         let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
             .unwrap_or_default();
-        files.sort();
-        files.reverse();
+        curve_csv::newest_first(&mut files);
         let (mut found, mut skipped) = (Vec::new(), Vec::new());
         for p in files {
             if found.len() >= max {
@@ -596,6 +594,7 @@ pub mod curve_csv {
     use std::path::Path;
 
     use crate::domain::measurement::{offset_of, room_db, Band, Curve};
+    use crate::domain::{Change, Setting};
     use crate::i18n::msg;
     use crate::R;
 
@@ -603,6 +602,12 @@ pub mod curve_csv {
     const MAX_CSV_BYTES: u64 = 5_000_000;
     /// A measurement has about 55 bands.
     const MAX_BANDS: usize = 2000;
+
+    /// Newest first, by the time in the name (`trueplay-<time>.csv`, `sub-<time>.csv`): the first words differ.
+    pub fn newest_first(files: &mut [std::path::PathBuf]) {
+        let when = |p: &std::path::PathBuf| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.rsplit('-').next()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        files.sort_by(|a, b| when(b).cmp(&when(a)).then_with(|| b.cmp(a)));
+    }
 
     pub fn to_csv(c: &Curve) -> String {
         let mut s = format!(
@@ -615,6 +620,10 @@ pub mod curve_csv {
             c.mic_sr,
             c.offset_db
         );
+        if !c.change.is_trueplay() {
+            // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
+            s += &format!("# setting={}\n# first={}\n# second={}\n", c.change.setting.key(), c.change.first.text(), c.change.second.text());
+        }
         s += "# on_db and off_db are band averages, so with pink noise they fall about 3 dB per octave.\n";
         s += "# room_on_db and room_off_db add that back (relative to 1 kHz): the room's response, flat when the room is.\n";
         s += "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant,room_on_db,room_off_db\n";
@@ -712,6 +721,16 @@ pub mod curve_csv {
                 .unwrap_or(0)
         });
         let offset_db = num("offset_db").unwrap_or_else(|| offset_of(&bands));
+        let change = match meta.get("setting") {
+            None => Change::trueplay(),
+            Some(key) => {
+                let bad = || msg!("csv-bad-setting", file = path.display().to_string(), command = "sonostune measure");
+                let setting = Setting::from_key(key).ok_or_else(bad)?;
+                let value = |k: &str| meta.get(k).and_then(|raw| setting.parse(raw).ok().filter(|v| v.text() == *raw)).ok_or_else(bad);
+                let change = Change { setting, first: value("first")?, second: value("second")? };
+                change.problem().map_or(Ok(change), |_| Err(bad()))?
+            }
+        };
         Ok(Curve {
             bands,
             offset_db,
@@ -721,6 +740,7 @@ pub mod curve_csv {
             mic: meta.get("mic").cloned().unwrap_or_else(|| "?".into()),
             mic_sr: num("mic_sr").unwrap_or(0.0) as u32,
             when,
+            change,
             file: Some(path.to_path_buf()),
         })
     }
@@ -743,6 +763,7 @@ pub mod curve_csv {
                 mic: "Test Mic".into(),
                 mic_sr: 48_000,
                 when: 1_700_000_000,
+                change: Change::trueplay(),
                 file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
@@ -760,6 +781,36 @@ pub mod curve_csv {
             assert!((back.offset_db - 0.5).abs() < 1e-9);
             assert!((back.bands[0].diff_db + 4.0).abs() < 1e-9);
             assert!(back.bands[0].significant(back.offset_db));
+        }
+
+        #[test]
+        fn a_measurement_of_another_setting_keeps_what_it_switched() {
+            let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), file: None };
+            let csv = to_csv(&c);
+            assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
+            let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));
+            fs::write(&path, &csv).unwrap();
+            let back = load(&path).unwrap();
+            assert_eq!(back.change, c.change);
+            // a Trueplay measurement writes none of it, and a file without it is a Trueplay measurement
+            c.change = Change::trueplay();
+            assert!(!to_csv(&c).contains("# setting="));
+            // a setting we don't know, or a value out of its range, is not read as something else
+            for bad in [csv.replace("setting=sub", "setting=sofa"), csv.replace("second=4", "second=40"), csv.replace("second=4", "second=0"), csv.replace("first=0", "first=loud")] {
+                fs::write(&path, bad).unwrap();
+                let e = load(&path).unwrap_err().to_string();
+                assert!(e.contains("which setting it measured"), "{e}");
+            }
+            let _ = fs::remove_file(&path);
+        }
+
+        #[test]
+        fn the_newest_comes_first_whatever_the_setting() {
+            let mut files: Vec<std::path::PathBuf> = ["trueplay-100.csv", "sub-300.csv", "loudness-200.csv", "trueplay-90.csv"].iter().map(Into::into).collect();
+            newest_first(&mut files);
+            let names: Vec<&str> = files.iter().map(|f| f.to_str().unwrap()).collect();
+            assert_eq!(names, ["sub-300.csv", "loudness-200.csv", "trueplay-100.csv", "trueplay-90.csv"]);
         }
 
         fn fixture(name: &str) -> std::path::PathBuf {
@@ -1409,7 +1460,7 @@ mod tests {
     fn measure_note(group_address: &str) -> Note {
         use crate::domain::note::{Job, Layout, Measure};
         let kitchen = Player { address: group_address.into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
-        let m = Measure { volume: 33, set_volume: 20, trueplay: true, media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
         Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Measure(Box::new(m)) }
     }
 
