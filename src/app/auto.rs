@@ -1198,10 +1198,12 @@ mod tests {
         assert!(!auto.switched(), "the way out is the last chance");
     }
 
+    /// Wait for something the loop thread does. Generous, so a slow machine never fails a test, and loud, so a stuck loop fails here and not three lines later.
     fn wait_until(what: impl Fn() -> bool) {
         let t = Instant::now();
-        while !what() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
+        while !what() {
+            assert!(t.elapsed() < Duration::from_secs(10), "gave up waiting for the loop thread");
+            sleep(Duration::from_millis(2));
         }
     }
 
@@ -1221,7 +1223,8 @@ mod tests {
         // meanwhile no loop can start, and nothing writes to the speaker
         let said = Arc::new(std::sync::Mutex::new(Vec::new()));
         let late = loop_for(&sp, &store, None, said.clone());
-        wait_until(|| late.refused());
+        // the flag goes up just before the sentence is said, so wait for the sentence
+        wait_until(|| !said.lock().unwrap().is_empty());
         assert!(late.refused());
         assert_eq!(*said.lock().unwrap(), [busy_here()]);
         sleep(Duration::from_millis(150));
@@ -1263,7 +1266,8 @@ mod tests {
         store.foreign.lock().unwrap().push(uuid.clone());
         let said = Arc::new(std::sync::Mutex::new(Vec::new()));
         let h = loop_for(&sp, &store, None, said.clone());
-        wait_until(|| h.refused());
+        wait_until(|| !said.lock().unwrap().is_empty());
+        assert!(h.refused());
         assert_eq!(*said.lock().unwrap(), ["Another sonostune is already running automatic profiles for Fake Room. Close it, then try again."]);
     }
 
@@ -1486,10 +1490,7 @@ mod tests {
         let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let log = said.clone();
         let handle = Handle::start(sp.clone(), store, Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(move |m| log.lock().unwrap().push(m.text().to_string())), None);
-        let t = Instant::now();
-        while !handle.switched() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| handle.switched());
         assert!(handle.switched());
         let done = handle.release();
         done.recv_timeout(Duration::from_secs(5)).expect("the loop thread finished");
@@ -1509,16 +1510,10 @@ mod tests {
         with_rules(&store, &["tv film"]);
         let said = Arc::new(std::sync::Mutex::new(Vec::new()));
         let first = loop_for(&sp, &store, None, said.clone());
-        let t = Instant::now();
-        while !first.switched() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| first.switched());
         let second_said = Arc::new(std::sync::Mutex::new(Vec::new()));
         let second = loop_for(&sp, &store, None, second_said.clone());
-        let t = Instant::now();
-        while !second.refused() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| !second_said.lock().unwrap().is_empty());
         assert!(second.refused());
         assert_eq!(*second_said.lock().unwrap(), [busy_here()], "the holder is in this process");
         assert!(!first.refused());
@@ -1535,14 +1530,11 @@ mod tests {
         with_rules(&store, &[]);
         let uuid = sp.player().uuid.clone();
         let handle = loop_for(&sp, &store, None, Arc::default());
-        let t = Instant::now();
-        while store.lock_auto(&uuid).unwrap().got().is_some() && t.elapsed() < Duration::from_secs(2) {
-            // we got it, so the loop hasn't taken it yet: try again (our guard was dropped at once)
-            sleep(Duration::from_millis(2));
-        }
-        assert!(store.lock_auto(&uuid).unwrap().got().is_none(), "held while the loop runs");
+        // look without trying for the lock: a try would hold it for a moment and turn the loop away
+        wait_until(|| store.lock_held(&uuid));
         drop(handle);
-        assert!(store.lock_auto(&uuid).unwrap().got().is_some(), "free again once it has ended");
+        assert!(!store.lock_held(&uuid), "free again once it has ended");
+        assert!(store.lock_auto(&uuid).unwrap().got().is_some(), "and it can be taken");
     }
 
     #[test]
@@ -1551,18 +1543,12 @@ mod tests {
         sp.edit(|s| s.format = AudioFormat(59));
         with_rules(&store, &["tv film"]);
         let old = loop_for(&sp, &store, None, Arc::default());
-        let t = Instant::now();
-        while !old.switched() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| old.switched());
         assert_eq!(sp.state().sub, 5);
         // re-picking the same room: the old loop is released and the new one starts straight away
         let restoring = old.release();
         let new = loop_for(&sp, &store, Some(restoring), Arc::default());
-        let t = Instant::now();
-        while !new.switched() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| new.switched());
         assert!(new.switched());
         drop(new);
         assert_eq!(sp.state().sub, 4, "back to the real sound, not film's: the new loop never saw film as 'before'");
@@ -1616,10 +1602,7 @@ mod tests {
             Handle::start(sp.clone(), store.clone(), Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(|_| {}), None)
         };
         let wait_for = |sp: &FakeSpeaker, sub: i64| {
-            let t = Instant::now();
-            while sp.state().sub != sub && t.elapsed() < Duration::from_secs(5) {
-                sleep(Duration::from_millis(5));
-            }
+            wait_until(|| sp.state().sub == sub);
         };
         let first = start(&a);
         wait_for(&a, 5);
@@ -1680,10 +1663,7 @@ mod tests {
             None,
         );
         let _ = tx.send(());
-        let start = Instant::now();
-        while sp.state().sub != 5 && start.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| sp.state().sub == 5);
         assert_eq!(sp.state().sub, 5, "the rule switched the profile");
         drop(handle); // the window closes, or the room is switched
         assert_eq!(sp.state().sub, 4);
@@ -1799,16 +1779,10 @@ mod tests {
         sp.edit(|s| s.format = AudioFormat(59));
         with_rules(&store, &["tv film"]);
         let handle = loop_for(&sp, &store, None, Arc::default());
-        let t = Instant::now();
-        while !handle.switched() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| handle.switched());
         assert!(handle.switched() && !handle.is_done(), "running, so the window must not close yet");
         handle.stop();
-        let t = Instant::now();
-        while !handle.is_done() && t.elapsed() < Duration::from_secs(5) {
-            sleep(Duration::from_millis(5));
-        }
+        wait_until(|| handle.is_done());
         assert!(handle.is_done());
         assert_eq!(sp.state().sub, 4, "the sound is back when it says it is done");
         assert!(handle.is_done(), "and it stays done once the message was taken");
