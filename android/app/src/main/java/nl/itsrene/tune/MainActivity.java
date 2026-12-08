@@ -75,6 +75,7 @@ public class MainActivity extends GameActivity {
         super.onCreate(savedInstanceState);
         askForLocalNetwork();
         askMicWhenToldTo(getIntent());
+        Shortcuts.publishAsync(this);
         // not when the system makes the window again after it was closed: the share it came with was answered or dropped long ago
         if (savedInstanceState == null) {
             shareArrived(getIntent());
@@ -226,7 +227,22 @@ public class MainActivity extends GameActivity {
     @Override
     protected void onStop() {
         Log.i("sonostune", "the window stopped: " + Bridge.windowStopped());
+        // profiles saved or imported while the window was open are on the icon's menu from now on (#145). Not on a worker thread: the
+        // window's process ends (_exit) soon after the window is destroyed and would cut it short. It reads files and makes one call to the system.
+        Shortcuts.publish(this);
         super.onStop();
+    }
+
+    /** Reader mode (writing a tag, #145) is on only while the window is in front. */
+    @Override
+    protected void onPause() {
+        TagWriter.stop(this);
+        super.onPause();
+    }
+
+    /** The open window, or null: for the tag writer, which needs an activity to wait for a tag in. */
+    static MainActivity window() {
+        return current;
     }
 
     @Override

@@ -852,8 +852,14 @@ struct AlarmItem {
     enabled: bool,
     time: String,
     days: String,
+    /// `days` as a fixed word: once, daily, weekdays, weekends, days or own.
+    recurrence: &'static str,
+    /// The days it rings on, `mon` to `sun`, Monday first; empty for once and own.
+    on_days: Vec<&'static str>,
     volume: Option<u8>,
     plays: String,
+    /// `plays` as a fixed word: chime, named, unnamed or chosen.
+    source: &'static str,
     room: String,
     this_room: bool,
 }
@@ -864,7 +870,8 @@ struct Alarms {
     unreadable: usize,
 }
 
-/// `alarm` and `alarm list`: every alarm in the house. `time` is the speaker's own clock.
+/// `alarm` and `alarm list`: every alarm in the house. `time` is the speaker's own clock. `days` and `plays` are for a
+/// person and follow the language; `recurrence`, `on_days` and `source` are fixed words for a script.
 pub fn alarms(l: &Listing, me: &Player) -> String {
     let alarms = l
         .rows
@@ -874,8 +881,11 @@ pub fn alarms(l: &Listing, me: &Player) -> String {
             enabled: r.alarm.enabled,
             time: r.alarm.time_words(),
             days: r.alarm.days().words(),
+            recurrence: r.alarm.days().key(),
+            on_days: r.alarm.days().day_keys(),
             volume: r.alarm.volume_percent(),
             plays: r.alarm.plays(),
+            source: r.alarm.source_key(),
             room: r.room.clone().unwrap_or_else(|| text(&me.room)),
             this_room: r.room.is_none(),
         })
@@ -1766,11 +1776,30 @@ mod tests {
             alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player()),
             concat!(
                 r#"{"version":1,"alarms":["#,
-                r#"{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","volume":20,"plays":"the Sonos chime","room":"Fake Room","this_room":true},"#,
-                r#"{"id":"5","enabled":false,"time":"06:00","days":"Every day","volume":30,"plays":"the Sonos chime","room":"Kitchen","this_room":false}"#,
+                r#"{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","recurrence":"weekdays","on_days":["mon","tue","wed","thu","fri"],"volume":20,"plays":"the Sonos chime","source":"chime","room":"Fake Room","this_room":true},"#,
+                r#"{"id":"5","enabled":false,"time":"06:00","days":"Every day","recurrence":"daily","on_days":["mon","tue","wed","thu","fri","sat","sun"],"volume":30,"plays":"the Sonos chime","source":"chime","room":"Kitchen","this_room":false}"#,
                 r#"],"unreadable":2}"#
             )
         );
+    }
+
+    #[test]
+    fn alarm_days_and_sources_are_fixed_words_in_any_language() {
+        let sp = FakeSpeaker::new();
+        alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::parse_typed("mon,wed,fri").unwrap(), 20, None).unwrap();
+        sp.put_alarm(Alarm { id: "9".into(), ..Alarm::new(TimeOfDay { hour: 8, minute: 0 }, &Recurrence::from_speaker("EVERY_OTHER"), "RINCON_K", 30) });
+        let listing = alarms::list(&sp, sp.player()).unwrap();
+        let read = |text: String| serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        let (english, other) = (read(alarms(&listing, sp.player())), crate::i18n::tests::in_language("xx", || read(alarms(&listing, sp.player()))));
+        assert_eq!(english["alarms"][0]["days"], "Mon, Wed and Fri");
+        assert!(other["alarms"][0]["days"].as_str().unwrap().starts_with("xx"), "the text for a person follows the language: {other}");
+        for json in [&english, &other] {
+            assert_eq!(json["alarms"][0]["recurrence"], "days");
+            assert_eq!(json["alarms"][0]["on_days"], serde_json::json!(["mon", "wed", "fri"]));
+            assert_eq!(json["alarms"][0]["source"], "chime");
+            assert_eq!(json["alarms"][1]["recurrence"], "own");
+            assert_eq!(json["alarms"][1]["on_days"], serde_json::json!([]));
+        }
     }
 
     #[test]

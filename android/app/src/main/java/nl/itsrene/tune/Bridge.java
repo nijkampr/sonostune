@@ -31,6 +31,35 @@ final class Bridge {
         return MainActivity.openShared(uri);
     }
 
+    /**
+     * A profile from a long-press shortcut on the app icon (#145), applied to the favourite room: one line of JSON, the same as
+     * {@code sonostune profile --json}. {@code folder} is the settings folder (see {@link Favourite#folder}). Talks to the network: not on the main thread.
+     */
+    static native String profile(String folder, String name);
+
+    /** A tapped NFC tag (#145): {@code link} is the text on it. The library checks all of it, then applies the profile to the room it names. Same JSON. Not on the main thread. */
+    static native String tag(String folder, String link);
+
+    /** The profiles the icon's shortcuts are made for, one name per line. Reads files only. */
+    static native String profileNames(String folder);
+
+    // The calls below, to the end of the tag writer's, are made by the Rust side (android/src/phone.rs) from the window's thread.
+
+    /** Wait for a tag and write this link to it (#145). */
+    static void writeTag(String link) {
+        TagWriter.write(link);
+    }
+
+    /** How writing is going: a {@link TagWriter} number. */
+    static int tagState() {
+        return TagWriter.state();
+    }
+
+    /** Stop waiting for a tag. */
+    static void cancelTag() {
+        TagWriter.cancel();
+    }
+
     /** The window's activity is being destroyed: the Rust side puts the speaker back and ends the window's process. */
     static native void windowGone();
 

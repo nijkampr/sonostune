@@ -1520,6 +1520,9 @@ store-reason-too-big = xx: it is too big
 # A short reason, used inside other messages. { $size } is a number of bytes.
 store-reason-too-big-size = xx: it is too big ({ $size } bytes)
 
+# { $file } is a path. { $size } is a number of bytes. Said when a file of ours has grown far past anything we wrote.
+store-file-too-big = xx: { $file } is too big ({ $size } bytes), so it was not read. Move it somewhere else or delete it, then try again.
+
 # A short reason, used inside other messages.
 store-reason-not-text = xx: it is not text
 
@@ -1703,6 +1706,9 @@ web-site-error = xx: The site answered with an error ({ $code }). Try again in a
 
 web-redirect = xx: That link sends us somewhere we can't follow. Try the station's direct stream link.
 
+# { $host } is the name of a web site. Said when a link on the internet points at a device on your own network or this computer.
+web-private = xx: { $host } leads to a device on your own network, and a link from the internet may not do that. If that device is yours, give its address or its network name directly, like http://192.168.1.20:8000/stream. Otherwise try the station's direct stream link.
+
 # { $host } is the name of a web site.
 web-host-not-found = xx: Couldn't find { $host } on the internet. Check the link is copied right and that this computer is online, then try again.
 
@@ -1857,6 +1863,9 @@ playback-no-seek = { $source ->
 
 # { $file } is a path. { $why } is the reason from the computer.
 playlist-cant-read = xx: couldn't read the playlist { $file }: { $why }. Check the file is there and try again.
+
+# { $file } is a path. { $size } is a number of bytes.
+playlist-too-big = xx: The playlist { $file } is too big to be a playlist ({ $size } bytes). Use a shorter list, or give the folder instead.
 
 # { $file } is a path.
 playlist-not-a-playlist = xx: { $file } is not a folder or a playlist (.m3u or .m3u8). Give one of those, or use a single file with play.
@@ -4047,6 +4056,39 @@ seats-different-mic = xx: These seats were not measured with the same microphone
 # Said when the seats were measured with different speaker software.
 seats-different-software = xx: These seats were measured with different speaker software, so a difference between them may come from an update and not from the seat. Measure the seats again to be sure.
 seats-no-bands = xx: These seats have no bands in common, so there is nothing to compare. Measure the seats again with the same settings.
+
+## Profiles from the app icon and from an NFC tag (src/app/tag.rs)
+
+# Said when a tag is tapped that is not one sonostune wrote, or one that is damaged. Nothing was changed.
+tag-not-ours = xx: This is not a sonostune tag, or it can't be read, so nothing was changed. Write the tag again from the Profiles section of the sonostune app.
+
+# { $profile } is the name of a profile. Said when a tag or an icon shortcut asks for a profile that is not on this phone. Nothing was changed.
+tag-no-profile = xx: There is no profile called { $profile } on this phone, so nothing was changed. Save it in the sonostune app, or write the tag again with a profile you have.
+
+# { $room } is the room name the tag holds. Said when it is not one of the rooms the app knows.
+tag-room-unknown = xx: sonostune doesn't know a room called { $room }, so nothing was changed. Open sonostune once so it can find your rooms, or write the tag again.
+
+# { $room } is the name of a room. Said when the room did not answer.
+tag-room-unreachable = xx: Couldn't reach { $room }, so nothing was changed. Check that it is on and on the same Wi-Fi as your phone, then tap the tag again.
+
+# Writing a tag, in the window of the phone's app.
+window-tag-title = xx: Write a profile to an NFC tag
+window-tag-tip = xx: Write this profile to a tag. Tapping the tag later switches the room to it.
+window-tag-hint = xx: The tag holds only the name of this room and the name of the profile. Tapping it switches the room, even when sonostune is closed.
+# { $room } is the name of a room, { $profile } the name of a profile.
+window-tag-waiting = xx: Hold the back of your phone against the tag for { $profile } in { $room }. Keep it still until this says it is done.
+# { $room } is the name of a room, { $profile } the name of a profile.
+window-tag-done = xx: Done. Tapping this tag switches { $room } to { $profile }.
+window-tag-too-small = xx: That tag is too small. Use a bigger one, for example an NTAG215, and try again.
+window-tag-locked = xx: That tag is locked, so nothing was written. Use a blank tag.
+window-tag-failed = xx: The tag could not be written. Hold your phone still against it and try again.
+window-tag-off = xx: NFC is switched off. Turn it on in your phone's settings, then try again.
+window-tag-cancel = xx: Cancel
+
+# Said when the room's name or the profile's name is too long to put on a tag.
+window-tag-name-too-long = xx: That room or profile name is too long for a tag. Use a shorter name, then try again.
+# Said when the tag already holds something that is not from sonostune. Nothing was written.
+window-tag-occupied = xx: That tag already holds something else, so nothing was written. Use a blank tag, or one you wrote with sonostune.
 
 # Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
 # { $length } and { $time } are times, made by the sleep-left messages.

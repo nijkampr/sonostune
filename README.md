@@ -462,7 +462,7 @@ One folder holds everything we keep: the undo step, the short-lived notes about 
 | Windows | `%APPDATA%\sonostune` |
 | Linux | `~/.config/sonostune` |
 
-Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else. If your computer has no home folder (some servers and containers), sonostune says so and saves nothing until you set `SONOSTUNE_CONFIG`. Files you edit by hand, like profiles and `auto.txt`, can be saved in Notepad: the invisible mark it adds at the start is ignored.
+Only you can read these files on Mac and Linux. A file in the folder that is far bigger than anything sonostune writes (over 64 KB for a profile, an undo step or the last room, over 1 MB for `auto.txt`) is not read: sonostune names the file and says to move it or delete it. Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else. If your computer has no home folder (some servers and containers), sonostune says so and saves nothing until you set `SONOSTUNE_CONFIG`. Files you edit by hand, like profiles and `auto.txt`, can be saved in Notepad: the invisible mark it adds at the start is ignored.
 
 ---
 
@@ -488,7 +488,7 @@ sonostune play https://example.com/talk.mp3         an audio file on the interne
 
 The speaker fetches the link itself, so sonostune doesn't need to keep running: the command starts it and ends. `sonostune pause` stops it. In a group, the room that leads plays it, like a file. The window has a box for the link and a **play link** button.
 
-Before the speaker is asked anything, we check the link, for `https://` links too. Only `http://` and `https://` links work. We ask the server for its headers only, and the whole check (a playlist and the stream inside it together) ends after 8 seconds, so a link that doesn't answer gives "That link didn't answer in time" and nothing is sent. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). So is a playlist link that really gives a web page. In a playlist, a line that isn't a web link is skipped. A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
+Before the speaker is asked anything, we check the link, for `https://` links too. Only `http://` and `https://` links work. We ask the server for its headers only, and the whole check (a playlist and the stream inside it together) ends after 8 seconds, so a link that doesn't answer gives "That link didn't answer in time" and nothing is sent. A name on the internet that leads to a device on your own network or to this computer is refused, also after a redirect, because that is how a web page could make us knock on your router. Give the address or short network name of your own device directly (`http://192.168.1.20:8000/stream`, `http://nas.local/stream`) and it works. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). So is a playlist link that really gives a web page. In a playlist, a line that isn't a web link is skipped. A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
 
 An `https://` stream goes to the speaker as it is. This hasn't been tried on a real speaker yet, so if one won't play it, look for the station's `http://` stream link. Very old stations (Shoutcast version 1) answer in an older way than the web does. We read that too, over `http://` links, and only ever the headers. `https://` Shoutcast links, and a link that redirects to an old server, are still refused. None of this has been tried on a real speaker yet, so if a station won't play, look for another stream link.
 
@@ -780,6 +780,16 @@ In another app, open the share menu and pick sonostune to send an audio file or 
 - **Privacy.** The address of what you shared is kept in memory until it plays or you say no. It is not saved and not logged.
 - Sharing a list of files, or a folder, is not supported yet.
 
+## Profiles from the app icon and from an NFC tag (Android test build)
+
+Switch the sound without opening the app.
+
+- **The app icon.** Long-press the sonostune icon. The menu lists **Film**, **Music**, **Late**, **Party** and the profiles you saved. Pick one and it is applied to your **favourite room**, the room you used last. A short message says what happened, also when the app is closed. The list is made when the app opens and again when it leaves the screen, so a profile you just saved is on the menu once you close or leave the app. Before you have picked a room, the message says to open sonostune once.
+- **An NFC tag.** In the app's profiles part, **Write a profile to an NFC tag** lists your profiles. Pick one, then hold the back of the phone against a blank tag until the app says it is done. Tap the tag later and the room switches to that profile, even when sonostune is closed. If the tag is too small the app says so (a tag with about 100 bytes of room works, for example an NTAG215), and a locked tag is not written. A tag that already holds something else is not overwritten: the app says so, and you use a blank tag or one you wrote with sonostune. A room or profile name that is too long for a tag is refused with a message to use a shorter one. The section does not show on a phone without NFC, and says so when NFC is switched off.
+- **What is on the tag.** Only the room's name and the profile's name, and a record that makes the phone open sonostune. No address, no account, nothing about the speaker.
+- **What is checked.** The tag must be one sonostune wrote, the profile must exist on this phone, and the room must be one the app already knows. The speaker's address always comes from the app's own list, never from the tag. If the room does not answer, or another speaker has its address now, you get a short message and nothing changes. The phone can't prove a tag was really tapped: an app that handled a real tag could send a forged tap. So the protection is that strict check, the profile existing and the room being known. The worst a forged tap can do is apply a profile you made to a room of yours.
+- Both only change settings. Nothing plays, and the change can be undone from the app like any profile.
+
 ## A widget and a quick settings tile (Android test build)
 
 The Android test build has a home screen widget and a tile for the quick settings. Both are for your **favourite room**, which is the room you used last in the app. Pick a room in the app once and they follow it from then on.
@@ -1043,6 +1053,8 @@ With `--demo` every answer also has `"demo": true`, right after the version, so 
 
 `say` and `announce` answer with `ok`, `message`, `heard` (the rooms that heard it), `stopped` (Ctrl-C or a stop came before it ended), `failed` (a sentence for each room where it did not play) and `problems` (a sentence for each thing that is not back). `ok` is false and the exit code is 1 when either list has something in it.
 
+`alarm` answers with `alarms` (each with `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room` and `this_room`) and `unreadable`. `days` and `plays` are words for a person and follow the language, so don't test them in a script. Use the fixed words next to them: `recurrence` is `once`, `daily`, `weekdays`, `weekends`, `days` (some days) or `own` (a schedule only the Sonos app makes), `on_days` lists the days as `mon` to `sun` (empty for `once` and `own`), and `source` is `chime`, `named`, `unnamed` or `chosen`.
+
 **A doorbell.** Any script that runs when the bell is pressed can call `announce`. This one rings in every room at volume 45, and writes a line when something did not come back:
 
 ```bash
@@ -1185,7 +1197,7 @@ $ sonostune --json queue
 {"version":1,"room":"Living","update_id":7,"current":2,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Other song","artist":null,"album":null,"duration_s":null}]}
 
 $ sonostune --json alarm
-{"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","volume":20,"plays":"the Sonos chime","room":"Living","this_room":true}],"unreadable":0}
+{"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","recurrence":"weekdays","on_days":["mon","tue","wed","thu","fri"],"volume":20,"plays":"the Sonos chime","source":"chime","room":"Living","this_room":true}],"unreadable":0}
 
 $ sonostune --json auto list
 {"version":1,"rules":[{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":"when the TV is on, between 22:00 and 07:00, use Late","never_fires":null}],"unreadable_lines":[]}

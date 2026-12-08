@@ -11,6 +11,7 @@
 //! `favourite` is for the home screen widget and the quick settings tile (#40). They have no window and no address
 //! of their own: the favourite room is the room last used, the one the window kept in the settings folder
 //! (`speaker`, see `Store::remembered`). This code only reads that file. The window's process is the only one that writes it.
+//! `profile` and `tag` (#145) apply a profile from the app icon's shortcuts and from an NFC tag, the same way, with no window.
 //! The clock rules (#88) are the other calls: the alarm's job asks for the minutes when a rule starts or ends, and to
 //! make the speaker match the rules at one minute. They name the settings folder (the service's process never ran
 //! `android_main`, which is where the window's process sets it) and use the speaker the window remembered.
@@ -24,6 +25,7 @@ use sonostune::app::player_guard::Pins;
 use std::sync::LazyLock;
 use sonostune::app::favourite::{self, Answer, Command};
 use sonostune::app::playback::{self, Action};
+use sonostune::app::tag as tags;
 use sonostune::app::ports::{Network, Speaker, Store};
 use sonostune::domain::Player;
 use sonostune::app::recover::unix_now;
@@ -105,10 +107,7 @@ pub fn volume_keys(address: &str, presses: i64, config: &str, recheck: bool) -> 
 /// `status` (`status --json`), and the changes `play`, `pause`, `louder`, `quieter`, `night_on`, `night_off`, `speech_on`, `speech_off`, which answer with
 /// `{"ok":true,"message":...}` like every change on the command line.
 pub fn favourite(folder: &str, command: &str) -> String {
-    let folder = folder.trim();
-    // no folder is no kept room: the store would look in the current folder
-    let store = FileStore::at(if folder.is_empty() { "/nonexistent-sonostune-folder" } else { folder });
-    favourite_in(&store, command)
+    favourite_in(&store_at(folder), command)
 }
 
 /// `favourite`, with the settings folder given as a store.
@@ -124,6 +123,50 @@ pub fn favourite_in(store: &dyn Store, command: &str) -> String {
         })
     });
     result.unwrap_or_else(|e| json::error_from(code_of(&*e), &e.to_string()))
+}
+
+/// A profile from the phone's app icon (a long-press shortcut, #145), applied to the favourite room: the JSON of `sonostune profile --json`.
+/// `folder` is the settings folder, as for `favourite`. A name that is not a profile here is refused before any speaker is asked.
+pub fn profile(folder: &str, name: &str) -> String {
+    profile_in(&store_at(folder), name)
+}
+
+/// `profile`, with the settings folder given as a store.
+pub fn profile_in(store: &dyn Store, name: &str) -> String {
+    answered(tags::apply_shortcut(store, &UpnpNetwork, &open_upnp, name.trim()))
+}
+
+/// An NFC tag was tapped (#145): `link` is the text on it. It is checked in full before anything else, and applies the profile it names
+/// to the room it names, when the app knows that room. The same JSON as `profile`.
+pub fn tag(folder: &str, link: &str) -> String {
+    tag_in(&store_at(folder), link)
+}
+
+/// `tag`, with the settings folder given as a store.
+pub fn tag_in(store: &dyn Store, link: &str) -> String {
+    answered(tags::apply_tag(store, &UpnpNetwork, &open_upnp, link))
+}
+
+/// The profiles a shortcut can be made for, one name per line: the built-in ones, then the saved ones. Reads files only.
+pub fn profile_names(folder: &str) -> String {
+    tags::shortcut_names(&store_at(folder)).join("\n")
+}
+
+fn store_at(folder: &str) -> FileStore {
+    let folder = folder.trim();
+    // no folder is no kept room: the store would look in the current folder
+    FileStore::at(if folder.is_empty() { "/nonexistent-sonostune-folder" } else { folder })
+}
+
+fn open_upnp(p: Player) -> Box<dyn Speaker> {
+    Box::new(UpnpSpeaker::new(p))
+}
+
+fn answered(result: R<String>) -> String {
+    match result {
+        Ok(said) => json::ok(&said),
+        Err(e) => json::error_from(code_of(&*e), &e.to_string()),
+    }
 }
 
 /// Find the speaker, run one use case on it, and turn a failure into the JSON error the command line gives.

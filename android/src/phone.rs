@@ -64,6 +64,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
         Ok(phone) => sonostune::app::incoming::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's way of reading a shared file is not available: {e}"),
     }
+    // writing a profile to an NFC tag (#145)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::tag::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's way of writing a tag is not available: {e}"),
+    }
     // the clock rules ask the phone for alarms (#88)
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::clock::install(std::sync::Arc::new(phone)),
@@ -157,6 +162,24 @@ impl sonostune::app::incoming::Files for AndroidPhone {
         // the size comes from the open file itself (fstat): a plain file has one, a pipe does not and is refused
         let size = file.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
         Some(sonostune::app::incoming::Opened { reader: Box::new(file), size })
+    }
+}
+
+impl sonostune::app::tag::Phone for AndroidPhone {
+    fn write(&self, link: &str) {
+        self.call("write a tag", |env, bridge| {
+            let link = JObject::from(JString::from_str(env, link)?);
+            env.call_static_method(bridge, jni_str!("writeTag"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&link)]).map(|_| ())
+        });
+    }
+
+    fn state(&self) -> i32 {
+        // a phone that can't say has no tag writer to show
+        self.call("tag writer state", |env, bridge| env.call_static_method(bridge, jni_str!("tagState"), jni_sig!("()I"), &[])?.i()).unwrap_or(7)
+    }
+
+    fn cancel(&self) {
+        self.call("cancel the tag writer", |env, bridge| env.call_static_method(bridge, jni_str!("cancelTag"), jni_sig!("()V"), &[]).map(|_| ()));
     }
 }
 
