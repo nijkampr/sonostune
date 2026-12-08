@@ -935,6 +935,17 @@ fn once(last: &mut Option<String>, told: Told, say: &mut dyn FnMut(Told)) {
     *last = Some(text);
 }
 
+/// Which refusals of a loop that could not take the room are not said.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quiet {
+    /// All are said.
+    No,
+    /// Only one that comes from this sonostune (the window tries again).
+    Here,
+    /// None.
+    All,
+}
+
 /// How long a new loop waits for the old one's restore, so it reads the "before" sound only after.
 const PREDECESSOR_WAIT: Duration = Duration::from_secs(5);
 
@@ -984,6 +995,8 @@ pub struct Handle {
     switched: Arc<AtomicBool>,
     /// Another sonostune holds the lock for this room, so this loop never ran.
     refused: Arc<AtomicBool>,
+    /// The refusal came from something in this very sonostune (a job has the room, a loop is ending): try again later.
+    refused_here: Arc<AtomicBool>,
     /// `is_done` saw the end once: it stays true, even if the channel then reads as empty for a moment.
     finished: AtomicBool,
 }
@@ -1035,7 +1048,7 @@ impl Handle {
         say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
     ) -> Handle {
-        Handle::spawn(sp, store, say, after, false, move |sp, store, stop, on_air, say, lease| {
+        Handle::spawn(sp, store, say, after, Quiet::Here, move |sp, store, stop, on_air, say, lease| {
             let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, switched: Some(on_air), lease: Some(lease) };
             if let Err(e) = run(&env, &mut *wake, say) {
                 say(Told::News(e.to_string()));
@@ -1046,7 +1059,7 @@ impl Handle {
     /// A profile held for a while on a thread of its own (app/hold.rs), for the window. It is a loop like the
     /// others: the room's lock, stopping, and the sound put back before the lock goes.
     pub fn start_hold(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, profile: String, length: Duration, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>) -> Handle {
-        Handle::spawn(sp, store, say, after, false, move |sp, store, stop, on_air, say, _lease| {
+        Handle::spawn(sp, store, say, after, Quiet::No, move |sp, store, stop, on_air, say, _lease| {
             let env = super::hold::Env { sp, store, clock: &SystemClock, stop, tick: Duration::from_millis(250), switched: Some(on_air) };
             if let Err(e) = super::hold::run(&env, &profile, length, &mut super::hold::Nap, say) {
                 say(Told::News(e.to_string()));
@@ -1054,13 +1067,13 @@ impl Handle {
         })
     }
 
-    /// `quiet`: a refusal is not said (the caller tries again later).
+    /// `quiet`: which refusals are not said (the caller tries again later).
     fn spawn(
         sp: Arc<dyn Speaker>,
         store: Arc<dyn Store>,
         mut say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
-        quiet: bool,
+        quiet: Quiet,
         work: impl FnOnce(&dyn Speaker, &dyn Store, &AtomicBool, &AtomicBool, &mut dyn FnMut(Told), &Lease) + Send + 'static,
     ) -> Handle {
         let stop = Arc::new(AtomicBool::new(false));
@@ -1070,6 +1083,8 @@ impl Handle {
         let on_air = switched.clone();
         let refused = Arc::new(AtomicBool::new(false));
         let turned_away = refused.clone();
+        let refused_here = Arc::new(AtomicBool::new(false));
+        let turned_here = refused_here.clone();
         thread::spawn(move || {
             if let Some(old) = after {
                 let _ = old.recv_timeout(PREDECESSOR_WAIT);
@@ -1079,7 +1094,10 @@ impl Handle {
                 Ok(LockOutcome::Got(l)) => l,
                 other => {
                     turned_away.store(true, Ordering::SeqCst);
-                    if !quiet {
+                    // a room a loop lent to a job is free again in a while, whoever's loop it is
+                    let here = matches!(other, Ok(LockOutcome::HeldHere)) || store.room_lent(&sp.player().uuid);
+                    turned_here.store(here, Ordering::SeqCst);
+                    if !(quiet == Quiet::All || (quiet == Quiet::Here && here)) {
                         say(Told::News(match other {
                             Err(e) => e.to_string(),
                             Ok(LockOutcome::HeldHere) => busy_here(),
@@ -1096,7 +1114,7 @@ impl Handle {
             drop(lease);
             let _ = done_tx.send(());
         });
-        Handle { stop, done: Some(done), switched, refused, finished: AtomicBool::new(false) }
+        Handle { stop, done: Some(done), switched, refused, refused_here, finished: AtomicBool::new(false) }
     }
 
     /// Only the volume ceilings, for the window when the rules are off: a room's ceiling holds whether or not the
@@ -1104,7 +1122,7 @@ impl Handle {
     /// jobs like the others, and does not say a refusal: another sonostune that holds the room keeps the ceilings too,
     /// and a job of this one is tried again by the caller.
     pub fn start_ceilings(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, mut wake: Box<dyn Wake + Send>, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>) -> Handle {
-        Handle::spawn(sp, store, say, after, true, move |sp, store, stop, _on_air, say, lease| {
+        Handle::spawn(sp, store, say, after, Quiet::All, move |sp, store, stop, _on_air, say, lease| {
             match recover::recover_locked(sp, store) {
                 Recovery::Nothing | Recovery::Done(None) => {}
                 Recovery::Done(Some(m)) => say(Told::News(m)),
@@ -1134,6 +1152,12 @@ impl Handle {
     /// Was this loop turned away because another sonostune runs one for the room?
     pub fn refused(&self) -> bool {
         self.refused.load(Ordering::SeqCst)
+    }
+
+    /// Was it turned away by something in this sonostune, which will be over in a while? The window says nothing then
+    /// and tries again, instead of showing its switch as off.
+    pub fn refused_here(&self) -> bool {
+        self.refused_here.load(Ordering::SeqCst)
     }
 
     /// Stop without waiting: the loop puts the sound back on its own thread and says so.
@@ -1684,10 +1708,9 @@ mod tests {
         // meanwhile no loop can start, and nothing writes to the speaker
         let said = Arc::new(std::sync::Mutex::new(Vec::new()));
         let late = loop_for(&sp, &store, None, said.clone());
-        // the flag goes up just before the sentence is said, so wait for the sentence
-        wait_until(|| !said.lock().unwrap().is_empty());
-        assert!(late.refused());
-        assert_eq!(*said.lock().unwrap(), [busy_here()]);
+        wait_until(|| late.refused());
+        wait_until(|| late.refused_here());
+        assert!(said.lock().unwrap().is_empty(), "the window says nothing for this refusal and tries again: {:?}", said.lock().unwrap());
         sleep(Duration::from_millis(150));
         assert_eq!(sp.writes().len(), writes, "nothing written during the measurement");
         drop(late);
@@ -1974,9 +1997,8 @@ mod tests {
         wait_until(|| first.switched());
         let second_said = Arc::new(std::sync::Mutex::new(Vec::new()));
         let second = loop_for(&sp, &store, None, second_said.clone());
-        wait_until(|| !second_said.lock().unwrap().is_empty());
-        assert!(second.refused());
-        assert_eq!(*second_said.lock().unwrap(), [busy_here()], "the holder is in this process");
+        wait_until(|| second.refused() && second.refused_here());
+        assert!(second_said.lock().unwrap().is_empty(), "the holder is in this process: the window tries again and says nothing");
         assert!(!first.refused());
         assert!(store.load_auto().unwrap().on, "turning a loop away doesn't touch the switch the other one runs on");
         drop(second);
@@ -2315,10 +2337,10 @@ mod tests {
     fn a_loop_that_crashed_counts_as_done_so_the_window_can_close() {
         let (tx, rx) = channel::<()>();
         drop(tx); // the thread ended without a word
-        let handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), finished: AtomicBool::new(false) };
+        let handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), refused_here: Arc::default(), finished: AtomicBool::new(false) };
         assert!(handle.is_done());
         let (_keep, rx) = channel::<()>();
-        let mut handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), finished: AtomicBool::new(false) };
+        let mut handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), refused_here: Arc::default(), finished: AtomicBool::new(false) };
         assert!(!handle.is_done(), "still running");
         handle.done = None; // nothing to wait for when this test ends
     }
@@ -3466,5 +3488,34 @@ mod tests {
         assert!(!handle.is_done());
         drop(handle);
         assert_eq!(sp.state().sub, 4);
+    }
+    #[test]
+    fn rules_started_while_the_ceiling_loop_has_lent_the_room_are_turned_away_for_now_and_start_after() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        ceiling::set(&*sp, &*store, Some(90), ceiling::Via::Window).unwrap();
+        let uuid = sp.player().uuid.clone();
+        let (ceilings, _tx, _said) = ceilings_only(&sp, &store);
+        wait_until(|| store.lock_held(&uuid));
+        // a job has the room and the ceiling loop waits for it
+        let (taken, lent) = crate::app::lease::take_room_within(&*store, &uuid, Duration::from_secs(5)).unwrap();
+        assert!(lent);
+        let job = taken.got().unwrap();
+        // the window starts the rules' loop: turned away, and told to try again, not "another sonostune"
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let early = loop_for(&sp, &store, None, said.clone());
+        wait_until(|| early.refused_here());
+        assert!(said.lock().unwrap().is_empty(), "{:?}", said.lock().unwrap());
+        assert_eq!(sp.state().sub, 4, "nothing was switched");
+        drop(early);
+        // the job ends and the ceiling loop is released, as the window does: the next try gets the room
+        drop(job);
+        let done = ceilings.release();
+        done.recv_timeout(Duration::from_secs(5)).expect("the ceiling loop ended");
+        let late = loop_for(&sp, &store, None, said.clone());
+        wait_until(|| late.switched());
+        assert!(!late.refused());
+        drop(late);
     }
 }

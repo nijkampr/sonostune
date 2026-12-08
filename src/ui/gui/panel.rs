@@ -576,6 +576,8 @@ pub struct Session {
     /// The earliest the ceilings' loop is started again after it was turned away (something else in this sonostune
     /// had the room for a moment, or another sonostune keeps the ceilings).
     ceiling_retry: Instant,
+    /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
+    rules_retry: Instant,
     /// A profile held for a while: its run is the `autopilot` handle, so closing the window, measuring and the
     /// restore treat it like the rules' loop. The rules wait until it ends.
     held: Option<Held>,
@@ -1076,6 +1078,7 @@ impl Session {
             autopilot,
             ceiling_loop: None,
             ceiling_retry: Instant::now(),
+            rules_retry: Instant::now(),
             auto_refused: false,
             held: None,
             hold_minutes: 120,
@@ -2479,7 +2482,12 @@ impl Session {
         }
         // another sonostune runs the loop for this room: say so (the loop did) and leave the switch off
         if self.autopilot.as_ref().is_some_and(|h| h.refused()) {
-            self.auto_refused = true;
+            if self.autopilot.as_ref().is_some_and(|h| h.refused_here()) {
+                // something in this sonostune has the room for now (a fade, a loop that is ending): try again soon
+                self.rules_retry = Instant::now() + CEILING_RETRY;
+            } else {
+                self.auto_refused = true;
+            }
             self.autopilot = None;
         }
         // the old loop is still putting the sound back: wait for it before a new one switches anything
@@ -2503,6 +2511,7 @@ impl Session {
         match (self.auto_file.on, self.autopilot.is_some()) {
             (false, false) => self.auto_refused = false,
             (true, false) if self.auto_refused => {}
+            (true, false) if Instant::now() < self.rules_retry => ctx.request_repaint_after(CEILING_RETRY),
             (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx, None),
             (false, true) => {
                 if let Some(h) = self.autopilot.take() {
