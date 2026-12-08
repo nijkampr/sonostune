@@ -25,11 +25,13 @@ fn android_main(app: AndroidApp) {
     // event loop per process, so a window that opens again needs a new process. End this one at once: no
     // clean-up of a window that is gone. The notification's service lives in its own process (the manifest).
     log::info!("the window is over, ending the window's process");
-    unsafe { _exit(0) }
+    unsafe { libc::_exit(0) }
 }
 
-extern "C" {
-    fn _exit(status: i32) -> !;
+/// MainActivity.onCreate calls this before the Rust side starts: the window then counts only destroys after this point.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowCreated<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {
+    sonostune::ui::gui::activity_created();
 }
 
 /// MainActivity.onDestroy calls this, so the Rust side knows to stop (winit does not pass the event on).

@@ -3876,6 +3876,7 @@ dependencies = [
  "android-activity",
  "android_logger",
  "jni",
+ "libc",
  "log",
  "sonostune",
 ]

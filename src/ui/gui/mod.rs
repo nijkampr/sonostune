@@ -48,6 +48,16 @@ pub fn run(room: Option<String>) -> R<()> {
 /// How many activities the system has destroyed in this process. The Java side adds one in `onDestroy`.
 #[cfg(target_os = "android")]
 static ACTIVITIES_DESTROYED: AtomicUsize = AtomicUsize::new(0);
+/// The count above when the newest activity was created. Java sets it in `onCreate`, before the Rust side
+/// starts, so a destroy that comes before `run_android` has read anything still counts as this window's.
+#[cfg(target_os = "android")]
+static STARTED_AT: AtomicUsize = AtomicUsize::new(0);
+
+/// The activity is being created (called from Java, before the Rust side starts).
+#[cfg(target_os = "android")]
+pub fn activity_created() {
+    STARTED_AT.store(ACTIVITIES_DESTROYED.load(Ordering::SeqCst), Ordering::SeqCst);
+}
 
 /// The activity is going away (called from Java, before the system tells the event loop). winit does not pass
 /// this on, and a loop that does not know keeps calling into the dead activity (#102).
@@ -65,18 +75,52 @@ enum Turn {
     /// The activity was destroyed: put the speaker back, then stop. The loop's own exit would stop on a
     /// missing window before it puts anything back.
     PutBackAndStop,
-    /// The loop ended by itself (the window closed the proper way, which has put everything back).
+    /// The loop ended by itself. Its own exit puts the speaker back, but that can panic on a dead window, so
+    /// it is done here too (the second call does nothing).
     Done,
 }
 
-/// `seen` is the destroyed count when this window started, `now` is the count after the turn. A destroy that
-/// came before this window started belongs to an earlier window and does not count.
+/// `seen` is the destroyed count when this window was created, `now` is the count after the turn. A destroy
+/// that came before this window was created belongs to an earlier window and does not count; one that came
+/// after, even before the loop started, does.
 #[cfg(any(target_os = "android", test))]
 fn after_turn(ended: bool, seen: usize, now: usize) -> Turn {
     match (ended, now != seen) {
         (true, _) => Turn::Done,
         (false, true) => Turn::PutBackAndStop,
         (false, false) => Turn::Carry,
+    }
+}
+
+/// Runs the window's loop one turn at a time until it ends or the activity is destroyed, and puts the speaker
+/// back on the way out (once, however it ended). `pump` turns the loop once and says whether it ended.
+#[cfg(any(target_os = "android", test))]
+fn drive_loop(seen: usize, mut pump: impl FnMut() -> bool, now: impl Fn() -> usize, mut put_back: impl FnMut()) {
+    loop {
+        // checked before the first turn too: the activity may be gone before the loop starts
+        let step = match after_turn(false, seen, now()) {
+            Turn::Carry => after_turn(pump(), seen, now()),
+            gone => gone,
+        };
+        if step != Turn::Carry {
+            put_back();
+            return;
+        }
+    }
+}
+
+/// Lets a put-back happen once, however many ways out ask for it (the window's own exit, the loop's).
+#[derive(Default)]
+struct Once {
+    done: bool,
+}
+
+impl Once {
+    fn run(&mut self, f: impl FnOnce()) {
+        if !self.done {
+            self.done = true;
+            f();
+        }
     }
 }
 
@@ -92,7 +136,7 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     use winit::platform::android::EventLoopBuilderExtAndroid as _;
 
     let cant_open = |e: winit::error::EventLoopError| msg!("window-cant-open", why = e.to_string());
-    let seen = ACTIVITIES_DESTROYED.load(Ordering::SeqCst);
+    let seen = STARTED_AT.load(Ordering::SeqCst);
     let mut builder = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event();
     builder.with_android_app(app);
     let mut event_loop = builder.build().map_err(cant_open)?;
@@ -106,20 +150,21 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     });
     let options = eframe::NativeOptions { renderer: eframe::Renderer::Glow, ..native_options() };
     let mut winit_app = eframe::create_native("sonostune", options, creator, &event_loop);
-    loop {
-        let ended = matches!(winit_app.pump_eframe_app(&mut event_loop, None), eframe::EframePumpStatus::Exit(_));
-        match after_turn(ended, seen, ACTIVITIES_DESTROYED.load(Ordering::SeqCst)) {
-            Turn::Carry => {}
-            Turn::Done => break,
-            Turn::PutBackAndStop => {
-                eprintln!("sonostune: the activity was destroyed, putting the speaker back and stopping");
-                if let Some(app) = state.borrow().as_ref() {
-                    app.borrow_mut().put_back();
-                }
-                break;
+    drive_loop(
+        seen,
+        || {
+            // eframe's own exit can panic on a window that is already gone: that ends the loop like any exit
+            let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| winit_app.pump_eframe_app(&mut event_loop, None)));
+            !matches!(turn, Ok(eframe::EframePumpStatus::Continue(_)))
+        },
+        || ACTIVITIES_DESTROYED.load(Ordering::SeqCst),
+        || {
+            eprintln!("sonostune: the window is over, putting the speaker back");
+            if let Some(app) = state.borrow().as_ref() {
+                app.borrow_mut().put_back();
             }
-        }
-    }
+        },
+    );
     // no teardown of a window that is already gone; the process ends next
     std::mem::forget(winit_app);
     std::mem::forget(event_loop);
@@ -313,6 +358,8 @@ struct App {
     /// What someone typed on the problem page.
     address: String,
     shot: Shot,
+    /// The put-back runs once, however many ways out ask for it.
+    put_back_once: Once,
 }
 
 /// Look for the speaker in the background. `list_all` shows every room even
@@ -348,17 +395,20 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
-        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env(), put_back_once: Once::default() }
     }
 }
 
 impl App {
     fn put_back(&mut self) {
-        if let Phase::Ready(s) = &mut self.phase {
-            s.shut_down();
-        }
-        // also the loop of a room we switched away from
-        panel::wait_last_loop(crate::app::auto::PUT_BACK_WAIT);
+        let (phase, once) = (&mut self.phase, &mut self.put_back_once);
+        once.run(|| {
+            if let Phase::Ready(s) = phase {
+                s.shut_down();
+            }
+            // also the loop of a room we switched away from
+            panel::wait_last_loop(crate::app::auto::PUT_BACK_WAIT);
+        });
     }
 }
 
@@ -640,14 +690,59 @@ mod tests {
         // nothing happened: carry on
         assert_eq!(after_turn(false, 0, 0), Turn::Carry);
         assert_eq!(after_turn(false, 3, 3), Turn::Carry);
-        // the activity was destroyed since this window started: put back, then stop
+        // the activity was destroyed since this window was created: put back, then stop
         assert_eq!(after_turn(false, 0, 1), Turn::PutBackAndStop);
         assert_eq!(after_turn(false, 2, 4), Turn::PutBackAndStop);
-        // an earlier window's destroy (already counted when this one started) is not this window's
+        // an earlier window's destroy (already counted when this one was created) is not this window's
         assert_eq!(after_turn(false, 1, 1), Turn::Carry);
-        // a loop that ended on its own has put everything back through the window's own exit: nothing to repeat
+        // a loop that ended on its own is done, and still puts back
         assert_eq!(after_turn(true, 0, 0), Turn::Done);
         assert_eq!(after_turn(true, 0, 1), Turn::Done);
+    }
+
+    /// Runs `drive_loop` with a fake loop: `turns` is how many turns go by before the loop ends by itself
+    /// (`None`: never), `destroy_at` the turn after which the activity is destroyed. Returns the turns taken and
+    /// the put-backs.
+    fn drive(seen: usize, count: usize, turns: Option<usize>, destroy_at: Option<usize>) -> (usize, usize) {
+        use std::cell::Cell;
+        let (taken, puts, now) = (Cell::new(0), Cell::new(0), Cell::new(count));
+        drive_loop(
+            seen,
+            || {
+                taken.set(taken.get() + 1);
+                if destroy_at == Some(taken.get()) {
+                    now.set(now.get() + 1);
+                }
+                turns == Some(taken.get())
+            },
+            || now.get(),
+            || puts.set(puts.get() + 1),
+        );
+        (taken.get(), puts.get())
+    }
+
+    #[test]
+    fn the_loop_puts_the_speaker_back_on_every_way_out() {
+        // destroyed after the third turn: three turns, one put-back
+        assert_eq!(drive(0, 0, None, Some(3)), (3, 1));
+        // the loop ended by itself on turn two: one put-back, however eframe's own exit went
+        assert_eq!(drive(0, 0, Some(2), None), (2, 1));
+        // both at once: still one
+        assert_eq!(drive(0, 0, Some(2), Some(2)), (2, 1));
+        // destroyed before the loop started (the count moved after the window was created): no turn at all, one put-back
+        assert_eq!(drive(0, 1, None, None), (0, 1));
+        // a destroy from an earlier window does not stop this one
+        assert_eq!(drive(1, 1, Some(4), None), (4, 1));
+    }
+
+    #[test]
+    fn a_put_back_runs_once_however_many_ways_out_ask() {
+        let mut once = Once::default();
+        let mut calls = 0;
+        for _ in 0..3 {
+            once.run(|| calls += 1);
+        }
+        assert_eq!(calls, 1);
     }
 
     #[test]

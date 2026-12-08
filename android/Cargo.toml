@@ -21,3 +21,5 @@ android_logger = "0.15"
 # the calls from Java; the same version android-activity uses, so there is one copy
 jni = "0.22"
 log = "0.4"
+# _exit, to end the window's process without exit handlers; already in the tree
+libc = "0.2"

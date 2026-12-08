@@ -82,7 +82,7 @@ done
 wait_for 5 "the app asked the fake speaker what is playing" fake_said "asked "
 
 # 4. Pause, as the notification's button does it: the service's own action
-adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE || fail "the service did not take the Pause action"
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused" fake_said "TransportState=PAUSED_PLAYBACK"
 fake_said "asked Pause" || fail "the fake went to paused without being sent Pause"
 echo "PASSED: the app paused the fake speaker"
@@ -104,6 +104,12 @@ cp_logcat() { since_mark > "$OUT/$1" 2>&1; }
 mark_logcat
 echo "on top before leaving:"; top_activity
 adb shell cmd activity help > "$OUT/activity-help.txt" 2>&1
+# the window's process is the package name; the notification's service is "$PKG:player". pidof matches whole names.
+main_pid=$(adb shell pidof "$PKG" | tr -d '\r')
+player_pid=$(adb shell pidof "$PKG:player" | tr -d '\r')
+[ -n "$main_pid" ] || fail "the window's process is not running before leaving"
+[ -n "$player_pid" ] || fail "the notification's service is not in its own process ($PKG:player)"
+echo "window process $main_pid, service process $player_pid"
 # Leave the way a person closes an app: Home, open the recent apps, swipe the app's card away. (Home alone only
 # stops the window. "Don't keep activities" and Back did not destroy it on this emulator image.)
 adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
@@ -111,11 +117,17 @@ sleep 3
 adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent apps"
 sleep 3
 adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
-# the card of the most recent app is in the middle; swipe it up and off the screen
-# a quick flick; try a few, since the card needs a fast enough swipe
-for flick in "540 1200 540 100 60" "540 1500 540 50 100" "540 1000 540 100 40"; do
-  # shellcheck disable=SC2086
-  adb shell input swipe $flick
+# the screen size, so the swipe fits any emulator: "Physical size: 1080x2400"
+size=$(adb shell wm size | tr -d '\r' | grep -o '[0-9]*x[0-9]*' | tail -n 1)
+width=${size%x*}
+height=${size#*x}
+[ -n "$width" ] && [ -n "$height" ] || fail "could not read the screen size"
+mid_x=$((width / 2))
+# The card of the most recent app sits in the middle; flick it up and off the screen. A few tries, since the
+# card needs a fast enough swipe.
+for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40"; do
+  set -- $flick
+  adb shell input swipe "$mid_x" "$1" "$mid_x" "$2" "$3"
   for _ in $(seq 1 5); do destroyed && break; sleep 1; done
   destroyed && break
 done
@@ -125,6 +137,17 @@ if ! destroyed; then
 fi
 destroyed || fail "the system did not close the window"
 echo "ok: the system closed the window"
+# the window's process must end by itself after the destroy (winit makes one event loop per process), and the
+# destroy must have been logged first; the service's process must still be there
+wait_for 30 "the window's process ended" sh -c "[ -z \"\$(adb shell pidof $PKG)\" ]"
+since_mark > "$OUT/logcat-leaving.txt"
+destroy_line=$(grep -n APP_CMD_DESTROY "$OUT/logcat-leaving.txt" | head -n 1 | cut -d: -f1)
+died_line=$(grep -n "Process $PKG (pid $main_pid) has died" "$OUT/logcat-leaving.txt" | head -n 1 | cut -d: -f1)
+[ -n "$destroy_line" ] || fail "no destroy was logged"
+[ -n "$died_line" ] || fail "the window's process (pid $main_pid) was not logged as ended"
+[ "$destroy_line" -lt "$died_line" ] || fail "the window's process ended before the destroy was logged"
+[ -n "$(adb shell pidof "$PKG:player")" ] || fail "the notification's service went with the window"
+echo "ok: destroyed first, then the window's process ended, and the service's process stayed"
 echo "waiting 20 seconds to see whether the Rust side keeps calling the closed window"
 sleep 20
 loops=$(window_events "$LOOP_LINE")

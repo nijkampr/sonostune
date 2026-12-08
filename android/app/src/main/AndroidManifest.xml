@@ -17,7 +17,7 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|smallestScreenSize"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|layoutDirection|colorMode|grammaticalGender|fontWeightAdjustment|screenSize|smallestScreenSize"
             android:exported="true">
             <meta-data
                 android:name="android.app.lib_name"
