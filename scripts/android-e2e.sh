@@ -331,7 +331,7 @@ tap_id() {
   for id in "$@"; do
     box=$(grep "$id" "$OUT/ui.xml" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -n 1 | grep -o '[0-9][0-9]*' | tr '\n' ' ')
     set -- $box
-    if [ -n "$1" ]; then
+    if [ -n "${1:-}" ]; then
       adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
       return 0
     fi
