@@ -64,6 +64,11 @@ pub trait Speaker: Send + Sync {
     fn layout_rooms(&self) -> R<Vec<Player>> {
         Err("this speaker can't list the rooms".into())
     }
+    /// The unit id of the device that answers at `address`, read fresh from its own description. Before a room is
+    /// joined at an address from an old note, this says whether that address still belongs to the room we remember.
+    fn identify(&self, _address: &str) -> R<String> {
+        Err("this speaker can't say who answers at an address".into())
+    }
     /// Make this room play together with the group led by `coordinator_uuid`.
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
@@ -351,8 +356,8 @@ pub trait Store: Send + Sync {
     fn note_file(&self, _room: &str) -> Option<String> {
         None
     }
-    /// Take the note away. Safe when there is none.
-    fn clear_note(&self, room: &str);
+    /// Take the note away. Fine when there is none. An error says why it is still there.
+    fn clear_note(&self, room: &str) -> R<()>;
     /// Changes whenever the rules file does, so it is read again only then.
     fn auto_version(&self) -> u64 {
         0

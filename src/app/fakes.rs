@@ -79,6 +79,8 @@ pub struct FakeSpeaker {
     browses: Mutex<Vec<(String, usize, usize)>>,
     refuse_library: AtomicBool,
     refuse_queue: AtomicBool,
+    /// address -> the unit id of the device that answers there
+    identities: Mutex<BTreeMap<String, String>>,
 }
 
 impl FakeSpeaker {
@@ -157,7 +159,16 @@ impl FakeSpeaker {
             browses: Mutex::new(Vec::new()),
             refuse_library: AtomicBool::new(false),
             refuse_queue: AtomicBool::new(false),
+            identities: Mutex::new(BTreeMap::new()),
         }
+    }
+    /// No device answers at any address.
+    pub fn nobody_answers(&self) {
+        self.identities.lock().unwrap().clear();
+    }
+    /// The device at `address` answers as unit `uuid`.
+    pub fn knows(&self, address: &str, uuid: &str) {
+        self.identities.lock().unwrap().insert(address.into(), uuid.into());
     }
     /// Put `n` tracks of someone else's in the queue already.
     pub fn fill_queue(&self, n: usize) {
@@ -588,6 +599,9 @@ impl Speaker for FakeSpeaker {
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
+    fn identify(&self, address: &str) -> R<String> {
+        self.identities.lock().unwrap().get(address).cloned().ok_or_else(|| format!("nothing answered at {address}").into())
+    }
     fn layout_rooms(&self) -> R<Vec<Player>> {
         self.layout.lock().unwrap().clone().ok_or_else(|| "GetZoneGroupState failed (HTTP 500)".into())
     }
@@ -840,6 +854,10 @@ pub struct MemStore {
     pins: Mutex<Vec<String>>,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
+    /// Taking a room's lock fails while this is set.
+    pub fail_locks: AtomicBool,
+    /// Removing a note fails while this is set.
+    pub fail_note_clears: AtomicBool,
     /// Reading a note fails (not as a bad note: the disk won't answer) while this is set.
     pub fail_note_reads: AtomicBool,
     /// Keeping a note fails while this is set (no settings folder).
@@ -929,6 +947,9 @@ impl Store for MemStore {
         self.remembered.lock().unwrap().clone()
     }
     fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        if self.fail_locks.load(Ordering::SeqCst) {
+            return Err("can't open the lock file".into());
+        }
         if self.foreign.lock().unwrap().iter().any(|r| r == room) {
             return Ok(LockOutcome::HeldElsewhere);
         }
@@ -970,8 +991,12 @@ impl Store for MemStore {
     fn note_file(&self, room: &str) -> Option<String> {
         Some(format!("memory/notes/{room}.json"))
     }
-    fn clear_note(&self, room: &str) {
+    fn clear_note(&self, room: &str) -> R<()> {
+        if self.fail_note_clears.load(Ordering::SeqCst) {
+            return Err("can't remove the note".into());
+        }
         self.notes.lock().unwrap().remove(room);
+        Ok(())
     }
     fn auto_version(&self) -> u64 {
         self.auto_saves.load(Ordering::SeqCst)
@@ -1263,6 +1288,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn grouped_with(&self) -> R<Vec<String>> { (**self).grouped_with() }
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
+    fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave(&self) -> R<()> { (**self).leave() }

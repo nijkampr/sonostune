@@ -130,8 +130,6 @@ pub struct Auto {
     note_warned: bool,
     /// Every value the switches have left in a setting since the note was started, newest last.
     wrote_all: Sound,
-    /// When the note was started (seconds since 1970).
-    note_since: Option<u64>,
     retry_at: Option<Duration>,
 }
 
@@ -265,8 +263,7 @@ impl Auto {
             (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
             (None, None) => {
                 self.wrote_all.clear();
-                self.note_since = None;
-                store.clear_note(&uuid);
+                let _ = store.clear_note(&uuid);
                 return None;
             }
         };
@@ -277,13 +274,9 @@ impl Auto {
             }
         }
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| before.iter().any(|(b, _)| b == s)).copied().collect();
-        let since = self.note_since();
+        // the age counts from this write: a loop that held a profile for days and is killed is still put back
+        let since = recover::unix_now();
         self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote } })
-    }
-
-    /// When the note for this run was first written; it is not refreshed by later switches, so it stays a true age.
-    fn note_since(&mut self) -> u64 {
-        *self.note_since.get_or_insert_with(recover::unix_now)
     }
 
     /// The note as it must be before a switch writes: the settings it is about to write join the ones
@@ -292,7 +285,6 @@ impl Auto {
     fn note_before_switch(&mut self, sp: &dyn Speaker, store: &dyn Store, snapshot: &Sound, profile: &Sound) -> Option<String> {
         if self.before.is_none() {
             self.wrote_all.clear();
-            self.note_since = None;
         }
         let (base, mut touched) = match &self.before {
             Some(b) => (&b.sound, b.touched.clone()),
@@ -315,7 +307,7 @@ impl Auto {
         }
         let before: Sound = base.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
-        let since = self.note_since();
+        let since = recover::unix_now();
         self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote } })
     }
 
@@ -1988,12 +1980,12 @@ mod tests {
         auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
         drop(auto);
         store.foreign.lock().unwrap().push(ME.to_string());
-        assert_eq!(recover::recover(&sp, &store), None, "its lock is held elsewhere");
+        assert_eq!(recover::recover(&sp, &store), recover::Looked::Busy, "its lock is held elsewhere");
         assert_eq!(sp.state().sub, 5);
         assert_eq!(store.note_count(), 1);
         // and once nobody holds it, the next start does the job
         store.foreign.lock().unwrap().clear();
-        assert!(recover::recover(&sp, &store).unwrap().contains("Put back"));
+        assert!(matches!(recover::recover(&sp, &store), recover::Looked::Said(m) if m.contains("Put back")));
         assert_eq!(sp.state().sub, 4);
         assert!(store.lock_auto(ME).unwrap().got().is_some(), "the lock was let go again");
     }
@@ -2022,6 +2014,26 @@ mod tests {
         assert!(!m.contains("Left alone"), "{m}");
         assert_eq!(sound_of(&sp), start);
         assert_eq!(store.note_count(), 0);
+    }
+
+
+    #[test]
+    fn the_age_of_an_auto_note_counts_from_its_last_write() {
+        let (sp, store) = rig();
+        let r = rules(&["tv 22:00-07:00 late", "tv film"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap(); // film
+        // pretend that first switch was three days ago: the note is that old
+        let old = Note { since: recover::unix_now() - 3 * 24 * 3600, ..store.load_note(ME).unwrap().unwrap() };
+        store.save_note(&old).unwrap();
+        // a loop that has held a profile for days and switches again writes the note again
+        auto.tick(&sp, &store, &r, 23 * 60, at(60)).unwrap(); // late
+        let fresh = store.load_note(ME).unwrap().unwrap();
+        assert!(recover::unix_now() - fresh.since < 60, "the time moved with the write");
+        drop(auto); // killed
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(m.contains("Put back"), "{m}");
+        assert_eq!(sp.state().sub, 4, "put back, not reported as too old");
     }
 
 }

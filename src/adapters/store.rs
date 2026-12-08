@@ -359,9 +359,15 @@ impl Store for FileStore {
         self.note_path(room).ok().map(|p| p.display().to_string())
     }
 
-    fn clear_note(&self, room: &str) {
-        if let Ok(path) = self.note_path(room) {
-            let _ = fs::remove_file(path);
+    fn clear_note(&self, room: &str) -> R<()> {
+        let path = match self.note_path(room) {
+            Ok(p) => p,
+            Err(_) => return Ok(()), // no settings folder: there is no note
+        };
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("can't remove {}: {e}", path.display()).into()),
         }
     }
 
@@ -1042,8 +1048,8 @@ mod tests {
         store.save_note(&a_note("RINCON_A")).unwrap();
         store.save_note(&a_note("RINCON_B")).unwrap();
         assert_eq!(store.load_note("RINCON_A").unwrap(), Some(a_note("RINCON_A")));
-        store.clear_note("RINCON_A");
-        store.clear_note("RINCON_A"); // twice is fine
+        store.clear_note("RINCON_A").unwrap();
+        store.clear_note("RINCON_A").unwrap(); // twice is fine
         assert_eq!(store.load_note("RINCON_A").unwrap(), None);
         assert!(store.load_note("RINCON_B").unwrap().is_some(), "the other room's note stays");
         assert!(fs::read_dir(store.dir().unwrap().join("notes")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")), "no half-written copy is left");
@@ -1137,7 +1143,7 @@ mod tests {
     fn without_a_settings_folder_there_is_no_note_and_saying_so_is_plain() {
         let store = FileStore { dir: None };
         assert_eq!(store.load_note("RINCON_A").unwrap(), None);
-        store.clear_note("RINCON_A");
+        store.clear_note("RINCON_A").unwrap();
         assert_eq!(store.save_note(&a_note("RINCON_A")).unwrap_err().to_string(), NO_FOLDER);
     }
 

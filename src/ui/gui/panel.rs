@@ -297,10 +297,18 @@ impl Session {
         if autopilot.is_none() {
             let (sp, say, ctx) = (sp.clone(), status_tx.clone(), ctx.clone());
             thread::spawn(move || {
-                if let Some(m) = crate::app::recover::recover(&*sp, &FileStore::open()) {
+                use crate::app::recover::{is_stuck, Looked};
+                match crate::app::recover::recover(&*sp, &FileStore::open()) {
                     // a speaker that is not back is a problem, not news
-                    let _ = say.send(if crate::app::recover::is_stuck(&m) { Err(m) } else { Ok(m) });
-                    ctx.request_repaint();
+                    Looked::Said(m) => {
+                        let _ = say.send(if is_stuck(&m) { Err(m) } else { Ok(m) });
+                        ctx.request_repaint();
+                    }
+                    Looked::LockFailed(m) => {
+                        let _ = say.send(Err(m));
+                        ctx.request_repaint();
+                    }
+                    Looked::Nothing | Looked::Busy => {}
                 }
             });
         }

@@ -204,7 +204,7 @@ pub fn measure(
             // it may have left after all: look, and put it back if so. Nothing else was touched.
             let now = match put_group_back(sp, l) {
                 Ok(_) => {
-                    notes.clear_note(&uuid);
+                    let _ = notes.clear_note(&uuid);
                     format!("{room} is in its group.")
                 }
                 Err(by_hand) => by_hand,
@@ -284,7 +284,9 @@ pub fn measure(
     // everything is back: the note goes now, before anything below can return early. Otherwise it stays,
     // and the next start tries again with what still looks like ours.
     if problems.is_empty() && by_hand.is_none() {
-        notes.clear_note(&uuid);
+        if let Err(e) = notes.clear_note(&uuid) {
+            log(&format!("Couldn't remove the note about this measurement ({e}). It is looked at again at the next start, and finds nothing to put back."));
+        }
         let mut c = res?;
         c.file = Some(store.save_curve(&c)?);
         return Ok(c);
@@ -706,7 +708,13 @@ mod tests {
     // ---- measuring a grouped room with --ungroup
 
     fn p(room: &str, uuid: &str) -> crate::domain::Player {
-        crate::domain::Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }
+        let address = match uuid {
+            "RINCON_K" => "192.0.2.20",
+            "RINCON_O" => "192.0.2.21",
+            ME => "192.0.2.49",
+            _ => "192.0.2.9",
+        };
+        crate::domain::Player { address: address.into(), uuid: uuid.into(), room: room.into() }
     }
 
     const ME: &str = "RINCON_FAKE01400";
@@ -722,6 +730,9 @@ mod tests {
         sp.set_coordinator(ME, "RINCON_K");
         sp.set_coordinator("RINCON_O", "RINCON_K");
         sp.will_group_with(&["Kitchen", "Office"]);
+        // the devices at the addresses in the layout are still those rooms
+        sp.knows("192.0.2.20", "RINCON_K");
+        sp.knows("192.0.2.21", "RINCON_O");
         sp
     }
 
@@ -1418,6 +1429,48 @@ mod tests {
         assert!(dead.writes().is_empty() && dead.changes().is_empty());
         assert_ne!(dead.media().unwrap().uri, dead.player().tv_uri(), "still where it was left");
         assert_eq!(store.note_count(), 0);
+    }
+
+
+    /// A follower killed while alone, with \`tweak\` done to what answers at the old addresses.
+    fn dead_follower(d: &Died, tweak: impl FnOnce(&FakeSpeaker)) -> (FakeSpeaker, MemStore) {
+        let base = follower();
+        base.leave().unwrap();
+        tweak(&base);
+        left_behind(d, base)
+    }
+
+    #[test]
+    fn a_group_is_only_rejoined_when_the_device_at_the_old_address_is_still_that_room() {
+        let d = die_in_first_pass(&follower(), &ungrouping());
+        // another device has that address now
+        let (dead, store) = dead_follower(&d, |s| s.knows("192.0.2.20", "RINCON_SOMEONE_ELSE"));
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("not put back in its group") && m.contains("not Kitchen any more") && m.contains("To join again, run: sonostune --room \"Fake Room\" group \"Kitchen\""), "{m}");
+        assert_eq!(dead.changes(), ["leave"], "nothing was joined");
+        assert_eq!(dead.state().volume, 60, "the rest still went back");
+        assert_eq!(store.note_count(), 0);
+        // nothing answers there
+        let (dead, store) = dead_follower(&d, |s| s.nobody_answers());
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("nothing answered at Kitchen's old address") && m.contains("To join again"), "{m}");
+        assert_eq!(dead.changes(), ["leave"]);
+        // the right device: joined, as before
+        let (dead, store) = dead_follower(&d, |_| {});
+        assert!(said(recover::recover_locked(&dead, &store)).contains("group back"));
+        assert_eq!(dead.changes(), ["leave", "join RINCON_K"]);
+    }
+
+    #[test]
+    fn a_room_that_led_is_only_joined_by_rooms_that_are_still_themselves() {
+        let d = die_in_first_pass(&leader(), &ungrouping());
+        let base = leader();
+        base.leave().unwrap();
+        base.knows("192.0.2.21", "RINCON_NOT_OFFICE");
+        let (dead, store) = left_behind(&d, base);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("not Office any more"), "{m}");
+        assert!(dead.changes() == ["leave"], "none of the members joined, not even Kitchen: {:?}", dead.changes());
     }
 
 }
