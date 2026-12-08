@@ -14,11 +14,12 @@ use super::control;
 use super::live::{Clock, Pace, SystemClock, Watcher};
 use super::ports::{LockOutcome, Speaker, Store};
 use super::recover::{self, Recovery, Told};
-use crate::domain::auto::{pick, AutoFile, Input, Rule, Trigger};
-use crate::domain::note::{Job, Note};
+use super::rulegroup::{self, Seen, Undone};
+use crate::domain::auto::{pick, Action, AutoFile, Input, Rule, Trigger};
+use crate::domain::note::{plan_group, GroupJob, GroupPlan, Job, Note};
 use crate::domain::now::{clean_text, Play};
 use crate::domain::{Capabilities, Family, Setting, Sound, State};
-use crate::i18n::{list_comma, msg};
+use crate::i18n::{list_and, list_comma, msg};
 use crate::R;
 
 /// How long no rule must fit before the old sound comes back. Pausing a film
@@ -26,6 +27,8 @@ use crate::R;
 pub const GRACE: Duration = Duration::from_secs(90);
 /// Without notices from the speaker, look this often.
 pub const FAST: Duration = Duration::from_secs(2);
+/// A TV rule's room that is out of its group this soon after the rule started was taken out by Sonos, not by hand.
+const PULL_WINDOW: Duration = Duration::from_secs(10);
 /// How long dropping a loop waits for the sound to be put back.
 const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
@@ -114,6 +117,8 @@ struct Active {
     left: Sound,
     /// The person changed one of those by hand: leave it alone until the rule changes.
     held: bool,
+    /// When the rule came into charge, on the loop's own clock.
+    since: Duration,
 }
 
 #[derive(Default)]
@@ -135,6 +140,20 @@ pub struct Auto {
     /// Every value the switches have left in a setting since the note was started, newest last.
     wrote_all: Sound,
     retry_at: Option<Duration>,
+    /// What a rule grouped, as it left the rooms. It is put back with the rule.
+    grouped: Option<GroupJob>,
+    /// A final try could not take the group apart: the note keeps what is left.
+    leftover_group: Option<GroupJob>,
+    /// The person was told once that the group could not be put back yet.
+    group_said: bool,
+    /// The group the room was in at the last look, for a TV rule that puts it back.
+    seen: Option<Seen>,
+    /// The group Sonos took the room out of when the TV rule started.
+    pulled: Option<Seen>,
+    /// Since when the room has read as alone with the last group still remembered.
+    alone_since: Option<Duration>,
+    /// The rules at the last look: when they change, what was remembered about the room's group is dropped.
+    rules_then: Vec<Rule>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -155,27 +174,27 @@ enum Way {
 impl Auto {
     /// Is the speaker's sound changed by us, with something to put back?
     pub fn switched(&self) -> bool {
-        self.before.is_some()
+        self.before.is_some() || self.grouped.is_some()
     }
 
     /// The state of a loop that is gone, read from its note: what it changed and what it left in each setting. For a
     /// one-shot use (a clock rule on the phone, app/clock.rs): the next switch goes on from the same "before", so the
     /// sound from before the first switch is still what comes back. None for a note of another kind.
     pub fn resume(note: &Note) -> Option<Auto> {
-        let Job::Auto { before, wrote } = &note.job else { return None };
+        let Job::Auto { before, wrote, group } = &note.job else { return None };
         let mut last: Sound = Vec::new();
         for &(s, v) in wrote {
             last.retain(|(k, _)| *k != s);
             last.push((s, v));
         }
         let touched = before.iter().map(|(s, _)| *s).collect();
-        Some(Auto { before: Some(Before { sound: before.clone(), touched, wrote: last }), wrote_all: wrote.clone(), ..Auto::default() })
+        Some(Auto { before: Some(Before { sound: before.clone(), touched, wrote: last }), wrote_all: wrote.clone(), grouped: group.clone(), ..Auto::default() })
     }
 
     /// Switch to `rule` now, once, whatever the source is. The note comes before the first write, like for every switch.
     pub fn apply_rule(&mut self, sp: &dyn Speaker, store: &dyn Store, rule: &Rule) -> R<Option<String>> {
         let st = sp.read().map_err(|_| unreachable())?;
-        self.switch(sp, store, &st, rule)
+        self.switch(sp, store, &st, rule, Duration::ZERO)
     }
 
     /// Look at the speaker and the clock, and switch if the rule in charge changed.
@@ -187,13 +206,13 @@ impl Auto {
             _ => return Err(unreachable().into()),
         };
         // something could not be put back last time: try again, and never start over with a new snapshot
-        if self.active.is_none() && self.before.is_some() && self.retry_at.is_none_or(|t| now >= t) {
+        if self.active.is_none() && self.switched() && self.retry_at.is_none_or(|t| now >= t) {
             if let Some(m) = self.put_back(sp, store, false, Some(&st), Way::Quick, now) {
                 return Ok(Some(m));
             }
         }
         // a quiet loop (a profile held, no switch) keeps its note young: the age is counted from its last write
-        if self.before.is_none() {
+        if !self.switched() {
             self.noted_at = None;
         } else if self.noted_at.is_none_or(|t| now.saturating_sub(t) >= NOTE_REFRESH) {
             self.sync_note(sp, store);
@@ -205,27 +224,71 @@ impl Auto {
             active: playing.state != Play::Stopped,
             minute,
         };
-        match (pick(rules, &st.caps, &input), self.active.as_mut()) {
-            (Some(rule), Some(a)) if a.rule == *rule => {
+        let chosen = pick(rules, &st.caps, &input);
+        if self.rules_then != rules {
+            self.rules_then = rules.to_vec();
+            self.alone_since = None;
+        }
+        if rules.iter().any(|r| r.regroup) {
+            self.watch_group(sp, &st, chosen, now);
+        }
+        let in_charge = self.active.as_ref().map(|a| a.rule.clone());
+        match (chosen, in_charge) {
+            (Some(rule), Some(cur)) if cur == *rule => {
                 self.quiet_since = None;
-                if !a.held && a.left.iter().any(|(s, v)| st.value(*s).is_some_and(|now| now != *v)) {
-                    a.held = true;
+                let group_changed = self.grouped.as_ref().is_some_and(|g| plan_group(g, &st.grouped_with) != GroupPlan::Undo);
+                if let Some(a) = self.active.as_mut().filter(|a| !a.held) {
+                    if group_changed || a.left.iter().any(|(s, v)| st.value(*s).is_some_and(|now| now != *v)) {
+                        a.held = true;
+                    }
                 }
                 Ok(None)
             }
             (Some(rule), _) => {
                 self.quiet_since = None;
-                self.switch(sp, store, &st, rule)
+                // a rule that grouped rooms is over: its group goes back before the next rule starts. If it can't be put
+                // back yet, nothing new starts (it would take this group for the room's own and bury the old one);
+                // the undo is tried again every few seconds.
+                let mut gone = None;
+                if self.grouped.is_some() {
+                    if self.retry_at.is_some_and(|t| now < t) {
+                        return Ok(None);
+                    }
+                    gone = self.put_back_group(sp, Way::Quick, now);
+                    if self.grouped.is_some() {
+                        return Ok(gone);
+                    }
+                }
+                if !rule.regroup {
+                    self.pulled = None;
+                }
+                let switched = self.switch(sp, store, &st, rule, now);
+                match (gone, switched) {
+                    (Some(g), Ok(s)) => Ok(Some(match s {
+                        Some(s) => format!("{g} {s}"),
+                        None => g,
+                    })),
+                    (Some(g), Err(e)) => Err(format!("{g} {e}").into()),
+                    (None, s) => s,
+                }
             }
-            (None, Some(a)) => {
+            (None, Some(cur)) => {
                 // the grace is for the source going away; a rule that was taken out is not coming back
-                let removed = !rules.contains(&a.rule);
+                let removed = !rules.contains(&cur);
+                let regroup = cur.regroup && !removed;
                 let since = *self.quiet_since.get_or_insert(now);
                 if !removed && now.saturating_sub(since) < GRACE {
                     return Ok(None);
                 }
                 let said = self.put_back(sp, store, true, Some(&st), Way::Quick, now);
-                Ok(said.map(|m| format!("{} {m}", if removed { msg!("auto-rule-gone") } else { msg!("auto-no-rule-fits") })))
+                let said = said.map(|m| format!("{} {m}", if removed { msg!("auto-rule-gone") } else { msg!("auto-no-rule-fits") }));
+                // the TV is off, not just the rule gone: the room goes back where Sonos took it from
+                let back = self.pulled.take().filter(|_| regroup).and_then(|p| rulegroup::rejoin(sp, &p));
+                self.pulled = None;
+                Ok(match (said, back) {
+                    (Some(s), Some(b)) => Some(format!("{s} {b}")),
+                    (s, b) => s.or(b),
+                })
             }
             (None, None) => {
                 self.quiet_since = None;
@@ -234,13 +297,90 @@ impl Auto {
         }
     }
 
-    fn switch(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule) -> R<Option<String>> {
-        let profile = control::profile_sound(store, &rule.profile).map_err(|e| msg!("auto-cant-switch", profile = rule.profile.as_str(), why = crate::i18n::sentence(&e.to_string())));
+    /// Look at the group the room is in, for a TV rule that puts it back. Sonos may take the soundbar out of its
+    /// group before we see it, so the group from the last look is what counts.
+    fn watch_group(&mut self, sp: &dyn Speaker, st: &State, chosen: Option<&Rule>, now: Duration) {
+        rulegroup::look(sp, st, &mut self.seen);
+        if !st.grouped_with.is_empty() {
+            self.alone_since = None;
+            return;
+        }
+        // Sonos can take the bar out a look before the TV source shows, so the last group stays for a short while
+        let since = *self.alone_since.get_or_insert(now);
+        let recent = now.saturating_sub(since) <= PULL_WINDOW;
+        match chosen {
+            Some(rule) if rule.regroup => {
+                // out of its group at the start of the rule: Sonos did it. Later it may have been the person.
+                let fresh = self.active.as_ref().is_none_or(|a| a.rule != *rule || now.saturating_sub(a.since) <= PULL_WINDOW);
+                if fresh && recent && self.pulled.is_none() {
+                    self.pulled = self.seen.clone();
+                }
+            }
+            // on its own for long enough and no TV rule to put it back: whatever we remembered is not true any more
+            _ if !recent => self.seen = None,
+            _ => {}
+        }
+    }
+
+    fn switch(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, now: Duration) -> R<Option<String>> {
+        match &rule.action {
+            Action::Profile(profile) => self.switch_profile(sp, store, st, rule, profile, now),
+            Action::Join(_) | Action::Lead(_) => self.switch_group(sp, store, rule, now),
+            Action::Nothing => {
+                self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: false, since: now });
+                Ok(None)
+            }
+        }
+    }
+
+    /// Group the rooms the rule names. The note comes before the first change, like for a profile.
+    fn switch_group(&mut self, sp: &dyn Speaker, store: &dyn Store, rule: &Rule, now: Duration) -> R<Option<String>> {
+        let room = crate::domain::now::clean_text(&sp.player().room);
+        // said once: with the rule recorded, the next look doesn't try again
+        let hold = |me: &mut Auto| me.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
+        let plan = match rulegroup::prepare(sp, rule) {
+            Ok(Some(p)) => p,
+            Ok(None) => {
+                hold(self);
+                return Ok(Some(msg!("auto-group-already", room = room.as_str())));
+            }
+            Err(e) => {
+                hold(self);
+                return Err(e.into());
+            }
+        };
+        self.grouped = Some(plan.job.clone());
+        let warned = self.sync_note(sp, store);
+        let ran = match rulegroup::run(sp, rule, plan) {
+            Ok(r) => r,
+            Err(e) => {
+                self.grouped = None;
+                self.sync_note(sp, store);
+                hold(self);
+                return Err(e.into());
+            }
+        };
+        self.grouped = ran.job;
+        let warned = self.sync_note(sp, store).or(warned);
+        self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: false, since: now });
+        let rooms = self.grouped.as_ref().map(|g| g.ours.clone()).unwrap_or_default();
+        let mut said = msg!("auto-grouped", room = room.as_str(), rooms = list_and(&rooms), because = rule.because());
+        if !ran.failed.is_empty() {
+            said = format!("{said} {}", msg!("auto-group-partly", rooms = list_and(&ran.failed)));
+        }
+        Ok(Some(match warned {
+            Some(w) => format!("{said} {w}"),
+            None => said,
+        }))
+    }
+
+    fn switch_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, name: &str, now: Duration) -> R<Option<String>> {
+        let profile = control::profile_sound(store, name).map_err(|e| msg!("auto-cant-switch", profile = name, why = crate::i18n::sentence(&e.to_string())));
         let profile: Sound = match profile {
             Ok(p) => p.into_iter().filter(|(s, _)| st.supports(*s)).collect(),
             Err(e) => {
                 // say so once: with the rule recorded, the next look doesn't try again
-                self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true });
+                self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
                 return Err(e.into());
             }
         };
@@ -259,8 +399,8 @@ impl Auto {
         if written.is_empty() && !profile.is_empty() {
             // nothing changed, so nothing to put back; said once, then not tried again until the rule changes
             self.sync_note(sp, store);
-            self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true });
-            return Err(msg!("auto-switch-failed", profile = rule.profile.as_str()).into());
+            self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
+            return Err(msg!("auto-switch-failed", profile = name).into());
         }
         // a first write went through: from here the old sound is ours to bring back
         let before = self.before.get_or_insert_with(|| Before { sound: snapshot, touched: Vec::new(), wrote: Vec::new() });
@@ -278,12 +418,12 @@ impl Auto {
             before.wrote.retain(|(w, _)| *w != s);
             before.wrote.push((s, v));
         }
-        self.active = Some(Active { rule: rule.clone(), left, held: false });
+        self.active = Some(Active { rule: rule.clone(), left, held: false, since: now });
         // what we really left in each setting is what the next start compares with
         let warned = self.sync_note(sp, store).or(warned);
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
-        Ok(Some(format!("{}{problem}{no_note}", msg!("auto-switched", profile = rule.profile.as_str(), because = rule.because()))))
+        Ok(Some(format!("{}{problem}{no_note}", msg!("auto-switched", profile = name, because = rule.because()))))
     }
 
     /// Keep the note for what the switches have changed, or take it away when nothing is left to put back.
@@ -291,9 +431,12 @@ impl Auto {
     fn sync_note(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
         let uuid = sp.player().uuid.clone();
         let leftover = self.leftover.take();
+        let group = self.grouped.clone().or_else(|| self.leftover_group.take());
         let (before, mut wrote): (Sound, Sound) = match (&leftover, &self.before) {
             (Some((before, wrote)), _) => (before.clone(), wrote.clone()),
             (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
+            // only a group to put back: the note holds no settings
+            (None, None) if group.is_some() => (Vec::new(), Vec::new()),
             (None, None) => {
                 self.wrote_all.clear();
                 return store.clear_note(&uuid).err().map(|e| msg!("auto-note-clear-failed", why = e.to_string()));
@@ -308,7 +451,7 @@ impl Auto {
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| before.iter().any(|(b, _)| b == s)).copied().collect();
         // the age counts from this write: a loop that held a profile for days and is killed is still put back
         let since = recover::unix_now();
-        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote } })
+        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group } })
     }
 
     /// The note as it must be before a switch writes: the settings it is about to write join the ones
@@ -340,7 +483,7 @@ impl Auto {
         let before: Sound = base.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let since = recover::unix_now();
-        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote } })
+        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group: self.grouped.clone() } })
     }
 
     fn keep(&mut self, store: &dyn Store, note: Note) -> Option<String> {
@@ -354,7 +497,7 @@ impl Auto {
     /// before this as the undo step (not on the way out, when nothing is left to undo to).
     /// What can't be put back stays in `before` for the next try, unless this is the way out.
     fn put_back(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
-        let had = self.before.is_some();
+        let had = self.switched();
         let said = self.put_back_inner(sp, store, undo, seen, way, now);
         // the note follows what is left: gone when everything is back, kept (and cut down) when not
         match (had.then(|| self.sync_note(sp, store)).flatten(), said) {
@@ -364,6 +507,42 @@ impl Auto {
     }
 
     fn put_back_inner(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
+        // the settings first, the group last
+        let sound = self.put_back_sound(sp, store, undo, seen, way, now);
+        let group = self.put_back_group(sp, way, now);
+        match (sound, group) {
+            (Some(s), Some(g)) => Some(format!("{s} {g}")),
+            (s, g) => s.or(g),
+        }
+    }
+
+    /// Take apart what a rule grouped, when it is still ours. What can't be done is kept for another try, unless this is the way out.
+    fn put_back_group(&mut self, sp: &dyn Speaker, way: Way, now: Duration) -> Option<String> {
+        let g = self.grouped.take()?;
+        let room = crate::domain::now::clean_text(&sp.player().room);
+        let said = match rulegroup::undo(sp, &g, way == Way::Final) {
+            Undone::Done => msg!("auto-group-undone"),
+            Undone::Nothing => return None,
+            Undone::Theirs(mates) if mates.is_empty() => msg!("auto-group-theirs-alone", room = room.as_str()),
+            Undone::Theirs(mates) => msg!("auto-group-theirs", room = room.as_str(), rooms = list_and(&mates)),
+            Undone::Stuck { left, hand } => {
+                if way == Way::Final {
+                    self.leftover_group = Some(left);
+                    return Some(msg!("auto-group-final-left", room = room.as_str(), hand = hand));
+                }
+                self.grouped = Some(left);
+                self.retry_at = Some(now + RETRY);
+                return (!std::mem::replace(&mut self.group_said, true)).then(|| msg!("auto-group-keep-trying", room = room.as_str()));
+            }
+        };
+        self.group_said = false;
+        if self.before.is_none() {
+            self.retry_at = None;
+        }
+        Some(said)
+    }
+
+    fn put_back_sound(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
         self.active = None;
         self.quiet_since = None;
         self.before.as_ref()?;
@@ -791,7 +970,9 @@ impl Drop for Handle {
 /// Add a rule from words (`tv 22:00-07:00 Late`) and say what it does.
 pub fn add(store: &dyn Store, words: &[&str]) -> R<String> {
     let rule = Rule::parse(words)?;
-    control::profile_sound(store, &rule.profile)?;
+    if let Action::Profile(name) = &rule.action {
+        control::profile_sound(store, name)?;
+    }
     let mut file = store.load_auto()?;
     if file.rules.contains(&rule) {
         return Err(msg!("auto-rule-exists", rule = rule.says()).into());
@@ -801,21 +982,46 @@ pub fn add(store: &dyn Store, words: &[&str]) -> R<String> {
     Ok(msg!("auto-rule-added", number = (file.rules.len() as i64), rule = rule.says()))
 }
 
+/// What the window's form says a rule should do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice<'a> {
+    /// A profile, by name.
+    Profile(&'a str),
+    /// Join the group of this room.
+    Join(&'a str),
+    /// Lead a group with these rooms, separated by commas.
+    Lead(&'a str),
+    /// Switch nothing: a TV rule that only puts the room back in its group.
+    Nothing,
+}
+
 /// Add a rule from the window's fields: a source, a time window (both times or neither) and a profile.
 pub fn add_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, profile: &str) -> R<String> {
+    add_rule_from_form(store, trigger, from, to, Choice::Profile(profile), false)
+}
+
+/// The same for any kind of rule. `regroup` is for a TV rule: put the room back in its group when it ends.
+pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, what: Choice, regroup: bool) -> R<String> {
     let (from, to) = (from.trim(), to.trim());
     let window = match (from.is_empty(), to.is_empty()) {
         (true, true) => None,
         (false, false) => Some(format!("{from}-{to}")),
         _ => return Err(msg!("auto-times-both").into()),
     };
-    let profile = profile.trim();
-    if profile.is_empty() {
-        return Err(msg!("auto-pick-profile").into());
-    }
     let mut words = vec![trigger.word()];
     words.extend(window.as_deref());
-    words.push(profile);
+    match what {
+        Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile").into()),
+        Choice::Join(r) | Choice::Lead(r) if r.trim().is_empty() => return Err(msg!("auto-pick-room").into()),
+        Choice::Nothing if !regroup => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
+        Choice::Nothing => {}
+        Choice::Profile(p) => words.push(p.trim()),
+        Choice::Join(r) => words.extend(["+join", r.trim()]),
+        Choice::Lead(r) => words.extend(["+lead", r.trim()]),
+    }
+    if regroup {
+        words.push("+regroup");
+    }
     add(store, &words)
 }
 
@@ -1572,7 +1778,7 @@ mod tests {
     /// An auto note as a run that is still going would have written it.
     fn store_note_text() -> String {
         use crate::domain::note::{Job, Note};
-        Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![] } }.to_text()
+        Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![], group: None } }.to_text()
     }
 
     #[test]
@@ -1736,6 +1942,37 @@ mod tests {
     // ---------------------------------------------------------- the rules file
 
     #[test]
+    fn the_window_form_makes_rules_that_group_and_asks_for_what_is_missing() {
+        let store = MemStore::default();
+        let said = add_rule_from_form(&store, Trigger::Any, "06:55", "07:30", Choice::Lead("Kitchen, Office"), false).unwrap();
+        assert!(said.contains("between 06:55 and 07:30, lead a group with Kitchen and Office"), "{said}");
+        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Profile("Film"), true).unwrap();
+        add_rule_from_form(&store, Trigger::Music, "", "", Choice::Join("Den"), false).unwrap();
+        let lines: Vec<String> = store.load_auto().unwrap().rules.iter().map(|r| r.to_line()).collect();
+        assert_eq!(lines, ["any 06:55-07:30 +lead Kitchen, Office", "tv Film +regroup", "music +join Den"]);
+        assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Join("  "), false).unwrap_err().to_string().contains("name of the room"));
+        assert!(add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Join("Den"), false).unwrap_err().to_string().contains("loses the TV sound"));
+        assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Profile(""), false).unwrap_err().to_string().contains("Pick a profile"));
+    }
+
+    #[test]
+    fn the_form_makes_a_tv_rule_that_only_puts_the_room_back() {
+        let store = MemStore::default();
+        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, true).unwrap();
+        assert_eq!(store.load_auto().unwrap().rules[0].to_line(), "tv +regroup");
+        let e = add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, false).unwrap_err().to_string();
+        assert!(e.contains("Tick 'put the room back in the group it was in'"), "{e}");
+    }
+
+    #[test]
+    fn the_list_says_what_group_rules_do() {
+        let store = MemStore::default();
+        add(&store, &["any", "06:55-07:30", "+join", "Kitchen"]).unwrap();
+        let lines = list(&store.load_auto().unwrap(), None);
+        assert_eq!(lines, ["1. between 06:55 and 07:30, join the group of Kitchen"]);
+    }
+
+    #[test]
     fn rules_are_added_listed_and_removed_by_number() {
         let store = MemStore::default();
         let said = add(&store, &["tv", "22:00-07:00", "Late"]).unwrap();
@@ -1867,7 +2104,7 @@ mod tests {
             let mut auto = Auto::default();
             auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
             match store.load_note(ME).unwrap().expect("a note after the switch").job {
-                Job::Auto { before, wrote } => {
+                Job::Auto { before, wrote, .. } => {
                     assert!(before.contains(&(Setting::Sub, crate::domain::Value::Level(4))), "the sound from before: {before:?}");
                     assert!(wrote.contains(&(Setting::Sub, crate::domain::Value::Level(5))), "what we left in it: {wrote:?}");
                     assert!(!before.iter().any(|(s, _)| *s == Setting::Volume), "only what a switch touched");
