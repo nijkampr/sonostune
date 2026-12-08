@@ -144,6 +144,7 @@ window-shot-failed = screenshot failed: { $why }
 window-closing = Putting the sound back, then this window closes. It can take a few seconds.
 window-check-measuring = Check the volume, the sound settings and what was playing in the Sonos app.
 window-check-sound = Check the volume, bass, treble and the other sound settings in the Sonos app.
+window-check-restoring = Check the sound settings, groups and alarms of your rooms in the Sonos app, because a backup was being put back.
 window-quit-title = the speaker isn't back yet
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = Close anyway? { $check }
@@ -1195,6 +1196,22 @@ compare-need-two = { $count ->
 
 # { $name } is the name of a setting. { $command } is a command to type. Keep it exactly as it is.
 compare-only-trueplay = Comparing only works on Trueplay measurements for now, and one of these measured { $name }. Give two Trueplay files to compare, or measure Trueplay again. To look at one measurement on its own, run: { $command }
+
+# The software version of the speaker was not the same in two measurements. { $before } and { $after } are version names as the speaker gives them: keep them as they are.
+compare-software-changed = The speaker's software changed between these two measurements, from { $before } to { $after }. Part of the difference may come from the update and not from the room.
+
+# Said in the window when the speaker's software changed since the last measurement. { $before } and { $after } are version names as the speaker gives them: keep them as they are.
+update-changed = The speaker's software changed from { $before } to { $after } since you last measured. If the sound feels different, measure again and compare. Nothing plays until you say so.
+
+# Said before a measurement when the speaker's software changed since the last one. { $before } and { $after } are version names as the speaker gives them. { $command } is a command to type. Keep it exactly as it is.
+cli-measure-update = The speaker's software changed from { $before } to { $after } since you last measured. This measurement shows how it sounds now. To see what the update changed, run this afterwards: { $command }
+
+# Buttons under the message about a software update. The first opens the measure box (nothing plays yet), the second hides the message for this update.
+window-update-measure = measure again
+window-update-dismiss = ignore this update
+
+# Said under the software update message when the choice "ignore this update" could not be kept, so the message may come back. { $why } is the reason, ending in a full stop or not.
+update-dismiss-failed = Could not remember that you don't want this message, so it may show again. { $why }
 
 # Putting rooms together (src/app/grouping.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 group-say-which = say which room { $room } should join. Rooms: { $rooms }
@@ -3318,6 +3335,130 @@ announce-some-failed = Not everything went as planned. Read the lines above, the
 # { $var } is the name of an environment variable. Keep it exactly as it is.
 net-guard = The network is switched off because { $var } is set, so nothing was sent to any speaker. Remove it to use sonostune normally.
 
+## Back up the whole system and put it back (src/app/backup.rs)
+## { $command } is a command to type. Keep it exactly as it is.
+
+backup-not-ours = That file isn't a sonostune backup. Pick the file that { $command } made, or make a new backup with it.
+backup-newer = That backup was made by a newer sonostune. Update sonostune, then try again.
+backup-too-big = That file is too big to be a sonostune backup. Pick the right file, or make a new backup.
+backup-damaged-line = That backup file is damaged near line { $line }. Use another copy of it, or make a new backup.
+backup-cut-short = That backup file was cut short. Use another copy of it, or make a new backup.
+backup-file-exists = There is already a file called { $file }. Pick another name, or delete that file first.
+# { $why } is the reason from the computer, for example "disk full".
+backup-cant-write = Couldn't write { $file } ({ $why }). Check that the folder exists and that you can write in it, then try again.
+# { $why } is the reason from the computer, for example "no such file".
+backup-cant-read = Couldn't read { $file } ({ $why }). Check the name, then try again.
+backup-no-rooms = No room could be read, so there is nothing to back up. Check that the speakers are on and on this network, then try again.
+backup-room-unread = { $room } could not be read, so it is not in the backup. Check that it is on, then make the backup again.
+backup-groups-unread = The groups could not be read, so they are not in the backup. A restore leaves groups as they are.
+backup-profile-unread = The profile '{ $name }' could not be read, so it is not in the backup.
+backup-alarms-odd = Alarms that could not be read, or that have a schedule sonostune doesn't know, are left out of the backup: { $count }.
+backup-alarms-unread = The alarms could not be read, so they are not in the backup.
+backup-pins-unread = The pinned rooms could not be read, so they are not in the backup.
+backup-rules-unread = The automatic rules could not be read, so they are not in the backup.
+# { $command } is a command to type. Keep it exactly as it is.
+backup-saved = Saved { $file }: { $rooms } rooms, { $profiles } profiles and { $alarms } alarms. Put it back with: { $command }
+backup-some-missing = The backup was saved, but not everything could be read (see above). Fix that, then make a new backup.
+
+# One setting of one room. { $from } and { $to } are the old and the new value.
+backup-line-set = { $room }: { $name } from { $from } to { $to }
+# { $summary } is one alarm in words: its time, days, volume and room.
+backup-line-alarm = Add the alarm: { $summary }
+# { $summary } is one alarm in words. { $plays } is what it played, for example a playlist name.
+backup-line-alarm-chime = Add the alarm: { $summary }. It played { $plays }, which a backup doesn't keep, so it will play the Sonos chime. Set its music again in the Sonos app.
+backup-line-profile-add = Add the profile '{ $name }'
+backup-line-profile-replace = Replace the profile '{ $name }' with the saved one
+# { $rooms } is a list of room names.
+backup-line-pins = Pinned rooms become: { $rooms }
+backup-none = none
+# The rules themselves are listed under this line.
+backup-line-rules = Automatic rules: put back { $count } (you have { $old } now)
+# Said when the backup had automatic profiles on and they are off now. A restore never changes that switch.
+backup-rules-were-on = The backup had automatic profiles on. The switch is left as it is now. Turn them on yourself if you want them.
+backup-nothing-else-to-change = Nothing else is put back.
+backup-line-join = { $room } joins { $lead }
+backup-line-leave = { $room } leaves its group and plays on its own
+# { $settings } is a list of setting names.
+backup-left-out = { $room }: left out, because this room doesn't have them: { $settings }.
+backup-skip-gone = { $room }: not on the network now, so nothing is put back there. Switch it on, then run restore again.
+backup-skip-replaced = { $room }: a room with this name is there, but it is a different speaker, so nothing is put back there.
+# { $was } and { $now } are model names.
+backup-skip-model = { $room }: the backup is of a { $was }, but it is a { $now } now, so nothing is put back there.
+backup-skip-unreadable = { $room }: could not be read, so nothing is put back there. Check that it is on, then run restore again.
+backup-alarms-present = Alarms that are already there are left alone: { $count }.
+backup-alarm-unplaced = The alarm at { $time } in { $room } is not put back, because that room is not.
+backup-nothing-to-change = Everything is already as it is in the backup. Nothing to change.
+backup-no-tuning = Trueplay tuning is not part of a backup, because it can't be written back. If a room needs it, run Trueplay again in the Sonos app.
+backup-plays-unknown = other music
+backup-alarms-unchecked = The alarms could not be checked, so none are put back. Try again in a moment.
+backup-profile-unchecked = The profile '{ $name }' could not be checked, so it is left alone.
+backup-pins-unchecked = The pinned rooms could not be checked, so they are left alone.
+backup-rules-unchecked = The automatic rules could not be checked, so they are left alone.
+backup-groups-unchecked = { $room }: its group could not be checked, so it is left alone.
+backup-group-lead-missing = { $room }: the room it played with is not put back, so its group is left alone.
+backup-group-lead-moves = { $room }: its group is left alone for now, because { $lead } has to join another room first. Run restore again afterwards.
+
+backup-restored = Done. Changes written: { $count }.
+backup-room-changed = The rooms are not the ones the preview was made for. Run restore again to see what it would do now.
+# { $step } is one step in words. { $why } is what the speaker or the computer said.
+backup-step-failed = { $step } failed ({ $why })
+# { $step } is the step that failed, with the reason.
+backup-failed = Stopped halfway: { $step }.
+# { $steps } is a list of steps.
+backup-failed-put-back = Written, then put back as they were: { $steps }.
+# { $steps } is a list of steps.
+backup-failed-stuck = Written and not put back, so check these by hand: { $steps }.
+# { $steps } is a list of steps.
+backup-failed-not-done = Not tried: { $steps }.
+# { $command } is a command to type. Keep it exactly as it is.
+backup-failed-next = Fix the problem, then run { $command } again. What is already right is left alone.
+backup-and-more = and { $count } more
+backup-room-measuring = { $room } is being measured, so what it reads now may be temporary. Make the backup again when the measurement has ended.
+# { $room } is a room name.
+backup-room-announcing = { $room } is playing an announcement, so its volume and source may be temporary. Make the backup again when the announcement has ended.
+# A heading over the automatic rules you have now, which a restore replaces. The rule lines follow it.
+backup-detail-rules-now = Your rules now, which are replaced:
+# A heading over the automatic rules in the backup. The rule lines follow it.
+backup-detail-rules-from = Rules from the backup:
+# { $sets } is a list of settings with their values, from the profile you have now.
+backup-detail-sets-now = It has now: { $sets }.
+# { $sets } is a list of settings with their values, from the backup.
+backup-detail-sets = From the backup: { $sets }.
+backup-join-may-skip = A room is not joined to a room that is playing when you say yes, because joining would start sound there. It is named afterwards, with what to type to join it yourself.
+# { $command } is a command to type. Keep it exactly as it is.
+backup-nothing-restorable = None of the rooms in this backup can be used, so nothing was put back, not even the profiles and rules. Switch the speakers on and check that they are on this network (run { $command } to see them), then run restore again.
+backup-stopped = You stopped the restore.
+# Said when a measurement started while a restore was running. The speakers belong to the measurement then.
+backup-blocked = A measurement started, so the restore stopped. What was written is put back.
+# { $room } is a room that automatic profiles changed and have not put back yet.
+backup-rules-running = Automatic profiles have changed the sound of { $room } and have not put it back yet. Turn automatic profiles off, wait until the sound is back, then put the backup back.
+# { $command } is a command to type. Keep it exactly as it is.
+backup-join-skipped = { $room } was not joined to { $lead } because { $lead }'s group is playing, or the speakers could not say whether it is. Join it yourself with: { $command }
+
+cli-restore-ask = Put these back? Type yes to go ahead:
+cli-restore-cancelled = Nothing was changed.
+# { $why } is the reason from the computer.
+cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
+cli-restore-stopping = Stopping. What was written is being put back. If you press Ctrl-C again now, it waits until everything is put back, so the rooms are not left half changed.
+cli-restore-still-putting-back = Still putting things back. Please wait: leaving now would leave the rooms half changed.
+cli-backup-and-room = A backup covers every room, so --room can't be used with it. Leave it out.
+
+window-backup = Back up
+window-backup-tip = Save every room's settings, your profiles, alarms, pinned rooms and automatic rules in one file, in a folder you pick
+window-put-back = Put back
+window-put-back-tip = Put a backup file back. You see what would change first, and nothing changes until you say yes.
+window-backup-title = Pick the folder for the backup
+window-put-back-title = Pick a backup file
+window-restore-title = Put this back?
+window-restore-yes = Put back
+window-restore-no = Cancel
+window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.
+window-restore-closing = The window is closing, so nothing was put back. Wait for the window to close, then open it again and try then.
+window-restore-working = Putting the backup back. Please wait, it takes a few seconds.
+window-restore-blocks-measuring = A restore is running, so the measurement did not start. Wait until it ends, then try again.
+# { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).
+window-restore-rules-on = Nothing was put back. Automatic profiles are on, or still putting the sound back. Switch them off in the automatic profiles section until it says "{ $off }", wait a few seconds for the sound to come back, then try again.
+
 ## History of what played (src/domain/history.rs, src/app/history.rs)
 
 # What was played. { $shape } is a key the program picks: keep the keys. { $title }, { $artist } and { $album } come from the music. For radio, { $album } is the station's name.
@@ -3419,3 +3560,6 @@ announce-internal-room = Something went wrong while putting { $room } back. Chec
 announce-leader-missing = Couldn't find the room that leads the group of { $room }, so it did not hear the announcement. Try again in a moment.
 
 voice-stopped = Stopped before the message was ready. Nothing was played.
+
+# Said in the demo when a backup is asked for: the demo has no real rooms.
+demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
