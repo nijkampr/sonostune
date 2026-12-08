@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use super::http::{endpoint, status_code};
 use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, secret, speaker_ip};
 use crate::app::ports::{EventService, Events, Refused, Subscription, MAX_NOTICE};
+use crate::app::upnp_off::UpnpOff;
 use crate::R;
 
 /// What we ask the speaker for. It may give less.
@@ -211,6 +212,10 @@ fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, 
         }
     }
     let code = status_code(&buf);
+    // a speaker with its UPnP switch off turns every subscription away with a 403
+    if code == 403 {
+        return Err(Box::new(UpnpOff));
+    }
     if code != 200 {
         return Err(format!("{method} {path} answered HTTP {code}").into());
     }

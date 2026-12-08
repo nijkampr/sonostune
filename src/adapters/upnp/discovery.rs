@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use super::http::{get_within, is_local_address, soap_within, PORT, TOPOLOGY};
 use super::xml::{attr, elements, tag};
 use crate::app::ports::Network;
+use crate::app::upnp_off::{is_off, UpnpOff};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::R;
@@ -32,13 +33,18 @@ impl Network for UpnpNetwork {
         let answered = ssdp(Duration::from_secs(2))?;
         let end = Instant::now() + ASK_BUDGET;
         let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero());
+        let mut off = false;
         for addr in &answered {
             let Some(left) = left() else { break };
-            if let Ok(rooms) = rooms_within(addr, left.min(ASK_ONE)) {
-                if !rooms.is_empty() {
-                    return Ok(rooms);
-                }
+            match rooms_within(addr, left.min(ASK_ONE)) {
+                Ok(rooms) if !rooms.is_empty() => return Ok(rooms),
+                Err(e) => off |= is_off(&*e),
+                Ok(_) => {}
             }
+        }
+        // found, and it won't take a control call: not "no speaker", and not a room we could list
+        if off {
+            return Err(Box::new(UpnpOff));
         }
         // no room layout to go on: every speaker that answered, as itself
         let mut alone = Vec::new();
@@ -53,7 +59,10 @@ impl Network for UpnpNetwork {
 
     fn resolve(&self, address: &str) -> R<Player> {
         let own = describe(address)?;
-        let rooms = rooms(address).unwrap_or_default();
+        let rooms = match rooms(address) {
+            Err(e) if is_off(&*e) => return Err(e),
+            other => other.unwrap_or_default(),
+        };
         let main = rooms.iter().find(|p| p.uuid == own.uuid).or_else(|| rooms.iter().find(|p| p.room == own.room));
         Ok(main.cloned().unwrap_or(own))
     }

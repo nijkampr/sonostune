@@ -3,6 +3,7 @@
 use super::coded::{Code, Coded};
 use super::ports::{Network, Store};
 use super::rooms;
+use super::upnp_off::is_off;
 use crate::domain::player::{choose, looks_like_address, Choice};
 use crate::domain::Player;
 use crate::R;
@@ -52,7 +53,8 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         }
     };
     if let Some(w) = wanted.filter(|w| looks_like_address(w)) {
-        let p = net.resolve(w).map_err(|e| Coded::boxed(Code::NoSpeaker, no_answer(w, &e.to_string())))?;
+        // found, but its UPnP switch is off: that is its own message, not "no speaker answered"
+        let p = net.resolve(w).map_err(|e| if is_off(&*e) { e } else { Coded::boxed(Code::NoSpeaker, no_answer(w, &e.to_string())) })?;
         remember(&p);
         return Ok(Connected::Ready(p));
     }

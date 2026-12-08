@@ -132,6 +132,10 @@ impl Fake {
     fn unset(&self, k: &str) {
         self.store.lock().unwrap().remove(k);
     }
+    /// The Sonos app's UPnP switch, off: 403 with nothing in it for every control call and every SUBSCRIBE; the description still answers.
+    fn upnp_off(&self) {
+        self.set("upnp:off", "1");
+    }
 }
 
 /// The room layout the fake reports: itself as the main unit, with a sub and
@@ -288,6 +292,16 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     }
     let mut parts = line.split_whitespace();
     let (verb, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    // "UPnP off": a speaker with the switch off still describes itself, and turns away everything else
+    // with a 403 and nothing in it: every control call, every subscription, and the pictures
+    if store.lock().unwrap().contains_key("upnp:off") && !line.starts_with("GET /xml/device_description.xml") {
+        if verb == "SUBSCRIBE" || verb == "UNSUBSCRIBE" {
+            events.lock().unwrap().seen.push((verb.to_string(), path.to_string(), heads.clone()));
+        }
+        let mut w = conn;
+        let _ = w.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
     if verb == "SUBSCRIBE" || verb == "UNSUBSCRIBE" {
         let mut w = conn;
         let _ = w.write_all(subscribe(verb, path, &heads, events).as_bytes());
@@ -2863,4 +2877,110 @@ fn an_id_from_the_network_is_escaped_in_the_request() {
     let sent = seen.lock().unwrap().clone();
     assert!(sent.contains("<Source>A&lt;/Source&gt;&lt;evil/&gt;&amp;</Source>"), "{sent}");
     assert!(!sent.contains("<evil/>"), "{sent}");
+}
+
+/// The speaker's UPnP switch in the Sonos app is off: found, but every control call says 403.
+mod upnp_switch_off {
+    use super::*;
+    use sonostune::app::coded::{code_of, Code};
+    use sonostune::app::connect::connect;
+    use sonostune::app::live::RETRY;
+    use sonostune::app::ports::Store;
+    use sonostune::app::upnp_off::{is_off, UPNP_OFF};
+    use sonostune::ui::json;
+
+    /// The fake with the switch off, and the player it described before it was switched off.
+    fn off() -> (Fake, Player) {
+        let f = Fake::start();
+        let p = f.player();
+        f.upnp_off();
+        (f, p)
+    }
+
+    #[test]
+    fn it_is_still_found_and_describes_itself() {
+        let (f, p) = off();
+        assert_eq!(p.room, "Fake Room");
+        for (path, want) in [("/xml/device_description.xml", "HTTP/1.1 200"), ("/MediaRenderer/RenderingControl/Event", "HTTP/1.1 403")] {
+            let mut c = TcpStream::connect(&f.addr).unwrap();
+            write!(c, "GET {path} HTTP/1.1\r\nHOST: x\r\nConnection: close\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            c.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with(want), "{path}: {answer}");
+        }
+    }
+
+    #[test]
+    fn every_control_call_is_the_upnp_message_never_an_http_number() {
+        let (f, p) = off();
+        let sp = UpnpSpeaker::new(p);
+        for e in [sp.read().unwrap_err(), sp.pause().unwrap_err(), sp.now_playing().unwrap_err(), sp.write(sonostune::domain::Setting::Volume, sonostune::domain::Value::Level(20)).unwrap_err()] {
+            assert!(is_off(&*e), "{e}");
+            assert_eq!(e.to_string(), UPNP_OFF);
+            assert!(!e.to_string().contains("403") && !e.to_string().contains("HTTP"));
+        }
+        assert!(f.get("Volume") == "12", "nothing was changed");
+    }
+
+    #[test]
+    fn finding_it_by_address_gives_the_message_and_never_no_speaker_found() {
+        let (f, _) = off();
+        let e = UpnpNetwork.resolve(&f.addr).unwrap_err();
+        assert!(is_off(&*e), "{e}");
+        let dir = std::env::temp_dir().join(format!("sonostune-off-{}", std::process::id()));
+        let store = FileStore::at(dir.clone());
+        let e = connect(&UpnpNetwork, &store, Some(&f.addr)).unwrap_err();
+        assert_eq!(code_of(&*e), Code::UpnpOff);
+        assert!(!e.to_string().contains("no Sonos speaker answered") && !e.to_string().contains("could not find"), "{e}");
+        assert!(store.remembered().is_none(), "a speaker we can't use is not remembered");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_command_line_json_and_window_say_the_same_thing() {
+        let (_f, p) = off();
+        let e = UpnpSpeaker::new(p).read().unwrap_err();
+        // JSON: its own code, the first sentence as the message, the way to fix it as what to do
+        let v: serde_json::Value = serde_json::from_str(&json::error_from(code_of(&*e), &e.to_string())).unwrap();
+        assert_eq!(v["error"]["code"], "upnp_off");
+        assert!(v["error"]["message"].as_str().unwrap().contains("UPnP"));
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Sonos app"));
+        // the command line prints the message as it is
+        assert_eq!(format!("sonostune: {e}"), format!("sonostune: {UPNP_OFF}"));
+        // the window shows the text of the same error (checked in the window's own tests)
+    }
+
+    #[test]
+    fn a_refused_subscribe_is_asked_once_says_why_and_does_not_spin() {
+        let (f, _) = off();
+        let events: Arc<dyn Events> = Arc::new(UpnpEvents::new(&f.addr));
+        let mut w = Watcher::start(events, sonostune::app::live::SystemClock::new());
+        assert_eq!(w.take_note().as_deref(), Some(UPNP_OFF), "the cause, not the firewall line");
+        assert_eq!(w.take_note(), None);
+        assert_eq!(w.interval(Duration::from_secs(2)), Duration::from_secs(2), "reading every couple of seconds instead");
+        let asked = f.subs("SUBSCRIBE").len();
+        assert_eq!(asked, 1, "the first service was turned away and the second was not tried");
+        for _ in 0..3 {
+            assert!(!w.wait(Duration::from_millis(10)));
+        }
+        assert_eq!(f.subs("SUBSCRIBE").len(), asked, "no asking again within the minute ({RETRY:?})");
+    }
+
+    #[test]
+    fn switching_it_back_on_works_again_without_starting_over() {
+        let (f, p) = off();
+        let sp = UpnpSpeaker::new(p);
+        assert!(sp.read().is_err());
+        f.unset("upnp:off");
+        assert_eq!(sp.read().unwrap().volume, 12);
+    }
+
+    #[test]
+    fn an_ordinary_failure_is_not_the_switch() {
+        // one action failing on a speaker that is switched on is not the switch
+        let f = Fake::start();
+        f.set("fail:GetVolume", "1");
+        let e = f.speaker().read().unwrap_err();
+        assert!(!is_off(&*e), "{e}");
+    }
 }

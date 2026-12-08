@@ -440,14 +440,21 @@ pub fn main() {
         None | Some(Cmd::Window) => open_window(room),
         Some(cmd) => {
             if let Err(e) = run(cmd, room.as_deref()) {
-                eprintln!("sonostune: {e}");
-                if e.to_string() == NOT_FOUND {
-                    eprintln!("\nTo use an address: sonostune use 192.168.1.20");
-                }
+                eprintln!("{}", failure_lines(&*e));
                 std::process::exit(1);
             }
         }
     }
+}
+
+/// What a failed command says on screen: the message, and a way to name the speaker when none was found.
+/// A speaker that was found with its UPnP switch off is the opposite of "none found", so it gets no address tip.
+fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String {
+    let mut s = format!("sonostune: {e}");
+    if e.to_string() == NOT_FOUND {
+        s += "\n\nTo use an address: sonostune use 192.168.1.20";
+    }
+    s
 }
 
 #[cfg(feature = "gui")]
@@ -2107,6 +2114,36 @@ mod tests {
         assert!(ask_from("Replace the queue?", true, &mut "yes\n".as_bytes()).unwrap());
         assert!(!ask_from("Replace the queue?", true, &mut "n\n".as_bytes()).unwrap());
         assert!(!ask_from("Replace the queue?", true, &mut "".as_bytes()).unwrap(), "a closed input at a terminal is a no");
+    }
+
+    #[test]
+    fn a_speaker_with_upnp_off_gets_its_own_message_and_never_the_no_speaker_one() {
+        use crate::app::fakes::{FakeNet, FakeSpeaker};
+        use crate::app::ports::{Network, Speaker, Store};
+        let p = crate::domain::Player::new("192.0.2.49", "RINCON_FAKE", "Living Room");
+        let net = FakeNet::with_upnp_off(vec![p.clone()]);
+        let store = crate::app::fakes::MemStore::default();
+        // searching: found, and it won't take control calls
+        let e = connect(&net, &store, None).unwrap_err();
+        assert_eq!(code_of(&*e), Code::UpnpOff);
+        let said = failure_lines(&*e);
+        assert!(said.contains("UPnP") && said.contains("Sonos app") && said.contains("Sonos advises"), "{said}");
+        assert!(!said.contains("To use an address") && !said.contains("could not find"), "{said}");
+        // by address, and by name
+        for wanted in ["192.0.2.49", "Living Room"] {
+            let e = connect(&net, &store, Some(wanted)).unwrap_err();
+            assert_eq!(code_of(&*e), Code::UpnpOff, "{wanted}: {e}");
+        }
+        let e = net.find().unwrap_err();
+        assert_eq!(failure_lines(&*e), format!("sonostune: {}", crate::app::upnp_off::UPNP_OFF));
+        // a control call on a speaker that was already picked
+        let sp = FakeSpeaker::with_player(p);
+        sp.upnp_off(true);
+        let e = sp.read().unwrap_err();
+        assert_eq!(code_of(&*e), Code::UpnpOff);
+        assert!(store.remembered().is_none(), "nothing is remembered about a speaker we can't use");
+        // and the plain "none found" still has its tip
+        assert!(failure_lines(&*not_found()).contains("To use an address"));
     }
 
     #[test]

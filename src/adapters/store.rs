@@ -772,7 +772,7 @@ mod tests {
         // the biggest notice we accept (1 MiB), as the notice document, the raw text and the value of a part
         let big = "é".repeat(crate::app::ports::MAX_NOTICE / 2);
         let part = |name: &str| crate::domain::tuning::Field { name: name.into(), value: big.clone(), raw: big.clone() };
-        let t = Tuning { saved_unix: 5, raw: big.clone(), event: vec![part("RoomCalibrationCoefficients"), part("RoomCalibrationX")], status: vec![part("RoomCalibrationY")], ..Tuning::default() };
+        let t = Tuning { saved_unix: 5, names: big.clone(), event: vec![part("RoomCalibrationCoefficients"), part("RoomCalibrationX")], status: vec![part("RoomCalibrationY")], ..Tuning::default() };
         let store = temp_store("tuning-big");
         let path = store.save_tuning(&t).unwrap();
         let size = fs::metadata(&path).unwrap().len();

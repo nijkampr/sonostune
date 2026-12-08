@@ -4,8 +4,17 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **A clear message when the speaker's UPnP switch is off.** If the Sonos app has UPnP switched off (Account > Privacy & Security > UPnP), the speaker still shows up but turns away every command. Before, that ended as "GetVolume failed (HTTP 403)". Now the window and the command line say the speaker was found, that its UPnP setting is off, where to switch it on, and that Sonos advises leaving it off for security. Scripts get a new error code, `upnp_off`. The README has a section on what the switch is and what you give up.
+
+### Better
+
+- **Live updates say why they don't work** when UPnP is off, instead of blaming the firewall. The window keeps reading every few seconds and asks again once a minute.
+
 ### Fixed
 
+- **`tuning save` no longer keeps the whole notice from the speaker.** It keeps the tuning values and the names of what else the notice held, not the other values. Files from earlier versions still open, and the old notice text in them is ignored, but it is still in the file: delete those files (`sonostune paths` shows the folder) or save them again.
 - **The speaker is put back after a kill or a power cut.** Before a measurement (also with `--ungroup`) or an automatic profile switch changes your speaker, sonostune now writes a small note in the settings folder: what the speaker had, and what it set it to. When everything is back, the note is removed. If sonostune was killed halfway, the next start of any command or the window for that room reads the note and puts back only what still looks like ours. A volume you turned since, a source you started, a group you changed: left alone, and we say what we found. A note that is broken is reported and removed, and nothing is changed. If the speaker can't be reached, the note stays and nothing new starts for that room until it is dealt with.
 - **Automatic profiles remember the real "before" sound after a kill.** Before, a restart took the switched sound as the new "before", so the original sound was lost. Now the first thing a new run does is put the old sound back.
 

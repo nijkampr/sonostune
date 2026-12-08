@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::ports::{EventService, Events, Subscription};
+use super::upnp_off::{is_off, UPNP_OFF};
 
 /// How often to read while notices come in: only a safety net.
 pub const SAFETY: Duration = Duration::from_secs(10);
@@ -71,8 +72,11 @@ pub struct Watcher<C: Clock> {
     renew_at: Duration,
     /// Without a subscription: when to try again.
     retry_at: Option<Duration>,
-    /// The window has been told updates are slow; not again until live updates worked.
-    told: bool,
+    /// The window has been told updates are slow, and whether that was the UPnP switch; the same thing is not said
+    /// again until live updates worked (a different cause is).
+    told: Option<bool>,
+    /// The last subscribe was turned away because the speaker's UPnP switch is off.
+    off: bool,
     note: Option<String>,
 }
 
@@ -95,7 +99,8 @@ impl<C: Clock> Watcher<C> {
             renewed: Duration::ZERO,
             renew_at: Duration::ZERO,
             retry_at: None,
-            told: false,
+            told: None,
+            off: false,
             note: None,
         };
         w.subscribe();
@@ -113,7 +118,11 @@ impl<C: Clock> Watcher<C> {
                 self.retry_at = None;
                 self.sub = Some(sub);
             }
-            Err(_) => self.give_up(),
+            Err(e) => {
+                // the same 403 will answer every try: say what it is (once), and keep to the slow retry
+                self.off = is_off(&*e);
+                self.give_up();
+            }
         }
     }
 
@@ -130,8 +139,9 @@ impl<C: Clock> Watcher<C> {
             sub.shutdown();
         }
         self.retry_at = Some(self.clock.now() + RETRY);
-        if !self.cancel.load(Ordering::SeqCst) && !std::mem::replace(&mut self.told, true) {
-            self.note = Some(NO_LIVE.to_string());
+        let off = std::mem::take(&mut self.off);
+        if !self.cancel.load(Ordering::SeqCst) && self.told.replace(off) != Some(off) {
+            self.note = Some(if off { UPNP_OFF.to_string() } else { NO_LIVE.to_string() });
         }
     }
 
@@ -179,7 +189,7 @@ impl<C: Clock> Watcher<C> {
         };
         if got {
             self.heard = true;
-            self.told = false;
+            self.told = None;
         }
         self.upkeep();
         got
@@ -386,6 +396,40 @@ mod tests {
         assert_eq!(w.interval(FAST), FAST);
         assert!(!w.wait(NOW));
         assert_eq!(events.renews(), 0);
+    }
+
+    #[test]
+    fn a_403_on_subscribe_says_what_it_is_once_and_does_not_spin() {
+        let events = FakeEvents::new(secs(600));
+        events.upnp_off();
+        let clock = FakeClock::default();
+        let mut watcher = Watcher::start(Arc::new(events.clone()), clock.clone());
+        assert_eq!(watcher.take_note().as_deref(), Some(UPNP_OFF), "the real cause, not the firewall line");
+        assert_eq!(watcher.take_note(), None, "said once");
+        assert_eq!(watcher.interval(FAST), FAST, "back to asking every couple of seconds");
+        assert_eq!(events.subscribes().len(), 1);
+        // waiting again and again asks nothing new until the minute is up
+        for _ in 0..5 {
+            assert!(!watcher.wait(NOW));
+        }
+        assert_eq!(events.subscribes().len(), 1, "no hammering");
+        clock.advance(RETRY);
+        assert!(!watcher.wait(NOW));
+        assert_eq!(events.subscribes().len(), 2, "one more try a minute later");
+        assert_eq!(watcher.take_note(), None, "and still no repeat of the line");
+    }
+
+    #[test]
+    fn a_403_after_another_failure_still_explains_itself() {
+        let events = FakeEvents::new(secs(600));
+        events.refuse_subscribes(1);
+        let clock = FakeClock::default();
+        let mut w = Watcher::start(Arc::new(events.clone()), clock.clone());
+        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        events.upnp_off();
+        clock.advance(RETRY);
+        w.wait(NOW);
+        assert_eq!(w.take_note().as_deref(), Some(UPNP_OFF), "a different cause is said");
     }
 
     #[test]

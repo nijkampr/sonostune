@@ -22,6 +22,7 @@ pub mod recover;
 pub mod rooms;
 pub mod sleep;
 pub mod tuning;
+pub mod upnp_off;
 pub mod web;
 
 #[cfg(feature = "measure")]

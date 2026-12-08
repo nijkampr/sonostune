@@ -724,6 +724,23 @@ mod tests {
     }
 
     #[test]
+    fn a_speaker_with_upnp_off_is_its_own_error_code_with_the_way_to_fix_it() {
+        let net = FakeNet::with_upnp_off(vec![crate::domain::Player::new("192.0.2.49", "RINCON_FAKE", "Living Room")]);
+        let store = MemStore::default();
+        let sp = FakeSpeaker::new();
+        sp.upnp_off(true);
+        let errors: Vec<Box<dyn std::error::Error + Send + Sync>> =
+            vec![connect::connect(&net, &store, None).unwrap_err(), connect::connect(&net, &store, Some("192.0.2.49")).unwrap_err(), sp.read().unwrap_err()];
+        for e in errors {
+            let v = assert_error_object(&error_from(crate::app::coded::code_of(&*e), &e.to_string()));
+            assert_eq!(v["error"]["code"], "upnp_off");
+            assert!(v["error"]["message"].as_str().unwrap().contains("found") && v["error"]["message"].as_str().unwrap().contains("UPnP"), "{v}");
+            assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Sonos app"), "{v}");
+            assert_ne!(v["error"]["code"], "no_speaker");
+        }
+    }
+
+    #[test]
     fn a_failure_is_an_object_with_a_message_and_what_to_do() {
         assert_eq!(
             error(Code::Failed, "The speaker is asleep.", "Wake it up."),
