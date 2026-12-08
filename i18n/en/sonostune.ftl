@@ -171,6 +171,9 @@ window-leave-group-tip = Play on this room's own again.
 window-join = join...
 window-join-tip = Play together with another room.
 window-join-note = plays what that room plays. a soundbar on the tv loses the tv sound until it leaves the group and you press tv.
+window-move = move music...
+window-move-tip = Move what plays here to another room. It goes on there and stops here.
+window-move-note = the music, the place in it and the volume go along. a room that plays something or is in another group can't take it.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = tv input
@@ -1166,6 +1169,43 @@ group-leave-unsure = Couldn't be sure that { $room } left its group ({ $why }).
 group-now-alone = { $room } now plays on its own.
 group-still = { $room } still plays together with { $rooms }. Check the Sonos app, or run sonostune ungroup again.
 group-leave-unchecked = Asked { $room } to leave its group, but couldn't check the result. Check the Sonos app to be sure.
+
+# Moving the music to another room (src/app/move_music.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
+move-say-which = Say which room the music should move to. Rooms: { $rooms }
+move-itself = The music is in { $room } already. Pick another room, for example one of: { $rooms }
+# { $wanted } is the room name that was typed.
+move-no-other-room = There's no room called '{ $wanted }' here, and no other room to move the music to. Check that the other speakers are on and on the same Wi-Fi.
+move-cant-check = Couldn't check how { $room } is set up, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
+move-target-cant-check = Couldn't check { $other }, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
+# { $lead } is the room that leads the group. { $command } is a command to type: keep it exactly as it is.
+move-follows = { $room } plays together with { $lead }, so the music is { $lead }'s. Nothing was moved. Move it from there instead. Run: { $command }
+move-nothing = Nothing is playing in { $room }, so there is nothing to move. Start some music, then try again.
+move-tv = { $room } is playing the TV, and TV sound can't move to another room. Nothing was changed.
+move-line-in = { $room } is playing from its line-in, and that sound can't move to another room. Nothing was changed.
+# { $command } is a command to type: keep it exactly as it is.
+move-target-grouped = { $other } plays together with other rooms, so the music can't go there without breaking that group. Nothing was changed. Take { $other } out of its group first (in the window: leave group), or run: { $command }
+move-target-busy = { $other } is playing something already, and moving the music there would stop it. Nothing was changed. Stop it first, then try again.
+# { $why } is the reason from the speaker.
+move-failed-back = Couldn't move the music to { $other } ({ $why }). Both rooms are as they were.
+move-failed-stuck = Couldn't move the music to { $other } ({ $why }), and couldn't put the rooms back as they were. Check the Sonos app: look at { $other } first, to see whether it is still grouped with { $room } and how loud it is, then at { $room }.
+# { $other } and { $room } are room names. Said only when we turned { $other } down.
+move-turned-down = { $other } was turned down so it can't be louder than { $room }.
+# { $why } is the reason from the speaker.
+move-unknown = Asked { $room } to move the music to { $other }, but the speakers didn't say whether it worked ({ $why }). Nothing was put back, so we don't make it worse. Check the Sonos app: look at { $other } first, to see whether it plays the music, then at { $room }.
+move-layout-odd = the speakers report a group we didn't expect
+# { $other } is a room name.
+move-target-tv = { $other } is set to the TV or a line-in. Joining would take that sound away, and it doesn't come back by itself. Nothing was changed. Switch { $other } to something else in the Sonos app, then try again.
+# { $why } is the reason from the speaker. { $command } is a command to type: keep it exactly as it is.
+move-done-volume = The music moved from { $room } to { $other }, but { $other }'s volume didn't change ({ $why }). It plays at volume { $volume }. To set it, run: { $command }
+move-not-confirmed = the speakers didn't move the music
+# { $volume } is the volume of { $other } now, a number from 0 to 100.
+move-done = The music moved from { $room } to { $other }, at volume { $volume }.
+# { $other } is a room name.
+move-timed-out = The move didn't go through in time, so sonostune put the rooms back. If the music moved anyway, check { $other } first.
+# { $room } is a room name. Both end the message about the move.
+move-quiet = { $room } is quiet and plays on its own now.
+move-quiet-maybe = { $room } should be quiet and plays on its own now. If it still plays, press pause there.
+move-done-with = { $rooms } still plays together with { $other }.
 
 # Putting a group back after a measurement (src/app/regroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 regroup-cant-say = Couldn't work out how { $room } is grouped, so we can't put the group back afterwards. Check that it is on and on the same Wi-Fi, then try again.
