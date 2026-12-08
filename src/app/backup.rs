@@ -1489,7 +1489,7 @@ mod tests {
     fn a_room_that_is_being_measured_is_said() {
         use crate::domain::note::Note;
         let (l, k, store) = (living(), kitchen(), MemStore::default());
-        let measure = crate::domain::note::Measure { volume: 30, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let measure = crate::domain::note::Measure { volume: 30, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: "RINCON_L".into(), name: "Living room".into(), since: 1, job: crate::domain::note::Job::Measure(Box::new(measure)) }).unwrap();
         let taken = take(&[&l, &k], &l, &store, 1).unwrap();
         assert!(taken.problems.iter().any(|p| p.contains("is being measured")), "{:?}", taken.problems);

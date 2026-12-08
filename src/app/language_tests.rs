@@ -279,7 +279,7 @@ fn measuring_and_comparing_speak_the_language() {
         assert!(marked(&Change::parse(Setting::Light, None).unwrap_err()));
         let bar = crate::domain::State { caps: crate::domain::Capabilities { sub: false, ..Default::default() }, ..Default::default() };
         assert!(marked(&Change::levels(Setting::Sub, 0, 4).unwrap().refuse(&bar).unwrap()));
-        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
         let held = crate::domain::note::Note { room: "R".into(), name: "Den".into(), since: 1, job: crate::domain::note::Job::Measure(Box::new(note)) }.held();
         assert!(marked(&held), "{held}");
         assert!(wobble_lines().iter().all(|l| marked(l)));

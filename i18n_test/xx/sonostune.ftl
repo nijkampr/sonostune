@@ -79,6 +79,9 @@ recover-group-silent = xx: { $room } was not put back in its group, because noth
 # { $volume } is a number. { $name } is the name of the setting the measurement switched and { $value } what it was.
 recover-cannot-measure = xx: This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume } and { $name } was { $value }. Set them in the Sonos app.
 
+# { $volume } is a number. A test without a change, so no setting was switched.
+recover-cannot-measure-null = xx: This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume }. Set it in the Sonos app.
+
 recover-forget-busy = xx: A measurement or automatic profiles is running for { $room }, and it uses the note. Stop that first, then try again.
 recover-forget-none = xx: There is no note for { $room }. Nothing to forget.
 recover-forget-done = xx: Removed the note for { $room }.
@@ -492,6 +495,11 @@ window-measure-group-ask = xx: { $room } is grouped with { $others }, and the no
 window-measure-ungroup-box = xx: yes, take it out of the group and put it back after
 window-measure-force-box = xx: measure anyway
 window-measure-play = xx: play the noise
+window-measure-null = xx: test without a change
+window-measure-null-tip = xx: Plays the same noise but changes nothing. It shows from which frequency up a measurement here can be trusted. Nothing is saved.
+# { $name } is what the microphone is called.
+window-measure-mic = xx: Microphone: { $name }. Putting in or taking out a headset changes it.
+window-measure-explain-phone = xx: First { $quiet } seconds of listening to the quiet room, then about { $noise } seconds of pink noise (a steady hiss) at volume { $volume }. Hold the phone where you sit and keep sonostune on the screen: if you leave it, the noise stops and your speaker is put back. The setting you picked is switched underneath; the volume, that setting and what was playing go back afterwards.
 window-compare-title = xx: compare newest with
 window-compare-none = xx: none
 window-compare-room-only = xx: the room itself (Trueplay off)
@@ -1420,7 +1428,12 @@ measure-done-group = xx: The measurement is done, but the group is not back. { $
 # { $why } is a whole sentence saying what went wrong with the measurement.
 measure-also-speaker = xx: { $why } Also, the speaker is not back the way it was. { $fixes }
 measure-only-group = xx: { $why } { $fixes }
-measure-no-start = xx: The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.
+measure-no-start = xx: The speaker never started playing the test noise. Check that it is on and on the same network as this device, that your firewall lets sonostune share files, then try again.
+measure-cant-reach = xx: The speaker never asked for the test noise, so it can't reach this device. This often happens on a guest network, or when the router keeps devices apart from each other (look for "client isolation" or "AP isolation" in its settings). Join the same Wi-Fi network as the speaker, switch that setting off if there is one, then try again.
+measure-shown-same = xx: as it is
+# { $from } and { $to } are numbers of hertz: the ends of the trusted stretch. { $db } is the largest difference between repeats over it, in decibels.
+measure-null-trusted = xx: Nothing was changed, and the passes repeated steadily from { $from } Hz to { $to } Hz, within { $db } dB. In a real measurement, a change of more than that between those two frequencies can be trusted. Outside them, this microphone and this room are too noisy to tell. Your device may also smooth some changes out before sonostune hears them, so a small change can go unseen.
+measure-null-none = xx: The passes did not agree well enough anywhere to trust a result. Put the microphone where you sit, make the room quieter, and try again.
 
 ## Adapters: files, network, microphone, speaker, music servers and web
 
@@ -2968,6 +2981,9 @@ demo-measure-working = xx: Making up a measurement. Nothing plays and nothing li
 # Said when the demo's made-up measurement is stopped.
 demo-measure-stopped = xx: Stopped. Nothing was played. Press the button again to see the made-up result.
 
+# Said in the demo when a test without a change is asked for: the demo plays and listens to nothing.
+demo-no-null-test = xx: The demo plays no noise and has no microphone, so a test without a change has nothing to show. Use it on your own speaker.
+
 # Shown at the top of every screen of the demo window.
 window-demo-banner = xx: DEMO: a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
 # Said on the "no speaker found" screen, above the button that starts the demo.
@@ -3282,6 +3298,24 @@ window-restore-working = xx: Putting the backup back. Please wait, it takes a fe
 window-restore-blocks-measuring = xx: A restore is running, so the measurement did not start. Wait until it ends, then try again.
 # { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).
 window-restore-rules-on = xx: Automatic profiles are on, or still putting the sound back. Switch them off in the automatic profiles section until it says "{ $off }", wait a few seconds for the sound to come back, then press Put back again.
+
+## The phone's microphone (src/app/phone_mic.rs, #38)
+
+mic-phone-reason = xx: To measure the room, sonostune listens to the noise with your phone's microphone. It listens only while a measurement runs, and keeps no recording.
+mic-phone-allow = xx: allow the microphone
+mic-phone-denied = xx: You did not allow the microphone, so sonostune can't measure the room. Everything else still works. You can allow it now.
+mic-phone-blocked = xx: The microphone is switched off for sonostune, so it can't measure the room. Everything else still works. To switch it on: open the phone's Settings, then Apps, then sonostune, then Permissions, then Microphone, and choose "While using the app". Then come back here.
+mic-phone-open-settings = xx: open the settings
+mic-phone-waiting = xx: Waiting for your answer on the phone's screen.
+# { $kind } is a key the program picks: builtin, headset, usb or other. Keep the keys.
+mic-phone-kind = xx: { $kind ->
+    [builtin] the phone's own microphone
+    [headset] the microphone of your headset
+    [usb] a USB microphone
+   *[other] a microphone
+  }
+# { $what } is the kind of microphone and { $product } the name the phone gives it.
+mic-phone-named = xx: { $what } ({ $product })
 
 # Shown in the demo window where the favourites and the music servers would be.
 window-demo-no-music = xx: Favourites and music servers are not in the demo. Your own speaker has them.

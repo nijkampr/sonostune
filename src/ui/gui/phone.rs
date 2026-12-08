@@ -91,7 +91,7 @@ pub enum Part {
     Back,
     Eq,
     Modes,
-    /// The measurement, shown only while one runs: its stop button must stay in reach.
+    /// The measurement: the button that starts one (#38), and while one runs its stop button, which must stay in reach.
     Measurement,
     /// What was done last, or what went wrong.
     Status,
@@ -106,10 +106,10 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         return &[Measurement, Status];
     }
     match (screen, running.automatic, running.clock) {
-        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status],
-        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Undo, Status],
-        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Undo, Status],
-        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Undo, Status],
+        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Measurement, Undo, Status],
+        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Measurement, Undo, Status],
+        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Measurement, Undo, Status],
+        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Measurement, Undo, Status],
         (Screen::Sound, _, _) => &[Back, Eq, Modes, Status],
     }
 }
@@ -227,7 +227,7 @@ mod tests {
     fn the_room_screen_has_what_the_issue_lists_and_nothing_from_this_computer() {
         use Part::*;
         let idle = Running::default();
-        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status]);
+        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Measurement, Undo, Status]);
         // sound is one tap from now playing, and back is one tap from sound
         assert!(parts(Screen::Room, idle).contains(&SoundButton));
         assert_eq!(parts(Screen::Sound, idle), [Back, Eq, Modes, Status]);
@@ -237,7 +237,7 @@ mod tests {
     fn automatic_profiles_can_be_switched_off_while_they_are_on() {
         use Part::*;
         let auto = Running { measuring: false, automatic: true, clock: false };
-        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Undo, Status]);
+        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Measurement, Undo, Status]);
         // off: no switch on the phone, nothing to stop
         assert!(!parts(Screen::Room, Running::default()).contains(&Automatic));
         // the sound screen is only sound
@@ -248,9 +248,9 @@ mod tests {
     fn clock_rules_are_on_the_room_screen_only_where_the_phone_has_alarms() {
         use Part::*;
         let clock = Running { measuring: false, automatic: false, clock: true };
-        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Undo, Status]);
+        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Measurement, Undo, Status]);
         let both = Running { measuring: false, automatic: true, clock: true };
-        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Undo, Status]);
+        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Measurement, Undo, Status]);
         assert!(!parts(Screen::Room, Running::default()).contains(&Clock), "not on a computer");
         assert!(!parts(Screen::Sound, clock).contains(&Clock), "the sound screen is only sound");
     }
