@@ -15,6 +15,7 @@ pub mod library;
 pub mod musicserver;
 pub mod note;
 pub mod link;
+pub mod history;
 pub mod now;
 pub mod paused;
 pub mod player;

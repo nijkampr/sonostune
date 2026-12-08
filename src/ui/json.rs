@@ -190,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "restore", "watch", "check --watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "restore", "watch", "check --watch", "say", "serve", "paths", "recover", "history record", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -792,6 +792,41 @@ pub fn profiles(list: &[(String, bool)]) -> String {
         .map(|(name, saved)| Profile { name: name.clone(), saved: *saved, about: if *saved { None } else { crate::domain::profile::about(name) } })
         .collect();
     line(Profiles { profiles })
+}
+
+#[derive(Serialize)]
+struct HistoryItem {
+    /// Seconds since 1970 (UTC).
+    at: u64,
+    /// The same moment as text, UTC, like 2026-12-08T20:14:00Z.
+    time: String,
+    room: String,
+    /// queue, spotify, radio, file or stream.
+    source: String,
+    title: String,
+    artist: String,
+    /// For a radio station, the station's name.
+    album: String,
+}
+
+#[derive(Serialize)]
+struct History {
+    enabled: bool,
+    /// How many entries are kept, and how many of them match the words asked for.
+    kept: usize,
+    matching: usize,
+    /// Newest first.
+    entries: Vec<HistoryItem>,
+}
+
+/// `history`: what played, newest first.
+pub fn history(f: &crate::app::history::Found) -> String {
+    let entries = f
+        .entries
+        .iter()
+        .map(|e| HistoryItem { at: e.at, time: crate::domain::tuning::iso(e.at), room: e.room.clone(), source: e.source.clone(), title: e.title.clone(), artist: e.artist.clone(), album: e.album.clone() })
+        .collect();
+    line(History { enabled: f.enabled, kept: f.kept, matching: f.matching, entries })
 }
 
 #[derive(Serialize)]

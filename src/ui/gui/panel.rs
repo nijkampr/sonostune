@@ -24,6 +24,7 @@ use crate::i18n::msg;
 
 use super::alarms::Alarms;
 use super::favourites::Favourites;
+use super::history::History;
 use super::music::Music;
 use super::queue::QueuePanel;
 use super::phone::{self, Part, Shell};
@@ -479,6 +480,7 @@ pub struct Session {
     strip: Strip,
     alarms: Alarms,
     favourites: Favourites,
+    history: History,
     music: Music,
     queue_panel: QueuePanel,
     /// The speaker's notices: while it lives, the readers wake on them.
@@ -624,6 +626,7 @@ impl Session {
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let favourites = Favourites::start(ctx, sp.clone());
+        let history = History::start(ctx);
         let music = Music::start(ctx, sp.clone());
         let queue_panel = QueuePanel::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
@@ -936,6 +939,7 @@ impl Session {
             strip,
             alarms,
             favourites,
+            history,
             music,
             queue_panel,
             live,
@@ -1312,6 +1316,9 @@ impl Session {
         for m in self.favourites.drain() {
             self.status = Some(Status::action(m));
         }
+        for m in self.history.drain() {
+            self.status = Some(Status::action(m));
+        }
         for m in self.music.drain() {
             self.status = Some(Status::action(m));
         }
@@ -1446,6 +1453,10 @@ impl Session {
                 self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
                     self.status = Some(Status::action(m));
+                }
+                // the demo keeps nothing: its songs are made up
+                if !crate::adapters::demo::active() {
+                    self.history.ui(ui);
                 }
             });
             #[cfg(feature = "measure")]
