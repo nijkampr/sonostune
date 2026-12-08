@@ -124,6 +124,9 @@ pub struct Watch {
     /// The alarms that already climbed (or were found interrupting music) and the day they started on: an alarm climbs once
     /// a day, so music paused and started again within the window is left alone.
     done: Vec<(String, u32)>,
+    /// The room's volume and what plays, at the last look.
+    volume: Option<i64>,
+    uri: Option<String>,
     /// This look's alarms and clock; or the line that says why there are none (None for both: nothing to watch).
     seen: Option<Seen>,
     why_not: Option<String>,
@@ -224,9 +227,10 @@ fn ringing_now(watch: &Watch, uuid: &str) -> Option<(Soft, u32)> {
         .map(|(_, s, day)| (s.clone(), day))
 }
 
-/// One look at the room. When the music has just started, an alarm of this room is ringing by the speaker's clock and the
-/// room is at its start volume, the climb runs and its `Done` is returned. `log` gets the progress lines and what was not
-/// done, and why.
+/// One look at the room. An alarm of this room that is ringing by the speaker's clock climbs when the room is at its start
+/// volume and its start shows: the music has just started, or the music kept playing and the alarm took over (the volume
+/// went to its start volume since the last look, or what plays became the alarm's). `log` gets the progress lines and
+/// what was not done, and why.
 pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mut Watch, pace: &dyn Pace, log: &mut dyn FnMut(&str)) -> Option<Done> {
     observe(sp, ac, store, watch);
     let now = sp.now_playing().ok()?;
@@ -234,6 +238,10 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
     if now.state == Play::Busy {
         return None;
     }
+    // what the last look saw, to tell a change from a state that was already so
+    let volume_now = if watch.seen.is_some() { sp.room_volume(sp.player()).ok() } else { None };
+    let volume_before = std::mem::replace(&mut watch.volume, volume_now);
+    let uri_before = std::mem::replace(&mut watch.uri, Some(now.uri.clone()));
     let playing = now.state == Play::Playing;
     let before = watch.playing.replace(playing);
     if !playing {
@@ -244,32 +252,38 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
         watch.looking = LOOKS;
     }
     let room = clean_text(&sp.player().room);
-    if watch.looking == 0 {
-        // music that kept playing while an alarm started over it: nothing starts, so nothing climbs, and that is said once
-        if before == Some(true) {
-            if let Some((s, day)) = ringing_now(watch, &sp.player().uuid) {
-                if !watch.is_done(&s.id, day) && sp.room_volume(sp.player()).is_ok_and(|v| v == i64::from(soft::start_for(s.to))) {
-                    watch.mark_done(&s.id, day);
-                    log(&msg!("soft-log-interrupted", room = room.as_str()));
-                }
+    let (mine, day) = if watch.looking > 0 {
+        watch.looking -= 1;
+        match find(sp, watch, log) {
+            Found::Ready(s, day) => (s, day),
+            Found::NotYet => return None,
+            Found::No => {
+                watch.looking = 0;
+                return None;
             }
         }
-        return None;
-    }
-    watch.looking -= 1;
-    let (mine, day) = match find(sp, watch, log) {
-        Found::Ready(s, day) => (s, day),
-        Found::NotYet => return None,
-        Found::No => {
-            watch.looking = 0;
-            return None;
+    } else if before == Some(true) {
+        // the music kept playing: did an alarm take over?
+        match took_over(watch, &sp.player().uuid, volume_now, volume_before, uri_before.as_deref(), &now.uri) {
+            Over::Yes(s, day) => (s, day),
+            Over::No => return None,
+            Over::Unknown(s, day) => {
+                // it was already at the start volume before the alarm: nothing shows that the alarm rang, so it is left alone
+                // (and the alarm counts as seen, so a pause and a play inside the window don't climb either)
+                watch.mark_done(&s.id, day);
+                log(&msg!("soft-log-interrupted", room = room.as_str()));
+                return None;
+            }
         }
+    } else {
+        return None;
     };
     watch.looking = 0;
+    // tried once: a climb that could not start (another sonostune holds the room, say) is not tried at every look
+    watch.mark_done(&mine.id, day);
     let o = Opts { way: Way::In, length: mine.length, to: Some(i64::from(mine.to)) };
     match fade::fade(sp, store, &o, pace, log) {
         Ok(done) => {
-            watch.mark_done(&mine.id, day);
             log(&done.said);
             Some(done)
         }
@@ -277,6 +291,34 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
             log(&msg!("soft-log-not-run", room = room.as_str(), why = e.to_string()));
             None
         }
+    }
+}
+
+/// What a look at music that kept playing made of the alarm that is ringing.
+enum Over {
+    /// The alarm took over: its volume came since the last look, or what plays became the alarm's.
+    Yes(Soft, u32),
+    /// An alarm is ringing, the room is at its start volume, and it already was: nothing shows the alarm rang.
+    Unknown(Soft, u32),
+    /// No alarm is ringing that has not been seen, or the volume is not the start volume (yet).
+    No,
+}
+
+fn took_over(watch: &Watch, uuid: &str, volume: Option<i64>, before: Option<i64>, uri_before: Option<&str>, uri: &str) -> Over {
+    let Some((s, day)) = ringing_now(watch, uuid) else { return Over::No };
+    if watch.is_done(&s.id, day) {
+        return Over::No;
+    }
+    let start = i64::from(soft::start_for(s.to));
+    if volume != Some(start) {
+        return Over::No;
+    }
+    let plays_now = watch.seen.as_ref().and_then(|seen| seen.alarms.iter().find(|a| a.id == s.id)).is_some_and(|a| !uri.is_empty() && a.program_uri.trim() == uri.trim());
+    let source_changed = plays_now && uri_before.is_some_and(|u| u != uri);
+    match before {
+        Some(v) if v != start => Over::Yes(s, day),
+        _ if source_changed => Over::Yes(s, day),
+        _ => Over::Unknown(s, day),
     }
 }
 
@@ -525,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn a_volume_that_never_comes_is_left_alone_after_a_few_looks() {
+    fn a_volume_that_comes_after_the_looks_for_the_start_are_over_still_counts_inside_the_window() {
         let (sp, store) = room();
         sp.edit(|s| s.volume = 14);
         let (mut watch, mut lines) = (Watch::default(), Vec::new());
@@ -534,9 +576,10 @@ mod tests {
         for _ in 0..LOOKS {
             assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
         }
+        // the volume reaching the start volume later, inside the alarm's window, is the alarm's: that is a change since the last look
         sp.edit(|s| s.volume = START);
-        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none(), "too late: the person turned it down to this on purpose");
-        assert!(sp.volumes_written().is_empty());
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_some(), "{lines:?}");
+        assert_eq!(sp.state().volume, 30);
     }
 
     /// A room at the start volume with a Once alarm at 07:00 that climbs to 30, the clock at the given time, nothing playing.
@@ -625,31 +668,120 @@ mod tests {
         assert_eq!(sp.state().volume, 30);
     }
 
-    #[test]
-    fn an_alarm_that_starts_over_music_that_was_playing_does_not_climb_and_says_so_once() {
+    /// Music playing at 25 in a room whose alarm (07:00, start volume 10) has not rung yet, one look at 06:59.
+    fn playing_room(volume: i64) -> (FakeSpeaker, MemStore, Watch) {
         let (sp, store) = room();
         clock(&sp, 6, 59);
         set_state(&sp, Play::Playing);
-        sp.edit(|s| s.volume = 25);
-        let (mut watch, mut lines) = (Watch::default(), Vec::new());
-        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        sp.edit(|s| s.volume = volume);
+        let mut watch = Watch::default();
+        assert!(look(&sp, &store, &mut watch, &on, &mut Vec::new()).is_none());
+        (sp, store, watch)
+    }
+
+    #[test]
+    fn an_alarm_that_takes_over_music_that_was_playing_climbs_once() {
+        let (sp, store, mut watch) = playing_room(25);
+        let mut lines = Vec::new();
         // 07:00: the alarm takes over and sets its volume, and the music never stopped
         clock(&sp, 7, 0);
         sp.edit(|s| s.volume = START);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_some(), "{lines:?}");
+        assert_eq!(sp.state().volume, 30);
+        // once: another look does nothing, and neither does a pause and a play at the start volume inside the window
         assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
-        assert!(lines.iter().any(|l| l.contains("started in Fake Room while music was playing") && l.contains("left alone")), "{lines:?}");
-        assert!(sp.volumes_written().is_empty(), "no climb");
+        set_state(&sp, Play::Paused);
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        clock(&sp, 7, 3);
+        sp.edit(|s| s.volume = START);
+        set_state(&sp, Play::Playing);
+        let written = sp.volumes_written().len();
+        for _ in 0..=LOOKS {
+            assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        }
+        assert_eq!(sp.volumes_written().len(), written);
+    }
+
+    #[test]
+    fn an_alarm_that_takes_over_by_what_it_plays_climbs_even_when_the_volume_did_not_change() {
+        let (sp, store, mut watch) = playing_room(START);
+        let uri = sp.stored_alarms()[0].program_uri.clone();
+        let mut lines = Vec::new();
+        clock(&sp, 7, 0);
+        sp.set_now(NowPlaying { state: Play::Playing, uri, ..Default::default() });
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_some(), "{lines:?}");
+        assert_eq!(sp.state().volume, 30);
+        // music that is something else at the start volume is not an alarm
+        let (sp, store, mut watch) = playing_room(START);
+        clock(&sp, 7, 0);
+        sp.set_now(NowPlaying { state: Play::Playing, uri: "x-file-cifs://nas/song.flac".into(), ..Default::default() });
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+    }
+
+    #[test]
+    fn music_that_was_already_at_the_start_volume_before_the_window_does_not_climb_and_says_so() {
+        let (sp, store, mut watch) = playing_room(START);
+        let mut lines = Vec::new();
+        clock(&sp, 7, 0);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        assert!(lines.iter().any(|l| l.contains("could not tell that it rang") && l.contains("left the volume alone")), "{lines:?}");
+        assert!(sp.volumes_written().is_empty());
         let said = lines.len();
         assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
         assert_eq!(lines.len(), said, "said once");
-        // music at the start volume with no alarm ringing says nothing
-        let (sp, store) = room();
-        clock(&sp, 12, 0);
-        set_state(&sp, Play::Playing);
-        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        // and the alarm counts as seen: a resume at the start volume inside the window does not climb
+        set_state(&sp, Play::Paused);
         look(&sp, &store, &mut watch, &on, &mut lines);
+        clock(&sp, 7, 3);
+        set_state(&sp, Play::Playing);
+        for _ in 0..=LOOKS {
+            assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        }
+        assert!(sp.volumes_written().is_empty());
+        // music at the start volume with no alarm ringing says nothing
+        let (sp, store, mut watch) = playing_room(START);
+        clock(&sp, 12, 0);
+        let mut lines = Vec::new();
         look(&sp, &store, &mut watch, &on, &mut lines);
         assert!(lines.is_empty(), "{lines:?}");
+    }
+
+    #[test]
+    fn a_resume_at_the_start_volume_after_an_alarm_that_never_climbed_does_not_climb() {
+        // the alarm rang with another sonostune holding the room: the climb could not start
+        let (sp, store) = room();
+        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        set_state(&sp, Play::Playing);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        drop(held);
+        // paused and played again at the start volume, inside the window
+        set_state(&sp, Play::Paused);
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        clock(&sp, 7, 3);
+        set_state(&sp, Play::Playing);
+        for _ in 0..=LOOKS {
+            assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        }
+        assert!(sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn a_climb_that_could_not_start_says_the_real_reason_and_nothing_about_music_that_was_playing() {
+        let (sp, store, mut watch) = playing_room(25);
+        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        let mut lines = Vec::new();
+        clock(&sp, 7, 0);
+        sp.edit(|s| s.volume = START);
+        for _ in 0..3 {
+            assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        }
+        assert_eq!(lines.len(), 1, "said once: {lines:?}");
+        assert!(lines[0].contains("was not brought up") && lines[0].contains("Another sonostune"), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("could not tell")), "{lines:?}");
+        assert!(sp.volumes_written().is_empty());
+        drop(held);
     }
 
     #[test]
@@ -897,7 +1029,8 @@ mod tests {
         let mut lines = Vec::new();
         look(&sp, &store, &mut watch, &on, &mut lines);
         set_state(&sp, Play::Playing);
-        sp.fail_next_volume_reads(1);
+        // once for the look's own reading, once for the alarm's
+        sp.fail_next_volume_reads(2);
         assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
         assert!(lines.iter().any(|l| l.contains("Couldn't ask the speaker")), "{lines:?}");
     }

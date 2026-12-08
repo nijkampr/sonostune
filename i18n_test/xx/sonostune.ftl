@@ -3983,4 +3983,4 @@ soft-log-no-clock = xx: The speaker did not say what time it is, so sonostune ca
 # { $room } is a room name.
 sleep-fade-computer-slept = xx: This computer went to sleep while sonostune waited, so the fade did not start on time and there is no fade. The volume on { $room } was not changed. The sleep timer on the speaker is not affected by this.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
-soft-log-interrupted = xx: An alarm started in { $room } while music was playing, so the volume was left alone. Soft alarms only climb when the alarm starts the music.
+soft-log-interrupted = xx: An alarm started in { $room } while music was playing at the alarm's own volume, so sonostune could not tell that it rang and left the volume alone.
