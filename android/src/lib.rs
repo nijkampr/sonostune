@@ -64,6 +64,14 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(_env: EnvUnown
     sonostune::app::find::release_all();
 }
 
+/// MainActivity gives each press of the phone's volume keys here: 1 for up, -1 for down. It runs on the activity's
+/// own thread, so it only counts the press and wakes the window; nothing here touches the network. True when the
+/// window took the key, and Java then keeps the phone's own volume from changing.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKey<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>, direction: jni::sys::jint) -> jni::sys::jboolean {
+    sonostune::ui::gui::volume_key(direction)
+}
+
 // The two calls the foreground service makes (nl.itsrene.tune.Bridge). Each takes the speaker's address
 // and gives back one line of JSON. They do network work: call them off the main thread.
 

@@ -38,6 +38,24 @@ Choices made for this spike:
 - Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on
   Android need [#80] and a service that outlives the window (the spike below) before they are switched on.
 
+## Volume keys ([#37])
+
+While the window is open and shows a speaker, the phone's volume keys move the speaker, not the phone.
+
+- `MainActivity.dispatchKeyEvent` sees the key first (before the window and the system) and asks `Bridge.volumeKey`. `VolumeKeys.direction` says which way: 1 for up, -1 for down, 0 for any other key.
+- The Rust side (`src/ui/gui/keys.rs`) counts the press and wakes the window, on the activity's own thread, with no network. It answers true when the window took the key, and Java then returns true, so the phone's own volume does not change. The matching key up is taken too.
+- It answers false, and the phone's volume moves as always, when there is no speaker yet, the window is closing, or a measurement runs.
+- A held key repeats. Every repeat counts, and the window folds the presses into one change (volume has its own thread, one request at a time, last level wins).
+- An optional limit (switch under the slider, off by default, kept in `key_limit.txt` in the settings folder) stops the keys, and the window's plus button, going up past it. With a limit set, a press up asks the speaker how loud it is and sets a level (the limit at most), so a window that shows an old level cannot take the speaker past it. At or above the limit a press up does nothing: it never makes the speaker quieter. In a group the group stops where its loudest room reaches the limit. Down always works.
+- At most 3 presses are acted on per turn of the window.
+- If the thread that sends volume changes dies, the window starts it again once and reads the speaker again. If it dies a second time, volume changes stop for good: every attempt says so and the sliders stay where the speaker last said they were.
+- Keys with the screen off are [#39], not this.
+
+This uses `dispatchKeyEvent` and not `onKeyDown`: GameActivity's surface can take key events before `onKeyDown` runs, and `dispatchKeyEvent` is called first for every key. Not tried on a phone yet.
+
+[#37]: https://github.com/nijkampr/sonostune/issues/37
+[#39]: https://github.com/nijkampr/sonostune/issues/39
+
 ## When the window closes ([#102])
 
 The system destroys the window's activity when you swipe the app away, or when it needs the memory. The window library (winit) is not told about that, so before this fix the Rust side kept running its loop and logged an error each turn ("Attempting to swap input buffers after GameActivity was destroyed").
@@ -196,7 +214,7 @@ repository root do not touch this folder.
 
 A home screen widget and a quick settings tile for the **favourite room**, which is the room last used: the one the window keeps in the settings folder (`speaker`, next to `house`). Pick a room in the window once and both follow it. They work with the window closed.
 
-- **The Rust side.** `favourite` in `src/bridge.rs` takes the settings folder and one word: `now`, `status`, `toggle`, `louder`, `quieter`, `night` or `speech`. It answers with the same JSON as `now --json`, `status --json` or a change. The logic is `src/app/favourite.rs` (the use case) with `playback::toggle`, `volume::step` and `control::toggle`, all tested against the in-memory speaker and the fake speaker. A step is 2 points, stops at 0 and 100 and writes nothing there. A volume step also has a TODO: the key limit of [#37] (PR #113) is not on main yet, so a step does not respect it.
+- **The Rust side.** `favourite` in `src/bridge.rs` takes the settings folder and one word: `now`, `status`, `toggle`, `louder`, `quieter`, `night` or `speech`. It answers with the same JSON as `now --json`, `status --json` or a change. The logic is `src/app/favourite.rs` (the use case) with `playback::toggle`, `volume::step` and `control::toggle`, all tested against the in-memory speaker and the fake speaker. A press is 2 points, done by the speaker (`volume::step`, the relative call from [#37]) for the whole group when the room is in one. It respects the key limit from [#37] (read from the settings folder): up never passes it and never lowers the volume, a press at the limit changes nothing and says so, down always works.
 - **Which process.** The widget's receiver, the tile and the service its buttons start all run in the `:player` process, so a window that closes (and ends its process with `_exit`) never cuts a tap short. That process does not run `android_main`, so Java passes the settings folder (`getFilesDir()/sonostune`) on every call. It only reads the file: the window's process is still the only one that saves the speaker.
 - **The widget** (`FavouriteWidget.java`, `res/layout/widget_favourite.xml`). Its buttons are `PendingIntent.getForegroundService` to `PlayerService` with the action `nl.itsrene.tune.FAVOURITE` and the word in an extra: a tap on a widget may start a foreground service (`mediaPlayback`), and the service is not exported, so no other app can press the buttons. The service posts its notification first (Android wants it within seconds), runs the call on its worker thread, draws the widget again, and ends by itself when the window had not started it. There is no update timer (`updatePeriodMillis` is 0): it reads when added and after a tap, so nothing wakes the phone's Wi-Fi in doze. Night sound and speech show when `now` says the source is the TV and `status` has both fields.
 - **The tile** (`FavouriteTile.java`). A tile may not start a foreground service, so a tap is a short background call on a worker thread: `toggle`, then a read. The tile reads when the panel opens. It logs `tile: toggle took N ms` (tag `sonostune`) so the time is on record. The emulator test taps it with `cmd statusbar click-tile`.
@@ -207,7 +225,7 @@ Check on a phone (write pass or fail on [#40]):
 
 1. Pick a room in the app, then swipe the app away. Add the widget (long press the home screen, Widgets, sonostune room). It shows the room and what plays within a few seconds.
 2. **Play** or **Pause** on the widget starts and stops the room. The button's label changes.
-3. **Louder** and **Quieter** move the volume by 2 points. At 0 and at 100 the line under the title says it is already there.
+3. **Louder** and **Quieter** move the volume by 2 points. With a limit set for the volume keys (in the window, under the volume slider), **Louder** stops at it and the line under the title says so.
 4. While the room plays the TV: the widget shows **Night sound** and **Speech**, and a tap flips each one and the label follows. Start music instead: they are gone, and a room without a TV input never shows them.
 5. Edit the quick settings and add the sonostune tile. Pull the panel down: the tile shows the room's name and is on while it plays. Tap it: the room pauses within a second or two. Tap again: it plays. Write down if it ever feels slow.
 6. With the app closed and the phone locked for a while, tap the widget and the tile again.

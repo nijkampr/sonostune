@@ -8,6 +8,7 @@
 mod alarms;
 mod check;
 mod favourites;
+mod keys;
 mod music;
 mod panel;
 mod phone;
@@ -47,6 +48,12 @@ use theme::{big, mono, mono_sized, primary, toggle, ACCENT, INK, INK_2, LINE, PA
 
 pub fn run(room: Option<String>) -> R<()> {
     run_with(room, native_options())
+}
+
+/// The phone's volume key was pressed (the activity calls this from its own thread): positive for up, negative
+/// for down. True when the window took it and the phone's own volume must stay as it is.
+pub fn volume_key(direction: i32) -> bool {
+    keys::press(direction)
 }
 
 /// How many activities the system has destroyed in this process. The Java side adds one in `onDestroy`.

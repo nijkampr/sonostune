@@ -453,7 +453,7 @@ A window narrower than 600 points shows one screen at a time instead of the whol
 
 The Android test build has a home screen widget and a tile for the quick settings. Both are for your **favourite room**, which is the room you used last in the app. Pick a room in the app once and they follow it from then on.
 
-- **The widget** shows the room's name and what plays, with **Play** or **Pause**, **Quieter** and **Louder** (two points a press). When the room plays the TV it also has **Night sound** and **Speech** switches. Rooms that don't play the TV don't show them. Tap the room's name to read the speaker again.
+- **The widget** shows the room's name and what plays, with **Play** or **Pause**, **Quieter** and **Louder** (two points a press; **Louder** stops at the limit you set for the phone's volume keys). When the room plays the TV it also has **Night sound** and **Speech** switches. Rooms that don't play the TV don't show them. Tap the room's name to read the speaker again.
 - **The tile** plays or pauses the room. It is greyed out when there is nothing to press, for example on the TV input, and says why.
 - Both work after you closed the app. They read the speaker when you add the widget or open the quick settings, and when you tap. They never check on a timer.
 - Before you have picked a room, or when the speaker has moved to another address, they say so and ask you to open sonostune once.
@@ -496,6 +496,12 @@ In the window, a line under the room name shows who the room plays together with
 If we can't tell whether the room is grouped (the speaker doesn't answer the question), `volume` sets this room only, as it always did.
 
 The window shows the group in the volume section: the big slider is the whole group, each room has a slider under it, and **same level for every room** puts all of them at the level of the big slider. A room on its own shows one slider, as before.
+
+**Fast volume.** The volume slider follows your finger. The window sends the speaker one request at a time and only the last level counts, so a quick drag does not queue up behind a slow speaker. The number shows the new level at once. If the speaker ends up somewhere else (it has a volume limit, or someone used the Sonos app), the slider moves to where it really is. A drag is still one undo step.
+
+Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
+
+On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
 
 ## Switching profiles by itself
 

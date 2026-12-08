@@ -11,7 +11,7 @@ use crate::R;
 /// Keep the sound from before a change as this room's undo step. With no sound (the read failed) or no
 /// way to save it, the room has no step at all: an older one would also undo an earlier change, which
 /// is not what `undo` promises. A step full of values we never read would be worse.
-fn keep_undo(store: &dyn Store, room: &str, before: Option<&Sound>) {
+pub(super) fn keep_undo(store: &dyn Store, room: &str, before: Option<&Sound>) {
     // a room has a sound step or a group volume step, whichever change came last
     store.clear_group_undo(room);
     if !before.is_some_and(|s| store.save_undo(room, s).is_ok()) {

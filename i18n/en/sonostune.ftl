@@ -202,6 +202,11 @@ window-section-volume-group = volume, whole group
 window-volume-each-room = each room
 window-level-all = same level for every room
 window-level-all-tip = Put every room of the group at the level of the slider above.
+window-volume-down = Volume down
+window-volume-up = Volume up
+window-keys-limit = limit the volume keys
+window-keys-limit-tip = The phone's volume keys will not take the volume above this level. Off means no limit.
+window-keys-at-limit = The volume keys stop at { $limit }. Turn the limit up or off under the volume slider to go louder.
 window-volume-this-room-only = Couldn't read every room of the group right now, so this slider sets only this room. Try again in a moment.
 window-section-eq = eq
 window-eq-flat = 0 = flat
@@ -828,6 +833,10 @@ control-partly = { $partly }: { $failed }. { $then }
 ## Volume of a group of rooms
 
 # { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
+volume-at-key-limit = volume stays at { $limit }, the most the volume keys may take it to
+volume-still-moving = The volume is still being set. Wait a moment and try again.
+volume-restarted = Volume changes hit a problem and were started again. Try once more.
+volume-stopped = Volume changes stopped working. Close the window and open it again.
 volume-group-set = volume -> { $volume } for the whole group ({ $rooms }), each room keeps its balance
 volume-level-all-done = volume -> { $volume } in every room of the group ({ $rooms })
 volume-level-all-partly = Not every room is at volume { $volume } yet
@@ -2617,9 +2626,6 @@ widget-no-speaker = No room picked yet. Open sonostune once and pick a room, the
 
 # The widget sent a command this version doesn't know. A bug, so the advice is to update.
 widget-unknown-command = The widget asked for something sonostune doesn't know. Update sonostune and try again.
-
-# { $volume } is the level, 0 to 100. Said when a volume button is pressed at the top or the bottom.
-volume-step-at-limit = volume is already { $volume }
 
 # { $name } is the name of a setting, for example "volume".
 control-cant-toggle = { $name } has no on and off switch to flip.

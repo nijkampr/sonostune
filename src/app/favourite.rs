@@ -5,7 +5,9 @@
 
 use super::coded::{Code, Coded};
 use super::ports::{Network, Speaker, Store};
-use super::{control, playback, volume};
+use super::fast_volume::{key_request, Want};
+use super::volume::{self, Way};
+use super::{control, playback};
 use crate::domain::{NowPlaying, Player, Setting, State};
 use crate::i18n::msg;
 use crate::R;
@@ -58,14 +60,33 @@ pub fn kept(store: &dyn Store, net: &dyn Network) -> R<Player> {
     net.resolve(last.address.trim())
 }
 
+/// How far one press of Louder or Quieter moves the volume, on the 0 to 100 scale.
+pub const STEP: i64 = 2;
+
+/// One press of a volume button, held to the limit for the phone's volume keys (#37) when one is set: going up never passes
+/// it and never lowers the volume, going down always works. A press at the limit changes nothing and says so. The whole group
+/// moves when the room plays in one. The speaker does the adding, so it goes from where the volume is now.
+fn press_volume(sp: &dyn Speaker, store: &dyn Store, delta: i64) -> R<String> {
+    let level = match volume::levels(sp) {
+        Some(l) => l.group,
+        None => sp.read()?.volume,
+    };
+    let limit = store.load_key_limit();
+    match key_request(level, delta, limit) {
+        None => Ok(msg!("window-keys-at-limit", limit = limit.unwrap_or(100))),
+        Some(Want::Level(to)) => volume::set(sp, store, to, Way::Group, false),
+        Some(Want::Shift(by)) => volume::step(sp, store, by, Way::Group, false),
+    }
+}
+
 /// Run one command on the room's speaker. A change is never undoable: a button press is not an edit.
 pub fn run(sp: &dyn Speaker, store: &dyn Store, command: Command) -> R<Answer> {
     Ok(match command {
         Command::Now => Answer::Now(playback::now(sp, None)?),
         Command::Status => Answer::Status(sp.read()?),
         Command::Toggle => Answer::Done(playback::toggle(sp, None)?),
-        Command::Louder => Answer::Done(volume::step(sp, store, volume::STEP)?),
-        Command::Quieter => Answer::Done(volume::step(sp, store, -volume::STEP)?),
+        Command::Louder => Answer::Done(press_volume(sp, store, STEP)?),
+        Command::Quieter => Answer::Done(press_volume(sp, store, -STEP)?),
         Command::Night => Answer::Done(control::toggle(sp, store, Setting::Night)?),
         Command::Speech => Answer::Done(control::toggle(sp, store, Setting::Speech)?),
     })
@@ -131,12 +152,52 @@ mod tests {
         run(&sp, &store, Command::Louder).unwrap();
         run(&sp, &store, Command::Louder).unwrap();
         run(&sp, &store, Command::Quieter).unwrap();
-        assert_eq!(sp.state().volume, 12 + volume::STEP);
+        assert_eq!(sp.state().volume, 12 + STEP);
         run(&sp, &store, Command::Night).unwrap();
         run(&sp, &store, Command::Speech).unwrap();
         assert!(sp.state().night);
         assert_eq!(sp.state().speech, Speech::High);
         assert_eq!(code_of(&*control::undo(&sp, &store).unwrap_err()), Code::NothingToUndo);
+    }
+
+    #[test]
+    fn a_volume_press_moves_by_a_step_and_never_past_the_key_limit_going_up() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        run(&sp, &store, Command::Louder).unwrap();
+        assert_eq!(sp.state().volume, 12 + STEP);
+        run(&sp, &store, Command::Quieter).unwrap();
+        run(&sp, &store, Command::Quieter).unwrap();
+        assert_eq!(sp.state().volume, 12 - STEP);
+        // a limit of 13: from 10 a press up goes to 12, the next to 13 and no further, and a press at the limit writes nothing
+        store.save_key_limit(Some(13)).unwrap();
+        sp.edit(|s| s.volume = 10);
+        run(&sp, &store, Command::Louder).unwrap();
+        assert_eq!(sp.state().volume, 12);
+        run(&sp, &store, Command::Louder).unwrap();
+        assert_eq!(sp.state().volume, 13, "stops at the limit, not past it");
+        let writes = sp.writes().len();
+        let said = match run(&sp, &store, Command::Louder).unwrap() {
+            Answer::Done(said) => said,
+            _ => panic!("a press says what it did"),
+        };
+        assert!(said.contains("13"), "{said}");
+        assert_eq!(sp.writes().len(), writes, "nothing was sent at the limit");
+        // above the limit a press up never lowers the volume, and down always works
+        sp.edit(|s| s.volume = 40);
+        run(&sp, &store, Command::Louder).unwrap();
+        assert_eq!(sp.state().volume, 40);
+        run(&sp, &store, Command::Quieter).unwrap();
+        assert_eq!(sp.state().volume, 40 - STEP);
+    }
+
+    #[test]
+    fn a_volume_press_in_a_group_moves_the_whole_group() {
+        let rooms = ["Kitchen", "Den", "Living"].map(|n| Player { address: format!("192.0.2.{}", n.len()), uuid: format!("RINCON_{}", n.to_uppercase()), room: n.into() });
+        let (sp, store) = (FakeSpeaker::with_player(rooms[0].clone()), MemStore::default());
+        sp.group_at(&rooms[1], &[(&rooms[0], 10), (&rooms[1], 20), (&rooms[2], 30)]);
+        run(&sp, &store, Command::Louder).unwrap();
+        assert_eq!(sp.group_log(), ["snapshot RINCON_DEN", "step RINCON_DEN +2"], "the lead, never the room we asked");
+        assert_eq!(code_of(&*control::undo(&sp, &store).unwrap_err()), Code::NothingToUndo, "a press is not an edit");
     }
 
     #[test]
