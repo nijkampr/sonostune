@@ -93,6 +93,16 @@ If nothing is found, check these:
 
 ---
 
+### If the speaker is found but sonostune says UPnP is off
+
+**What it is.** UPnP is how programs on your home network talk to a Sonos speaker. sonostune uses it for everything: volume, sound settings, playing files, live updates. The Sonos app has a switch for it: **Account > Privacy & Security > UPnP**.
+
+**What Sonos advises.** Sonos security advisory [SSA-2025-0002](https://www.sonos.com/en-us/security-advisory-2025-0002) (25 August 2025) tells owners to switch UPnP off, because anything on your network can then send the speaker commands. Switching it off is the safer choice. It also means apps that control the speaker over your own network, like sonostune, stop working.
+
+**What happens with it off.** The speaker still shows up and still says who it is, but it turns away every command and every request for live updates (HTTP 403, with nothing in it). sonostune says so in those words: the speaker was found, its UPnP setting is off, and where to switch it on. It never says "no speaker found" for this. In scripts the error `code` is `upnp_off`. In the window, live updates fall back to reading every few seconds and say why, and ask again once a minute.
+
+**What to do.** Switch UPnP on in the Sonos app, use sonostune, and switch it off again afterwards if you prefer. That choice is yours. sonostune never changes the switch, and can't: it has no way in while it is off.
+
 ### If sonostune can't find your speaker
 
 - Check the speaker is on, and that this computer is on the same Wi-Fi or cable network. A guest network or a VPN keeps them apart.
@@ -459,7 +469,7 @@ tv Film
 
 `sonostune tuning save` asks the speaker what room tuning it holds (what Trueplay made) and keeps a copy in a file in your settings folder, in a `tuning` folder, named with the date and time. `sonostune tuning show FILE` prints a saved file in a readable way. `sonostune paths` shows the folder.
 
-**It changes nothing on the speaker.** It asks for the speaker's notices about the sound settings, waits up to 5 seconds for the first one, asks once for the Trueplay status, and writes what came back, exactly as the speaker sent it. The room, the model, the software version and the time go in the file too. It says where the file went and one line about it: whether a calibration ID came, how many characters the coefficients have, and the mode.
+**It changes nothing on the speaker.** It asks for the speaker's notices about the sound settings, waits up to 5 seconds for the first one, asks once for the Trueplay status, and writes the tuning values exactly as the speaker sent them. Nothing else from the notice is kept, only the names of what it held, because a notice can carry more than tuning. The room, the model, the software version and the time go in the file too. It says where the file went and one line about it: whether a calibration ID came, how many characters the coefficients have, and the mode.
 
 ```
 sonostune tuning save
@@ -467,6 +477,8 @@ sonostune tuning show "$HOME/Library/Application Support/sonostune/tuning/tuning
 ```
 
 The values are kept in two forms, as read and exactly as the speaker wrote them, so a copy can go back to the speaker byte for byte later. If the speaker leaves out one of the ID, the coefficients or the mode, or sends something we can't read, the command says so and still saves what it got. "none reported" in the summary means the speaker didn't send that value. A notice bigger than 1 MiB, or one that isn't text, is refused with a request to report it on #51.
+
+**Files from 0.3.0 and earlier** still hold the whole notice. Delete them (`sonostune paths` shows the folder) or save them again.
 
 If no notice comes, nothing is saved. Allow incoming connections for sonostune (on a Mac: System Settings, Network, Firewall) and try again, the same as for [live updates](#live-updates).
 
@@ -507,6 +519,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `nothing_to_undo` | This room has no undo step |
 | `undo_unreadable` | The undo file for this room can't be read |
 | `speaker_said_no` | The speaker or a music server refused the request |
+| `upnp_off` | The speaker was found, but its UPnP switch in the Sonos app is off. See [the UPnP switch](#if-the-speaker-is-found-but-sonostune-says-upnp-is-off) |
 | `usage` | The command line can't be read (exit code 2), or `--json` was given no command |
 | `not_for_json` | `--json` with a command that has no JSON answer |
 | `bug` | sonostune stopped because of a bug |
@@ -604,6 +617,7 @@ $ sonostune --json compare
 - **Music from a NAS or media server.** Browse a music server on your network and put an album or a song on the speaker, from the command line and the window, with nothing to sign in to ([#46](https://github.com/nijkampr/sonostune/issues/46)).
 - **Pin rooms.** `sonostune pin Kitchen` puts a room at the top of the list, in the order you pinned them; the rest follow from A to Z. `unpin` takes it off. The window's room picker has a **pin** button next to each room, and `--json rooms` has a `pinned` field ([#49](https://github.com/nijkampr/sonostune/issues/49)). A pinned room that is switched off stays pinned and shows up again when it is back.
 - **Safer on the network.** The file server only answers the speaker, with one time limit for each request. Searching uses every network connection and only trusts addresses on your own network. Album art only comes from the speaker. An answer that is cut off is an error, and the "can't find a speaker" message has Mac, Windows and Linux steps ([#72](https://github.com/nijkampr/sonostune/issues/72)).
+- **Say so when UPnP is switched off.** A speaker that is found but has the UPnP switch off gets its own message in the window and on the command line, with its own `upnp_off` code in `--json`. The README explains the switch and what Sonos advises ([#81](https://github.com/nijkampr/sonostune/issues/81)).
 
 **Next**
 
@@ -663,7 +677,7 @@ cargo test --all-features
 ```
 
 - **The use cases** run against in-memory stand-ins for the speaker, the microphone and the settings folder. That covers undo, profiles, hidden hardware, picking a room, and every way a measurement can end: finished, stopped halfway, failed halfway, a crash inside, a silent microphone. Each one has to leave the speaker the way it found it.
-- **A fake Sonos speaker** (`tests/fake_device.rs`) runs on your own computer and speaks enough UPnP to stand in for a real one. It sends half its answers chunked and can be told to fail a single call. It checks that a missing setting is hidden, that a setting that fails to read fails the whole read (so undo never writes a value it never read), and that nonsense from the speaker is refused instead of read as 0.
+- **A fake Sonos speaker** (`tests/fake_device.rs`) runs on your own computer and speaks enough UPnP to stand in for a real one. It sends half its answers chunked and can be told to fail a single call, or to act like a speaker with its UPnP switch off (403 with nothing in it for every control call and subscription, while the description still answers). It checks that a missing setting is hidden, that a setting that fails to read fails the whole read (so undo never writes a value it never read), and that nonsense from the speaker is refused instead of read as 0.
 - **The file server** (`tests/streamer.rs`) over real sockets: never chunked, exact byte ranges, the right errors for other paths and methods, and the port freed when it stops.
 
 None of the tests touch a real speaker or your real settings folder.

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use super::upnp_off::is_off;
 use super::ports::{EventService, Events, Refused, RoomTuning, Subscription, TuningStore, MAX_NOTICE};
 use crate::domain::tuning::Tuning;
 use crate::R;
@@ -54,7 +55,7 @@ pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningSto
     let sub = Goodbye(
         events
             .subscribe(&[EventService::Rendering], &AtomicBool::new(false))
-            .map_err(|e| format!("couldn't ask the speaker for its notices: {e}. {ALLOW}"))?,
+            .map_err(|e| if is_off(&*e) { e } else { format!("couldn't ask the speaker for its notices: {e}. {ALLOW}").into() })?,
     );
     let Ok(body) = sub.0.bodies().recv_timeout(wait) else {
         // a notice that came but couldn't be kept is not a firewall problem
@@ -69,7 +70,7 @@ pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningSto
     let mut warnings = Vec::new();
     let (mut tuning, skipped) = Tuning::from_notice(&body);
     if tuning.event.is_empty() {
-        warnings.push("The speaker's notice had no room tuning in it. The room may not be tuned, or this speaker doesn't report it. The notice is saved anyway.".to_string());
+        warnings.push("The speaker's notice had no room tuning in it. The room may not be tuned, or this speaker doesn't report it. The names of what it did hold are saved, so we can see what was missing.".to_string());
     } else {
         let (has, lacks) = tuning.restore_gaps();
         if !lacks.is_empty() {
@@ -176,11 +177,23 @@ mod tests {
     }
 
     #[test]
+    fn a_speaker_with_upnp_off_says_so_and_not_firewall() {
+        let (events, store, speaker) = (FakeEvents::new(Duration::from_secs(600)), MemStore::default(), FakeTuning::new());
+        events.upnp_off();
+        let err = save(&speaker, &events, &store, 1, QUICK).err().unwrap();
+        assert!(is_off(&*err), "{err}");
+        assert!(!err.to_string().contains("firewall"));
+        assert_eq!(store.tuning_count(), 0);
+    }
+
+    #[test]
     fn a_notice_without_tuning_is_saved_with_a_warning() {
         let (events, store, speaker) = (events_with(&notice("")), MemStore::default(), FakeTuning::new());
         let saved = save(&speaker, &events, &store, 1, QUICK).unwrap();
         assert!(saved.warnings[0].contains("no room tuning"), "{:?}", saved.warnings);
-        assert!(saved.tuning.raw.contains("<Volume"), "the notice is kept to look at: {}", saved.tuning.raw);
+        assert!(saved.tuning.names.contains("Volume"), "what it held is kept to look at: {}", saved.tuning.names);
+        let file = saved.tuning.to_text();
+        assert!(!file.contains("val=") && !file.contains("33"), "but not what it said: {file}");
         assert_eq!(store.tuning_count(), 1);
     }
 

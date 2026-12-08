@@ -29,6 +29,7 @@ use eframe::egui::{self, RichText};
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpNetwork;
 use crate::app::connect::{connect, pick, Connected, NOT_FOUND};
+use crate::app::upnp_off::UPNP_OFF;
 use crate::app::ports::Network;
 use crate::app::rooms::{self, Listed};
 use crate::domain::strip::Status;
@@ -140,6 +141,25 @@ fn stop_on_signal(flag: &Arc<AtomicBool>, ctx: &egui::Context) -> Result<(), ctr
             }
         }
     })
+}
+
+/// What the window says when it can't read the speaker. A speaker with its UPnP switch off is found
+/// and answering, so it gets its own words, not "can't reach".
+pub(super) fn lost_text(why: &str) -> &str {
+    if why == UPNP_OFF {
+        UPNP_OFF
+    } else {
+        "We can't reach the speaker right now. Check that it's on and on the same Wi-Fi. We keep trying."
+    }
+}
+
+/// The small heading over a problem: the speaker is not "missing" when it is found and UPnP is off.
+fn problem_heading(msg: &str) -> &'static str {
+    if msg == UPNP_OFF {
+        "speaker found, UPnP is off"
+    } else {
+        "no speaker yet"
+    }
 }
 
 /// Said when a thread behind a part of the window ended on its own: it crashed (the window keeps the other end of its jobs).
@@ -403,7 +423,7 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
 /// What to try next: `Some(None)` searches again, `Some(Some(x))` tries that room or address.
 fn problem_screen(ui: &mut egui::Ui, msg: &str, address: &mut String) -> Option<Option<String>> {
     title(ui);
-    ui.label(mono("no speaker yet").color(ACCENT));
+    ui.label(mono(problem_heading(msg)).color(ACCENT));
     ui.add_space(4.0);
     ui.label(RichText::new(msg).color(PAPER));
     ui.add_space(14.0);
@@ -502,6 +522,17 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_speaker_with_upnp_off_is_not_called_unreachable_or_missing() {
+        assert_eq!(lost_text(UPNP_OFF), UPNP_OFF);
+        assert_eq!(problem_heading(UPNP_OFF), "speaker found, UPnP is off");
+        assert!(lost_text("GetVolume failed (HTTP 500)").contains("can't reach"));
+        assert_eq!(problem_heading(NOT_FOUND), "no speaker yet");
+        // what the reading thread sends for the real error is exactly this text
+        let e: Box<dyn std::error::Error + Send + Sync> = Box::new(crate::app::upnp_off::UpnpOff);
+        assert_eq!(lost_text(&e.to_string()), UPNP_OFF);
+    }
 
     #[test]
     fn a_worker_that_crashed_is_told_from_one_that_is_quiet() {

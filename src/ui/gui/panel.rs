@@ -744,11 +744,7 @@ impl Session {
                 ui.disable();
             }
             if let Some(e) = &self.lost {
-                ui.label(
-                    RichText::new("We can't reach the speaker right now. Check that it's on and on the same Wi-Fi. We keep trying.")
-                        .color(PAPER),
-                )
-                .on_hover_text(e.to_string());
+                ui.label(RichText::new(super::lost_text(e)).color(PAPER)).on_hover_text(e.to_string());
                 ui.add_space(6.0);
             }
             if self.state.is_none() {

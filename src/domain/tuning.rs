@@ -30,8 +30,9 @@ pub struct Tuning {
     pub event: Vec<Field>,
     /// The same, from asking the speaker (GetRoomCalibrationStatus).
     pub status: Vec<Field>,
-    /// The notice's own document (unescaped once), to find out what we missed.
-    pub raw: String,
+    /// The names of the elements the notice held, with no values (a notice can carry more than tuning, and the
+    /// rest is never written down), to find out what we missed.
+    pub names: String,
 }
 
 /// The format version of a saved file.
@@ -41,9 +42,10 @@ impl Tuning {
     /// Read a notice from the speaker (the body of its NOTIFY), and the names
     /// of the `RoomCalibration*` elements in it that had no value we could read.
     pub fn from_notice(body: &str) -> (Tuning, Vec<String>) {
-        let raw = between(body, "LastChange").map(unescape).unwrap_or_default();
-        let (event, skipped) = calibration_fields(if raw.is_empty() { body } else { &raw });
-        (Tuning { event, raw, ..Tuning::default() }, skipped)
+        let doc = between(body, "LastChange").map(unescape).unwrap_or_default();
+        let doc = if doc.is_empty() { body } else { &doc };
+        let (event, skipped) = calibration_fields(doc);
+        (Tuning { event, names: element_names(doc), ..Tuning::default() }, skipped)
     }
 
     fn first(&self, name: &str) -> Option<&Field> {
@@ -106,7 +108,7 @@ impl Tuning {
                 put(&format!("raw.{kind}.{}", f.name), &f.raw);
             }
         }
-        put("raw", &self.raw);
+        put("names", &self.names);
         s
     }
 
@@ -128,7 +130,9 @@ impl Tuning {
                 "room" => t.room = v,
                 "model" => t.model = v,
                 "software" => t.software = v,
-                "raw" => t.raw = v,
+                "names" => t.names = v,
+                // files from an earlier version kept the whole notice here: it is not read, and not kept
+                "raw" => {}
                 _ => {
                     // without a raw line (not written by us) the raw text is the value, escaped
                     let field = |name: &str, v: String| Field { name: name.to_string(), raw: escape_xml(&v), value: v };
@@ -192,6 +196,19 @@ fn preview(v: &str) -> String {
 /// Safe to print: no control characters.
 fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// The names of the elements in a document, each once, in the order they first appear, with no values and no
+/// attributes. Enough to see what a notice holds without keeping what it says.
+fn element_names(xml: &str) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for part in xml.split('<').skip(1) {
+        let name = part.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.' | '-'))).next().unwrap_or("");
+        if name.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && name.len() <= 64 && !seen.contains(&name) && seen.len() < 200 {
+            seen.push(name);
+        }
+    }
+    seen.join(", ")
 }
 
 /// Every element whose name starts with `RoomCalibration`, as fields: the
@@ -426,7 +443,7 @@ mod tests {
         assert_eq!(t.mode(), Some("MADE_UP_MODE"));
         assert_eq!(t.event.len(), 3, "the volume is not ours to keep: {:?}", t.event);
         assert!(skipped.is_empty());
-        assert!(t.raw.starts_with("<Event "), "the document is kept: {}", t.raw);
+        assert!(t.names.starts_with("Event, InstanceID"), "what it held is kept: {}", t.names);
     }
 
     #[test]
@@ -585,6 +602,23 @@ mod tests {
         let t = parse(&made_up_notice(&[("RoomCalibrationID", "x"), ("RoomCalibrationCoefficients", "ééé"), ("RoomCalibrationCalibrationMode", "M")]));
         assert_eq!(t.summary(), "Calibration ID: yes. Coefficients: 3 characters. Mode: M.");
         assert_eq!(Tuning::default().summary(), "Calibration ID: none reported. Coefficients: none reported. Mode: none reported.");
+    }
+
+    #[test]
+    fn only_the_names_of_a_notice_are_kept_never_the_rest_of_what_it_says() {
+        // MADE UP: a notice with a value that must never reach a file
+        let notice = "<e:propertyset><e:property><LastChange>&lt;Event&gt;&lt;InstanceID val=\"0\"&gt;&lt;Volume channel=\"Master\" val=\"33\"/&gt;&lt;AccountToken val=\"MADE-UP-SECRET-123\"/&gt;&lt;RoomCalibrationID val=\"MADE-UP-1\"/&gt;&lt;Volume channel=\"LF\" val=\"33\"/&gt;&lt;/InstanceID&gt;&lt;/Event&gt;</LastChange></e:property></e:propertyset>";
+        let (t, _) = Tuning::from_notice(notice);
+        assert_eq!(t.names, "Event, InstanceID, Volume, AccountToken, RoomCalibrationID", "each once, in order");
+        let file = t.to_text();
+        assert!(!file.contains("MADE-UP-SECRET-123") && !file.contains("channel"), "{file}");
+        assert!(!format!("{t:?}").contains("MADE-UP-SECRET-123"), "not in debug output either");
+        assert_eq!(t.id(), Some("MADE-UP-1"), "the tuning itself is still read");
+        // a file from an earlier version, with the whole notice in it, is read and the notice is dropped
+        let old = Tuning::from_text("format=1\nraw=<Volume val=\"MADE-UP-SECRET-123\"/>\n").unwrap();
+        assert!(!old.to_text().contains("MADE-UP-SECRET-123"));
+        let back = Tuning::from_text(&file).unwrap();
+        assert_eq!(back.names, t.names);
     }
 
     #[test]
