@@ -509,6 +509,23 @@ impl Store for FileStore {
         self.write(self.file("pinned.txt")?, &rooms::to_text(pinned))
     }
 
+    fn load_soft(&self) -> R<Vec<crate::domain::soft::Soft>> {
+        let Ok(path) = self.file("soft_alarms.txt") else { return Ok(Vec::new()) };
+        let cant = |why: &str| msg!("store-soft-cant-read", file = path.display().to_string(), why = why);
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PINS_FILE) {
+            return Err(cant(&msg!("store-reason-too-big")).into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(t) => Ok(crate::domain::soft::from_text(&t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn save_soft(&self, list: &[crate::domain::soft::Soft]) -> R<()> {
+        self.write(self.file("soft_alarms.txt")?, &crate::domain::soft::to_text(list))
+    }
+
     fn load_update_told(&self, room: &str) -> Option<String> {
         let text = fs::read_to_string(self.file("update_told").ok()?.join(format!("{}.txt", safe_name(room)))).ok()?;
         Some(crate::domain::check::scrub(text.lines().next()?.trim())).filter(|s| !s.is_empty())
@@ -1549,6 +1566,29 @@ mod tests {
             let e = store.load_ceilings().unwrap_err().to_string();
             assert!(e.contains("Line 2") && e.contains("ceilings.txt") && e.contains("delete the file"), "{bad:?}: {e}");
         }
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_soft_alarms_are_kept_as_plain_lines_and_a_bad_file_is_said() {
+        use crate::domain::soft::Soft;
+        let store = temp_store("soft-alarms");
+        assert!(store.load_soft().unwrap().is_empty(), "nothing saved is none");
+        let list = vec![Soft { id: "14".into(), room: "RINCON_A".into(), to: 30, length: std::time::Duration::from_secs(600) }];
+        store.save_soft(&list).unwrap();
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("soft_alarms.txt")).unwrap(), "14 RINCON_A 30 600\n");
+        assert_eq!(store.load_soft().unwrap(), list);
+        // a line that does not read is dropped, never guessed at
+        fs::write(store.dir().unwrap().join("soft_alarms.txt"), "junk\n14 RINCON_A 30 600\n").unwrap();
+        assert_eq!(store.load_soft().unwrap(), list);
+        // a file that can't be read is an error that says what to do
+        fs::write(store.dir().unwrap().join("soft_alarms.txt"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
+        let e = store.load_soft().unwrap_err().to_string();
+        assert!(e.contains("soft_alarms.txt") && e.contains("Delete that file"), "{e}");
+        // no settings folder: nothing can be kept, and that is said
+        let nowhere = FileStore { dir: None };
+        assert!(nowhere.load_soft().unwrap().is_empty());
+        assert!(nowhere.save_soft(&list).is_err());
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
