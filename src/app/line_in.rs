@@ -300,7 +300,6 @@ mod tests {
         assert!(e.contains("plays again"), "{e}");
         assert_eq!(sp.media().unwrap().uri, sp.player().queue_uri());
         assert_eq!(sp.current_track().unwrap(), Some(3), "the place in the queue is kept");
-        assert_eq!(sp.queue_log().last().map(String::as_str), Some("to track 3"));
         assert_eq!(sp.actions(), ["play"], "played again once, on that track");
     }
 

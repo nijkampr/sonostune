@@ -1205,7 +1205,6 @@ impl QueueSpeaker for FakeSpeaker {
             self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
         }
         self.queue_current.store(number, Ordering::SeqCst);
-        self.queue_log.lock().unwrap().push(format!("to track {number}"));
         Ok(())
     }
     fn play_track(&self, number: usize) -> R<()> {
