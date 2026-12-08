@@ -1014,6 +1014,20 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_line_in_messages_split_after_their_first_sentence() {
+        use crate::i18n::msg;
+        for text in [
+            msg!("line-in-refused", room = "Den", why = "The speaker said no to that source right now."),
+            msg!("line-in-not-started-playing", room = "Den", why = "no"),
+            msg!("line-in-not-started-stuck", room = "Den", why = "no"),
+        ] {
+            let (first, advice) = super::split_advice(&text);
+            assert!(first.starts_with("Den ") && first.ends_with('.') && !first.contains("Try again") && !first.contains("The speaker said"), "{first}");
+            assert!(advice.contains("The speaker said:"), "{advice}");
+        }
+    }
+
     use super::*;
     use crate::app::fakes::{FakeNet, FakeSpeaker, MemStore};
     use crate::app::ports::{Speaker, Store};

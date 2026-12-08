@@ -180,6 +180,12 @@ window-join-note = xx: plays what that room plays. a soundbar on the tv loses th
 window-move = xx: move music...
 window-move-tip = xx: Move what plays here to another room. It goes on there and stops here.
 window-move-note = xx: the music, the place in it and the volume go along. a room that plays something or is in another group can't take it.
+window-line-in = xx: line-in...
+window-line-in-tip = xx: Play a line-in here (a cable plugged into a speaker).
+# { $room } is the name of a room with a line-in.
+window-line-in-other = xx: the line-in of { $room }
+window-line-in-own = xx: this room's line-in
+window-line-in-note = xx: the whole group plays it when this room leads one. a line-in can't be paused.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = xx: tv input
@@ -963,6 +969,25 @@ control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profi
 control-saved = xx: saved the current sound as '{ $name }'
 control-no-tv-input = xx: This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.
 control-source-tv = xx: source -> TV
+# { $room } is the room name. A speaker without a line-in (a cable socket) has nothing to switch to.
+line-in-none = xx: { $room } has no line-in, so there is nothing to switch to. Pick a speaker that has one (a Five or a Port, for example) with --room, or choose the source in the Sonos app.
+# { $room } is the room that was asked for as the source of the line-in.
+line-in-source-none = xx: { $room } has no line-in, so its line-in can't play here. Nothing was changed. Pick a room that has one.
+line-in-cant-check = xx: Couldn't check { $room }, so nothing was changed. Check that it is on and on the same Wi-Fi, then try again.
+# { $lead } is the room that leads the group. { $command } is a command to type: keep it exactly as it is.
+line-in-follows = xx: { $room } plays together with { $lead }, so the source is { $lead }'s. Nothing was changed. Switch it from there instead. Run: { $command }
+line-in-follows-unnamed = xx: { $room } plays together with another room, so the source is that room's. Nothing was changed. Switch it from the room that leads the group instead.
+# { $why } is the reason the speaker gave. It is the last thing in the message.
+line-in-refused = xx: { $room } would not switch to the line-in. If the speaker took a while to answer, it may have switched anyway, so look at the room before you rely on it. Try again, or choose the source in the Sonos app. The speaker said: { $why }
+# The next five say exactly what was put back. { $why } is the reason the speaker gave, and comes last.
+line-in-not-started-back = xx: { $room } switched to the line-in but could not start it. It was put back on what it had before, and it is stopped, as it was. Check that a cable is plugged in, then try again. The speaker said: { $why }
+line-in-not-started-playing = xx: { $room } switched to the line-in but could not start it. It was put back on what it played before, and it plays again. Check that a cable is plugged in, then try again. The speaker said: { $why }
+line-in-not-started-stopped = xx: { $room } switched to the line-in but could not start it. It was put back on what it played before, but it is stopped. Press play, or check that a cable is plugged in and try again. The speaker said: { $why }
+line-in-not-started-track = xx: { $room } switched to the line-in but could not start it. It was put back on its queue, but not on the track it was on, and it is stopped. Press play, or pick the track again. The speaker said: { $why }
+line-in-not-started-stuck = xx: { $room } switched to the line-in but could not start it. It could not be put back either, so it may still be on the line-in. Choose the source in the Sonos app. The speaker said: { $why }
+line-in-source = xx: source -> line-in
+# { $room } is the room whose line-in plays.
+line-in-source-from = xx: source -> the line-in of { $room }
 # { $name } is the name of a setting and { $why } the reason it could not be set.
 control-write-failed = xx: { $name }: { $why }
 # { $partly } says what went partly wrong, { $failed } lists the settings that failed and { $then } says what to do.
