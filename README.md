@@ -438,6 +438,16 @@ If we can't read an alarm (it has no number), the list says how many and points 
 
 ---
 
+## A narrow window, and the phone
+
+A window narrower than 600 points shows one screen at a time instead of the whole column. The window opens wider than that on a computer, so you only see it when you make the window narrow, and on a phone. Try it with `SONOSTUNE_SIZE=480x1200 sonostune`.
+
+- **The room screen** has what plays, the volume (for a group: the group's slider and one for each room), your profiles and **undo**. The room's name is at the top, and **rooms** next to it takes you to the list of rooms.
+- **Sound** is one tap from there. It has bass, treble and the rest, and **back** returns to the room. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
+- Every button and slider is at least 48 points tall, so a thumb can hit it. On a phone the text follows the text size you set in the phone's settings.
+- Turning the phone keeps you on the screen you were on.
+- Playing a file or a folder from this computer, the queue and the rest are not on the phone screens yet.
+
 ## Pinning rooms
 
 With several rooms, put the ones you use most at the top.

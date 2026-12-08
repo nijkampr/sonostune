@@ -31,7 +31,8 @@ Choices made for this spike:
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
 - Not tried yet, so unknown: everything in the list below, on a real phone.
-- Not built on purpose: a layout for a phone screen ([#34]), the microphone, picking files.
+- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles, measuring.
+- Not built on purpose: the microphone, picking files.
   Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.
 - Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on

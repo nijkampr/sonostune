@@ -24,6 +24,7 @@ use super::alarms::Alarms;
 use super::favourites::Favourites;
 use super::music::Music;
 use super::queue::QueuePanel;
+use super::phone::{self, Part, Shell};
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
@@ -251,6 +252,9 @@ pub struct Session {
     auto_version: u64,
     auto_checked: Instant,
     scroll: Option<f32>,
+    /// Which screen of the room the phone layout shows. It is not looked at by the wide layout and does not
+    /// depend on the width, so turning the phone keeps the person where they were.
+    nav: phone::Nav,
     #[cfg(feature = "measure")]
     room: super::room::Room,
 }
@@ -565,6 +569,14 @@ impl Session {
             auto_refused: false,
             retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
+            nav: {
+                // SONOSTUNE_SCREEN=sound with SONOSTUNE_SHOT: a picture of the second screen
+                let mut nav = phone::Nav::default();
+                if shot && std::env::var("SONOSTUNE_SCREEN").is_ok_and(|v| v == "sound") {
+                    nav.open_sound();
+                }
+                nav
+            },
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
         }
@@ -828,12 +840,14 @@ impl Session {
         }
 
         let mut leave = None;
-        let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        let shell = phone::shell_for(ctx.content_rect().width());
+        // each phone screen keeps its own place in the scroll
+        let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);
         if let Some(y) = self.scroll {
             area = area.vertical_scroll_offset(y);
         }
         area.show(ui, |ui| {
-            if self.header(ui, busy || self.closing) {
+            if self.header(ui, busy || self.closing, shell) {
                 leave = Some(Leave::SwitchRoom);
             }
             if self.closing {
@@ -860,6 +874,10 @@ impl Session {
                     ui.spinner();
                     ui.label(mono(msg!("window-reading-speaker")));
                 });
+                return;
+            }
+            if shell == Shell::Phone {
+                self.phone_parts(ui, busy);
                 return;
             }
             // the buttons stay off while a measurement plays its noise
@@ -902,7 +920,10 @@ impl Session {
     }
 
     /// Returns true when "switch room" was pressed.
-    fn header(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
+    fn header(&mut self, ui: &mut egui::Ui, busy: bool, shell: Shell) -> bool {
+        if shell == Shell::Phone {
+            return self.phone_header(ui, busy);
+        }
         let mut switch = false;
         ui.horizontal(|ui| {
             ui.label(big("sonostune", 18.0));
@@ -914,6 +935,72 @@ impl Session {
         });
         ui.add_space(10.0);
         switch
+    }
+
+    /// The phone's top: the room's name, and the list of rooms one tap away.
+    fn phone_header(&mut self, ui: &mut egui::Ui, busy: bool) -> bool {
+        let mut switch = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, &msg!("window-phone-rooms"), false)).inner;
+                switch = r.on_hover_text(msg!("window-switch-room-tip")).clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(big(clean_text(&self.sp.player().room), 20.0)).truncate());
+                });
+            });
+        });
+        ui.add_space(6.0);
+        switch
+    }
+
+    /// One screen of the room on a phone. What is on it comes from `phone::parts`.
+    fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) {
+        for part in phone::parts(self.nav.screen(), self.measuring()) {
+            match part {
+                Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
+                Part::NowPlaying => ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui)).response,
+                Part::Hud => {
+                    self.hud(ui);
+                    ui.response()
+                }
+                Part::Volume => ui.add_enabled_ui(!busy, |ui| self.volume(ui)).response,
+                Part::SoundButton => {
+                    ui.add_space(14.0);
+                    if phone::wide_button(ui, &msg!("window-phone-sound")).on_hover_text(msg!("window-phone-sound-tip")).clicked() {
+                        self.nav.open_sound();
+                    }
+                    ui.response()
+                }
+                Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.profiles(ui)).response,
+                Part::Undo => {
+                    ui.add_space(10.0);
+                    if phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip")).clicked() {
+                        self.send(Cmd::Undo);
+                    }
+                    ui.response()
+                }
+                Part::Back => {
+                    if phone::wide_button(ui, &msg!("window-phone-back")).clicked() {
+                        self.nav.back();
+                    }
+                    ui.response()
+                }
+                Part::Eq => ui.add_enabled_ui(!busy, |ui| self.eq(ui)).response,
+                Part::Modes => ui.add_enabled_ui(!busy, |ui| self.modes(ui)).response,
+                Part::Measurement => {
+                    #[cfg(feature = "measure")]
+                    if let Some(st) = &self.state {
+                        self.room.ui(ui, &self.sp, st);
+                    }
+                    ui.response()
+                }
+                Part::Status => {
+                    ui.add_space(8.0);
+                    super::status_line(ui, &self.status);
+                    ui.response()
+                }
+            };
+        }
     }
 
     /// Who this room plays together with, a button to leave, and a menu to
@@ -1081,11 +1168,11 @@ impl Session {
             ui.spacing_mut().slider_width = (full - 140.0).max(120.0);
             let m = &mut self.mirror;
             let rows: [(Setting, &mut i64, bool); 5] = [
-                (Setting::Sub, &mut m.sub, caps.sub),
-                (Setting::Bass, &mut m.bass, true),
-                (Setting::Treble, &mut m.treble, true),
-                (Setting::Surround, &mut m.surround, caps.surrounds),
-                (Setting::Height, &mut m.height, caps.height),
+                (Setting::Sub, &mut m.sub, phone::eq_shown(&caps, Setting::Sub)),
+                (Setting::Bass, &mut m.bass, phone::eq_shown(&caps, Setting::Bass)),
+                (Setting::Treble, &mut m.treble, phone::eq_shown(&caps, Setting::Treble)),
+                (Setting::Surround, &mut m.surround, phone::eq_shown(&caps, Setting::Surround)),
+                (Setting::Height, &mut m.height, phone::eq_shown(&caps, Setting::Height)),
             ];
             for (s, val, present) in rows {
                 if !present {

@@ -157,6 +157,13 @@ window-closed-early = sonostune closed before the speaker was back. { $check }
 window-reading-speaker = reading the speaker
 window-switch-room = switch room
 window-switch-room-tip = Pick another Sonos room on this network.
+# The phone's button for the list of rooms, next to the name of the room. Short: it is a label.
+window-phone-rooms = rooms
+# The phone's button from now playing to the sound settings (bass, treble and so on). Short: it is a label.
+window-phone-sound = sound
+window-phone-sound-tip = Bass, treble and the other sound settings of this room.
+# The phone's button from the sound settings back to the room. Short: it is a label.
+window-phone-back = back
 # { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
 window-plays-together = plays together with { $rooms }
 window-leave-group = leave group
