@@ -3274,6 +3274,32 @@ fn the_bridge_says_what_is_playing_in_the_json_of_the_command_line() {
 }
 
 #[test]
+fn the_bridge_stops_a_running_measurement_when_the_window_leaves_the_screen() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    // nothing measures: nothing is stopped, and it does not wait
+    let t0 = std::time::Instant::now();
+    assert_eq!(json_of(&bridge::window_stopped())["stopped"], 0);
+    assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+    // a measurement that is running: it registers its stop flag, as the window does, and puts the speaker back once told
+    let cancel = Arc::new(AtomicBool::new(false));
+    let running = sonostune::app::leave::global().register(&cancel);
+    let seen = cancel.clone();
+    let measuring = std::thread::spawn(move || {
+        while !seen.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // putting the speaker back takes a moment
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(running);
+    });
+    let v = json_of(&bridge::window_stopped());
+    assert_eq!((v["stopped"].as_u64(), v["back"].as_bool()), (Some(1), Some(true)), "{v}");
+    assert!(cancel.load(Ordering::SeqCst));
+    measuring.join().unwrap();
+}
+
+#[test]
 fn the_bridge_pauses_the_speaker_and_says_so() {
     let fake = Fake::start();
     bridge::expect(&fake.addr, FAKE_UNIT);

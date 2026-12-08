@@ -12,8 +12,8 @@ crate-type = ["cdylib"]
 # Only on Android: on any other system this crate is empty, so a plain
 # `cargo build --workspace` still works.
 [target.'cfg(target_os = "android")'.dependencies]
-# no measuring yet (the microphone comes later); the window only
-sonostune = { path = "..", default-features = false, features = ["gui"] }
+# the window and measuring with the phone's microphone (#38; cpal reaches it through AAudio)
+sonostune = { path = "..", default-features = false, features = ["gui", "measure"] }
 android-activity = { version = "0.6", features = ["game-activity"] }
 # the screen reader bridge (TalkBack); same version as egui-winit, so there is one copy
 accesskit_winit = { version = "0.34.3", features = ["accesskit_android"] }
