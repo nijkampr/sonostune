@@ -318,7 +318,9 @@ echo "PASSED: a clock rule switched the fake speaker with the app closed and put
 echo "microphone: revoking the permission, then asking twice and saying no each time"
 fake_noise() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2>/dev/null; }
 noise_before=$(fake_noise)
+# it was never given, so this may end nothing; it makes sure the answer starts from "not allowed"
 adb shell pm revoke "$PKG" android.permission.RECORD_AUDIO || fail "could not take the microphone permission away"
+adb shell pm reset-permissions > /dev/null 2>&1 || true
 sleep 2
 # tap_id <resource id>...: tap the first of these buttons that is on the screen
 tap_id() {
@@ -338,7 +340,8 @@ mic_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
 mic_said() { adb logcat -d -s sonostune | grep -q "$1"; }
 asked_twice() { [ "$(mic_lines 'microphone: asking')" -ge 2 ]; }
 
-adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --ez ask_mic true || fail "the app did not start for the microphone check"
+# single top: the window may still be open from step 6, and then the ask reaches it as a new intent instead of making a second window
+adb shell am start --activity-single-top -n "$PKG/nl.itsrene.tune.MainActivity" --ez ask_mic true || fail "the app did not start for the microphone check"
 wait_for 60 "the microphone question was asked" mic_said 'microphone: asking'
 sleep 3
 adb exec-out screencap -p > "$OUT/mic-question.png" 2>/dev/null || true
