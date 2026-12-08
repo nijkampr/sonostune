@@ -171,8 +171,8 @@ pub fn measure(
     // the preflight has seen that the speaker has it; reading it is what we put back
     let setting = o.change.setting;
     // A test without a change never writes the setting, so it may run where the setting can't be read (Trueplay in a room
-    // that was never tuned). The note then holds the first value as a placeholder: recovery only writes it back when
-    // the setting reads as one of the measured values, and an unreadable one never does.
+    // that was never tuned). The note then holds the first value as a placeholder, marked null: recovery never writes
+    // the setting for a null note, and never names it either.
     let was = match before.value(setting) {
         Some(v) => v,
         None if o.null => o.change.first,

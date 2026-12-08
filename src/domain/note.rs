@@ -314,7 +314,11 @@ impl Note {
     pub fn held(&self) -> String {
         match &self.job {
             Job::Measure(m) => {
-                let mut parts = vec![msg!("note-held-volume", volume = m.volume), msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was))];
+                let mut parts = vec![msg!("note-held-volume", volume = m.volume)];
+                // a test without a change switched nothing: its setting is only a placeholder
+                if !m.null {
+                    parts.push(msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was)));
+                }
                 if let Some(x) = &m.media {
                     parts.push(msg!("note-held-source", label = super::player::source_label(&x.uri)));
                 }
@@ -544,6 +548,13 @@ mod tests {
         assert!(!older.contains("null"), "{older}");
         let Job::Measure(back) = Note::from_text(&older).unwrap().job else { panic!("measure") };
         assert!(!back.null);
+    }
+
+    #[test]
+    fn a_held_note_for_a_test_without_a_change_does_not_name_the_placeholder() {
+        let held = |null| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { null, ..measure() })) }.held();
+        assert!(held(false).contains("Trueplay"), "{}", held(false));
+        assert!(!held(true).contains("Trueplay") && held(true).contains("33"), "{}", held(true));
     }
 
     #[test]

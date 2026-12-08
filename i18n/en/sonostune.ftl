@@ -78,6 +78,9 @@ recover-group-silent = { $room } was not put back in its group, because nothing 
 # { $volume } is a number. { $name } is the name of the setting the measurement switched and { $value } what it was.
 recover-cannot-measure = This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume } and { $name } was { $value }. Set them in the Sonos app.
 
+# { $volume } is a number. A test without a change, so no setting was switched.
+recover-cannot-measure-null = This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume }. Set it in the Sonos app.
+
 recover-forget-busy = A measurement or automatic profiles is running for { $room }, and it uses the note. Stop that first, then try again.
 recover-forget-none = There is no note for { $room }. Nothing to forget.
 recover-forget-done = Removed the note for { $room }.
