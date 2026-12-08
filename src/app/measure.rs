@@ -472,6 +472,7 @@ fn run(
         when,
         change,
         software,
+        room: sp.player().uuid.clone(),
         file: None,
     })
 }

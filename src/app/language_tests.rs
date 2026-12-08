@@ -47,10 +47,14 @@ fn the_update_notice_and_the_compare_note_say_everything_in_the_language() {
     in_language("xx", || {
         let u = Update { before: "98.1".into(), after: "99.9".into() };
         assert!(marked(&u.window_text()) && u.window_text().contains("99.9"), "{}", u.window_text());
+        let store = MemStore::default();
+        store.fail_update_told_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let failed = crate::app::update_notice::dismiss_said(&store, "RINCON_A", &u).unwrap();
+        assert!(marked(&failed), "{failed}");
         let cli = u.cli_text("sonostune compare");
         assert!(marked(&cli) && cli.contains("sonostune compare"), "{cli}");
         let band = Band { hz: 100.0, on_db: -20.0, off_db: -20.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
-        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), file: None };
+        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), file: None };
         let note = software_note(&curve("98.1"), &curve("99.9")).unwrap();
         assert!(marked(&note), "{note}");
     });

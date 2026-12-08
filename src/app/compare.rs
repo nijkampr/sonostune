@@ -74,7 +74,7 @@ mod tests {
             mic_sr: 48_000,
             when,
             change: crate::domain::Change::trueplay(),
-            software: String::new(),
+            software: String::new(), room: String::new(),
             file: None,
         }
     }

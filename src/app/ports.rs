@@ -518,13 +518,14 @@ pub trait Store: Send + Sync {
     fn save_key_limit(&self, _limit: Option<i64>) -> R<()> {
         Ok(())
     }
-    /// The software version the person was last told about, or asked not to be told about again (#125). None when
-    /// there is none, and for a store that keeps nothing.
-    fn load_update_told(&self) -> Option<String> {
+    /// The software version the person asked not to be told about again for a room (a Sonos unit id) (#125). None
+    /// when there is none, and for a store that keeps nothing.
+    fn load_update_told(&self, _room: &str) -> Option<String> {
         None
     }
-    /// Keep the software version the person was told about, so the same update is not announced again.
-    fn save_update_told(&self, _software: &str) -> R<()> {
+    /// Keep that version for a room, so the same update is not announced again there. Fails when there is nowhere
+    /// to keep it.
+    fn save_update_told(&self, _room: &str, _software: &str) -> R<()> {
         Ok(())
     }
     /// Keep the note for a room (a Sonos unit id): what a use case is about to change on the speaker and

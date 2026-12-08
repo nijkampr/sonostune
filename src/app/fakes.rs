@@ -1291,7 +1291,9 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
-    update_told: Mutex<Option<String>>,
+    update_told: Mutex<BTreeMap<String, String>>,
+    /// Keeping the software version the person was told about fails while this is set (no settings folder).
+    pub fail_update_told_saves: AtomicBool,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
     /// Taking a room's lock fails while this is set.
@@ -1484,11 +1486,14 @@ impl Store for MemStore {
         *self.paused.lock().unwrap() = list.to_vec();
         Ok(())
     }
-    fn load_update_told(&self) -> Option<String> {
-        self.update_told.lock().unwrap().clone()
+    fn load_update_told(&self, room: &str) -> Option<String> {
+        self.update_told.lock().unwrap().get(room).cloned()
     }
-    fn save_update_told(&self, software: &str) -> R<()> {
-        *self.update_told.lock().unwrap() = Some(software.to_string());
+    fn save_update_told(&self, room: &str, software: &str) -> R<()> {
+        if self.fail_update_told_saves.load(Ordering::SeqCst) {
+            return Err("can't save update_told".into());
+        }
+        self.update_told.lock().unwrap().insert(room.to_string(), software.to_string());
         Ok(())
     }
     fn history_enabled(&self) -> bool {

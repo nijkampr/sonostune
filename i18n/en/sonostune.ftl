@@ -1184,6 +1184,9 @@ cli-measure-update = The speaker's software changed from { $before } to { $after
 window-update-measure = measure again
 window-update-dismiss = not now
 
+# Said under the software update message when the choice "not now" could not be kept, so the message may come back. { $why } is the reason, ending in a full stop or not.
+update-dismiss-failed = Could not remember that you don't want this message, so it may show again. { $why }
+
 # Putting rooms together (src/app/grouping.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 group-say-which = say which room { $room } should join. Rooms: { $rooms }
 group-join-itself = { $room } can't join itself. Pick another room, for example one of: { $rooms }

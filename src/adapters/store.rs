@@ -472,13 +472,13 @@ impl Store for FileStore {
         self.write(self.file("pinned.txt")?, &rooms::to_text(pinned))
     }
 
-    fn load_update_told(&self) -> Option<String> {
-        let text = fs::read_to_string(self.file("update_told.txt").ok()?).ok()?;
+    fn load_update_told(&self, room: &str) -> Option<String> {
+        let text = fs::read_to_string(self.file("update_told").ok()?.join(format!("{}.txt", safe_name(room)))).ok()?;
         Some(crate::domain::check::scrub(text.lines().next()?.trim())).filter(|s| !s.is_empty())
     }
 
-    fn save_update_told(&self, software: &str) -> R<()> {
-        self.write(self.file("update_told.txt")?, &format!("{}\n", crate::domain::check::scrub(software)))
+    fn save_update_told(&self, room: &str, software: &str) -> R<()> {
+        self.write(self.file("update_told")?.join(format!("{}.txt", safe_name(room))), &format!("{}\n", crate::domain::check::scrub(software)))
     }
 
     fn load_key_limit(&self) -> Option<i64> {
@@ -762,6 +762,10 @@ pub mod curve_csv {
         if !software.is_empty() {
             s += &format!("# software={software}\n");
         }
+        let room = crate::domain::now::clean_text(&c.room);
+        if !room.is_empty() {
+            s += &format!("# room={room}\n");
+        }
         if !c.change.is_trueplay() {
             // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
             s += &format!("# setting={}\n# first={}\n# second={}\n", c.change.setting.key(), c.change.first.text(), c.change.second.text());
@@ -885,6 +889,7 @@ pub mod curve_csv {
             change,
             // read from a file anyone may have edited: scrubbed again, and one line
             software: meta.get("software").map(|v| crate::domain::check::scrub(v)).unwrap_or_default(),
+            room: meta.get("room").map(|v| crate::domain::now::clean_text(v).chars().take(80).collect()).unwrap_or_default(),
             file: Some(path.to_path_buf()),
         })
     }
@@ -895,12 +900,20 @@ pub mod curve_csv {
 
         #[test]
         fn the_software_version_is_kept_one_line_and_an_old_file_has_none() {
-            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), file: None };
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), file: None };
             let dir = std::env::temp_dir().join(format!("sonostune-sw-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join("a.csv");
             fs::write(&path, to_csv(&c)).unwrap();
             assert_eq!(load(&path).unwrap().software, "99.9-12345 (17.0)");
+            // the room is not a version, and the unit id is kept as it is
+            c.room = "RINCON_5CAAFD1A2B3C01400".into();
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().room, "RINCON_5CAAFD1A2B3C01400");
+            c.room = "RINCON_A\n# setting=sub".into();
+            assert!(!to_csv(&c).lines().any(|l| l.starts_with("# setting=")));
+            c.room = String::new();
+            assert!(!to_csv(&c).contains("# room="), "an unknown room has no line");
             // a version with a new line in it cannot start a line of its own (like "# setting=")
             c.software = "1.0\n# setting=sub".into();
             let csv = to_csv(&c);
@@ -933,6 +946,7 @@ pub mod curve_csv {
                 when: 1_700_000_000,
                 change: Change::trueplay(),
                 software: "98.1-83231 (16.2)".into(),
+                room: "RINCON_A01400".into(),
                 file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
@@ -956,7 +970,7 @@ pub mod curve_csv {
         #[test]
         fn a_measurement_of_another_setting_keeps_what_it_switched() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), file: None };
             let csv = to_csv(&c);
             assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
             let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));
@@ -1270,6 +1284,17 @@ mod tests {
         let e = save_new_file(&store.dir().unwrap().join("no-such-folder").join("x.csv"), "x").unwrap_err().to_string();
         assert!(e.contains("x.csv") && e.contains("folder you can write to"), "{e}");
         let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_update_told_is_kept_for_each_room_on_its_own() {
+        let store = temp_store("update-told");
+        assert_eq!(store.load_update_told("RINCON_A01400"), None);
+        store.save_update_told("RINCON_A01400", "99.9-12345").unwrap();
+        assert_eq!(store.load_update_told("RINCON_A01400").as_deref(), Some("99.9-12345"));
+        assert_eq!(store.load_update_told("RINCON_B01400"), None, "another room is not told");
+        store.save_update_told("RINCON_B01400", "100.2").unwrap();
+        assert_eq!(store.load_update_told("RINCON_A01400").as_deref(), Some("99.9-12345"));
     }
 
     #[test]

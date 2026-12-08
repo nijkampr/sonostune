@@ -35,14 +35,26 @@ pub fn wobble_lines() -> [String; 8] {
 /// Nothing when either file doesn't know its version (files saved before it was kept), or the versions are the same.
 pub fn software_note(before: &Curve, after: &Curve) -> Option<String> {
     let (b, a) = (before.software.trim(), after.software.trim());
-    (!b.is_empty() && !a.is_empty() && b != a).then(|| msg!("compare-software-changed", before = b, after = a))
+    (!b.is_empty() && !a.is_empty() && !software_same(b, a)).then(|| msg!("compare-software-changed", before = b, after = a))
+}
+
+/// The main part of a software version: "98.1-83231" for "98.1-83231 (16.2)". The speaker gives the build and the
+/// name the Sonos app shows; the same build is the same software whichever of them a file has.
+pub fn software_main(version: &str) -> &str {
+    let v = version.trim();
+    v.split_once(" (").map_or(v, |(main, _)| main).trim()
+}
+
+/// The same software, by its main part.
+pub fn software_same(a: &str, b: &str) -> bool {
+    software_main(a) == software_main(b)
 }
 
 /// True when software version `now` is plainly older than `last`: both are made of numbers and `now` comes first.
 /// Anything that can't be told (no numbers, one side without) is not older, so a change is still announced.
 pub fn software_is_older(now: &str, last: &str) -> bool {
     let numbers = |v: &str| -> Vec<u64> { v.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse().unwrap_or(u64::MAX)).collect() };
-    let (n, l) = (numbers(now), numbers(last));
+    let (n, l) = (numbers(software_main(now)), numbers(software_main(last)));
     !n.is_empty() && !l.is_empty() && n < l
 }
 
@@ -288,7 +300,7 @@ mod tests {
             mic_sr: 48_000,
             when: 1,
             change: crate::domain::Change::trueplay(),
-            software: String::new(),
+            software: String::new(), room: String::new(),
             file: None,
         }
     }

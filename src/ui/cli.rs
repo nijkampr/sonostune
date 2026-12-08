@@ -2345,10 +2345,8 @@ fn measure_cmd(
         println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));
     }
     // told before the noise, never instead of asking: the measurement below still needs the person's yes
-    if change.is_trueplay() {
-        if let Some(update) = crate::app::update_notice::check(&sp, store, store) {
-            println!("{}", update.cli_text("sonostune compare"));
-        }
+    if let Some(line) = update_line(&sp, store, store, &change) {
+        println!("{line}");
     }
     println!("{}", msg!("cli-measure-switching", kind = change.kind_key(), name = change.setting.name(), first = change.shown(change.first), second = change.shown(change.second)));
     println!("{}", msg!("cli-measure-restores", name = change.setting.name()));
@@ -2535,6 +2533,16 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
         println!("  {:9} {now}{how}", msg!("cli-label", name = "playing"));
     }
     println!();
+}
+
+/// The line `sonostune measure` says before the noise when the speaker's software changed since the last Trueplay
+/// measurement of this room. Only for a Trueplay measurement: that is the one `compare` can hold against the last.
+#[cfg(feature = "measure")]
+fn update_line(sp: &dyn crate::app::ports::Speaker, curves: &dyn crate::app::ports::CurveStore, store: &dyn crate::app::ports::Store, change: &crate::domain::Change) -> Option<String> {
+    if !change.is_trueplay() {
+        return None;
+    }
+    crate::app::update_notice::check(sp, curves, store).map(|u| u.cli_text("sonostune compare"))
 }
 
 /// What `sonostune compare` prints. Only reads saved files.
@@ -2933,6 +2941,11 @@ mod tests {
 
     #[cfg(feature = "measure")]
     fn saved(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64) -> PathBuf {
+        saved_as(store, when, bass_db, "", "")
+    }
+
+    #[cfg(feature = "measure")]
+    fn saved_as(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64, software: &str, room: &str) -> PathBuf {
         use crate::app::ports::CurveStore;
         use crate::domain::measurement::{Band, Curve};
         let band = |hz: f64, level: f64| {
@@ -2950,10 +2963,45 @@ mod tests {
             mic_sr: 48_000,
             when,
             change: crate::domain::Change::trueplay(),
-            software: String::new(),
+            software: software.into(),
+            room: room.into(),
             file: None,
         };
         store.save_curve(&c).unwrap()
+    }
+
+    #[cfg(feature = "measure")]
+    fn saved_with(store: &crate::app::fakes::MemStore, when: u64, software: &str, room: &str) {
+        saved_as(store, when, 0.0, software, room);
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_says_when_the_files_come_from_different_software() {
+        let store = crate::app::fakes::MemStore::default();
+        saved_with(&store, 1, "98.1-83231", "");
+        saved_with(&store, 2, "99.9-12345", "");
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+        assert!(text.lines().any(|l| l.contains("software changed") && l.contains("98.1-83231") && l.contains("99.9-12345")), "{text}");
+        let same = crate::app::fakes::MemStore::default();
+        saved_with(&same, 1, "98.1-83231 (16.2)", "");
+        saved_with(&same, 2, "98.1-83231", "");
+        let text = compare_text(&same, None, false, false, &Paint { on: false }).unwrap();
+        assert!(!text.contains("software changed"), "the same build is the same software: {text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn measure_says_an_update_before_the_noise_and_only_for_trueplay() {
+        use crate::domain::{Change, Setting};
+        let (sp, store) = (crate::app::fakes::FakeSpeaker::new(), crate::app::fakes::MemStore::default());
+        saved_with(&store, 1, "98.1-83231", &sp.player().uuid);
+        sp.set_software(Some("99.9-12345"));
+        let said = update_line(&sp, &store, &store, &Change::trueplay()).expect("the update is said");
+        assert!(said.contains("98.1-83231") && said.contains("99.9-12345") && said.contains("sonostune compare"), "{said}");
+        assert_eq!(update_line(&sp, &store, &store, &Change::levels(Setting::Sub, 0, 4).unwrap()), None, "compare is for Trueplay only");
+        sp.set_software(Some("98.1-83231 (16.2)"));
+        assert_eq!(update_line(&sp, &store, &store, &Change::trueplay()), None);
     }
 
     #[cfg(feature = "measure")]

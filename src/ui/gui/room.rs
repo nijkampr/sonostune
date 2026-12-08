@@ -68,7 +68,8 @@ pub struct Room {
     ungroup: bool,
     /// The speaker's software changed since the last measurement (#125): asked once per window, in the background.
     update: Option<crate::app::update_notice::Update>,
-    update_asked: bool,
+    update_checked: Option<Instant>,
+    update_failed: Option<String>,
     update_rx: Option<Receiver<Option<crate::app::update_notice::Update>>>,
     /// The phone's microphone as last read: when, whether it may be used, and its name.
     mic_cache: Option<(Instant, crate::app::phone_mic::Access, String)>,
@@ -413,12 +414,15 @@ impl Room {
     }
 
     /// One line after a software update, with a way to measure again. Reading the version is a network call, so it
-    /// is done once on a thread; showing the line, and the buttons, never start the noise: "measure again" only opens
-    /// the box that asks first.
+    /// is done on a thread, again about every minute while the window is open, so an update that lands while it is
+    /// open (or a measurement made elsewhere) is picked up. Showing the line and its buttons never starts the noise:
+    /// "measure again" only opens the box that asks first, and the line is back if that box is cancelled.
     fn update_line(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
+        const AGAIN: Duration = Duration::from_secs(60);
+        let due = self.update_checked.is_none_or(|at| at.elapsed() >= AGAIN);
         // the demo has no software, and a room without Trueplay has nothing to measure again
-        if !self.update_asked && !crate::adapters::demo::active() && st.supports(Setting::Trueplay) && st.value(Setting::Trueplay).is_some() {
-            self.update_asked = true;
+        if due && self.update_rx.is_none() && self.running.is_none() && !crate::adapters::demo::active() && st.supports(Setting::Trueplay) && st.value(Setting::Trueplay).is_some() {
+            self.update_checked = Some(Instant::now());
             let (tx, rx) = channel();
             self.update_rx = Some(rx);
             let (sp, ctx) = (sp.clone(), ui.ctx().clone());
@@ -438,25 +442,33 @@ impl Room {
                 Err(TryRecvError::Disconnected) => self.update_rx = None,
             }
         }
+        ui.ctx().request_repaint_after(AGAIN);
         // not while measuring, and not once the box is open: the person is already on their way
         if self.running.is_some() || self.confirm {
             return;
         }
         let Some(update) = self.update.clone() else { return };
         ui.add(egui::Label::new(RichText::new(update.window_text()).color(PAPER)).wrap());
+        if let Some(why) = &self.update_failed {
+            ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
+        }
         ui.horizontal_wrapped(|ui| {
-            let measure = primary(ui, &msg!("window-update-measure"), false).clicked();
-            let later = toggle(ui, &msg!("window-update-dismiss"), false).clicked();
-            if measure || later {
-                // told once per update, whichever they pick
-                let _ = crate::app::update_notice::dismiss(&store_with_curves(), &update);
-                self.update = None;
-            }
-            if measure {
+            if primary(ui, &msg!("window-update-measure"), false).clicked() {
+                // the line stays: it goes when a measurement is saved, or with "not now"
                 self.confirm = true;
                 self.null_run = false;
                 self.force = false;
                 self.ungroup = false;
+            }
+            if toggle(ui, &msg!("window-update-dismiss"), false).clicked() {
+                match crate::app::update_notice::dismiss_said(&store_with_curves(), &sp.player().uuid, &update) {
+                    // not kept: the line stays and says why, never a silent failure
+                    Some(why) => self.update_failed = Some(why),
+                    None => {
+                        self.update = None;
+                        self.update_failed = None;
+                    }
+                }
             }
         });
         ui.add_space(6.0);
@@ -671,7 +683,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), file: None }
     }
 
     #[test]
