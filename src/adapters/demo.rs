@@ -599,6 +599,14 @@ impl QueueSpeaker for DemoSpeaker {
         p.start(number);
         Ok(())
     }
+    fn queue_to_track(&self, number: usize) -> R<()> {
+        let mut p = self.playing();
+        if number == 0 || number > p.queue.len() {
+            return Err(no(msg!("demo-no-such-track")));
+        }
+        p.start(number);
+        Ok(())
+    }
     fn save_queue(&self, _name: &str) -> R<()> {
         Err(no(msg!("demo-no-sound")))
     }

@@ -43,6 +43,7 @@ use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::fast_volume::{key_request, presses_per_burst, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
 use crate::app::volume::{self, Levels};
+use crate::app::line_in;
 use crate::app::move_music::move_music;
 use crate::app::ports::MediaHost;
 use crate::app::{control, grouping, share};
@@ -96,6 +97,8 @@ enum Cmd {
     Ungroup,
     /// Move what plays here to the room with this name.
     Move(String),
+    /// Play a line-in here: another room's (by name), or this room's own.
+    LineIn(Option<String>),
     /// Pause every room that plays (not the TV), and remember which.
     PauseAll,
     /// Start again the rooms PauseAll paused, except any that someone changed since.
@@ -241,6 +244,9 @@ pub struct Session {
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
+    /// The other rooms that have a line-in, asked with the room lookup.
+    line_in_rx: Receiver<Vec<Player>>,
+    line_in_rooms: Vec<Player>,
     cmd_tx: Sender<Cmd>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
@@ -414,6 +420,7 @@ impl Session {
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
+        let (line_in_tx, line_in_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
         // volume has its own thread: a slider, plus and minus and the phone's keys never wait behind a song or a queue
         let (volume_tx, volume_rx) = channel::<Done>();
@@ -488,15 +495,19 @@ impl Session {
             thread::spawn(move || {
                 let mut round = 0u32;
                 let looking = Arc::new(AtomicBool::new(false));
+                // which rooms have a line-in: kept between lookups, so a room is asked once
+                let known = Arc::new(std::sync::Mutex::new(line_in::LineIns::default()));
                 while !stop.load(Ordering::SeqCst) {
                     // the rooms change rarely: look every 9 s, not every read. A lookup can take
                     // seconds when the speaker is slow, so it runs on its own thread and a round
                     // is skipped while the last one is still going.
                     if round.is_multiple_of(6) && !looking.swap(true, Ordering::SeqCst) {
-                        let (addr, tx, looking) = (sp.player().address.clone(), rooms_tx.clone(), looking.clone());
+                        let (me, tx, line_tx, looking, known) = (sp.player().clone(), rooms_tx.clone(), line_in_tx.clone(), looking.clone(), known.clone());
                         thread::spawn(move || {
-                            if let Ok(list) = rooms_on_network(&addr) {
-                                let _ = tx.send(list);
+                            if let Ok(list) = rooms_on_network(&me.address) {
+                                let _ = tx.send(list.clone());
+                                let found = line_in::rooms_with_line_in(&list, &me, &|p| Box::new(UpnpSpeaker::new(p)), &mut known.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
+                                let _ = line_tx.send(found);
                             }
                             looking.store(false, Ordering::SeqCst);
                         });
@@ -641,6 +652,12 @@ impl Session {
                         Cmd::Move(to) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store)),
+                        Cmd::LineIn(from) => match from {
+                            None => line_in::select_line_in(&*sp, &[], &|p| Box::new(UpnpSpeaker::new(p)), None),
+                            Some(from) => rooms_on_network(&sp.player().address)
+                                .map_err(|_| msg!("window-cant-see-rooms").into())
+                                .and_then(|list| line_in::select_line_in(&*sp, &list, &|p| Box::new(UpnpSpeaker::new(p)), Some(&from))),
+                        },
                         Cmd::PauseAll | Cmd::ResumeAll => {
                             let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
@@ -694,6 +711,8 @@ impl Session {
             status_rx,
             rooms_rx,
             rooms: Vec::new(),
+            line_in_rx,
+            line_in_rooms: Vec::new(),
             cmd_tx,
             paused_any,
             stop,
@@ -1037,6 +1056,9 @@ impl Session {
         let seen = self.ceiling_seen.load(Ordering::SeqCst);
         if seen >= 0 && self.ceiling_edit.elapsed() > Duration::from_secs(3) {
             self.ceiling = (seen > 0).then_some(seen);
+        }
+        while let Ok(list) = self.line_in_rx.try_recv() {
+            self.line_in_rooms = list;
         }
         let mut levels_fresh = false;
         while let Ok(l) = self.levels_rx.try_recv() {
@@ -1481,7 +1503,11 @@ impl Session {
             .filter(|p| p.uuid != me.uuid && p.room != me.room && !mates.contains(&p.room))
             .map(|p| (p.room.clone(), clean_text(&p.room)))
             .collect();
-        if mates.is_empty() && others.is_empty() {
+        // a line-in only where there is one: this room's own, and the other rooms that have one
+        let own_line_in = st.caps.line_in;
+        let line_ins: Vec<(String, String)> = self.line_in_rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).map(|p| (p.room.clone(), clean_text(&p.room))).collect();
+        let can_line_in = own_line_in || !line_ins.is_empty();
+        if mates.is_empty() && others.is_empty() && !can_line_in {
             return;
         }
         let mut cmd = None;
@@ -1523,6 +1549,24 @@ impl Session {
                 })
                 .response
                 .on_hover_text(msg!("window-move-tip"));
+            }
+            if can_line_in {
+                ui.menu_button(mono_sized(msg!("window-line-in"), 11.5).color(PAPER), |ui| {
+                    if own_line_in && ui.button(msg!("window-line-in-own")).clicked() {
+                        cmd = Some(Cmd::LineIn(None));
+                        ui.close();
+                    }
+                    for (name, shown) in &line_ins {
+                        if ui.button(msg!("window-line-in-other", room = shown.as_str())).clicked() {
+                            cmd = Some(Cmd::LineIn(Some(name.clone())));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.label(mono_sized(msg!("window-line-in-note"), 10.0).color(MUTED));
+                })
+                .response
+                .on_hover_text(msg!("window-line-in-tip"));
             }
         });
         if let Some(c) = cmd {

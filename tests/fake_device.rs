@@ -774,6 +774,37 @@ fn a_line_in_shows_only_on_a_speaker_that_has_one() {
 }
 
 #[test]
+fn switching_to_the_line_in_only_where_there_is_one() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    let before = f.get("MediaURI");
+    let e = sonostune::app::line_in::select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string();
+    assert!(e.contains("has no line-in") && e.contains("Sonos app"), "{e}");
+    assert_eq!(f.get("MediaURI"), before, "a speaker without a line-in is left as it was");
+
+    f.set("LineIn", "1");
+    let with = f.speaker();
+    sonostune::app::line_in::select_line_in(&with, &[], &|_| unreachable!(), None).unwrap();
+    assert_eq!(f.get("MediaURI"), "x-rincon-stream:RINCON_FAKE01400");
+    assert_eq!(f.get("TransportState"), "PLAYING");
+    assert_eq!(with.media().unwrap().uri, "x-rincon-stream:RINCON_FAKE01400");
+}
+
+#[test]
+fn a_line_in_that_will_not_start_is_rolled_back_and_says_what_was_put_back() {
+    let f = Fake::start();
+    f.set("LineIn", "1");
+    let sp = f.speaker();
+    f.set("MediaURI", "x-sonos-http:song.mp3");
+    f.set("TransportState", "PLAYING");
+    f.set("refuse:Play", "1");
+    let e = sonostune::app::line_in::select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string();
+    assert!(e.contains("could not start it") && e.contains("put back on what it played before, but it is stopped"), "{e}");
+    assert_eq!(f.get("MediaURI"), "x-sonos-http:song.mp3", "back on what it played, not left on the line-in");
+    assert!(f.get("last:SetAVTransportURI").contains("x-sonos-http:song.mp3"), "the last switch was the one back");
+}
+
+#[test]
 fn hardware_that_is_not_there_is_hidden_and_refused() {
     let f = Fake::start();
     f.set("Layout", &layout(&f.addr, false)); // no sub, no surrounds in the room

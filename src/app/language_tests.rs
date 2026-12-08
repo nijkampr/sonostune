@@ -495,6 +495,49 @@ fn the_volume_ceiling_says_everything_in_the_language() {
 }
 
 #[test]
+fn the_line_in_says_everything_in_the_language() {
+    use crate::app::line_in::select_line_in;
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap()));
+        sp.edit(|s| s.caps = crate::domain::Capabilities { line_in: false, ..s.caps });
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()));
+        let sp = FakeSpeaker::new();
+        sp.fail_next_plays(1);
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()), "put back and playing");
+        sp.fail_set_media_from(1);
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()), "refused");
+        // every way the rollback can end
+        let say = |setup: &dyn Fn(&FakeSpeaker)| {
+            let sp = FakeSpeaker::new();
+            sp.fill_queue(3);
+            sp.play_from_queue_at(2);
+            sp.edit(|s| s.transport = "PLAYING".into());
+            sp.fail_next_plays(1);
+            setup(&sp);
+            select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()
+        };
+        for text in [
+            say(&|_| {}),
+            say(&|sp| sp.edit(|s| s.transport = "STOPPED".into())),
+            say(&|sp| sp.fail_buttons(true)),
+            say(&|sp| sp.fail_to_track(true)),
+            say(&|sp| sp.fail_set_media_from(2)),
+        ] {
+            assert!(marked(&text), "{text}");
+        }
+        // a room that follows another, with and without a name for the lead
+        let follower = FakeSpeaker::new();
+        let lead = crate::domain::Player { address: "192.0.2.9".into(), uuid: "RINCON_L".into(), room: "Shed".into() };
+        follower.set_coordinator(&follower.player().uuid.clone(), "RINCON_L");
+        assert!(marked(&select_line_in(&follower, &[follower.player().clone(), lead], &|_| unreachable!(), None).unwrap_err().to_string()));
+        assert!(marked(&select_line_in(&follower, &[], &|_| unreachable!(), None).unwrap_err().to_string()));
+        follower.fail_transport(true);
+        assert!(marked(&select_line_in(&FakeSpeaker::new(), &[], &|_| unreachable!(), Some("Nobody")).unwrap_err().to_string()), "no such room");
+    });
+}
+
+#[test]
 fn the_history_says_everything_in_the_language() {
     use crate::app::history::{clear, export_text, find, switch, Recorder};
     use crate::domain::history::Heard;
