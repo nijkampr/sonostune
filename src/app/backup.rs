@@ -277,6 +277,8 @@ pub struct Plan {
     warnings: Vec<String>,
     /// How many rooms the backup has.
     rooms_in_backup: usize,
+    /// Why nothing may be written: automatic profiles hold a value in a room of the plan.
+    refused: Option<String>,
 }
 
 impl Plan {
@@ -293,7 +295,13 @@ impl Plan {
 
     /// Is there something to write, and may it be written?
     pub fn can_apply(&self) -> bool {
-        !self.steps.is_empty() && !self.nothing_restorable()
+        !self.steps.is_empty() && !self.nothing_restorable() && self.refused.is_none()
+    }
+
+    /// The reason nothing may be written, when a room of the plan has a note of an automatic rule. A rule that
+    /// writes at the same time would be undone by the restore, or undo it.
+    pub fn refused(&self) -> Option<&str> {
+        self.refused.as_deref()
     }
 
     /// How many things would be written.
@@ -304,6 +312,7 @@ impl Plan {
     /// The preview, one line per change, room by room, and then what is left out and why.
     pub fn text(&self) -> String {
         let mut lines: Vec<String> = Vec::new();
+        lines.extend(self.refused.clone());
         for step in &self.steps {
             lines.push(format!("  {}", step.words()));
             lines.extend(step.detail().into_iter().map(|d| format!("      {d}")));
@@ -386,6 +395,17 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
     plan_alarms(&mut plan, b, rooms, &here, clock);
     plan_local(&mut plan, b, store);
     plan_groups(&mut plan, rooms, &here);
+    // Automatic profiles that hold a value in a room are not in step with a restore: it would write over the rule's
+    // value, and the rule's put-back would then write over the restore. The CLI can't see another process's loop, but it can
+    // see the note the loop keeps while it holds a value.
+    for &(index, entry) in &here {
+        if let Ok(Some(note)) = store.load_note(&rooms[index].player().uuid) {
+            if matches!(note.job, Job::Auto { .. }) {
+                plan.refused = Some(msg!("backup-rules-running", room = clean_text(&entry.name)));
+                break;
+            }
+        }
+    }
     plan
 }
 
@@ -703,6 +723,10 @@ fn plays(sp: &dyn Speaker) -> bool {
 /// A room is not joined to a room that is playing then, because that would start sound: it is named in the report.
 pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, stop: &Stopper) -> Report {
     let mut report = Report::default();
+    if let Some(why) = plan.refused() {
+        report.failed = Some(why.to_string());
+        return report;
+    }
     let mut guard = Guard { log: Vec::new(), attempt: None, rooms, clock, store };
     // a room's sound read fresh before the first write to it (the preview may be minutes old): `undo` and the
     // put-back use it. A room that can't be read is put back to what the plan saw.
@@ -1213,6 +1237,38 @@ mod tests {
         assert_eq!(writing.press(), Press::StillPuttingBack, "leaving now would leave rooms half changed");
         assert_eq!(writing.press(), Press::StillPuttingBack, "and so would every press after it");
         assert!(writing.stopped());
+    }
+
+    #[test]
+    fn a_room_with_a_rule_note_refuses_the_restore_and_nothing_is_written() {
+        use crate::domain::note::{Job, Note};
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let was = (l.state().sound(), k.state().sound());
+        store
+            .save_note(&Note { room: "RINCON_K".into(), name: "Kitchen".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None } })
+            .unwrap();
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(!p.can_apply(), "{}", p.text());
+        assert!(p.refused().unwrap().contains("Automatic profiles have changed the sound of Kitchen"), "{}", p.text());
+        assert!(p.text().starts_with("Automatic profiles"), "the preview says it first: {}", p.text());
+        // even a plan that is applied anyway writes nothing
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && report.text().contains("Turn automatic profiles off"), "{}", report.text());
+        assert_eq!((l.state().sound(), k.state().sound()), was);
+        assert!(l.writes().is_empty() && k.writes().is_empty() && store.saved_profiles().is_empty());
+    }
+
+    #[test]
+    fn a_rule_note_for_a_room_that_is_not_in_the_plan_does_not_refuse() {
+        use crate::domain::note::{Job, Note};
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        store
+            .save_note(&Note { room: "RINCON_OTHER".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None } })
+            .unwrap();
+        assert!(plan(&b, &[&l, &k], &l, &store).can_apply());
     }
 
     #[test]

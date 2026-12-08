@@ -1633,6 +1633,9 @@ fn restore(room: Option<&str>, file: Option<PathBuf>, yes: bool, json: bool) -> 
     if plan.nothing_restorable() {
         return Err(Coded::boxed(Code::NothingRestored, plan.text()));
     }
+    if let Some(why) = plan.refused() {
+        return Err(why.to_string().into());
+    }
     // nothing to write: the preview says so, once
     if !plan.can_apply() {
         return Ok(plan.text());

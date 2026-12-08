@@ -3254,6 +3254,8 @@ backup-nothing-restorable = None of the rooms in this backup can be used, so not
 backup-stopped = You stopped the restore.
 # Said when a measurement started while a restore was running. The speakers belong to the measurement then.
 backup-blocked = A measurement started, so the restore stopped. What was written is put back.
+# { $room } is a room that automatic profiles changed and have not put back yet.
+backup-rules-running = Automatic profiles have changed the sound of { $room } and have not put it back yet. Turn automatic profiles off, wait until the sound is back, then put the backup back.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-join-skipped = { $room } was not joined to { $lead } because { $lead }'s group is playing, or the speakers could not say whether it is. Join it yourself with: { $command }
 
@@ -3277,6 +3279,7 @@ window-restore-no = Cancel
 window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.
 window-restore-working = Putting the backup back. Please wait, it takes a few seconds.
 window-restore-blocks-measuring = A restore is running, so the measurement did not start. Wait until it ends, then try again.
+window-restore-rules-on = Automatic profiles are on. Turn them off first, wait until the sound is back, then put the backup back.
 
 # Shown in the demo window where the favourites and the music servers would be.
 window-demo-no-music = Favourites and music servers are not in the demo. Your own speaker has them.

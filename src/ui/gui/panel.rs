@@ -135,6 +135,9 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
     let saved = read_backup(path)?;
     let players = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
     let plan = House::new(players.clone()).plan(&saved)?;
+    if let Some(why) = plan.refused() {
+        return Err(why.to_string().into());
+    }
     let text = plan.text();
     let _ = ask.send(RestoreAsk { players, plan, text });
     Ok(String::new())
@@ -236,9 +239,98 @@ pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing:
     }
 }
 
-/// Does asking to close also stop the automatic profiles, so the sound they changed is put back?
-pub fn stops_autopilot(close: Close) -> bool {
-    matches!(close, Close::WaitForSound | Close::StopRestoring)
+/// What closing the window presses, behind a trait so the order can be tested with a recorder.
+trait Stops {
+    fn stop_restore(&self);
+    fn restoring(&self) -> bool;
+    /// Wait for a stopped restore to be put back, for a while at most.
+    fn wait_restore(&self);
+    fn stop_autopilot(&self);
+    /// Stop the automatic profiles and wait until they have put the sound back, for a while at most.
+    fn finish_autopilot(&self);
+}
+
+/// The order of the stops. A restore goes first and the rules after it: a rule that put its value back while the
+/// restore was still being rolled back could leave either one's value on the speaker.
+#[derive(Default)]
+struct CloseOrder {
+    autopilot_after_restore: bool,
+}
+
+impl CloseOrder {
+    /// A close request starts to wait.
+    fn begin(&mut self, close: Close, s: &dyn Stops) {
+        match close {
+            Close::StopRestoring => {
+                s.stop_restore();
+                self.autopilot_after_restore = true;
+            }
+            Close::WaitForSound => s.stop_autopilot(),
+            _ => {}
+        }
+    }
+
+    /// Every pass while the window waits to close: the rules are stopped once the restore is done.
+    fn frame(&mut self, s: &dyn Stops) {
+        if self.autopilot_after_restore && !s.restoring() {
+            self.autopilot_after_restore = false;
+            s.stop_autopilot();
+        }
+    }
+
+    /// Cmd-Q: the same order, and everything waited for.
+    fn shut_down(s: &dyn Stops) {
+        if s.restoring() {
+            s.stop_restore();
+            s.wait_restore();
+        }
+        s.finish_autopilot();
+    }
+}
+
+/// The real presses.
+struct Presses<'a> {
+    stop: &'a crate::app::backup::Stopper,
+    busy: &'a Busy,
+    autopilot: Option<&'a Handle>,
+}
+
+impl Stops for Presses<'_> {
+    fn stop_restore(&self) {
+        self.stop.stop();
+    }
+    fn restoring(&self) -> bool {
+        self.busy.restoring()
+    }
+    fn wait_restore(&self) {
+        let until = Instant::now() + auto::PUT_BACK_WAIT;
+        while self.busy.restoring() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    fn stop_autopilot(&self) {
+        if let Some(h) = self.autopilot {
+            h.stop();
+        }
+    }
+    fn finish_autopilot(&self) {
+        if let Some(h) = self.autopilot {
+            h.finish_within(auto::PUT_BACK_WAIT);
+        }
+    }
+}
+
+/// The worker's put back: the flag is cleared when this ends, also by a panic. Nothing is written in the demo, and
+/// not while a measurement owns the rooms.
+fn run_put_back(busy: &Busy, demo: bool, put: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
+    let _done = busy.restore_done();
+    if demo {
+        Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into())
+    } else if busy.measuring() {
+        Err(msg!("window-restore-measuring").into())
+    } else {
+        put()
+    }
 }
 
 /// A window that was asked to close keeps waiting while the sound is not back or a restore is not done.
@@ -339,6 +431,8 @@ pub struct Session {
     busy: Busy,
     /// Stops that restore (closing the window) and puts back what it wrote.
     restore_stop: Arc<crate::app::backup::Stopper>,
+    /// What closing the window still has to press, and when.
+    close_order: CloseOrder,
     stop: Arc<AtomicBool>,
     /// A folder or playlist is playing: the track buttons show.
     listing: Arc<AtomicBool>,
@@ -725,10 +819,6 @@ impl Session {
                         Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
                         Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
                         Cmd::BackUp(_) | Cmd::PlanRestore(_) if crate::adapters::demo::active() => Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into()),
-                        Cmd::PutBack(..) if crate::adapters::demo::active() => {
-                            busy.restore_ended();
-                            Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into())
-                        }
                         Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
@@ -736,13 +826,7 @@ impl Session {
                         Cmd::PutBack(players, plan, stop) => {
                             // a measurement may have started since the dialog came up: it owns the room. The stopper
                             // checks again before every step, and closing the window presses it.
-                            // cleared when this ends, also by a panic
-                            let _done = busy.restore_done();
-                            if busy.measuring() {
-                                Err(msg!("window-restore-measuring").into())
-                            } else {
-                                House::new(players).put_back(&plan, &stop)
-                            }
+                            run_put_back(&busy, crate::adapters::demo::active(), || House::new(players).put_back(&plan, &stop))
                         },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
@@ -809,6 +893,7 @@ impl Session {
             paused_any,
             busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
+            close_order: CloseOrder::default(),
             stop,
             listing,
             sharing,
@@ -914,19 +999,14 @@ impl Session {
             }
             Close::StopRestoring => {
                 self.closing = true;
-                self.restore_stop.stop();
-                // the rules' sound is put back too: the window closes once both are done
-                if let (true, Some(h)) = (stops_autopilot(Close::StopRestoring), &self.autopilot) {
-                    h.stop();
-                }
+                // the restore first; the rules' sound is put back after it, and the window closes once both are done
+                self.close_order.begin(Close::StopRestoring, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
             }
             Close::WaitForSound => {
                 self.closing = true;
-                if let Some(h) = &self.autopilot {
-                    h.stop();
-                }
+                self.close_order.begin(Close::WaitForSound, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
             }
@@ -952,6 +1032,9 @@ impl Session {
             self.quit_asked = false;
         }
         if self.closing {
+            // an open preview goes: nothing new starts while the window closes
+            self.restoring = None;
+            self.close_order.frame(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
             if still_waiting(self.sound_pending(), self.restoring()) {
                 ctx.request_repaint_after(Duration::from_millis(200));
             } else {
@@ -970,18 +1053,9 @@ impl Session {
         }
         #[cfg(feature = "measure")]
         self.room.stop_and_wait(auto::PUT_BACK_WAIT);
-        if let Some(h) = &self.autopilot {
-            h.finish_within(auto::PUT_BACK_WAIT);
-        }
+        CloseOrder::shut_down(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
         if let Some(r) = &self.retiring {
             r.wait(auto::PUT_BACK_WAIT);
-        }
-        if self.restoring() {
-            self.restore_stop.stop();
-            let until = std::time::Instant::now() + auto::PUT_BACK_WAIT;
-            while self.restoring() && std::time::Instant::now() < until {
-                thread::sleep(Duration::from_millis(50));
-            }
         }
     }
 
@@ -1241,13 +1315,16 @@ impl Session {
         }
         self.replace_dialog(&ctx);
         while let Ok(ask) = self.restore_rx.try_recv() {
-            self.restoring = Some(ask);
+            // a preview that comes in while the window closes is dropped
+            if !self.closing {
+                self.restoring = Some(ask);
+            }
         }
         let restoring = self.restoring();
         let busy = self.measuring() || restoring;
         // only a measurement counts here: the restore's own stopper reads this flag, and must not block itself
         self.busy.frame(self.measuring());
-        self.restore_dialog(&ctx, self.measuring() || restoring);
+        self.restore_dialog(&ctx, self.measuring() || self.closing || restoring);
 
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
@@ -2380,7 +2457,10 @@ impl Session {
                         }
                     }
                     if toggle(ui, &msg!("window-put-back"), false).on_hover_text(msg!("window-put-back-tip")).clicked() {
-                        if let Some(file) = rfd::FileDialog::new().set_title(msg!("window-put-back-title")).pick_file() {
+                        // automatic profiles hold values in the rooms: they must be off, and the sound back, first
+                        if self.auto_file.on || self.autopilot.is_some() || self.sound_pending() {
+                            self.status = Some(Status::action(Err(msg!("window-restore-rules-on"))));
+                        } else if let Some(file) = rfd::FileDialog::new().set_title(msg!("window-put-back-title")).pick_file() {
                             self.send(Cmd::PlanRestore(file));
                         }
                     }
@@ -2631,10 +2711,101 @@ mod tests {
         assert_eq!(close_plan(false, false, false, false, false, false), Close::Now);
     }
 
+    /// Records what closing presses, and in which order.
+    struct Recorder {
+        log: std::cell::RefCell<Vec<&'static str>>,
+        restoring: std::cell::Cell<bool>,
+    }
+
+    impl Recorder {
+        fn new(restoring: bool) -> Recorder {
+            Recorder { log: Default::default(), restoring: std::cell::Cell::new(restoring) }
+        }
+        fn log(&self) -> Vec<&'static str> {
+            self.log.borrow().clone()
+        }
+    }
+
+    impl Stops for Recorder {
+        fn stop_restore(&self) {
+            self.log.borrow_mut().push("stop_restore");
+        }
+        fn restoring(&self) -> bool {
+            self.restoring.get()
+        }
+        fn wait_restore(&self) {
+            self.log.borrow_mut().push("wait_restore");
+            self.restoring.set(false);
+        }
+        fn stop_autopilot(&self) {
+            self.log.borrow_mut().push("stop_autopilot");
+        }
+        fn finish_autopilot(&self) {
+            self.log.borrow_mut().push("finish_autopilot");
+        }
+    }
+
     #[test]
-    fn closing_during_a_restore_also_stops_the_rules_and_waits_for_their_put_back() {
-        assert!(stops_autopilot(Close::StopRestoring) && stops_autopilot(Close::WaitForSound));
-        assert!(!stops_autopilot(Close::StopMeasuring) && !stops_autopilot(Close::Now));
+    fn closing_during_a_restore_stops_the_restore_first_and_the_rules_only_once_it_is_done() {
+        let r = Recorder::new(true);
+        let mut order = CloseOrder::default();
+        order.begin(Close::StopRestoring, &r);
+        assert_eq!(r.log(), ["stop_restore"], "the rules are not touched while the restore rolls back");
+        order.frame(&r);
+        order.frame(&r);
+        assert_eq!(r.log(), ["stop_restore"], "still rolling back");
+        r.restoring.set(false);
+        order.frame(&r);
+        order.frame(&r);
+        assert_eq!(r.log(), ["stop_restore", "stop_autopilot"], "once, after the restore ended");
+    }
+
+    #[test]
+    fn closing_without_a_restore_stops_the_rules_at_once_and_a_measurement_touches_neither() {
+        let r = Recorder::new(false);
+        CloseOrder::default().begin(Close::WaitForSound, &r);
+        assert_eq!(r.log(), ["stop_autopilot"]);
+        let m = Recorder::new(false);
+        let mut order = CloseOrder::default();
+        for close in [Close::StopMeasuring, Close::AskToQuit, Close::Now] {
+            order.begin(close, &m);
+        }
+        order.frame(&m);
+        assert!(m.log().is_empty());
+    }
+
+    #[test]
+    fn quitting_stops_and_waits_for_a_restore_before_the_rules_are_finished() {
+        let r = Recorder::new(true);
+        CloseOrder::shut_down(&r);
+        assert_eq!(r.log(), ["stop_restore", "wait_restore", "finish_autopilot"]);
+        let none = Recorder::new(false);
+        CloseOrder::shut_down(&none);
+        assert_eq!(none.log(), ["finish_autopilot"]);
+    }
+
+    #[test]
+    fn a_put_back_in_the_demo_or_while_measuring_writes_nothing_and_clears_the_flag() {
+        let busy = Busy::default();
+        for (demo, measuring) in [(true, false), (false, true), (true, true)] {
+            busy.begin_restore();
+            busy.frame(measuring);
+            let called = std::cell::Cell::new(false);
+            let said = run_put_back(&busy, demo, || {
+                called.set(true);
+                Ok(String::new())
+            });
+            assert!(said.is_err() && !called.get(), "demo {demo}, measuring {measuring}: nothing is written");
+            assert!(!busy.restoring(), "the flag is cleared");
+        }
+        busy.frame(false);
+        busy.begin_restore();
+        assert_eq!(run_put_back(&busy, false, || Ok("done".into())).unwrap(), "done");
+        assert!(!busy.restoring());
+    }
+
+    #[test]
+    fn closing_during_a_restore_waits_for_the_rules_put_back() {
         // the frame after: the restore has rolled back and ended, the rules still have the sound changed
         assert!(still_waiting(true, false), "the window stays open until the sound is back");
         assert!(still_waiting(true, true) && still_waiting(false, true));
