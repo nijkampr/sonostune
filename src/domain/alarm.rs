@@ -6,35 +6,42 @@
 //! set up in the Sonos app (a playlist, an odd schedule) is never rewritten.
 
 use super::now::clean_text;
+use crate::i18n::{list_and, msg};
 
 /// The Sonos chime: what a new alarm plays.
 pub const CHIME: &str = "x-rincon-buzzer:0";
-/// What the chime is called to a person.
-pub const CHIME_WORDS: &str = "the Sonos chime";
 /// The volume of a new alarm.
 pub const DEFAULT_VOLUME: u8 = 20;
 /// How long a new alarm rings before it stops by itself.
 const DURATION: &str = "01:00:00";
 
-const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/// The short name of a day, 0 being Sunday as the speaker counts.
+fn day_name(day: u8) -> String {
+    match day {
+        0 => msg!("alarm-day-sun"),
+        1 => msg!("alarm-day-mon"),
+        2 => msg!("alarm-day-tue"),
+        3 => msg!("alarm-day-wed"),
+        4 => msg!("alarm-day-thu"),
+        5 => msg!("alarm-day-fri"),
+        _ => msg!("alarm-day-sat"),
+    }
+}
 /// Monday first, as a week reads.
 const WEEK: [u8; 7] = [1, 2, 3, 4, 5, 6, 0];
 const WEEKDAYS: u8 = 0b0011_1110;
 const WEEKENDS: u8 = 0b0100_0001;
 const EVERY_DAY: u8 = 0b0111_1111;
 
-const TIME_EXAMPLE: &str = "Use the 24-hour clock, like 07:30 or 18:05.";
-const DAYS_EXAMPLE: &str = "Use once, daily, weekdays, weekends, or days like mon,wed,fri.";
 
 /// What was typed after --volume: 1 to 100.
 pub fn parse_volume(text: &str) -> Result<u8, String> {
-    const RANGE: &str = "Use a number from 1 to 100.";
     let t = text.trim();
     match t.parse::<i64>() {
-        Ok(0) => Err(format!("An alarm at volume 0 would not make a sound. {RANGE}")),
+        Ok(0) => Err(msg!("alarm-volume-zero")),
         Ok(v @ 1..=100) => Ok(v as u8),
-        Ok(_) => Err(format!("The alarm volume goes from 1 to 100, not {}. {RANGE}", clean_text(t))),
-        Err(_) => Err(format!("Couldn't read \"{}\" as a volume. {RANGE}", clean_text(text))),
+        Ok(_) => Err(msg!("alarm-volume-range", got = clean_text(t))),
+        Err(_) => Err(msg!("alarm-volume-unreadable", text = clean_text(text))),
     }
 }
 
@@ -67,7 +74,7 @@ impl TimeOfDay {
 
     /// What a person typed, or a sentence on what to type.
     pub fn parse_typed(text: &str) -> Result<TimeOfDay, String> {
-        Self::parse(text).ok_or_else(|| format!("Couldn't read \"{}\" as a time. {TIME_EXAMPLE}", clean_text(text)))
+        Self::parse(text).ok_or_else(|| msg!("alarm-time-unreadable", text = clean_text(text)))
     }
 
     /// The way the speaker wants it: HH:MM:SS.
@@ -140,7 +147,7 @@ impl Recurrence {
     /// What was typed after --days: a word, or days like "mon,wed,fri".
     pub fn parse_typed(text: &str) -> Result<Recurrence, String> {
         let t = text.trim().to_lowercase();
-        let unreadable = || format!("Couldn't read \"{}\" as days. {DAYS_EXAMPLE}", clean_text(text));
+        let unreadable = || msg!("alarm-days-unreadable", text = clean_text(text));
         match t.as_str() {
             "once" | "one" => return Ok(Recurrence::Once),
             "daily" | "everyday" | "every-day" | "every day" => return Ok(Recurrence::Daily),
@@ -168,16 +175,16 @@ impl Recurrence {
     /// In plain words: "Every day", "Mon to Fri", "Sat and Sun", "Mon, Wed and Fri".
     pub fn words(&self) -> String {
         match self {
-            Recurrence::Once => "Once".into(),
-            Recurrence::Daily => "Every day".into(),
-            Recurrence::Weekdays => "Mon to Fri".into(),
-            Recurrence::Weekends => "Sat and Sun".into(),
+            Recurrence::Once => msg!("alarm-days-once"),
+            Recurrence::Daily => msg!("alarm-days-every-day"),
+            Recurrence::Weekdays => msg!("alarm-days-weekdays"),
+            Recurrence::Weekends => msg!("alarm-days-weekends"),
             Recurrence::Days(mask) => days_in_words(*mask),
             // no days at all is how the speaker (and SoCo) write a one-off alarm
             Recurrence::Other(t) => match clean_text(t).as_str() {
-                "ON_" => "Once".into(),
-                "" => "On its own schedule".into(),
-                t => format!("On its own schedule ({t})"),
+                "ON_" => msg!("alarm-days-once"),
+                "" => msg!("alarm-days-own-schedule"),
+                t => msg!("alarm-days-own-schedule-with", what = t),
             },
         }
     }
@@ -185,7 +192,7 @@ impl Recurrence {
 
 fn days_in_words(mask: u8) -> String {
     if mask & EVERY_DAY == EVERY_DAY {
-        return "Every day".into();
+        return msg!("alarm-days-every-day");
     }
     // runs of days that follow each other, Monday first
     let mut parts: Vec<String> = Vec::new();
@@ -200,21 +207,16 @@ fn days_in_words(mask: u8) -> String {
             j += 1;
         }
         if j - i >= 2 {
-            parts.push(format!("{} to {}", DAYS[WEEK[i] as usize], DAYS[WEEK[j] as usize]));
+            parts.push(msg!("alarm-days-range", from = day_name(WEEK[i]), to = day_name(WEEK[j])));
         } else {
-            parts.extend((i..=j).map(|k| DAYS[WEEK[k] as usize].to_string()));
+            parts.extend((i..=j).map(|k| day_name(WEEK[k])));
         }
         i = j + 1;
     }
-    match parts.len() {
-        0 => "No days".into(),
-        1 => parts.remove(0),
-        2 => parts.join(" and "),
-        _ => {
-            let last = parts.pop().unwrap_or_default();
-            format!("{} and {last}", parts.join(", "))
-        }
+    if parts.is_empty() {
+        return msg!("alarm-days-none");
     }
+    list_and(&parts)
 }
 
 /// One alarm, as the speaker keeps it. Every field is the speaker's own text
@@ -280,15 +282,15 @@ impl Alarm {
     pub fn plays(&self) -> String {
         let uri = self.program_uri.trim();
         if uri.to_ascii_lowercase().starts_with("x-rincon-buzzer:") {
-            return CHIME_WORDS.into();
+            return msg!("alarm-plays-chime");
         }
         let title = clean_text(&didl_title(&self.program_meta));
         if !title.is_empty() {
             return title;
         }
         match uri {
-            "" => "nothing we can name".into(),
-            _ => "music chosen in the Sonos app".into(),
+            "" => msg!("alarm-plays-unnamed"),
+            _ => msg!("alarm-plays-chosen"),
         }
     }
 }

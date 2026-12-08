@@ -19,7 +19,7 @@ use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
-use crate::domain::compare::{Comparison, Which, WOBBLE_LINES};
+use crate::domain::compare::{wobble_lines, Comparison, Which};
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::now::clean_text;
 use crate::domain::State;
@@ -299,7 +299,7 @@ impl Room {
         if let Some(note) = cmp.overall_note() {
             ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());
         }
-        for line in WOBBLE_LINES {
+        for line in wobble_lines() {
             ui.add(egui::Label::new(mono_sized(line, 10.0)).wrap());
         }
     }
@@ -336,15 +336,9 @@ impl Room {
 /// How many bands really changed in this run, and how it was measured.
 fn chart_summary(c: &Curve) -> String {
     let real = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
-    msg!(
-        "window-chart-summary",
-        real = (real as i64),
-        bands = (c.bands.len() as i64),
-        noise = format!("{:.1}", c.typical_null_db()),
-        pairs = (c.pairs as i64),
-        secs = format!("{:.0}", c.secs),
-        volume = c.vol
-    )
+    let bands = msg!("window-chart-summary", real = (real as i64), bands = (c.bands.len() as i64), noise = format!("{:.1}", c.typical_null_db()));
+    let run = msg!("window-chart-summary-run", pairs = (c.pairs as i64), secs = format!("{:.0}", c.secs), volume = c.vol);
+    format!("{bands} {run}")
 }
 
 /// The deepest cut and the biggest lift, in one sentence; nothing when there is neither.
@@ -446,13 +440,13 @@ mod tests {
     }
 
     #[test]
-    fn the_summary_under_the_chart_is_one_message_with_plurals() {
-        assert_eq!(chart_summary(&curve(12, 3, 4)), "3 of 12 bands changed for real, measurement noise ±0.5 db, 4 pairs of 6 s at volume 25");
+    fn the_summary_under_the_chart_is_whole_sentences_with_plurals() {
+        assert_eq!(chart_summary(&curve(12, 3, 4)), "3 of 12 bands changed for real. Measurement noise is ±0.5 dB. 4 pairs of 6 s at volume 25.");
         // one pair is "1 pair", which used to read "1 pairs"
-        assert_eq!(chart_summary(&curve(12, 3, 1)), "3 of 12 bands changed for real, measurement noise ±0.5 db, 1 pair of 6 s at volume 25");
+        assert_eq!(chart_summary(&curve(12, 3, 1)), "3 of 12 bands changed for real. Measurement noise is ±0.5 dB. 1 pair of 6 s at volume 25.");
         in_language("xx", || {
-            assert_eq!(chart_summary(&curve(12, 3, 4)), "xx: 3 of 12 xx: bands changed for real, measurement noise ±0.5 db, xx: 4 pairs of 6 s at volume 25");
-            assert_eq!(chart_summary(&curve(1, 0, 1)), "xx: 0 of 1 xx: band changed for real, measurement noise ±0.5 db, xx: 1 pair of 6 s at volume 25");
+            assert_eq!(chart_summary(&curve(12, 3, 4)), "xx: 3 of 12 bands changed for real. Measurement noise is ±0.5 dB. xx: 4 pairs of 6 s at volume 25.");
+            assert_eq!(chart_summary(&curve(1, 0, 1)), "xx: 0 of 1 band changed for real. Measurement noise is ±0.5 dB. xx: 1 pair of 6 s at volume 25.");
         });
     }
 

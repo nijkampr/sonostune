@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Media, Player, Setting, Sound, State, Trueplay, Value};
+use crate::i18n::{list_and, list_comma, msg};
 
 /// The most a note may hold (bytes). A bigger file is not one of ours.
 pub const MAX_NOTE: u64 = 256 * 1024;
@@ -126,8 +127,8 @@ fn wire_sound(s: &Sound) -> Vec<(String, String)> {
 fn sound(w: Vec<(String, String)>) -> Result<Sound, String> {
     w.into_iter()
         .map(|(k, v)| {
-            let s = Setting::from_key(&k).ok_or_else(|| format!("it names a setting we don't know ({k})"))?;
-            let value = s.parse(&v).map_err(|_| format!("it holds a value that makes no sense ({k}={v})"))?;
+            let s = Setting::from_key(&k).ok_or_else(|| msg!("note-bad-setting", key = k.as_str()))?;
+            let value = s.parse(&v).map_err(|_| msg!("note-bad-value", key = k.as_str(), value = v.as_str()))?;
             Ok((s, value))
         })
         .collect()
@@ -155,17 +156,17 @@ impl Note {
 
     /// Strict: anything that isn't exactly a note we wrote is an error that says why.
     pub fn from_text(text: &str) -> Result<Note, String> {
-        let w: Wire = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("it isn't a note sonostune wrote ({e})"))?;
+        let w: Wire = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| msg!("note-not-ours", why = e.to_string()))?;
         if w.version != 1 {
-            return Err(format!("it is from a different version of sonostune (note version {})", w.version));
+            return Err(msg!("note-other-version", version = (w.version as i64)));
         }
         if w.room.is_empty() {
-            return Err("it doesn't say which room it is for".into());
+            return Err(msg!("note-no-room"));
         }
         let job = match w.job {
             WireJob::Measure { volume, set_volume, .. } if !(0..=100).contains(&volume) || !(0..=100).contains(&set_volume) => {
                 // a hand-edited number is never clamped into something we would then write to the speaker
-                return Err(format!("it holds a volume outside 0 to 100 ({volume} and {set_volume}), so it is not used"));
+                return Err(msg!("note-bad-volume", volume = volume, set_volume = set_volume));
             }
             WireJob::Measure { volume, set_volume, trueplay, media, fallback, ours, group } => Job::Measure(Box::new(Measure {
                 volume,
@@ -187,7 +188,7 @@ impl Note {
     /// How old it is at `now`, in seconds. Nothing for a note dated further ahead than a clock may be off.
     pub fn age(&self, now: u64) -> Result<u64, String> {
         if self.since > now.saturating_add(CLOCK_SLACK) {
-            return Err("it is dated in the future, so it is not used".into());
+            return Err(msg!("note-future"));
         }
         Ok(now.saturating_sub(self.since))
     }
@@ -196,18 +197,18 @@ impl Note {
     pub fn held(&self) -> String {
         match &self.job {
             Job::Measure(m) => {
-                let mut parts = vec![format!("the volume was {}", m.volume), format!("Trueplay was {}", if m.trueplay { "on" } else { "off" })];
+                let mut parts = vec![msg!("note-held-volume", volume = m.volume), msg!("note-held-trueplay", state = is_on(m.trueplay))];
                 if let Some(x) = &m.media {
-                    parts.push(format!("it was playing {}", super::player::source_label(&x.uri)));
+                    parts.push(msg!("note-held-source", label = super::player::source_label(&x.uri)));
                 }
                 match &m.group {
-                    Some(Layout::Follows(p)) => parts.push(format!("it played with {}", p.room)),
-                    Some(Layout::Leads(ms)) => parts.push(format!("{} played with it", ms.iter().map(|p| p.room.as_str()).collect::<Vec<_>>().join(" and "))),
+                    Some(Layout::Follows(p)) => parts.push(msg!("note-held-follows", room = p.room.as_str())),
+                    Some(Layout::Leads(ms)) => parts.push(msg!("note-held-leads", rooms = list_and(&ms.iter().map(|p| p.room.clone()).collect::<Vec<_>>()))),
                     None => {}
                 }
-                parts.join(", ")
+                list_comma(&parts)
             }
-            Job::Auto { before, .. } => before.iter().map(|&(s, v)| format!("{} was {}", s.name(), v.text())).collect::<Vec<_>>().join(", "),
+            Job::Auto { before, .. } => list_comma(&before.iter().map(|&(s, v)| msg!("note-held-setting", name = s.name(), value = v.shown())).collect::<Vec<_>>()),
         }
     }
 }
@@ -265,6 +266,15 @@ fn intact(layout: &Layout, mates: &[String]) -> bool {
     }
 }
 
+/// The key the messages choose on or off by.
+fn is_on(on: bool) -> &'static str {
+    if on {
+        "is-on"
+    } else {
+        "is-off"
+    }
+}
+
 /// Only what still looks like ours is put back. The volume is ours while it is the noise volume; the source
 /// while it is our noise; Trueplay (which the run switches both ways) while either of those still is.
 pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePlan {
@@ -274,7 +284,7 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
     if vol_ours && m.set_volume != m.volume {
         plan.volume = Some(m.volume);
     } else if now.volume != m.volume {
-        plan.theirs.push(format!("the volume is {} (the measurement used {}, it was {})", now.volume, m.set_volume, m.volume));
+        plan.theirs.push(msg!("note-theirs-volume", now = now.volume, used = m.set_volume, was = m.volume));
     }
     let tp_now = match now.trueplay {
         Trueplay::On => Some(true),
@@ -285,17 +295,17 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
         if vol_ours || src_ours {
             plan.trueplay = Some(m.trueplay);
         } else {
-            plan.theirs.push(format!("Trueplay is {}, and it was {}", if on { "on" } else { "off" }, if m.trueplay { "on" } else { "off" }));
+            plan.theirs.push(msg!("note-theirs-trueplay", now = is_on(on), was = is_on(m.trueplay)));
         }
     }
     plan.source = src_ours;
     if let Some(l) = &m.group {
         if now.grouped_with.is_empty() && !group_fresh(age) {
-            plan.theirs.push("the room is not in its group, but the note is too old to rejoin it".to_string());
+            plan.theirs.push(msg!("note-theirs-group-old"));
         } else if now.grouped_with.is_empty() {
             plan.group = true;
         } else if !intact(l, &now.grouped_with) {
-            plan.theirs.push(format!("the room is grouped with {} now", now.grouped_with.join(" and ")));
+            plan.theirs.push(msg!("note-theirs-grouped", rooms = list_and(&now.grouped_with)));
         }
     }
     plan

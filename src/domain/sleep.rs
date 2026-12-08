@@ -3,19 +3,19 @@
 
 use std::time::Duration;
 
+use crate::i18n::msg;
+
 /// The most the speaker takes: 23 hours and 59 minutes.
 pub const MAX: Duration = Duration::from_secs(23 * 3600 + 59 * 60);
 
 /// The lengths the window's menu offers, in minutes.
 pub const MENU_MINUTES: [u64; 5] = [15, 30, 45, 60, 90];
 
-const EXAMPLES: &str = "Use something like 30m, 1h, 1h30m or 90 (minutes), or off to cancel it.";
-
 /// What was typed: Some(length) to set a timer, None for "off".
 /// "30m", "1h", "1h30m" and "90" (a bare number is minutes) are lengths.
 pub fn parse(text: &str) -> Result<Option<Duration>, String> {
     let t: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
-    let unreadable = || format!("Couldn't read \"{}\" as a sleep time. {EXAMPLES}", text.trim());
+    let unreadable = || msg!("sleep-unreadable", text = text.trim());
     if t.is_empty() {
         return Err(unreadable());
     }
@@ -24,11 +24,11 @@ pub fn parse(text: &str) -> Result<Option<Duration>, String> {
     }
     let minutes = minutes(&t).ok_or_else(unreadable)?;
     if minutes == 0 {
-        return Err(format!("A sleep timer needs at least 1 minute. {EXAMPLES}"));
+        return Err(msg!("sleep-too-short"));
     }
     let d = Duration::from_secs(minutes.saturating_mul(60));
     if d > MAX {
-        return Err(format!("The longest sleep timer is 23 hours and 59 minutes. {EXAMPLES}"));
+        return Err(msg!("sleep-too-long"));
     }
     Ok(Some(d))
 }
@@ -74,10 +74,10 @@ pub fn from_speaker(text: &str) -> Option<Duration> {
 pub fn left(d: Duration) -> String {
     let m = d.as_secs().div_ceil(60);
     match (m / 60, m % 60) {
-        (0, 0) => "less than a minute".into(),
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
+        (0, 0) => msg!("sleep-left-none"),
+        (0, m) => msg!("sleep-left-minutes", minutes = (m as i64)),
+        (h, 0) => msg!("sleep-left-hours", hours = (h as i64)),
+        (h, m) => msg!("sleep-left-both", hours = (h as i64), minutes = (m as i64)),
     }
 }
 

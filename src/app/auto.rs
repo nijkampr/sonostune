@@ -18,6 +18,7 @@ use crate::domain::auto::{pick, AutoFile, Input, Rule, Trigger};
 use crate::domain::note::{Job, Note};
 use crate::domain::now::{clean_text, Play};
 use crate::domain::{Capabilities, Family, Setting, Sound, State};
+use crate::i18n::{list_comma, msg};
 use crate::R;
 
 /// How long no rule must fit before the old sound comes back. Pausing a film
@@ -31,8 +32,9 @@ const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// speaker is tried three times, so a slow speaker needs this long.
 pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
 
-pub const UNREACHABLE: &str =
-    "Couldn't reach the speaker, so automatic profiles are waiting. Check that it is on and on the same Wi-Fi. We keep trying.";
+pub fn unreachable() -> String {
+    msg!("auto-unreachable")
+}
 
 /// The time of day on this computer's clock.
 pub trait Wall: Send + Sync {
@@ -162,7 +164,7 @@ impl Auto {
     pub fn tick(&mut self, sp: &dyn Speaker, store: &dyn Store, rules: &[Rule], minute: u16, now: Duration) -> R<Option<String>> {
         let (st, playing) = match (sp.read(), sp.now_playing()) {
             (Ok(st), Ok(p)) => (st, p),
-            _ => return Err(UNREACHABLE.into()),
+            _ => return Err(unreachable().into()),
         };
         // something could not be put back last time: try again, and never start over with a new snapshot
         if self.active.is_none() && self.before.is_some() && self.retry_at.is_none_or(|t| now >= t) {
@@ -203,7 +205,7 @@ impl Auto {
                     return Ok(None);
                 }
                 let said = self.put_back(sp, store, true, Some(&st), Way::Quick, now);
-                Ok(said.map(|m| format!("{} {m}", if removed { "That rule is gone." } else { "No rule fits any more." })))
+                Ok(said.map(|m| format!("{} {m}", if removed { msg!("auto-rule-gone") } else { msg!("auto-no-rule-fits") })))
             }
             (None, None) => {
                 self.quiet_since = None;
@@ -213,9 +215,7 @@ impl Auto {
     }
 
     fn switch(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule) -> R<Option<String>> {
-        let profile = control::profile_sound(store, &rule.profile).map_err(|e| {
-            format!("Can't switch to '{}': {e}. Remove that rule, or save a profile with that name.", rule.profile)
-        });
+        let profile = control::profile_sound(store, &rule.profile).map_err(|e| msg!("auto-cant-switch", profile = rule.profile.as_str(), why = e.to_string()));
         let profile: Sound = match profile {
             Ok(p) => p.into_iter().filter(|(s, _)| st.supports(*s)).collect(),
             Err(e) => {
@@ -229,7 +229,7 @@ impl Auto {
         let _ = store.save_undo(&sp.player().uuid, &snapshot);
         // the note comes before the first write: if we are killed from here on, the next start knows what to put back
         let warned = self.note_before_switch(sp, store, &snapshot, &profile);
-        let (mut written, mut failed): (Sound, Vec<&str>) = (Vec::new(), Vec::new());
+        let (mut written, mut failed): (Sound, Vec<String>) = (Vec::new(), Vec::new());
         for &(s, v) in &profile {
             match sp.write(s, v) {
                 Ok(()) => written.push((s, v)),
@@ -240,7 +240,7 @@ impl Auto {
             // nothing changed, so nothing to put back; said once, then not tried again until the rule changes
             self.sync_note(sp, store);
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true });
-            return Err(format!("Couldn't switch to '{}': the speaker didn't take it. Check that it is on and on the same Wi-Fi.", rule.profile).into());
+            return Err(msg!("auto-switch-failed", profile = rule.profile.as_str()).into());
         }
         // a first write went through: from here the old sound is ours to bring back
         let before = self.before.get_or_insert_with(|| Before { sound: snapshot, touched: Vec::new(), wrote: Vec::new() });
@@ -261,9 +261,9 @@ impl Auto {
         self.active = Some(Active { rule: rule.clone(), left, held: false });
         // what we really left in each setting is what the next start compares with
         let warned = self.sync_note(sp, store).or(warned);
-        let problem = if failed.is_empty() { String::new() } else { format!(" Couldn't set {}.", failed.join(", ")) };
+        let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
-        Ok(Some(format!("Switched to '{}' by itself: {}. Undo puts the sound back.{problem}{no_note}", rule.profile, rule.because())))
+        Ok(Some(format!("{}{problem}{no_note}", msg!("auto-switched", profile = rule.profile.as_str(), because = rule.because()))))
     }
 
     /// Keep the note for what the switches have changed, or take it away when nothing is left to put back.
@@ -276,7 +276,7 @@ impl Auto {
             (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
             (None, None) => {
                 self.wrote_all.clear();
-                return store.clear_note(&uuid).err().map(|e| format!("Couldn't remove the note about the sound switches ({e}). It is looked at again at the next start, and finds nothing to put back."));
+                return store.clear_note(&uuid).err().map(|e| msg!("auto-note-clear-failed", why = e.to_string()));
             }
         };
         // every value we ever left in a setting stays in the note: a kill between two switches may find any of them
@@ -374,11 +374,7 @@ impl Auto {
             let old: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s)).copied().collect();
             // the note stays: the next start reads the speaker and puts back what still looks like ours
             self.leftover = Some((old.clone(), before.wrote.clone()));
-            return Some(format!(
-                "Couldn't read the speaker to check what you changed by hand, so {} not put back. {}",
-                names_of(&old),
-                set_by_hand(&old)
-            ));
+            return Some(format!("{} {}", msg!("auto-no-read", names = names_of(&old), count = (old.len() as i64)), set_by_hand(&old)));
         };
         if let (true, false) = (undo, self.undo_kept) {
             let _ = store.save_undo(&sp.player().uuid, &current.sound());
@@ -411,17 +407,16 @@ impl Auto {
         }
         if left.is_empty() {
             self.left_said.clear();
-            return Some("Put the sound back as it was before the automatic switch.".to_string());
+            return Some(msg!("auto-put-back-done"));
         }
         // trying again every few seconds is not news: say it once per set of leftovers
         if way == Way::Quick && std::mem::replace(&mut self.left_said, keys.clone()) == keys {
             return None;
         }
         if way == Way::Final {
-            return Some(format!("Couldn't put back the sound: {} not put back. {}", names_of(&left), set_by_hand(&left)));
+            return Some(format!("{} {}", msg!("auto-final-left", names = names_of(&left), count = (left.len() as i64)), set_by_hand(&left)));
         }
-        let names: Vec<&str> = left.iter().map(|(s, _)| s.name()).collect();
-        Some(format!("Couldn't put back {}. We keep trying; check them in the window or with sonostune status, then set them by hand.", names.join(", ")))
+        Some(msg!("auto-keep-trying", names = names_of(&left)))
     }
 
     /// The way out: put the sound back as it was before the first switch, if there was one.
@@ -434,20 +429,20 @@ impl Auto {
         if self.retry_at.is_some_and(|t| now < t) {
             return None;
         }
-        self.put_back(sp, store, true, None, Way::Quick, now).map(|m| format!("Automatic profiles are off. {m}"))
+        self.put_back(sp, store, true, None, Way::Quick, now).map(|m| format!("{} {m}", msg!("auto-off-now")))
     }
 }
 
-/// "sub and height were" / "sub was".
+/// "sub, height": the names of the settings.
 fn names_of(old: &Sound) -> String {
-    let names: Vec<&str> = old.iter().map(|(s, _)| s.name()).collect();
-    format!("{} {}", names.join(", "), if names.len() == 1 { "was" } else { "were" })
+    let names: Vec<String> = old.iter().map(|(s, _)| s.name()).collect();
+    list_comma(&names)
 }
 
 /// What to do about settings that were not put back, with the values they had before.
 fn set_by_hand(old: &Sound) -> String {
-    let each: Vec<String> = old.iter().map(|&(s, v)| s.describe(v).replacen(" -> ", " to ", 1)).collect();
-    format!("Set {} by hand, or run sonostune undo.", each.join(", "))
+    let each: Vec<String> = old.iter().map(|&(s, v)| s.set_to(v)).collect();
+    msg!("auto-set-by-hand", list = list_comma(&each))
 }
 
 /// Everything the loop needs from the outside.
@@ -473,7 +468,7 @@ pub fn run(env: &Env, wake: &mut dyn Wake, say: &mut dyn FnMut(Told)) -> R<()> {
     if let Some(m) = auto.finish(env.sp, env.store) {
         say(Told::News(m));
     }
-    res.unwrap_or_else(|_| Err("sonostune hit an internal error. The sound was put back; start automatic profiles again.".into()))
+    res.unwrap_or_else(|_| Err(msg!("auto-internal-error").into()))
 }
 
 fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(Told)) -> R<()> {
@@ -571,15 +566,17 @@ const PREDECESSOR_WAIT: Duration = Duration::from_secs(5);
 
 /// What a person is told when another sonostune already runs the loop for this room.
 pub fn already_running(room: &str) -> String {
-    format!("Another sonostune is already running automatic profiles for {room}. Close it, then try again.")
+    msg!("auto-already-running", room = room)
 }
 
 /// What a person is told when something else in this sonostune has the room: a measurement, or a loop still putting the sound back.
-pub const BUSY_HERE: &str = "Something else in sonostune is using this room (a measurement, or putting the sound back). Wait a moment, then try again.";
+pub fn busy_here() -> String {
+    msg!("auto-busy-here")
+}
 
 /// What a person is told when a measurement can't start because automatic profiles run elsewhere.
 pub fn cant_measure(room: &str) -> String {
-    format!("Automatic profiles are running for {room} in another sonostune, and they would change the sound during the measurement. Close that one (Ctrl-C there, or switch it off in its window), then measure.")
+    msg!("auto-cant-measure", room = room)
 }
 
 /// How long a measurement waits for the loop before it to put the sound back.
@@ -590,7 +587,7 @@ const LOOP_END_WAIT: Duration = Duration::from_secs(10);
 pub fn measure_guard(store: &dyn Store, uuid: &str, room: &str) -> R<Box<dyn Send>> {
     match store.lock_auto(uuid)? {
         LockOutcome::Got(guard) => Ok(guard),
-        LockOutcome::HeldHere => Err(BUSY_HERE.into()),
+        LockOutcome::HeldHere => Err(busy_here().into()),
         LockOutcome::HeldElsewhere => Err(cant_measure(room).into()),
     }
 }
@@ -682,7 +679,7 @@ impl Handle {
                     turned_away.store(true, Ordering::SeqCst);
                     say(Told::News(match other {
                         Err(e) => e.to_string(),
-                        Ok(LockOutcome::HeldHere) => BUSY_HERE.to_string(),
+                        Ok(LockOutcome::HeldHere) => busy_here(),
                         _ => already_running(&room),
                     }));
                     let _ = done_tx.send(());
@@ -777,11 +774,11 @@ pub fn add(store: &dyn Store, words: &[&str]) -> R<String> {
     control::profile_sound(store, &rule.profile)?;
     let mut file = store.load_auto()?;
     if file.rules.contains(&rule) {
-        return Err(format!("That rule is already there: {}.", rule.says()).into());
+        return Err(msg!("auto-rule-exists", rule = rule.says()).into());
     }
     file.rules.push(rule.clone());
     store.save_auto(&file)?;
-    Ok(format!("Added rule {}: {}. Rules are tried in this order, and the first that fits wins.", file.rules.len(), rule.says()))
+    Ok(msg!("auto-rule-added", number = (file.rules.len() as i64), rule = rule.says()))
 }
 
 /// Add a rule from the window's fields: a source, a time window (both times or neither) and a profile.
@@ -790,11 +787,11 @@ pub fn add_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, 
     let window = match (from.is_empty(), to.is_empty()) {
         (true, true) => None,
         (false, false) => Some(format!("{from}-{to}")),
-        _ => return Err("Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.".into()),
+        _ => return Err(msg!("auto-times-both").into()),
     };
     let profile = profile.trim();
     if profile.is_empty() {
-        return Err("Pick a profile for the rule first.".into());
+        return Err(msg!("auto-pick-profile").into());
     }
     let mut words = vec![trigger.word()];
     words.extend(window.as_deref());
@@ -807,11 +804,7 @@ pub fn set_switch(store: &dyn Store, on: bool) -> R<String> {
     let mut file = store.load_auto()?;
     file.on = on;
     store.save_auto(&file)?;
-    Ok(if on {
-        "Automatic profiles are on. The rules switch the sound while sonostune is open.".into()
-    } else {
-        "Automatic profiles are off. If a rule had switched the sound, it is put back.".into()
-    })
+    Ok(if on { msg!("auto-switch-on") } else { msg!("auto-switch-off") })
 }
 
 /// Remove rule number `n` (counting from 1, as `list` shows them).
@@ -819,14 +812,14 @@ pub fn remove(store: &dyn Store, n: &str) -> R<String> {
     let mut file = store.load_auto()?;
     let nth = n.trim().parse::<usize>().ok().filter(|i| (1..=file.rules.len()).contains(i)).ok_or_else(|| {
         if file.rules.is_empty() {
-            "There are no rules to remove.".to_string()
+            msg!("auto-no-rules")
         } else {
-            format!("'{n}' isn't a rule number. Use a number from 1 to {}; sonostune auto list shows them.", file.rules.len())
+            msg!("auto-bad-number", text = n, count = (file.rules.len() as i64))
         }
     })?;
     let gone = file.rules.remove(nth - 1);
     store.save_auto(&file)?;
-    Ok(format!("Removed rule {nth}: {}.", gone.says()))
+    Ok(msg!("auto-rule-removed", number = (nth as i64), rule = gone.says()))
 }
 
 /// The rules as lines for a person. With the speaker's hardware known, a rule it can't
@@ -837,11 +830,13 @@ pub fn list(file: &AutoFile, caps: Option<&Capabilities>) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(i, r)| {
-            let never = caps.and_then(|c| r.not_applicable(c)).map(|why| format!(" (never fires: {why})")).unwrap_or_default();
-            format!("{}. {}{never}", i + 1, r.says())
+            match caps.and_then(|c| r.not_applicable(c)) {
+                Some(why) => msg!("auto-list-line-never", number = ((i + 1) as i64), rule = r.says(), why = why),
+                None => msg!("auto-list-line", number = ((i + 1) as i64), rule = r.says()),
+            }
         })
         .collect();
-    lines.extend(file.unread.iter().map(|l| format!("Couldn't read this line in the rules file, so it does nothing: {l}")));
+    lines.extend(file.unread.iter().map(|l| msg!("auto-unread-line", line = l.as_str())));
     lines
 }
 
@@ -1029,7 +1024,7 @@ mod tests {
         sp.fail_reads(true);
         // a Wi-Fi blip is not "no rule fits": no going back, however long it lasts
         for s in [10, 200, 4000] {
-            assert_eq!(auto.tick(&sp, &store, &r, MIN, at(s)).unwrap_err().to_string(), UNREACHABLE);
+            assert_eq!(auto.tick(&sp, &store, &r, MIN, at(s)).unwrap_err().to_string(), unreachable());
         }
         sp.fail_reads(false);
         assert_eq!(auto.tick(&sp, &store, &r, MIN, at(4001)).unwrap(), None);
@@ -1228,7 +1223,7 @@ mod tests {
         let late = loop_for(&sp, &store, None, said.clone());
         wait_until(|| late.refused());
         assert!(late.refused());
-        assert_eq!(*said.lock().unwrap(), [BUSY_HERE]);
+        assert_eq!(*said.lock().unwrap(), [busy_here()]);
         sleep(Duration::from_millis(150));
         assert_eq!(sp.writes().len(), writes, "nothing written during the measurement");
         drop(late);
@@ -1254,7 +1249,7 @@ mod tests {
         // something in this sonostune has it: not "another sonostune"
         let guard = measure_guard(&*store, &uuid, room).unwrap();
         let e = measure_guard(&*store, &uuid, room).err().expect("refused").to_string();
-        assert_eq!(e, BUSY_HERE);
+        assert_eq!(e, busy_here());
         assert!(!e.contains("another sonostune") && e.contains("Wait a moment"), "{e}");
         drop(guard);
         assert!(measure_guard(&*store, &uuid, room).is_ok(), "free again");
@@ -1363,7 +1358,7 @@ mod tests {
             let m = m.text().to_string();
             if m.starts_with("Switched") {
                 sp.fail_reads(true);
-            } else if m == UNREACHABLE {
+            } else if m == unreachable() {
                 waited += 1;
                 // a few more looks pass before the person gives up
                 if waited == 1 {
@@ -1374,7 +1369,7 @@ mod tests {
             said.push(m);
         })
         .unwrap();
-        assert_eq!(said.iter().filter(|m| *m == UNREACHABLE).count(), 1, "{said:?}");
+        assert_eq!(said.iter().filter(|m| **m == unreachable()).count(), 1, "{said:?}");
         sp.fail_reads(false);
         assert_eq!(sp.state().sub, 5, "it couldn't check what is the person's, so it left the sound alone");
         assert!(said.iter().any(|m| m.contains("Couldn't read the speaker") && m.contains("by hand")), "{said:?}");
@@ -1525,7 +1520,7 @@ mod tests {
             sleep(Duration::from_millis(5));
         }
         assert!(second.refused());
-        assert_eq!(*second_said.lock().unwrap(), [BUSY_HERE], "the holder is in this process");
+        assert_eq!(*second_said.lock().unwrap(), [busy_here()], "the holder is in this process");
         assert!(!first.refused());
         assert!(store.load_auto().unwrap().on, "turning a loop away doesn't touch the switch the other one runs on");
         drop(second);

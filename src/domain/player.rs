@@ -57,9 +57,9 @@ pub fn is_tv(uri: &str) -> bool {
 /// A name for a source a person can read: the TV input, line-in, or the file name.
 pub fn source_label(uri: &str) -> String {
     match Source::classify(uri, None) {
-        s @ (Source::Tv | Source::LineIn) => s.word().into(),
+        s @ (Source::Tv | Source::LineIn) => s.word(),
         // only the queue itself; a track in it (x-file-cifs:, x-sonos-http:) shows its own name
-        Source::Queue if uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") => "queue".into(),
+        Source::Queue if uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:") => crate::i18n::msg!("source-queue-label"),
         _ => uri.rsplit('/').next().unwrap_or(uri).to_string(),
     }
 }

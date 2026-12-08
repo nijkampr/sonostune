@@ -6,6 +6,7 @@ use super::rooms;
 use super::upnp_off::is_off;
 use crate::domain::player::{choose, looks_like_address, Choice};
 use crate::domain::Player;
+use crate::i18n::{list_comma, msg};
 use crate::R;
 
 /// What to tell someone when nothing answers.
@@ -90,7 +91,7 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
                 return Err(not_found());
             }
             let names: Vec<String> = rooms::ordered(store, list).into_iter().map(|p| p.room).collect();
-            Err(Coded::boxed(Code::NoSuchRoom, format!("there's no room called '{w}' here. Rooms: {}", names.join(", "))))
+            Err(Coded::boxed(Code::NoSuchRoom, msg!("rooms-no-room", wanted = w.as_str(), rooms = list_comma(&names))))
         }
         Choice::Duplicate(w, list) => Err(several_called(&w, &list.iter().collect::<Vec<_>>())),
     }
@@ -99,9 +100,9 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
 /// What to say when the address someone gave doesn't answer.
 fn no_answer(address: &str, why: &(dyn std::error::Error + 'static)) -> String {
     if why.downcast_ref::<NotASpeaker>().is_some() {
-        format!("{address} answered, but it isn't a Sonos speaker. Check the address in the Sonos app under Settings > System > About My System, then try again.")
+        msg!("connect-not-a-speaker", address = address)
     } else {
-        format!("no Sonos speaker answered at {address}. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System), then try again. If it keeps failing, allow sonostune in your firewall.")
+        msg!("connect-no-answer", address = address)
     }
 }
 
@@ -113,12 +114,9 @@ fn remembered_room(net: &dyn Network, last: Option<&Player>, wanted: &str) -> Op
 
 /// Two rooms share a name: list each by address and id, so one can be named exactly.
 pub fn several_called(name: &str, rooms: &[&Player]) -> Box<dyn std::error::Error + Send + Sync> {
-    let mut s = format!("There are {} rooms called '{name}'.", rooms.len());
-    s += " Say which one with --room <address or id>, for example --room ";
-    s += &rooms.first().map(|p| p.address.clone()).unwrap_or_default();
-    s += ".";
+    let mut s = msg!("connect-several", count = (rooms.len() as i64), name = name, address = rooms.first().map(|p| p.address.clone()).unwrap_or_default());
     for p in rooms {
-        s += &format!("\n  {}  address {}  id {}", p.room, p.address, p.uuid);
+        s += &format!("\n  {}", msg!("connect-several-line", room = p.room.as_str(), address = p.address.as_str(), id = p.uuid.as_str()));
     }
     Coded::boxed(Code::DuplicateRoom, s)
 }

@@ -80,7 +80,7 @@ pub fn plain_sleep_read(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn 
     if e.downcast_ref::<SoapError>().is_none() {
         return e;
     }
-    Box::new(SaidNo(crate::app::sleep::CANT_SAY.into()))
+    Box::new(SaidNo(crate::app::sleep::cant_say()))
 }
 
 /// A failed read: if the speaker answered, say that it couldn't tell.

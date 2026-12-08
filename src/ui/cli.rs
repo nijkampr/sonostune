@@ -634,7 +634,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Save { name } => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => {
             for (name, saved) in control::profiles(&store) {
-                let about = if saved { "saved by you".to_string() } else { profile::about(&name).unwrap_or("").to_string() };
+                let about = if saved { "saved by you".to_string() } else { profile::about(&name).unwrap_or_default() };
                 println!("  {name:14} {}", paint.dim(&about));
             }
             println!("\n  apply one with: sonostune profile <name>    save your own: sonostune save <name>");
@@ -1481,7 +1481,7 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     // one loop per room on this computer: held until the sound is back
     let _lock = match store.lock_auto(&sp.player().uuid)? {
         LockOutcome::Got(l) => l,
-        LockOutcome::HeldHere => return Err(auto::BUSY_HERE.into()),
+        LockOutcome::HeldHere => return Err(auto::busy_here().into()),
         LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
     };
     let caps = sp.read().ok().map(|st| st.caps);
@@ -1692,7 +1692,7 @@ fn say(room: Option<&str>, text: &str) -> R<()> {
     let before = sp.media().ok();
     let served = play_file(&sp, &LocalServer, &aiff);
     let result = served.map(|served| {
-        println!("{}", lead.playing("").map(|t| t.replacen("Playing", "Speaking", 1)).unwrap_or_else(|| format!("speaking on {}", sp.player().room)));
+        println!("{}", lead.speaking().unwrap_or_else(|| format!("speaking on {}", sp.player().room)));
         let t0 = Instant::now();
         let mut started = false;
         while t0.elapsed() < Duration::from_secs(120) {
@@ -1995,7 +1995,7 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
         Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         None => format!("measurement {}", c.when),
     };
-    let mut s = format!("\n  {}   {}\n\n", paint.bold("WHAT CHANGED BETWEEN TWO MEASUREMENTS"), paint.dim(which.describe()));
+    let mut s = format!("\n  {}   {}\n\n", paint.bold("WHAT CHANGED BETWEEN TWO MEASUREMENTS"), paint.dim(&which.describe()));
     for skip in &c.skipped {
         s += &format!("  {skip}\n");
     }
@@ -2023,8 +2023,8 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     // the long explanation is for when it is needed: something is marked, or something couldn't be judged
     let r = &c.result;
     if explain || r.bands.iter().any(|b| b.counts) || r.bands.is_empty() || r.judged < r.bands.len() {
-        for line in crate::domain::compare::WOBBLE_LINES {
-            s += &format!("  {}\n", paint.dim(line));
+        for line in crate::domain::compare::wobble_lines() {
+            s += &format!("  {}\n", paint.dim(&line));
         }
     } else {
         s += &format!("  {}\n", paint.dim("Run sonostune compare --explain for what the numbers mean."));
@@ -2170,7 +2170,7 @@ mod tests {
             assert_eq!(code_of(&*e), Code::UpnpOff, "{wanted}: {e}");
         }
         let e = net.find().unwrap_err();
-        assert_eq!(failure_lines(&*e), format!("sonostune: {}", crate::app::upnp_off::UPNP_OFF));
+        assert_eq!(failure_lines(&*e), format!("sonostune: {}", crate::app::upnp_off::text()));
         // a control call on a speaker that was already picked
         let sp = FakeSpeaker::with_player(p);
         sp.upnp_off(true);

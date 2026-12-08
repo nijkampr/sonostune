@@ -5,12 +5,13 @@
 use super::retry::retry;
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
+use crate::i18n::{list_and, msg};
 use crate::R;
 
 pub use crate::domain::note::Layout;
 
 fn cant_say(room: &str) -> Box<dyn std::error::Error + Send + Sync> {
-    format!("Couldn't work out how {room} is grouped, so we can't put the group back afterwards. Check that it is on and on the same Wi-Fi, then try again.").into()
+    msg!("regroup-cant-say", room = room).into()
 }
 
 /// Write down who the room plays with. `mates` are the names it reads as grouped with.
@@ -38,11 +39,11 @@ pub fn remember(sp: &dyn Speaker, mates: &[String]) -> R<Layout> {
 /// Take the room out of its group and check that it is alone.
 pub fn take_out(sp: &dyn Speaker) -> R<()> {
     let mine = clean_text(&sp.player().room);
-    let say = |e: &dyn std::fmt::Display| format!("Couldn't take {mine} out of its group ({e}). Check the Sonos app to see how it is grouped.");
+    let say = |e: &dyn std::fmt::Display| msg!("regroup-cant-take-out", room = mine.as_str(), why = e.to_string());
     retry(|| sp.leave()).map_err(|e| say(&e))?;
     match sp.grouped_with() {
         Ok(mates) if mates.is_empty() => Ok(()),
-        Ok(_) => Err(say(&"it stayed in the group")),
+        Ok(_) => Err(say(&msg!("regroup-stayed"))),
         Err(e) => Err(say(&e)),
     }
     .map_err(Into::into)
@@ -60,7 +61,7 @@ pub fn put_back(sp: &dyn Speaker, layout: &Layout) -> Result<String, String> {
                 let _ = retry(|| sp.join(&lead.uuid));
             }
             if leads(&me.uuid, &lead.uuid) {
-                Ok(format!("group back, {mine} plays with {theirs}"))
+                Ok(msg!("regroup-back-follows", room = mine.as_str(), other = theirs.as_str()))
             } else {
                 Err(by_hand(&mine, layout, &[]))
             }
@@ -76,7 +77,7 @@ pub fn put_back(sp: &dyn Speaker, layout: &Layout) -> Result<String, String> {
                 }
             }
             if lost.is_empty() {
-                Ok(format!("group back, {} play with {mine}", super::grouping::names(&members.iter().map(|m| m.room.clone()).collect::<Vec<_>>())))
+                Ok(msg!("regroup-back-leads", count = (members.len() as i64), rooms = super::grouping::names(&members.iter().map(|m| m.room.clone()).collect::<Vec<_>>()), room = mine.as_str()))
             } else {
                 Err(by_hand(&mine, layout, &lost))
             }
@@ -95,21 +96,18 @@ pub fn join_again(sp: &dyn Speaker, layout: &Layout) -> String {
 
 /// The rooms to join again and how, on the command line and in the window. `lost` is only read for a room that led.
 fn by_hand(mine: &str, layout: &Layout, lost: &[String]) -> String {
-    let (who, cmds) = parts(mine, layout, lost);
-    format!("Couldn't put {who}. To join again, run: {cmds}, or use the join... menu in the window.")
+    let commands = commands(mine, layout, lost);
+    match layout {
+        Layout::Follows(lead) => msg!("regroup-by-hand-follows", room = mine, other = clean_text(&lead.room), commands = commands),
+        Layout::Leads(_) => msg!("regroup-by-hand-leads", rooms = super::grouping::names(lost), room = mine, commands = commands),
+    }
 }
 
-/// Who is to be put back with whom, and the commands for it.
-fn parts(mine: &str, layout: &Layout, lost: &[String]) -> (String, String) {
+/// The commands that put the rooms back together.
+fn commands(mine: &str, layout: &Layout, lost: &[String]) -> String {
     match layout {
-        Layout::Follows(lead) => {
-            let theirs = clean_text(&lead.room);
-            (format!("{mine} back with {theirs}"), join_command(mine, &theirs))
-        }
-        Layout::Leads(_) => {
-            let cmds: Vec<String> = lost.iter().map(|r| join_command(r, mine)).collect();
-            (format!("{} back with {mine}", super::grouping::names(lost)), cmds.join(" and "))
-        }
+        Layout::Follows(lead) => join_command(mine, &clean_text(&lead.room)),
+        Layout::Leads(_) => list_and(&lost.iter().map(|r| join_command(r, mine)).collect::<Vec<_>>()),
     }
 }
 
@@ -120,8 +118,7 @@ pub fn join_hint(mine: &str, layout: &Layout) -> String {
         Layout::Follows(_) => Vec::new(),
         Layout::Leads(members) => members.iter().map(|m| clean_text(&m.room)).collect(),
     };
-    let (_, cmds) = parts(mine, layout, &lost);
-    format!("To join again, run: {cmds}")
+    msg!("regroup-join-again", commands = commands(mine, layout, &lost))
 }
 
 /// The command that makes `room` join `other`.

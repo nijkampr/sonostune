@@ -24,7 +24,7 @@ use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
 use sonostune::app::favourites::{self, Started};
 use sonostune::app::leader::Lead;
-use sonostune::app::live::{Clock, Watcher, NO_LIVE, SAFETY};
+use sonostune::app::live::{no_live, Clock, Watcher, SAFETY};
 use sonostune::app::playback::{self, Action};
 use sonostune::adapters::fileserver::LocalServer;
 use sonostune::adapters::tags::FileTags;
@@ -1002,16 +1002,16 @@ fn a_refused_sleep_timer_says_what_to_do_and_a_failed_read_is_never_a_no_timer()
     sleep::set(&sp, Some(Duration::from_secs(600))).unwrap();
     fake.set("refuse:ConfigureSleepTimer", "1");
     let e = sleep::set(&sp, Some(Duration::from_secs(60))).unwrap_err().to_string();
-    assert_eq!(e, sleep::REFUSED);
+    assert_eq!(e, sleep::refused());
     assert!(sleep::set(&sp, Some(Duration::from_secs(60))).unwrap_err().downcast_ref::<sleep::SleepRefused>().is_some());
     assert_eq!(fake.get("SleepSent"), "00:10:00", "the refused call changed nothing");
     // an HTTP 500 with no UPnP code is a no as well
     fake.unset("refuse:ConfigureSleepTimer");
     fake.set("fail:ConfigureSleepTimer", "1");
-    assert_eq!(sleep::set(&sp, None).unwrap_err().to_string(), sleep::REFUSED);
+    assert_eq!(sleep::set(&sp, None).unwrap_err().to_string(), sleep::refused());
     fake.set("fail:GetRemainingSleepTimerDuration", "1");
-    assert_eq!(sleep::remaining(&sp).unwrap_err().to_string(), sleep::CANT_SAY);
-    assert_eq!(sleep::status(&sp).unwrap_err().to_string(), sleep::CANT_SAY);
+    assert_eq!(sleep::remaining(&sp).unwrap_err().to_string(), sleep::cant_say());
+    assert_eq!(sleep::status(&sp).unwrap_err().to_string(), sleep::cant_say());
 }
 
 #[test]
@@ -1541,15 +1541,15 @@ fn a_speaker_that_says_no_to_alarms_changes_nothing_and_says_what_to_do() {
         alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap_err(),
         alarms::set_enabled(&sp, "14", false).unwrap_err(),
     ] {
-        assert_eq!(e.to_string(), alarms::CANT_CHANGE);
+        assert_eq!(e.to_string(), alarms::cant_change());
     }
     // a flaky moment (HTTP 500 with no UPnP code) is also a no, not a silent success
     f.unset("refuse:CreateAlarm");
     f.set("fail:DestroyAlarm", "1");
-    assert_eq!(alarms::remove(&sp, "14").unwrap_err().to_string(), alarms::CANT_CHANGE);
+    assert_eq!(alarms::remove(&sp, "14").unwrap_err().to_string(), alarms::cant_change());
     assert_eq!(f.get("Alarms"), list, "no alarm was made, changed or removed");
     f.set("refuse:ListAlarms", "1");
-    assert_eq!(alarms::list(&sp, sp.player()).unwrap_err().to_string(), alarms::CANT_LIST);
+    assert_eq!(alarms::list(&sp, sp.player()).unwrap_err().to_string(), alarms::cant_list());
     assert!(sp.alarms().is_err());
 }
 
@@ -1768,7 +1768,7 @@ mod live_updates {
         f.answer_without_sid();
         assert!(UpnpEvents::new(&f.addr).subscribe(&BOTH, &AtomicBool::new(false)).is_err());
         let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), Manual::default());
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         assert_eq!(w.interval(secs(2)), secs(2));
     }
 
@@ -1815,7 +1815,7 @@ mod live_updates {
         let f = Fake::start();
         f.refuse_events("Event");
         let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), Manual::default());
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         assert_eq!(w.interval(secs(2)), secs(2));
         assert!(!w.wait(Duration::ZERO));
     }
@@ -1827,7 +1827,7 @@ mod live_updates {
         let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), clock.clone());
         clock.advance(secs(5));
         assert!(!w.wait(Duration::ZERO));
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         assert_eq!(f.live_subs(), 0, "and it says goodbye");
     }
 }
@@ -2890,7 +2890,7 @@ mod upnp_switch_off {
     use sonostune::app::connect::connect;
     use sonostune::app::live::RETRY;
     use sonostune::app::ports::Store;
-    use sonostune::app::upnp_off::{is_off, UPNP_OFF};
+    use sonostune::app::upnp_off::{is_off, text as upnp_off_text};
     use sonostune::ui::json;
 
     /// The fake with the switch off, and the player it described before it was switched off.
@@ -2920,7 +2920,7 @@ mod upnp_switch_off {
         let sp = UpnpSpeaker::new(p);
         for e in [sp.read().unwrap_err(), sp.pause().unwrap_err(), sp.now_playing().unwrap_err(), sp.write(sonostune::domain::Setting::Volume, sonostune::domain::Value::Level(20)).unwrap_err()] {
             assert!(is_off(&*e), "{e}");
-            assert_eq!(e.to_string(), UPNP_OFF);
+            assert_eq!(e.to_string(), upnp_off_text());
             assert!(!e.to_string().contains("403") && !e.to_string().contains("HTTP"));
         }
         assert!(f.get("Volume") == "12", "nothing was changed");
@@ -2950,7 +2950,7 @@ mod upnp_switch_off {
         assert!(v["error"]["message"].as_str().unwrap().contains("UPnP"));
         assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Sonos app"));
         // the command line prints the message as it is
-        assert_eq!(format!("sonostune: {e}"), format!("sonostune: {UPNP_OFF}"));
+        assert_eq!(format!("sonostune: {e}"), format!("sonostune: {}", upnp_off_text()));
         // the window shows the text of the same error (checked in the window's own tests)
     }
 
@@ -2959,7 +2959,7 @@ mod upnp_switch_off {
         let (f, _) = off();
         let events: Arc<dyn Events> = Arc::new(UpnpEvents::new(&f.addr));
         let mut w = Watcher::start(events, sonostune::app::live::SystemClock::new());
-        assert_eq!(w.take_note().as_deref(), Some(UPNP_OFF), "the cause, not the firewall line");
+        assert_eq!(w.take_note(), Some(upnp_off_text()), "the cause, not the firewall line");
         assert_eq!(w.take_note(), None);
         assert_eq!(w.interval(Duration::from_secs(2)), Duration::from_secs(2), "reading every couple of seconds instead");
         let asked = f.subs("SUBSCRIBE").len();

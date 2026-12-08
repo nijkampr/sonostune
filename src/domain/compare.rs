@@ -15,18 +15,21 @@
 use std::collections::HashMap;
 
 use super::measurement::{median, room_db, Band, Curve};
+use crate::i18n::{list_and, msg};
 
 /// What the wobble is and what the comparison can't tell, one idea per line, for everywhere it is shown.
-pub const WOBBLE_LINES: [&str; 8] = [
-    "A band is a slice of the sound, from low to high.",
-    "dB says how loud: 6 dB is clearly audible.",
-    "Wobble: how much a measurement differs from itself when nothing changes.",
-    "A band is marked when it differs by more than the wobble of both measurements together.",
-    "A difference smaller than the wobble can still be real.",
-    "With this many bands, one or two can be marked by chance.",
-    "Trust a change that shows up in neighbouring bands, or again in a new measurement.",
-    "For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.",
-];
+pub fn wobble_lines() -> [String; 8] {
+    [
+        msg!("compare-wobble-1"),
+        msg!("compare-wobble-2"),
+        msg!("compare-wobble-3"),
+        msg!("compare-wobble-4"),
+        msg!("compare-wobble-5"),
+        msg!("compare-wobble-6"),
+        msg!("compare-wobble-7"),
+        msg!("compare-wobble-8"),
+    ]
+}
 
 /// A difference smaller than this is never worth mentioning.
 const MIN_DIFF_DB: f64 = 0.5;
@@ -51,10 +54,10 @@ impl Which {
     }
 
     /// What is being compared, in words.
-    pub fn describe(self) -> &'static str {
+    pub fn describe(self) -> String {
         match self {
-            Which::TrueplayOn => "with Trueplay on (what you hear now)",
-            Which::RoomOnly => "with Trueplay off (the room itself)",
+            Which::TrueplayOn => msg!("compare-which-on"),
+            Which::RoomOnly => msg!("compare-which-off"),
         }
     }
 }
@@ -178,87 +181,77 @@ impl Comparison {
     /// A note when the whole sound is louder or quieter in the second measurement (1 dB or more).
     pub fn overall_note(&self) -> Option<String> {
         if !self.level_corrected && !self.bands.is_empty() {
-            return Some("No overall level correction was made: no band between 100 Hz and 10 kHz could be trusted. If one measurement was louder overall, that can show up as a change.".into());
+            return Some(msg!("compare-no-correction"));
         }
         (self.overall_db.abs() >= 1.0).then(|| {
             let how = if self.overall_db > 0.0 { "louder" } else { "quieter" };
-            format!("The whole sound is {:.0} dB {how} in the second one. That is left out: it comes from the volume or where the microphone stood, not the room.", self.overall_db.abs())
+            msg!("compare-overall", how = how, db = format!("{:.0}", self.overall_db.abs()))
         })
     }
 
-    /// " 3 bands were too quiet to judge (...)." or nothing.
-    fn quiet_note(&self) -> String {
-        match self.too_quiet {
-            0 => String::new(),
-            n => format!(
-                " {n} {} too quiet to judge (less than {MIN_SNR_DB:.0} dB above the room's own noise).",
-                if n == 1 { "band was" } else { "bands were" }
-            ),
-        }
+    /// "3 bands were too quiet to judge (...)." or nothing.
+    fn quiet_note(&self) -> Option<String> {
+        (self.too_quiet > 0).then(|| msg!("compare-too-quiet", count = (self.too_quiet as i64), db = format!("{MIN_SNR_DB:.0}")))
     }
 
     /// What else limits the result: bands without a wobble, bands in only one file.
-    fn other_notes(&self) -> String {
-        let bands = |n: usize| format!("{n} {}", if n == 1 { "band" } else { "bands" });
-        let mut s = String::new();
+    fn other_notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
         if self.no_wobble > 0 {
-            s += &format!(" {} had no noise check in one of the files, so could not count.", bands(self.no_wobble));
+            notes.push(msg!("compare-no-wobble", count = (self.no_wobble as i64)));
         }
         if self.only_in_one > 0 {
-            s += &format!(" {} {} in only one of the two files and was left out.", bands(self.only_in_one), if self.only_in_one == 1 { "was" } else { "were" });
+            notes.push(msg!("compare-only-in-one", count = (self.only_in_one as i64)));
         }
-        s
+        notes
     }
 
-    /// One line for people.
+    /// One line for people: whole sentences, one after another.
     pub fn summary(&self) -> String {
         if self.bands.is_empty() {
-            return "These two measurements have no bands in common, so there is nothing to compare.".into();
+            return msg!("compare-nothing-in-common");
         }
         if self.cannot_judge() {
-            return "One of these files is from an older version and has no noise check, so nothing could be judged. Measure again to compare.".into();
+            return msg!("compare-old-file");
         }
         if self.too_quiet == self.bands.len() {
-            return format!(
-                "Nothing could be judged: every band was too quiet (less than {MIN_SNR_DB:.0} dB above the room's own noise). Measure again with the room as quiet as you can.{}",
-                self.other_notes()
-            );
+            let mut out = vec![msg!("compare-all-too-quiet", db = format!("{MIN_SNR_DB:.0}"))];
+            out.extend(self.other_notes());
+            return out.join(" ");
         }
         // most bands can't be judged: say so before anything reassuring
-        let lead = if self.judged * 2 < self.bands.len() {
-            format!("Only {} of {} bands could be judged. ", self.judged, self.bands.len())
-        } else {
-            String::new()
-        };
+        let mut out = Vec::new();
+        if self.judged * 2 < self.bands.len() {
+            out.push(msg!("compare-judged", judged = (self.judged as i64), bands = (self.bands.len() as i64)));
+        }
         let changes = self.changes();
         if changes.is_empty() {
-            return format!("{lead}No band changed enough to count.{}{}", self.quiet_note(), self.other_notes());
+            out.push(msg!("compare-no-change"));
+        } else {
+            let parts: Vec<String> = changes.iter().map(describe).collect();
+            out.push(msg!("compare-changes", list = list_and(&parts)));
         }
-        let parts: Vec<String> = changes.iter().map(describe).collect();
-        let list = match parts.as_slice() {
-            [one] => one.clone(),
-            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            [] => String::new(),
-        };
-        format!("{lead}{list}, and no other band changed enough to count.{}{}", self.quiet_note(), self.other_notes())
+        out.extend(self.quiet_note());
+        out.extend(self.other_notes());
+        out.join(" ")
     }
 }
 
 /// "Bass around 60 Hz is 4 dB louder"
 fn describe(c: &Change) -> String {
     let region = match c.from_hz {
-        hz if hz < 250.0 => "Bass",
-        hz if hz < 2000.0 => "Middle",
-        _ => "Treble",
+        hz if hz < 250.0 => "bass",
+        hz if hz < 2000.0 => "middle",
+        _ => "treble",
     };
-    let hz = |v: f64| if v >= 1000.0 { format!("{:.1} kHz", v / 1000.0).replace(".0 kHz", " kHz") } else { format!("{v:.0} Hz") };
-    let place = if (c.to_hz / c.from_hz - 1.0).abs() < 0.005 {
-        format!("around {}", hz(c.from_hz))
-    } else {
-        format!("from {} to {}", hz(c.from_hz), hz(c.to_hz))
-    };
+    let hz = |v: f64| if v >= 1000.0 { msg!("compare-khz", value = format!("{:.1}", v / 1000.0).replace(".0", "")) } else { msg!("compare-hz", value = format!("{v:.0}")) };
     let size = if c.db.abs() < 1.0 { format!("{:.1}", c.db.abs()) } else { format!("{:.0}", c.db.abs()) };
-    format!("{region} {place} is {size} dB {}", if c.louder { "louder" } else { "quieter" })
+    let dir = if c.louder { "louder" } else { "quieter" };
+    if (c.to_hz / c.from_hz - 1.0).abs() < 0.005 {
+        msg!("compare-change-around", region = region, dir = dir, hz = hz(c.from_hz), size = size)
+    } else {
+        msg!("compare-change-between", region = region, dir = dir, from = hz(c.from_hz), to = hz(c.to_hz), size = size)
+    }
 }
 
 #[cfg(test)]
@@ -534,8 +527,9 @@ mod tests {
 
     #[test]
     fn the_note_is_short_lines_with_one_idea_each() {
-        assert!(WOBBLE_LINES.iter().all(|l| l.len() < 120 && l.matches(". ").count() == 0), "{WOBBLE_LINES:?}");
-        assert!(WOBBLE_LINES.iter().any(|l| l.contains("by chance")) && WOBBLE_LINES.iter().any(|l| l.contains("same seat")));
+        let lines = wobble_lines();
+        assert!(lines.iter().all(|l| l.len() < 120 && l.matches(". ").count() == 0), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("by chance")) && lines.iter().any(|l| l.contains("same seat")));
     }
 
     #[test]

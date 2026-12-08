@@ -6,6 +6,7 @@ use std::path::Path;
 use super::ports::CurveStore;
 use crate::domain::compare::{compare, Comparison, Which};
 use crate::domain::measurement::Curve;
+use crate::i18n::msg;
 use crate::R;
 
 pub struct Compared {
@@ -29,12 +30,7 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
                 (found, _) => {
                     let n = usize::from(found.is_some());
                     let skips: String = skipped.iter().map(|s| format!("{s}\n")).collect();
-                    return Err(format!(
-                        "{skips}There {} {n} saved measurement{}, and comparing needs two. Make another one with: sonostune measure",
-                        if n == 1 { "is" } else { "are" },
-                        if n == 1 { "" } else { "s" }
-                    )
-                    .into());
+                    return Err(msg!("compare-need-two", skips = skips, count = (n as i64)).into());
                 }
             }
         }

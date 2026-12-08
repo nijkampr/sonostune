@@ -5,6 +5,7 @@ use super::ports::Store;
 use super::connect::several_called;
 use crate::domain::player::{find_room, Found};
 use crate::domain::{rooms, Player};
+use crate::i18n::{list_comma, msg};
 use crate::R;
 
 /// A room as it is listed.
@@ -35,25 +36,25 @@ pub fn ordered(store: &dyn Store, found: Vec<Player>) -> Vec<Player> {
 pub fn pin(store: &dyn Store, found: &[Player], wanted: &str) -> R<String> {
     let w = wanted.trim();
     if w.is_empty() {
-        return Err("Say which room to pin, for example: sonostune pin \"Kitchen\"".into());
+        return Err(msg!("rooms-pin-which").into());
     }
     let room = match find_room(found, w) {
         Found::One(room) => room,
         Found::Several(same) => return Err(several_called(w, &same)),
         Found::Nobody => {
             let shown: Vec<String> = ordered(store, found.to_vec()).into_iter().map(|p| p.room).collect();
-            return Err(Coded::boxed(Code::NoSuchRoom, format!("there's no room called '{w}' here. Rooms: {}", shown.join(", "))));
+            return Err(Coded::boxed(Code::NoSuchRoom, msg!("rooms-no-room", wanted = w, rooms = list_comma(&shown))));
         }
     };
     if !rooms::can_pin(&room.room) {
-        return Err(format!("{} has a name that can't be pinned. Rename the room in the Sonos app, then try again.", room.address).into());
+        return Err(msg!("rooms-cant-pin-address", address = room.address.as_str()).into());
     }
     let pins = store.load_pins()?;
     match rooms::with_pin(&pins, &room.room) {
-        None => Ok(format!("{} is already pinned.", room.room)),
+        None => Ok(msg!("rooms-already-pinned", room = room.room.as_str())),
         Some(list) => {
             store.save_pins(&list)?;
-            Ok(format!("Pinned {}. Pinned rooms come first, in the order you pinned them.", room.room))
+            Ok(msg!("rooms-pinned", room = room.room.as_str()))
         }
     }
 }
@@ -62,20 +63,20 @@ pub fn pin(store: &dyn Store, found: &[Player], wanted: &str) -> R<String> {
 pub fn unpin(store: &dyn Store, wanted: &str) -> R<String> {
     let w = wanted.trim();
     if w.is_empty() {
-        return Err("Say which room to unpin, for example: sonostune unpin \"Kitchen\"".into());
+        return Err(msg!("rooms-unpin-which").into());
     }
     let pins = store.load_pins()?;
     let Some(list) = rooms::without_pin(&pins, w) else {
         return Err(if pins.is_empty() {
-            format!("'{w}' isn't pinned, and no rooms are. Pin one with: sonostune pin \"Kitchen\"")
+            msg!("rooms-not-pinned-none", wanted = w)
         } else {
-            format!("'{w}' isn't pinned. Pinned rooms: {}", pins.join(", "))
+            msg!("rooms-not-pinned", wanted = w, pins = list_comma(&pins))
         }
         .into());
     };
     let name = pins.iter().find(|p| rooms::is_pinned(std::slice::from_ref(*p), w)).cloned().unwrap_or_else(|| w.to_string());
     store.save_pins(&list)?;
-    Ok(format!("Unpinned {name}. It is back among the rooms in A to Z order."))
+    Ok(msg!("rooms-unpinned", room = name))
 }
 
 /// The window's pin button: pin the room, or unpin it when it was pinned. Says whether it is pinned now.
@@ -85,7 +86,7 @@ pub fn toggle(store: &dyn Store, room: &Player) -> R<bool> {
         Some(list) => store.save_pins(&list).map(|_| false),
         None => {
             if !rooms::can_pin(&room.room) {
-                return Err("This room has a name that can't be pinned. Rename the room in the Sonos app, then try again.".into());
+                return Err(msg!("rooms-cant-pin").into());
             }
             store.save_pins(&rooms::with_pin(&pins, &room.room).unwrap_or(pins))?;
             Ok(true)
