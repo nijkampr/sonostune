@@ -1082,6 +1082,11 @@ pub struct MemStore {
     /// Only keeping it fails while this is set.
     pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
+    paused: Mutex<Vec<crate::domain::paused::Paused>>,
+    /// Reading the paused rooms fails while this is set.
+    pub fail_paused_loads: AtomicBool,
+    /// Keeping the paused rooms fails while this is set (no settings folder).
+    pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
@@ -1261,6 +1266,19 @@ impl Store for MemStore {
             return Err("can't read pinned.txt".into());
         }
         Ok(self.pins.lock().unwrap().clone())
+    }
+    fn load_paused(&self) -> R<Vec<crate::domain::paused::Paused>> {
+        if self.fail_paused_loads.load(Ordering::SeqCst) {
+            return Err("can't read paused.txt".into());
+        }
+        Ok(self.paused.lock().unwrap().clone())
+    }
+    fn save_paused(&self, list: &[crate::domain::paused::Paused]) -> R<()> {
+        if self.fail_paused_saves.load(Ordering::SeqCst) {
+            return Err("can't save paused.txt".into());
+        }
+        *self.paused.lock().unwrap() = list.to_vec();
+        Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {
         *self.key_limit.lock().unwrap()

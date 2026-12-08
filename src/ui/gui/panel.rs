@@ -47,7 +47,8 @@ use crate::app::play::play_file;
 use crate::app::web;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
-use crate::app::ports::{Served, Speaker, Store};
+use crate::app::pause_all;
+use crate::app::ports::{MediaHost, Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::setting::MusicMode;
@@ -86,6 +87,21 @@ enum Cmd {
     /// Join the room with this name.
     Group(String),
     Ungroup,
+    /// Pause every room that plays (not the TV), and remember which.
+    PauseAll,
+    /// Start again the rooms PauseAll paused, except any that someone changed since.
+    ResumeAll,
+}
+
+/// Pause or resume every room of the house from the window: the use case over the rooms found now, said in one line.
+fn everywhere(sp: &UpnpSpeaker, store: &FileStore, pause: bool) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
+    let speakers: Vec<UpnpSpeaker> = found.into_iter().map(UpnpSpeaker::new).collect();
+    let rooms: Vec<&dyn Speaker> = speakers.iter().map(|s| s as &dyn Speaker).collect();
+    let ours = |s: &dyn Speaker| LocalServer.url_prefix(&s.player().address);
+    let at = crate::app::recover::unix_now();
+    let report = if pause { pause_all::pause_all(store, &rooms, &ours, false, at) } else { pause_all::resume_all(store, &rooms, &ours, at) };
+    if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
 }
 
 /// Replacing the queue needs a yes first; this is what the dialog shows.
@@ -208,6 +224,8 @@ pub struct Session {
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
     cmd_tx: Sender<Cmd>,
+    /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
+    paused_any: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     /// A folder or playlist is playing: the track buttons show.
     listing: Arc<AtomicBool>,
@@ -462,8 +480,10 @@ impl Session {
                 }
             });
         }
+        // rooms are waiting to be started again by "resume what I paused"
+        let paused_any = Arc::new(AtomicBool::new(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty())));
         {
-            let (sp, ctx, listing, sharing) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone());
+            let (sp, ctx, listing, sharing, paused_any) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone());
             thread::spawn(move || {
                 let store = FileStore::open();
                 // whatever file is playing; replacing it stops the old one
@@ -574,6 +594,11 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
+                        Cmd::PauseAll | Cmd::ResumeAll => {
+                            let said = everywhere(&sp, &store, matches!(cmd, Cmd::PauseAll));
+                            paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
+                            said
+                        }
                         Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
                             direct(&sp).and_then(|(lead, who)| {
                                 web::start(&*lead, &ready)?;
@@ -620,6 +645,7 @@ impl Session {
             rooms_rx,
             rooms: Vec::new(),
             cmd_tx,
+            paused_any,
             stop,
             listing,
             sharing,
@@ -1114,16 +1140,35 @@ impl Session {
             return self.phone_header(ui, busy);
         }
         let mut switch = false;
+        let mut everywhere = None;
         ui.horizontal(|ui| {
             ui.label(big("sonostune", 18.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, &msg!("window-switch-room"), false)).inner;
                 switch = r.on_hover_text(msg!("window-switch-room-tip")).clicked();
+                everywhere = self.everywhere_buttons(ui, busy);
                 ui.label(mono(&self.sp.player().room).color(PAPER));
             });
         });
+        if let Some(cmd) = everywhere {
+            self.send(cmd);
+        }
         ui.add_space(10.0);
         switch
+    }
+
+    /// "Pause everywhere", and "Resume what I paused" while some rooms wait for it. Which was pressed, if any.
+    fn everywhere_buttons(&self, ui: &mut egui::Ui, busy: bool) -> Option<Cmd> {
+        let mut pressed = None;
+        ui.add_enabled_ui(!busy, |ui| {
+            if toggle(ui, &msg!("window-pause-everywhere"), false).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
+                pressed = Some(Cmd::PauseAll);
+            }
+            if self.paused_any.load(Ordering::SeqCst) && toggle(ui, &msg!("window-resume-everywhere"), false).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
+                pressed = Some(Cmd::ResumeAll);
+            }
+        });
+        pressed
     }
 
     /// The phone's top: the room's name, and the list of rooms one tap away.
@@ -1138,6 +1183,12 @@ impl Session {
                 });
             });
         });
+        // right to left, so the order on screen is: pause, resume
+        let mut everywhere = None;
+        ui.horizontal(|ui| everywhere = self.everywhere_buttons(ui, busy));
+        if let Some(cmd) = everywhere {
+            self.send(cmd);
+        }
         ui.add_space(6.0);
         switch
     }

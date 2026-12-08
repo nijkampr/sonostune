@@ -110,7 +110,7 @@ pub fn act_to_state(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player
 }
 
 /// Press a button for what `playing` shows on `sp`.
-fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
+pub(super) fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
     if let Some(why) = refusal(playing, action, rooms) {
         return Err(why.into());
     }
@@ -137,6 +137,15 @@ fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>
             msg!("playback-seeked", time = clock(to), room = room.as_str())
         }
     })
+}
+
+/// Pause a room whose buttons say it can't (the TV): ask the speaker anyway, because it has the last word.
+/// A no is put in the words for that source, which say what to use instead.
+pub(super) fn pause_anyway(sp: &dyn Speaker, playing: &NowPlaying) -> R<String> {
+    match sp.pause() {
+        Ok(()) => Ok(msg!("playback-paused", room = clean_text(&sp.player().room))),
+        Err(e) => Err(refusal(playing, Action::Pause, &Vec::new).map(Into::into).unwrap_or_else(|| next_step(e))),
+    }
 }
 
 /// A button that didn't work, in words for a person. A speaker that answered no
