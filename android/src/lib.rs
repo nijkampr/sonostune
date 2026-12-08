@@ -139,3 +139,12 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKeys<'a>(mut env: EnvUn
     init_log();
     env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::volume_keys(&address.to_string(), i64::from(presses), &config.to_string(), recheck != 0)) }).resolve::<ThrowRuntimeExAndDefault>()
 }
+
+/// The widget and the quick settings tile (#40): one command for the room last used. `folder` is the app's settings folder
+/// (this process never runs `android_main`, so Java says where it is) and `command` is one of the words of `favourite::Command`.
+/// Like the calls above it does network work: call it off the main thread.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_favourite<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, folder: JString<'a>, command: JString<'a>) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::favourite(&folder.to_string(), &command.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
+}

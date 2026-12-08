@@ -11,6 +11,19 @@
     <string name="notifications_allow">Allow</string>
     <string name="notifications_no">Not now</string>
     <string name="notifications_declined">No lock screen player and no volume keys for the speaker. You can switch notifications on for sonostune in the phone\'s settings.</string>
+    <!-- The home screen widget and the quick settings tile (#40). Fixed labels only: every other word comes from the Rust library. -->
+    <string name="widget_label">sonostune room</string>
+    <string name="widget_description">Play, pause and volume for the room you used last.</string>
+    <string name="widget_asking">Asking the speaker...</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_louder">Louder</string>
+    <string name="widget_quieter">Quieter</string>
+    <string name="widget_night_on">Night sound: on</string>
+    <string name="widget_night_off">Night sound: off</string>
+    <string name="widget_speech_on">Speech: on</string>
+    <string name="widget_speech_off">Speech: off</string>
+    <string name="tile_label">sonostune</string>
     <string name="clock_ask_title">Run clock rules on the minute?</string>
     <string name="clock_ask_message">sonostune can switch your sound profile at the time you set, even when the app is closed. To do that on the minute, Android needs your OK for \"Alarms &amp; reminders\". Without it a rule can run up to an hour late. This works while your phone is at home on your Wi-Fi.</string>
     <string name="clock_ask_open">Open settings</string>

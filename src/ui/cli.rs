@@ -144,6 +144,21 @@ enum Cmd {
         #[arg(allow_negative_numbers = true)]
         value: Option<String>,
     },
+    /// Surround speakers: on or off (needs surround speakers)
+    Surrounds { value: Option<String> },
+    /// How the surround speakers play music: ambient (quiet, at the back) or full (needs surround speakers)
+    #[command(name = "music-mode", alias = "musicmode")]
+    MusicMode { value: Option<String> },
+    /// Surround level for music, -15 to 15 (needs surround speakers). The `surround` command is the level for TV.
+    #[command(name = "music-surround", alias = "musicsurround")]
+    MusicSurround {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// TV delay (dialog sync), 0 to 5: holds the sound back so it lines up with the picture (needs a soundbar)
+    Delay { value: Option<String> },
+    /// Sub crossover in Hz, 50 to 110: sounds below this pitch go to the sub (a Sonos Amp only)
+    Crossover { value: Option<String> },
     /// Loudness: on or off
     Loudness { value: Option<String> },
     /// Night sound (quiet sounds louder, loud ones softer): on or off
@@ -642,6 +657,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Sub { value } => setting(room, &store, Setting::Sub, value)?,
         Cmd::Surround { value } => setting(room, &store, Setting::Surround, value)?,
         Cmd::Height { value } => setting(room, &store, Setting::Height, value)?,
+        Cmd::Surrounds { value } => setting(room, &store, Setting::SurroundsOn, value)?,
+        Cmd::MusicMode { value } => setting(room, &store, Setting::MusicMode, value)?,
+        Cmd::MusicSurround { value } => setting(room, &store, Setting::MusicSurround, value)?,
+        Cmd::Delay { value } => setting(room, &store, Setting::AudioDelay, value)?,
+        Cmd::Crossover { value } => setting(room, &store, Setting::Crossover, value)?,
         Cmd::Loudness { value } => setting(room, &store, Setting::Loudness, value)?,
         Cmd::Night { value } => setting(room, &store, Setting::Night, value)?,
         Cmd::Speech { value } => setting(room, &store, Setting::Speech, value)?,
@@ -955,6 +975,11 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Sub { value } => json_setting(room, &store, Setting::Sub, value)?,
         Cmd::Surround { value } => json_setting(room, &store, Setting::Surround, value)?,
         Cmd::Height { value } => json_setting(room, &store, Setting::Height, value)?,
+        Cmd::Surrounds { value } => json_setting(room, &store, Setting::SurroundsOn, value)?,
+        Cmd::MusicMode { value } => json_setting(room, &store, Setting::MusicMode, value)?,
+        Cmd::MusicSurround { value } => json_setting(room, &store, Setting::MusicSurround, value)?,
+        Cmd::Delay { value } => json_setting(room, &store, Setting::AudioDelay, value)?,
+        Cmd::Crossover { value } => json_setting(room, &store, Setting::Crossover, value)?,
         Cmd::Loudness { value } => json_setting(room, &store, Setting::Loudness, value)?,
         Cmd::Night { value } => json_setting(room, &store, Setting::Night, value)?,
         Cmd::Speech { value } => json_setting(room, &store, Setting::Speech, value)?,
@@ -1995,6 +2020,21 @@ fn status_lines(st: &State) -> Vec<(String, String)> {
     if st.caps.height {
         v.push((label("height"), level(Setting::Height, st.height)));
     }
+    if let Some(on) = st.surrounds_on.filter(|_| st.supports(Setting::SurroundsOn)) {
+        v.push((label("surrounds"), on_off(on)));
+    }
+    if let Some(m) = st.music_mode.filter(|_| st.supports(Setting::MusicMode)) {
+        v.push((label("music-mode"), crate::domain::Value::MusicMode(m).shown()));
+    }
+    if let Some(n) = st.music_surround.filter(|_| st.supports(Setting::MusicSurround)) {
+        v.push((label("music-surround"), level(Setting::MusicSurround, n)));
+    }
+    if let Some(n) = st.audio_delay.filter(|_| st.supports(Setting::AudioDelay)) {
+        v.push((label("delay"), n.to_string()));
+    }
+    if let Some(n) = st.crossover.filter(|_| st.supports(Setting::Crossover)) {
+        v.push((label("crossover"), format!("{n} Hz")));
+    }
     v.push((label("loudness"), on_off(st.loudness)));
     if st.caps.tv {
         v.push((label("night"), on_off(st.night)));
@@ -2015,6 +2055,9 @@ fn status_lines(st: &State) -> Vec<(String, String)> {
 }
 
 fn show_status(p: &Player, st: &State, paint: &Paint) {
+    let lines = status_lines(st);
+    // the labels line up, and a longer one (in another language too) moves the values rather than running into them
+    let width = lines.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(0).max(9);
     println!();
     println!("  {}  {}", paint.bold(&p.room), paint.dim(&p.address));
     if st.caps.tv {
@@ -2025,10 +2068,10 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
             Family::Silent => ("2", "QUIET"),
             Family::Other => ("37", "OTHER"),
         };
-        println!("  {:9} {}  {}", msg!("cli-label", name = "tv-input"), paint.c(code, &format!("{label:<6}")), st.format.name());
+        println!("  {:width$} {}  {}", msg!("cli-label", name = "tv-input"), paint.c(code, &format!("{label:<6}")), st.format.name());
     }
-    for (name, val) in status_lines(st) {
-        println!("  {name:9} {val}");
+    for (name, val) in lines {
+        println!("  {name:width$} {val}");
     }
     if !st.transport.is_empty() {
         let nothing = msg!("cli-nothing");
@@ -2332,6 +2375,33 @@ mod tests {
         assert!(p(&["library", "--play"]).is_err(), "play needs a server");
         assert!(p(&["library", "nas", "--yes"]).is_err(), "--yes belongs to --play");
         assert!(p(&["library", "nas", "Music", "--id", "5"]).is_err());
+    }
+
+    #[test]
+    fn status_shows_the_home_theatre_extras_only_where_they_are() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::ports::Speaker;
+        let names = |st: &State| status_lines(st).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        let bar = FakeSpeaker::new().read().unwrap();
+        let n = names(&bar);
+        assert!(["surrounds", "music at back", "music level", "TV delay"].iter().all(|l| n.iter().any(|x| x == l)), "{n:?}");
+        assert!(!n.iter().any(|x| x == "crossover"), "a bar has no crossover");
+        let amp = FakeSpeaker::new().amp().read().unwrap();
+        let line = status_lines(&amp).into_iter().find(|(n, _)| n == "crossover").unwrap();
+        assert_eq!(line.1, "80 Hz");
+        let plain = FakeSpeaker::new().without_surrounds_or_sub().read().unwrap();
+        let n = names(&plain);
+        assert!(!n.iter().any(|x| matches!(x.as_str(), "surrounds" | "music at back" | "music level" | "crossover")), "{n:?}");
+        assert!(n.iter().any(|x| x == "TV delay"));
+    }
+
+    #[test]
+    fn the_home_theatre_commands_read_their_values() {
+        let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+        for args in [&["surrounds", "off"][..], &["music-mode", "full"], &["musicmode"], &["music-surround", "-3"], &["musicsurround", "4"], &["delay", "2"], &["crossover", "80"], &["crossover"]] {
+            assert!(p(args).is_ok(), "{args:?}");
+        }
+        assert!(p(&["delay", "2", "3"]).is_err(), "one value at most");
     }
 
     #[test]

@@ -95,4 +95,11 @@ final class Bridge {
      * (the limit, not playing, another speaker).
      */
     static native String volumeKeys(String address, int presses, String configDir, int recheck);
+
+    /**
+     * One command for the favourite room, the room last used, for the widget and the tile (#40). {@code folder} is the settings
+     * folder (see {@link Favourite#folder}). The commands: now, status, play, pause, louder, quieter, night_on, night_off, speech_on, speech_off. The answer is the JSON
+     * of the matching command line command. It talks to the network: never call it on the main thread.
+     */
+    static native String favourite(String folder, String command);
 }

@@ -92,7 +92,7 @@ The system destroys the window's activity when you swipe the app away, or when i
 - Then `android_main` ends the process (`_exit`). winit builds one event loop per process, so a window that opens again needs a new process. This is why the notification's service runs in its own process (`android:process=":player"`): swiping the app away still leaves the notification.
 - The window's process is the only one that saves the speaker's address. It hands the address to the service in the intent, and the notification's buttons hand it back. The service keeps it in memory only.
 - `configChanges` on the activity lists every kind of settings change (language, text size, layout direction, colours, font weight, and the rest), so none of them destroys the window and ends the process.
-- The emulator test (`scripts/android-e2e.sh`): after the Pause check it goes Home, opens the recent apps, and swipes the app's card away (the swipe is sized from `wm size`). It checks that the destroy was logged, that the window's process then ended while the service's process stayed, waits 20 seconds, fails if the error line comes back in numbers, then starts the app again and checks the window opens.
+- The emulator test (`scripts/android-e2e.sh`): after the Pause check it goes Home, opens the recent apps, and swipes the app's card away. The swipe is sized from `wm size`. A flick can miss the card, so the test checks for the destroy after each flick and starts again from Home. It tries up to twelve flicks, waiting 10 seconds for each. If none lands, it removes the app's task with `am stack remove`, because the API 34 emulator has no `cmd activity remove-task`. That is what a swipe does to the task ([#116]). The run still passes, but it prints "WARNING: the swipe never landed, used am stack remove" and a GitHub warning. To try the removal alone, run the workflow with `skip_flicks` ticked (`gh workflow run android-e2e.yml --ref <branch> -f skip_flicks=true`). That sets `E2E_SKIP_FLICKS=1` for the script. The test then checks that the destroy was logged and that the window's process ended while the service's process stayed. It waits 20 seconds and fails if the error line comes back in numbers. Last, it starts the app again and checks the window opens.
 
 Two limits, both about the speaker:
 
@@ -100,6 +100,7 @@ Two limits, both about the speaker:
 - **Opening the app again while the put-back runs.** The old process is still busy with the put-back when Android starts the new one, so for a moment two processes use the speaker. The new window reads the same note, and puts back only what still looks like ours.
 
 [#102]: https://github.com/nijkampr/sonostune/issues/102
+[#116]: https://github.com/nijkampr/sonostune/issues/116
 [#34]: https://github.com/nijkampr/sonostune/issues/34
 [#35]: https://github.com/nijkampr/sonostune/issues/35
 [#80]: https://github.com/nijkampr/sonostune/issues/80
@@ -159,14 +160,14 @@ Nothing here changes the speaker. Write each result (pass or fail) on [#35].
 The spike for [#5]: can Java call the Rust core when the window is gone? Yes, in code. Not yet run on a phone or an emulator (the emulator run belongs to [#89]).
 
 - `src/bridge.rs`: two hard-coded commands, `now` (what is playing) and `pause`. They take the speaker's address and answer with the same JSON as `sonostune now --json` and `sonostune pause --json`. They call the same use cases as the command line, nothing new. No binding generator, only two JNI functions in `src/lib.rs`.
-- `PlayerService.java`: a foreground service with a notification that shows what is playing and has Pause, Refresh and Stop buttons. All calls into Rust run on one worker thread.
+- `PlayerService.java`: a foreground service with a media notification (a media session) that shows what is playing and has previous, play or pause, next and Hide player buttons. All calls into Rust run on one worker thread.
 - `NowStatus.java`: reads the JSON and makes the notification text. It has no Android classes, so `./gradlew testDebugUnitTest` runs it on a plain JVM.
 - The Rust side is tested on any computer against the fake speaker: the four `the_bridge_...` tests in `tests/fake_device.rs` include `bridge.rs` and call it.
 - The service does not search. You give it the speaker's address once, and it remembers it. The window searches ([#35], below).
 
 What the spike found, and what it decided:
 
-- **Live updates ([#23]) in the background.** The window's live updates (a subscription the speaker sends news to, renewed on a timer) stop with the window. A foreground service can keep a subscription, but a phone in doze mode still delays the timer and the network. So the service asks (`now`) when you press Refresh or Pause, and nothing runs on its own. Holding a subscription for the notification is a later choice, and it will be written down on [#23].
+- **Live updates ([#23]) in the background.** The window's live updates (a subscription the speaker sends news to, renewed on a timer) stop with the window. A foreground service can keep a subscription, but a phone in doze mode still delays the timer and the network. So the service polls (`now`) at the rhythm of `PlayerRules`, and on every button. Holding a subscription for the notification is a later choice, and it will be written down on [#23].
 - **Foreground service type: `mediaPlayback`.** It is the type for something that plays media or controls it, which is what a speaker remote does. Kore, the Kodi remote, ships the same. The other types do not fit: `connectedDevice` is for hardware like Bluetooth and USB, and `dataSync` has a time limit on Android 15. It needs the `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permission, and `POST_NOTIFICATIONS` on Android 13 and newer to show the notification at all.
 - **A quick-settings tile.** A tile can't start a foreground service from the background. A tap on a tile may do a short background call, and Pause is that: one request, over in a moment. The spike does not have a tile. What to check on the phone: does a short call from a tap finish before Android stops the process? If it does not, the tile opens the notification's service from a visible activity instead.
 - **The Back key.** On Android 16 with target 36, the Back key no longer reaches the app unless the app has a Back callback. So `MainActivity` will register one and ask Rust whether a screen can go back. The spike leaves Back to the system (the manifest line above).
@@ -211,7 +212,7 @@ You need the debug APK (see "Get the APK" below) and `adb`.
 2. Play something on the speaker. A notification shows the track, the artist and the state. If it only says the room, the source has no track information (for example the TV).
 3. **Swipe the app away** from the recent apps. The notification stays.
 4. Press **Pause** in the notification. The speaker pauses, and the notification then says "paused".
-5. Press **Refresh** after playing again, and **Stop** to end the service.
+5. Press **Hide player** to end the service.
 6. Write the result on [#82], pass or fail for each step. If the notification went away at step 3, say which phone it is.
 
 ## What to check on a phone
@@ -269,3 +270,32 @@ cd android && ./gradlew assembleDebug
 
 The desktop commands (`cargo build`, `cargo test`, `cargo clippy`) in the
 repository root do not touch this folder.
+
+## The widget and the quick settings tile ([#40])
+
+A home screen widget and a quick settings tile for the **favourite room**, which is the room last used: the one the window keeps in the settings folder (`speaker`, next to `house`). Pick a room in the window once and both follow it. They work with the window closed.
+
+- **The Rust side.** `favourite` in `src/bridge.rs` takes the settings folder and one word: `now`, `status`, `play`, `pause`, `louder`, `quieter`, `night_on`, `night_off`, `speech_on` or `speech_off`. It answers with the same JSON as `now --json`, `status --json` or a change. The logic is `src/app/favourite.rs` (the use case) with `playback::now_following` and `act_following`, `volume::step` and `control::switch`, all tested against the in-memory speaker and the fake speaker. A press is one step (`fast_volume::STEP`, the same as the window's plus and minus), done by the speaker (`volume::step`, the relative call from [#37]) for the whole group when the room is in one. It respects the key limit from [#37] (read from the settings folder): up never passes it and never lowers the volume, a press at the limit changes nothing and says so, down always works.
+- **Which process.** The widget's receiver, the tile and the service its buttons start all run in the `:player` process, so a window that closes (and ends its process with `_exit`) never cuts a tap short. That process does not run `android_main`, so Java passes the settings folder (`getFilesDir()/sonostune`) on every call. It only reads the file: the window's process is still the only one that saves the speaker.
+- **Which failures open the app.** `FavouriteStatus` reads the error code of the answer. Only `no_speaker` (no room picked, or another speaker at the kept address) opens the app, from the room's name, the card and the tile. Any other failure (the speaker does not answer, UPnP is off) keeps a try-again tap that reads again.
+- **Safety.** The kept room is checked by its id, not only its address: another speaker at the old address is refused and nothing is sent to it. A press says which way it goes (`play` or `pause`, `night_on` or `night_off`, `speech_on` or `speech_off`, from what the button showed); if the room is not in that state, nothing is sent. A follower whose leader can't be read sends nothing and says "Couldn't read the room that leads the group". The state is read once (`playback::act_to_state`). A room that follows another is read and pressed on its leader.
+- **The widget** (`FavouriteWidget.java`, `res/layout/widget_favourite.xml`). Its buttons are `PendingIntent.getForegroundService` to `PlayerService` with the action `nl.itsrene.tune.FAVOURITE` and the word in an extra: a tap on a widget may start a foreground service (`mediaPlayback`), and the service is not exported, so no other app can press the buttons. The service posts its notification first (Android wants it within seconds; with no address kept in the service it has only Stop, because Pause and Refresh need one), runs the call on its worker thread, draws the widget again, and ends by itself when the window had not started it. There is no update timer (`updatePeriodMillis` is 0): it reads when added and after a tap, so nothing wakes the phone's Wi-Fi in doze. Night sound and speech show when `now` says the source is the TV and `status` has both fields.
+- **The tile** (`FavouriteTile.java`). A tile may not start a foreground service, so a tap is a short background call on a worker thread: `play` or `pause`. The library reads the room once and presses only if it is not in that state yet, and the tile draws what that leaves from the answer, with no second read. While a press runs the tile is greyed out with a short note; the read when the panel opens does not grey it. The tile reads again at every panel open (a tap before it has drawn only reads). It logs `tile: pause took N ms` (tag `sonostune`) so the time is on record. The emulator test taps it with `cmd statusbar click-tile`.
+- **Words.** The labels on the buttons are fixed Android strings (`strings.xml`). Everything else (the room, the track, what a tap did, every problem and what to do about it) is the library's text, in its language. `FavouriteStatus.java` maps the JSON to the widget and the tile and has no Android classes, so `FavouriteStatusTest` runs on a plain JVM.
+- **Emulator test.** `scripts/android-e2e.sh` step 7 writes the kept room as the window does, presses the widget's actions (play, a stale play, louder, quieter) and the tile (after opening the panel, so it has drawn), and checks the fake speaker got Play once, SetRelativeVolume twice and Pause, and that the stale Play sent nothing.
+
+Check on a phone (write pass or fail on [#40]):
+
+1. Pick a room in the app, then swipe the app away. Add the widget (long press the home screen, Widgets, sonostune room). It shows the room and what plays within a few seconds.
+2. **Play** or **Pause** on the widget starts and stops the room. The button's label changes. Pause the room from the Sonos app, then press **Pause** on the widget before it has redrawn: nothing is sent, and the line under the title says it is not playing.
+3. **Louder** and **Quieter** move the volume by one step. With a limit set for the volume keys (in the window, under the volume slider), **Louder** stops at it and the line under the title says so.
+4. While the room plays the TV: the widget shows **Night sound** and **Speech**, and a tap flips each one and the label follows. Start music instead: they are gone, and a room without a TV input never shows them.
+5. Edit the quick settings and add the sonostune tile. Pull the panel down: the tile shows the room's name and is on while it plays. Tap it: the room pauses within a second or two. Tap again: it plays. Write down if it ever feels slow.
+6. With the app closed and the phone locked for a while, tap the widget and the tile again.
+7. Switch the speaker off and tap: the line says what to do, and nothing crashes. Take the phone off the Wi-Fi: the same. Tapping the text under the name (or the tile) then tries again, and works once the speaker is back. While the tile works it is greyed out.
+8. With no room picked (clear the app's data), the widget says to open sonostune once, and tapping it opens the app. Tapping the room's name always opens the app.
+9. Night sound and Speech: change one in the Sonos app, then press the widget's button before it has redrawn. Nothing is sent and the line says it is already that way.
+10. Group two rooms and keep the follower as your last room: Play and Pause on the widget act on the room that leads, and the answer names it.
+
+[#37]: https://github.com/nijkampr/sonostune/issues/37
+[#40]: https://github.com/nijkampr/sonostune/issues/40

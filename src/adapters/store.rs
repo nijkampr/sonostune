@@ -885,6 +885,7 @@ pub mod curve_csv {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::setting::MusicMode;
     use crate::domain::{Speech, Value};
 
     fn temp_store(tag: &str) -> FileStore {
@@ -1053,8 +1054,24 @@ mod tests {
     #[test]
     fn profile_text_round_trips_and_skips_nonsense() {
         let sound = vec![(Setting::Sub, Value::Level(4)), (Setting::Speech, Value::Speech(Speech::Off))];
-        let txt = format!("# a comment\n\n{}musicsurround=3\nbass=loud\n", to_text(&sound));
+        let txt = format!("# a comment\n\n{}nonsense=3\nbass=loud\n", to_text(&sound));
         assert_eq!(from_text(&txt), sound);
+    }
+
+    #[test]
+    fn the_home_theatre_settings_are_kept_in_a_profile_and_a_bad_one_is_skipped() {
+        let sound = vec![
+            (Setting::SurroundsOn, Value::On(false)),
+            (Setting::MusicMode, Value::MusicMode(MusicMode::Full)),
+            (Setting::MusicSurround, Value::Level(-3)),
+            (Setting::AudioDelay, Value::Level(2)),
+            (Setting::Crossover, Value::Level(90)),
+        ];
+        let txt = to_text(&sound);
+        assert_eq!(txt, "surrounds=off\nmusicmode=full\nmusicsurround=-3\ndelay=2\ncrossover=90\n");
+        assert_eq!(from_text(&txt), sound);
+        // a word that is not a mode is skipped, never read as one; a number out of range is pulled into it
+        assert_eq!(from_text("musicmode=loud\ndelay=9\ncrossover=10\n"), vec![(Setting::AudioDelay, Value::Level(5)), (Setting::Crossover, Value::Level(50))]);
     }
 
     #[test]

@@ -161,6 +161,11 @@ fn the_domain_texts_come_out_in_the_language() {
     in_language("xx", || {
         assert!(marked(&Setting::Sub.name()) && marked(&Setting::Sub.parse("loud").unwrap_err()));
         assert!(marked(&Setting::Sub.missing_hardware().unwrap()));
+        assert!(marked(&Setting::Crossover.missing_hardware().unwrap()), "setting-needs-amp");
+        assert!(marked(&Setting::MusicMode.parse("loud").unwrap_err()), "setting-mode-bad");
+        assert!(marked(&crate::domain::Value::MusicMode(crate::domain::setting::MusicMode::Full).shown()));
+        let unsaid = crate::domain::State { music_surround: None, ..Default::default() };
+        assert!(marked(&unsaid.missing(Setting::MusicSurround).unwrap()), "setting-not-said");
         assert!(marked(&link::parse("").unwrap_err()) && marked(&link::content_of("text/html").unwrap_err()));
         assert!(marked(&profile::check_name("film").unwrap_err()) && marked(&profile::about("film").unwrap()));
         assert!(marked(&crate::domain::sleep::left(std::time::Duration::from_secs(90))));

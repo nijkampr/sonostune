@@ -10,6 +10,7 @@ pub mod connect;
 pub mod control;
 pub mod fast_volume;
 pub mod player_guard;
+pub mod favourite;
 pub mod favourites;
 pub mod find;
 pub mod leader;

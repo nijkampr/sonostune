@@ -35,6 +35,7 @@ use sonostune::domain::playqueue::parse_block;
 use sonostune::app::sleep;
 use sonostune::domain::tracklist::TrackInfo;
 use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
+use sonostune::domain::setting::MusicMode;
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
@@ -210,6 +211,10 @@ fn defaults() -> HashMap<String, String> {
         ("Loudness", "1"),
         ("SubGain", "4"),
         ("SurroundLevel", "0"),
+        ("SurroundEnable", "1"),
+        ("SurroundMode", "0"),
+        ("MusicSurroundLevel", "0"),
+        ("AudioDelay", "0"),
         ("HeightChannelLevel", "2"),
         ("NightMode", "0"),
         ("SpeechEnhanceEnabled", "0"),
@@ -360,8 +365,16 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
 
     let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
         // which unit answers can be changed: a test can ask the sub (or any other unit of the room) instead of the main one
-        let udn = store.lock().unwrap().get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into());
-        (200, format!("<root><device><roomName>Fake Room</roomName><modelName>Made Up Bar</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
+        let (udn, model) = {
+            let mut s = store.lock().unwrap();
+            // a test that sets "DescGets" to 0 gets the number of times the description was asked for
+            if let Some(n) = s.get("DescGets").and_then(|n| n.parse::<u32>().ok()) {
+                s.insert("DescGets".into(), (n + 1).to_string());
+            }
+            (s.get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into()), s.get("Model").cloned().unwrap_or_else(|| "Made Up Bar".into()))
+        };
+        let broken = store.lock().unwrap().contains_key("DescFail");
+        (if broken { 500 } else { 200 }, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -767,6 +780,103 @@ fn hardware_that_is_not_there_is_hidden_and_refused() {
     let e = control::change_text(&sp, &*store("hidden"), "sub", "5", true).unwrap_err().to_string();
     assert!(e.contains("no sub"), "{e}");
     assert_eq!(f.get("SubGain"), "4", "nothing written");
+}
+
+#[test]
+fn the_home_theatre_settings_are_read_and_written_by_the_names_sonos_uses() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("home-theatre"));
+    let s = sp.read().unwrap();
+    assert_eq!((s.surrounds_on, s.music_mode, s.music_surround, s.audio_delay, s.crossover), (Some(true), Some(MusicMode::Ambient), Some(0), Some(0), None));
+    control::change_text(&sp, &*st, "surrounds", "off", true).unwrap();
+    set(&sp, &st, "musicmode", "full");
+    set(&sp, &st, "musicsurround", "-6");
+    set(&sp, &st, "delay", "4");
+    assert_eq!((f.get("SurroundEnable"), f.get("SurroundMode"), f.get("MusicSurroundLevel"), f.get("AudioDelay")), ("0".into(), "1".into(), "-6".into(), "4".into()));
+    let s = sp.read().unwrap();
+    assert_eq!((s.surrounds_on, s.music_mode, s.music_surround, s.audio_delay), (Some(false), Some(MusicMode::Full), Some(-6), Some(4)));
+    // and undo puts every one back
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!((f.get("SurroundEnable"), f.get("SurroundMode"), f.get("MusicSurroundLevel"), f.get("AudioDelay")), ("1".into(), "0".into(), "0".into(), "0".into()));
+}
+
+#[test]
+fn a_room_without_surrounds_hides_and_refuses_the_surround_extras() {
+    let f = Fake::start();
+    f.set("Layout", &layout(&f.addr, false)); // no sub, no surrounds in the room, though the speaker still answers
+    let sp = f.speaker();
+    let s = sp.read().unwrap();
+    assert_eq!((s.surrounds_on, s.music_mode, s.music_surround), (None, None, None));
+    assert_eq!(s.audio_delay, Some(0), "a soundbar still has the delay");
+    for (key, raw) in [("surrounds", "off"), ("musicmode", "full"), ("musicsurround", "5")] {
+        let e = control::change_text(&sp, &*store("no-surrounds"), key, raw, true).unwrap_err().to_string();
+        assert!(e.contains("no surround speakers"), "{key}: {e}");
+    }
+    assert_eq!((f.get("SurroundEnable"), f.get("SurroundMode"), f.get("MusicSurroundLevel")), ("1".into(), "0".into(), "0".into()), "nothing written");
+}
+
+#[test]
+fn a_speaker_that_answers_with_a_number_out_of_range_does_not_get_the_control() {
+    let f = Fake::start();
+    f.set("AudioDelay", "9");
+    f.set("MusicSurroundLevel", "40");
+    f.set("SurroundMode", "7");
+    let s = f.speaker().read().unwrap();
+    assert_eq!((s.audio_delay, s.music_surround, s.music_mode), (None, None, None));
+    assert_eq!(s.surrounds_on, Some(true), "the others still show");
+    assert!(!s.supports(sonostune::domain::Setting::AudioDelay));
+    let e = control::change_text(&f.speaker(), &*store("out-of-range"), "delay", "2", true).unwrap_err().to_string();
+    assert!(e.contains("TV delay") && e.contains("Try again"), "{e}");
+    assert_eq!(f.get("AudioDelay"), "9", "nothing written");
+}
+
+#[test]
+fn the_crossover_is_only_for_a_sonos_amp_that_says_a_value_in_range() {
+    // a bar that happens to answer SubCrossover is still not an Amp
+    let f = Fake::start();
+    f.set("SubCrossover", "80");
+    assert_eq!(f.speaker().read().unwrap().crossover, None);
+    // an Amp
+    let amp = Fake::start();
+    amp.set("Model", "Sonos Amp");
+    amp.set("SubCrossover", "80");
+    let (sp, st) = (amp.speaker(), store("amp"));
+    assert_eq!(sp.read().unwrap().crossover, Some(80));
+    set(&sp, &st, "crossover", "95");
+    assert_eq!(amp.get("SubCrossover"), "95");
+    assert_eq!(sp.read().unwrap().crossover, Some(95));
+    // an Amp that says something SoCo says is not possible
+    amp.set("SubCrossover", "300");
+    assert_eq!(amp.speaker().read().unwrap().crossover, None);
+    // an Amp without the setting
+    let bare = Fake::start();
+    bare.set("Model", "Sonos Amp");
+    assert_eq!(bare.speaker().read().unwrap().crossover, None);
+}
+
+#[test]
+fn a_description_that_fails_is_not_asked_for_again_on_every_read() {
+    let f = Fake::start();
+    f.set("Model", "Sonos Amp");
+    f.set("SubCrossover", "80");
+    let sp = f.speaker();
+    f.set("DescGets", "0");
+    f.set("DescFail", "1");
+    for _ in 0..3 {
+        let s = sp.read().expect("a description that fails does not fail the read");
+        assert_eq!(s.crossover, None, "not known to be an Amp, so no crossover");
+    }
+    assert_eq!(f.get("DescGets"), "1", "one try, then left alone for the window");
+    // a speaker that answers is asked once and the answer is kept for good
+    let ok = Fake::start();
+    ok.set("Model", "Sonos Amp");
+    ok.set("SubCrossover", "80");
+    let sp = ok.speaker();
+    ok.set("DescGets", "0");
+    for _ in 0..3 {
+        assert_eq!(sp.read().unwrap().crossover, Some(80));
+    }
+    assert_eq!(ok.get("DescGets"), "1");
 }
 
 #[test]
@@ -3137,6 +3247,143 @@ fn the_bridge_gives_a_json_error_with_what_to_do_when_the_speaker_says_no() {
     assert!(v["error"]["message"].as_str().unwrap().starts_with("The TV input"), "{v}");
     assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
     assert!(!v["error"]["code"].as_str().unwrap().is_empty());
+}
+
+/// A settings folder where the window kept this fake as the room last used, as it does when a room is picked.
+fn kept_folder(tag: &str, fake: &Fake) -> String {
+    use sonostune::app::ports::Store;
+    let dir = std::env::temp_dir().join(format!("sonostune-fav-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = FileStore::at(&dir);
+    store.remember(&fake.player());
+    dir.to_str().unwrap().to_string()
+}
+
+#[test]
+fn the_favourite_room_says_what_plays_and_its_switches_in_the_json_of_the_command_line() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let dir = kept_folder("now", &fake);
+    bridge::expect(&fake.addr, FAKE_UNIT);
+    let v = json_of(&bridge::favourite(&dir, "now"));
+    assert_eq!((v["room"].as_str(), v["state"].as_str(), v["title"].as_str(), v["source"].as_str()), (Some("Fake Room"), Some("playing"), Some("Tom & Jerry"), Some("spotify")));
+    assert_eq!(bridge::favourite(&dir, "now"), bridge::now(&fake.addr), "the same line as asking by address");
+    let s = json_of(&bridge::favourite(&dir, "status"));
+    assert_eq!((s["volume"].as_i64(), s["night_sound"].as_bool(), s["speech_enhancement"].as_str()), (Some(12), Some(false), Some("off")));
+    assert_eq!(fake.get("TransportState"), "PLAYING", "reading changes nothing");
+}
+
+#[test]
+fn the_favourite_room_plays_and_pauses_as_the_button_said_and_does_nothing_when_it_was_stale() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let dir = kept_folder("toggle", &fake);
+    // the widget said Play but it plays: nothing is sent
+    let v = json_of(&bridge::favourite(&dir, "play"));
+    assert!(v["message"].as_str().unwrap().contains("already playing"), "{v}");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(json_of(&bridge::favourite(&dir, "pause"))["ok"], true);
+    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
+    // the widget said Pause but someone paused it first: nothing is sent, and the answer says so
+    let presses = |f: &Fake| f.events.lock().unwrap().actions.iter().filter(|a| matches!(a.as_str(), "Play" | "Pause")).count();
+    let before = presses(&fake);
+    let v = json_of(&bridge::favourite(&dir, "pause"));
+    assert!(v["message"].as_str().unwrap().contains("not playing"), "{v}");
+    assert_eq!(presses(&fake), before, "no Play or Pause went to the speaker");
+    assert_eq!(json_of(&bridge::favourite(&dir, "play"))["ok"], true);
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    // there is no blind toggle any more
+    assert_eq!(json_of(&bridge::favourite(&dir, "toggle"))["error"]["code"], "bug");
+}
+
+#[test]
+fn the_favourite_room_steps_the_volume_and_stops_at_the_ends() {
+    let fake = Fake::start();
+    let dir = kept_folder("volume", &fake);
+    assert_eq!(json_of(&bridge::favourite(&dir, "louder"))["ok"], true);
+    assert_eq!(fake.get("Volume"), "13", "one step, like the window's plus button");
+    assert_eq!(json_of(&bridge::favourite(&dir, "quieter"))["ok"], true);
+    assert_eq!(json_of(&bridge::favourite(&dir, "quieter"))["ok"], true);
+    assert_eq!(fake.get("Volume"), "11");
+    // the key limit (#37) is read from the settings folder and holds the press up
+    sonostune::app::ports::Store::save_key_limit(&FileStore::at(&dir), Some(11)).unwrap();
+    let v = json_of(&bridge::favourite(&dir, "louder"));
+    let said = v["message"].as_str().unwrap();
+    assert!(said.contains("limit") && said.contains("11") && !said.contains("slider"), "{v}");
+    assert_eq!(fake.get("Volume"), "11", "nothing was sent at the limit");
+    assert_eq!(json_of(&bridge::favourite(&dir, "quieter"))["ok"], true, "down is never held back");
+    assert_eq!(fake.get("Volume"), "10");
+}
+
+#[test]
+fn the_favourite_room_sets_night_sound_and_speech_enhancement_as_the_button_said() {
+    let fake = Fake::start();
+    let dir = kept_folder("tv", &fake);
+    assert_eq!(json_of(&bridge::favourite(&dir, "night_on"))["ok"], true);
+    assert_eq!(json_of(&bridge::favourite(&dir, "speech_on"))["ok"], true);
+    let s = json_of(&bridge::favourite(&dir, "status"));
+    assert_eq!((s["night_sound"].as_bool(), s["speech_enhancement"].as_str()), (Some(true), Some("high")));
+    // a stale button: the widget said On, it is on already, so nothing is sent
+    let writes = |f: &Fake| f.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set")).count();
+    let before = writes(&fake);
+    let v = json_of(&bridge::favourite(&dir, "night_on"));
+    assert!(v["message"].as_str().unwrap().contains("already on"), "{v}");
+    assert_eq!(writes(&fake), before, "no write went to the speaker");
+    json_of(&bridge::favourite(&dir, "night_off"));
+    json_of(&bridge::favourite(&dir, "speech_off"));
+    let s = json_of(&bridge::favourite(&dir, "status"));
+    assert_eq!((s["night_sound"].as_bool(), s["speech_enhancement"].as_str()), (Some(false), Some("off")));
+    let v = json_of(&bridge::favourite(&dir, "speech_off"));
+    assert!(v["message"].as_str().unwrap().contains("already off"), "{v}");
+}
+
+#[test]
+fn the_favourite_room_gives_a_json_error_that_says_what_to_do() {
+    let fake = Fake::start();
+    // nothing kept yet, and no folder at all: open the app
+    let empty = std::env::temp_dir().join(format!("sonostune-fav-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty);
+    for dir in [empty.to_str().unwrap(), "", "  "] {
+        let v = json_of(&bridge::favourite(dir, "play"));
+        assert!(v["error"]["message"].as_str().is_some_and(|m| m.contains("No room picked yet")), "{v}");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
+        assert_eq!(v["error"]["code"], "no_speaker");
+    }
+    // a word the phone should never send
+    let dir = kept_folder("bad", &fake);
+    let v = json_of(&bridge::favourite(&dir, "dance"));
+    assert_eq!(v["error"]["code"], "bug", "{v}");
+    assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
+    // the TV input has no play button: the speaker is not asked, and the answer says why
+    let v = json_of(&bridge::favourite(&dir, "pause"));
+    assert!(v["error"]["message"].as_str().unwrap().starts_with("The TV input"), "{v}");
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    // another speaker answers at the kept address: refused, and nothing is sent to it
+    let swapped = std::env::temp_dir().join(format!("sonostune-fav-swapped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&swapped);
+    sonostune::app::ports::Store::remember(&FileStore::at(&swapped), &Player::new(&fake.addr, "RINCON_SOMEONE_ELSE", "Bedroom"));
+    let writes = |f: &Fake| f.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set") || matches!(a.as_str(), "Play" | "Pause")).count();
+    let before = writes(&fake);
+    for word in ["play", "pause", "louder", "night_on"] {
+        let v = json_of(&bridge::favourite(swapped.to_str().unwrap(), word));
+        assert_eq!(v["error"]["code"], "no_speaker", "{v}");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
+    }
+    assert_eq!(writes(&fake), before, "nothing was sent to the other speaker");
+    // a kept room that is gone
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let gone = std::env::temp_dir().join(format!("sonostune-fav-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&gone);
+    sonostune::app::ports::Store::remember(&FileStore::at(&gone), &Player::new(&closed, "RINCON_GONE", "Gone"));
+    let v = json_of(&bridge::favourite(gone.to_str().unwrap(), "now"));
+    assert!(v["error"]["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+    // the phone tells "open the app" (no room, another room: no_speaker) from "try again" (the speaker doesn't answer) by this code
+    assert_ne!(v["error"]["code"], "no_speaker", "{v}");
+    // and reading the kept room writes nothing in the folder
+    let before: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    bridge::favourite(&dir, "now");
+    bridge::favourite(&dir, "louder");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>(), before, "only the window writes the settings folder");
 }
 
 #[test]
