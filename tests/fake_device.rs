@@ -1062,6 +1062,60 @@ fn now_playing_reads_the_track_its_source_and_its_art() {
     assert!(n.controls.pause && n.controls.next && n.controls.previous && n.controls.seek);
 }
 
+/// Put the fake on a radio station that says what it plays now.
+fn radio_playing(fake: &Fake, now: &str) {
+    fake.set("MediaURI", "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=SECRET-ACCOUNT");
+    fake.set("TrackURI", "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=SECRET-ACCOUNT");
+    fake.set("TrackMeta", &format!("<DIDL-Lite><item><dc:title>Radio 2</dc:title><r:streamContent>{now}</r:streamContent></item></DIDL-Lite>"));
+}
+
+#[test]
+fn the_history_keeps_songs_from_a_queue_and_from_a_radio_station_and_stops_when_turned_off() {
+    use sonostune::app::history::{self, Recorder};
+    use sonostune::app::ports::Store;
+    use sonostune::domain::history::Heard;
+    let fake = Fake::start();
+    let (sp, st) = (fake.speaker(), store("history"));
+    let mut recorder = Recorder::new();
+    let mut hear = |at: u64| {
+        let n = playback::now(&sp, None).unwrap();
+        recorder.observe(&st.0 as &dyn Store, "Fake Room", &Heard::of(&n), at).unwrap()
+    };
+    assert!(!hear(1), "off until it is turned on");
+    st.set_history_enabled(true).unwrap();
+    assert!(!hear(2), "the TV is not a song");
+    spotify_playing(&fake);
+    assert!(hear(10));
+    assert!(!hear(11), "the same song again is not a new line");
+    radio_playing(&fake, "Miles - So What");
+    assert!(hear(20));
+    radio_playing(&fake, "Coltrane - Naima");
+    assert!(hear(30));
+    st.set_history_enabled(false).unwrap();
+    radio_playing(&fake, "Monk - Round Midnight");
+    assert!(!hear(40), "switched off: nothing is written");
+    st.set_history_enabled(true).unwrap();
+    radio_playing(&fake, "Monk - Round Midnight");
+    assert!(hear(50), "and on again");
+    let found = history::find(&st.0, "", 0).unwrap();
+    let rows: Vec<(u64, &str, &str, &str, &str)> = found.entries.iter().rev().map(|e| (e.at, e.source.as_str(), e.title.as_str(), e.artist.as_str(), e.album.as_str())).collect();
+    assert_eq!(
+        rows,
+        [
+            (10, "spotify", "Tom & Jerry", "The Band", "Cartoons"),
+            (20, "radio", "So What", "Miles", "Radio 2"),
+            (30, "radio", "Naima", "Coltrane", "Radio 2"),
+            (50, "radio", "Round Midnight", "Monk", "Radio 2")
+        ]
+    );
+    assert_eq!(found.entries.iter().map(|e| e.room.as_str()).collect::<Vec<_>>(), ["Fake Room"; 4]);
+    assert_eq!(history::find(&st.0, "naima", 0).unwrap().entries.len(), 1);
+    let file = std::fs::read_to_string(st.1.join("history.txt")).unwrap();
+    assert!(!file.contains("SECRET") && !file.contains("x-sonos") && !file.contains("sid="), "no address in the file: {file}");
+    assert!(history::clear(&st.0).unwrap().contains('4'));
+    assert!(history::find(&st.0, "", 0).unwrap().entries.is_empty());
+}
+
 #[test]
 fn a_file_from_sonostune_reads_as_a_file() {
     let fake = Fake::start();
@@ -1678,7 +1732,7 @@ fn an_alarm_is_created_with_every_field_and_shows_up_in_the_list() {
     let sp = f.speaker();
     let days = sonostune::domain::alarm::Recurrence::parse_typed("mon,wed,fri").unwrap();
     let time = sonostune::domain::alarm::TimeOfDay::parse_typed("7:30").unwrap();
-    let said = alarms::add(&sp, sp.player(), time, &days, 20).unwrap();
+    let said = alarms::add(&sp, sp.player(), time, &days, 20, None).unwrap();
     assert_eq!(said, "added alarm 40: 07:30, Mon, Wed and Fri, the Sonos chime at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
     let body = f.get("body:CreateAlarm");
     for (tag, want) in [
@@ -1703,9 +1757,40 @@ fn an_alarm_is_created_with_every_field_and_shows_up_in_the_list() {
     assert_eq!(l.rows[0].alarm.id, "40");
     assert_eq!(l.rows[0].summary(), "07:30, Mon, Wed and Fri, the Sonos chime at volume 20");
     // the next one gets the next number
-    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Once, 5).unwrap();
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Once, 5, None).unwrap();
     assert_eq!(alarms::list(&sp, sp.player()).unwrap().rows.len(), 2);
     assert!(f.get("Alarms").contains(r#"ID="41""#));
+}
+
+#[test]
+fn an_alarm_on_a_favourite_sends_the_speakers_own_address_and_description_and_shows_the_name() {
+    let f = stocked();
+    let sp = f.speaker();
+    let fav = favourites::favourites(&sp).unwrap().remove(1);
+    assert!(fav.meta.contains("SA_RINCON65031_"), "the favourite carries a service descriptor");
+    let time = sonostune::domain::alarm::TimeOfDay::parse_typed("6:45").unwrap();
+    let days = sonostune::domain::alarm::Recurrence::Weekdays;
+    let program = alarms::resolve(&sp, "top hits").unwrap();
+    let said = alarms::add(&sp, sp.player(), time, &days, 15, Some(&program)).unwrap();
+    assert_eq!(said, "added alarm 40: 06:45, Mon to Fri, Today's Top Hits & more at volume 15, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
+    let body = f.get("body:CreateAlarm");
+    assert_eq!(inner(&body, "ProgramURI").unwrap(), escape(SPOTIFY));
+    assert_eq!(inner(&body, "ProgramMetaData").unwrap().replace("&apos;", "'"), escape(&fav.meta), "as the speaker gave it, escaped once");
+    for (tag, want) in [("StartLocalTime", "06:45:00"), ("Duration", "01:00:00"), ("Recurrence", "WEEKDAYS"), ("Enabled", "1"), ("PlayMode", "NORMAL"), ("Volume", "15"), ("IncludeLinkedZones", "0")] {
+        assert_eq!(inner(&body, tag).as_deref(), Some(want), "{tag}");
+    }
+    // read back, it is the same alarm the Sonos app would show
+    let l = alarms::list(&sp, sp.player()).unwrap();
+    assert_eq!((l.rows[0].alarm.program_uri.as_str(), l.rows[0].alarm.program_meta.as_str()), (SPOTIFY, fav.meta.as_str()));
+    assert_eq!(l.rows[0].summary(), "06:45, Mon to Fri, Today's Top Hits & more at volume 15");
+    for text in [said, l.rows[0].summary(), format!("{:?}", l.rows[0].alarm)] {
+        assert!(!text.contains("SA_RINCON65031_") && !text.contains("cdudn"), "{text}");
+    }
+    // a favourite that was removed says so, and nothing is made
+    f.set("lib:FV:2", "");
+    let e = alarms::resolve(&sp, "top hits").unwrap_err().to_string();
+    assert_eq!(e, "There are no Sonos favourites yet. Add one in the Sonos app, then try again.");
+    assert_eq!(alarms::list(&sp, sp.player()).unwrap().rows.len(), 1);
 }
 
 #[test]
@@ -1765,7 +1850,7 @@ fn a_speaker_that_says_no_to_alarms_changes_nothing_and_says_what_to_do() {
     f.set("refuse:CreateAlarm", "1");
     f.set("refuse:UpdateAlarm", "1");
     for e in [
-        alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap_err(),
+        alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20, None).unwrap_err(),
         alarms::set_enabled(&sp, "14", false).unwrap_err(),
     ] {
         assert_eq!(e.to_string(), alarms::cant_change());
@@ -1787,7 +1872,7 @@ fn a_speaker_that_cannot_be_reached_says_to_check_the_wifi_for_alarms() {
     assert_eq!(alarms::list(&dead, dead.player()).unwrap_err().to_string(), wifi);
     assert_eq!(alarms::remove(&dead, "1").unwrap_err().to_string(), wifi);
     let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
-    assert_eq!(alarms::add(&dead, dead.player(), time, &sonostune::domain::alarm::Recurrence::Once, 20).unwrap_err().to_string(), wifi);
+    assert_eq!(alarms::add(&dead, dead.player(), time, &sonostune::domain::alarm::Recurrence::Once, 20, None).unwrap_err().to_string(), wifi);
 }
 
 #[test]
@@ -1798,7 +1883,7 @@ fn an_alarm_belongs_to_the_rooms_main_unit_even_when_the_sub_answered() {
     let sp = f.speaker();
     assert_eq!((sp.player().uuid.as_str(), sp.player().room.as_str()), ("RINCON_FAKE01400", "Fake Room"), "connect picks the visible main unit");
     let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
-    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap();
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20, None).unwrap();
     assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "not RINCON_SUB");
     let l = alarms::list(&sp, sp.player()).unwrap();
     assert_eq!(l.rows[0].room, None, "it is this room's alarm");
@@ -1817,7 +1902,7 @@ fn a_room_playing_in_a_group_gets_its_own_alarm_not_the_group_leaders() {
     let sp = f.speaker();
     assert_eq!(sp.player().uuid, "RINCON_FAKE01400");
     let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
-    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Weekdays, 20).unwrap();
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Weekdays, 20, None).unwrap();
     assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "the alarm is for this room, the group leader is Kitchen");
     assert_eq!(inner(&f.get("body:CreateAlarm"), "IncludeLinkedZones").as_deref(), Some("0"));
 }
@@ -3240,6 +3325,32 @@ fn the_bridge_says_what_is_playing_in_the_json_of_the_command_line() {
     let sp = fake.speaker();
     assert_eq!(bridge::now(&fake.addr), sonostune::ui::json::now(sp.player(), &playback::now(&sp, None).unwrap()));
     assert_eq!(fake.get("TransportState"), "PLAYING", "asking what is playing changes nothing");
+}
+
+#[test]
+fn the_bridge_stops_a_running_measurement_when_the_window_leaves_the_screen() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    // nothing measures: nothing is stopped, and it does not wait
+    let t0 = std::time::Instant::now();
+    assert_eq!(json_of(&bridge::window_stopped())["stopped"], 0);
+    assert!(t0.elapsed() < std::time::Duration::from_secs(1));
+    // a measurement that is running: it registers its stop flag, as the window does, and puts the speaker back once told
+    let cancel = Arc::new(AtomicBool::new(false));
+    let running = sonostune::app::leave::global().register(&cancel);
+    let seen = cancel.clone();
+    let measuring = std::thread::spawn(move || {
+        while !seen.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // putting the speaker back takes a moment
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(running);
+    });
+    let v = json_of(&bridge::window_stopped());
+    assert_eq!((v["stopped"].as_u64(), v["back"].as_bool()), (Some(1), Some(true)), "{v}");
+    assert!(cancel.load(Ordering::SeqCst));
+    measuring.join().unwrap();
 }
 
 #[test]

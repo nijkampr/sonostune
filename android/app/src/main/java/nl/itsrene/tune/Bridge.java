@@ -29,7 +29,13 @@ final class Bridge {
      */
     static native boolean volumeKey(int direction);
 
-    // The three calls below are made by the Rust side, by name, from its search thread (src/app/find.rs, android/src/phone.rs).
+    /**
+     * The window is off the screen ({@code onStop}, #38): any measurement is stopped and the speaker put back. The Rust side waits
+     * up to 2.5 seconds for that, so this is called on the main thread knowingly. The answer is a line of JSON (stopped, back).
+     */
+    static native String windowStopped();
+
+    // The calls below are made by the Rust side, by name, from its search thread (src/app/find.rs, android/src/phone.rs).
 
     /** The first thing a search does: wait for the question about the home network, when one is on screen. Not under any lock of the Rust side. */
     static void awaitLocalNetwork() {
@@ -52,6 +58,26 @@ final class Bridge {
     /** What the phone is connected to, a {@link LinkKind} number. */
     static int link() {
         return Finder.link();
+    }
+
+    /** The microphone (#38), a {@link MicPermission} number. */
+    static int micAccess() {
+        return MicAccess.state();
+    }
+
+    /** Show the question for the microphone, if the rules allow it. */
+    static void askMic() {
+        MicAccess.ask();
+    }
+
+    /** Open the app's page in the phone's settings. */
+    static void openMicSettings() {
+        MicAccess.openSettings();
+    }
+
+    /** The microphone in use as "kind|name", or null. */
+    static String micInput() {
+        return MicAccess.input();
     }
 
     /** The clock rules (#88). The Rust side calls this when the window changed the rules: set the alarm again, and ask for the exact-alarm access the first time. */

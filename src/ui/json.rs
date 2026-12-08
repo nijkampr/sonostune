@@ -190,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "watch", "check --watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "watch", "check --watch", "say", "serve", "paths", "recover", "history record", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -792,6 +792,41 @@ pub fn profiles(list: &[(String, bool)]) -> String {
         .map(|(name, saved)| Profile { name: name.clone(), saved: *saved, about: if *saved { None } else { crate::domain::profile::about(name) } })
         .collect();
     line(Profiles { profiles })
+}
+
+#[derive(Serialize)]
+struct HistoryItem {
+    /// Seconds since 1970 (UTC).
+    at: u64,
+    /// The same moment as text, UTC, like 2026-12-08T20:14:00Z.
+    time: String,
+    room: String,
+    /// queue, spotify, radio, file or stream.
+    source: String,
+    title: String,
+    artist: String,
+    /// For a radio station, the station's name.
+    album: String,
+}
+
+#[derive(Serialize)]
+struct History {
+    enabled: bool,
+    /// How many entries are kept, and how many of them match the words asked for.
+    kept: usize,
+    matching: usize,
+    /// Newest first.
+    entries: Vec<HistoryItem>,
+}
+
+/// `history`: what played, newest first.
+pub fn history(f: &crate::app::history::Found) -> String {
+    let entries = f
+        .entries
+        .iter()
+        .map(|e| HistoryItem { at: e.at, time: crate::domain::tuning::iso(e.at), room: e.room.clone(), source: e.source.clone(), title: e.title.clone(), artist: e.artist.clone(), album: e.album.clone() })
+        .collect();
+    line(History { enabled: f.enabled, kept: f.kept, matching: f.matching, entries })
 }
 
 #[derive(Serialize)]
@@ -1494,7 +1529,7 @@ mod tests {
     fn alarms_name_the_room_and_the_time_is_the_speakers_own_clock() {
         let sp = FakeSpeaker::new();
         assert_eq!(alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player()), r#"{"version":1,"alarms":[],"unreadable":0}"#);
-        alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, 20).unwrap();
+        alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, 20, None).unwrap();
         sp.set_rooms(&[("RINCON_K", "Kitchen")]);
         sp.put_alarm(Alarm { id: "5".into(), enabled: false, ..Alarm::new(TimeOfDay { hour: 6, minute: 0 }, &Recurrence::Daily, "RINCON_K", 30) });
         sp.set_unreadable(2);
@@ -1507,6 +1542,24 @@ mod tests {
                 r#"],"unreadable":2}"#
             )
         );
+    }
+
+    #[test]
+    fn an_alarm_with_music_shows_its_name_and_nothing_the_speaker_keeps_with_it() {
+        let sp = FakeSpeaker::new();
+        let secret = "SA_RINCON9999_X_#Svc9999-0-Token";
+        let p = crate::domain::alarm::Program::from_entry(&crate::domain::library::Entry {
+            title: "Morning radio".into(),
+            uri: format!("x-sonosapi-stream:s1?sid=254&sn={secret}"),
+            meta: format!("<DIDL-Lite><item><dc:title>Morning radio</dc:title><desc id=\"cdudn\">{secret}</desc></item></DIDL-Lite>"),
+            ..Default::default()
+        });
+        let said = alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Daily, 20, Some(&p)).unwrap();
+        let out = alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player());
+        assert!(out.contains(r#""plays":"Morning radio""#), "{out}");
+        for text in [out, said] {
+            assert!(!text.contains(secret) && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
+        }
     }
 
     #[test]

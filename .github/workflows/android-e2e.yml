@@ -70,7 +70,7 @@ jobs:
         timeout-minutes: 10
         env:
           CARGO_PROFILE_DEV_STRIP: symbols
-        run: cargo ndk -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
+        run: cargo ndk -P 26 -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
       - name: APK
         timeout-minutes: 10
         working-directory: android

@@ -71,6 +71,15 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_lookAgain<'a>(_env: EnvUnowne
     sonostune::ui::gui::look_again();
 }
 
+/// MainActivity.onStop calls this (#38): the window is off the screen, so any measurement stops and puts the speaker back.
+/// It waits a moment for that (see `bridge::window_stopped`), on the main thread, and answers a line of JSON for the log.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowStopped<'a>(env: EnvUnowned<'a>, _class: JClass<'a>) -> JString<'a> {
+    init_log();
+    let mut env = env;
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::window_stopped()) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// MainActivity gives each press of the phone's volume keys here: 1 for up, -1 for down. It runs on the activity's
 /// own thread, so it only counts the press and wakes the window; nothing here touches the network. True when the
 /// window took the key, and Java then keeps the phone's own volume from changing.

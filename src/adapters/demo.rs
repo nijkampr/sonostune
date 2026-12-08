@@ -680,6 +680,19 @@ mod tests {
     use crate::domain::{Setting, Value};
 
     #[test]
+    fn the_demo_keeps_no_history_and_cannot_be_made_to() {
+        use crate::app::history::Recorder;
+        use crate::app::ports::Store;
+        use crate::domain::history::Heard;
+        let store = shared_store();
+        assert!(!store.history_enabled());
+        assert!(store.set_history_enabled(true).is_err(), "there is no folder to turn it on in");
+        let heard = Heard { source: crate::domain::Source::Queue, playing: true, title: "Made up".into(), ..Default::default() };
+        assert!(!Recorder::new().observe(&*store, "Demo", &heard, 1).unwrap(), "nothing is written");
+        assert!(store.load_history().unwrap().is_empty());
+    }
+
+    #[test]
     fn it_has_a_sub_and_no_surround_speakers() {
         let st = DemoSpeaker::new().read().unwrap();
         assert!(st.supports(Setting::Sub) && st.supports(Setting::Height) && st.supports(Setting::Trueplay));
@@ -837,6 +850,16 @@ mod tests {
         assert!(!sp.alarms().unwrap().alarms[0].enabled);
         assert!(sp.update(&Alarm { id: "99".into(), ..alarm.clone() }).is_err());
         sp.destroy(&id).unwrap();
+        assert!(sp.alarms().unwrap().alarms.is_empty());
+    }
+
+    #[test]
+    fn alarm_music_is_refused_in_the_demo_without_any_network() {
+        let sp = DemoSpeaker::new();
+        // the demo has no favourites to list: the window shows no music menu, and a typed one is refused
+        assert!(crate::app::favourites::favourites(&sp).is_err());
+        let e = crate::app::alarms::resolve(&sp, "Morning radio").unwrap_err().to_string();
+        assert_eq!(e, "this speaker can't list its music");
         assert!(sp.alarms().unwrap().alarms.is_empty());
     }
 

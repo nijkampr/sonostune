@@ -13,6 +13,7 @@ use jni::refs::Global;
 use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
 use sonostune::app::clock::Alarms;
 use sonostune::app::find::{Link, Phone};
+use sonostune::app::phone_mic::{Access, PhoneMic};
 use sonostune::R;
 
 pub struct AndroidPhone {
@@ -52,6 +53,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::find::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's help with searching is not available: {e}"),
+    }
+    // measuring asks the phone for the microphone (#38)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::phone_mic::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's microphone is not available: {e}"),
     }
     // the clock rules ask the phone for alarms (#88)
     match AndroidPhone::new(env, bridge) {
@@ -101,6 +107,33 @@ impl Phone for AndroidPhone {
     fn link(&self) -> Link {
         let code = self.call("network state", |env, bridge| env.call_static_method(bridge, jni_str!("link"), jni_sig!("()I"), &[])?.i());
         code.map_or(Link::Unknown, Link::from_code)
+    }
+}
+
+impl PhoneMic for AndroidPhone {
+    fn access(&self) -> Access {
+        // when the phone can't say, the question is simply asked: it answers for itself
+        self.call("microphone access", |env, bridge| env.call_static_method(bridge, jni_str!("micAccess"), jni_sig!("()I"), &[])?.i()).map_or(Access::NotAsked, Access::from_code)
+    }
+
+    fn ask(&self) {
+        self.call("microphone question", |env, bridge| env.call_static_method(bridge, jni_str!("askMic"), jni_sig!("()V"), &[]).map(|_| ()));
+    }
+
+    fn open_settings(&self) {
+        self.call("microphone settings", |env, bridge| env.call_static_method(bridge, jni_str!("openMicSettings"), jni_sig!("()V"), &[]).map(|_| ()));
+    }
+
+    fn input(&self) -> Option<String> {
+        self.call("microphone name", |env, bridge| {
+            let out = env.call_static_method(bridge, jni_str!("micInput"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            if out.is_null() {
+                return Ok(None);
+            }
+            let text = env.cast_local::<JString>(out)?;
+            Ok(Some(text.to_string()))
+        })
+        .flatten()
     }
 }
 

@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Not asked for on purpose: NEARBY_WIFI_DEVICES is for Wi-Fi Aware, Wi-Fi Direct and setting up a hotspot, none of which we do, and NsdManager
          (the "_sonos._tcp" browse in ServiceBrowser) does not need it. -->
+    <!-- Measuring with the phone's microphone (#38). Asked for only when the person taps measure, with the reason shown first (MicAccess). Nothing is recorded to disk. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- The test notification (what is playing, a Pause button) runs as a foreground service that plays media. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

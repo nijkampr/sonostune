@@ -17,6 +17,7 @@ use crate::adapters::upnp::http::is_local_address;
 use crate::app::ports::{GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::clock::ClockFile;
+use crate::domain::history::{self, Entry as Played};
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
 use crate::domain::paused::{self, Paused};
 use crate::domain::tuning::{self, Tuning};
@@ -172,6 +173,23 @@ impl FileStore {
             })
     }
 
+    /// Like `write` (a copy next to it, then swapped in), for a file only the owner may read.
+    fn write_private(&self, path: PathBuf, text: &str) -> R<()> {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{}.tmp", std::process::id()));
+        let tmp = path.with_file_name(name);
+        let flush = || -> std::io::Result<()> {
+            let mut f = private(fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&tmp)?;
+            std::io::Write::write_all(&mut f, text.as_bytes())?;
+            f.sync_all()
+        };
+        flush().and_then(|_| fs::rename(&tmp, &path)).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            let folder = path.parent().unwrap_or(&path).display();
+            msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
+        })
+    }
+
     /// One undo file per room, named by the room's Sonos unit id. The old single `undo.kv` is never read:
     /// it doesn't say which room it came from, and applying it to the wrong one would change that room's sound.
     fn undo_path(&self, room: &str) -> R<PathBuf> {
@@ -199,6 +217,35 @@ impl FileStore {
 
     pub fn tuning_dir(&self) -> Option<PathBuf> {
         self.file("tuning").ok()
+    }
+}
+
+/// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
+/// be another sonostune writing right now.
+/// Make a file that is created only the owner's to read (mode 0600) where the system has modes.
+fn private(opts: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts
+}
+
+/// Save a text as a file that is not there yet. A file that is there is never replaced (the history export
+/// writes where the person says, and must not take a file of theirs away).
+/// Only the owner can read it, on systems that have such a thing (what played is private).
+pub fn save_new_file(path: &Path, text: &str) -> R<()> {
+    let cant = |why: String| msg!("history-export-cant", file = path.display().to_string(), why = why);
+    match private(fs::OpenOptions::new().write(true).create_new(true)).open(path) {
+        Ok(mut f) => std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| {
+            // no half a file left behind
+            drop(f);
+            let _ = fs::remove_file(path);
+            cant(e.to_string()).into()
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(msg!("history-export-exists", file = path.display().to_string()).into()),
+        Err(e) => Err(cant(e.to_string()).into()),
     }
 }
 
@@ -467,6 +514,71 @@ impl Store for FileStore {
             };
         }
         self.write(self.file("paused.txt")?, &paused::to_text(list))
+    }
+
+    fn history_enabled(&self) -> bool {
+        self.file("history-on").is_ok_and(|p| p.exists())
+    }
+
+    fn has_history(&self) -> bool {
+        self.file("history.txt").is_ok_and(|p| p.exists())
+    }
+
+    fn set_history_enabled(&self, on: bool) -> R<()> {
+        let path = self.file("history-on")?;
+        if on {
+            return self.write(path, "on\n");
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+        }
+    }
+
+    fn load_history(&self) -> R<Vec<Played>> {
+        let Ok(path) = self.file("history.txt") else { return Ok(Vec::new()) };
+        let cant = |why: &str| msg!("store-history-cant-read", file = path.display().to_string(), why = why, command = "sonostune history clear");
+        if fs::metadata(&path).is_ok_and(|m| m.len() > history::MAX_READ) {
+            return Err(cant(&msg!("store-reason-too-big")).into());
+        }
+        match fs::read(&path) {
+            Ok(bytes) => Ok(history::from_text(&String::from_utf8_lossy(&bytes))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn append_history(&self, entry: &Played) -> R<()> {
+        let path = self.file("history.txt")?;
+        let cant = |why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = path.parent().unwrap_or(&path).display().to_string());
+        let line = history::to_text(std::slice::from_ref(entry));
+        let add = || -> std::io::Result<u64> {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
+            std::io::Write::write_all(&mut f, line.as_bytes())?;
+            Ok(f.metadata()?.len())
+        };
+        let size = add().map_err(|e| cant(e.to_string()))?;
+        if size > history::MAX_FILE {
+            // cut it back to the newest; a file that can't be read is left as it is, not overwritten
+            let all = self.load_history()?;
+            self.write_private(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
+        }
+        Ok(())
+    }
+
+    fn clear_history(&self) -> R<usize> {
+        let Ok(path) = self.file("history.txt") else { return Ok(0) };
+        // a file too big or unreadable still goes: that is the way out
+        let count = fs::read(&path).map(|b| history::from_text(&String::from_utf8_lossy(&b)).len()).unwrap_or(0);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(count),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+        }
     }
 
     fn save_note(&self, note: &Note) -> R<()> {
@@ -1014,6 +1126,110 @@ mod tests {
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
+    fn played(at: u64, title: &str) -> Played {
+        Played { at, room: "Den".into(), source: "queue".into(), title: title.into(), artist: "Band".into(), album: String::new() }
+    }
+
+    #[test]
+    fn history_is_off_until_turned_on_and_off_again_at_once() {
+        let store = temp_store("history-flag");
+        assert!(!store.history_enabled(), "off by default");
+        store.set_history_enabled(true).unwrap();
+        assert!(store.history_enabled());
+        assert!(FileStore::at(store.dir().unwrap()).history_enabled(), "another copy of the program sees it");
+        store.set_history_enabled(false).unwrap();
+        assert!(!store.history_enabled());
+        store.set_history_enabled(false).unwrap();
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn history_is_added_to_read_back_emptied_and_never_holds_more_than_the_words() {
+        let store = temp_store("history");
+        assert!(store.load_history().unwrap().is_empty());
+        assert_eq!(store.clear_history().unwrap(), 0, "nothing to empty is not an error");
+        store.append_history(&played(1, "One")).unwrap();
+        store.append_history(&played(2, "Two")).unwrap();
+        assert_eq!(store.load_history().unwrap(), vec![played(1, "One"), played(2, "Two")]);
+        let text = fs::read_to_string(store.dir().unwrap().join("history.txt")).unwrap();
+        assert_eq!(text, "1\tDen\tqueue\tOne\tBand\t\n2\tDen\tqueue\tTwo\tBand\t\n", "the time, the room and the words");
+        assert_eq!(store.clear_history().unwrap(), 2);
+        assert!(!store.dir().unwrap().join("history.txt").exists());
+        assert!(tmp_files(store.dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn a_history_that_grows_too_big_is_cut_back_to_the_newest() {
+        let store = temp_store("history-cut");
+        let big = "x".repeat(history::MAX_FIELD);
+        let per = history::to_text(&[played(0, &big)]).len() as u64;
+        let n = history::MAX_FILE / per + 5;
+        for i in 0..n {
+            store.append_history(&played(i, &big)).unwrap();
+        }
+        let size = fs::metadata(store.dir().unwrap().join("history.txt")).unwrap().len();
+        assert!(size <= history::MAX_FILE, "the file stays within its limit: {size}");
+        let list = store.load_history().unwrap();
+        assert_eq!(list.last().unwrap().at, n - 1, "the newest is kept");
+        assert!(list.first().unwrap().at > 0, "the oldest went");
+        assert!(tmp_files(store.dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn a_history_file_that_is_not_ours_says_what_to_do_and_is_not_overwritten() {
+        let store = temp_store("history-bad");
+        let path = store.dir().unwrap().join("history.txt");
+        fs::create_dir_all(store.dir().unwrap()).unwrap();
+        fs::write(&path, vec![b'x'; 3 * 1024 * 1024]).unwrap();
+        let e = store.load_history().unwrap_err().to_string();
+        assert!(e.contains("history.txt") && e.contains("too big") && e.contains("sonostune history clear"), "{e}");
+        assert!(store.append_history(&played(1, "One")).is_err(), "it can't cut back what it can't read");
+        assert!(fs::metadata(&path).unwrap().len() >= 3 * 1024 * 1024, "the file was not replaced");
+        assert_eq!(store.clear_history().unwrap(), 0, "clearing is the way out");
+        assert!(!path.exists());
+        fs::write(&path, "garbage\n").unwrap();
+        assert!(store.load_history().unwrap().is_empty(), "a line that makes no sense reads as nothing");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_history_and_an_export_can_only_be_read_by_their_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let store = temp_store("history-mode");
+        store.append_history(&played(1, "One")).unwrap();
+        let file = store.dir().unwrap().join("history.txt");
+        assert_eq!(mode(&file), 0o600);
+        // cut back: the rewritten file is private too
+        let big = "x".repeat(history::MAX_FIELD);
+        for i in 0..(history::MAX_FILE / 400 + 5) {
+            store.append_history(&played(i, &big)).unwrap();
+        }
+        assert_eq!(mode(&file), 0o600, "after a cut back");
+        let out = store.dir().unwrap().join("out.csv");
+        save_new_file(&out, "x").unwrap();
+        assert_eq!(mode(&out), 0o600);
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn an_export_makes_a_new_file_and_never_replaces_one() {
+        let store = temp_store("history-export");
+        fs::create_dir_all(store.dir().unwrap()).unwrap();
+        let file = store.dir().unwrap().join("out.csv");
+        save_new_file(&file, "one").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one");
+        let e = save_new_file(&file, "two").unwrap_err().to_string();
+        assert!(e.contains("out.csv") && e.contains("already there") && e.contains("another file name"), "{e}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one", "the file that was there is untouched");
+        let e = save_new_file(&store.dir().unwrap().join("no-such-folder").join("x.csv"), "x").unwrap_err().to_string();
+        assert!(e.contains("x.csv") && e.contains("folder you can write to"), "{e}");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
     #[test]
     fn the_key_limit_is_kept_and_taken_away_and_nonsense_reads_as_no_limit() {
         let store = temp_store("key-limit");
@@ -1497,7 +1713,7 @@ mod tests {
     fn measure_note(group_address: &str) -> Note {
         use crate::domain::note::{Job, Layout, Measure};
         let kitchen = Player { address: group_address.into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: crate::domain::Value::On(true), null: false, media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
         Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Measure(Box::new(m)) }
     }
 

@@ -8,6 +8,7 @@
 mod alarms;
 mod check;
 mod favourites;
+mod history;
 mod keys;
 mod music;
 mod panel;
