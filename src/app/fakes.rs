@@ -13,6 +13,7 @@ use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::note::Note;
+use crate::domain::setting::MusicMode;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
@@ -117,6 +118,20 @@ impl FakeSpeaker {
     pub fn new() -> Self {
         Self::with_room("Fake Room")
     }
+    /// A bar with no sub and no surround speakers: what only they give is not there.
+    pub fn without_surrounds_or_sub(self) -> Self {
+        self.edit(|s| {
+            s.caps.sub = false;
+            s.caps.surrounds = false;
+            (s.surrounds_on, s.music_mode, s.music_surround) = (None, None, None);
+        });
+        self
+    }
+    /// A Sonos Amp: it has a crossover, set to 80 Hz.
+    pub fn amp(self) -> Self {
+        self.edit(|s| s.crossover = Some(80));
+        self
+    }
     /// Like `new`, in a room with this name.
     pub fn with_room(room: &str) -> Self {
         Self::with_player(Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() })
@@ -129,6 +144,10 @@ impl FakeSpeaker {
             loudness: true,
             sub: 4,
             height: 2,
+            surrounds_on: Some(true),
+            music_mode: Some(MusicMode::Ambient),
+            music_surround: Some(0),
+            audio_delay: Some(0),
             light: Some(false),
             lock: Some(false),
             trueplay: Trueplay::On,
@@ -610,6 +629,12 @@ impl Speaker for FakeSpeaker {
             (Setting::Sub, Value::Level(v)) => st.sub = v,
             (Setting::Surround, Value::Level(v)) => st.surround = v,
             (Setting::Height, Value::Level(v)) => st.height = v,
+            // like the speaker, a fake without the hardware has nothing to write these to
+            (Setting::SurroundsOn, Value::On(b)) if st.surrounds_on.is_some() => st.surrounds_on = Some(b),
+            (Setting::MusicMode, Value::MusicMode(m)) if st.music_mode.is_some() => st.music_mode = Some(m),
+            (Setting::MusicSurround, Value::Level(v)) if st.music_surround.is_some() => st.music_surround = Some(v),
+            (Setting::AudioDelay, Value::Level(v)) if st.audio_delay.is_some() => st.audio_delay = Some(v),
+            (Setting::Crossover, Value::Level(v)) if st.crossover.is_some() => st.crossover = Some(v),
             (Setting::Loudness, Value::On(b)) => st.loudness = b,
             (Setting::Night, Value::On(b)) => st.night = b,
             (Setting::Light, Value::On(b)) => st.light = Some(b),

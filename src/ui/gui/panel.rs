@@ -50,6 +50,7 @@ use crate::app::queue::{self, Mode, QueuePlayer};
 use crate::app::ports::{Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
+use crate::domain::setting::MusicMode;
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 /// Minutes after midnight on the phone's (or computer's) own clock.
@@ -1571,6 +1572,25 @@ impl Session {
                 }
                 ui.end_row();
             }
+            // the home theatre levels: only for a speaker that has them, with a value inside the range
+            for s in [Setting::MusicSurround, Setting::AudioDelay, Setting::Crossover] {
+                if !m.supports(s) {
+                    continue;
+                }
+                let Kind::Level { min, max } = s.kind() else { continue };
+                let Some(val) = m.level_mut(s) else { continue };
+                let label = ui.label(mono_sized(setting_label(s), 11.5).color(PAPER));
+                if let Some(tip) = setting_tip(s) {
+                    label.on_hover_text(tip);
+                }
+                let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
+                let shown = if min < 0 { signed(*val) } else { val.to_string() };
+                ui.label(mono_sized(shown, 13.0).color(if *val == 0 { MUTED } else { PAPER }));
+                if r.changed() {
+                    changed = Some((s, *val));
+                }
+                ui.end_row();
+            }
         });
         if let Some((s, v)) = changed {
             self.edit(s, Value::Level(v));
@@ -1602,6 +1622,27 @@ impl Session {
                 self.edit(Setting::Trueplay, Value::On(!on));
             }
         });
+        if self.mirror.supports(Setting::SurroundsOn) || self.mirror.supports(Setting::MusicMode) {
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                if let Some(on) = self.mirror.surrounds_on.filter(|_| self.mirror.supports(Setting::SurroundsOn)) {
+                    if toggle(ui, &msg!("window-mode-surrounds"), on).on_hover_text(msg!("window-mode-surrounds-tip")).clicked() {
+                        self.mirror.surrounds_on = Some(!on);
+                        self.edit(Setting::SurroundsOn, Value::On(!on));
+                    }
+                }
+                if let Some(now) = self.mirror.music_mode.filter(|_| self.mirror.supports(Setting::MusicMode)) {
+                    ui.label(mono(msg!("window-mode-music"))).on_hover_text(msg!("window-mode-music-tip"));
+                    ui.add_space(4.0);
+                    for opt in MusicMode::ALL {
+                        if toggle(ui, &music_mode_label(opt), now == opt).clicked() && now != opt {
+                            self.mirror.music_mode = Some(opt);
+                            self.edit(Setting::MusicMode, Value::MusicMode(opt));
+                        }
+                    }
+                }
+            });
+        }
         if tv {
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
@@ -2049,8 +2090,28 @@ fn setting_label(s: Setting) -> String {
         Setting::Treble => msg!("window-setting-treble"),
         Setting::Surround => msg!("window-setting-surround"),
         Setting::Height => msg!("window-setting-height"),
+        Setting::MusicSurround => msg!("window-setting-music-surround"),
+        Setting::AudioDelay => msg!("window-setting-delay"),
+        Setting::Crossover => msg!("window-setting-crossover"),
         // the window shows no slider for the others
         other => other.key().to_string(),
+    }
+}
+
+/// Hover help for the sliders that need a word of explanation.
+fn setting_tip(s: Setting) -> Option<String> {
+    match s {
+        Setting::Crossover => Some(msg!("window-setting-crossover-tip")),
+        Setting::AudioDelay => Some(msg!("window-setting-delay-tip")),
+        _ => None,
+    }
+}
+
+/// One way the surround speakers play music.
+fn music_mode_label(m: MusicMode) -> String {
+    match m {
+        MusicMode::Ambient => msg!("window-music-ambient"),
+        MusicMode::Full => msg!("window-music-full"),
     }
 }
 
@@ -2231,6 +2292,15 @@ mod tests {
             for (s, word) in [(Setting::Sub, "sub"), (Setting::Bass, "bass"), (Setting::Treble, "treble"), (Setting::Surround, "surround"), (Setting::Height, "height")] {
                 assert_eq!(setting_label(s), format!("xx: {word}"));
             }
+            for (s, word) in [(Setting::MusicSurround, "music surround level"), (Setting::AudioDelay, "TV delay"), (Setting::Crossover, "crossover Hz")] {
+                assert_eq!(setting_label(s), format!("xx: {word}"));
+            }
+            assert_eq!(setting_tip(Setting::Crossover).unwrap(), "xx: Sounds below this pitch go to the sub.");
+            assert!(setting_tip(Setting::AudioDelay).unwrap().starts_with("xx: Holds the sound back"));
+            assert_eq!(setting_tip(Setting::Sub), None);
+            assert_eq!(msg!("window-mode-music"), "xx: music at the back");
+            assert_eq!(music_mode_label(MusicMode::Ambient), "xx: ambient");
+            assert_eq!(music_mode_label(MusicMode::Full), "xx: full");
             let speech: Vec<String> = Sp::ALL.iter().map(|s| speech_label(*s)).collect();
             assert_eq!(speech, ["xx: off", "xx: low", "xx: med", "xx: high", "xx: max"]);
             let triggers: Vec<String> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any].iter().map(|t| trigger_label(*t)).collect();

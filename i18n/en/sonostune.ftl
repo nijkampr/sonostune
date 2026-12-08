@@ -216,6 +216,12 @@ window-setting-bass = bass
 window-setting-treble = treble
 window-setting-surround = surround
 window-setting-height = height
+window-setting-music-surround = music surround level
+window-setting-delay = TV delay
+window-setting-crossover = crossover Hz
+# Hover help for two of the sliders.
+window-setting-crossover-tip = Sounds below this pitch go to the sub.
+window-setting-delay-tip = Holds the sound back so it lines up with the picture. 0 is no delay and 5 is the most.
 window-section-modes = modes
 window-mode-loudness = loudness
 window-mode-loudness-tip = Fuller bass and treble at low volume.
@@ -225,6 +231,13 @@ window-mode-trueplay = trueplay
 window-mode-trueplay-tip = Sonos room tuning. Switch it off and on to hear what it does.
 window-mode-speech = speech
 window-mode-speech-tip = Makes voices easier to follow.
+window-mode-surrounds = surrounds
+window-mode-surrounds-tip = Switch the surround speakers on or off.
+window-mode-music = music at the back
+window-mode-music-tip = Ambient keeps the surround speakers quiet and at the back while music plays. Full plays music from them as loudly as from the front.
+# The two ways the surround speakers play music.
+window-music-ambient = ambient
+window-music-full = full
 # The strengths of the speech setting, from none to the strongest.
 window-speech-off = off
 window-speech-low = low
@@ -723,6 +736,11 @@ setting-name = { $setting ->
     [light] status light
     [lock] touch lock
     [trueplay] trueplay
+    [surrounds] surround speakers
+    [musicmode] music at the back
+    [musicsurround] music surround level
+    [delay] TV delay
+    [crossover] sub crossover (Hz)
    *[tvvol] fixed TV volume
   }
 # { $name } is the name of a setting. { $min } and { $max } are numbers. { $raw } is what was typed.
@@ -730,6 +748,8 @@ setting-level-bad = { $name } wants a number from { $min } to { $max }, got '{ $
 setting-switch-bad = { $name } is on or off, got '{ $raw }'
 # off, low, med, high and max are words the person types: keep them.
 setting-speech-bad = speech enhancement is off | low | med | high | max, got '{ $raw }'
+# ambient and full are words the person types: keep them.
+setting-mode-bad = music at the back is ambient or full, got '{ $raw }'
 setting-tvvolume-bad = fixed TV volume wants a number from 0 to 100, or off, got '{ $raw }'
 # A one-line report of a change, for example "sub -> +4". { $name } is the name of a setting and { $value } its new value.
 setting-describe = { $name } -> { $value }
@@ -737,6 +757,9 @@ setting-needs-sub = this speaker has no sub connected
 setting-needs-surrounds = this speaker has no surround speakers connected
 setting-needs-height = this speaker has no height (up-firing) speakers
 setting-needs-tv = this speaker has no TV input
+setting-needs-amp = Only a Sonos Amp has this setting.
+# { $name } is the name of a setting.
+setting-not-said = this speaker did not give a usable value for { $name }. Try again in a moment, or use the Sonos app.
 setting-not-tuned = This room has no Trueplay tuning yet. Tune it in the Sonos app first (Settings > System > the room > Trueplay). Trueplay tuning needs an iPhone or iPad.
 # Where the speaker's sound comes from in a note about a run (src/domain/player.rs).
 source-queue-label = queue
@@ -748,6 +771,8 @@ setting-value = { $value ->
     [med] med
     [high] high
     [max] max
+    [ambient] ambient
+    [full] full
    *[off] off
   }
 
@@ -2397,8 +2422,13 @@ cli-get-unknown = { $setting }: the speaker doesn't say
 # { $said } is a whole sentence. { $command } is a command to type. Keep it exactly as it is.
 cli-undo-hint = { $said }   ({ $command } puts it back)
 
-# A short label on the left of the lines of the status and now screens. { $name } is a key the program picks: volume, bass, treble, sub, surround, height, loudness, night, speech, light, lock, trueplay, tv-input, playing, source, title, artist, album, time, state, controls or art. Keep the keys and translate only the text after them. Keep each label under 10 characters if you can.
+# A short label on the left of the lines of the status and now screens. { $name } is a key the program picks: volume, bass, treble, sub, surround, height, surrounds, music-mode, music-surround, delay, crossover, loudness, night, speech, light, lock, trueplay, tv-input, playing, source, title, artist, album, time, state, controls or art. Keep the keys and translate only the text after them. Keep each label under 10 characters if you can.
 cli-label = { $name ->
+    [surrounds] surrounds
+    [music-mode] music at back
+    [music-surround] music level
+    [delay] TV delay
+    [crossover] crossover
     [volume] volume
     [bass] bass
     [treble] treble
