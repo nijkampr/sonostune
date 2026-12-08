@@ -61,6 +61,8 @@ pub struct FakeSpeaker {
     ignore_stop: AtomicBool,
     /// The next volume set on this room applies and then fails (or panics).
     break_volume: Mutex<Option<(String, bool)>>,
+    /// When the broken volume set has happened, reading volumes fails too.
+    reads_fail_after_break: AtomicBool,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -223,6 +225,7 @@ impl FakeSpeaker {
             volume_at_join: Mutex::new(Vec::new()),
             ignore_stop: AtomicBool::new(false),
             break_volume: Mutex::new(None),
+            reads_fail_after_break: AtomicBool::new(false),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -485,6 +488,10 @@ impl FakeSpeaker {
     /// The next volume set on this room applies, and then fails, or panics when `panic`.
     pub fn break_volume_once(&self, uuid: &str, panic: bool) {
         *self.break_volume.lock().unwrap() = Some((uuid.into(), panic));
+    }
+    /// After the broken volume set, reading volumes fails.
+    pub fn fail_reads_after_break(&self) {
+        self.reads_fail_after_break.store(true, Ordering::SeqCst)
     }
     /// Stopping says yes and does nothing.
     pub fn ignore_stop(&self, on: bool) {
@@ -939,6 +946,9 @@ impl Speaker for FakeSpeaker {
         let broken = { let mut b = self.break_volume.lock().unwrap(); if b.as_ref().is_some_and(|(u, _)| *u == room.uuid) { b.take() } else { None } };
         if let Some((_, panic)) = broken {
             assert!(!panic, "the fake speaker was told to panic");
+            if self.reads_fail_after_break.load(Ordering::SeqCst) {
+                self.fail_reads.store(true, Ordering::SeqCst);
+            }
             return Err("SetVolume failed after it applied (HTTP 500)".into());
         }
         Ok(())

@@ -507,7 +507,11 @@ sonostune unpin Kitchen       back to its place among the others
 
 ## Moving the music to another room
 
-`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. If Kitchen is louder than this room, it is turned down first, so it never joins loud. A Kitchen that can't be turned down is refused with nothing changed. If a move fails, Kitchen gets its old volume back once it is out of the group again. If it can't leave, it stays turned down and we say so. Once Kitchen has the music, it is set to this room's volume (a room that was in the group already keeps its own). This room keeps its volume, goes quiet and plays on its own. In the window, **move music...** next to **join...** lists the other rooms.
+`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. This room keeps its volume, goes quiet and plays on its own.
+
+**Volume.** If Kitchen is louder than this room, it is turned down first, so it never joins loud. Once Kitchen has the music, it is set to this room's volume. A room that was in the group already keeps its own. A Kitchen that can't be turned down is refused, and nothing is changed.
+
+In the window, **move music...** next to **join...** lists the other rooms.
 
 ```
 sonostune --room "Living Room" move Kitchen
@@ -522,7 +526,15 @@ We say no, and change nothing, when:
 - **This room plays together with another room.** The music is that room's. We name the room and the command to run from there.
 - **The other room is in a group of its own, is playing something, or is set to the TV or a line-in.** Moving the music there would break the group or stop what plays, and a TV or line-in sound doesn't come back by itself. Take it out of the group or stop it first.
 
-The speakers take a moment to report the new layout, so we wait up to five seconds for it. If something fails half way, Kitchen is taken out again and this room keeps playing, and we say the move didn't go through in time and to check Kitchen first if the music moved anyway. If the layout can't be read, we don't guess: we say we don't know, put nothing back and tell you to look at Kitchen first, then this room, in the Sonos app. The same goes if putting back fails. Rooms that played together with this room keep playing, now with Kitchen.
+**When something goes wrong.**
+
+- The speakers take a moment to report the new layout. We wait up to five seconds for it.
+- If the move fails half way, Kitchen is taken out again and this room keeps playing. The message says "Both rooms are as they were."
+- If the layout never shows the move, we put the rooms back and say: "The move didn't go through in time, so sonostune put the rooms back. If the music moved anyway, check Kitchen first."
+- If the layout can't be read, we don't guess and put nothing back. The message says the speakers didn't say whether it worked, and to look at Kitchen first, then this room, in the Sonos app.
+- If putting back fails, the message says to look at Kitchen first, then this room.
+- Kitchen gets its old volume back only when it is out of the group again. Until then it stays turned down, and the message says "Kitchen was turned down so it can't be louder than" this room.
+- Rooms that played together with this room keep playing, now with Kitchen.
 
 Not tested on a real speaker yet: the speaker's own hand-over of the lead.
 

@@ -132,12 +132,14 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let volume = sp.room_volume(me).map_err(|_| cant())?;
     let their_volume = sp.room_volume(&to).map_err(|_| cant_theirs())?;
 
-    let mut undo = Undo { sp, me, to: &to, was_with_us, restore_volume: None, joined: false, handed: false, armed: true };
+    let mut undo = Undo { sp, me, to: &to, was_with_us, restore_volume: None, wait, joined: false, handed: false, armed: true };
     let fail = |undo: &mut Undo, why: String| -> Box<dyn std::error::Error + Send + Sync> {
         if undo.put_back() {
             msg!("move-failed-back", other = theirs.as_str(), why = why).into()
         } else {
-            msg!("move-failed-stuck", room = mine.as_str(), other = theirs.as_str(), why = why).into()
+            let stuck = msg!("move-failed-stuck", room = mine.as_str(), other = theirs.as_str(), why = why);
+            // only said when it is still turned down: a volume that is back needs no word
+            if undo.restore_volume.is_some() { format!("{stuck} {}", msg!("move-turned-down", room = mine.as_str(), other = theirs.as_str())).into() } else { stuck.into() }
         }
     };
 
@@ -168,7 +170,8 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         Look::Unknown(why) => {
             // we can't tell where things stand: putting back could make it worse
             undo.armed = false;
-            return Err(msg!("move-unknown", room = mine.as_str(), other = theirs.as_str(), why = why).into());
+            let unknown = msg!("move-unknown", room = mine.as_str(), other = theirs.as_str(), why = why);
+            return Err(if undo.restore_volume.is_some() { format!("{unknown} {}", msg!("move-turned-down", room = mine.as_str(), other = theirs.as_str())) } else { unknown }.into());
         }
         Look::Old => {}
     }
@@ -222,8 +225,9 @@ struct Undo<'a> {
     me: &'a Player,
     to: &'a Player,
     was_with_us: bool,
-    /// The other room's volume before we lowered it; None when we didn't.
+    /// The other room's volume before we lowered it; None when we didn't, or once it is back.
     restore_volume: Option<i64>,
+    wait: Settle,
     joined: bool,
     handed: bool,
     armed: bool,
@@ -234,26 +238,47 @@ impl Undo<'_> {
     fn put_back(&mut self) -> bool {
         self.armed = false;
         let mut all = true;
+        // can the other room get its old volume back? Only a room that is not in this group, and not where the music went.
+        let mut out = !self.handed && !self.joined;
         if self.handed {
             // the lead goes back to this room, and the other room is where it was
             let back = self.sp.join_room(self.me, &self.to.uuid).and_then(|_| self.sp.hand_over(self.to, &self.me.uuid));
             all &= back.is_ok();
             if back.is_ok() {
                 self.handed = false;
+                out = true;
                 if self.was_with_us {
                     all &= self.sp.join_room(self.to, &self.me.uuid).is_ok();
                 }
             }
         } else if self.joined && !self.was_with_us {
-            let out = self.sp.leave_room(self.to);
-            all &= out.is_ok();
+            let left = self.sp.leave_room(self.to);
+            all &= left.is_ok();
+            out = left.is_ok();
         }
         if let Some(v) = self.restore_volume {
-            // only a room that is out of this group again gets its volume back: in the group it stays turned down
-            let out = self.sp.coordinator_of(&self.to.uuid).is_ok_and(|c| c == self.to.uuid);
-            all &= out && self.sp.set_room_volume(self.to, v).is_ok();
+            // only when the leave or hand-back worked and the layout shows it: a room that plays the music keeps the lower volume
+            if out && self.shows_alone() && self.sp.set_room_volume(self.to, v).is_ok() {
+                self.restore_volume = None;
+            } else {
+                all = false;
+            }
         }
         all
+    }
+
+    /// Does the layout show the other room on its own, with the music back at this room? It takes a moment to say.
+    fn shows_alone(&self) -> bool {
+        for i in 0..self.wait.tries.max(1) {
+            let alone = self.sp.coordinator_of(&self.to.uuid).is_ok_and(|c| c == self.to.uuid) && self.sp.coordinator_of(&self.me.uuid).is_ok_and(|c| c == self.me.uuid);
+            if alone {
+                return true;
+            }
+            if i + 1 < self.wait.tries {
+                std::thread::sleep(self.wait.every);
+            }
+        }
+        false
     }
 }
 
@@ -655,8 +680,75 @@ mod tests {
         sp.fail_hand_over(true);
         sp.fail_leave_room(true);
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
-        assert!(e.contains("is turned down on purpose") && e.contains("look at Kitchen first"), "{e}");
+        assert!(e.contains("Kitchen was turned down so it can't be louder than Fake Room") && e.contains("look at Kitchen first"), "{e}");
         assert_eq!(sp.volume_of("RINCON_K"), 20, "still in the group, so it stays low");
+    }
+
+    #[test]
+    fn a_refusal_that_changed_nothing_needs_no_put_back_and_an_unreadable_one_is_put_back() {
+        // the volume didn't move: nothing to restore, so nothing can fail
+        let sp = house(Source::Queue);
+        sp.edit(|s| s.volume = 20);
+        sp.set_room_volume(&kitchen(), 80).unwrap();
+        sp.fail_volume_of("RINCON_K");
+        let writes = sp.volume_history("RINCON_K").len();
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.ends_with("Both rooms are as they were.") && !e.contains("turned down"), "{e}");
+        assert_eq!(sp.volume_history("RINCON_K").len(), writes, "no volume was written");
+        // it applied and then the read-back fails: we can't tell, so the old volume goes back
+        let sp = house(Source::Queue);
+        sp.edit(|s| s.volume = 20);
+        sp.set_room_volume(&kitchen(), 80).unwrap();
+        sp.break_volume_once("RINCON_K", false);
+        sp.fail_reads_after_break();
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.ends_with("Both rooms are as they were."), "{e}");
+        assert_eq!(sp.volume_of("RINCON_K"), 80);
+    }
+
+    #[test]
+    fn when_the_hand_back_fails_after_the_hand_over_the_old_volume_is_not_restored() {
+        let sp = house(Source::Queue);
+        let (me, k) = (sp.player().clone(), kitchen());
+        sp.edit(|s| s.volume = 20);
+        sp.set_room_volume(&k, 20).unwrap();
+        sp.join_room(&k, ME).unwrap();
+        sp.hand_over(&me, "RINCON_K").unwrap();
+        sp.fail_hand_over(true);
+        let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us: false, restore_volume: Some(80), wait: Settle { every: Duration::from_millis(1), tries: 3 }, joined: true, handed: true, armed: true };
+        assert!(!undo.put_back());
+        assert_eq!(sp.volume_of("RINCON_K"), 20, "Kitchen leads and plays: it keeps this room's volume");
+        assert_eq!(undo.restore_volume, Some(80));
+    }
+
+    #[test]
+    fn the_turned_down_sentence_is_said_only_when_we_turned_it_down() {
+        // lowered, and it can't leave: said
+        let sp = house(Source::Queue);
+        sp.edit(|s| s.volume = 20);
+        sp.set_room_volume(&kitchen(), 80).unwrap();
+        sp.fail_hand_over(true);
+        sp.fail_leave_room(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.ends_with("Kitchen was turned down so it can't be louder than Fake Room."), "{e}");
+        // not lowered (it was quieter), and it can't leave: not said
+        let sp = house(Source::Queue);
+        sp.fail_hand_over(true);
+        sp.fail_leave_room(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("couldn't put the rooms back") && !e.contains("turned down"), "{e}");
+        // unknown outcome, lowered: said
+        let sp = house(Source::Queue);
+        sp.edit(|s| s.volume = 20);
+        sp.set_room_volume(&kitchen(), 80).unwrap();
+        sp.lose_layout_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("didn't say whether it worked") && e.ends_with("Kitchen was turned down so it can't be louder than Fake Room."), "{e}");
+        // unknown outcome, not lowered: not said
+        let sp = house(Source::Queue);
+        sp.lose_layout_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(!e.contains("turned down"), "{e}");
     }
 
     /// The put-back after the lead was handed over: the lead goes back, and so does a room that was in the group.
@@ -667,7 +759,7 @@ mod tests {
             let (me, k) = (sp.player().clone(), kitchen());
             sp.join_room(&k, ME).unwrap();
             sp.hand_over(&me, "RINCON_K").unwrap();
-            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), joined: true, handed: true, armed: true };
+            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), wait: Settle { every: Duration::from_millis(1), tries: 3 }, joined: true, handed: true, armed: true };
             assert!(undo.put_back());
             assert_eq!(lead_of(&sp, ME), ME);
             assert_eq!(lead_of(&sp, "RINCON_K"), if was_with_us { ME.to_string() } else { "RINCON_K".to_string() });
