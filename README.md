@@ -207,6 +207,7 @@ sonostune pause               also resume, next, previous and seek 1:23
 sonostune pause --all         pause every room that plays; resume --all starts those again
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
+sonostune move Kitchen        what plays here goes on in Kitchen and stops here
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
@@ -542,6 +543,39 @@ sonostune unpin Kitchen       back to its place among the others
 
 `rooms` marks the pinned ones, and the window's room picker (first run, and **Switch room**) lists them in the same order, with a **pin** button next to each room. Names don't need the right capitals. A room that is switched off or gone is not listed, but stays pinned, so it is back at its place when it returns. `sonostune unpin` works for it too, without the speaker being on. The list is the plain text file `pinned.txt` in your settings folder. Lines with odd characters in it are dropped. If that file can't be read, we list the rooms from A to Z, say so, and tell you to delete the file.
 
+## Moving the music to another room
+
+`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. This room keeps its volume, goes quiet and plays on its own.
+
+**Volume.** If Kitchen is louder than this room, it is turned down first, so it never joins loud. Once Kitchen has the music, it is set to this room's volume. A room that was in the group already keeps its own. A Kitchen that can't be turned down is refused, and nothing is changed.
+
+In the window, **move music...** next to **join...** lists the other rooms.
+
+```
+sonostune --room "Living Room" move Kitchen
+```
+
+Under the hood Kitchen joins this room's group, takes over as the leader, and this room steps out. Nothing is copied, and the address of a radio station is never kept or written down.
+
+We say no, and change nothing, when:
+
+- **The TV or a line-in plays.** That sound can't move to another room.
+- **Nothing plays.**
+- **This room plays together with another room.** The music is that room's. We name the room and the command to run from there.
+- **The other room is in a group of its own, is playing something, or is set to the TV or a line-in.** Moving the music there would break the group or stop what plays, and a TV or line-in sound doesn't come back by itself. Take it out of the group or stop it first.
+
+**When something goes wrong.**
+
+- The speakers take a moment to report the new layout. We wait up to five seconds for it.
+- If the move fails half way, Kitchen is taken out again and this room keeps playing. The message says "Both rooms are as they were."
+- If the layout never shows the move, we put the rooms back and say: "The move didn't go through in time, so sonostune put the rooms back. If the music moved anyway, check Kitchen first."
+- If the layout can't be read, we don't guess and put nothing back. The message says the speakers didn't say whether it worked, and to look at Kitchen first, then this room, in the Sonos app.
+- If putting back fails, the message says to look at Kitchen first, then this room.
+- Kitchen gets its old volume back only when it is out of the group again, and two layout readings in a row say so. Until then it stays turned down, and the message says "Kitchen was turned down so it can't be louder than" this room.
+- Rooms that played together with this room keep playing, now with Kitchen.
+
+Not tested on a real speaker yet: the speaker's own hand-over of the lead.
+
 ## Grouping rooms
 
 `sonostune group Kitchen` makes the room you control play together with Kitchen. If Kitchen is already in a group, you join that group. `sonostune ungroup` takes the room out of its group again. Each command says what the group looks like afterwards, for example "Living Room now plays together with Kitchen."
@@ -599,13 +633,15 @@ Rules say which profile to use when. For example: when the TV is on between 22:0
 sonostune auto add tv 22:00-07:00 Late    when the TV is on, late in the evening
 sonostune auto add tv Film                the rest of the time the TV is on
 sonostune auto add line-in Music          when the line-in plays
+sonostune auto add atmos Film             when the TV sends Dolby Atmos
+sonostune auto add stereo Music           when the TV sends plain stereo
 sonostune auto add any 23:00-06:00 late   at those hours, whatever plays
 sonostune auto list                       the rules, in the order they are tried
 sonostune auto remove 2                   remove rule 2
 sonostune auto                            follow the rules; Ctrl-C ends it
 ```
 
-A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved), or one of the group actions below. Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
+A rule is a source (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved), or one of the group actions below. Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
 
 **Rules that group rooms.** A rule can also put rooms together instead of switching a profile. `+join` makes this room join another room's group, and `+lead` makes this room the leader that other rooms join. Separate several rooms with commas.
 
@@ -640,7 +676,9 @@ Rules that group run on a computer or in the window. The phone's clock rules (be
 
 **It doesn't fight you.** If you change a setting a rule set, it won't set it again until the source or the rule changes. A setting you changed by hand stays as you left it when the sound goes back, unless a later rule sets the same thing.
 
-**Only what the speaker has.** A `tv` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
+**Rules that follow the sound format.** `atmos`, `surround` and `stereo` are `tv` rules that also look at what the TV sends: `atmos` is Dolby Atmos, `surround` is five channels or more without Atmos (Dolby 5.1 or 7.1, DTS, multichannel PCM) and `stereo` is two channels. A format we don't know matches none of them. "When Dolby Atmos, use Film; when stereo, use Music" is two rules. A film that drops to stereo for a moment does not flip the profile back and forth: the rule in charge keeps it until the format has been away for 90 seconds, the same wait as for a source that goes away. Then the next rule fits, or the sound goes back as it was. They can set a profile, `+lead`, `+light` and `+lock` like a `tv` rule, but not `+join` (a room that joins a group loses the TV sound) or `+regroup`.
+
+**Only what the speaker has.** A `tv`, `atmos`, `surround` or `stereo` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
 
 **One at a time per room.** Only one sonostune on this computer runs the rules for a room. A second one says "Another sonostune is already running automatic profiles for <room>. Close it, then try again." and doesn't start. In the window that means its own switch shows as off and says why; the switch saved in `auto.txt` is left alone, so the sonostune that is running keeps going. Press the switch to try again. The operating system holds the lock while sonostune runs and lets go of it when sonostune ends, however it ends, so nothing is left behind. The lock may not work on a network drive, so keep the settings folder on this computer.
 
@@ -818,7 +856,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
 | `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
-| `auto list` | `rules`: a list of `number`, `when`, `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
+| `auto list` | `rules`: a list of `number`, `when` (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
 | `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
 
