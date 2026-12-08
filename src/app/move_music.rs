@@ -132,7 +132,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let volume = sp.room_volume(me).map_err(|_| cant())?;
     let their_volume = sp.room_volume(&to).map_err(|_| cant_theirs())?;
 
-    let mut undo = Undo { sp, me, to: &to, was_with_us, their_volume, volume_set: false, joined: false, handed: false, armed: true };
+    let mut undo = Undo { sp, me, to: &to, was_with_us, restore_volume: None, joined: false, handed: false, armed: true };
     let fail = |undo: &mut Undo, why: String| -> Box<dyn std::error::Error + Send + Sync> {
         if undo.put_back() {
             msg!("move-failed-back", other = theirs.as_str(), why = why).into()
@@ -142,6 +142,13 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     };
 
     if !was_with_us {
+        // it joins a group that plays: never louder than this room, whatever it was set to before
+        if their_volume > volume {
+            if let Err(e) = sp.set_room_volume(&to, volume) {
+                return Err(fail(&mut undo, e.to_string()));
+            }
+            undo.restore_volume = Some(their_volume);
+        }
         // it may have joined even when the speaker says it didn't
         undo.joined = true;
         if let Err(e) = sp.join_room(&to, &me.uuid) {
@@ -164,12 +171,13 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         return Err(fail(&mut undo, e.to_string()));
     }
     if !undo.handed {
-        return Err(fail(&mut undo, msg!("move-not-confirmed")));
+        // the layout never showed it: put back, and say the move may still have happened
+        return Err(if undo.put_back() { msg!("move-timed-out", other = theirs.as_str()).into() } else { fail(&mut undo, msg!("move-not-confirmed")) });
     }
     undo.armed = false;
 
     // the other room has the music: now it gets this room's volume (a room that was in the group keeps its own)
-    let mut now_at = their_volume;
+    let mut now_at = if was_with_us { their_volume } else { their_volume.min(volume) };
     let mut unset = None;
     if !was_with_us {
         match sp.set_room_volume(&to, volume) {
@@ -177,8 +185,9 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             Err(e) => unset = Some(e.to_string()),
         }
     }
-    // this room is on its own now: make sure it is quiet
+    // this room is on its own now: make sure it is quiet, and look, because a stop that didn't take is worse than a word too many
     let _ = sp.stop();
+    let quiet = sp.transport().is_ok_and(|t| matches!(Play::from_transport(&t), Play::Stopped | Play::Paused));
     let said = match unset {
         None => msg!("move-done", room = mine.as_str(), other = theirs.as_str(), volume = now_at),
         Some(why) => {
@@ -186,6 +195,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
         }
     };
+    let said = format!("{said} {}", if quiet { msg!("move-quiet", room = mine.as_str()) } else { msg!("move-quiet-maybe", room = mine.as_str()) });
     Ok(if mates.is_empty() { said } else { format!("{said} {}", msg!("move-done-with", rooms = names(&mates), other = theirs.as_str())) })
 }
 
@@ -206,8 +216,8 @@ struct Undo<'a> {
     me: &'a Player,
     to: &'a Player,
     was_with_us: bool,
-    their_volume: i64,
-    volume_set: bool,
+    /// The other room's volume before we lowered it; None when we didn't.
+    restore_volume: Option<i64>,
     joined: bool,
     handed: bool,
     armed: bool,
@@ -232,8 +242,8 @@ impl Undo<'_> {
             let out = self.sp.leave_room(self.to);
             all &= out.is_ok();
         }
-        if self.volume_set {
-            let back = self.sp.set_room_volume(self.to, self.their_volume);
+        if let Some(v) = self.restore_volume {
+            let back = self.sp.set_room_volume(self.to, v);
             all &= back.is_ok();
         }
         all
@@ -357,7 +367,7 @@ mod tests {
         let sp = house(Source::Queue);
         sp.ignore_hand_over(true);
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
-        assert!(e.contains("didn't hand the music over") && e.ends_with("Both rooms are as they were."), "{e}");
+        assert_eq!(e, "The move didn't go through in time, so sonostune put the rooms back. If the music moved anyway, check Kitchen first.");
         assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K", "Kitchen is out of our group again");
         assert_eq!(sp.volume_of("RINCON_K"), 10);
         assert_ne!(sp.state().transport, "STOPPED", "this room was never stopped");
@@ -523,7 +533,7 @@ mod tests {
         let sp = house(Source::Queue);
         sp.lag_layout(1000);
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
-        assert!(e.ends_with("Both rooms are as they were."), "{e}");
+        assert!(e.starts_with("The move didn't go through in time") && e.ends_with("check Kitchen first."), "{e}");
         assert_eq!(sp.volume_of("RINCON_K"), 10);
     }
 
@@ -557,6 +567,56 @@ mod tests {
         assert!(e.contains("look at Kitchen first") && e.contains("then at Fake Room"), "{e}");
     }
 
+    #[test]
+    fn a_louder_room_is_lowered_before_it_joins_and_never_goes_above_this_room() {
+        let setup = || {
+            let sp = house(Source::Queue);
+            sp.edit(|s| s.volume = 20);
+            sp.set_room_volume(&kitchen(), 80).unwrap();
+            sp
+        };
+        // it works: Kitchen is never above 20, not even when it joins
+        let sp = setup();
+        let before = sp.volume_history("RINCON_K").len();
+        go(&sp, "Kitchen").unwrap();
+        assert_eq!(sp.volume_at_join("RINCON_K"), [20]);
+        let seen = sp.volume_history("RINCON_K")[before..].to_vec();
+        assert_eq!(seen, [20, 20], "lowered first, set to this room's volume after");
+        // it fails after the join: Kitchen was lowered, and goes back to 80 once it is out again
+        let sp = setup();
+        sp.fail_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.ends_with("Both rooms are as they were."), "{e}");
+        assert_eq!(sp.volume_at_join("RINCON_K"), [20]);
+        assert_eq!(sp.changes(), ["RINCON_K joins RINCON_FAKE01400", "RINCON_K leaves"]);
+        assert_eq!(sp.volume_of("RINCON_K"), 80);
+        // a quieter room is not raised before it joins
+        let sp = house(Source::Queue);
+        go(&sp, "Kitchen").unwrap();
+        assert_eq!(sp.volume_at_join("RINCON_K"), [10]);
+    }
+
+    #[test]
+    fn a_room_that_can_not_be_lowered_does_not_join() {
+        let sp = house(Source::Queue);
+        sp.edit(|s| s.volume = 5);
+        sp.fail_volume_of("RINCON_K");
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.ends_with("Both rooms are as they were."), "{e}");
+        assert!(sp.changes().is_empty(), "{:?}", sp.changes());
+    }
+
+    #[test]
+    fn this_room_is_called_quiet_only_when_it_is() {
+        let sp = house(Source::Queue);
+        let said = go(&sp, "Kitchen").unwrap();
+        assert!(said.ends_with("Fake Room is quiet and plays on its own now."), "{said}");
+        let sp = house(Source::Queue);
+        sp.ignore_stop(true);
+        let said = go(&sp, "Kitchen").unwrap();
+        assert!(said.contains("The music moved") && said.ends_with("Fake Room should be quiet and plays on its own now. If it still plays, press pause there."), "{said}");
+    }
+
     /// The put-back after the lead was handed over: the lead goes back, and so does a room that was in the group.
     #[test]
     fn handing_the_lead_back_restores_both_rooms() {
@@ -565,7 +625,7 @@ mod tests {
             let (me, k) = (sp.player().clone(), kitchen());
             sp.join_room(&k, ME).unwrap();
             sp.hand_over(&me, "RINCON_K").unwrap();
-            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, their_volume: 10, volume_set: true, joined: true, handed: true, armed: true };
+            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: Some(10), joined: true, handed: true, armed: true };
             assert!(undo.put_back());
             assert_eq!(lead_of(&sp, ME), ME);
             assert_eq!(lead_of(&sp, "RINCON_K"), if was_with_us { ME.to_string() } else { "RINCON_K".to_string() });

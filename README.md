@@ -507,7 +507,7 @@ sonostune unpin Kitchen       back to its place among the others
 
 ## Moving the music to another room
 
-`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. Once Kitchen has the music, it is set to this room's volume (a room that was in the group already keeps its own). This room keeps its volume, goes quiet and plays on its own. In the window, **move music...** next to **join...** lists the other rooms.
+`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. If Kitchen is louder than this room, it is turned down first, so it never joins loud. Once Kitchen has the music, it is set to this room's volume (a room that was in the group already keeps its own). This room keeps its volume, goes quiet and plays on its own. In the window, **move music...** next to **join...** lists the other rooms.
 
 ```
 sonostune --room "Living Room" move Kitchen
@@ -522,7 +522,7 @@ We say no, and change nothing, when:
 - **This room plays together with another room.** The music is that room's. We name the room and the command to run from there.
 - **The other room is in a group of its own, is playing something, or is set to the TV or a line-in.** Moving the music there would break the group or stop what plays, and a TV or line-in sound doesn't come back by itself. Take it out of the group or stop it first.
 
-The speakers take a moment to report the new layout, so we wait up to five seconds for it. If something fails half way, Kitchen is taken out again and this room keeps playing, and we say so. If the layout can't be read, we don't guess: we say we don't know, put nothing back and tell you to look at Kitchen first, then this room, in the Sonos app. The same goes if putting back fails. Rooms that played together with this room keep playing, now with Kitchen.
+The speakers take a moment to report the new layout, so we wait up to five seconds for it. If something fails half way, Kitchen is taken out again and this room keeps playing, and we say the move didn't go through in time and to check Kitchen first if the music moved anyway. If the layout can't be read, we don't guess: we say we don't know, put nothing back and tell you to look at Kitchen first, then this room, in the Sonos app. The same goes if putting back fails. Rooms that played together with this room keep playing, now with Kitchen.
 
 Not tested on a real speaker yet: the speaker's own hand-over of the lead.
 

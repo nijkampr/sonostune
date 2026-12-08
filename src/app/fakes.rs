@@ -53,6 +53,12 @@ pub struct FakeSpeaker {
     /// After a hand-over the layout can't be read any more.
     layout_gone_after_hand_over: AtomicBool,
     layout_gone: AtomicBool,
+    /// Every volume put on a room of the house, in order (uuid, volume).
+    volume_history: Mutex<Vec<(String, i64)>>,
+    /// How loud a room was when it joined another (uuid, volume).
+    volume_at_join: Mutex<Vec<(String, i64)>>,
+    /// Stopping answers yes and does nothing.
+    ignore_stop: AtomicBool,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -211,6 +217,9 @@ impl FakeSpeaker {
             stale: Mutex::new(None),
             layout_gone_after_hand_over: AtomicBool::new(false),
             layout_gone: AtomicBool::new(false),
+            volume_history: Mutex::new(Vec::new()),
+            volume_at_join: Mutex::new(Vec::new()),
+            ignore_stop: AtomicBool::new(false),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -386,6 +395,7 @@ impl FakeSpeaker {
     }
     fn put_volume(&self, uuid: &str, v: i64) {
         let v = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max));
+        self.volume_history.lock().unwrap().push((uuid.into(), v));
         if uuid == self.player.uuid {
             self.state.lock().unwrap().volume = v;
         } else {
@@ -460,6 +470,18 @@ impl FakeSpeaker {
     /// After a hand-over the layout can't be read.
     pub fn lose_layout_after_hand_over(&self, on: bool) {
         self.layout_gone_after_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Every volume put on this room of the house, in order.
+    pub fn volume_history(&self, uuid: &str) -> Vec<i64> {
+        self.volume_history.lock().unwrap().iter().filter(|(u, _)| u == uuid).map(|(_, v)| *v).collect()
+    }
+    /// How loud this room was each time it joined another.
+    pub fn volume_at_join(&self, uuid: &str) -> Vec<i64> {
+        self.volume_at_join.lock().unwrap().iter().filter(|(u, _)| u == uuid).map(|(_, v)| *v).collect()
+    }
+    /// Stopping says yes and does nothing.
+    pub fn ignore_stop(&self, on: bool) {
+        self.ignore_stop.store(on, Ordering::SeqCst)
     }
     /// Handing the lead over panics.
     pub fn panic_hand_over(&self, on: bool) {
@@ -742,6 +764,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn stop(&self) -> R<()> {
+        if self.ignore_stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         self.edit(|s| s.transport = "STOPPED".into());
         Ok(())
     }
@@ -964,6 +989,8 @@ impl Speaker for FakeSpeaker {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
         self.changes.lock().unwrap().push(format!("{} joins {coordinator_uuid}", room.uuid));
+        let v = self.volume_of(&room.uuid);
+        self.volume_at_join.lock().unwrap().push((room.uuid.clone(), v));
         self.note_join();
         self.coordinators.lock().unwrap().insert(room.uuid.clone(), coordinator_uuid.into());
         if coordinator_uuid == self.player.uuid {

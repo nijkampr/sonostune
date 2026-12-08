@@ -1158,15 +1158,20 @@ move-target-busy = { $other } is playing something already, and moving the music
 move-failed-back = Couldn't move the music to { $other } ({ $why }). Both rooms are as they were.
 move-failed-stuck = Couldn't move the music to { $other } ({ $why }), and couldn't put the rooms back as they were. Check the Sonos app: look at { $other } first, to see whether it is still grouped with { $room } and how loud it is, then at { $room }.
 # { $why } is the reason from the speaker.
-move-unknown = Asked { $room } to hand the music to { $other }, but the speakers didn't say whether it worked ({ $why }). Nothing was put back, so we don't make it worse. Check the Sonos app: look at { $other } first, to see whether it plays the music, then at { $room }.
+move-unknown = Asked { $room } to move the music to { $other }, but the speakers didn't say whether it worked ({ $why }). Nothing was put back, so we don't make it worse. Check the Sonos app: look at { $other } first, to see whether it plays the music, then at { $room }.
 move-layout-odd = the speakers report a group we didn't expect
 # { $other } is a room name.
 move-target-tv = { $other } is set to the TV or a line-in. Joining would take that sound away, and it doesn't come back by itself. Nothing was changed. Switch { $other } to something else in the Sonos app, then try again.
 # { $why } is the reason from the speaker. { $command } is a command to type: keep it exactly as it is.
-move-done-volume = The music moved from { $room } to { $other }. { $room } is quiet and plays on its own now. But { $other }'s volume didn't change ({ $why }), and it plays at volume { $volume }. To set it, run: { $command }
-move-not-confirmed = the speakers didn't hand the music over
+move-done-volume = The music moved from { $room } to { $other }, but { $other }'s volume didn't change ({ $why }). It plays at volume { $volume }. To set it, run: { $command }
+move-not-confirmed = the speakers didn't move the music
 # { $volume } is the volume of { $other } now, a number from 0 to 100.
-move-done = The music moved from { $room } to { $other }, at volume { $volume }. { $room } is quiet and plays on its own now.
+move-done = The music moved from { $room } to { $other }, at volume { $volume }.
+# { $other } is a room name.
+move-timed-out = The move didn't go through in time, so sonostune put the rooms back. If the music moved anyway, check { $other } first.
+# { $room } is a room name. Both end the message about the move.
+move-quiet = { $room } is quiet and plays on its own now.
+move-quiet-maybe = { $room } should be quiet and plays on its own now. If it still plays, press pause there.
 move-done-with = { $rooms } still plays together with { $other }.
 
 # Putting a group back after a measurement (src/app/regroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
