@@ -81,6 +81,15 @@ pub struct FakeSpeaker {
     refuse_queue: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
+    /// The volume of the other rooms of the house, by unit id (this room's own is in `state`).
+    room_volumes: Mutex<BTreeMap<String, i64>>,
+    /// The volume of each room when the group last made a snapshot, by unit id.
+    snapshot: Mutex<Option<BTreeMap<String, i64>>>,
+    /// The group volume calls, in order ("snapshot RINCON_X", "set RINCON_X 20").
+    group_log: Mutex<Vec<String>>,
+    /// Setting the volume of these rooms (unit ids) fails.
+    fail_room_volume: Mutex<Vec<String>>,
+    fail_group_volume: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -161,6 +170,11 @@ impl FakeSpeaker {
             refuse_library: AtomicBool::new(false),
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
+            room_volumes: Mutex::new(BTreeMap::new()),
+            snapshot: Mutex::new(None),
+            group_log: Mutex::new(Vec::new()),
+            fail_room_volume: Mutex::new(Vec::new()),
+            fail_group_volume: AtomicBool::new(false),
         }
     }
     /// No device answers at any address.
@@ -241,6 +255,62 @@ impl FakeSpeaker {
     /// The group changes that were made, in order ("join RINCON_X", "leave").
     pub fn changes(&self) -> Vec<String> {
         self.changes.lock().unwrap().clone()
+    }
+    /// Make `rooms` (this room among them) one group led by `lead`, at these volumes.
+    pub fn group_at(&self, lead: &Player, rooms: &[(&Player, i64)]) {
+        let mut coordinators = self.coordinators.lock().unwrap();
+        for (p, v) in rooms {
+            coordinators.insert(p.uuid.clone(), lead.uuid.clone());
+            self.put_volume(&p.uuid, *v);
+        }
+        drop(coordinators);
+        self.set_layout_rooms(rooms.iter().map(|(p, _)| (*p).clone()).collect());
+        let mates: Vec<String> = rooms.iter().filter(|(p, _)| p.uuid != self.player.uuid).map(|(p, _)| p.room.clone()).collect();
+        self.edit(|s| s.grouped_with = mates);
+    }
+    /// How loud a room of the house is (this one or another).
+    pub fn volume_of(&self, uuid: &str) -> i64 {
+        if uuid == self.player.uuid {
+            self.state.lock().unwrap().volume
+        } else {
+            self.room_volumes.lock().unwrap().get(uuid).copied().unwrap_or(0)
+        }
+    }
+    fn put_volume(&self, uuid: &str, v: i64) {
+        if uuid == self.player.uuid {
+            self.state.lock().unwrap().volume = v;
+        } else {
+            self.room_volumes.lock().unwrap().insert(uuid.into(), v);
+        }
+    }
+    /// The group volume calls that were made, in order.
+    pub fn group_log(&self) -> Vec<String> {
+        self.group_log.lock().unwrap().clone()
+    }
+    /// Setting this room's volume (from another room) fails.
+    pub fn fail_volume_of(&self, uuid: &str) {
+        self.fail_room_volume.lock().unwrap().push(uuid.into());
+    }
+    /// The group volume calls fail.
+    pub fn fail_group_volume(&self, on: bool) {
+        self.fail_group_volume.store(on, Ordering::SeqCst)
+    }
+    /// The rooms the group led by `lead` has, from this speaker's layout.
+    fn members_of(&self, lead: &str) -> Vec<String> {
+        let rooms = self.layout.lock().unwrap().clone().unwrap_or_default();
+        let coordinators = self.coordinators.lock().unwrap();
+        rooms.iter().filter(|p| coordinators.get(&p.uuid).map_or(p.uuid == lead, |c| c == lead)).map(|p| p.uuid.clone()).collect()
+    }
+    /// Like the real speaker: only the room that leads a group has a group volume.
+    fn lead_only(&self, lead: &Player) -> R<()> {
+        if self.fail_group_volume.load(Ordering::SeqCst) {
+            return Err("SetGroupVolume failed (HTTP 500)".into());
+        }
+        let c = self.coordinators.lock().unwrap().get(&lead.uuid).cloned().unwrap_or_else(|| lead.uuid.clone());
+        if c != lead.uuid {
+            return Err("GetGroupVolume failed (HTTP 500, UPnP 701)".into());
+        }
+        Ok(())
     }
     /// The rooms this speaker's own layout lists.
     pub fn set_layout_rooms(&self, rooms: Vec<Player>) {
@@ -638,6 +708,48 @@ impl Speaker for FakeSpeaker {
         }
         Ok(())
     }
+    fn room_volume(&self, room: &Player) -> R<i64> {
+        self.check_upnp()?;
+        if self.fail_reads.load(Ordering::SeqCst) {
+            return Err("GetVolume failed (HTTP 500)".into());
+        }
+        Ok(self.volume_of(&room.uuid))
+    }
+    fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        self.check_upnp()?;
+        if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
+            return Err("SetVolume failed (HTTP 500)".into());
+        }
+        if room.uuid == self.player.uuid {
+            self.writes.lock().unwrap().push((Setting::Volume, Value::Level(volume)));
+        }
+        self.put_volume(&room.uuid, volume);
+        Ok(())
+    }
+    fn group_volume(&self, lead: &Player) -> R<i64> {
+        self.lead_only(lead)?;
+        let all = self.members_of(&lead.uuid);
+        Ok(all.iter().map(|u| self.volume_of(u)).sum::<i64>() / all.len().max(1) as i64)
+    }
+    fn snapshot_group_volume(&self, lead: &Player) -> R<()> {
+        self.lead_only(lead)?;
+        self.group_log.lock().unwrap().push(format!("snapshot {}", lead.uuid));
+        let seen = self.members_of(&lead.uuid).into_iter().map(|u| (u.clone(), self.volume_of(&u))).collect();
+        *self.snapshot.lock().unwrap() = Some(seen);
+        Ok(())
+    }
+    // like the speaker: every room moves by the same factor, from the volumes at the last snapshot
+    fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
+        self.lead_only(lead)?;
+        self.group_log.lock().unwrap().push(format!("set {} {volume}", lead.uuid));
+        let snap = self.snapshot.lock().unwrap().clone().ok_or("SetGroupVolume without a snapshot")?;
+        let was = snap.values().sum::<i64>() as f64 / snap.len().max(1) as f64;
+        for (uuid, old) in snap {
+            let now = if was == 0.0 { volume } else { ((old as f64) * (volume as f64) / was).round() as i64 };
+            self.put_volume(&uuid, now.clamp(0, 100));
+        }
+        Ok(())
+    }
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
@@ -847,6 +959,7 @@ impl RoomTuning for FakeTuning {
 pub struct MemStore {
     tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
     undo: Mutex<BTreeMap<String, Sound>>,
+    group_undo: Mutex<BTreeMap<String, Vec<(String, i64)>>>,
     /// Reading an undo step fails while this is set.
     pub fail_undo_loads: AtomicBool,
     profiles: Mutex<BTreeMap<String, Sound>>,
@@ -930,6 +1043,19 @@ impl Store for MemStore {
     }
     fn clear_undo(&self, room: &str) {
         self.undo.lock().unwrap().remove(room);
+    }
+    fn save_group_undo(&self, room: &str, volumes: &[(String, i64)]) -> R<()> {
+        self.group_undo.lock().unwrap().insert(room.into(), volumes.to_vec());
+        Ok(())
+    }
+    fn load_group_undo(&self, room: &str) -> R<Vec<(String, i64)>> {
+        if self.fail_undo_loads.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("can't read the undo step".into());
+        }
+        Ok(self.group_undo.lock().unwrap().get(room).cloned().unwrap_or_default())
+    }
+    fn clear_group_undo(&self, room: &str) {
+        self.group_undo.lock().unwrap().remove(room);
     }
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
         self.profiles.lock().unwrap().insert(name.into(), sound.clone());
@@ -1292,6 +1418,11 @@ impl Speaker for Arc<FakeSpeaker> {
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
+    fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
+    fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
+    fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
+    fn snapshot_group_volume(&self, l: &Player) -> R<()> { (**self).snapshot_group_volume(l) }
+    fn set_group_volume(&self, l: &Player, v: i64) -> R<()> { (**self).set_group_volume(l, v) }
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }

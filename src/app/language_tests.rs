@@ -53,6 +53,27 @@ fn control_says_its_errors_in_the_language() {
 }
 
 #[test]
+fn a_group_volume_says_what_it_did_in_the_language() {
+    use crate::app::volume::{self, Way};
+    use crate::domain::Player;
+    in_language("xx", || {
+        let room = |n: &str| Player { address: "192.0.2.5".into(), uuid: format!("RINCON_{n}"), room: n.into() };
+        let (a, b) = (room("A"), room("B"));
+        let (sp, store) = (FakeSpeaker::with_player(a.clone()), MemStore::default());
+        sp.group_at(&b, &[(&a, 10), (&b, 20)]);
+        assert!(marked(&volume::set(&sp, &store, 30, Way::Group, true).unwrap()));
+        assert!(marked(&volume::set(&sp, &store, 30, Way::LevelAll, true).unwrap()));
+        assert!(marked(&volume::set_room(&sp, &store, &b, 5, true).unwrap()));
+        sp.fail_volume_of("RINCON_B");
+        let e = volume::set(&sp, &store, 40, Way::LevelAll, true).unwrap_err().to_string();
+        assert!(marked(&e) && e.contains("xx: Not every room is at volume 40 yet") && e.contains("xx: Run the same command again"), "{e}");
+        sp.set_layout_rooms(vec![a.clone()]);
+        assert!(marked(&crate::app::control::undo(&sp, &store).unwrap_err().to_string()), "a room that left the group");
+        assert!(marked(&volume::parse("loud").unwrap_err().to_string()));
+    });
+}
+
+#[test]
 fn alarms_say_what_they_did_in_the_language() {
     use crate::app::alarms::*;
     use crate::domain::alarm::{Recurrence, TimeOfDay};

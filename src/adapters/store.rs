@@ -130,6 +130,11 @@ impl FileStore {
         Ok(self.file("undo")?.join(format!("{}.kv", safe_name(room))))
     }
 
+    /// The step for a change to a whole group's volume, one file per room like `undo_path`.
+    fn group_undo_path(&self, room: &str) -> R<PathBuf> {
+        Ok(self.file("undo-group")?.join(format!("{}.kv", safe_name(room))))
+    }
+
     /// One note per room, named by the room's Sonos unit id.
     fn note_path(&self, room: &str) -> R<PathBuf> {
         Ok(self.file("notes")?.join(format!("{}.json", safe_name(room))))
@@ -227,6 +232,35 @@ impl Store for FileStore {
 
     fn clear_undo(&self, room: &str) {
         if let Ok(path) = self.undo_path(room) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    fn save_group_undo(&self, room: &str, volumes: &[(String, i64)]) -> R<()> {
+        let text: String = volumes.iter().map(|(uuid, v)| format!("{uuid}={v}\n")).collect();
+        self.write(self.group_undo_path(room)?, &text)
+    }
+
+    fn load_group_undo(&self, room: &str) -> R<Vec<(String, i64)>> {
+        let Ok(path) = self.group_undo_path(room) else { return Ok(Vec::new()) };
+        let text = match fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(unreadable_undo(&path, &e.to_string())),
+        };
+        let mut volumes = Vec::new();
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let parsed = line.split_once('=').and_then(|(uuid, v)| Some((uuid.trim().to_string(), v.trim().parse::<i64>().ok()?))).filter(|(uuid, v)| !uuid.is_empty() && (0..=100).contains(v));
+            volumes.push(parsed.ok_or_else(|| unreadable_undo(&path, "a line is not a room and a volume"))?);
+        }
+        if volumes.is_empty() {
+            return Err(unreadable_undo(&path, "it holds no rooms"));
+        }
+        Ok(volumes)
+    }
+
+    fn clear_group_undo(&self, room: &str) {
+        if let Ok(path) = self.group_undo_path(room) {
             let _ = fs::remove_file(path);
         }
     }
@@ -968,6 +1002,26 @@ mod tests {
         // odd characters in an id can't climb out of the folder
         s.save_undo("../../x", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
         assert!(s.load_undo("../../x").unwrap().is_some());
+        assert!(!s.dir().unwrap().join("x.kv").exists());
+    }
+
+    #[test]
+    fn a_group_undo_step_is_a_file_per_room_and_garbage_says_what_to_do() {
+        let s = temp_store("undo-group");
+        let before = vec![("RINCON_K".to_string(), 10), ("RINCON_D".to_string(), 20)];
+        assert!(s.load_group_undo("RINCON_K").unwrap().is_empty(), "no step is an empty list");
+        s.save_group_undo("RINCON_K", &before).unwrap();
+        assert_eq!(s.load_group_undo("RINCON_K").unwrap(), before);
+        assert!(s.load_group_undo("RINCON_D").unwrap().is_empty(), "another room has none");
+        s.clear_group_undo("RINCON_K");
+        assert!(s.load_group_undo("RINCON_K").unwrap().is_empty());
+        for bad in ["RINCON_K=loud\n", "RINCON_K=101\n", "no equals sign\n", "=5\n", "\n"] {
+            fs::write(s.dir().unwrap().join("undo-group").join("RINCON_K.kv"), bad).unwrap();
+            let e = s.load_group_undo("RINCON_K").unwrap_err();
+            assert_eq!(crate::app::coded::code_of(&*e), Code::UndoUnreadable, "{bad:?}");
+        }
+        // odd characters in an id can't climb out of the folder
+        s.save_group_undo("../../x", &before).unwrap();
         assert!(!s.dir().unwrap().join("x.kv").exists());
     }
 

@@ -17,6 +17,7 @@ pub const PORT: u16 = 1400;
 /// (control path, service name)
 pub type Service = (&'static str, &'static str);
 pub const RENDER: Service = ("/MediaRenderer/RenderingControl/Control", "RenderingControl");
+pub const GROUP_RENDER: Service = ("/MediaRenderer/GroupRenderingControl/Control", "GroupRenderingControl");
 pub const DEVICE: Service = ("/DeviceProperties/Control", "DeviceProperties");
 pub const AVT: Service = ("/MediaRenderer/AVTransport/Control", "AVTransport");
 pub const AUDIO_IN: Service = ("/AudioIn/Control", "AudioIn");

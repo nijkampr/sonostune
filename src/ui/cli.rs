@@ -23,7 +23,7 @@ use crate::app::connect::{connect, connect_once, not_found, Connected};
 use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
-use crate::app::{auto, control, grouping, rooms};
+use crate::app::{auto, control, grouping, rooms, volume};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
@@ -108,9 +108,17 @@ enum Cmd {
         interval: u64,
     },
 
-    /// Volume, 0 to 100 (no number: show it)
+    /// Volume, 0 to 100 (no number: show it). In a group of rooms it sets the whole group and keeps the balance
     #[command(alias = "vol")]
-    Volume { value: Option<String> },
+    Volume {
+        value: Option<String>,
+        /// Change only this room, not the rooms it plays together with
+        #[arg(long, requires = "value", conflicts_with = "level_all")]
+        room_only: bool,
+        /// Put every room it plays together with at this same volume
+        #[arg(long, requires = "value")]
+        level_all: bool,
+    },
     /// Bass, -10 to 10
     Bass {
         #[arg(allow_negative_numbers = true)]
@@ -628,7 +636,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             })?;
         }
 
-        Cmd::Volume { value } => setting(room, &store, Setting::Volume, value)?,
+        Cmd::Volume { value, room_only, level_all } => volume_cmd(room, &store, value, volume_way(room_only, level_all))?,
         Cmd::Bass { value } => setting(room, &store, Setting::Bass, value)?,
         Cmd::Treble { value } => setting(room, &store, Setting::Treble, value)?,
         Cmd::Sub { value } => setting(room, &store, Setting::Sub, value)?,
@@ -941,7 +949,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             json::status(sp.player(), &sp.read()?)
         }
 
-        Cmd::Volume { value } => json_setting(room, &store, Setting::Volume, value)?,
+        Cmd::Volume { value, room_only, level_all } => json_volume(room, &store, value, volume_way(room_only, level_all))?,
         Cmd::Bass { value } => json_setting(room, &store, Setting::Bass, value)?,
         Cmd::Treble { value } => json_setting(room, &store, Setting::Treble, value)?,
         Cmd::Sub { value } => json_setting(room, &store, Setting::Sub, value)?,
@@ -1435,6 +1443,47 @@ fn setting(room: Option<&str>, store: &FileStore, s: Setting, value: Option<Stri
     let msg = control::change(&sp, store, s, s.parse(&raw)?, true)?;
     println!("{}", msg!("cli-undo-hint", said = msg, command = "sonostune undo"));
     Ok(())
+}
+
+fn volume_way(room_only: bool, level_all: bool) -> volume::Way {
+    match (room_only, level_all) {
+        (true, _) => volume::Way::RoomOnly,
+        (_, true) => volume::Way::LevelAll,
+        _ => volume::Way::Group,
+    }
+}
+
+/// Show the volume, or change it. A room in a group moves the whole group unless it was told otherwise.
+fn volume_cmd(room: Option<&str>, store: &FileStore, value: Option<String>, way: volume::Way) -> R<()> {
+    let sp = speaker(room)?;
+    let Some(raw) = value else {
+        println!("{}", get_line(&sp.read()?, Setting::Volume));
+        if let Some(l) = volume::levels(&sp) {
+            let rooms = l.rooms.iter().map(|(p, v)| format!("{} {v}", clean_text(&p.room))).collect::<Vec<_>>().join(", ");
+            println!("{}", msg!("cli-volume-group", group = l.group, rooms = rooms));
+        }
+        return Ok(());
+    };
+    let said = volume::set(&sp, store, volume::parse(&raw)?, way, true)?;
+    println!("{}", msg!("cli-undo-hint", said = said, command = "sonostune undo"));
+    Ok(())
+}
+
+/// The same as `volume_cmd`, answered as JSON. A room in a group also lists how loud the group and each room are.
+fn json_volume(room: Option<&str>, store: &FileStore, value: Option<String>, way: volume::Way) -> R<String> {
+    let sp = speaker(room)?;
+    let Some(raw) = value else {
+        let st = sp.read()?;
+        return Ok(match volume::levels(&sp) {
+            Some(l) => json::volume_in_group(&st, &l),
+            None => json::setting(Setting::Volume, &st),
+        });
+    };
+    let said = volume::set(&sp, store, volume::parse(&raw)?, way, true)?;
+    Ok(match volume::levels(&sp) {
+        Some(l) => json::ok_in_group(&said, &l),
+        None => json::ok(&said),
+    })
 }
 
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {

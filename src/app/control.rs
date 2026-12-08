@@ -12,6 +12,8 @@ use crate::R;
 /// way to save it, the room has no step at all: an older one would also undo an earlier change, which
 /// is not what `undo` promises. A step full of values we never read would be worse.
 fn keep_undo(store: &dyn Store, room: &str, before: Option<&Sound>) {
+    // a room has a sound step or a group volume step, whichever change came last
+    store.clear_group_undo(room);
     if !before.is_some_and(|s| store.save_undo(room, s).is_ok()) {
         store.clear_undo(room);
     }
@@ -40,9 +42,13 @@ pub fn change_text(sp: &dyn Speaker, store: &dyn Store, key: &str, raw: &str, un
 
 /// Put back the sound from before the last change.
 pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
-    let sound = store.load_undo(&sp.player().uuid)?.ok_or_else(|| {
-        Coded::boxed(Code::NothingToUndo, msg!("control-nothing-to-undo", room = sp.player().room.as_str()))
-    })?;
+    let Some(sound) = store.load_undo(&sp.player().uuid)? else {
+        let volumes = store.load_group_undo(&sp.player().uuid)?;
+        if volumes.is_empty() {
+            return Err(Coded::boxed(Code::NothingToUndo, msg!("control-nothing-to-undo", room = sp.player().room.as_str())));
+        }
+        return super::volume::undo_group(sp, &volumes);
+    };
     let failed = write_all(sp, &sound);
     finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)
 }
@@ -126,7 +132,7 @@ fn write_all(sp: &dyn Speaker, sound: &Sound) -> Vec<String> {
 }
 
 /// Everything went through, or an error that lists what didn't. A script must not read half a change as a success.
-fn finish(done: String, partly: String, then: String, failed: &[String]) -> R<String> {
+pub(crate) fn finish(done: String, partly: String, then: String, failed: &[String]) -> R<String> {
     if failed.is_empty() {
         Ok(done)
     } else {

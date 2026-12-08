@@ -182,6 +182,10 @@ window-muted-tip = Unmute it in the Sonos app or on the speaker.
 # --- volume, sound settings and modes
 
 window-section-volume = volume
+window-section-volume-group = volume, whole group
+window-volume-each-room = each room
+window-level-all = same level for every room
+window-level-all-tip = Put every room of the group at the level of the slider above.
 window-section-eq = eq
 window-eq-flat = 0 = flat
 # The names of the sound settings next to their sliders.
@@ -803,6 +807,20 @@ control-source-tv = source -> TV
 control-write-failed = { $name }: { $why }
 # { $partly } says what went partly wrong, { $failed } lists the settings that failed and { $then } says what to do.
 control-partly = { $partly }: { $failed }. { $then }
+
+## Volume of a group of rooms
+
+# { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
+volume-group-set = volume -> { $volume } for the whole group ({ $rooms }), each room keeps its balance
+volume-level-all-done = volume -> { $volume } in every room of the group ({ $rooms })
+volume-level-all-partly = Not every room is at volume { $volume } yet
+volume-level-all-then = Run the same command again to try once more, or run sonostune undo to put the volumes back.
+# { $room } is the name of one room.
+volume-room-set = volume -> { $volume } in { $room } only
+volume-undo-room-gone = A room of the group isn't in the house any more, so its volume was left as it is
+volume-undo-cant-see-rooms = Couldn't see which rooms are in the house, so their volumes were not put back. Check that the speakers are on, then run sonostune undo again.
+# { $group } is the level of the whole group. { $rooms } lists each room with its level, for example "Kitchen 10, Den 20".
+cli-volume-group = The whole group is at { $group }: { $rooms }.
 
 ## Domain texts: web links, notes about a run and comparisons
 
