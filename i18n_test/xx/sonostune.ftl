@@ -3161,3 +3161,6 @@ voice-no-folder = xx: Couldn't make a place for the spoken message ({ $why }). C
 announce-message-too-long = xx: That message is too long to say. Keep it under { $max } characters, or record it as an audio file and use: sonostune announce message.mp3
 
 announce-some-failed = xx: Not everything went as planned. Read the lines above, then try again.
+
+# { $var } is the name of an environment variable. Keep it exactly as it is.
+net-guard = xx: The network is switched off because { $var } is set, so nothing was sent to any speaker. Remove it to use sonostune normally.

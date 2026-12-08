@@ -54,6 +54,9 @@ impl WebLinks {
     /// `end`. Gives the answer and the link it came from, or the error and the link it happened at.
     fn open(&self, link: &Link, end: Instant) -> Opened {
         let mut at = link.clone();
+        if crate::adapters::guard::check().is_err() {
+            return Err(Box::new((Error::Io(std::io::Error::other("the network is switched off")), at)));
+        }
         for _ in 0..=REDIRECTS {
             let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| Box::new((Error::Timeout(ureq::Timeout::Global), at.clone())))?;
             let answer = self.agent(left).get(&at.url).call().map_err(|e| Box::new((e, at.clone())))?;
@@ -145,6 +148,7 @@ fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
     if link.https {
         return Err(old_server().into());
     }
+    crate::adapters::guard::check()?;
     let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(slow);
     let open = |e: std::io::Error| msg!("web-cant-open", host = link.host.as_str(), why = e.to_string());
     let addrs = (link.host.as_str(), link.port).to_socket_addrs().map_err(open)?;

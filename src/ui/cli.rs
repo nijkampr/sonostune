@@ -541,7 +541,7 @@ pub fn main() {
             if let (true, Cmd::Events { initial }) = (cli.json, &cmd) {
                 events_json(room.as_deref(), *initial);
             } else if let Err(e) = run(cmd, room.as_deref()) {
-                eprintln!("{}", failure_lines(&*e));
+                eprintln!("{}", with_guard(&*e, failure_lines(&*e)));
                 std::process::exit(1);
             }
         }
@@ -1074,7 +1074,7 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
             None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
                 // already an answer of its own, with the fields of what happened
                 Some(s) => s.0.clone(),
-                None => json::error_from(code_of(&*e), &e.to_string()),
+                None => json::error_from(code_of(&*e), &with_guard(&*e, e.to_string())),
             }),
         },
     };
@@ -1084,6 +1084,15 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
             say_line(&line);
             std::process::exit(1);
         }
+    }
+}
+
+/// A failure to reach a speaker with, when the switch for no network is on, the reason why nothing reached it.
+fn with_guard(e: &(dyn std::error::Error + Send + Sync + 'static), text: String) -> String {
+    if matches!(code_of(e), Code::NoSpeaker) && crate::adapters::guard::is_on(std::env::var_os(crate::adapters::guard::VAR).as_deref()) {
+        format!("{text} {}", msg!("net-guard", var = crate::adapters::guard::VAR))
+    } else {
+        text
     }
 }
 

@@ -30,6 +30,7 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 - **Never read, log or store account tokens from the speaker, and never write a raw notice to disk or into debug output.** A notice (the speaker's GENA message) can carry more than the one thing we want. Read the fields we need, keep those, and keep at most the names of the rest. Notice text stays in memory and is dropped. `tuning save` stores only the `RoomCalibration*` values and the names of the other elements.
 - **Hide what the speaker doesn't have.** No sub, no sub slider. No TV input, no TV option.
 - **New behaviour lives in a use case** and is tested against `app/fakes.rs` or the fake speaker in `tests/fake_device.rs`, not against a real speaker.
+- **Tests never reach the network.** A test that runs the program sets `SONOSTUNE_NO_NETWORK=1` (see `tests/json_cli.rs`): every search, speaker call, notice subscription, web link and album art then refuses at once (`adapters/guard.rs`). A new place that opens a connection to another device asks `guard::check()` first. Tests that talk to a fake speaker on localhost use the library, not the program.
 - **Don't make noise on a real speaker** (measuring, `play`, `say`) without the person's say-so.
 - **Messages are for people who aren't technical:** short sentences, no jargon without an explanation, and an error always says what to do next.
 - **Docs and messages:** no em or en dashes, no marketing words. Plain and direct.

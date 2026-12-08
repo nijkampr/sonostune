@@ -152,6 +152,7 @@ const TOTAL: Duration = Duration::from_secs(10);
 /// Content-Length (or its last chunk) has arrived: a device that keeps the connection open after a complete
 /// answer is not waited on. Without either, the end of the answer is the device closing the connection.
 fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration) -> R<Vec<u8>> {
+    crate::adapters::guard::check()?;
     let started = Instant::now();
     let slow = || msg!("http-slow", host = host);
     let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| msg!("net-cant-find", host = host))?;
