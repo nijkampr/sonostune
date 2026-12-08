@@ -4,7 +4,7 @@
 //! Times are the speaker's own clock; nothing here reads this computer's.
 
 use super::favourites;
-use super::ports::{AlarmClock, SaidNo, Speaker};
+use super::ports::{AlarmClock, SaidNo, Speaker, Store};
 use crate::domain::alarm::{Alarm, Program, Recurrence, TimeOfDay};
 use crate::domain::library::{self, Entry};
 use crate::domain::now::clean_text;
@@ -151,6 +151,19 @@ pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence,
     Ok(said.join(" "))
 }
 
+/// `add`, with the alarm's own volume held under the room's volume ceiling when it has one, and a word about it. A
+/// ceilings file that can't be read stops it before anything is made: the alarm would ring at a volume that may be
+/// above a ceiling nobody could read.
+pub fn add_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>) -> R<String> {
+    let cap = super::ceiling::standing(store, &me.uuid)?.map(|c| c.clamp(0, 100) as u8);
+    let (rings_at, capped) = match cap {
+        Some(c) if volume > c => (c, true),
+        _ => (volume, false),
+    };
+    let said = add(ac, me, time, days, rings_at, program)?;
+    Ok(if capped { format!("{said} {}", msg!("alarm-volume-capped", asked = i64::from(volume), level = i64::from(rings_at), room = clean_text(&me.room))) } else { said })
+}
+
 /// Turn an alarm on or off and leave everything else about it as it was.
 pub fn set_enabled(ac: &dyn AlarmClock, id: &str, on: bool) -> R<String> {
     let a = find(ac, id)?;
@@ -204,6 +217,35 @@ mod tests {
     fn nothing_listed_when_there_are_no_alarms() {
         let sp = FakeSpeaker::new();
         assert_eq!(list(&sp, sp.player()).unwrap(), Listing::default());
+    }
+
+    #[test]
+    fn an_alarm_is_held_under_the_rooms_ceiling_and_says_so_and_never_raised_to_it() {
+        use crate::app::fakes::MemStore;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(25))).unwrap();
+        let said = add_under(&sp, &store, sp.player(), at(7, 0), &Recurrence::Daily, 60, None).unwrap();
+        assert!(said.contains("at volume 25") && said.contains("asked for volume 60") && said.contains("ceiling of 25"), "{said}");
+        let quiet = add_under(&sp, &store, sp.player(), at(7, 5), &Recurrence::Daily, 10, None).unwrap();
+        assert!(quiet.contains("at volume 10") && !quiet.contains("ceiling"), "{quiet}");
+        let at_it = add_under(&sp, &store, sp.player(), at(7, 10), &Recurrence::Daily, 25, None).unwrap();
+        assert!(!at_it.contains("ceiling"), "{at_it}");
+        let volumes: Vec<u8> = list(&sp, sp.player()).unwrap().rows.iter().map(|r| r.alarm.volume.parse().unwrap()).collect();
+        assert_eq!(volumes, [25, 10, 25]);
+        // no ceiling: as asked
+        let free = add_under(&sp, &MemStore::default(), sp.player(), at(8, 0), &Recurrence::Daily, 60, None).unwrap();
+        assert!(free.contains("at volume 60"), "{free}");
+    }
+
+    #[test]
+    fn an_alarm_is_not_made_when_the_ceilings_cannot_be_read() {
+        use crate::app::fakes::MemStore;
+        use std::sync::atomic::Ordering;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+        let e = add_under(&sp, &store, sp.player(), at(7, 0), &Recurrence::Daily, 60, None).unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt"), "{e}");
+        assert!(sp.alarm_calls().is_empty(), "nothing was sent: {:?}", sp.alarm_calls());
     }
 
     #[test]

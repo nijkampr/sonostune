@@ -409,6 +409,7 @@ struct Kept {
     auto: AutoFile,
     pins: Vec<String>,
     key_limit: Option<i64>,
+    ceilings: Vec<crate::domain::ceiling::Ceiling>,
     notes: BTreeMap<String, Note>,
     clock: ClockFile,
 }
@@ -490,6 +491,13 @@ impl Store for MemoryStore {
     }
     fn save_pins(&self, pinned: &[String]) -> R<()> {
         self.kept().pins = pinned.to_vec();
+        Ok(())
+    }
+    fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
+        Ok(self.kept().ceilings.clone())
+    }
+    fn save_ceilings(&self, list: &[crate::domain::ceiling::Ceiling]) -> R<()> {
+        self.kept().ceilings = list.to_vec();
         Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {

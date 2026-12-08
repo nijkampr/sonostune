@@ -145,6 +145,8 @@ const REGROUP: &str = "+regroup";
 /// "+light off" and "+lock on" end a rule too: the status light and the button lock while the rule is in charge.
 const LIGHT: &str = "+light";
 const LOCK: &str = "+lock";
+/// "+ceiling 30" ends a rule too: the room's volume may not stay above that while the rule is in charge.
+const CEILING: &str = "+ceiling";
 
 /// One rule: when this is so, do that.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +161,8 @@ pub struct Rule {
     pub light: Option<bool>,
     /// The button lock while this rule is in charge: on (locked) or off. None leaves it alone.
     pub lock: Option<bool>,
+    /// The volume this room may not stay above while this rule is in charge: 1 to 100. It only ever lowers a volume.
+    pub ceiling: Option<i64>,
 }
 
 /// What a rule looks at: what the speaker is doing, and the time.
@@ -186,7 +190,7 @@ impl Rule {
             _ => (None, rest),
         };
         // +regroup, +light on|off and +lock on|off end the rule, in any order
-        let (mut regroup, mut light, mut lock) = (false, None, None);
+        let (mut regroup, mut light, mut lock, mut ceiling) = (false, None, None, None::<i64>);
         let mut name = name;
         loop {
             let is = |w: &str, key: &str| w.eq_ignore_ascii_case(key);
@@ -197,6 +201,14 @@ impl Rule {
                     }
                     name = before;
                 }
+                [before @ .., key, value] if is(key, CEILING) => {
+                    let level = value.parse::<i64>().ok().filter(|n| (1..=100).contains(n)).ok_or_else(|| msg!("rule-ceiling-value", word = CEILING))?;
+                    if ceiling.replace(level).is_some() {
+                        return Err(msg!("rule-extras-twice", word = CEILING));
+                    }
+                    name = before;
+                }
+                [.., last] if is(last, CEILING) => return Err(msg!("rule-ceiling-value", word = CEILING)),
                 [before @ .., key, value] if is(key, LIGHT) || is(key, LOCK) => {
                     let (slot, word) = if is(key, LIGHT) { (&mut light, LIGHT) } else { (&mut lock, LOCK) };
                     let on = match value.to_lowercase().as_str() {
@@ -220,12 +232,12 @@ impl Rule {
         if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
             return Err(msg!("rule-regroup-last"));
         }
-        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK)) {
+        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING)) {
             return Err(msg!("rule-extras-last"));
         }
         let sets = light.is_some() || lock.is_some();
         let action = match name.split_first() {
-            None if regroup || sets => Action::Nothing,
+            None if regroup || sets || ceiling.is_some() => Action::Nothing,
             None => return Err(msg!("rule-needs-profile")),
             Some((w, room)) if w.eq_ignore_ascii_case(JOIN) => {
                 let room = room.join(" ");
@@ -255,7 +267,7 @@ impl Rule {
         if sets && matches!(action, Action::Join(_) | Action::Lead(_)) {
             return Err(msg!("rule-extras-no-group"));
         }
-        Ok(Rule { trigger, window, action, regroup, light, lock })
+        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling })
     }
 
     /// What was done, in the past tense, for the light or the lock set to `v`: "turned the status light off".
@@ -304,6 +316,9 @@ impl Rule {
             if let Some(on) = on {
                 words.push(format!("{key} {}", if on { "on" } else { "off" }));
             }
+        }
+        if let Some(level) = self.ceiling {
+            words.push(format!("{CEILING} {level}"));
         }
         if self.regroup {
             words.push(REGROUP.to_string());
@@ -360,6 +375,9 @@ impl Rule {
             Some(false) => parts.push(msg!("rule-action-lock-off")),
             None => {}
         }
+        if let Some(level) = self.ceiling {
+            parts.push(msg!("rule-action-ceiling", level = level));
+        }
         match (parts.is_empty(), self.regroup) {
             (true, _) => msg!("rule-action-regroup"),
             (false, true) => msg!("rule-action-and-regroup", action = list_and(&parts)),
@@ -389,6 +407,12 @@ impl Rule {
 /// The first rule that applies to this speaker and fits right now.
 pub fn pick<'a>(rules: &'a [Rule], caps: &Capabilities, input: &Input) -> Option<&'a Rule> {
     rules.iter().find(|r| r.applies(caps) && r.matches(input))
+}
+
+/// The lowest volume ceiling of every rule that applies to this speaker and fits right now. Not "the first rule that
+/// fits": that one picks the profile, but a ceiling holds whichever rule is in charge of the sound.
+pub fn ceiling_of(rules: &[Rule], caps: &Capabilities, input: &Input) -> Option<i64> {
+    rules.iter().filter(|r| r.applies(caps) && r.matches(input)).filter_map(|r| r.ceiling).min()
 }
 
 /// What is in the rules file: the on/off switch for the window, and the rules.
@@ -494,7 +518,7 @@ mod tests {
 
     #[test]
     fn a_rule_is_read_from_words_and_written_back_the_same() {
-        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None });
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None });
         assert_eq!(rule("music film").window, None);
         assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
         assert_eq!(rule("tv   22:00-07:00   Movie  night").profile(), Some("Movie night"), "names can have spaces");
@@ -643,7 +667,7 @@ mod tests {
             assert_eq!(rule(line).to_line(), line);
             assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
         }
-        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None });
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None });
     }
 
     #[test]
@@ -724,5 +748,50 @@ mod tests {
         let again = AutoFile::from_text(&AutoFile { rules: vec![rule("any 22:00-07:00 +light off +lock on")], ..f }.to_text());
         assert_eq!(again.rules[0].light, Some(false));
         assert_eq!(again.rules[0].lock, Some(true));
+    }
+
+    #[test]
+    fn a_rule_can_cap_the_volume_alone_or_after_a_profile_or_a_group() {
+        let r = rule("any 22:00-07:00 +ceiling 30");
+        assert_eq!((r.ceiling, r.action.clone(), r.profile()), (Some(30), Action::Nothing, None));
+        assert_eq!(r.to_line(), "any 22:00-07:00 +ceiling 30");
+        assert_eq!(rule("tv Late +ceiling 25 +light off").ceiling, Some(25));
+        assert_eq!(rule("tv Late +ceiling 25 +light off").to_line(), "tv Late +light off +ceiling 25", "written in one fixed order");
+        assert_eq!(rule("any +lead Kitchen, Den +ceiling 40").ceiling, Some(40));
+        assert_eq!(rule("TV +regroup +CEILING 100").ceiling, Some(100));
+        assert_eq!(rule("any Late").ceiling, None);
+        for line in ["any 22:00-07:00 +ceiling 30", "tv Late +ceiling 25 +light off +regroup", "any +join Den +ceiling 40"] {
+            assert_eq!(rule(&rule(line).to_line()), rule(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_ceiling_rule_with_a_bad_number_or_twice_is_refused_and_says_what_to_type() {
+        for bad in ["any +ceiling", "any +ceiling 0", "any +ceiling 101", "any +ceiling loud", "any +ceiling off", "any Late +ceiling -5"] {
+            let e = Rule::parse_line(bad).unwrap_err();
+            assert!(e.contains("+ceiling") && e.contains("1 to 100"), "{bad}: {e}");
+        }
+        assert!(Rule::parse_line("any +ceiling 30 +ceiling 40").unwrap_err().contains("+ceiling"));
+        assert!(Rule::parse_line("any +ceiling 30 Late").is_err(), "it ends the rule");
+    }
+
+    #[test]
+    fn the_lowest_ceiling_of_every_rule_that_fits_counts_not_only_the_first_rule() {
+        let rules = [rule("tv Film"), rule("any 22:00-07:00 +ceiling 30"), rule("tv +ceiling 40"), rule("music +ceiling 10"), rule("any 08:00-09:00 +ceiling 5")];
+        let caps = Capabilities { tv: true, ..Default::default() };
+        let tv = input(&Source::Tv, at(23, 0));
+        assert_eq!(pick(&rules, &caps, &tv), Some(&rules[0]), "the first rule picks the profile");
+        assert_eq!(ceiling_of(&rules, &caps, &tv), Some(30), "and the lowest ceiling of the ones that fit holds: 30, not 40, and not the 10 of music");
+        assert_eq!(ceiling_of(&rules, &caps, &input(&Source::Tv, at(12, 0))), Some(40), "outside the window only the tv rule fits");
+        assert_eq!(ceiling_of(&rules, &caps, &input(&Source::Spotify, at(12, 0))), Some(10));
+        assert_eq!(ceiling_of(&rules, &Capabilities { tv: false, ..Default::default() }, &tv), Some(30), "a speaker without a TV skips the tv rules, the any rule still holds");
+        assert_eq!(ceiling_of(&rules[..1], &caps, &tv), None);
+    }
+
+    #[test]
+    fn a_ceiling_rule_says_what_it_does_in_words() {
+        let said = rule("any 22:00-07:00 +ceiling 30").says();
+        assert!(said.contains("22:00") && said.contains("30") && said.contains("volume"), "{said}");
+        assert!(rule("tv Late +ceiling 30").says().contains("Late"));
     }
 }

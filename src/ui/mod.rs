@@ -7,5 +7,7 @@ pub mod everywhere;
 pub mod json;
 #[cfg(feature = "gui")]
 pub mod gui;
+#[cfg(feature = "measure")]
+pub mod picture;
 #[cfg(feature = "spectrum")]
 pub mod spectrum;

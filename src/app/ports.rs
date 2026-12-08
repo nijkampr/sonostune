@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::auto::AutoFile;
+use crate::domain::ceiling::Ceiling;
 use crate::domain::clock::ClockFile;
 use crate::i18n::msg;
 use crate::domain::alarm::{Alarm, AlarmList};
@@ -572,6 +573,15 @@ pub trait Store: Send + Sync {
     }
     /// Keep it. Fails when there is nowhere to keep it, with a sentence that says what to do.
     fn save_clock(&self, _file: &ClockFile) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
+    /// The volume ceilings of the rooms. Nothing kept reads as empty; a file that can't be read is an error that says
+    /// what to do. A ceiling that can't be read must not read as "no ceiling" quietly: callers say so.
+    fn load_ceilings(&self) -> R<Vec<Ceiling>> {
+        Ok(Vec::new())
+    }
+    /// Keep them (replacing the list). Fails when there is nowhere to keep them, with a sentence that says what to do.
+    fn save_ceilings(&self, _list: &[Ceiling]) -> R<()> {
         Err(msg!("store-no-folder").into())
     }
     /// The rooms "pause everywhere" paused and has not resumed. Nothing kept reads as empty; a file that can't be
