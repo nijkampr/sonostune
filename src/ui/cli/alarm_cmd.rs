@@ -4,10 +4,36 @@ use super::*;
 
 /// Make an alarm from what was typed. Everything typed is read, and the favourite looked up (one that is
 /// gone, or that matches twice, is said), before the speaker is asked to make anything.
-pub(super) fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>) -> R<String> {
+pub(super) fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>, soft: Option<&str>) -> R<String> {
     let (time, days, volume) = (TimeOfDay::parse_typed(time)?, Recurrence::parse_typed(days)?, parse_volume(volume)?);
+    let length = soft.map(crate::domain::fade::parse).transpose()?;
     let program = play.map(|q| alarms::resolve(sp, q)).transpose()?;
-    alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref())
+    match length {
+        Some(length) => crate::app::soft::add(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref(), length),
+        None => alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref()),
+    }
+}
+
+/// `alarm soft`: bring soft alarms up from quiet when they ring, in the foreground until Ctrl-C.
+pub(super) fn alarm_soft_run(room: Option<&str>, store: &FileStore) -> R<()> {
+    use crate::app::fade::{Pace, Waiting};
+    use crate::app::soft;
+    let sp = speaker(room)?;
+    let room_name = clean_text(&sp.player().room);
+    // alarms that were removed in the Sonos app are forgotten first; a failure here costs nothing
+    let _ = soft::prune(&sp, store, &sp.player().uuid);
+    if !store.load_soft()?.iter().any(|s| s.room == sp.player().uuid) {
+        return Err(msg!("cli-soft-none", room = room_name.as_str(), command = "sonostune alarm add 07:00 --volume 30 --soft 10m").into());
+    }
+    let stop = fade_stop_flag(&sp)?;
+    println!("{}", msg!("cli-soft-header", room = room_name.as_str()));
+    let (mut watch, pace) = (soft::Watch::default(), Waiting(&stop));
+    loop {
+        soft::step(&sp, &sp, store, &mut watch, &pace, &mut |m| println!("{m}"));
+        if !pace.wait(Duration::from_secs(5)) {
+            return Ok(());
+        }
+    }
 }
 
 /// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.

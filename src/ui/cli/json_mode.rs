@@ -12,6 +12,7 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Profile(ProfileCmd::Restore { yes: false, .. }) => Some("restore"),
         Cmd::Room(RoomCmd::Check { watch: true, .. }) => Some("check --watch"),
         Cmd::Room(RoomCmd::Paths) => Some("paths"),
+        Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => Some("alarm soft"),
         Cmd::Playback(PlaybackCmd::Recover { .. }) => Some("recover"),
         Cmd::More(MoreCmd::Play { .. }) => Some("play"),
         Cmd::More(MoreCmd::Serve { .. }) => Some("serve"),
@@ -219,7 +220,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => json::ceilings(&ceiling::all(&store)?),
         },
-        Cmd::Playback(PlaybackCmd::Sleep { time }) => {
+        Cmd::Playback(PlaybackCmd::Sleep { time, fade: Some(fade) }) => json::ok(&sleep_fading(room, time.as_deref(), &fade, &store, true)?),
+        Cmd::Playback(PlaybackCmd::Sleep { time, fade: None }) => {
             let sp = speaker(room)?;
             match time {
                 Some(t) => json::ok(&sleep::set(&sp, crate::domain::sleep::parse(&t)?)?),
@@ -250,10 +252,11 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => json::alarms(&alarms::list(&sp, sp.player())?, sp.player()),
-                AlarmCmd::Add { time, days, volume, play } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play, soft } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref())?),
                 AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
-                AlarmCmd::Remove { id } => json::ok(&alarms::remove(&sp, &id)?),
+                AlarmCmd::Remove { id } => json::ok(&crate::app::soft::remove(&sp, &store, &id)?),
+                AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }
         }
 

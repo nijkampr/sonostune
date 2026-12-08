@@ -204,7 +204,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => println!("{}", ceiling::show(&store)?),
         },
-        Cmd::Playback(PlaybackCmd::Sleep { time }) => {
+        Cmd::Playback(PlaybackCmd::Sleep { time, fade: Some(fade) }) => println!("{}", sleep_fading(room, time.as_deref(), &fade, &store, false)?),
+        Cmd::Playback(PlaybackCmd::Sleep { time, fade: None }) => {
             let sp = speaker(room)?;
             println!(
                 "{}",
@@ -225,14 +226,16 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(AutoCmd::List) => auto_list(room, &store)?,
             None => auto_run(room, &store)?,
         },
+        Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => alarm_soft_run(room, &store)?,
         Cmd::More(MoreCmd::Alarm { action }) => {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => print!("{}", alarm_table(&alarms::list(&sp, sp.player())?)),
-                AlarmCmd::Add { time, days, volume, play } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play, soft } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref())?),
                 AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
-                AlarmCmd::Remove { id } => println!("{}", alarms::remove(&sp, &id)?),
+                AlarmCmd::Remove { id } => println!("{}", crate::app::soft::remove(&sp, &store, &id)?),
+                AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }
         }
 

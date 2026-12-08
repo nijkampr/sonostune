@@ -64,7 +64,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
         &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
         &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-        &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+        &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
         &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
         &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
@@ -76,7 +76,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
     ];
     let refused: &[(&[&str], &str)] = &[
         (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
-        (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
+        (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
         (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
         (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
         #[cfg(feature = "measure")]
@@ -776,20 +776,40 @@ fn the_command_line_parses() {
     assert_eq!(c.room.as_deref(), Some("Den"), "a flag after the time is still a flag");
     let c = Cli::try_parse_from(["sonostune", "--room", "Den", "seek", "1:23"]).unwrap();
     assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Seek { ref time })) if time == "1:23"));
-    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: None }))));
-    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "1h30m"));
-    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "off"));
-    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "-5"), "-5 reaches our own message");
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: None, .. }))));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t), .. })) if t == "1h30m"));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t), .. })) if t == "off"));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t), .. })) if t == "-5"), "-5 reaches our own message");
     assert!(crate::domain::sleep::parse("-5").unwrap_err().starts_with("Couldn't read \"-5\""));
     let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den"]).unwrap();
     assert_eq!(c.room.as_deref(), Some("Den"), "--room is the room, not the time");
-    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: None }))));
+    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: None, .. }))));
     let c = Cli::try_parse_from(["sonostune", "sleep", "30m", "--room", "Den"]).unwrap();
     assert_eq!(c.room.as_deref(), Some("Den"));
-    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "30m"));
+    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t), .. })) if t == "30m"));
     let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den", "off"]).unwrap();
     assert_eq!(c.room.as_deref(), Some("Den"));
-    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "off"));
+    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t), .. })) if t == "off"));
+    // the fade goes with the time, before or after it
+    for args in [&["sonostune", "sleep", "30m", "--fade", "5m"][..], &["sonostune", "sleep", "--fade", "5m", "30m"][..]] {
+        assert!(matches!(Cli::try_parse_from(args).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t), fade: Some(ref f) })) if t == "30m" && f == "5m"), "{args:?}");
+    }
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "30m"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { fade: None, .. }))));
+    assert!(Cli::try_parse_from(["sonostune", "sleep", "30m", "--fade"]).is_err(), "--fade needs a length");
+    assert_eq!(sleep_fade_time(Some("30m")).unwrap(), Duration::from_secs(1800));
+    for none in [None, Some("off")] {
+        let e = sleep_fade_time(none).unwrap_err().to_string();
+        assert!(e.contains("sonostune sleep 30m --fade 5m"), "{e}");
+    }
+    assert!(sleep_fade_time(Some("soon")).is_err());
+    // a soft alarm, and the command that brings it up
+    let soft = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+        Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Add { soft, .. }) })) => soft,
+        _ => panic!("not an alarm add"),
+    };
+    assert_eq!(soft(&["sonostune", "alarm", "add", "07:00", "--soft", "10m"]).as_deref(), Some("10m"));
+    assert_eq!(soft(&["sonostune", "alarm", "add", "07:00"]), None);
+    assert!(matches!(Cli::try_parse_from(["sonostune", "alarm", "soft"]).unwrap().command, Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }))));
     assert!(matches!(Cli::try_parse_from(["sonostune", "auto"]).unwrap().command, Some(Cmd::More(MoreCmd::Auto { cmd: None }))));
     assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "list"]).unwrap().command, Some(Cmd::More(MoreCmd::Auto { cmd: Some(AutoCmd::List) }))));
     assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "remove", "2"]).unwrap().command, Some(Cmd::More(MoreCmd::Auto { cmd: Some(AutoCmd::Remove { ref number }) })) if number == "2"));

@@ -188,6 +188,17 @@ pub(super) fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<
     use crate::domain::fade::{self as plan, Way};
     let length = plan::parse(time)?;
     let sp = speaker(room)?;
+    let stop = fade_stop_flag(&sp)?;
+    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
+    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    if done.trouble {
+        return Err(done.said.into());
+    }
+    Ok(done.said)
+}
+
+/// The flag that a Ctrl-C sets, for a command that changes the volume and must put it right on the way out.
+pub(super) fn fade_stop_flag(sp: &UpnpSpeaker) -> R<Arc<AtomicBool>> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
@@ -203,8 +214,25 @@ pub(super) fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<
     }) {
         return Err(msg!("cli-fade-no-ctrlc", why = e.to_string()).into());
     }
-    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
-    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    Ok(stop)
+}
+
+/// The time of a sleep timer that has a fade: "off" and no time have nothing to fade.
+pub(super) fn sleep_fade_time(time: Option<&str>) -> R<Duration> {
+    match time.map(crate::domain::sleep::parse).transpose()?.flatten() {
+        Some(after) => Ok(after),
+        None => Err(msg!("cli-sleep-fade-needs-time", command = "sonostune sleep 30m --fade 5m").into()),
+    }
+}
+
+/// `sleep <time> --fade <length>`: the timer, and a fade down over its last part. It stays open until it is done.
+pub(super) fn sleep_fading(room: Option<&str>, time: Option<&str>, fade: &str, store: &FileStore, json: bool) -> R<String> {
+    use crate::app::fade::Waiting;
+    let after = sleep_fade_time(time)?;
+    let length = crate::domain::fade::parse(fade)?;
+    let sp = speaker(room)?;
+    let stop = fade_stop_flag(&sp)?;
+    let done = sleep::set_fading(&sp, store, after, length, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
     if done.trouble {
         return Err(done.said.into());
     }

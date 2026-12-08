@@ -459,6 +459,9 @@ pub(super) enum PlaybackCmd {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
         #[arg(allow_negative_numbers = true)]
         time: Option<String>,
+        /// Fade the volume down over the last part of the time, for example --fade 5m, then stop and put the volume back. Only works while sonostune stays open; without it the timer still stops the music
+        #[arg(long, value_name = "LENGTH")]
+        fade: Option<String>,
     },
 }
 
@@ -662,7 +665,12 @@ pub(super) enum AlarmCmd {
         /// Play a Sonos favourite, by its number or its name (see: sonostune favourites), instead of the chime
         #[arg(long, value_name = "FAVOURITE")]
         play: Option<String>,
+        /// Start quiet and climb to the volume over this long, for example --soft 10m. Only works while "alarm soft" runs on a computer that stays on; otherwise the alarm rings at the quietest volume
+        #[arg(long, value_name = "LENGTH")]
+        soft: Option<String>,
     },
+    /// Keep sonostune open to bring soft alarms up from quiet when they ring (it stays running)
+    Soft,
     /// Turn an alarm on (the number is in alarm list)
     On { id: String },
     /// Turn an alarm off without removing it
