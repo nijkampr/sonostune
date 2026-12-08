@@ -38,6 +38,28 @@ fn the_watch_for_drop_offs_says_everything_in_the_language() {
     });
 }
 
+#[cfg(feature = "measure")]
+#[test]
+fn the_update_notice_and_the_compare_note_say_everything_in_the_language() {
+    use crate::app::update_notice::Update;
+    use crate::domain::compare::software_note;
+    use crate::domain::measurement::{Band, Curve};
+    in_language("xx", || {
+        let u = Update { before: "98.1".into(), after: "99.9".into() };
+        assert!(marked(&u.window_text()) && u.window_text().contains("99.9"), "{}", u.window_text());
+        let store = MemStore::default();
+        store.fail_update_told_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let failed = crate::app::update_notice::dismiss_said(&store, "RINCON_A", &u).unwrap();
+        assert!(marked(&failed), "{failed}");
+        let cli = u.cli_text("sonostune compare");
+        assert!(marked(&cli) && cli.contains("sonostune compare"), "{cli}");
+        let band = Band { hz: 100.0, on_db: -20.0, off_db: -20.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
+        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), file: None };
+        let note = software_note(&curve("98.1"), &curve("99.9")).unwrap();
+        assert!(marked(&note), "{note}");
+    });
+}
+
 #[test]
 fn the_system_check_says_everything_in_the_language() {
     use crate::app::check::check;
@@ -472,7 +494,7 @@ fn json_errors_split_at_the_end_of_the_first_sentence_in_any_script() {
 fn what_a_phone_says_when_nothing_is_found_comes_out_in_the_language() {
     use crate::app::find::{why_nothing, Link};
     in_language("xx", || {
-        for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::Unknown] {
+        for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::Unknown, Link::NoLocalNetwork] {
             assert!(marked(&why_nothing(link)), "{link:?}");
         }
     });
@@ -513,6 +535,57 @@ fn the_clock_rules_say_everything_in_the_language() {
         assert!(missed(&store, 21 * 60, 1_800_000_400).iter().all(|w| marked(&w.text)));
         store.fail_clock.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "can't read");
+    });
+}
+
+#[test]
+fn backup_and_restore_say_everything_in_the_language() {
+    use crate::app::backup::{load, plan, save, take};
+    let apply = |p: &crate::app::backup::Plan, r: &[&dyn crate::app::ports::Speaker], c: &dyn AlarmClock, s: &dyn Store| crate::app::backup::apply(p, r, c, s, &crate::app::backup::Stopper::default());
+    use crate::app::fakes::MemFiles;
+    use crate::app::ports::{AlarmClock, Store};
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    use crate::domain::backup::decode;
+    use crate::domain::{Player, Setting};
+    use std::path::Path;
+    in_language("xx", || {
+        let player = |n: &str, id: &str| Player { address: "192.0.2.5".into(), uuid: id.into(), room: n.into() };
+        let (l, k, store) = (FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc"), FakeSpeaker::with_player(player("Attic", "RINCON_A")).with_model("Sonos One"), MemStore::default());
+        l.put_alarm(Alarm { id: "1".into(), ..Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_D", 20) });
+        l.set_coordinator("RINCON_A", "RINCON_D");
+        store.save_profile("mine", &vec![(Setting::Bass, crate::domain::Value::Level(1))]).unwrap();
+        store.save_pins(&["Den".to_string()]).unwrap();
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        let (l2, other, store2) = (FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc"), FakeSpeaker::with_player(player("Attic", "RINCON_A")).with_model("Sonos Five"), MemStore::default());
+        l2.edit(|s| s.bass = 5);
+        let p = plan(&taken.backup, &[&l2, &other], &l2, &store2);
+        let text = p.text();
+        // every line of the preview comes from the language file, except the room names
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            assert!(marked(line), "not in the language: {line}\n{text}");
+        }
+        assert!(text.contains("xx: the backup is of a") || text.contains("xx: Attic"), "{text}");
+        k.fail_reads(true);
+        assert!(marked(&take(&[&l, &k], &l, &store, 1).unwrap().problems[0]));
+        l2.fail_writes_of(Setting::Bass);
+        let report = apply(&p, &[&l2, &other], &l2, &store2);
+        let said = report.text();
+        for line in said.lines().filter(|l| !l.trim().is_empty()) {
+            assert!(marked(line), "{line}");
+        }
+        let files = MemFiles::default();
+        save(&files, Path::new("a.txt"), &taken.backup).unwrap();
+        assert!(marked(&save(&files, Path::new("a.txt"), &taken.backup).unwrap_err().to_string()));
+        assert!(marked(&load(&files, Path::new("none.txt")).unwrap_err().to_string()));
+        for bad in ["", "sonostune-backup 2\nend\n", "sonostune-backup 1\n", "sonostune-backup 1\nbad line\nend\n"] {
+            assert!(marked(&decode(bad).unwrap_err()), "{bad:?}");
+        }
+        // nothing to change, and a whole restore
+        let empty = plan(&taken.backup, &[&l, &k], &l, &store);
+        assert!(marked(empty.text().lines().next().unwrap().trim()));
+        let ok = apply(&plan(&taken.backup, &[&FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc")], &l2, &MemStore::default()), &[&l2], &l2, &MemStore::default());
+        assert!(marked(&ok.text()) || !ok.is_ok(), "{}", ok.text());
+        let _ = l2.alarms().unwrap();
     });
 }
 

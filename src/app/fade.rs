@@ -807,14 +807,12 @@ mod tests {
 
     #[test]
     fn a_fade_out_on_music_that_is_not_playing_changes_nothing_and_says_so() {
-        for playing in [false] {
-            let (sp, store) = room(30, playing);
-            let e = fade(&sp, &store, &opts(Way::Out, 10, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
-            assert_eq!(e, "Nothing is playing on Fake Room, so there is nothing to fade out. Start the music, then try again.");
-            assert!(sp.volumes_written().is_empty(), "no ramp and no restore");
-            assert!(sp.actions().is_empty(), "no pause");
-            assert_eq!(store.note_count(), 0);
-        }
+        let (sp, store) = room(30, false);
+        let e = fade(&sp, &store, &opts(Way::Out, 10, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+        assert_eq!(e, "Nothing is playing on Fake Room, so there is nothing to fade out. Start the music, then try again.");
+        assert!(sp.volumes_written().is_empty(), "no ramp and no restore");
+        assert!(sp.actions().is_empty(), "no pause");
+        assert_eq!(store.note_count(), 0);
         // a fade in on the same room is still fine
         let (sp, store) = room(30, false);
         assert_eq!(run(&sp, &store, opts(Way::In, 5, None), &on).ended, Ended::Finished);

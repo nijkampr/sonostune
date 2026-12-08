@@ -23,7 +23,8 @@ use crate::app::connect::{connect, connect_once, not_found, Connected};
 use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
-use crate::app::{auto, control, grouping, rooms, share, volume};
+use crate::app::{auto, backup, control, grouping, rooms, share, volume};
+use super::backup::House;
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
@@ -258,6 +259,19 @@ enum Cmd {
     },
     /// Put back the sound from before the last change
     Undo,
+    /// Save what sonostune can read of every room (sound settings, groups), your profiles, alarms, pinned rooms and automatic rules in one text file. Trueplay tuning can't be written back, so it is not in it
+    Backup {
+        /// Where to save it. Nothing is replaced: a name that is taken is refused (default: sonostune-backup.txt)
+        file: Option<PathBuf>,
+    },
+    /// Put a backup back. It shows what would change, room by room, and asks first. A room that is gone or is another model is skipped and named
+    Restore {
+        /// The backup file (default: sonostune-backup.txt)
+        file: Option<PathBuf>,
+        /// Put it back without asking, for scripts
+        #[arg(long, short)]
+        yes: bool,
+    },
 
     /// Measure what a setting changed (Trueplay unless you name another): plays pink noise, switches the setting
     /// and listens with this computer's microphone. Everything is put back at the end.
@@ -877,6 +891,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Export { name } => println!("{}", share::export(&store, &name)?),
         Cmd::Import { text, name } => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
+        Cmd::Backup { file } => println!("{}", back_up(room, file)?),
+        Cmd::Restore { file, yes } => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]
         Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values } => {
@@ -1076,6 +1092,8 @@ fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(P
 fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
         Cmd::Watch { .. } => Some("watch"),
+        // without --yes it asks a question; with it the one answer is the result
+        Cmd::Restore { yes: false, .. } => Some("restore"),
         Cmd::Check { watch: true, .. } => Some("check --watch"),
         Cmd::Paths => Some("paths"),
         Cmd::Recover { .. } => Some("recover"),
@@ -1227,6 +1245,8 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Export { name } => json::ok(&share::export(&store, &name)?),
         Cmd::Import { text, name } => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
+        Cmd::Backup { file } => json::ok(&back_up(room, file)?),
+        Cmd::Restore { file, yes } => json::ok(&restore(room, file, yes, true)?),
 
         #[cfg(feature = "measure")]
         Cmd::Compare { before, after, room_only, .. } => {
@@ -1653,6 +1673,62 @@ fn seek_time(text: &str) -> R<Duration> {
 /// How our own file server's addresses start, as this speaker sees them.
 fn ours(sp: &dyn Speaker) -> Option<String> {
     LocalServer.url_prefix(&sp.player().address)
+}
+
+/// `backup`: save every room to a new file.
+fn back_up(room: Option<&str>, file: Option<PathBuf>) -> R<String> {
+    if room.is_some() {
+        return Err(msg!("cli-backup-and-room").into());
+    }
+    let path = file.unwrap_or_else(|| PathBuf::from(backup::DEFAULT_FILE));
+    // a name that is taken is refused before anything is read from the speakers
+    if path.exists() {
+        return Err(msg!("backup-file-exists", file = path.display().to_string()).into());
+    }
+    House::new(found_rooms()?).back_up(&path)
+}
+
+/// `restore`: show what would change, ask, then write it.
+/// With `json` nothing is printed on the way: the one answer is the caller's.
+fn restore(room: Option<&str>, file: Option<PathBuf>, yes: bool, json: bool) -> R<String> {
+    if room.is_some() {
+        return Err(msg!("cli-backup-and-room").into());
+    }
+    let path = file.unwrap_or_else(|| PathBuf::from(backup::DEFAULT_FILE));
+    // the file is read and checked before the network is asked anything
+    let saved = super::backup::read(&path)?;
+    let house = House::new(found_rooms()?);
+    let plan = house.plan(&saved)?;
+    // every room of the backup is gone or another model: a script must see that nothing was put back
+    if plan.nothing_restorable() {
+        return Err(Coded::boxed(Code::NothingRestored, plan.text()));
+    }
+    if let Some(why) = plan.refused() {
+        return Err(why.to_string().into());
+    }
+    // nothing to write: the preview says so, once
+    if !plan.can_apply() {
+        return Ok(plan.text());
+    }
+    if !json {
+        println!("{}\n", plan.text());
+    }
+    if !yes && !ask(&msg!("cli-restore-ask"))? {
+        return Ok(msg!("cli-restore-cancelled"));
+    }
+    // Ctrl-C (and SIGTERM, SIGHUP) stops the restore and puts back what was written; without the handler a Ctrl-C
+    // would end the program halfway, so it doesn't start then
+    // A second press while things are being put back only says so: leaving then would leave rooms half changed.
+    let stop = Arc::new(backup::Stopper::default());
+    let flag = stop.clone();
+    if let Err(e) = ctrlc::set_handler(move || match flag.press() {
+        backup::Press::Stopping => eprintln!("\n{}", msg!("cli-restore-stopping")),
+        backup::Press::StillPuttingBack => eprintln!("\n{}", msg!("cli-restore-still-putting-back")),
+        backup::Press::Leave => std::process::exit(130),
+    }) {
+        return Err(msg!("cli-restore-no-ctrlc", why = e.to_string()).into());
+    }
+    house.put_back(&plan, &stop)
 }
 
 /// Pause or resume every room of the house.
@@ -2414,6 +2490,10 @@ fn measure_cmd(
     if ungroup && !st.grouped_with.is_empty() {
         println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));
     }
+    // told before the noise, never instead of asking: the measurement below still needs the person's yes
+    if let Some(line) = update_line(&sp, store, store, &change) {
+        println!("{line}");
+    }
     println!("{}", msg!("cli-measure-switching", kind = change.kind_key(), name = change.setting.name(), first = change.shown(change.first), second = change.shown(change.second)));
     println!("{}", msg!("cli-measure-restores", name = change.setting.name()));
     if !yes && std::io::stdin().is_terminal() {
@@ -2601,6 +2681,16 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
     println!();
 }
 
+/// The line `sonostune measure` says before the noise when the speaker's software changed since the last Trueplay
+/// measurement of this room. Only for a Trueplay measurement: that is the one `compare` can hold against the last.
+#[cfg(feature = "measure")]
+fn update_line(sp: &dyn crate::app::ports::Speaker, curves: &dyn crate::app::ports::CurveStore, store: &dyn crate::app::ports::Store, change: &crate::domain::Change) -> Option<String> {
+    if !change.is_trueplay() {
+        return None;
+    }
+    crate::app::update_notice::check(sp, curves, store).map(|u| u.cli_text("sonostune compare"))
+}
+
 /// What `sonostune compare` prints. Only reads saved files.
 #[cfg(feature = "measure")]
 fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBuf, PathBuf)>, room_only: bool, explain: bool, paint: &Paint) -> R<String> {
@@ -2620,7 +2710,11 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     if !c.skipped.is_empty() {
         s += "\n";
     }
-    s += &format!("  {}\n  {}\n\n", msg!("cli-compare-before", name = name(&c.before)), msg!("cli-compare-after", name = name(&c.after)));
+    s += &format!("  {}\n  {}\n", msg!("cli-compare-before", name = name(&c.before)), msg!("cli-compare-after", name = name(&c.after)));
+    if let Some(note) = &c.software_note {
+        s += &format!("  {note}\n");
+    }
+    s += "\n";
     s += &format!("  {}\n", c.result.summary());
     let changed: Vec<_> = c.result.bands.iter().filter(|b| b.counts).collect();
     if !changed.is_empty() {
@@ -2769,7 +2863,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
+            &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
             &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
@@ -2777,7 +2871,7 @@ mod tests {
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
@@ -2993,6 +3087,11 @@ mod tests {
 
     #[cfg(feature = "measure")]
     fn saved(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64) -> PathBuf {
+        saved_as(store, when, bass_db, "", "")
+    }
+
+    #[cfg(feature = "measure")]
+    fn saved_as(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64, software: &str, room: &str) -> PathBuf {
         use crate::app::ports::CurveStore;
         use crate::domain::measurement::{Band, Curve};
         let band = |hz: f64, level: f64| {
@@ -3010,9 +3109,45 @@ mod tests {
             mic_sr: 48_000,
             when,
             change: crate::domain::Change::trueplay(),
+            software: software.into(),
+            room: room.into(),
             file: None,
         };
         store.save_curve(&c).unwrap()
+    }
+
+    #[cfg(feature = "measure")]
+    fn saved_with(store: &crate::app::fakes::MemStore, when: u64, software: &str, room: &str) {
+        saved_as(store, when, 0.0, software, room);
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn compare_says_when_the_files_come_from_different_software() {
+        let store = crate::app::fakes::MemStore::default();
+        saved_with(&store, 1, "98.1-83231", "");
+        saved_with(&store, 2, "99.9-12345", "");
+        let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+        assert!(text.lines().any(|l| l.contains("software changed") && l.contains("98.1-83231") && l.contains("99.9-12345")), "{text}");
+        let same = crate::app::fakes::MemStore::default();
+        saved_with(&same, 1, "98.1-83231 (16.2)", "");
+        saved_with(&same, 2, "98.1-83231", "");
+        let text = compare_text(&same, None, false, false, &Paint { on: false }).unwrap();
+        assert!(!text.contains("software changed"), "the same build is the same software: {text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn measure_says_an_update_before_the_noise_and_only_for_trueplay() {
+        use crate::domain::{Change, Setting};
+        let (sp, store) = (crate::app::fakes::FakeSpeaker::new(), crate::app::fakes::MemStore::default());
+        saved_with(&store, 1, "98.1-83231", &sp.player().uuid);
+        sp.set_software(Some("99.9-12345"));
+        let said = update_line(&sp, &store, &store, &Change::trueplay()).expect("the update is said");
+        assert!(said.contains("98.1-83231") && said.contains("99.9-12345") && said.contains("sonostune compare"), "{said}");
+        assert_eq!(update_line(&sp, &store, &store, &Change::levels(Setting::Sub, 0, 4).unwrap()), None, "compare is for Trueplay only");
+        sp.set_software(Some("98.1-83231 (16.2)"));
+        assert_eq!(update_line(&sp, &store, &store, &Change::trueplay()), None);
     }
 
     #[cfg(feature = "measure")]
@@ -3195,8 +3330,24 @@ mod tests {
         assert!(Cli::try_parse_from(["sonostune", "tuning", "show"]).is_err(), "show needs a file");
         for word in ["restore", "load", "apply", "set", "write"] {
             assert!(Cli::try_parse_from(["sonostune", "tuning", word, "a.txt"]).is_err(), "{word}");
-            assert!(Cli::try_parse_from(["sonostune", word, "a.txt"]).is_err(), "{word}");
+            // `restore` is the backup's (it never touches tuning: see app/backup.rs), so only the other words are checked at the top
+            if word != "restore" {
+                assert!(Cli::try_parse_from(["sonostune", word, "a.txt"]).is_err(), "{word}");
+            }
         }
+    }
+
+    #[test]
+    fn backup_and_restore_take_a_file_and_restore_takes_yes() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+        assert!(matches!(parse(&["backup"]).unwrap(), Some(Cmd::Backup { file: None })));
+        assert!(matches!(parse(&["backup", "my backup.txt"]).unwrap(), Some(Cmd::Backup { file: Some(f) }) if f.as_os_str() == "my backup.txt"));
+        assert!(matches!(parse(&["restore"]).unwrap(), Some(Cmd::Restore { file: None, yes: false })));
+        assert!(matches!(parse(&["restore", "a.txt", "--yes"]).unwrap(), Some(Cmd::Restore { file: Some(_), yes: true })));
+        assert!(parse(&["backup", "--yes"]).is_err(), "a backup asks nothing");
+        // a backup covers every room
+        assert!(back_up(Some("Kitchen"), None).unwrap_err().to_string().contains("--room can't be used"));
+        assert!(restore(Some("Kitchen"), None, true, false).unwrap_err().to_string().contains("--room can't be used"));
     }
 
     #[test]

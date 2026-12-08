@@ -101,6 +101,12 @@ pub struct Curve {
     pub when: u64,
     /// What was switched: the result is the second value against the first.
     pub change: Change,
+    /// The speaker's software version when it was measured, as the speaker names it. Empty when it could not be
+    /// read, and in files saved before this was kept: those say nothing about it.
+    pub software: String,
+    /// The unit id of the room it was measured in (kept on this computer only, like the other files that name a room).
+    /// Empty in files saved before this was kept.
+    pub room: String,
     /// Where it was saved, once it was.
     pub file: Option<PathBuf>,
 }
@@ -569,7 +575,7 @@ mod tests {
     }
 
     fn curve_of(bands: Vec<Band>) -> Curve {
-        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, file: None, change: Change::trueplay() }
+        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, file: None, software: String::new(), room: String::new(), change: Change::trueplay() }
     }
 
     #[test]

@@ -219,6 +219,8 @@ sonostune profiles            list them
 sonostune export evening      the profile as a short text to send to someone
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
+sonostune backup              save every room, profile, alarm, pin and rule in one file (see below)
+sonostune restore             put that file back, after showing what would change
 
 sonostune status --why        on a speaker that plays Atmos: why the TV is not sending it
 sonostune watch               print each change of the TV audio format
@@ -312,7 +314,83 @@ sonostune compare --room-only          the room itself (Trueplay off) instead of
 sonostune compare --explain            also explain what the numbers mean (it does so by itself when a band is marked or couldn't be judged)
 ```
 
-It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other band changed enough to count." A **band** is a slice of the sound, from low to high. **dB** says how loud: 6 dB is clearly audible. The **wobble** is how much a measurement differs from itself when nothing changes. A band is marked when the difference is bigger than the wobble of both measurements together (the same wobble that decides whether Trueplay changed a band). A smaller difference can still be real, we just can't tell. The summary also says how many bands were too quiet to judge, had no noise check, or were in only one of the two files. **With this many bands, one or two can be marked by chance: trust a change that shows up in neighbouring bands, or again in a new measurement.** **For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.** Moving the microphone changes the result more than most things you would test. If one measurement was louder overall, because of the volume or where the microphone stood, that is left out so you see the room and not the knob. Comparing only reads saved files: it never plays a sound and never touches the speaker. Files from sonostune 0.1.1 work too. In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other band changed enough to count." A **band** is a slice of the sound, from low to high. **dB** says how loud: 6 dB is clearly audible. The **wobble** is how much a measurement differs from itself when nothing changes. A band is marked when the difference is bigger than the wobble of both measurements together (the same wobble that decides whether Trueplay changed a band). A smaller difference can still be real, we just can't tell. The summary also says how many bands were too quiet to judge, had no noise check, or were in only one of the two files. **With this many bands, one or two can be marked by chance: trust a change that shows up in neighbouring bands, or again in a new measurement.** **For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.** Moving the microphone changes the result more than most things you would test. If one measurement was louder overall, because of the volume or where the microphone stood, that is left out so you see the room and not the knob. Comparing only reads saved files: it never plays a sound and never touches the speaker. Files from sonostune 0.1.1 work too. Every new measurement file also keeps the speaker's software version (a `# software=` line), and `compare` says so when the two files come from different versions, because the difference may come from the update and not from the room. Files saved before this have no version and open as before; nothing is said about them.
+
+### After a software update
+
+"Less bass after the update" is a regular complaint, so every new measurement file keeps the speaker's software version, and sonostune tells you when the speaker's software is not the one in your newest Trueplay measurement of that room.
+
+- **In the window** one line shows: "The speaker's software changed from A to B since you last measured." **Measure again** only opens the measure box on Trueplay: nothing plays until you press play, and if you cancel the box the line is back. **Ignore this update** hides the line for that version in that room, and a newer update shows it again. If that choice can't be kept, the line stays and says why. Saving a measurement ends the line, because the new file carries the new version. The window looks again about every minute.
+- **On the command line** `sonostune measure` says the same before it asks to start.
+- **The version** is compared by its main part, so "98.1-83231" and "98.1-83231 (16.2)" are the same software.
+- **Privacy:** reading the version is a read of the speaker's description: nothing changes, nothing plays, and only the version is kept. Each new measurement file also names the room it was measured in (its unit id, in a `# room=` line) and, on Mac and Linux, is readable by you only (mode 0600). It stays on this computer. The line only looks at measurements of the same room. Files saved before that have no room and are not used for it, so measure once more after updating sonostune to start it.
+- Nothing is said when the speaker can't give its version.
+
+In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+
+---
+
+## Back up and put back
+
+Updates and factory resets can wipe your setup. One file keeps what sonostune can read of it, and one command puts it back.
+
+```bash
+sonostune backup                 writes sonostune-backup.txt in this folder
+sonostune backup house.txt       or a name you choose
+sonostune restore house.txt      shows what would change, asks, then writes it
+sonostune restore house.txt --yes   for scripts: no question
+```
+
+**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
+
+**What is not in it:**
+
+- **Temporary values of an automatic rule.** If a rule is in force while you back up, the backup keeps the sound from before the rule (sonostune holds it to put back), for each setting still at the value the rule left. If you changed a setting yourself since, your value is kept. A room that is being measured at that moment is named: back up again afterwards.
+- **Trueplay tuning.** It can't be written back, so it is not saved. The Trueplay switch is, for a room that is tuned. If a room needs a tuning again, run Trueplay in the Sonos app.
+- **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
+- **Anything from your account:** no tokens, no service details.
+
+**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **Back up** asks for a folder and **Put back** asks for the file, then shows the same list with **Put back** and **Cancel**.
+
+- **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
+- **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
+- **A room that lost its sub** (or its surrounds) gets everything it has. The settings it doesn't have are named as left out.
+- **Alarms that are already there** are left alone, so putting a backup back twice never rings twice. Restore never deletes an alarm you have now that the backup doesn't.
+- **Some things are replaced, not added to.** Your pinned rooms and your automatic rules become the ones in the backup, and a saved profile with the same name as one in the backup is overwritten. The preview lists them first: every rule line and every value of a profile, and every setting with its old and new value, so a changed volume shows before you say yes.
+- **The automatic switch is never touched:** a restore writes the rules and leaves the switch where it is. If the backup had automatic profiles on, the preview and the answer say so, and you turn them on yourself.
+- **Automatic profiles in force:** a restore does not start while a room of the backup still holds a value from an automatic rule (sonostune sees this from the note it keeps, and looks again right before the first write), and the window does not start one while its automatic profiles switch is on or the sound is still being put back. While a restore preview is open or a restore runs, the switch can't be changed. Both say so: turn automatic profiles off, wait until the sound is back, then put the backup back. A rule that writes at the same time would undo the restore, or the restore would undo the rule.
+- **All rooms of the backup gone or another model:** nothing is put back, not even profiles and rules. `restore` says so, names each room and ends with a failing exit code (`nothing_restored` in `--json`).
+- **A room is not joined to a room that is playing** when you say yes, because joining would start sound there. It is skipped, and the answer names it with the command to join it yourself.
+- **A backup of a house that was grouped** puts the groups back too: rooms join the room that led them, and a room that played alone leaves its group.
+
+**If it stops halfway** (a speaker says no, or can't be reached, you press Ctrl-C, or sonostune itself crashes), nothing after that step is tried and what was written is put back as it was: settings, alarms, pinned rooms and rules. A setting that failed halfway is put back too, to what it was just before. If sonostune is killed outright, nothing can run: each room's sound from before is kept, so `sonostune undo --room "<room>"` puts it back. The answer lists what was written and put back, what could not be put back (a new profile can't be removed, and groups are left as they are, because joining or leaving can start sound) and what was not tried. Run `restore` again once the problem is fixed: what is already right is left alone. Each room's sound from before is also kept, so `sonostune undo` works for it too.
+
+**The file** is plain text, so you can read it. The first line is `sonostune-backup 1` (the version) and the last line is `end`: a file that was cut short is noticed, and a file from a newer sonostune says to update. A damaged line is named by its number. Sections start with `[room]`, `[profile]`, `[alarm]`, `[pins]` and `[rules]`, with one `key = value` per line, and settings are `set vol = 33`. A key this version doesn't know is ignored. It holds each room's id and name. Don't share it or put it somewhere public.
+
+```text
+sonostune-backup 1
+created = 1765187000
+
+[room]
+id = RINCON_000E58FE3AEA01400
+name = Living room
+model = Sonos Arc
+has = sub height tv
+group = alone
+set vol = 33
+set sub = 2
+
+[alarm]
+room = RINCON_000E58FE3AEA01400
+start = 07:30:00
+recurrence = WEEKDAYS
+volume = 25
+chime = yes
+...
+end
+```
+
+`restore` asks a question, so `--json` refuses it unless you add `--yes` (`backup` answers). With `--json --yes` nothing is shown first: you have already said yes. A backup covers every room, so neither works with `--room`.
 
 ---
 
@@ -676,6 +754,8 @@ Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. T
 
 On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. With the window closed or the screen off, the keys are the media notification's job (see "Lock screen player" in `android/README.md`): they move the speaker while it plays, and keep to the same limit.
 
+On Android 17 and newer the test build asks first whether it may reach the speakers on your home network, and says why: without it no speaker shows up. Choose **Allow**. If you say no, a box says what that costs and has a button to the app's page in the phone's settings. Android calls the switch **Nearby devices** (Permissions > Nearby devices). Switch it on, then come back: the window looks for speakers again by itself. The widget, the tile and the notification do not send anything until it is allowed, and say so. A clock rule that goes off without it shows a notification that opens the app. Older Android versions never ask.
+
 On Android the test build also shows a media notification with the song and the play, next and previous buttons, on the lock screen too. **Privacy:** the song, the artist and the room name are readable on the lock screen without unlocking the phone, and so are the buttons. Anyone holding the phone can pause, skip or change the volume. To get rid of it, switch notifications off for sonostune in the phone's settings. **Hide player** only hides it until you open the app again. The notification, and the volume keys for the speaker, need the notification permission: the app asks when you first pick a speaker, and says why. If you say **Not now**, or say no in Android's own box, it asks once more the next time you open the app, and then not again. Without it there is no lock screen player and the volume keys stay the phone's own. The keys are the speaker's only while it plays. **Battery:** while the speaker plays and the screen is on, the phone asks it one small question every 15 seconds. With the screen off it asks once every 5 minutes, and a button press or a volume key is one request. Nothing stays awake in between, and the notification goes away after 15 minutes without music or when you press **Hide player**. A Play key that comes from a headset, a car or a Bluetooth connect only resumes the speaker if you used the app or a notification button in the last 5 minutes. On Android 8 (the oldest we build for) the lock screen's Play button cannot be told from a headset's, so it is held back the same way; the notification's own buttons always work there. This is an estimate from how often it asks, not a measurement on a phone.
 
 ## Sharing a profile
@@ -836,6 +916,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `duplicate_room` | Two rooms have that name: use `--room` with the address or the id (`rooms` shows both) |
 | `needs_yes` | A question needs a yes and no one is there to answer: add `--yes` |
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
+| `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |
 | `undo_unreadable` | The undo file for this room can't be read |
 | `speaker_said_no` | The speaker or a music server refused the request |
@@ -845,7 +926,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `check --watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
@@ -918,7 +999,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
 | `auto list` | `rules`: a list of `number`, `when` (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
-| `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
+| `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files`, and `before_software`, `after_software` and `software_note` (null when a file has no version, or both are the same) |
 
 **Examples**
 
@@ -951,7 +1032,7 @@ $ sonostune --json sleep
 {"version":1,"active":true,"seconds_left":5400}
 
 $ sonostune --json compare
-{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
+{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"before_software":null,"after_software":null,"software_note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
 ```
 
 **What the fields mean**
@@ -963,7 +1044,7 @@ $ sonostune --json compare
 - **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.
 - **`library`**: `number` is what `library` takes for the server and for a step in a path. `kind` is `album`, `artist`, `playlist`, `genre`, `folder` or `song`; `id` is what `--id` takes. `skipped` counts video and pictures that were left out, `elsewhere` songs left out for an address on another machine, `truncated` is true when the folder holds more than the 2000 things we read. Playing (`--play`, `--add`) has no JSON answer. In scripts use the server's name, not its number: numbers follow the order of the list, which changes when a server is switched off.
 - **Alarm times** are the speaker's own clock, as in the Sonos app. `number` in `favourites` and `playlists` is what `play --favourite` takes.
-- **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `compare` is only in builds with the measuring feature, like the plain command.
+- **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `before_software` and `after_software` are the software versions the two files were measured at, and `software_note` is a sentence when they differ; all three are null when a file has no version. `compare` is only in builds with the measuring feature, like the plain command.
 
 ## Roadmap and known limitations
 

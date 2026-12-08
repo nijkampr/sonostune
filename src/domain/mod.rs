@@ -3,6 +3,7 @@
 //! rules and maths, all of it tested without a network.
 
 pub mod atmos;
+pub mod backup;
 pub mod auto;
 pub mod change;
 pub mod check;
