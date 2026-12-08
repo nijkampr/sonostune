@@ -76,7 +76,7 @@ impl Alarms {
                 if let Some(j) = job.take() {
                     // the speaker's list as it is now, not as it was a few seconds ago
                     let fresh = match &j {
-                        Job::Add(_, _, Some(_)) => read_favourites(&*sp, &mut entries, &fav_tx),
+                        Job::Add(_, _, Some(_)) => read_favourites(&sp, &mut entries, &fav_tx),
                         _ => Ok(()),
                     };
                     let said = match j {
@@ -90,7 +90,7 @@ impl Alarms {
                 }
                 // read again every round, so a favourite added or removed in the Sonos app shows up; the
                 // speaker's descriptions stay here, the window gets the titles
-                let _ = read_favourites(&*sp, &mut entries, &fav_tx);
+                let _ = read_favourites(&sp, &mut entries, &fav_tx);
                 if list_tx.send(alarms::list(&*sp, &me).map_err(|e| e.to_string())).is_err() {
                     break;
                 }
