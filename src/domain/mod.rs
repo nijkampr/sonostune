@@ -6,6 +6,7 @@ pub mod atmos;
 pub mod backup;
 pub mod auto;
 pub mod blind;
+pub mod ceiling;
 pub mod change;
 pub mod check;
 pub mod clock;
