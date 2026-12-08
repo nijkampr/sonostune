@@ -3,13 +3,16 @@
 
 use std::collections::BTreeMap;
 use std::time::Duration;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{AlarmClock, EventService, Events, MediaHost, Network, Served, Speaker, Store, Subscription};
+use super::ports::{MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use crate::domain::auto::AutoFile;
+use crate::domain::musicserver::{Listing, Node, Server};
+use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
 
@@ -31,10 +34,30 @@ pub struct FakeSpeaker {
     after_join: Mutex<Vec<String>>,
     changes: Mutex<Vec<String>>,
     fail_group_change: AtomicBool,
+    /// Only joining fails; leaving works.
+    fail_join: AtomicBool,
+    /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
+    joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
+    /// The rooms this speaker's layout lists; None: it can't say.
+    layout: Mutex<Option<Vec<Player>>>,
     stay_grouped: AtomicBool,
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
+    fail_next_reads: AtomicUsize,
+    fail_all_writes: AtomicBool,
+    fail_writes_of: Mutex<Vec<Setting>>,
+    queue: Mutex<Vec<QueueEntry>>,
+    /// What was done to the queue, in order ("clear", "add 3", "play queue").
+    queue_log: Mutex<Vec<String>>,
+    fail_add: AtomicBool,
+    fail_queue_size: AtomicBool,
+    /// The speaker's number for this state of the queue; every change moves it on.
+    queue_update: AtomicU64,
+    /// The track playing from the queue, counted from 1; 0 when none.
+    queue_current: AtomicUsize,
+    refuse_edits: AtomicBool,
+    fail_media: AtomicBool,
     alarms: Mutex<Vec<crate::domain::alarm::Alarm>>,
     alarm_rooms: Mutex<Vec<Player>>,
     alarm_unreadable: Mutex<usize>,
@@ -44,6 +67,16 @@ pub struct FakeSpeaker {
     refuse_alarm_changes: AtomicBool,
     cut_alarms: AtomicBool,
     fail_alarm_rooms: AtomicBool,
+    /// What the speaker lists under each id ("FV:2", "SQ:").
+    library: Mutex<BTreeMap<String, Vec<crate::domain::library::Entry>>>,
+    /// Items added to the queue with their own metadata.
+    items: Mutex<Vec<Media>>,
+    /// The most it lists in one answer.
+    page_limit: Mutex<usize>,
+    /// How many Browse calls were made, as (id, start, count).
+    browses: Mutex<Vec<(String, usize, usize)>>,
+    refuse_library: AtomicBool,
+    refuse_queue: AtomicBool,
 }
 
 impl FakeSpeaker {
@@ -53,7 +86,10 @@ impl FakeSpeaker {
     }
     /// Like `new`, in a room with this name.
     pub fn with_room(room: &str) -> Self {
-        let player = Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() };
+        Self::with_player(Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: room.into() })
+    }
+    /// Like `new`, for this player (to have several rooms in one test).
+    pub fn with_player(player: Player) -> Self {
         let state = State {
             volume: 12,
             bass: 1,
@@ -85,10 +121,24 @@ impl FakeSpeaker {
             after_join: Mutex::new(Vec::new()),
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
+            fail_join: AtomicBool::new(false),
+            joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
+            layout: Mutex::new(None),
             stay_grouped: AtomicBool::new(false),
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
+            fail_next_reads: AtomicUsize::new(0),
+            fail_all_writes: AtomicBool::new(false),
+            fail_writes_of: Mutex::new(Vec::new()),
+            queue: Mutex::new(Vec::new()),
+            queue_log: Mutex::new(Vec::new()),
+            fail_add: AtomicBool::new(false),
+            fail_queue_size: AtomicBool::new(false),
+            queue_update: AtomicU64::new(1),
+            queue_current: AtomicUsize::new(0),
+            refuse_edits: AtomicBool::new(false),
+            fail_media: AtomicBool::new(false),
             alarms: Mutex::new(Vec::new()),
             alarm_rooms: Mutex::new(Vec::new()),
             alarm_unreadable: Mutex::new(0),
@@ -98,7 +148,72 @@ impl FakeSpeaker {
             refuse_alarm_changes: AtomicBool::new(false),
             cut_alarms: AtomicBool::new(false),
             fail_alarm_rooms: AtomicBool::new(false),
+            library: Mutex::new(BTreeMap::new()),
+            items: Mutex::new(Vec::new()),
+            page_limit: Mutex::new(usize::MAX),
+            browses: Mutex::new(Vec::new()),
+            refuse_library: AtomicBool::new(false),
+            refuse_queue: AtomicBool::new(false),
         }
+    }
+    /// Put `n` tracks of someone else's in the queue already.
+    pub fn fill_queue(&self, n: usize) {
+        *self.queue.lock().unwrap() = (0..n).map(|i| QueueEntry { uri: format!("x-file-cifs://nas/old/{i}.mp3"), info: TrackInfo { title: format!("Old {i}"), ..Default::default() } }).collect();
+    }
+    /// The queue as it is now.
+    pub fn queue(&self) -> Vec<QueueEntry> {
+        self.queue.lock().unwrap().clone()
+    }
+    /// What was done to the queue, in order.
+    pub fn queue_log(&self) -> Vec<String> {
+        self.queue_log.lock().unwrap().clone()
+    }
+    /// Adding to the queue fails.
+    pub fn fail_add(&self, on: bool) {
+        self.fail_add.store(on, Ordering::SeqCst)
+    }
+    /// Asking what is loaded fails, like a speaker that stopped answering.
+    pub fn fail_media(&self, on: bool) {
+        self.fail_media.store(on, Ordering::SeqCst)
+    }
+    /// The speaker's number for the queue as it is now.
+    pub fn queue_update_id(&self) -> u64 {
+        self.queue_update.load(Ordering::SeqCst)
+    }
+    /// The speaker names this state of the queue with this number (0 is "whatever it is now").
+    pub fn set_queue_update_id(&self, n: u64) {
+        self.queue_update.store(n, Ordering::SeqCst)
+    }
+    /// Someone changes the queue in the Sonos app: its first track goes.
+    pub fn change_queue_elsewhere(&self) {
+        let mut q = self.queue.lock().unwrap();
+        if !q.is_empty() {
+            q.remove(0);
+        }
+        self.queue_update.fetch_add(1, Ordering::SeqCst);
+    }
+    /// Edits to the queue are turned down although nothing changed.
+    pub fn refuse_edits(&self, on: bool) {
+        self.refuse_edits.store(on, Ordering::SeqCst)
+    }
+    /// The queue is playing at this track (counted from 1).
+    pub fn play_from_queue_at(&self, n: usize) {
+        *self.media.lock().unwrap() = Media { uri: self.player.queue_uri(), meta: String::new() };
+        self.queue_current.store(n, Ordering::SeqCst);
+    }
+    fn queue_moved_on(&self) {
+        self.queue_update.fetch_add(1, Ordering::SeqCst);
+    }
+    /// An edit goes through only on the state of the queue it was asked about.
+    fn edit_allowed(&self, update_id: u64) -> R<()> {
+        if self.refuse_edits.load(Ordering::SeqCst) || update_id != self.queue_update_id() {
+            return Err(Box::new(super::ports::SaidNo("The speaker said no to that change to its queue.".into())));
+        }
+        Ok(())
+    }
+    /// Asking how big the queue is fails.
+    pub fn fail_queue_size(&self, on: bool) {
+        self.fail_queue_size.store(on, Ordering::SeqCst)
     }
     /// Say which unit leads the group that room `member` is in.
     pub fn set_coordinator(&self, member: &str, coordinator: &str) {
@@ -112,6 +227,14 @@ impl FakeSpeaker {
     pub fn changes(&self) -> Vec<String> {
         self.changes.lock().unwrap().clone()
     }
+    /// The rooms this speaker's own layout lists.
+    pub fn set_layout_rooms(&self, rooms: Vec<Player>) {
+        *self.layout.lock().unwrap() = Some(rooms);
+    }
+    /// The speaker can't tell what its layout lists.
+    pub fn no_layout(&self) {
+        *self.layout.lock().unwrap() = None;
+    }
     /// The group's coordinator can't be found in the layout.
     pub fn fail_coordinator(&self, on: bool) {
         self.fail_coordinator.store(on, Ordering::SeqCst)
@@ -124,7 +247,31 @@ impl FakeSpeaker {
     pub fn fail_group_change(&self, on: bool) {
         self.fail_group_change.store(on, Ordering::SeqCst)
     }
+    /// Joining fails (this room and the rooms it joins for), leaving works.
+    pub fn fail_join(&self, on: bool) {
+        self.fail_join.store(on, Ordering::SeqCst)
+    }
+    /// (volume, Trueplay) at the moment of each join, in order.
+    pub fn joined_at(&self) -> Vec<(i64, Trueplay)> {
+        self.joined_at.lock().unwrap().clone()
+    }
     /// The speaker answers no to the sleep timer (set and read).
+    /// Every write to a setting fails.
+    pub fn fail_all_writes(&self, on: bool) {
+        self.fail_all_writes.store(on, Ordering::SeqCst)
+    }
+    /// Writes to this one setting fail.
+    pub fn clear_write_failures(&self) {
+        self.fail_all_writes.store(false, Ordering::SeqCst);
+        self.fail_writes_of.lock().unwrap().clear();
+    }
+    /// The next `n` reads of the whole state fail, then they work again.
+    pub fn fail_next_reads(&self, n: usize) {
+        self.fail_next_reads.store(n, Ordering::SeqCst);
+    }
+    pub fn fail_writes_of(&self, setting: Setting) {
+        self.fail_writes_of.lock().unwrap().push(setting);
+    }
     pub fn refuse_sleep(&self, on: bool) {
         self.refuse_sleep.store(on, Ordering::SeqCst)
     }
@@ -176,6 +323,29 @@ impl FakeSpeaker {
         }
         Ok(())
     }
+    /// What the speaker lists under `id` (like "FV:2").
+    /// What went into the queue as whole items, with the metadata they came with.
+    pub fn queued_items(&self) -> Vec<Media> {
+        self.items.lock().unwrap().clone()
+    }
+    pub fn put_library(&self, id: &str, entries: Vec<crate::domain::library::Entry>) {
+        self.library.lock().unwrap().insert(id.into(), entries);
+    }
+    /// It lists at most this many in one answer, like a speaker with a long list.
+    pub fn list_at_most(&self, n: usize) {
+        *self.page_limit.lock().unwrap() = n;
+    }
+    pub fn browses(&self) -> Vec<(String, usize, usize)> {
+        self.browses.lock().unwrap().clone()
+    }
+    /// The speaker answers no to listing its music.
+    pub fn refuse_library(&self, on: bool) {
+        self.refuse_library.store(on, Ordering::SeqCst)
+    }
+    /// The speaker answers no to queue changes and to starting what it listed.
+    pub fn refuse_queue(&self, on: bool) {
+        self.refuse_queue.store(on, Ordering::SeqCst)
+    }
     /// Change what the speaker says is playing.
     pub fn set_now(&self, now: NowPlaying) {
         *self.now.lock().unwrap() = now;
@@ -191,6 +361,10 @@ impl FakeSpeaker {
     }
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
+    }
+    fn note_join(&self) {
+        let s = self.state();
+        self.joined_at.lock().unwrap().push((s.volume, s.trueplay));
     }
     pub fn edit(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap())
@@ -245,13 +419,36 @@ impl Speaker for FakeSpeaker {
     fn player(&self) -> &Player {
         &self.player
     }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> {
+        self.browses.lock().unwrap().push((id.into(), start, count));
+        if self.refuse_library.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        let all: Vec<crate::domain::library::Entry> = self.library.lock().unwrap().get(id).cloned().unwrap_or_default();
+        let n = count.min(*self.page_limit.lock().unwrap());
+        let entries: Vec<_> = all.iter().skip(start).take(n).cloned().collect();
+        Ok(crate::domain::library::Page { returned: entries.len(), total: all.len(), entries })
+    }
+    fn play_media(&self, item: &Media) -> R<()> {
+        if self.refuse_queue.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        self.set_media(item)?;
+        self.play()
+    }
     fn read(&self) -> R<State> {
+        if self.fail_next_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return Err("GetBass failed (HTTP 500)".into());
+        }
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetBass failed (HTTP 500)".into());
         }
         Ok(self.state())
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {
+            return Err(format!("Set{} failed (HTTP 500)", setting.name()).into());
+        }
         let mut st = self.state.lock().unwrap();
         match (setting, value) {
             (Setting::Volume, Value::Level(v)) => st.volume = v,
@@ -279,6 +476,9 @@ impl Speaker for FakeSpeaker {
         Ok(self.state().format)
     }
     fn media(&self) -> R<Media> {
+        if self.fail_media.load(Ordering::SeqCst) {
+            return Err("can't reach 192.0.2.49: timed out".into());
+        }
         Ok(self.media.lock().unwrap().clone())
     }
     fn set_media(&self, media: &Media) -> R<()> {
@@ -289,6 +489,10 @@ impl Speaker for FakeSpeaker {
     fn play_url(&self, url: &str, title: &str) -> R<()> {
         *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
         self.play()
+    }
+    fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
+        self.actions.lock().unwrap().push(format!("web {}", if live { "stream" } else { "file" }));
+        self.play_url(uri, title)
     }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
@@ -368,11 +572,16 @@ impl Speaker for FakeSpeaker {
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
+    fn layout_rooms(&self) -> R<Vec<Player>> {
+        self.layout.lock().unwrap().clone().ok_or_else(|| "GetZoneGroupState failed (HTTP 500)".into())
+    }
     fn join(&self, coordinator_uuid: &str) -> R<()> {
-        if self.fail_group_change.load(Ordering::SeqCst) {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
         self.changes.lock().unwrap().push(format!("join {coordinator_uuid}"));
+        self.note_join();
+        self.coordinators.lock().unwrap().insert(self.player.uuid.clone(), coordinator_uuid.into());
         let names = self.after_join.lock().unwrap().clone();
         self.edit(|s| s.grouped_with = names);
         Ok(())
@@ -384,7 +593,143 @@ impl Speaker for FakeSpeaker {
         self.changes.lock().unwrap().push("leave".into());
         if !self.stay_grouped.load(Ordering::SeqCst) {
             self.edit(|s| s.grouped_with = Vec::new());
+            // like a real group: when the leader leaves, the first follower leads the rest
+            let mut lead = self.coordinators.lock().unwrap();
+            let me = self.player.uuid.clone();
+            let followers: Vec<String> = lead.iter().filter(|(m, c)| **c == me && **m != me).map(|(m, _)| m.clone()).collect();
+            lead.remove(&me);
+            if let Some((new, rest)) = followers.split_first() {
+                lead.remove(new);
+                for m in rest {
+                    lead.insert(m.clone(), new.clone());
+                }
+            }
         }
+        Ok(())
+    }
+    fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
+            return Err("SetAVTransportURI failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("{} joins {coordinator_uuid}", room.uuid));
+        self.note_join();
+        self.coordinators.lock().unwrap().insert(room.uuid.clone(), coordinator_uuid.into());
+        if coordinator_uuid == self.player.uuid {
+            self.edit(|s| {
+                if !s.grouped_with.contains(&room.room) {
+                    s.grouped_with.push(room.room.clone())
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+impl QueueSpeaker for FakeSpeaker {
+    fn queue_size(&self) -> R<usize> {
+        if self.fail_queue_size.load(Ordering::SeqCst) {
+            return Err("Browse failed (HTTP 500)".into());
+        }
+        Ok(self.queue.lock().unwrap().len())
+    }
+    fn clear_queue(&self) -> R<()> {
+        self.queue.lock().unwrap().clear();
+        self.queue_moved_on();
+        self.queue_log.lock().unwrap().push("clear".into());
+        Ok(())
+    }
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> {
+        if self.fail_add.load(Ordering::SeqCst) {
+            return Err("AddMultipleURIsToQueue failed (HTTP 500)".into());
+        }
+        self.queue.lock().unwrap().extend_from_slice(items);
+        self.queue_moved_on();
+        self.queue_log.lock().unwrap().push(format!("add {}", items.len()));
+        Ok(())
+    }
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()> {
+        if self.fail_add.load(Ordering::SeqCst) {
+            return Err("AddMultipleURIsToQueue failed (HTTP 500)".into());
+        }
+        let mut q = self.queue.lock().unwrap();
+        q.extend(items.iter().map(|m| QueueEntry { uri: m.uri.clone(), info: TrackInfo::default() }));
+        drop(q);
+        self.queue_moved_on();
+        self.items.lock().unwrap().extend_from_slice(items);
+        self.queue_log.lock().unwrap().push(format!("add media {}", items.len()));
+        Ok(())
+    }
+    fn add_item_to_queue(&self, item: &Media) -> R<()> {
+        if self.refuse_queue.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        self.queue.lock().unwrap().push(QueueEntry { uri: item.uri.clone(), info: TrackInfo::default() });
+        self.queue_moved_on();
+        self.items.lock().unwrap().push(item.clone());
+        self.queue_log.lock().unwrap().push(format!("add item {}", item.uri));
+        Ok(())
+    }
+    fn play_queue(&self) -> R<()> {
+        self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
+        self.queue_current.store(1, Ordering::SeqCst);
+        self.queue_log.lock().unwrap().push("play queue".into());
+        self.play()
+    }
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> {
+        if self.fail_queue_size.load(Ordering::SeqCst) {
+            return Err("Browse failed (HTTP 500)".into());
+        }
+        let q = self.queue.lock().unwrap();
+        let n = count.min(*self.page_limit.lock().unwrap());
+        self.browses.lock().unwrap().push(("Q:0".into(), start, count));
+        Ok(QueuePage { tracks: q.iter().skip(start.saturating_sub(1)).take(n).map(|e| e.info.clone()).collect(), total: q.len(), update_id: self.queue_update_id() })
+    }
+    fn current_track(&self) -> R<Option<usize>> {
+        let on_queue = self.media()?.uri == self.player.queue_uri();
+        Ok(Some(self.queue_current.load(Ordering::SeqCst)).filter(|n| on_queue && *n > 0))
+    }
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()> {
+        self.edit_allowed(update_id)?;
+        let mut q = self.queue.lock().unwrap();
+        if first == 0 || first - 1 + count > q.len() {
+            return Err(Box::new(super::ports::SaidNo("no such track".into())));
+        }
+        q.drain(first - 1..first - 1 + count);
+        drop(q);
+        self.queue_moved_on();
+        self.queue_log.lock().unwrap().push(if count == 1 { format!("remove {first}") } else { format!("remove {first}-{}", first + count - 1) });
+        Ok(())
+    }
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()> {
+        self.edit_allowed(update_id)?;
+        let mut q = self.queue.lock().unwrap();
+        if first == 0 || first - 1 + count > q.len() || before == 0 || before > q.len() + 1 || (first < before && before < first + count) {
+            return Err(Box::new(super::ports::SaidNo("no such place".into())));
+        }
+        let block: Vec<QueueEntry> = q.drain(first - 1..first - 1 + count).collect();
+        // `before` was counted before the block left
+        let at = if before > first { before - count } else { before } - 1;
+        for (i, e) in block.into_iter().enumerate() {
+            q.insert(at + i, e);
+        }
+        drop(q);
+        self.queue_moved_on();
+        self.queue_log.lock().unwrap().push(format!("move {first}+{count} before {before}"));
+        Ok(())
+    }
+    fn play_track(&self, number: usize) -> R<()> {
+        if number == 0 || number > self.queue.lock().unwrap().len() {
+            return Err(Box::new(super::ports::SaidNo("no such track".into())));
+        }
+        if self.media()?.uri != self.player.queue_uri() {
+            self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
+        }
+        self.queue_current.store(number, Ordering::SeqCst);
+        self.queue_log.lock().unwrap().push(format!("play track {number}"));
+        self.play()
+    }
+    fn save_queue(&self, name: &str) -> R<()> {
+        self.queue_log.lock().unwrap().push(format!("save {name}"));
         Ok(())
     }
 }
@@ -433,11 +778,61 @@ impl AlarmClock for FakeSpeaker {
     }
 }
 
+/// A speaker whose tuning can be read. Nothing it does changes anything.
+pub struct FakeTuning {
+    pub player: Player,
+    pub about: Result<About, String>,
+    pub status: Result<Vec<crate::domain::tuning::Field>, String>,
+}
+
+/// A value as the speaker would report it, with nothing to escape.
+pub fn field(name: &str, value: &str) -> crate::domain::tuning::Field {
+    crate::domain::tuning::Field { name: name.into(), value: value.into(), raw: value.into() }
+}
+
+impl FakeTuning {
+    pub fn new() -> Self {
+        FakeTuning {
+            player: Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: "Living Room".into() },
+            about: Ok(About { model: "Made Up Bar".into(), software: "99.9-12345".into() }),
+            status: Ok(vec![field("RoomCalibrationEnabled", "1"), field("RoomCalibrationAvailable", "1")]),
+        }
+    }
+}
+
+impl RoomTuning for FakeTuning {
+    fn player(&self) -> &Player {
+        &self.player
+    }
+    fn about(&self) -> R<About> {
+        self.about.clone().map_err(Into::into)
+    }
+    fn calibration_status(&self) -> R<Vec<crate::domain::tuning::Field>> {
+        self.status.clone().map_err(Into::into)
+    }
+}
+
 #[derive(Default)]
 pub struct MemStore {
-    undo: Mutex<Option<Sound>>,
+    tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
+    undo: Mutex<BTreeMap<String, Sound>>,
+    /// Reading an undo step fails while this is set.
+    pub fail_undo_loads: AtomicBool,
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
+    auto: Mutex<AutoFile>,
+    pins: Mutex<Vec<String>>,
+    /// Reading the pinned rooms fails while this is set.
+    pub fail_pin_loads: AtomicBool,
+    /// Saving the pinned rooms fails while this is set.
+    pub fail_pin_saves: AtomicBool,
+    auto_saves: std::sync::atomic::AtomicU64,
+    pub auto_loads: std::sync::atomic::AtomicU64,
+    /// Reading the rules fails while this is set.
+    pub fail_auto_loads: AtomicBool,
+    locks: Arc<Mutex<Vec<String>>>,
+    /// Rooms another sonostune is pretending to hold.
+    pub foreign: Mutex<Vec<String>>,
     #[cfg(feature = "measure")]
     curves: Mutex<Vec<crate::domain::measurement::Curve>>,
     /// Sentences for saved files that can't be read, as the real store reports them.
@@ -452,13 +847,37 @@ impl MemStore {
     }
 }
 
+impl TuningStore for MemStore {
+    fn save_tuning(&self, tuning: &crate::domain::tuning::Tuning) -> R<std::path::PathBuf> {
+        let mut all = self.tunings.lock().unwrap();
+        all.push(tuning.clone());
+        Ok(format!("memory/tuning-{}.txt", all.len()).into())
+    }
+    fn load_tuning(&self, path: &Path) -> R<crate::domain::tuning::Tuning> {
+        let all = self.tunings.lock().unwrap();
+        (1..=all.len()).find(|n| Path::new(&format!("memory/tuning-{n}.txt")) == path).map(|n| all[n - 1].clone()).ok_or_else(|| format!("can't find {}", path.display()).into())
+    }
+}
+
+impl MemStore {
+    pub fn tuning_count(&self) -> usize {
+        self.tunings.lock().unwrap().len()
+    }
+}
+
 impl Store for MemStore {
-    fn save_undo(&self, sound: &Sound) -> R<()> {
-        *self.undo.lock().unwrap() = Some(sound.clone());
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+        self.undo.lock().unwrap().insert(room.into(), sound.clone());
         Ok(())
     }
-    fn load_undo(&self) -> R<Option<Sound>> {
-        Ok(self.undo.lock().unwrap().clone())
+    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
+        if self.fail_undo_loads.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("can't read the undo step".into());
+        }
+        Ok(self.undo.lock().unwrap().get(room).cloned())
+    }
+    fn clear_undo(&self, room: &str) {
+        self.undo.lock().unwrap().remove(room);
     }
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
         self.profiles.lock().unwrap().insert(name.into(), sound.clone());
@@ -475,6 +894,51 @@ impl Store for MemStore {
     }
     fn remembered(&self) -> Option<Player> {
         self.remembered.lock().unwrap().clone()
+    }
+    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        if self.foreign.lock().unwrap().iter().any(|r| r == room) {
+            return Ok(LockOutcome::HeldElsewhere);
+        }
+        let mut held = self.locks.lock().unwrap();
+        if held.iter().any(|r| r == room) {
+            return Ok(LockOutcome::HeldHere);
+        }
+        held.push(room.to_string());
+        struct Guard(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(LockOutcome::Got(Box::new(Guard(self.locks.clone(), room.to_string()))))
+    }
+    fn auto_version(&self) -> u64 {
+        self.auto_saves.load(Ordering::SeqCst)
+    }
+    fn load_pins(&self) -> R<Vec<String>> {
+        if self.fail_pin_loads.load(Ordering::SeqCst) {
+            return Err("can't read pinned.txt".into());
+        }
+        Ok(self.pins.lock().unwrap().clone())
+    }
+    fn save_pins(&self, pinned: &[String]) -> R<()> {
+        if self.fail_pin_saves.load(Ordering::SeqCst) {
+            return Err("can't save pinned.txt".into());
+        }
+        *self.pins.lock().unwrap() = pinned.to_vec();
+        Ok(())
+    }
+    fn load_auto(&self) -> R<AutoFile> {
+        self.auto_loads.fetch_add(1, Ordering::SeqCst);
+        if self.fail_auto_loads.load(Ordering::SeqCst) {
+            return Err("can't read auto.txt".into());
+        }
+        Ok(self.auto.lock().unwrap().clone())
+    }
+    fn save_auto(&self, file: &AutoFile) -> R<()> {
+        self.auto_saves.fetch_add(1, Ordering::SeqCst);
+        *self.auto.lock().unwrap() = file.clone();
+        Ok(())
     }
 }
 
@@ -498,14 +962,249 @@ impl Network for FakeNet {
     }
 }
 
+/// A music server with a tree of folders and songs, kept in memory. "0" is the top.
+#[derive(Default)]
+pub struct FakeMediaServer {
+    server: Server,
+    children: Mutex<BTreeMap<String, Vec<Node>>>,
+    /// The most things it puts in one answer.
+    page_limit: AtomicUsize,
+    /// It says 0 for the total (some servers do when they don't know).
+    unknown_total: AtomicBool,
+    /// It has gone: every question fails like an unreachable machine.
+    gone: AtomicBool,
+    /// It ignores where the page should start, like a broken server.
+    ignores_start: AtomicBool,
+    /// Folders it answers "no such folder" for.
+    missing: Mutex<Vec<String>>,
+    /// Every question: (folder, start, count).
+    asked: Mutex<Vec<(String, usize, usize)>>,
+    /// Folders whose answers say this many songs were left out for their addresses.
+    elsewhere: Mutex<BTreeMap<String, usize>>,
+}
+
+impl FakeMediaServer {
+    pub fn new(name: &str) -> Self {
+        let server = Server { name: name.into(), address: "192.0.2.50:8200".into(), id: format!("uuid:{name}"), control: "/ctl".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
+        FakeMediaServer { server, page_limit: AtomicUsize::new(usize::MAX), ..Default::default() }
+    }
+    pub fn put(&self, folder: &str, nodes: Vec<Node>) {
+        self.children.lock().unwrap().insert(folder.into(), nodes);
+    }
+    pub fn list_at_most(&self, n: usize) {
+        self.page_limit.store(n, Ordering::SeqCst);
+    }
+    pub fn say_no_total(&self) {
+        self.unknown_total.store(true, Ordering::SeqCst);
+    }
+    pub fn say_elsewhere(&self, folder: &str, n: usize) {
+        self.elsewhere.lock().unwrap().insert(folder.into(), n);
+    }
+    pub fn ignore_start(&self) {
+        self.ignores_start.store(true, Ordering::SeqCst);
+    }
+    pub fn go_away(&self) {
+        self.gone.store(true, Ordering::SeqCst);
+    }
+    pub fn forget(&self, folder: &str) {
+        self.missing.lock().unwrap().push(folder.into());
+    }
+    pub fn asked(&self) -> Vec<(String, usize, usize)> {
+        self.asked.lock().unwrap().clone()
+    }
+    pub fn info(&self) -> Server {
+        self.server.clone()
+    }
+}
+
+impl MediaServer for FakeMediaServer {
+    fn server(&self) -> &Server {
+        &self.server
+    }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing> {
+        if self.gone.load(Ordering::SeqCst) {
+            return Err(format!("can't reach {}: connection refused", self.server.address).into());
+        }
+        self.asked.lock().unwrap().push((id.into(), start, count));
+        if self.missing.lock().unwrap().iter().any(|m| m == id) {
+            return Err(Box::new(super::ports::SaidNo(format!("{} no longer has that folder. Go back and look again.", self.server.name))));
+        }
+        let all = self.children.lock().unwrap().get(id).cloned().unwrap_or_default();
+        let n = count.min(self.page_limit.load(Ordering::SeqCst));
+        let start = if self.ignores_start.load(Ordering::SeqCst) { 0 } else { start };
+        let nodes: Vec<Node> = all.iter().skip(start).take(n).cloned().collect();
+        let total = if self.unknown_total.load(Ordering::SeqCst) { 0 } else { all.len() };
+        let elsewhere = if start == 0 { self.elsewhere.lock().unwrap().get(id).copied().unwrap_or(0) } else { 0 };
+        Ok(Listing { returned: nodes.len(), nodes, total, skipped: 0, elsewhere })
+    }
+}
+
+/// The servers on a network, each one a `FakeMediaServer` you can change.
+#[derive(Default)]
+pub struct FakeServers {
+    pub list: Vec<Arc<FakeMediaServer>>,
+    pub fail: bool,
+}
+
+struct Shared(Arc<FakeMediaServer>);
+
+impl MediaServer for Shared {
+    fn server(&self) -> &Server {
+        self.0.server()
+    }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing> {
+        self.0.browse(id, start, count)
+    }
+}
+
+impl Servers for FakeServers {
+    fn find(&self) -> R<Vec<Server>> {
+        if self.fail {
+            return Err("couldn't search the network".into());
+        }
+        Ok(self.list.iter().map(|s| s.info()).collect())
+    }
+    fn open(&self, server: &Server) -> Box<dyn MediaServer> {
+        let found = self.list.iter().find(|s| s.info().id == server.id).cloned().unwrap_or_else(|| Arc::new(FakeMediaServer::new(&server.name)));
+        Box::new(Shared(found))
+    }
+}
+
+/// Web links with the answers they were given, and a log of what was asked. A link nobody set up can't be reached.
+#[derive(Default)]
+pub struct FakeWeb {
+    probes: BTreeMap<String, Probe>,
+    texts: BTreeMap<String, (Option<String>, String)>,
+    /// How long a link takes to answer.
+    delays: BTreeMap<String, Duration>,
+    asked: Mutex<Vec<String>>,
+    /// The time each call was given, in order.
+    given: Mutex<Vec<Duration>>,
+}
+
+impl FakeWeb {
+    pub fn probing(mut self, url: &str, probe: Probe) -> Self {
+        self.probes.insert(url.into(), probe);
+        self
+    }
+    /// A playlist the server calls a playlist (or, with no type, says nothing about).
+    pub fn text(self, url: &str, text: &str) -> Self {
+        self.page(url, None, text)
+    }
+    pub fn page(mut self, url: &str, content_type: Option<&str>, text: &str) -> Self {
+        self.texts.insert(url.into(), (content_type.map(Into::into), text.into()));
+        self
+    }
+    pub fn slow(mut self, url: &str, delay: Duration) -> Self {
+        self.delays.insert(url.into(), delay);
+        self
+    }
+    /// The time each call was given, in order.
+    pub fn given(&self) -> Vec<Duration> {
+        self.given.lock().unwrap().clone()
+    }
+    /// Takes its time like a slow server: gives up with the same sentence when given less than that.
+    fn wait(&self, url: &str, within: Duration) -> R<()> {
+        self.given.lock().unwrap().push(within);
+        let delay = self.delays.get(url).copied().unwrap_or_default();
+        std::thread::sleep(delay.min(within));
+        if delay > within {
+            return Err(super::ports::SLOW.into());
+        }
+        Ok(())
+    }
+    /// "probe URL" or "text URL", in the order asked.
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Web for FakeWeb {
+    fn probe(&self, link: &crate::domain::link::Link, within: Duration) -> R<Probe> {
+        self.asked.lock().unwrap().push(format!("probe {}", link.url));
+        self.wait(&link.url, within)?;
+        self.probes.get(&link.url).cloned().ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+    }
+    fn read_playlist(&self, link: &crate::domain::link::Link, within: Duration) -> R<WebPage> {
+        self.asked.lock().unwrap().push(format!("text {}", link.url));
+        self.wait(&link.url, within)?;
+        self.texts.get(&link.url).cloned().map(|(content_type, text)| WebPage { content_type, text }).ok_or_else(|| format!("Couldn't reach {}. Check the link and your internet connection, then try again.", link.host).into())
+    }
+}
+
 pub struct FakeHost {
     pub prefix: String,
     pub fail: bool,
+    /// Lists being served right now: one more for each `serve_list`, one fewer when it is dropped.
+    pub lists: Arc<AtomicUsize>,
+    /// Every file list that was served, in order.
+    pub served: Arc<Mutex<Vec<Vec<PathBuf>>>>,
 }
 
 impl Default for FakeHost {
     fn default() -> Self {
-        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false }
+        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false, lists: Arc::default(), served: Arc::default() }
+    }
+}
+
+impl FakeHost {
+    /// How many lists are being served right now.
+    pub fn lists_live(&self) -> usize {
+        self.lists.load(Ordering::SeqCst)
+    }
+}
+
+struct FakeServedList(Vec<String>, Arc<AtomicUsize>);
+
+impl ServedList for FakeServedList {
+    fn urls(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl Drop for FakeServedList {
+    fn drop(&mut self) {
+        self.1.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A fake speaker that more than one owner can hold, for a test that hands a
+/// room to code that opens speakers for itself and then looks at what happened.
+impl Speaker for Arc<FakeSpeaker> {
+    fn player(&self) -> &Player { (**self).player() }
+    fn read(&self) -> R<State> { (**self).read() }
+    fn write(&self, s: Setting, v: Value) -> R<()> { (**self).write(s, v) }
+    fn input_format(&self) -> R<AudioFormat> { (**self).input_format() }
+    fn media(&self) -> R<Media> { (**self).media() }
+    fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
+    fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
+    fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
+    fn play(&self) -> R<()> { (**self).play() }
+    fn resume(&self) -> R<()> { (**self).resume() }
+    fn stop(&self) -> R<()> { (**self).stop() }
+    fn transport(&self) -> R<String> { (**self).transport() }
+    fn now_playing(&self) -> R<NowPlaying> { (**self).now_playing() }
+    fn pause(&self) -> R<()> { (**self).pause() }
+    fn next(&self) -> R<()> { (**self).next() }
+    fn previous(&self) -> R<()> { (**self).previous() }
+    fn seek(&self, to: Duration) -> R<()> { (**self).seek(to) }
+    fn grouped_with(&self) -> R<Vec<String>> { (**self).grouped_with() }
+    fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
+    fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
+    fn join(&self, c: &str) -> R<()> { (**self).join(c) }
+    fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
+    fn leave(&self) -> R<()> { (**self).leave() }
+    fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
+    fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }
+}
+
+/// Tags made from the file name: "Artist of <name>" and a 3 minute length.
+pub struct FakeTags;
+
+impl Tags for FakeTags {
+    fn read(&self, file: &Path) -> TrackInfo {
+        let named = TrackInfo::from_file_name(file);
+        TrackInfo { artist: format!("Artist of {}", named.title), album: "Fake Album".into(), duration: Some(Duration::from_secs(180)), ..named }
     }
 }
 
@@ -530,6 +1229,15 @@ impl FakeHost {
 }
 
 impl MediaHost for FakeHost {
+    fn serve_list(&self, files: &[PathBuf], _speaker: &str) -> R<Box<dyn ServedList>> {
+        if self.fail {
+            return Err("couldn't serve the file: no free port".into());
+        }
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        self.served.lock().unwrap().push(files.to_vec());
+        let urls = (0..files.len()).map(|i| format!("{}5000/secret/{i}.mp3", self.prefix)).collect();
+        Ok(Box::new(FakeServedList(urls, self.lists.clone())))
+    }
     fn serve_file(&self, file: &Path, _speaker: &str) -> R<Box<dyn Served>> {
         self.serve(&file.file_name().unwrap().to_string_lossy())
     }
@@ -598,6 +1306,44 @@ impl super::ports::CurveStore for MemStore {
     }
 }
 
+/// The time of day, fixed by a test.
+pub struct FixedWall(std::sync::atomic::AtomicU16);
+
+impl FixedWall {
+    pub fn at(minute: u16) -> Self {
+        FixedWall(std::sync::atomic::AtomicU16::new(minute))
+    }
+}
+
+impl super::auto::Wall for FixedWall {
+    fn minute(&self) -> u16 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// A wake-up that always says "something changed" after a moment, and can move a
+/// clock along each time, so a test lets minutes pass without waiting for them.
+#[derive(Default)]
+pub struct FakeWake {
+    pub clock: Option<(FakeClock, Duration)>,
+}
+
+impl FakeWake {
+    pub fn advancing(clock: &FakeClock, step: Duration) -> Self {
+        FakeWake { clock: Some((clock.clone(), step)) }
+    }
+}
+
+impl super::auto::Wake for FakeWake {
+    fn wait(&mut self, _max: Duration) -> bool {
+        if let Some((clock, step)) = &self.clock {
+            clock.advance(*step);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        true
+    }
+}
+
 /// A clock that only moves when a test says so.
 #[derive(Clone, Default)]
 pub struct FakeClock(Arc<Mutex<Duration>>);
@@ -626,7 +1372,11 @@ struct EventLog {
     shutdowns: usize,
     /// How long saying goodbye takes.
     goodbye: Duration,
-    senders: Vec<Sender<()>>,
+    senders: Vec<(Sender<()>, SyncSender<String>)>,
+    /// A notice every new subscription gets at once, as a real speaker sends.
+    first_notice: Option<String>,
+    /// What every subscription says about a notice it didn't keep.
+    refused: Option<Refused>,
 }
 
 /// A speaker that sends notices when a test says so. Clones share one log.
@@ -652,9 +1402,24 @@ impl FakeEvents {
     }
     /// A notice to every subscription.
     pub fn notify(&self) {
-        self.log.lock().unwrap().senders.iter().for_each(|tx| {
+        self.log.lock().unwrap().senders.iter().for_each(|(tx, _)| {
             let _ = tx.send(());
         });
+    }
+    /// A notice with this text to every subscription.
+    pub fn notify_with(&self, body: &str) {
+        self.log.lock().unwrap().senders.iter().for_each(|(tx, text)| {
+            let _ = text.try_send(body.to_string());
+            let _ = tx.send(());
+        });
+    }
+    /// Every subscription says it turned a notice away for this reason.
+    pub fn refused(&self, why: Refused) {
+        self.log.lock().unwrap().refused = Some(why);
+    }
+    /// Every subscription from now on starts with a notice with this text.
+    pub fn first_notice(&self, body: &str) {
+        self.log.lock().unwrap().first_notice = Some(body.to_string());
     }
     /// The way a listener dies: no more notices, ever.
     pub fn hang_up(&self) {
@@ -683,14 +1448,20 @@ impl Events for FakeEvents {
             return Err("the speaker said no".into());
         }
         let (tx, rx) = channel();
-        log.senders.push(tx);
-        Ok(Box::new(FakeSubscription { log: self.log.clone(), rx, timeout: self.timeout, ended: false }))
+        let (text, bodies) = sync_channel(4);
+        if let Some(first) = log.first_notice.clone() {
+            let _ = text.try_send(first);
+            let _ = tx.send(());
+        }
+        log.senders.push((tx, text));
+        Ok(Box::new(FakeSubscription { log: self.log.clone(), rx, bodies, timeout: self.timeout, ended: false }))
     }
 }
 
 struct FakeSubscription {
     log: Arc<Mutex<EventLog>>,
     rx: Receiver<()>,
+    bodies: Receiver<String>,
     timeout: Duration,
     ended: bool,
 }
@@ -698,6 +1469,12 @@ struct FakeSubscription {
 impl Subscription for FakeSubscription {
     fn changes(&self) -> &Receiver<()> {
         &self.rx
+    }
+    fn bodies(&self) -> &Receiver<String> {
+        &self.bodies
+    }
+    fn refused(&self) -> Option<Refused> {
+        self.log.lock().unwrap().refused
     }
     fn timeout(&self) -> Duration {
         self.timeout

@@ -1,9 +1,10 @@
 //! Grouping rooms: one room joins another, or leaves its group. Every refusal
 //! is made here, in plain words, before the speaker is asked to change anything.
 
+use super::connect::several_called;
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
-use crate::domain::player::is_tv;
+use crate::domain::player::{find_room, is_tv, Found};
 use crate::domain::Player;
 use crate::R;
 
@@ -22,13 +23,19 @@ pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
     if wanted.eq_ignore_ascii_case(me.room.trim()) {
         return Err(format!("{mine} can't join itself. Pick another room, for example one of: {}", list()).into());
     }
-    let Some(other) = others.iter().find(|p| p.room.eq_ignore_ascii_case(wanted)) else {
+    let pool: Vec<Player> = others.iter().map(|p| (*p).clone()).collect();
+    let other = match find_room(&pool, wanted) {
+        Found::One(p) => p,
+        // the same name on two rooms: the address or id says which, as everywhere else
+        Found::Several(same) => return Err(several_called(wanted, &same)),
+        Found::Nobody => {
         return Err(if others.is_empty() {
             format!("there's no room called '{wanted}' here, and no other room to group {mine} with. Check that the other speakers are on and on the same Wi-Fi.")
         } else {
             format!("there's no room called '{wanted}' here. Rooms: {}", list())
         }
         .into());
+        }
     };
     let theirs = clean_text(&other.room);
     let cant_check = |_| -> Box<dyn std::error::Error + Send + Sync> {
@@ -87,7 +94,8 @@ pub fn ungroup(sp: &dyn Speaker) -> R<String> {
 }
 
 /// "A", "A and B", "A, B and C".
-fn names(list: &[String]) -> String {
+/// "Kitchen", "Kitchen and Den", "Kitchen, Den and Bath".
+pub fn names(list: &[String]) -> String {
     let list: Vec<String> = list.iter().map(|n| clean_text(n)).collect();
     match list.split_last() {
         None => String::new(),
@@ -119,6 +127,18 @@ mod tests {
 
     fn err(r: R<String>) -> String {
         r.unwrap_err().to_string()
+    }
+
+    #[test]
+    fn two_rooms_with_the_asked_for_name_are_not_picked_by_luck() {
+        let sp = on_music();
+        let mut all = rooms();
+        all.push(Player { address: "192.0.2.77".into(), uuid: "RINCON_K2".into(), room: "kitchen".into() });
+        let e = group(&sp, &all, "KITCHEN").unwrap_err();
+        assert_eq!(crate::app::coded::code_of(&*e), crate::app::coded::Code::DuplicateRoom);
+        assert!(e.to_string().contains("--room <address or id>") && e.to_string().contains("RINCON_K2") && e.to_string().contains("RINCON_K"), "{e}");
+        assert!(sp.grouped_with().unwrap().is_empty(), "nobody joined");
+        assert!(group(&sp, &all, "RINCON_K2").is_ok(), "an id says which");
     }
 
     #[test]

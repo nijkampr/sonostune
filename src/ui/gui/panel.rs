@@ -8,8 +8,9 @@
 //! hardware the speaker doesn't have are left out.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -18,19 +19,30 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, RichText};
 
 use super::alarms::Alarms;
+use super::favourites::Favourites;
+use super::music::Music;
+use super::queue::QueuePanel;
 use super::strip::Strip;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
+use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
+use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
-use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
+use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
+use crate::app::auto::{self, Channel, Ending, Handle};
+use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
+use crate::adapters::web::WebLinks;
 use crate::app::play::play_file;
+use crate::app::web;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
-use crate::app::ports::{Served, Speaker};
+use crate::app::queue::{self, Mode, QueuePlayer};
+use crate::app::ports::{Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
+use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 pub enum Leave {
@@ -44,8 +56,15 @@ enum Cmd {
     Save(String),
     Undo,
     Play(PathBuf),
+    /// A web link: a radio stream, an audio file on the internet, or a playlist holding one.
+    PlayLink(String),
     /// A folder or a playlist file, one track after another.
     PlayList(PathBuf),
+    /// A folder or playlist into the speaker's own queue. The flag says the
+    /// person already agreed to replace what is in it.
+    Queue(PathBuf, Mode, bool),
+    /// Stop serving the lists in the speaker's queue. The music is left alone.
+    StopSharing,
     NextTrack,
     PreviousTrack,
     /// Join the room with this name.
@@ -53,11 +72,104 @@ enum Cmd {
     Ungroup,
 }
 
+/// Replacing the queue needs a yes first; this is what the dialog shows.
+struct QueueAsk {
+    path: PathBuf,
+    notice: String,
+}
+
+/// What the window does with a request to close it (the close button, Cmd-W, a signal).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Close {
+    /// Nothing of ours is changing the speaker, or the person said to close anyway: close.
+    Now,
+    /// A measurement runs: stop it, put everything back, and close when that is done.
+    StopMeasuring,
+    /// Automatic profiles changed the sound: put it back, with the window still open, then close.
+    WaitForSound,
+    /// Closing was already asked and the speaker is not back yet: ask whether to close anyway.
+    AskToQuit,
+}
+
+/// Measuring comes first: the loop is already out of the way while it runs. A second request, while the first
+/// is still waiting for the speaker, is the person getting impatient: that asks instead of waiting again.
+pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing: bool, quit_anyway: bool) -> Close {
+    if quit_anyway {
+        Close::Now
+    } else if measuring {
+        if stopping {
+            Close::AskToQuit
+        } else {
+            Close::StopMeasuring
+        }
+    } else if sound_pending {
+        if closing {
+            Close::AskToQuit
+        } else {
+            Close::WaitForSound
+        }
+    } else {
+        Close::Now
+    }
+}
+
+/// Said while the window waits for the sound to come back.
+pub const CLOSING: &str = "Putting the sound back, then this window closes. It can take a few seconds.";
+
+/// What to check by hand when the window closes before the speaker is back.
+fn check_by_hand(measuring: bool) -> &'static str {
+    if measuring {
+        "Check the volume, Trueplay and what was playing in the Sonos app."
+    } else {
+        "Check the volume, bass, treble and the other sound settings in the Sonos app."
+    }
+}
+
+/// The question for the person who asks to close twice while the speaker is being put back:
+/// `Some(true)` close anyway, `Some(false)` keep waiting.
+pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
+    let mut choice = None;
+    egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, ACCENT_DEEP)).corner_radius(2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(mono("the speaker isn't back yet").color(ACCENT));
+        ui.add(egui::Label::new(RichText::new(format!("Close anyway? {}", check_by_hand(measuring))).color(PAPER)).wrap());
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if toggle(ui, "keep waiting", false).clicked() {
+                choice = Some(false);
+            }
+            if toggle(ui, "close anyway", false).clicked() {
+                choice = Some(true);
+            }
+        });
+    });
+    ui.add_space(6.0);
+    choice
+}
+
+/// The person chose to close with the speaker not back: nothing waits any more, and the terminal says what to check.
+pub fn close_anyway(ctx: &egui::Context, measuring: bool) {
+    QUIT_ANYWAY.store(true, Ordering::SeqCst);
+    let _ = writeln!(std::io::stderr(), "sonostune closed before the speaker was back. {}", check_by_hand(measuring));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+}
+
+/// Did the person choose to close anyway?
+pub fn quit_anyway() -> bool {
+    QUIT_ANYWAY.load(Ordering::SeqCst)
+}
+
 pub struct Session {
     pub sp: Arc<UpnpSpeaker>,
     state: Option<State>,
     /// Why the last read failed, while it keeps failing.
     lost: Option<String>,
+    /// The thread that reads the speaker, or the one that runs the commands, ended: it crashed.
+    broken: bool,
+    /// The window was asked to close while automatic profiles had the sound changed: it waits for them.
+    closing: bool,
+    /// Closing was asked twice while the speaker is not back: the window asks whether to close anyway.
+    quit_asked: bool,
     state_rx: Receiver<Result<State, String>>,
     status_rx: Receiver<Result<String, String>>,
     /// Every room on the network, for the join menu.
@@ -67,9 +179,17 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     /// A folder or playlist is playing: the track buttons show.
     listing: Arc<AtomicBool>,
+    /// How many lists are being served for the speaker's queue right now.
+    sharing: Arc<AtomicUsize>,
+    /// The worker asks here before it replaces a queue; the dialog answers with a command.
+    ask_rx: Receiver<QueueAsk>,
+    asking: Option<QueueAsk>,
     status: Option<Status>,
     strip: Strip,
     alarms: Alarms,
+    favourites: Favourites,
+    music: Music,
+    queue_panel: QueuePanel,
     /// The speaker's notices: while it lives, the readers wake on them.
     live: Live,
     /// What `live` said, until the status line has room for it.
@@ -88,14 +208,62 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The web link being typed in the footer.
+    link: String,
+    /// The rules for switching profiles by themselves, and the form for a new one.
+    auto_file: AutoFile,
+    auto_trigger: Trigger,
+    auto_from: String,
+    auto_to: String,
+    auto_profile: String,
+    /// Switches profiles by itself while the window is open; stopping it puts the sound back.
+    autopilot: Option<Handle>,
+    /// Another sonostune runs the loop for this room: this window shows its switch as off and
+    /// doesn't try again until the switch is pressed. The switch in the file is left alone.
+    auto_refused: bool,
+    /// A loop that was switched off and is still putting the sound back on its own thread.
+    retiring: Option<Ending>,
+    auto_say: Sender<Result<String, String>>,
+    auto_store: FileStore,
+    /// Of the rules file when we last read it, and when we last looked.
+    auto_version: u64,
+    auto_checked: Instant,
     scroll: Option<f32>,
     #[cfg(feature = "measure")]
     room: super::room::Room,
 }
 
+/// The loop of a room we left: the next window waits for it to finish putting the sound back.
+static LAST_LOOP: std::sync::Mutex<Option<Ending>> = std::sync::Mutex::new(None);
+
+/// "Close anyway" was chosen: nothing waits for the speaker any more, anywhere.
+static QUIT_ANYWAY: AtomicBool = AtomicBool::new(false);
+
+/// Is the loop of a room we left still putting the sound back?
+pub fn last_loop_pending() -> bool {
+    LAST_LOOP.lock().is_ok_and(|l| l.as_ref().is_some_and(|e| !e.is_done()))
+}
+
+/// The last chance: wait up to `wait` for the loop of a room we left, unless the person said to close anyway.
+pub fn wait_last_loop(wait: Duration) {
+    if QUIT_ANYWAY.load(Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(l) = LAST_LOOP.lock() {
+        if let Some(e) = l.as_ref() {
+            e.wait(wait);
+        }
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // the window stays free: the loop puts the sound back on its own thread
+        let leaving = self.autopilot.take().map(|h| Ending::new(h.release())).or_else(|| self.retiring.take());
+        if let (Some(rx), Ok(mut last)) = (leaving, LAST_LOOP.lock()) {
+            *last = Some(rx);
+        }
     }
 }
 
@@ -105,12 +273,26 @@ impl Session {
         let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
+        let favourites = Favourites::start(ctx, sp.clone());
+        let music = Music::start(ctx, sp.clone());
+        let queue_panel = QueuePanel::start(ctx, sp.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let listing = Arc::new(AtomicBool::new(false));
+        let sharing = Arc::new(AtomicUsize::new(0));
+        let (ask_tx, ask_rx) = channel::<QueueAsk>();
         let (state_tx, state_rx) = channel();
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
+        let auto_say = status_tx.clone();
+        // nothing runs, and nothing is said, for someone who never switched it on
+        // a loop from the room we just left may still be putting its sound back: wait for it first
+        let after = LAST_LOOP.lock().ok().and_then(|mut l| l.take());
+        let (autopilot, retiring) = if FileStore::open().load_auto().is_ok_and(|f| f.on) {
+            (launch_autopilot(&sp, &live, &auto_say, ctx, after.map(Ending::into_receiver)), None)
+        } else {
+            (None, after)
+        };
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
@@ -148,16 +330,21 @@ impl Session {
             });
         }
         {
-            let (sp, ctx, listing) = (sp.clone(), ctx.clone(), listing.clone());
+            let (sp, ctx, listing, sharing) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone());
             thread::spawn(move || {
                 let store = FileStore::open();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
                 // the list that is playing, asked about once a second
                 let mut list: Option<ListPlayer> = None;
+                // lists in the speaker's queue that we keep serving; each is asked about once a second too
+                // each with the room it was sent to: the one that leads the group, when the room we picked is a member
+                let mut queues: Vec<(QueuePlayer, Arc<UpnpSpeaker>)> = Vec::new();
+                // the room the list plays on, which is watched and stopped
+                let mut list_sp = sp.clone();
                 let mut asked = Instant::now();
                 loop {
-                    let cmd = if list.is_some() {
+                    let cmd = if list.is_some() || !queues.is_empty() {
                         match cmd_rx.recv_timeout(Duration::from_millis(500)) {
                             Ok(c) => Some(c),
                             Err(RecvTimeoutError::Timeout) => None,
@@ -173,9 +360,10 @@ impl Session {
                         if asked.elapsed() >= Duration::from_secs(1) {
                             asked = Instant::now();
                             if let Some(l) = list.as_mut() {
-                                let step = l.poll(&*sp, &LocalServer, Instant::now());
+                                let step = l.poll(&*list_sp, &LocalServer, Instant::now());
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                             }
+                            poll_queues(&mut queues, &sharing, &status_tx, &ctx);
                         }
                         continue;
                     };
@@ -186,19 +374,51 @@ impl Session {
                             listing.store(false, Ordering::SeqCst);
                             let started = playlist::load(&path, None).and_then(|found| {
                                 let left = found.left_out();
-                                ListPlayer::start(&*sp, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left))
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                                ListPlayer::start(&*lead, &LocalServer, found.tracks, Instant::now()).map(|(l, first)| (l, first, left, lead, together))
                             });
-                            started.map(|(l, first, left)| {
-                                list = Some(l);
+                            started.map(|(l, first, left, lead, together)| {
+                                (list, list_sp) = (Some(l), lead);
                                 listing.store(true, Ordering::SeqCst);
                                 asked = Instant::now();
-                                [first.say(), left].into_iter().flatten().collect::<Vec<_>>().join(". ")
+                                [first.say(), left, together].into_iter().flatten().collect::<Vec<_>>().join(". ")
                             })
+                        }
+                        Cmd::Queue(path, mode, agreed) => playlist::load(&path, None)
+                            .and_then(|found| {
+                                let (lead, who) = direct(&sp)?;
+                                let together = who.queue().or_else(|| who.playing(&path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+                                if mode == Mode::Replace && !agreed {
+                                    if let Some(replacing) = queue::prepare(&*lead, mode, false)? {
+                                        let _ = ask_tx.send(QueueAsk { path: path.clone(), notice: replacing.notice() });
+                                        return Ok(None);
+                                    }
+                                }
+                                let left = found.left_out();
+                                let q = queue::load(&*lead, &LocalServer, &FileTags, &found.tracks, mode)?;
+                                let said = q.started();
+                                if mode == Mode::Replace {
+                                    // the queue is ours now: what played before is gone, and so are the old lists
+                                    (serving, list, queues) = (None, None, Vec::new());
+                                    listing.store(false, Ordering::SeqCst);
+                                }
+                                queues.push((q, lead));
+                                sharing.store(queues.len(), Ordering::SeqCst);
+                                asked = Instant::now();
+                                Ok(Some([Some(said), together, left, Some("Sharing your songs while this window is open.".into())].into_iter().flatten().collect::<Vec<_>>().join(" ")))
+                            })
+                            .map(Option::unwrap_or_default),
+                        Cmd::StopSharing => {
+                            let said = queues.iter_mut().map(|(q, _)| q.stop_sharing()).next();
+                            queues.clear();
+                            sharing.store(0, Ordering::SeqCst);
+                            Ok(said.unwrap_or_default())
                         }
                         Cmd::NextTrack | Cmd::PreviousTrack => match list.as_mut() {
                             Some(l) => {
                                 let now = Instant::now();
-                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*sp, &LocalServer, now) } else { l.previous(&*sp, &LocalServer, now) };
+                                let step = if matches!(cmd, Cmd::NextTrack) { l.next(&*list_sp, &LocalServer, now) } else { l.previous(&*list_sp, &LocalServer, now) };
                                 asked = Instant::now();
                                 finish_step(step, &mut list, &listing, &status_tx, &ctx);
                                 continue;
@@ -213,11 +433,23 @@ impl Session {
                             .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.".into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
-                        Cmd::Play(path) => play_file(&*sp, &LocalServer, &path).map(|served| {
-                            list = None;
-                            listing.store(false, Ordering::SeqCst);
-                            serving = Some(served);
-                            format!("playing {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
+                        Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
+                            direct(&sp).and_then(|(lead, who)| {
+                                web::start(&*lead, &ready)?;
+                                // the speaker takes it from the internet now: nothing of ours is served for it
+                                (serving, list) = (None, None);
+                                listing.store(false, Ordering::SeqCst);
+                                Ok(who.playing(&ready.title).unwrap_or_else(|| format!("playing {}", ready.title)))
+                            })
+                        }),
+                        Cmd::Play(path) => direct(&sp).and_then(|(lead, who)| {
+                            play_file(&*lead, &LocalServer, &path).map(|served| {
+                                list = None;
+                                listing.store(false, Ordering::SeqCst);
+                                serving = Some(served);
+                                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                who.playing(&name).unwrap_or_else(|| format!("playing {name}"))
+                            })
                         }),
                     };
                     let _ = status_tx.send(res.map_err(|e| e.to_string()));
@@ -231,6 +463,9 @@ impl Session {
             sp,
             state: None,
             lost: None,
+            broken: false,
+            closing: false,
+            quit_asked: false,
             state_rx,
             status_rx,
             rooms_rx,
@@ -238,9 +473,15 @@ impl Session {
             cmd_tx,
             stop,
             listing,
+            sharing,
+            ask_rx,
+            asking: None,
             status: None,
             strip,
             alarms,
+            favourites,
+            music,
+            queue_panel,
             live,
             live_note: None,
             strip_said: None,
@@ -251,6 +492,19 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            link: String::new(),
+            auto_file: FileStore::open().load_auto().unwrap_or_default(),
+            auto_version: FileStore::open().auto_version(),
+            auto_checked: Instant::now(),
+            auto_store: FileStore::open(),
+            auto_say,
+            auto_trigger: Trigger::Tv,
+            auto_from: String::new(),
+            auto_to: String::new(),
+            auto_profile: String::new(),
+            autopilot,
+            auto_refused: false,
+            retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             #[cfg(feature = "measure")]
             room: super::room::Room::load(),
@@ -268,11 +522,92 @@ impl Session {
         false
     }
 
-    pub fn stop_measuring_then_close(&mut self) {
-        #[cfg(feature = "measure")]
-        self.room.stop(true);
+    /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
+    fn sound_pending(&self) -> bool {
+        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done())
     }
 
+    /// A measurement was told to stop and has not finished putting things back.
+    fn stopping(&self) -> bool {
+        #[cfg(feature = "measure")]
+        return self.room.stopping();
+        #[cfg(not(feature = "measure"))]
+        false
+    }
+
+    /// The window was asked to close. True when it must stay open for now (the caller sends CancelClose):
+    /// the window closes by itself once the speaker is back the way it was.
+    pub fn close_requested(&mut self, ctx: &egui::Context) -> bool {
+        let stopping = self.stopping();
+        match close_plan(self.measuring(), stopping, self.sound_pending(), self.closing, QUIT_ANYWAY.load(Ordering::SeqCst)) {
+            Close::Now => false,
+            Close::AskToQuit => {
+                self.quit_asked = true;
+                true
+            }
+            Close::StopMeasuring => {
+                #[cfg(feature = "measure")]
+                self.room.stop(true);
+                true
+            }
+            Close::WaitForSound => {
+                self.closing = true;
+                if let Some(h) = &self.autopilot {
+                    h.stop();
+                }
+                ctx.request_repaint_after(Duration::from_millis(200));
+                true
+            }
+        }
+    }
+
+    /// Runs on every pass, also while the window is hidden (when `ui` doesn't): a measurement that ends
+    /// and a window waiting to close must not wait for someone to look at it.
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        #[cfg(feature = "measure")]
+        if let Some(m) = self.room.drain(ctx) {
+            self.status = Some(Status::action(m));
+        }
+        // the question is about a wait that is over now (the stop finished, or the sound is back)
+        if !self.closing && !self.stopping() {
+            self.quit_asked = false;
+        }
+        if self.closing {
+            if self.sound_pending() {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            } else {
+                self.closing = false;
+                self.quit_asked = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    /// The last chance, when the process is on its way out without a close request (Cmd-Q on a Mac):
+    /// stop what changes the speaker and wait, longer than anywhere else, until it is back.
+    pub fn shut_down(&mut self) {
+        if QUIT_ANYWAY.load(Ordering::SeqCst) {
+            return;
+        }
+        #[cfg(feature = "measure")]
+        self.room.stop_and_wait(auto::PUT_BACK_WAIT);
+        if let Some(h) = &self.autopilot {
+            h.finish_within(auto::PUT_BACK_WAIT);
+        }
+        if let Some(r) = &self.retiring {
+            r.wait(auto::PUT_BACK_WAIT);
+        }
+    }
+
+    /// The choice shown when closing is asked a second time: keep waiting, or close with the speaker not back.
+    fn quit_dialog(&mut self, ui: &mut egui::Ui) {
+        let measuring = self.measuring();
+        match quit_dialog(ui, measuring) {
+            Some(true) => close_anyway(ui.ctx(), measuring),
+            Some(false) => self.quit_asked = false,
+            None => {}
+        }
+    }
     fn edit(&mut self, s: Setting, v: Value) {
         let now = Instant::now();
         self.last_edit = now;
@@ -289,7 +624,7 @@ impl Session {
             if let Some((v, _)) = self.pending.remove(&s) {
                 let undoable = starts_burst(self.last_sent, now);
                 self.last_sent = Some(now);
-                let _ = self.cmd_tx.send(Cmd::Set(s, v, undoable));
+                self.broken |= self.cmd_tx.send(Cmd::Set(s, v, undoable)).is_err();
             }
         }
         if !self.pending.is_empty() {
@@ -300,20 +635,26 @@ impl Session {
 
     fn send(&mut self, cmd: Cmd) {
         self.last_sent = None; // these keep their own undo step; the next change starts fresh
-        let _ = self.cmd_tx.send(cmd);
+        self.broken |= self.cmd_tx.send(cmd).is_err();
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
         let ctx = ui.ctx().clone();
         let mut fresh = false;
-        while let Ok(r) = self.state_rx.try_recv() {
-            match r {
-                Ok(st) => {
+        loop {
+            match self.state_rx.try_recv() {
+                Ok(Ok(st)) => {
                     self.state = Some(st);
                     self.lost = None;
                     fresh = true;
                 }
-                Err(e) => self.lost = Some(e),
+                Ok(Err(e)) => self.lost = Some(e),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                // the reading thread is the only one that sends: it ended, so it crashed
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.broken = true;
+                    break;
+                }
             }
         }
         while let Ok(list) = self.rooms_rx.try_recv() {
@@ -329,6 +670,15 @@ impl Session {
         for m in self.alarms.drain() {
             self.status = Some(Status::action(m));
         }
+        for m in self.favourites.drain() {
+            self.status = Some(Status::action(m));
+        }
+        for m in self.music.drain() {
+            self.status = Some(Status::action(m));
+        }
+        for m in self.queue_panel.drain() {
+            self.status = Some(Status::action(m));
+        }
         // a calm line, and never over what someone just did
         if let Some(m) = self.live.note() {
             self.live_note = Some(m);
@@ -339,11 +689,6 @@ impl Session {
             }
         }
         self.strip_problem();
-        #[cfg(feature = "measure")]
-        if let Some(m) = self.room.drain(&ctx) {
-            self.status = Some(Status::action(m));
-        }
-
         let first = fresh && !self.synced;
         let quiet = self.pending.is_empty()
             && !ctx.input(|i| i.pointer.any_down())
@@ -355,10 +700,17 @@ impl Session {
             }
         }
 
+        while let Ok(ask) = self.ask_rx.try_recv() {
+            self.asking = Some(ask);
+        }
+        self.replace_dialog(&ctx);
+
         let busy = self.measuring();
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
-            if busy {
+            if self.closing {
+                // the speaker is being put back: nothing new starts
+            } else if busy {
                 self.status = Some(Status::action(Err("measuring right now; drop the file again when the noise stops".into())));
             } else if is_list(&path) {
                 self.send(Cmd::PlayList(path));
@@ -373,8 +725,23 @@ impl Session {
             area = area.vertical_scroll_offset(y);
         }
         area.show(ui, |ui| {
-            if self.header(ui, busy) {
+            if self.header(ui, busy || self.closing) {
                 leave = Some(Leave::SwitchRoom);
+            }
+            if self.closing {
+                ui.label(RichText::new(CLOSING).color(ACCENT));
+                ui.add_space(6.0);
+            }
+            if self.quit_asked && (self.closing || self.measuring()) {
+                self.quit_dialog(ui);
+            }
+            if self.broken {
+                ui.label(RichText::new(super::WORKER_GONE).color(PAPER));
+                ui.add_space(6.0);
+            }
+            // nothing else may be touched while the speaker is being put back
+            if self.closing {
+                ui.disable();
             }
             if let Some(e) = &self.lost {
                 ui.label(
@@ -400,6 +767,10 @@ impl Session {
                 self.eq(ui);
                 self.modes(ui);
                 self.profiles(ui);
+                self.automatic(ui);
+                self.favourites.ui(ui);
+                self.music.ui(ui);
+                self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
                     self.status = Some(Status::action(m));
                 }
@@ -408,9 +779,14 @@ impl Session {
             if let Some(st) = &self.state {
                 self.room.ui(ui, &self.sp, st);
             }
+            #[cfg(feature = "measure")]
+            if self.room.take_wanted() {
+                self.start_measuring(&ctx);
+            }
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
 
+        self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
     }
@@ -669,6 +1045,180 @@ impl Session {
         });
     }
 
+    /// Read the rules again when the file changed (looking once a second), and run the loop
+    /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
+    fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
+        // a measurement owns the room: the loop starts again once it is over
+        if self.measuring() || self.closing || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        self.auto_checked = Instant::now();
+        let version = self.auto_store.auto_version();
+        if force || version != self.auto_version {
+            self.auto_version = version;
+            self.auto_file = self.auto_store.load_auto().unwrap_or_default();
+        }
+        // another sonostune runs the loop for this room: say so (the loop did) and leave the switch off
+        if self.autopilot.as_ref().is_some_and(|h| h.refused()) {
+            self.auto_refused = true;
+            self.autopilot = None;
+        }
+        // the old loop is still putting the sound back: wait for it before a new one switches anything
+        if let Some(r) = &self.retiring {
+            if r.is_done() {
+                self.retiring = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(250));
+                return;
+            }
+        }
+        match (self.auto_file.on, self.autopilot.is_some()) {
+            (false, false) => self.auto_refused = false,
+            (true, false) if self.auto_refused => {}
+            (true, false) => self.autopilot = launch_autopilot(&self.sp, &self.live, &self.auto_say, ctx, None),
+            (false, true) => {
+                if let Some(h) = self.autopilot.take() {
+                    // the loop puts the sound back on its own thread; the window stays free
+                    if h.switched() {
+                        self.status = Some(Status::action(Ok("Putting the sound back...".into())));
+                    }
+                    self.retiring = Some(Ending::new(h.release()));
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// "play the noise": stop our own automatic loop (it puts the sound back as it ends), and let the
+    /// measurement take the room once that is done. The loop starts again after the measurement.
+    #[cfg(feature = "measure")]
+    fn start_measuring(&mut self, ctx: &egui::Context) {
+        let ending = match self.autopilot.take() {
+            Some(h) => {
+                if h.switched() {
+                    self.status = Some(Status::action(Ok("Putting the sound back before measuring...".into())));
+                }
+                Some(h.release())
+            }
+            None => self.retiring.take().map(Ending::into_receiver),
+        };
+        self.room.start(ctx, &self.sp, ending);
+    }
+
+    fn automatic(&mut self, ui: &mut egui::Ui) {
+        section(ui, "automatic profiles", Some(mono("only while sonostune is open")));
+        let caps = self.mirror.caps;
+        let mut result: Option<crate::R<String>> = None;
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().cloned());
+        if self.auto_profile.is_empty() {
+            self.auto_profile = names[0].clone();
+        }
+        let on = self.auto_file.on && !self.auto_refused;
+        ui.horizontal_wrapped(|ui| {
+            if toggle(ui, if on { "on" } else { "off" }, on)
+                .on_hover_text("Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.")
+                .clicked()
+            {
+                // pressing it is a new try, here
+                self.auto_refused = false;
+                result = Some(auto::set_switch(&self.auto_store, !on));
+            }
+            ui.label(mono(if on { "following the rules" } else { "not switching" }));
+        });
+        if self.auto_file.rules.is_empty() {
+            ui.label(RichText::new("No rules yet. Pick what to listen to, a profile, and press add.").color(PAPER));
+        }
+        let mut remove = None;
+        for (i, r) in self.auto_file.rules.iter().enumerate() {
+            let never = r.not_applicable(&caps);
+            ui.horizontal_wrapped(|ui| {
+                let text = RichText::new(format!("{}. {}", i + 1, r.says())).color(if never.is_some() { MUTED } else { PAPER });
+                ui.label(text);
+                if let Some(why) = never {
+                    ui.label(mono("never fires")).on_hover_text(why);
+                }
+                if toggle(ui, "remove", false).clicked() {
+                    remove = Some((i + 1).to_string());
+                }
+            });
+        }
+        if let Some(n) = remove {
+            result = Some(auto::remove(&self.auto_store, &n));
+        }
+        // only what this speaker has: no TV choice without a TV input, no line-in without one
+        let options: Vec<Trigger> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any]
+            .into_iter()
+            .filter(|t| match t {
+                Trigger::Tv => caps.tv,
+                Trigger::LineIn => caps.line_in,
+                _ => true,
+            })
+            .collect();
+        if !options.contains(&self.auto_trigger) {
+            self.auto_trigger = Trigger::Music;
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("when"));
+            for t in &options {
+                if toggle(ui, t.word(), self.auto_trigger == *t).clicked() {
+                    self.auto_trigger = *t;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(mono("between"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("22:00").desired_width(54.0));
+            ui.label(mono("and"));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("07:00").desired_width(54.0));
+            ui.label(mono("(both, or leave empty)"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono("use"));
+            for n in &names {
+                if toggle(ui, n, self.auto_profile == *n).clicked() {
+                    self.auto_profile = n.clone();
+                }
+            }
+        });
+        if toggle(ui, "add rule", false).on_hover_text("Rules are tried from the top. The first that fits wins.").clicked() {
+            result = Some(auto::add_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
+            if result.as_ref().is_some_and(|r| r.is_ok()) {
+                self.auto_from.clear();
+                self.auto_to.clear();
+            }
+        }
+        if let Some(r) = result {
+            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
+            self.sync_auto(ui.ctx(), true);
+        }
+    }
+
+    /// The question before a queue is replaced: the old one can't be put back.
+    fn replace_dialog(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &self.asking else { return };
+        let mut answer = None;
+        egui::Window::new("Replace the queue?").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("{} The queue can't be put back afterwards.", ask.notice));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if toggle(ui, "replace it", false).clicked() {
+                    answer = Some(true);
+                }
+                if toggle(ui, "cancel", false).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = answer {
+            if let Some(ask) = self.asking.take().filter(|_| yes) {
+                self.send(Cmd::Queue(ask.path, Mode::Replace, true));
+            }
+        }
+    }
+
     fn footer(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.0);
         hairline(ui);
@@ -696,6 +1246,44 @@ impl Session {
                 ui.label(mono("or drop a file, folder or playlist"));
             }
         });
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.link)
+                    .hint_text("paste a radio stream or audio link (http:// or https://)")
+                    .desired_width((ui.available_width() - 110.0).max(120.0)),
+            );
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if toggle(ui, "play link", false).on_hover_text("Play a web radio stream or an audio link on this speaker. The speaker plays it from the internet.").clicked() || entered {
+                // an empty box is answered by the same sentence the command line gives
+                let text = self.link.trim().to_string();
+                if self.measuring() {
+                    self.status = Some(Status::action(Err("measuring right now; play the link when the noise stops".into())));
+                } else {
+                    self.send(Cmd::PlayLink(text));
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if toggle(ui, "queue a folder", false).on_hover_text("Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.send(Cmd::Queue(path, Mode::Replace, false));
+                }
+            }
+            if toggle(ui, "add a folder to the queue", false).on_hover_text("Put every song in a folder at the end of the speaker's queue. What plays now carries on.").clicked() {
+                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                    self.send(Cmd::Queue(path, Mode::Add, false));
+                }
+            }
+        });
+        if self.sharing.load(Ordering::SeqCst) > 0 {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(mono("sharing your songs for the queue: keep this window open"));
+                if toggle(ui, "stop sharing", false).on_hover_text("Stop sharing your songs with the speaker. What plays carries on, but the songs in the queue won't play.").clicked() {
+                    self.send(Cmd::StopSharing);
+                }
+            });
+        }
         if self.listing.load(Ordering::SeqCst) {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -710,6 +1298,34 @@ impl Session {
         ui.add_space(6.0);
         super::status_line(ui, &self.status);
     }
+}
+
+/// The speaker to ask to play something directly: the room that leads the
+/// group when `sp` plays together with others (asking a member would take it
+/// out of the group), else `sp` itself. With who plays, for the line to say.
+pub(super) fn direct(sp: &Arc<UpnpSpeaker>) -> crate::R<(Arc<UpnpSpeaker>, Lead)> {
+    let (lead, who) = leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?;
+    Ok(if lead.player() == sp.player() { (sp.clone(), who) } else { (Arc::new(lead), who) })
+}
+
+/// Ask each list in the speaker's queue what it sees; one that is over is dropped (and stops being served).
+fn poll_queues(queues: &mut Vec<(QueuePlayer, Arc<UpnpSpeaker>)>, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
+    let mut said = Vec::new();
+    queues.retain_mut(|(q, sp)| match q.poll(&**sp) {
+        Ok(step) => {
+            said.extend(q.say(&step).map(Ok));
+            !step.is_over()
+        }
+        Err(e) => {
+            said.push(Err(e.to_string()));
+            false
+        }
+    });
+    sharing.store(queues.len(), Ordering::SeqCst);
+    for m in said {
+        let _ = status.send(m);
+    }
+    ctx.request_repaint();
 }
 
 /// Report what a list did; when it is over, drop it and hide the track buttons.
@@ -732,6 +1348,24 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
         let _ = status.send(m);
         ctx.request_repaint();
     }
+}
+
+/// The loop that switches profiles, if the switch is on.
+fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
+    let (wake_tx, wake_rx) = channel::<()>();
+    live.wake_on(wake_tx);
+    let (say, ctx) = (say.clone(), ctx.clone());
+    Handle::start_when_on(
+        sp.clone(),
+        Arc::new(FileStore::open()),
+        Box::new(Channel::new(wake_rx, live.pace())),
+        Arc::new(LocalWall::new()),
+        Box::new(move |m| {
+            let _ = say.send(Ok(m));
+            ctx.request_repaint();
+        }),
+        after,
+    )
 }
 
 fn saved_profiles() -> Vec<String> {
@@ -764,6 +1398,58 @@ fn signed(v: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_stops_a_measurement_first_then_waits_for_the_sound_and_only_then_closes() {
+        // (measuring, stopping, sound_pending, closing, quit_anyway)
+        assert_eq!(close_plan(true, false, true, false, false), Close::StopMeasuring, "measuring: stop it, the window closes when it has put things back");
+        assert_eq!(close_plan(true, false, false, false, false), Close::StopMeasuring);
+        assert_eq!(close_plan(false, false, true, false, false), Close::WaitForSound, "automatic profiles still have the sound changed");
+        assert_eq!(close_plan(false, false, false, false, false), Close::Now);
+    }
+
+    #[test]
+    fn asking_twice_while_the_speaker_is_not_back_asks_whether_to_close_anyway() {
+        assert_eq!(close_plan(true, true, false, false, false), Close::AskToQuit, "stopping a measurement takes long");
+        assert_eq!(close_plan(false, false, true, true, false), Close::AskToQuit, "waiting for the sound takes long");
+        assert_eq!(close_plan(false, false, false, true, false), Close::Now, "it came back in the meantime");
+        for (m, st, p, c) in [(true, true, true, true), (false, false, true, true), (true, false, false, false)] {
+            assert_eq!(close_plan(m, st, p, c, true), Close::Now, "the person chose to close anyway");
+        }
+        assert!(check_by_hand(true).contains("Trueplay") && check_by_hand(false).contains("bass"));
+    }
+
+    #[test]
+    fn the_last_loop_of_a_room_we_left_is_waited_for_until_it_is_back() {
+        let (tx, rx) = channel::<()>();
+        *LAST_LOOP.lock().unwrap() = Some(Ending::new(rx));
+        assert!(last_loop_pending(), "still putting the sound back");
+        tx.send(()).unwrap();
+        drop(tx);
+        assert!(!last_loop_pending(), "back");
+        assert!(!last_loop_pending(), "and it stays back");
+        let (_keep, rx) = channel::<()>();
+        *LAST_LOOP.lock().unwrap() = Some(Ending::new(rx));
+        assert!(last_loop_pending());
+        let t = Instant::now();
+        wait_last_loop(Duration::from_millis(100));
+        assert!(t.elapsed() >= Duration::from_millis(100) && last_loop_pending(), "gives up at the limit");
+        *LAST_LOOP.lock().unwrap() = None;
+        assert!(!last_loop_pending());
+    }
+
+    #[test]
+    fn a_loop_that_ended_without_a_word_is_not_waited_for() {
+        let (tx, rx) = channel::<()>();
+        let e = Ending::new(rx);
+        assert!(!e.is_done(), "still running");
+        tx.send(()).unwrap();
+        assert!(e.is_done(), "said it is done");
+        assert!(e.is_done(), "and stays done once the message was taken, even with the sender still alive");
+        let (tx, rx) = channel::<()>();
+        drop(tx);
+        assert!(Ending::new(rx).is_done(), "crashed: nothing will ever come");
+    }
 
     #[test]
     fn changes_wait_for_the_control_to_go_quiet() {

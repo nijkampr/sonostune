@@ -1,4 +1,4 @@
-package io.github.nijkampr.sonostune;
+package nl.itsrene.tune;
 
 import com.google.androidgamesdk.GameActivity;
 

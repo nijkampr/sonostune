@@ -2,24 +2,59 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
-## Unreleased
+## 0.3.0 (2026-12-08)
+
+### Before you upgrade
+
+- **`yes | sonostune ...` no longer works.** When a command asks a question and nobody can answer (a script, cron), it now stops with an error and exit code 1. Add `--yes` (or `-y`) to say go ahead.
+- **`--room` no longer changes your default speaker.** It is for that one command. `sonostune use` changes the default.
+- **Undo is kept for each room.** The old shared undo step is ignored.
+- **A profile or an undo that only partly worked is an error.** It says what failed and exits 1, so a script no longer reads half a change as a success.
+- **`measure` without a keyboard needs `--yes`.** From a script or a scheduled job it refuses to start the noise without it.
+- **Building it yourself needs Rust 1.96 or newer.** The download needs nothing.
 
 ### New
 
-- **The window updates at once.** When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it right away. It still checks every 10 seconds to be safe. Your Mac may ask once whether sonostune may accept incoming connections. Saying no is fine: the window then checks every 2 seconds like before, and picks live updates up again by itself within a minute once you allow it.
-- **Play a folder or a playlist.** `sonostune play` now takes a folder (its songs and the folders inside it, in the order a person would sort them: "2 song" before "10 song") or a `.m3u` / `.m3u8` playlist file. It plays one track after another. Add `--shuffle` to mix the order once. On the command line, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C still stops it. If you pick something else in the Sonos app, the list stops and says so. Playlist lines that point to missing files, other file types or web addresses are left out, and we tell you how many.
-- **The window plays folders and playlists too.** Use "play a folder", or drop a folder or playlist on the window. While a list plays, "previous track" and "next track" buttons show.
-- **Compare two measurements.** `sonostune compare` shows what changed between your two newest measurements, for example before and after you moved the sofa. Give it two files to pick which ones, or add `--room-only` to compare the room itself (Trueplay off). It says in one sentence what got louder or quieter, and only counts a difference that is bigger than the measurements' own wobble (how much a measurement differs from itself when nothing changes). Measure from the same seat, with the microphone at the same spot, both times. Bands too quiet to judge are counted and said. It only reads saved files, so it never plays a sound. Measurements from 0.1.1 work too.
-- **Compare in the window.** In the measure section, pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
-- **Group and ungroup rooms.** `sonostune group Kitchen` makes the room you control play together with Kitchen, and `sonostune ungroup` takes it out of its group. Each command says what the group looks like afterwards. We refuse, and say why, when you name the room itself, a room that isn't there or a room you already play with. If a change fails, we say we aren't sure and tell you how the room is grouped now. Joining from the TV says the TV sound is off and how to get it back.
-- **Measuring a grouped room** now tells you to run `sonostune ungroup` or press **leave group**, instead of sending you to the Sonos app.
-- **Groups in the window.** The window shows who the room plays together with, has a **leave group** button, and a **join...** menu with the other rooms. The menu is hidden when there are no other rooms.
-- **A sleep timer.** `sonostune sleep 30m` stops the music after 30 minutes. Use `1h`, `1h30m` or `90` (minutes) for other lengths, `sonostune sleep` to see how much time is left and `sonostune sleep off` to cancel it. The longest is 23 hours and 59 minutes. In the window, the new sleep button under the track has a menu of 15, 30, 45, 60 and 90 minutes and Off, with the time left beside it. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app.
-- **Alarms.** `sonostune alarm` lists the speaker's alarms, in every room. `alarm add 07:30 --days weekdays --volume 20` adds one in this room that plays the Sonos chime and rings for up to an hour (`sonostune pause` stops it). `--days` takes once (the default), daily, weekdays, weekends or days like `mon,wed,fri`. `alarm on 14`, `alarm off 14` and `alarm remove 14` change one by its number. These are the speaker's own alarms, so the Sonos app shows the same ones, and an alarm made in the app keeps its music and settings when you turn it on or off here. Times are the speaker's own clock. The window has an **alarms** section with an on/off button for each alarm, **remove** (it asks once more) and a row to add one.
+- **Music from a NAS or media server.** A NAS is a storage box on your network, such as a Synology. `sonostune library` lists the music servers it finds. `sonostune library 1 Music/Beatles` looks inside one, and `--play` or `--add` puts an album or a song on the speaker. `--play` on an album replaces the queue (it asks first, `--yes` skips the question). `--add` puts it at the end and leaves what plays alone. Nothing to sign in to, and you can close sonostune afterwards. Video and pictures are left out. The window has a music server section with the same.
+- **Web radio and audio links.** `sonostune play http://radio.example:8000/jazz` starts a stream. It takes `https://` links, audio files on the internet and playlists (`.m3u`, `.m3u8`, `.pls`). We check the link first, and refuse a web page, a picture or a video. Old Shoutcast stations work too. The window has a box for a link. `https://` streams and Shoutcast stations haven't been tried on a real speaker yet.
+- **Play a folder or a playlist.** `sonostune play` takes a folder or a `.m3u` / `.m3u8` file and plays one track after another, with `--shuffle` to mix them. Type `n`, `p` or `q` and Enter for next, previous and stop. The window does the same.
+- **Put a folder in the speaker's own queue.** `play --queue` replaces the queue and plays from track 1. `--add` puts the songs at the end. The Sonos app then shows them. Replacing asks first. Keep sonostune running while it plays, because your songs stay on your computer.
+- **See and edit the queue.** `sonostune queue` lists it. `queue play 4`, `queue remove 4-6`, `queue move 5 to 2`, `queue clear` and `queue save Friday night` change it. If the queue changed in the Sonos app after you looked, we say so instead of removing the wrong track. The window has a queue section.
+- **Favourites and playlists.** `sonostune favourites` and `sonostune playlists` list the ones from your Sonos app, and `play --favourite "Radio 2"` or `play --playlist Friday` plays one. No Sonos account needed. The window has a favourites section.
+- **Alarms.** `sonostune alarm` lists the speaker's alarms. `alarm add 07:30 --days weekdays --volume 20` adds one with the Sonos chime. `alarm on 14`, `alarm off 14` and `alarm remove 14` change one. The Sonos app shows the same alarms. The window has an alarms section.
+- **A sleep timer.** `sonostune sleep 30m` stops the music after 30 minutes. `sonostune sleep` shows the time left and `sleep off` cancels it. The window has a sleep button.
+- **Group and ungroup rooms.** `sonostune group Kitchen` plays together with Kitchen, and `sonostune ungroup` leaves the group. The window shows the group, with a **leave group** button and a **join...** menu.
+- **Measure a grouped room.** `sonostune measure --ungroup` takes the room out of its group for the measurement and puts the group back afterwards. The window asks first. If a room can't be put back, we say which one and what to run.
+- **Compare two measurements.** `sonostune compare` shows what changed between your two newest measurements, for example before and after you moved the sofa. Give it two files to pick, or add `--room-only` to compare the room itself. A band only counts when the difference is bigger than the measurements' own wobble. Measure from the same seat both times. The window draws an older run next to the newest one.
+- **Switch profiles by themselves.** `sonostune auto add tv 22:00-07:00 Late` means: when the TV is on between those times, use the Late profile. `sonostune auto` runs the rules, `auto list` shows them and `auto remove 2` removes one. When the source goes away, or you stop, the sound is put back as it was. A hard kill or a power cut can't do that. Only one loop runs for a room, and a measurement never overlaps with it. The window has a section for this, off at the start.
+- **Pin your rooms.** `sonostune pin Kitchen` puts a room at the top of the list, and `unpin` takes it off. The window's room picker has a **pin** button.
+- **Output for scripts.** Add `--json` to `rooms`, `status`, `now`, `queue`, `favourites`, `playlists`, `alarm`, `auto list`, `sleep`, `compare` or a setting like `sonostune --json sub`, and it prints one line of JSON. Errors have a `code`, `message` and `what_to_do`. The README lists every field, and they won't change within version 1.
+- **Keep a copy of the room tuning (experimental).** `sonostune tuning save` saves what the speaker reports as its room tuning (what Trueplay made) in a dated file. `tuning show FILE` prints it, and `sonostune paths` shows the tuning folder. Nothing on the speaker changes, and nothing sends a file back. If the speaker sends no notice within 5 seconds, nothing is saved, and we say to allow incoming connections for sonostune (your firewall may be blocking them).
 
 ### Better
 
-- **Clearer messages for a measurement file that can't be read.** They now name the file and say what to do next. A file with something that isn't a number in it, or that is far too big, is refused instead of read.
+- **The window updates at once.** When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune. Your Mac may ask once whether sonostune may accept incoming connections. Saying no is fine: the window then checks every 2 seconds like before.
+- **Playing to a room in a group.** `play`, `say` and the queue commands go to the room that leads the group, so the whole group plays it and nobody leaves the group. `now`, `pause`, `resume`, `next`, `previous` and `seek` work from any room in the group. The window does the same. `say` now speaks in every room of the group.
+- **Safer on the network.** The file server only answers your speaker. Searching for speakers uses every network connection (a VPN no longer hides them), only trusts addresses on your own network and stops after about 10 seconds. Album art only comes from the speaker. Every request gives up after 10 seconds.
+- **Clearer help when a speaker can't be found.** Steps for Mac, Windows and Linux, including the firewall.
+- **Plainer messages with a next step.** Among them: a measurement file that can't be read, nothing to undo, a speaker with no TV input, a file that isn't there and a microphone format we can't read. `measure --secs` now says it takes 3 to 60 seconds.
+- **The microphone works in more sound formats** (8, 24 and 32-bit).
+- **The README** says which commands keep running and which return at once, and has Windows and Linux notes.
+
+### Fixed
+
+- **Two rooms with the same name.** `--room`, `use`, `pin` and `group` used to pick whichever answered first. Now they say there are two, list each one's address, and ask for one.
+- **A profile or an undo that only partly worked is an error.** It says what failed and exits 1.
+- **Undo problems are reported.** An undo file that can't be read is no longer shown as "nothing to undo".
+- **Your time zone is read by sonostune itself.** It used to start a helper program, which froze the window on Windows. If the system won't say, we tell you once and use UTC.
+- **Colours in the old Windows console** showed as odd codes. They are turned on properly now.
+- **Files saved in Notepad.** The invisible mark Notepad adds at the start of a file hid the first line of a profile or `auto.txt`. It is ignored now.
+- **No home folder.** Settings no longer land in the folder you were in. We say to set `SONOSTUNE_CONFIG`.
+- **The window puts the speaker back when it is told to stop.** Ctrl-C, closing the terminal and a normal stop signal now stop a measurement or an automatic switch properly and the sound goes back. Cmd-Q does it as a last chance.
+- **Closing the window waits as long as the speaker needs.** It used to give up after 4 seconds. If the speaker doesn't come back, close a second time and the window asks "The speaker isn't back yet. Close anyway?".
+- **A measurement tells you when something is not back.** If the volume, Trueplay, the source or the group could not be put back, the result says which one and how to set it right. The measurement is still saved.
+- **A crash in one part of the window no longer traps you.** The window says so and can be closed again.
+- **Odd measuring values are refused** before the speaker is touched, in plain words.
 
 ### Behind the scenes
 

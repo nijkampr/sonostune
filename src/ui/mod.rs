@@ -2,6 +2,7 @@
 //! same use cases in `app`.
 
 pub mod cli;
+pub mod json;
 #[cfg(feature = "gui")]
 pub mod gui;
 #[cfg(feature = "spectrum")]

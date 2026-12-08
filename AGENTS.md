@@ -8,10 +8,12 @@ Ports and adapters. Dependencies point inwards only.
 
 - `src/domain`: pure logic and maths, no I/O. Settings, players, the measurement maths (Welch, bands, the confidence interval).
 - `src/app`: use cases (`connect`, `control`, `play`, `measure`), the ports in `ports.rs`, and in-memory stand-ins in `fakes.rs`.
-- `src/adapters`: the real world. UPnP in `upnp/`, the settings folder (`store.rs`), the file server, the microphone.
-- `src/ui`: `cli.rs` (clap) and `gui/` (egui). No logic here beyond showing things and calling use cases.
+- `src/adapters`: the real world. UPnP in `upnp/`, the settings folder (`store.rs`), the file server, the microphone (`mic.rs`), the clock and time zone (`clock.rs`), the terminal's colours (`console.rs`), song tags, web links and album art.
+- `src/ui`: `cli.rs` (clap), `json.rs` (the `--json` output: small serde structs, the field names are a documented contract), `gui/` (egui) and `spectrum.rs` (the terminal spectrum). No logic here beyond showing things and calling use cases.
 
-Features: `gui` and `measure` are on by default, `spectrum` is optional. Code behind a feature must build with that feature off.
+Features: `gui`, `measure` and `tags` are on by default, `spectrum` is optional (it needs `tags`). Code behind a feature must build with that feature off.
+
+The oldest Rust version we build on is the `rust-version` in `Cargo.toml`; don't use newer language or library features without raising it.
 
 ## Checks before you call it done
 

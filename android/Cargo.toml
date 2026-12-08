@@ -15,5 +15,7 @@ crate-type = ["cdylib"]
 # no measuring yet (the microphone comes later); the window only
 sonostune = { path = "..", default-features = false, features = ["gui"] }
 android-activity = { version = "0.6", features = ["game-activity"] }
+# the screen reader bridge (TalkBack); same version as egui-winit, so there is one copy
+accesskit_winit = { version = "0.34.3", features = ["accesskit_android"] }
 android_logger = "0.15"
 log = "0.4"

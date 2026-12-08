@@ -40,7 +40,54 @@ pub fn act(sp: &dyn Speaker, ours: Option<&str>, action: Action) -> R<String> {
 /// the room follows another one, to name that room.
 pub fn act_with(sp: &dyn Speaker, ours: Option<&str>, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
     let playing = now(sp, ours)?;
-    if let Some(why) = refusal(&playing, action, rooms) {
+    press(sp, &playing, rooms, action)
+}
+
+/// Opens the speaker of another room.
+pub type Open<'a> = &'a dyn Fn(Player) -> Box<dyn Speaker>;
+/// How the addresses of our own file server start, as this speaker sees them.
+pub type Ours<'a> = &'a dyn Fn(&dyn Speaker) -> Option<String>;
+
+/// The speaker of the room that `sp` plays together with, when what `sp` shows
+/// says it follows one. The room is looked up in the layout `sp` reports, then
+/// in `rooms`. None when it isn't following, or the room can't be found.
+fn leader_of(sp: &dyn Speaker, n: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>, open: Open) -> Option<Box<dyn Speaker>> {
+    let Source::Following(id) = &n.source else { return None };
+    let found = sp.layout_rooms().ok().and_then(|r| r.into_iter().find(|p| p.uuid == *id));
+    found.or_else(|| rooms().into_iter().find(|p| p.uuid == *id)).map(open)
+}
+
+/// What is playing for a room, which for a room that plays together with
+/// another is what that other room (the leader) plays. If the leader can't be
+/// reached, what `sp` itself shows.
+pub fn now_following(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open) -> R<NowPlaying> {
+    now_with_leader(sp, ours, rooms, open).map(|(n, _)| n)
+}
+
+/// Like `now_following`, and the name of the room whose music it shows when that is the leader.
+pub fn now_with_leader(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open) -> R<(NowPlaying, Option<String>)> {
+    let mine = now(sp, ours(sp).as_deref())?;
+    let Some(l) = leader_of(sp, &mine, rooms, open) else { return Ok((mine, None)) };
+    Ok(match now(&*l, ours(&*l).as_deref()) {
+        Ok(n) => (n, Some(clean_text(&l.player().room))),
+        Err(_) => (mine, None),
+    })
+}
+
+/// Like `act_with`, but a room that plays together with another gets the
+/// button pressed on the leader (a member has no buttons of its own), and the
+/// answer says so.
+pub fn act_following(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player>, open: Open, action: Action) -> R<String> {
+    let mine = now(sp, ours(sp).as_deref())?;
+    let Some(leader) = leader_of(sp, &mine, rooms, open) else { return press(sp, &mine, rooms, action) };
+    let playing = now(&*leader, ours(&*leader).as_deref())?;
+    let said = press(&*leader, &playing, rooms, action)?;
+    Ok(format!("{said}. {} plays together with it.", clean_text(&sp.player().room)))
+}
+
+/// Press a button for what `playing` shows on `sp`.
+fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
+    if let Some(why) = refusal(playing, action, rooms) {
         return Err(why.into());
     }
     let room = &clean_text(&sp.player().room);
@@ -254,6 +301,96 @@ mod tests {
         let stranger = Player { uuid: "RINCON_ELSE".into(), ..other };
         assert!(act_with(&sp, None, &|| vec![stranger.clone()], Action::Next).unwrap_err().to_string().contains("another room"));
         assert!(sp.actions().is_empty());
+    }
+
+    /// A member (Fake Room) that follows Kitchen, which plays Spotify.
+    fn member_and_leader() -> (FakeSpeaker, std::sync::Arc<FakeSpeaker>) {
+        let member = on(Source::Following("RINCON_KITCHEN".into()));
+        let kitchen = Player { address: "192.0.2.7".into(), uuid: "RINCON_KITCHEN".into(), room: "Kitchen".into() };
+        let leader = std::sync::Arc::new(FakeSpeaker::with_player(kitchen.clone()));
+        leader.set_now(playing(Source::Spotify));
+        member.set_layout_rooms(vec![kitchen]);
+        (member, leader)
+    }
+
+    fn no_ours(_: &dyn Speaker) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn every_button_for_a_member_is_pressed_on_the_leader() {
+        let (member, leader) = member_and_leader();
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        let nobody = || -> Vec<Player> { panic!("the member's own layout names the leader") };
+        for (a, said, did) in [
+            (Action::Pause, "paused Kitchen. Fake Room plays together with it.", "pause"),
+            (Action::Resume, "playing on Kitchen. Fake Room plays together with it.", "play"),
+            (Action::Next, "next track on Kitchen. Fake Room plays together with it.", "next"),
+            (Action::Previous, "previous track on Kitchen. Fake Room plays together with it.", "previous"),
+            (Action::Seek(Duration::from_secs(5)), "jumped to 0:05 on Kitchen. Fake Room plays together with it.", "seek 5"),
+        ] {
+            assert_eq!(act_following(&member, &no_ours, &nobody, &open, a).unwrap(), said);
+            assert_eq!(leader.actions().last().map(String::as_str), Some(did));
+        }
+        assert!(member.actions().is_empty(), "the member itself is never pressed");
+    }
+
+    #[test]
+    fn what_a_member_shows_is_what_the_leader_plays() {
+        let (member, leader) = member_and_leader();
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        let n = now_following(&member, &no_ours, &Vec::new, &open).unwrap();
+        assert_eq!((n.source, n.title.as_str()), (Source::Spotify, "Song"));
+        assert!(n.controls.next, "so the window shows the buttons");
+    }
+
+    #[test]
+    fn now_names_the_leader_for_a_member_and_nobody_for_other_rooms() {
+        let (member, leader) = member_and_leader();
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        let (n, who) = now_with_leader(&member, &no_ours, &Vec::new, &open).unwrap();
+        assert_eq!((n.source, who.as_deref()), (Source::Spotify, Some("Kitchen")));
+        let alone = on(Source::Spotify);
+        assert_eq!(now_with_leader(&alone, &no_ours, &Vec::new, &open).unwrap().1, None);
+        // a leader that can't be read: what the member shows, and no claim about the leader
+        member.set_layout_rooms(vec![]);
+        assert_eq!(now_with_leader(&member, &no_ours, &Vec::new, &open).unwrap().1, None);
+    }
+
+    #[test]
+    fn the_rooms_on_the_network_are_the_fallback_for_finding_the_leader() {
+        let (member, leader) = member_and_leader();
+        let kitchen = leader.player().clone();
+        member.set_layout_rooms(vec![]);
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        assert!(act_following(&member, &no_ours, &|| vec![kitchen.clone()], &open, Action::Pause).is_ok());
+        assert_eq!(leader.actions(), ["pause"]);
+    }
+
+    #[test]
+    fn a_leader_that_cant_be_found_keeps_the_old_refusal_and_a_leader_that_refuses_says_so() {
+        let (member, leader) = member_and_leader();
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        member.set_layout_rooms(vec![]);
+        let e = act_following(&member, &no_ours, &Vec::new, &open, Action::Pause).unwrap_err().to_string();
+        assert!(e.contains("another room") && e.contains("--room"), "{e}");
+        assert_eq!(now_following(&member, &no_ours, &Vec::new, &open).unwrap().source, Source::Following("RINCON_KITCHEN".into()));
+        // the leader plays the TV: it has no buttons, and that is said about the leader's source
+        let (member, leader) = member_and_leader();
+        leader.set_now(playing(Source::Tv));
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        let e = act_following(&member, &no_ours, &Vec::new, &open, Action::Next).unwrap_err().to_string();
+        assert_eq!(e, "The TV input has no next track.");
+        assert!(leader.actions().is_empty() && member.actions().is_empty());
+    }
+
+    #[test]
+    fn a_room_that_is_not_following_is_pressed_itself_and_never_opens_another() {
+        let sp = on(Source::Spotify);
+        let open = |_: Player| -> Box<dyn Speaker> { panic!("nothing to open") };
+        assert_eq!(act_following(&sp, &no_ours, &Vec::new, &open, Action::Pause).unwrap(), "paused Fake Room");
+        assert_eq!(now_following(&sp, &no_ours, &Vec::new, &open).unwrap().source, Source::Spotify);
+        assert_eq!(sp.actions(), ["pause"]);
     }
 
     #[test]

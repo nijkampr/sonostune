@@ -1,0 +1,1159 @@
+//! Machine-readable output for `--json`: one line of JSON per command, for scripts and
+//! home automation. Every answer is an object with `"version": 1`; a failure is
+//! `{"version":1,"error":{"message":...,"what_to_do":...}}`, and a change is `{"version":1,"ok":true,"message":...}`.
+//!
+//! The structs here are the contract and are kept apart from the domain types on purpose: the
+//! field names are documented in the README and don't change within version 1, whatever happens to
+//! the code behind them. Each function takes what a use case returned and gives back the line to print.
+
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::app::alarms::Listing;
+use crate::app::coded::Code;
+use crate::app::library::View;
+use crate::domain::musicserver::{Node, Server};
+use crate::app::queue_edit::Snapshot;
+use crate::app::rooms::Listed;
+use crate::domain::auto::AutoFile;
+use crate::domain::library::Entry;
+use crate::domain::now::clean_text;
+use crate::domain::state::Capabilities;
+use crate::domain::{Family, NowPlaying, Play, Player, Setting, Source, State, Trueplay, Value};
+
+/// The version of the output. Fields are added, never renamed or removed, within one version.
+pub const VERSION: u32 = 1;
+
+/// Every answer: the version, then the command's own fields.
+#[derive(Serialize)]
+struct Out<T: Serialize> {
+    version: u32,
+    #[serde(flatten)]
+    body: T,
+}
+
+fn line<T: Serialize>(body: T) -> String {
+    serde_json::to_string(&Out { version: VERSION, body }).unwrap_or_else(|_| error(Code::Failed, "Couldn't write the answer as JSON.", "Run the command again without --json."))
+}
+
+/// Text from the speaker or a file, without control or look-alike characters (the same cleaning the plain output gets).
+fn text(s: &str) -> String {
+    clean_text(s)
+}
+
+/// Empty text is "nothing", which JSON says as null.
+fn some(s: &str) -> Option<String> {
+    Some(text(s)).filter(|t| !t.is_empty())
+}
+
+/// Decibels and hertz to two decimals, so 3.0000000000000004 never reaches a script.
+#[cfg(feature = "measure")]
+fn r2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+// ------------------------------------------------------------------ errors and changes
+
+#[derive(Serialize)]
+struct Failure {
+    error: Problem,
+}
+
+#[derive(Serialize)]
+struct Problem {
+    message: String,
+    what_to_do: String,
+    /// One of a small closed set (see `Code`), for a script to switch on.
+    code: &'static str,
+}
+
+/// A failure, with what to do about it and a stable code.
+pub fn error(code: Code, message: &str, what_to_do: &str) -> String {
+    let body = Out { version: VERSION, body: Failure { error: Problem { message: message.into(), what_to_do: what_to_do.into(), code: code.word() } } };
+    // three strings always serialize; the fallback only keeps this function total
+    serde_json::to_string(&body).unwrap_or_else(|_| r#"{"version":1,"error":{"message":"Something went wrong.","what_to_do":"Run the command again without --json.","code":"failed"}}"#.into())
+}
+
+/// A failure from a use case. Our messages say what went wrong and then what to do, so the first
+/// sentence is the message and the rest is what to do. A message of one sentence says it for both.
+pub fn error_from(code: Code, text: &str) -> String {
+    let (message, what_to_do) = split_advice(text);
+    error(code, &message, &what_to_do)
+}
+
+fn split_advice(text: &str) -> (String, String) {
+    let text = text.trim();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    for (n, &(i, c)) in chars.iter().enumerate() {
+        // the end of a sentence: a full stop, a space or a line break, then a capital letter, an
+        // asterisk (a list) or the start of an example. "192.168.1.20" has no space after its dots.
+        if c != '.' || !chars.get(n + 1).is_some_and(|&(_, s)| s.is_whitespace()) {
+            continue;
+        }
+        let next = chars[n + 1..].iter().map(|&(_, c)| c).find(|c| !c.is_whitespace());
+        if next.is_some_and(|c| c.is_uppercase() || c == '*' || c == '-') {
+            return (text[..i + 1].trim().to_string(), text[i + 1..].trim().to_string());
+        }
+    }
+    (text.to_string(), text.to_string())
+}
+
+/// What clap says when it can't read the command line: its first line is the problem.
+pub fn usage_error(clap_message: &str) -> String {
+    let first = clap_message.lines().next().unwrap_or("").trim();
+    let first = first.strip_prefix("error:").unwrap_or(first).trim();
+    let message = if first.is_empty() { "Couldn't read that command." } else { first };
+    error(Code::Usage, message, "Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them.")
+}
+
+/// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
+/// the refusal below, the README and a test that checks both are made from or against it.
+pub const REFUSED: &[&str] = &[
+    "play", "watch", "say", "serve", "paths", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+];
+
+/// The commands that do answer in JSON, as a sentence for the refusal.
+const ANSWERED: &str = "rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare";
+
+/// `--json` on a command that keeps running or asks questions.
+pub fn not_for_json(command: &str) -> String {
+    error(
+        Code::NotForJson,
+        &format!("--json doesn't work with {command}."),
+        &format!("{command} keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: {ANSWERED}."),
+    )
+}
+
+#[derive(Serialize)]
+struct Done {
+    ok: bool,
+    message: String,
+}
+
+/// A change was made. The message is the same sentence the plain output prints.
+pub fn ok(message: &str) -> String {
+    line(Done { ok: true, message: message.trim().to_string() })
+}
+
+// ------------------------------------------------------------------ rooms and status
+
+#[derive(Serialize)]
+struct RoomItem {
+    room: String,
+    address: String,
+    uuid: String,
+    in_use: bool,
+    pinned: bool,
+}
+
+#[derive(Serialize)]
+struct Rooms {
+    rooms: Vec<RoomItem>,
+}
+
+/// `rooms`: every room found, pinned ones first as they are listed; `in_use` marks the one sonostune
+/// controls from now on, `pinned` the ones put at the top.
+pub fn rooms(found: &[Listed], in_use_uuid: Option<&str>) -> String {
+    let rooms = found
+        .iter()
+        .map(|l| {
+            let p = &l.player;
+            RoomItem { room: text(&p.room), address: text(&p.address), uuid: text(&p.uuid), in_use: in_use_uuid == Some(p.uuid.as_str()), pinned: l.pinned }
+        })
+        .collect();
+    line(Rooms { rooms })
+}
+
+#[derive(Serialize)]
+struct TvInput {
+    code: i64,
+    name: String,
+    family: &'static str,
+}
+
+#[derive(Serialize)]
+struct Status {
+    room: String,
+    address: String,
+    volume: i64,
+    muted: bool,
+    bass: i64,
+    treble: i64,
+    sub: Option<i64>,
+    surround: Option<i64>,
+    height: Option<i64>,
+    loudness: bool,
+    night_sound: Option<bool>,
+    speech_enhancement: Option<&'static str>,
+    status_light: Option<bool>,
+    touch_lock: Option<bool>,
+    trueplay: &'static str,
+    tv_input: Option<TvInput>,
+    transport: Option<&'static str>,
+    now_playing: Option<String>,
+}
+
+/// `status`: the sound settings. What this speaker doesn't have is null.
+pub fn status(p: &Player, st: &State) -> String {
+    let Capabilities { sub, surrounds, height, tv, .. } = st.caps;
+    line(Status {
+        room: text(&p.room),
+        address: text(&p.address),
+        volume: st.volume,
+        muted: st.mute,
+        bass: st.bass,
+        treble: st.treble,
+        sub: sub.then_some(st.sub),
+        surround: surrounds.then_some(st.surround),
+        height: height.then_some(st.height),
+        loudness: st.loudness,
+        night_sound: tv.then_some(st.night),
+        speech_enhancement: tv.then(|| st.speech.word()),
+        status_light: st.light,
+        touch_lock: st.lock,
+        trueplay: match st.trueplay {
+            Trueplay::On => "on",
+            Trueplay::Off => "off",
+            Trueplay::NotTuned => "not_tuned",
+        },
+        tv_input: tv.then(|| TvInput {
+            code: st.format.code(),
+            name: st.format.name(),
+            family: match st.format.family() {
+                Family::Atmos => "atmos",
+                Family::Dolby => "dolby",
+                Family::Pcm => "pcm",
+                Family::Silent => "silent",
+                Family::Other => "other",
+            },
+        }),
+        transport: (!st.transport.is_empty()).then(|| Play::from_transport(&st.transport).word()),
+        now_playing: some(&st.now),
+    })
+}
+
+/// The name a script uses for a setting.
+pub fn setting_name(s: Setting) -> &'static str {
+    match s {
+        Setting::Volume => "volume",
+        Setting::Bass => "bass",
+        Setting::Treble => "treble",
+        Setting::Loudness => "loudness",
+        Setting::Sub => "sub",
+        Setting::Surround => "surround",
+        Setting::Height => "height",
+        Setting::Night => "night_sound",
+        Setting::Speech => "speech_enhancement",
+        Setting::Light => "status_light",
+        Setting::Lock => "touch_lock",
+        Setting::Trueplay => "trueplay",
+        Setting::TvVolume => "tv_volume",
+    }
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Shown {
+    Number(i64),
+    Switch(bool),
+    Word(&'static str),
+}
+
+#[derive(Serialize)]
+struct OneSetting {
+    setting: &'static str,
+    available: bool,
+    value: Option<Shown>,
+    message: Option<String>,
+}
+
+/// `volume`, `sub`, `speech` and the rest, without a value: that one setting. A setting the speaker
+/// doesn't have is `available: false` with the reason; one it doesn't say is null.
+pub fn setting(s: Setting, st: &State) -> String {
+    let name = setting_name(s);
+    if let Some(why) = st.missing(s) {
+        return line(OneSetting { setting: name, available: false, value: None, message: Some(why) });
+    }
+    let value = st.value(s).and_then(|v| match v {
+        Value::Level(n) => Some(Shown::Number(n)),
+        Value::On(b) => Some(Shown::Switch(b)),
+        Value::Speech(w) => Some(Shown::Word(w.word())),
+        Value::TvVolume(n) => n.map(Shown::Number),
+    });
+    let message = value.is_none().then(|| "The speaker doesn't say.".to_string());
+    line(OneSetting { setting: name, available: true, value, message })
+}
+
+// ------------------------------------------------------------------ now playing
+
+#[derive(Serialize)]
+struct Buttons {
+    pause: bool,
+    next: bool,
+    previous: bool,
+    seek: bool,
+}
+
+#[derive(Serialize)]
+struct Now {
+    room: String,
+    address: String,
+    source: &'static str,
+    state: &'static str,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    position_s: Option<u64>,
+    duration_s: Option<u64>,
+    controls: Buttons,
+    art: Option<String>,
+}
+
+fn source_name(s: &Source) -> &'static str {
+    match s {
+        Source::Tv => "tv",
+        Source::LineIn => "line_in",
+        Source::Queue => "queue",
+        Source::Spotify => "spotify",
+        Source::Radio => "radio",
+        Source::File => "file",
+        Source::Stream => "stream",
+        Source::Following(_) => "other_room",
+        Source::Nothing => "nothing",
+    }
+}
+
+/// `now`: what is playing. A thing the source doesn't give is null.
+pub fn now(p: &Player, n: &NowPlaying) -> String {
+    line(Now {
+        room: text(&p.room),
+        address: text(&p.address),
+        source: source_name(&n.source),
+        state: n.state.word(),
+        title: some(&n.title),
+        artist: some(&n.artist),
+        album: some(&n.album),
+        position_s: n.position.map(|d| d.as_secs()),
+        duration_s: n.duration.map(|d| d.as_secs()),
+        controls: Buttons { pause: n.controls.pause, next: n.controls.next, previous: n.controls.previous, seek: n.controls.seek },
+        art: n.art.as_deref().and_then(some),
+    })
+}
+
+// ------------------------------------------------------------------ lists
+
+#[derive(Serialize)]
+struct Item {
+    number: usize,
+    id: String,
+    title: Option<String>,
+    kind: &'static str,
+    artist: Option<String>,
+    album: Option<String>,
+    service: Option<String>,
+}
+
+fn items(list: &[Entry]) -> Vec<Item> {
+    list.iter()
+        .enumerate()
+        .map(|(i, e)| Item {
+            number: i + 1,
+            id: text(&e.id),
+            title: some(&e.title),
+            kind: e.kind.label(),
+            artist: some(&e.artist),
+            album: some(&e.album),
+            service: some(&e.service),
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+struct Favourites {
+    favourites: Vec<Item>,
+}
+
+#[derive(Serialize)]
+struct Playlists {
+    playlists: Vec<Item>,
+}
+
+/// `favourites`: `number` is what `play --favourite` takes.
+pub fn favourites(list: &[Entry]) -> String {
+    line(Favourites { favourites: items(list) })
+}
+
+/// `playlists`: `number` is what `play --playlist` takes.
+pub fn playlists(list: &[Entry]) -> String {
+    line(Playlists { playlists: items(list) })
+}
+
+#[derive(Serialize)]
+struct MusicServer {
+    number: usize,
+    name: Option<String>,
+    address: String,
+    id: String,
+}
+
+#[derive(Serialize)]
+struct MusicServers {
+    servers: Vec<MusicServer>,
+}
+
+/// `library`: the music servers found. `number` is what `library` takes.
+pub fn music_servers(list: &[Server]) -> String {
+    let servers = list.iter().enumerate().map(|(i, s)| MusicServer { number: i + 1, name: some(&s.name), address: text(&s.address), id: text(&s.id) }).collect();
+    line(MusicServers { servers })
+}
+
+#[derive(Serialize)]
+struct MusicItem {
+    number: usize,
+    id: String,
+    title: Option<String>,
+    /// album, artist, playlist, genre, folder or song
+    kind: &'static str,
+    artist: Option<String>,
+    album: Option<String>,
+    track_number: Option<u32>,
+    duration_s: Option<u64>,
+    /// How many things a folder holds, when the server says.
+    count: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct MusicFolder {
+    id: String,
+    title: Option<String>,
+}
+
+#[derive(Serialize)]
+struct MusicListing {
+    server: MusicServerName,
+    /// The folder that was listed. null when the path led to one song, which is then the only item.
+    folder: Option<MusicFolder>,
+    items: Vec<MusicItem>,
+    /// How many things the server says the folder holds.
+    total: usize,
+    /// Things left out because they aren't songs the speaker can play (video, pictures).
+    skipped: usize,
+    /// Songs left out because the server gave their addresses on another machine than its own.
+    elsewhere: usize,
+    /// The server holds more than was read.
+    truncated: bool,
+}
+
+#[derive(Serialize)]
+struct MusicServerName {
+    name: Option<String>,
+    address: String,
+}
+
+fn music_item(i: usize, n: &Node) -> MusicItem {
+    let blank = |number| MusicItem { number, id: String::new(), title: None, kind: "", artist: None, album: None, track_number: None, duration_s: None, count: None };
+    match n {
+        Node::Folder(f) => MusicItem { id: text(&f.id), title: some(&f.title), kind: f.kind.label(), count: f.count, ..blank(i + 1) },
+        Node::Track(t) => MusicItem {
+            id: text(&t.id),
+            title: some(&t.title),
+            kind: "song",
+            artist: some(&t.artist),
+            album: some(&t.album),
+            track_number: t.number,
+            duration_s: t.duration.map(|d| d.as_secs()).filter(|s| *s > 0),
+            ..blank(i + 1)
+        },
+    }
+}
+
+/// `library SERVER [PATH]`: what is in a folder of a music server, in the server's order. `id` is what `--id` takes.
+pub fn music_listing(server: &Server, view: &View) -> String {
+    let who = MusicServerName { name: some(&server.name), address: text(&server.address) };
+    line(match view {
+        View::Folder { id, title, children } => MusicListing {
+            server: who,
+            folder: Some(MusicFolder { id: text(id), title: some(title) }),
+            items: children.nodes.iter().enumerate().map(|(i, n)| music_item(i, n)).collect(),
+            total: children.total,
+            skipped: children.skipped,
+            elsewhere: children.elsewhere,
+            truncated: children.truncated,
+        },
+        View::Song(t) => MusicListing { server: who, folder: None, items: vec![music_item(0, &Node::Track(t.clone()))], total: 1, skipped: 0, elsewhere: 0, truncated: false },
+    })
+}
+
+#[derive(Serialize)]
+struct QueueTrack {
+    number: usize,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_s: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Queue {
+    room: String,
+    update_id: u64,
+    current: Option<usize>,
+    tracks: Vec<QueueTrack>,
+}
+
+/// `queue`: the speaker's queue. `room` is the room that holds it (the leader when grouped). `update_id` is the
+/// speaker's number for this state of the queue, `current` the number of the track playing from it (null when
+/// something else plays), and `number` is what `queue play` takes.
+pub fn queue(s: &Snapshot) -> String {
+    let tracks = s
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| QueueTrack {
+            number: i + 1,
+            title: some(&t.title),
+            artist: some(&t.artist),
+            album: some(&t.album),
+            duration_s: t.duration.map(|d| d.as_secs()).filter(|s| *s > 0),
+        })
+        .collect();
+    line(Queue { room: text(&s.room), update_id: s.update_id, current: s.current, tracks })
+}
+
+#[derive(Serialize)]
+struct Profile {
+    name: String,
+    saved: bool,
+    about: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Profiles {
+    profiles: Vec<Profile>,
+}
+
+/// `profiles`: the built-in ones and the ones you saved.
+pub fn profiles(list: &[(String, bool)]) -> String {
+    let profiles = list
+        .iter()
+        .map(|(name, saved)| Profile { name: name.clone(), saved: *saved, about: if *saved { None } else { crate::domain::profile::about(name) } })
+        .collect();
+    line(Profiles { profiles })
+}
+
+#[derive(Serialize)]
+struct AlarmItem {
+    id: String,
+    enabled: bool,
+    time: String,
+    days: String,
+    volume: Option<u8>,
+    plays: String,
+    room: String,
+    this_room: bool,
+}
+
+#[derive(Serialize)]
+struct Alarms {
+    alarms: Vec<AlarmItem>,
+    unreadable: usize,
+}
+
+/// `alarm` and `alarm list`: every alarm in the house. `time` is the speaker's own clock.
+pub fn alarms(l: &Listing, me: &Player) -> String {
+    let alarms = l
+        .rows
+        .iter()
+        .map(|r| AlarmItem {
+            id: text(&r.alarm.id),
+            enabled: r.alarm.enabled,
+            time: r.alarm.time_words(),
+            days: r.alarm.days().words(),
+            volume: r.alarm.volume_percent(),
+            plays: r.alarm.plays(),
+            room: r.room.clone().unwrap_or_else(|| text(&me.room)),
+            this_room: r.room.is_none(),
+        })
+        .collect();
+    line(Alarms { alarms, unreadable: l.unreadable })
+}
+
+#[derive(Serialize)]
+struct RuleItem {
+    number: usize,
+    when: &'static str,
+    between: Option<String>,
+    profile: String,
+    description: String,
+    never_fires: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct Rules {
+    rules: Vec<RuleItem>,
+    unreadable_lines: Vec<String>,
+}
+
+/// `auto list`: the rules, first to last. `never_fires` says why when this speaker can't use one (null when it can, or when the speaker wasn't asked).
+pub fn auto_rules(file: &AutoFile, caps: Option<&Capabilities>) -> String {
+    let rules = file
+        .rules
+        .iter()
+        .enumerate()
+        .map(|(i, r)| RuleItem {
+            number: i + 1,
+            when: r.trigger.word(),
+            between: r.window.map(|w| w.text()),
+            profile: text(&r.profile),
+            description: r.says(),
+            never_fires: caps.and_then(|c| r.not_applicable(c)),
+        })
+        .collect();
+    line(Rules { rules, unreadable_lines: file.unread.iter().map(|l| text(l)).collect() })
+}
+
+#[derive(Serialize)]
+struct Sleep {
+    active: bool,
+    seconds_left: Option<u64>,
+}
+
+/// `sleep` without a time: whether a timer is set and how long is left.
+pub fn sleep(left: Option<Duration>) -> String {
+    line(Sleep { active: left.is_some(), seconds_left: left.map(|d| d.as_secs()) })
+}
+
+// ------------------------------------------------------------------ compare
+
+#[cfg(feature = "measure")]
+#[derive(Serialize)]
+struct BandItem {
+    hz: f64,
+    before_db: f64,
+    after_db: f64,
+    diff_db: f64,
+    wobble_db: Option<f64>,
+    changed: bool,
+}
+
+#[cfg(feature = "measure")]
+#[derive(Serialize)]
+struct Compare {
+    compared: &'static str,
+    before: String,
+    after: String,
+    before_volume: i64,
+    after_volume: i64,
+    summary: String,
+    note: Option<String>,
+    overall_db: Option<f64>,
+    level_corrected: bool,
+    bands_judged: usize,
+    bands_too_quiet: usize,
+    bands_without_wobble: usize,
+    bands_in_one_file: usize,
+    bands: Vec<BandItem>,
+    skipped_files: Vec<String>,
+}
+
+/// `compare`: what changed between two measurements. `changed` is true only for a difference bigger
+/// than the measurements' own wobble. `wobble_db` is null when a file has none to judge by.
+#[cfg(feature = "measure")]
+pub fn compare(c: &crate::app::compare::Compared) -> String {
+    use crate::domain::compare::Which;
+    let name = |c: &crate::domain::measurement::Curve| match &c.file {
+        Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        None => format!("measurement {}", c.when),
+    };
+    let r = &c.result;
+    line(Compare {
+        compared: match r.which {
+            Which::TrueplayOn => "trueplay_on",
+            Which::RoomOnly => "room_only",
+        },
+        before: text(&name(&c.before)),
+        after: text(&name(&c.after)),
+        before_volume: c.before.vol,
+        after_volume: c.after.vol,
+        summary: r.summary(),
+        note: r.overall_note(),
+        overall_db: Some(r.overall_db).filter(|x| x.is_finite()).map(r2),
+        level_corrected: r.level_corrected,
+        bands_judged: r.judged,
+        bands_too_quiet: r.too_quiet,
+        bands_without_wobble: r.no_wobble,
+        bands_in_one_file: r.only_in_one,
+        bands: r
+            .bands
+            .iter()
+            .map(|b| BandItem {
+                hz: r2(b.hz),
+                before_db: r2(b.before_db),
+                after_db: r2(b.after_db),
+                diff_db: r2(b.diff_db),
+                wobble_db: Some(b.wobble_db).filter(|w| w.is_finite()).map(r2),
+                changed: b.counts,
+            })
+            .collect(),
+        skipped_files: c.skipped.iter().map(|s| text(s)).collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::{FakeNet, FakeSpeaker, MemStore};
+    use crate::app::ports::{Speaker, Store};
+    use crate::app::{alarms, auto, connect, control, favourites, grouping, playback, sleep};
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    use crate::domain::library::Kind;
+
+    /// The shape every failure has, whatever went wrong: these three fields, all with words in them, and a code from the closed set.
+    fn assert_error_object(line: &str) -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("not JSON ({e}): {line}"));
+        assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["error", "version"], "{line}");
+        assert_eq!(v["version"], 1);
+        let e = v["error"].as_object().unwrap();
+        assert_eq!(e.keys().collect::<Vec<_>>(), ["code", "message", "what_to_do"], "{line}");
+        assert!(Code::ALL.iter().any(|c| c.word() == e["code"].as_str().unwrap()), "unknown code: {line}");
+        for k in ["code", "message", "what_to_do"] {
+            assert!(!e[k].as_str().unwrap().trim().is_empty(), "{k} is empty: {line}");
+        }
+        v
+    }
+
+    #[test]
+    fn a_failure_is_an_object_with_a_message_and_what_to_do() {
+        assert_eq!(
+            error(Code::Failed, "The speaker is asleep.", "Wake it up."),
+            r#"{"version":1,"error":{"message":"The speaker is asleep.","what_to_do":"Wake it up.","code":"failed"}}"#
+        );
+    }
+
+    #[test]
+    fn a_message_is_split_after_its_first_sentence() {
+        assert_eq!(
+            error_from(Code::Failed, r#"Couldn't read "x" as a time. Use seconds (83) or minutes and seconds (1:23)."#),
+            r#"{"version":1,"error":{"message":"Couldn't read \"x\" as a time.","what_to_do":"Use seconds (83) or minutes and seconds (1:23).","code":"failed"}}"#
+        );
+        // one sentence says it for both
+        assert_eq!(
+            error_from(Code::Failed, "--secs takes 3 to 60 seconds"),
+            r#"{"version":1,"error":{"message":"--secs takes 3 to 60 seconds","what_to_do":"--secs takes 3 to 60 seconds","code":"failed"}}"#
+        );
+        // an address is not the end of a sentence
+        assert_eq!(
+            error_from(Code::Failed, "Type 192.168.1.20 and try again"),
+            r#"{"version":1,"error":{"message":"Type 192.168.1.20 and try again","what_to_do":"Type 192.168.1.20 and try again","code":"failed"}}"#
+        );
+        // a list after the first sentence is what to do
+        let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSpeaker, connect::NOT_FOUND)).unwrap();
+        assert_eq!(v["error"]["message"], "We could not find a Sonos speaker on this network.");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("* Is the speaker plugged in and on?"));
+    }
+
+    #[test]
+    fn every_error_a_command_can_give_comes_out_as_the_error_object() {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        let mut said: Vec<String> = Vec::new();
+        let mut fail = |e: Box<dyn std::error::Error + Send + Sync>| said.push(error_from(crate::app::coded::code_of(&*e), &e.to_string()));
+
+        // no speaker, and a room that isn't there
+        fail(connect::connect(&FakeNet::new(vec![]), &store, None).unwrap_err());
+        fail(connect::connect(&FakeNet::new(vec![sp.player().clone()]), &store, Some("Nowhere")).unwrap_err());
+        // the speaker says no, or can't be reached
+        sp.refuse_sleep(true);
+        fail(sleep::remaining(&sp).unwrap_err());
+        fail(sleep::set(&sp, None).unwrap_err());
+        sp.refuse_sleep(false);
+        sp.refuse_alarms(true);
+        fail(alarms::list(&sp, sp.player()).unwrap_err());
+        sp.refuse_alarms(false);
+        sp.refuse_library(true);
+        fail(favourites::favourites(&sp).unwrap_err());
+        fail(favourites::playlists(&sp).unwrap_err());
+        sp.refuse_library(false);
+        sp.fail_buttons(true);
+        fail(playback::act_with(&sp, None, &|| Vec::new(), playback::Action::Pause).unwrap_err());
+        sp.fail_buttons(false);
+        sp.fail_all_writes(true);
+        fail(control::change(&sp, &store, Setting::Volume, Value::Level(20), true).unwrap_err());
+        sp.fail_all_writes(false);
+        // what was typed
+        fail(Setting::Volume.parse("loud").unwrap_err().into());
+        fail(control::apply_profile(&sp, &store, "nope").unwrap_err());
+        fail(auto::remove(&store, "9").unwrap_err());
+        fail(auto::add(&store, &["radio", "late"]).unwrap_err());
+        fail(grouping::group(&sp, &[], "Kitchen").unwrap_err());
+        sp.fail_queue_size(true);
+        fail(crate::app::queue_edit::read(&sp).unwrap_err());
+        sp.fail_queue_size(false);
+        fail(crate::domain::sleep::parse("soon").unwrap_err().into());
+        fail(TimeOfDay::parse_typed("25:00").unwrap_err().into());
+
+        assert_eq!(said.len(), 17, "one error per call above");
+        for line in &said {
+            assert_error_object(line);
+        }
+    }
+
+    #[test]
+    fn a_command_line_clap_cannot_read_is_an_error_object_too() {
+        use clap::Parser;
+        for args in [&["sonostune", "--json", "bogus"][..], &["sonostune", "--json", "volume", "1", "2"], &["sonostune", "--json", "--room"]] {
+            let e = crate::ui::cli::Cli::try_parse_from(args).err().unwrap();
+            let v = assert_error_object(&usage_error(&e.to_string()));
+            assert!(!v["error"]["message"].as_str().unwrap().starts_with("error:"), "{v}");
+        }
+        assert_eq!(
+            usage_error("error: unrecognized subcommand 'bogus'\n\nUsage: sonostune [OPTIONS] [COMMAND]"),
+            r#"{"version":1,"error":{"message":"unrecognized subcommand 'bogus'","what_to_do":"Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them.","code":"usage"}}"#
+        );
+    }
+
+    #[test]
+    fn commands_that_keep_running_are_refused_by_name() {
+        let v = assert_error_object(&not_for_json("play"));
+        assert_eq!(v["error"]["message"], "--json doesn't work with play.");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("play keeps running, asks questions or is a change to the queue, so run it without --json."));
+    }
+
+    #[test]
+    fn a_change_says_ok_with_the_same_sentence_as_the_plain_output() {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        let said = control::change(&sp, &store, Setting::Volume, Value::Level(20), true).unwrap();
+        assert_eq!(ok(&said), format!(r#"{{"version":1,"ok":true,"message":{}}}"#, serde_json::to_string(&said).unwrap()));
+        assert_eq!(ok("sleep timer off on Fake Room"), r#"{"version":1,"ok":true,"message":"sleep timer off on Fake Room"}"#);
+    }
+
+    #[test]
+    fn rooms_mark_the_one_in_use_and_the_pinned_ones_in_the_order_given() {
+        let kitchen = Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
+        let den = Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den\x1b[2J".into() };
+        assert_eq!(
+            rooms(&[Listed { player: kitchen.clone(), pinned: true }, Listed { player: den.clone(), pinned: false }], Some("RINCON_D")),
+            r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false,"pinned":true},{"room":"Den[2J","address":"192.0.2.8","uuid":"RINCON_D","in_use":true,"pinned":false}]}"#
+        );
+        assert_eq!(rooms(&[Listed { player: kitchen, pinned: false }], None), r#"{"version":1,"rooms":[{"room":"Kitchen","address":"192.0.2.7","uuid":"RINCON_K","in_use":false,"pinned":false}]}"#);
+    }
+
+    #[test]
+    fn status_has_every_field_and_null_for_what_the_speaker_lacks() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(
+            status(sp.player(), &sp.read().unwrap()),
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"transport":"playing","now_playing":"TV"}"#
+        );
+        sp.edit(|s| {
+            s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
+            s.mute = true;
+            s.light = None;
+            s.lock = None;
+            s.trueplay = Trueplay::NotTuned;
+            s.transport = String::new();
+            s.now = String::new();
+            s.volume = 0;
+        });
+        assert_eq!(
+            status(sp.player(), &sp.read().unwrap()),
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"transport":null,"now_playing":null}"#
+        );
+    }
+
+    #[test]
+    fn the_tv_format_has_a_family_a_script_can_test() {
+        let sp = FakeSpeaker::new();
+        for (code, family) in [(59, "atmos"), (84934714, "dolby"), (33554434, "pcm"), (21, "silent"), (999, "other")] {
+            sp.edit(|s| s.format = crate::domain::AudioFormat(code));
+            let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+            assert_eq!(v["tv_input"]["family"], family);
+            assert_eq!(v["tv_input"]["code"], code);
+        }
+    }
+
+    #[test]
+    fn one_setting_is_a_value_or_a_reason() {
+        let sp = FakeSpeaker::new();
+        let st = sp.read().unwrap();
+        assert_eq!(setting(Setting::Volume, &st), r#"{"version":1,"setting":"volume","available":true,"value":12,"message":null}"#);
+        assert_eq!(setting(Setting::Sub, &st), r#"{"version":1,"setting":"sub","available":true,"value":4,"message":null}"#);
+        assert_eq!(setting(Setting::Loudness, &st), r#"{"version":1,"setting":"loudness","available":true,"value":true,"message":null}"#);
+        assert_eq!(setting(Setting::Trueplay, &st), r#"{"version":1,"setting":"trueplay","available":true,"value":true,"message":null}"#);
+        assert_eq!(setting(Setting::Speech, &st), r#"{"version":1,"setting":"speech_enhancement","available":true,"value":"off","message":null}"#);
+        sp.edit(|s| {
+            s.caps.sub = false;
+            s.light = None;
+        });
+        let st = sp.read().unwrap();
+        let no_sub = serde_json::to_string(&st.missing(Setting::Sub).unwrap()).unwrap();
+        assert_eq!(setting(Setting::Sub, &st), format!(r#"{{"version":1,"setting":"sub","available":false,"value":null,"message":{no_sub}}}"#));
+        assert_eq!(setting(Setting::Light, &st), r#"{"version":1,"setting":"status_light","available":true,"value":null,"message":"The speaker doesn't say."}"#);
+    }
+
+    #[test]
+    fn every_setting_has_its_own_name() {
+        let mut names: Vec<&str> = Setting::ALL.iter().map(|s| setting_name(*s)).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), Setting::ALL.len());
+        assert!(names.iter().all(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '_')));
+    }
+
+    #[test]
+    fn now_gives_seconds_and_null_for_what_the_source_lacks() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(
+            now(sp.player(), &playback::now(&sp, None).unwrap()),
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"tv","state":"playing","title":null,"artist":null,"album":null,"position_s":null,"duration_s":null,"controls":{"pause":false,"next":false,"previous":false,"seek":false},"art":null}"#
+        );
+        sp.set_now(NowPlaying {
+            title: "Song".into(),
+            artist: "Band".into(),
+            album: "Record".into(),
+            art: Some("/getaa?u=1".into()),
+            state: Play::Paused,
+            position: Some(Duration::from_millis(83_900)),
+            duration: Some(Duration::from_secs(200)),
+            ..Default::default()
+        }
+        .with_source(Source::Queue));
+        assert_eq!(
+            now(sp.player(), &playback::now(&sp, None).unwrap()),
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"queue","state":"paused","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":"/getaa?u=1"}"#
+        );
+    }
+
+    #[test]
+    fn every_source_has_a_name_a_script_can_test() {
+        let all = [
+            (Source::Tv, "tv"),
+            (Source::LineIn, "line_in"),
+            (Source::Queue, "queue"),
+            (Source::Spotify, "spotify"),
+            (Source::Radio, "radio"),
+            (Source::File, "file"),
+            (Source::Stream, "stream"),
+            (Source::Following("RINCON_X".into()), "other_room"),
+            (Source::Nothing, "nothing"),
+        ];
+        for (source, name) in all {
+            assert_eq!(source_name(&source), name);
+        }
+        let stopped = NowPlaying::default();
+        assert!(now(&Player { address: "192.0.2.1".into(), uuid: "RINCON_X".into(), room: "Den".into() }, &stopped).contains(r#""source":"nothing","state":"stopped""#));
+    }
+
+    fn entry(n: usize, title: &str, kind: Kind, service: &str) -> Entry {
+        Entry { id: format!("FV:2/{n}"), title: title.into(), kind, service: service.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn favourites_and_playlists_are_numbered_the_way_play_takes_them() {
+        let sp = FakeSpeaker::new();
+        sp.put_library(favourites::FAVOURITES, vec![entry(1, "Jazz FM", Kind::Radio, "TuneIn Radio"), Entry { artist: "Band".into(), album: "Record".into(), ..entry(2, "Song", Kind::Song, "") }]);
+        sp.put_library(favourites::PLAYLISTS, vec![entry(9, "Friday", Kind::Playlist, "")]);
+        assert_eq!(
+            super::favourites(&favourites::favourites(&sp).unwrap()),
+            r#"{"version":1,"favourites":[{"number":1,"id":"FV:2/1","title":"Jazz FM","kind":"radio","artist":null,"album":null,"service":"TuneIn Radio"},{"number":2,"id":"FV:2/2","title":"Song","kind":"song","artist":"Band","album":"Record","service":null}]}"#
+        );
+        assert_eq!(
+            super::playlists(&favourites::playlists(&sp).unwrap()),
+            r#"{"version":1,"playlists":[{"number":1,"id":"FV:2/9","title":"Friday","kind":"playlist","artist":null,"album":null,"service":null}]}"#
+        );
+        assert_eq!(super::favourites(&[]), r#"{"version":1,"favourites":[]}"#);
+        assert_eq!(super::playlists(&[]), r#"{"version":1,"playlists":[]}"#);
+    }
+
+    #[test]
+    fn music_servers_and_their_folders_have_numbers_ids_and_the_version() {
+        use crate::app::fakes::FakeMediaServer;
+        use crate::app::library as music;
+        use crate::domain::musicserver::{Folder, FolderKind, Track};
+        let s = FakeMediaServer::new("Synology");
+        s.put("0", vec![
+            Node::Folder(Folder { id: "c1".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17) }),
+            Node::Track(Track { id: "t1".into(), title: "Come Together".into(), artist: "Beatles".into(), number: Some(1), duration: Some(Duration::from_secs(259)), ..Default::default() }),
+        ]);
+        assert_eq!(music_servers(&[s.info()]), r#"{"version":1,"servers":[{"number":1,"name":"Synology","address":"192.0.2.50:8200","id":"uuid:Synology"}]}"#);
+        assert_eq!(music_servers(&[]), r#"{"version":1,"servers":[]}"#);
+        let view = music::look(&s, None, None).unwrap();
+        assert_eq!(
+            music_listing(&s.info(), &view),
+            r#"{"version":1,"server":{"name":"Synology","address":"192.0.2.50:8200"},"folder":{"id":"0","title":"Synology"},"items":[{"number":1,"id":"c1","title":"Abbey Road","kind":"album","artist":null,"album":null,"track_number":null,"duration_s":null,"count":17},{"number":2,"id":"t1","title":"Come Together","kind":"song","artist":"Beatles","album":null,"track_number":1,"duration_s":259,"count":null}],"total":2,"skipped":0,"elsewhere":0,"truncated":false}"#
+        );
+        // a path that leads to one song: no folder, that song is the only item
+        let view = music::look(&s, Some("2"), None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&music_listing(&s.info(), &view)).unwrap();
+        assert!(v["folder"].is_null());
+        assert_eq!((v["items"].as_array().unwrap().len(), v["items"][0]["title"].as_str()), (1, Some("Come Together")));
+    }
+
+    #[test]
+    fn the_queue_has_numbers_the_room_and_the_version() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(queue(&crate::app::queue_edit::read(&sp).unwrap()), format!(r#"{{"version":1,"room":"Fake Room","update_id":{},"current":null,"tracks":[]}}"#, sp.queue_update_id()));
+        sp.fill_queue(2);
+        sp.set_queue_update_id(7);
+        sp.play_from_queue_at(2);
+        assert_eq!(
+            queue(&crate::app::queue_edit::read(&sp).unwrap()),
+            r#"{"version":1,"room":"Fake Room","update_id":7,"current":2,"tracks":[{"number":1,"title":"Old 0","artist":null,"album":null,"duration_s":null},{"number":2,"title":"Old 1","artist":null,"album":null,"duration_s":null}]}"#
+        );
+        let snap = Snapshot {
+            room: "Kit\x1b[2Jchen".into(),
+            tracks: vec![crate::domain::tracklist::TrackInfo { title: "Song".into(), artist: "Band".into(), album: "Record".into(), duration: Some(Duration::from_millis(215_700)) }, crate::domain::tracklist::TrackInfo { title: "Zero".into(), duration: Some(Duration::ZERO), ..Default::default() }],
+            update_id: 3,
+            current: None,
+        };
+        assert_eq!(
+            queue(&snap),
+            r#"{"version":1,"room":"Kit[2Jchen","update_id":3,"current":null,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Zero","artist":null,"album":null,"duration_s":null}]}"#
+        );
+    }
+
+    #[test]
+    fn an_empty_title_is_null_everywhere_never_an_empty_string() {
+        let no_title = crate::domain::tracklist::TrackInfo::default();
+        let snap = Snapshot { room: "Den".into(), tracks: vec![no_title], update_id: 1, current: None };
+        assert_eq!(queue(&snap), r#"{"version":1,"room":"Den","update_id":1,"current":null,"tracks":[{"number":1,"title":null,"artist":null,"album":null,"duration_s":null}]}"#);
+        assert!(queue(&Snapshot { tracks: vec![crate::domain::tracklist::TrackInfo { title: " \x1b ".into(), ..Default::default() }], ..snap }).contains(r#""title":null"#), "a title of only control characters is empty too");
+        assert!(super::favourites(&[entry(1, "", Kind::Radio, "")]).contains(r#""title":null"#));
+        assert!(super::playlists(&[entry(1, "", Kind::Playlist, "")]).contains(r#""title":null"#));
+        let silent = Player { address: "192.0.2.1".into(), uuid: "RINCON_X".into(), room: "Den".into() };
+        assert!(now(&silent, &NowPlaying::default()).contains(r#""title":null"#));
+        assert!(now(&silent, &NowPlaying { title: "  ".into(), ..Default::default() }).contains(r#""title":null"#));
+    }
+
+    #[test]
+    fn profiles_say_which_are_yours() {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        control::save_profile(&sp, &store, "mine").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&profiles(&control::profiles(&store))).unwrap();
+        let list = v["profiles"].as_array().unwrap();
+        assert_eq!(v["version"], 1);
+        assert!(list.iter().any(|p| p["name"] == "film" && p["saved"] == false && p["about"] == "more sub and height for films"));
+        assert!(list.iter().any(|p| p["name"] == "mine" && p["saved"] == true && p["about"].is_null()));
+        assert_eq!(profiles(&[("mine".into(), true)]), r#"{"version":1,"profiles":[{"name":"mine","saved":true,"about":null}]}"#);
+    }
+
+    #[test]
+    fn alarms_name_the_room_and_the_time_is_the_speakers_own_clock() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player()), r#"{"version":1,"alarms":[],"unreadable":0}"#);
+        alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, 20).unwrap();
+        sp.set_rooms(&[("RINCON_K", "Kitchen")]);
+        sp.put_alarm(Alarm { id: "5".into(), enabled: false, ..Alarm::new(TimeOfDay { hour: 6, minute: 0 }, &Recurrence::Daily, "RINCON_K", 30) });
+        sp.set_unreadable(2);
+        assert_eq!(
+            alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player()),
+            concat!(
+                r#"{"version":1,"alarms":["#,
+                r#"{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","volume":20,"plays":"the Sonos chime","room":"Fake Room","this_room":true},"#,
+                r#"{"id":"5","enabled":false,"time":"06:00","days":"Every day","volume":30,"plays":"the Sonos chime","room":"Kitchen","this_room":false}"#,
+                r#"],"unreadable":2}"#
+            )
+        );
+    }
+
+    #[test]
+    fn auto_rules_say_which_ones_this_speaker_can_never_use() {
+        let store = MemStore::default();
+        assert_eq!(auto_rules(&store.load_auto().unwrap(), None), r#"{"version":1,"rules":[],"unreadable_lines":[]}"#);
+        auto::add(&store, &["tv", "22:00-07:00", "Late"]).unwrap();
+        auto::add(&store, &["music", "film"]).unwrap();
+        let file = store.load_auto().unwrap();
+        let said = |r: &crate::domain::auto::Rule| serde_json::to_string(&r.says()).unwrap();
+        let (first, second) = (said(&file.rules[0]), said(&file.rules[1]));
+        assert_eq!(
+            auto_rules(&file, None),
+            format!(
+                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"profile":"film","description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
+            )
+        );
+        let no_tv = Capabilities { tv: false, ..Capabilities::default() };
+        let v: serde_json::Value = serde_json::from_str(&auto_rules(&file, Some(&no_tv))).unwrap();
+        assert!(v["rules"][0]["never_fires"].is_string());
+        assert!(v["rules"][1]["never_fires"].is_null());
+        let mut with_junk = file;
+        with_junk.unread.push("tv whenever Late".into());
+        assert!(auto_rules(&with_junk, None).ends_with(r#""unreadable_lines":["tv whenever Late"]}"#));
+    }
+
+    #[test]
+    fn sleep_is_the_seconds_left_or_not_active() {
+        let sp = FakeSpeaker::new();
+        assert_eq!(super::sleep(sleep::remaining(&sp).unwrap()), r#"{"version":1,"active":false,"seconds_left":null}"#);
+        sleep::set(&sp, Some(Duration::from_secs(90 * 60))).unwrap();
+        assert_eq!(super::sleep(sleep::remaining(&sp).unwrap()), r#"{"version":1,"active":true,"seconds_left":5400}"#);
+    }
+
+    #[cfg(feature = "measure")]
+    mod compare_json {
+        use super::*;
+        use crate::app::compare::compare_curves;
+        use crate::domain::compare::Which;
+        use crate::domain::measurement::{Band, Curve};
+
+        fn curve(when: u64, vol: i64, bass_db: f64, file: Option<&str>) -> Curve {
+            let band = |hz: f64, level: f64| {
+                let raw = level - 10.0 * (hz / 1000.0).log10();
+                Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
+            };
+            let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
+            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, file: file.map(Into::into) }
+        }
+
+        #[test]
+        fn a_compare_has_the_summary_the_bands_and_the_counts() {
+            let c = compare_curves(curve(1, 12, 0.0, Some("/m/trueplay-1.csv")), curve(2, 14, 4.0, None), Which::TrueplayOn);
+            let said = compare(&c);
+            let v: serde_json::Value = serde_json::from_str(&said).unwrap();
+            assert_eq!(v["version"], 1);
+            assert_eq!(v["compared"], "trueplay_on");
+            assert_eq!(v["before"], "trueplay-1.csv");
+            assert_eq!(v["after"], "measurement 2");
+            assert_eq!((v["before_volume"].as_i64(), v["after_volume"].as_i64()), (Some(12), Some(14)));
+            assert_eq!(v["summary"], "Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.");
+            assert_eq!(v["bands_judged"], 6);
+            assert_eq!(v["bands"].as_array().unwrap().len(), 6);
+            assert!(said.contains(r#""bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true},{"hz":100.0,"#), "{said}");
+            assert_eq!(v["bands"][1]["changed"], false);
+            // the whole line is one object with a fixed start
+            assert!(said.starts_with(r#"{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"measurement 2","before_volume":12,"after_volume":14,"summary":"#), "{said}");
+            assert!(said.ends_with(r#""skipped_files":[]}"#), "{said}");
+        }
+
+        #[test]
+        fn the_room_only_choice_and_a_band_with_no_wobble_are_said() {
+            let mut a = curve(1, 12, 0.0, None);
+            let b = curve(2, 12, 4.0, None);
+            a.bands[0].ci_db = f64::NAN;
+            let v: serde_json::Value = serde_json::from_str(&compare(&compare_curves(a, b, Which::RoomOnly))).unwrap();
+            assert_eq!(v["compared"], "room_only");
+            assert!(v["bands"][0]["wobble_db"].is_null());
+            assert_eq!(v["bands"][0]["changed"], false);
+            assert_eq!(v["bands_without_wobble"], 1);
+        }
+
+        #[test]
+        fn an_overall_level_that_is_not_a_number_is_null() {
+            let mut c = compare_curves(curve(1, 12, 0.0, None), curve(2, 12, 0.0, None), Which::TrueplayOn);
+            assert!(compare(&c).contains(r#""overall_db":0.0,"#));
+            for bad in [f64::NAN, f64::INFINITY] {
+                c.result.overall_db = bad;
+                assert!(compare(&c).contains(r#""overall_db":null,"#), "{bad}");
+            }
+        }
+
+        #[test]
+        fn skipped_files_are_listed() {
+            let mut c = compare_curves(curve(1, 12, 0.0, None), curve(2, 12, 0.0, None), Which::TrueplayOn);
+            c.skipped.push("Skipped trueplay-9.csv: broken.".into());
+            assert!(compare(&c).ends_with(r#""skipped_files":["Skipped trueplay-9.csv: broken."]}"#));
+        }
+    }
+}

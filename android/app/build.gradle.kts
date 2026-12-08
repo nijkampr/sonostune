@@ -3,12 +3,12 @@ plugins {
 }
 
 android {
-    // provisional: the id is permanent once people install it, see README.md
-    namespace = "io.github.nijkampr.sonostune"
+    // the id is permanent once people install the app
+    namespace = "nl.itsrene.tune"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "io.github.nijkampr.sonostune"
+        applicationId = "nl.itsrene.tune"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -18,6 +18,13 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        // debug builds install next to a release build
+        debug {
+            applicationIdSuffix = ".debug"
+        }
     }
 
     // The Rust library comes from cargo-ndk, which writes it to src/main/jniLibs.

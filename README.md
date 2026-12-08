@@ -11,7 +11,7 @@ What it does:
   - the status light and the button lock
   - Trueplay on or off
   - the volume the speaker jumps to when the TV turns on
-- **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back.
+- **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step.
 - **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
 - **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this.
 - **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
@@ -33,7 +33,13 @@ Download the file for your computer from the [latest release](https://github.com
 
 **Windows** (`sonostune-windows.zip`): unzip it and double-click `sonostune.exe`. If Windows SmartScreen warns about an unknown app, click **More info**, then **Run anyway**. A black console window opens next to the app; leave it open, it closes with the app.
 
-**Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`.
+**Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`. It needs a few system libraries that most desktops already have. If it won't start, install them. On Debian and Ubuntu:
+
+```bash
+sudo apt install libasound2 libgtk-3-0 libxkbcommon0
+```
+
+**Firewall.** Playing a file from your computer, live updates and some other things need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. On Windows the question pops up the first time, in a Windows Defender Firewall window: tick **Private networks** and click **Allow access**. On a Mac, open **System Settings > Network > Firewall**, click **Options**, and make sure sonostune is on the list with **Allow incoming connections**. On Linux with `ufw` or another firewall, allow incoming connections from your home network. If a file starts and then the speaker stays quiet, the firewall is the first thing to check.
 
 ### Checking your download
 
@@ -62,7 +68,7 @@ cargo install --path .
 
 That puts the `sonostune` command on your computer. Type `sonostune` and press Enter to open the window.
 
-**On Linux** a few system packages are needed first. On Debian and Ubuntu:
+**On Linux** a few more system packages are needed first (these are the ones for building; the list for just running it is under [Getting it](#getting-it)). On Debian and Ubuntu:
 
 ```bash
 sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
@@ -75,7 +81,7 @@ sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
 Open sonostune. We look for Sonos speakers on your network, which takes a few seconds, and then:
 
 - **one room found:** the window opens straight on that speaker.
-- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later.
+- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later. Press **pin** next to a room to put it at the top of that list.
 - **nothing found:** we say what to check, and you can type the speaker's address.
 
 If nothing is found, check these:
@@ -87,20 +93,35 @@ If nothing is found, check these:
 
 ---
 
+### If sonostune can't find your speaker
+
+- Check the speaker is on, and that this computer is on the same Wi-Fi or cable network. A guest network or a VPN keeps them apart.
+- On a Mac, check the privacy permission: System Settings > Privacy & Security > Local Network must allow sonostune (or the terminal app you started it from).
+- Check your firewall. On Windows, choose **Allow** when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
+- Give the address yourself: `sonostune --room 192.168.1.20 status`. The Sonos app shows it under Settings > System > About My System. If you named a room and the search misses it, sonostune also tries the address it used last time.
+- sonostune searches on every network connection of this computer, so a VPN or a virtual network doesn't hide the speaker. It only talks to addresses on your own network.
+- If you play a file and the speaker doesn't ask for it within 6 seconds, sonostune says so and points to the firewall. The speaker fetches the file from this computer, so the firewall has to let it in.
+
 ## The command line
 
-Everything in the window also works from a terminal. Leave out the number and a setting shows its current value.
+Everything in the window also works from a terminal. Leave out the number and a setting shows its current value. Add `--json` for output a script can read ([more](#for-scripts-and-home-automation)).
 
-With the Mac app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with:
+**Running commands.** The examples below say `sonostune`. That works once the command is somewhere your terminal looks for programs, which is already so after `cargo install`. From a download:
+
+- **Windows:** open the unzipped folder, click the address bar, type `powershell` and press Enter. Then run commands as `.\sonostune.exe status`. To type just `sonostune` from any folder, add the folder to your Path (search for "environment variables" in the Start menu).
+- **Linux:** in the folder you unpacked it in, run `./sonostune status`. To type just `sonostune`, move the file to `~/.local/bin` (create that folder if it isn't there).
+- **Mac:** with the app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with the two lines below. The first makes the folder, which newer Macs don't have yet; it is harmless if it exists.
 
 ```bash
+sudo mkdir -p /usr/local/bin
 sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/sonostune
 ```
 
 ```text
 sonostune                     open the window
 sonostune status              everything at once
-sonostune rooms               the rooms we can see
+sonostune rooms               the rooms we can see, pinned ones first
+sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
 sonostune --room Kitchen ...  one command for another room
 
@@ -125,10 +146,19 @@ sonostune pause               also resume, next, previous and seek 1:23
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
-sonostune play song.flac      play a file from this computer
+sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
+sonostune tuning show FILE    read a saved copy
+sonostune play song.flac      play a file from this computer (in a group, the whole group plays it)
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
-sonostune say dinner is ready speak through the speaker (Mac only)
+sonostune play http://radio.example/live   play a web radio stream or an audio link
+sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
+sonostune play --favourite 2  play a favourite by number or name (also --playlist)
+sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
+sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
+sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
+sonostune say dinner is ready speak through the speaker (needs a Mac)
 sonostune measure             measure what Trueplay changed (see below)
 sonostune compare             what changed between your two newest measurements (see below)
 sonostune paths               where sonostune keeps its files
@@ -140,7 +170,7 @@ sonostune paths               where sonostune keeps its files
 
 ## What did Trueplay change?
 
-Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start, because the noise would play in all of them. Run `sonostune ungroup` first, or press **leave group** in the window.
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start unless you say so, because the noise would play in all of them. Add `--ungroup` (`sonostune measure --ungroup`) and the room leaves its group for the measurement and joins back at the end. The window asks first, with a tick box. The group goes back when the measurement finishes, when you stop it, when it fails and when something inside breaks. It comes back after volume, Trueplay and the source are put back. If it was a member, it joins its old group again. If the room led the group, the other rooms join it again, but the music they played may not come back. If a room can't be put back, we say which one and give the exact command to run, for example `sonostune --room "Kitchen" group "Living Room"`, or you use the **join...** menu in the window. If we can't tell how the room is grouped, we don't touch anything and say so.
 
 <p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
 
@@ -153,7 +183,11 @@ Trueplay writes a correction into the speaker, and Sonos gives you no way to rea
 
 (The curve in the picture is an illustration, not a real room.)
 
-**Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway.
+**Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway. If something could not be put back, the result says what it is and how to set it right by hand, and the window stays open so you can read it. Each pass takes 3 to 60 seconds.
+
+**Closing the window.** The window does the same when you press Ctrl-C in the terminal it was started from, when that terminal is closed, and when you quit with Cmd-Q on a Mac. If you close the window while a measurement runs or automatic profiles have changed the sound, it stays open, says it is putting the sound back, and closes by itself. Switching room waits until then. Press close a second time and it asks "The speaker isn't back yet. Close anyway?", with what to check in the Sonos app if you do. Quitting with Cmd-Q can take up to 40 seconds while the sound goes back, and gives up after that. A hard kill (`kill -9`) or a power cut can't put anything back.
+
+**From a script.** Measuring with no one at the keyboard needs `--yes` to say the noise is fine. Without it the command refuses and changes nothing.
 
 The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
@@ -174,7 +208,7 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 
 ## Where your settings live
 
-One folder holds everything we keep: the undo step, your profiles, your measurements and the room you picked.
+One folder holds everything we keep: the undo step, your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line).
 
 | System | Folder |
 |---|---|
@@ -182,7 +216,7 @@ One folder holds everything we keep: the undo step, your profiles, your measurem
 | Windows | `%APPDATA%\sonostune` |
 | Linux | `~/.config/sonostune` |
 
-Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else.
+Delete the folder to start over. The `SONOSTUNE_CONFIG` environment variable points it somewhere else. If your computer has no home folder (some servers and containers), sonostune says so and saves nothing until you set `SONOSTUNE_CONFIG`. Files you edit by hand, like profiles and `auto.txt`, can be saved in Notepad: the invisible mark it adds at the start is ignored.
 
 ---
 
@@ -197,6 +231,21 @@ Sonos plays a file by fetching it from your computer over the network. For the f
 
 `sonostune play song.flac --timing` shows how many milliseconds the speaker took to start fetching.
 
+### A web radio stream or an audio link
+
+```
+sonostune play http://radio.example:8000/jazz       a radio stream
+sonostune play https://radio.example/jazz           an https radio stream
+sonostune play https://radio.example/station.pls    a playlist (.m3u, .m3u8 or .pls): the first stream in it plays
+sonostune play https://example.com/talk.mp3         an audio file on the internet
+```
+
+The speaker fetches the link itself, so sonostune doesn't need to keep running: the command starts it and ends. `sonostune pause` stops it. In a group, the room that leads plays it, like a file. The window has a box for the link and a **play link** button.
+
+Before the speaker is asked anything, we check the link, for `https://` links too. Only `http://` and `https://` links work. We ask the server for its headers only, and the whole check (a playlist and the stream inside it together) ends after 8 seconds, so a link that doesn't answer gives "That link didn't answer in time" and nothing is sent. A link that opens a web page, a picture or a video is refused with a sentence that says what to look for instead (a link that ends in `.mp3`, `.aac` or `.m3u`, or the station's stream link). So is a playlist link that really gives a web page. In a playlist, a line that isn't a web link is skipped. A radio stream goes to the speaker as a radio station, with the name the station gives itself, or else the name of the site. A link that is only an HLS stream can't be played from a link, and we say so. Nothing on the speaker changes except what it plays. `--queue`, `--add`, `--shuffle`, `--timing` and `--yes` are for files and folders, and `--json` doesn't work with `play`.
+
+An `https://` stream goes to the speaker as it is. This hasn't been tried on a real speaker yet, so if one won't play it, look for the station's `http://` stream link. Very old stations (Shoutcast version 1) answer in an older way than the web does. We read that too, over `http://` links, and only ever the headers. `https://` Shoutcast links, and a link that redirects to an old server, are still refused. None of this has been tried on a real speaker yet, so if a station won't play, look for another stream link.
+
 ### A folder or a playlist
 
 ```bash
@@ -209,9 +258,85 @@ A folder plays in the order a person would sort it, so "2 song" comes before "10
 
 sonostune keeps the list on your computer and gives the speaker one file at a time. It asks the speaker once a second, and when the speaker has stopped (not paused) it starts the next track. While it runs, type `n` and Enter for the next track, `p` for the previous one (or the start of this one if it is more than 3 seconds in) and `q` to stop. Ctrl-C stops it too. If you pick something else in the Sonos app, the list stops and says so. Stopping in the Sonos app does not stop the list: the speaker counts that as the track ending, so the next track starts. Use `q` or Ctrl-C to stop the list, or pause to hold it. On the last track, `n` just says so and the track keeps playing. When the last track ends it says how many it played and exits.
 
-The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays. The window has no shuffle: use `--shuffle` on the command line. `--timing` only works with a single file.
+The Sonos app only sees the current track, and skipping from the Sonos app does not move through the list. To get a list the Sonos app can see and skip through, use the speaker's own queue (next section). Keep the window open while it plays. The window has the same: "play a folder", or drop a folder or playlist on it, and "previous track" and "next track" buttons show while it plays. The window has no shuffle: use `--shuffle` on the command line. `--timing` only works with a single file.
+
+### In the speaker's own queue
+
+```bash
+sonostune play ~/Music/Jazz --queue         replace the queue with the list and play it from track 1
+sonostune play ~/Music/Jazz --add           add the list to the end of the queue; what plays carries on
+sonostune play ~/Music/Jazz --queue -y      replace without asking (-y is --yes)
+```
+
+The speaker keeps the list, so the Sonos app shows every song with its title, artist and length (read from the file's tags, or the file name when there are none: a file without tags, and every WAV file, shows its file name). Next, previous, shuffle and repeat work from the Sonos app, the speaker's buttons and `sonostune next`. The speaker fetches each song itself, so there is no gap between tracks. `--shuffle` mixes the order once before it goes in. A single song works too.
+
+`--queue` can't put the old queue back, so it first says how many tracks it replaces and asks: "This replaces the queue in Kitchen (12 tracks). Go on? [y/N]". An empty queue gets no question, and `--yes` skips it. `--add` never asks and never changes what plays. A room that plays together with another room has no queue of its own, so the queue of the room that leads the group is used. We say so ("Using Kitchen's queue, because Living Room plays together with Kitchen.") and the question names that room.
+
+The songs stay on your computer, so sonostune has to keep running while the queue plays. It says "Keep sonostune running while the queue plays".
+
+- **Ctrl-C** stops sharing your songs but leaves the track that is playing: it plays on until the speaker needs the next song, and then there is none.
+- **`q` and Enter** stops sharing too, and with `--queue` it stops the music as well (only while the speaker is still on the queue). After `--add`, `q` never stops the music.
+- **With `--add`,** sonostune keeps sharing until you type `q` (or Ctrl-C), even when what plays is not the queue yet. It lets go by itself once the speaker has played the queue and then moved on to something else (Spotify, the TV, a radio station).
+- The end of the queue is not the end: you can start it again from the Sonos app while sonostune runs.
+
+After sonostune stops, the songs stay in the queue but won't play until you run the command again.
+
+The window has "queue a folder" and "add a folder to the queue" next to "play a folder". Replacing asks first in a dialog. While your songs are shared, the window says so and shows a "stop sharing" button (the music carries on); closing the window stops sharing too.
+
+### Seeing and editing the queue
+
+```bash
+sonostune queue                    # the tracks, numbered, with the one that plays marked
+sonostune queue play 4             # play the queue from track 4
+sonostune queue remove 4           # take track 4 out (the numbers after it move down)
+sonostune queue remove 4-6         # take out tracks 4 to 6
+sonostune queue move 5 to 2        # put track 5 in place 2
+sonostune queue clear              # empty the queue; asks first (--yes or -y skips the question)
+sonostune queue save Friday night  # keep the queue as a Sonos playlist
+```
+
+`queue remove` and `queue move` show which tracks they will change and ask first (`--yes` or `-y` skips the question). In a script, add `--expect "Title"` to `--yes`: if the track at that number has another name, nothing changes. The speaker also checks that the queue is the one sonostune just read, so a change made in the Sonos app in that moment between reading and editing is turned down ("The queue changed in the Sonos app. Run sonostune queue to look again, then retry."). That check does not cover a queue that changed since you last ran `sonostune queue`: the numbers on your screen can be old, which is why the tracks are shown before anything is changed. Emptying and removing can't be undone, so they ask. Saving under the name of a playlist that already exists asks too, because it makes a second one with the same name. In the window, play only starts if the clicked track is still at that number. A room that plays together with another room has no queue of its own: the commands work on the queue of the room that leads the group, and say so.
+
+The window has a **queue** section: play, up, down and remove for each track, **save as playlist**, and **empty the queue** (it asks once more).
 
 ---
+
+## Favourites and playlists
+
+The speaker keeps your Sonos favourites and Sonos playlists itself, so sonostune reads them straight from it. No Sonos account is needed here, and we never sign in to a music service. A favourite from Spotify or another service plays the way the speaker plays it.
+
+```bash
+sonostune favourites                    # a numbered list: radio, playlist, album, song
+sonostune play --favourite 2            # by number
+sonostune play --favourite "Radio 2"    # by name, or a part of it that fits only one
+sonostune playlists                     # the playlists made in the Sonos app
+sonostune play --playlist Friday
+```
+
+A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first, the same way `play --queue` does, and a room that follows another room is refused. Add `--yes` to skip the question.
+
+The window has a favourites section with a play button for each one. It shows the first few and has a **show all** button. If playing would replace the queue, it asks first there too.
+
+If the speaker refuses (a music service that needs signing in again, say), open the Sonos app, sign in there and try again.
+
+## Music from a NAS or media server
+
+If you keep your music on a NAS (a storage box on your network) or on a computer that shares it with a media server app (Synology, minidlna, Plex, Jellyfin), sonostune can browse it and put an album on the speaker. There is nothing to sign in to: it uses the media sharing those servers already offer on your home network (often called DLNA or UPnP; look for "media server" in the settings). The speaker fetches the songs from the server itself, so you can close sonostune once the songs are in the queue.
+
+```bash
+sonostune library                          # the servers it finds, numbered
+sonostune library 1                        # the top of the first one
+sonostune library Synology Music/Beatles   # folders by name, or by the numbers in the list
+sonostune library 1 Music/2/1 --play       # play that album: it replaces the queue (asks first if the queue holds songs)
+sonostune library 1 Music/2/1 --add        # or put it at the end of the queue and leave what plays alone
+sonostune library 1 --id 57              # a folder by its own id instead of a path (--json shows the ids)
+```
+
+A path is the folder names or numbers with a `/` between them. A name with a slash in it, like AC/DC, works too. An artist plays all its albums in the order the server lists them, up to 500 songs. A single song with `--play` is pointed at directly and leaves the queue alone; `--add` puts it at the end of the queue. `--yes` skips the question about replacing the queue, and a room that follows another room plays through the room that leads the group.
+
+Video and pictures are left out, and we say how many. So are songs whose address is on another machine than the server: a server that writes its own name in song addresses is fine (we look the name up), but if it gives another machine's address we say so and what to check (its network or base address setting). A request to a server gives up after 10 seconds, finding servers after about 30 and collecting the songs of one folder after about 60; we say what to do then (pick a smaller folder, such as one album). If no server turns up, turn on media sharing in your NAS settings and check that this computer is on the same network. A server that asks for a password isn't supported.
+
+The window has a **music server** section: **look for servers**, open one, browse with the **back** button, and **play** or **add** on every album and song.
 
 ## What's playing
 
@@ -264,6 +389,19 @@ If we can't read an alarm (it has no number), the list says how many and points 
 
 ---
 
+## Pinning rooms
+
+With several rooms, put the ones you use most at the top.
+
+```bash
+sonostune pin Kitchen          Kitchen goes to the top
+sonostune pin "Living Room"   and this one comes after it
+sonostune rooms               pinned rooms first, in that order, then the rest from A to Z
+sonostune unpin Kitchen       back to its place among the others
+```
+
+`rooms` marks the pinned ones, and the window's room picker (first run, and **Switch room**) lists them in the same order, with a **pin** button next to each room. Names don't need the right capitals. A room that is switched off or gone is not listed, but stays pinned, so it is back at its place when it returns. `sonostune unpin` works for it too, without the speaker being on. The list is the plain text file `pinned.txt` in your settings folder. Lines with odd characters in it are dropped. If that file can't be read, we list the rooms from A to Z, say so, and tell you to delete the file.
+
 ## Grouping rooms
 
 `sonostune group Kitchen` makes the room you control play together with Kitchen. If Kitchen is already in a group, you join that group. `sonostune ungroup` takes the room out of its group again. Each command says what the group looks like afterwards, for example "Living Room now plays together with Kitchen."
@@ -279,28 +417,198 @@ Joining makes a room play what the other room plays. A soundbar that was on the 
 
 In the window, a line under the room name shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
 
+## Switching profiles by itself
+
+Rules say which profile to use when. For example: when the TV is on between 22:00 and 07:00, use Late. Night sound and speech enhancement are part of a profile, so a rule can switch those too.
+
+```bash
+sonostune auto add tv 22:00-07:00 Late    when the TV is on, late in the evening
+sonostune auto add tv Film                the rest of the time the TV is on
+sonostune auto add line-in Music          when the line-in plays
+sonostune auto add any 23:00-06:00 late   at those hours, whatever plays
+sonostune auto list                       the rules, in the order they are tried
+sonostune auto remove 2                   remove rule 2
+sonostune auto                            follow the rules; Ctrl-C ends it
+```
+
+A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved). Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
+
+**What it does.** It looks when the speaker says the source changed (see [Live updates](#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When the source goes away (the TV turns off, the music stops) and no rule fits for 90 seconds, it puts back what the switches changed. The wait is so a paused film doesn't flip the sound back and forth. If you turn the switch off or remove the rule that is on, the sound goes back at once. It leaves the rest alone: a volume you set with the remote stays, and so does any setting you changed by hand while a rule was on.
+
+**The TV counts as on** when the speaker is on its TV input and the TV is sending sound. A soundbar stays on its TV input all day, so the input alone says nothing.
+
+**It doesn't fight you.** If you change a setting a rule set, it won't set it again until the source or the rule changes. A setting you changed by hand stays as you left it when the sound goes back, unless a later rule sets the same thing.
+
+**Only what the speaker has.** A `tv` rule on a speaker without a TV input, or a `line-in` rule on one without line-in, is shown as never firing and is skipped. The window only offers sources the speaker has.
+
+**One at a time per room.** Only one sonostune on this computer runs the rules for a room. A second one says "Another sonostune is already running automatic profiles for <room>. Close it, then try again." and doesn't start. In the window that means its own switch shows as off and says why; the switch saved in `auto.txt` is left alone, so the sonostune that is running keeps going. Press the switch to try again. The operating system holds the lock while sonostune runs and lets go of it when sonostune ends, however it ends, so nothing is left behind. The lock may not work on a network drive, so keep the settings folder on this computer.
+
+**While you measure,** automatic profiles stay out. When you press "play the noise", the window first stops its own loop, which puts the sound back, and only then does the measurement start. The window starts the loop again afterwards if the switch is on. `sonostune measure` and the window both take the room's lock, so a measurement won't start while another sonostune runs the rules for that room, and the rules can't start during it. If something can't be put back (the speaker doesn't answer), it is kept and tried again every few seconds, and a new switch keeps the same "before" sound.
+
+**It only works while sonostune runs.** `sonostune auto` runs in the terminal and prints each switch. The sound is put back as it was before the first switch when you press Ctrl-C, when the terminal is closed (the stop signals SIGTERM and SIGHUP), when you close the window or switch room, when it hits an error, and when a bug makes it panic. It can't be put back when sonostune is killed hard (`kill -9`, a crash of the whole program) or the power goes. Then use `sonostune undo` or the profile you had. In the window, the **automatic profiles** section lists the rules, adds and removes them, and has an on/off switch for the whole thing. The switch starts off, and while it is off nothing runs and nothing is said. Each switch shows in the line under the controls. The command line ignores that switch.
+
+**Where the rules live.** In `auto.txt` in your settings folder, one rule per line, written the same way as on the command line. `switch on` or `switch off` is the window's switch, and `#` starts a comment. A line sonostune can't read is kept as it is, and `auto list` points it out.
+
+```text
+switch on
+tv 22:00-07:00 Late
+tv Film
+```
+
+## Room tuning (experimental)
+
+`sonostune tuning save` asks the speaker what room tuning it holds (what Trueplay made) and keeps a copy in a file in your settings folder, in a `tuning` folder, named with the date and time. `sonostune tuning show FILE` prints a saved file in a readable way. `sonostune paths` shows the folder.
+
+**It changes nothing on the speaker.** It asks for the speaker's notices about the sound settings, waits up to 5 seconds for the first one, asks once for the Trueplay status, and writes what came back, exactly as the speaker sent it. The room, the model, the software version and the time go in the file too. It says where the file went and one line about it: whether a calibration ID came, how many characters the coefficients have, and the mode.
+
+```
+sonostune tuning save
+sonostune tuning show "$HOME/Library/Application Support/sonostune/tuning/tuning-20261207-182351.txt"
+```
+
+The values are kept in two forms, as read and exactly as the speaker wrote them, so a copy can go back to the speaker byte for byte later. If the speaker leaves out one of the ID, the coefficients or the mode, or sends something we can't read, the command says so and still saves what it got. "none reported" in the summary means the speaker didn't send that value. A notice bigger than 1 MiB, or one that isn't text, is refused with a request to report it on #51.
+
+If no notice comes, nothing is saved. Allow incoming connections for sonostune (on a Mac: System Settings, Network, Firewall) and try again, the same as for [live updates](#live-updates).
+
+**Why it exists.** It is a first step towards keeping a Trueplay tuning safe and moving it between rooms or speakers ([#51](https://github.com/nijkampr/sonostune/issues/51)). Nobody has published what these values look like, so this first version only reads and keeps them, and we learn from real files what they hold. There is no command to send a saved file back to the speaker, on purpose: a wrong tuning could leave a room sounding bad, and only the Sonos app can make a new one. We don't know yet whether every speaker reports its tuning this way. If a file has no tuning in it, the command says so.
+
+## For scripts and home automation
+
+Add **--json** to a command that shows something and sonostune prints one line of JSON, with nothing else on the screen. Every answer has `"version": 1` first. **Field names won't change within version 1.** New fields can appear, so ignore the ones you don't know. A rename or a removal means version 2.
+
+```sh
+sonostune --room Living --json now | jq -r .title
+sonostune --json volume | jq .value
+```
+
+**Changes** (`volume 20`, `film`, `pause`, `group Kitchen`, `auto add ...` and the rest) answer with `ok` and the same sentence the plain output prints:
+
+```json
+{"version":1,"ok":true,"message":"volume -> 20"}
+```
+
+**Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it. `code` is for your script: a short word that stays the same from one version to the next, so check it instead of reading the message.
+
+```json
+{"version":1,"error":{"message":"The speaker couldn't say what alarms it has.","what_to_do":"Check the Sonos app, then try again.","code":"speaker_said_no"}}
+{"version":1,"error":{"message":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again.","what_to_do":"--secs takes 3 to 60 seconds. Pick a number in that range, then try again.","code":"failed"}}
+```
+
+The codes are a small closed set, part of version 1. A new one would be a new feature, and a script that doesn't know a code should treat it like `failed`.
+
+| `code` | When |
+| --- | --- |
+| `no_speaker` | No speaker answered on the network |
+| `no_such_room` | The room asked for isn't there |
+| `several_rooms` | More than one room, and none picked yet: use `--room` or `use` |
+| `duplicate_room` | Two rooms have that name: use `--room` with the address or the id (`rooms` shows both) |
+| `needs_yes` | A question needs a yes and no one is there to answer: add `--yes` |
+| `partly_done` | A profile or an undo only partly worked. The message names what failed |
+| `nothing_to_undo` | This room has no undo step |
+| `undo_unreadable` | The undo file for this room can't be read |
+| `speaker_said_no` | The speaker or a music server refused the request |
+| `usage` | The command line can't be read (exit code 2), or `--json` was given no command |
+| `not_for_json` | `--json` with a command that has no JSON answer |
+| `bug` | sonostune stopped because of a bug |
+| `failed` | Anything else |
+
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
+
+**Commands that keep running.** `watch`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
+
+**Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
+
+**Rooms and the default speaker.** `--room` is for the one command: it doesn't change the speaker sonostune uses next time, unless none was chosen yet. `sonostune use` does change it. If two rooms have the same name, a name isn't enough: `--room` takes the address or the id instead (`rooms` shows both, as `address` and `uuid` in JSON). Undo is kept for each room on its own. Text from the speaker is cleaned of control characters, as in the plain output. An empty title or a thing the speaker doesn't have is `null`, never an empty string or a missing key.
+
+| Command | What you get |
+| --- | --- |
+| `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
+| `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `transport`, `now_playing` |
+| `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message` |
+| `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
+| `profiles` | `profiles`: a list of `name`, `saved`, `about` |
+| `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
+| `library` | `servers`: a list of `number`, `name`, `address`, `id` |
+| `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
+| `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
+| `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
+| `auto list` | `rules`: a list of `number`, `when`, `between`, `profile`, `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
+| `sleep` (no time) | `active`, `seconds_left` |
+| `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
+
+**Examples**
+
+```sh
+$ sonostune --json rooms
+{"version":1,"rooms":[{"room":"Living","address":"192.168.1.20","uuid":"RINCON_000E58AAAAAA01400","in_use":true,"pinned":false}]}
+
+$ sonostune --json status
+{"version":1,"room":"Living","address":"192.168.1.20","volume":33,"muted":false,"bass":0,"treble":0,"sub":2,"surround":null,"height":0,"loudness":true,"night_sound":false,"speech_enhancement":"off","status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":59,"name":"Dolby Atmos (DD+)","family":"atmos"},"transport":"playing","now_playing":"TV"}
+
+$ sonostune --json sub
+{"version":1,"setting":"sub","available":true,"value":2,"message":null}
+
+$ sonostune --json now
+{"version":1,"room":"Living","address":"192.168.1.20","source":"queue","state":"playing","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":null}
+
+$ sonostune --json favourites
+{"version":1,"favourites":[{"number":1,"id":"FV:2/1","title":"Jazz FM","kind":"radio","artist":null,"album":null,"service":"TuneIn Radio"}]}
+
+$ sonostune --json queue
+{"version":1,"room":"Living","update_id":7,"current":2,"tracks":[{"number":1,"title":"Song","artist":"Band","album":"Record","duration_s":215},{"number":2,"title":"Other song","artist":null,"album":null,"duration_s":null}]}
+
+$ sonostune --json alarm
+{"version":1,"alarms":[{"id":"1","enabled":true,"time":"07:30","days":"Mon to Fri","volume":20,"plays":"the Sonos chime","room":"Living","this_room":true}],"unreadable":0}
+
+$ sonostune --json auto list
+{"version":1,"rules":[{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":"when the TV is on, between 22:00 and 07:00, use Late","never_fires":null}],"unreadable_lines":[]}
+
+$ sonostune --json sleep
+{"version":1,"active":true,"seconds_left":5400}
+
+$ sonostune --json compare
+{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"trueplay-2.csv","before_volume":12,"after_volume":12,"summary":"Bass around 63 Hz is 4 dB louder, and no other band changed enough to count.","note":null,"overall_db":0.0,"level_corrected":true,"bands_judged":6,"bands_too_quiet":0,"bands_without_wobble":0,"bands_in_one_file":0,"bands":[{"hz":63.0,"before_db":0.0,"after_db":4.0,"diff_db":4.0,"wobble_db":0.71,"changed":true}],"skipped_files":[]}
+```
+
+**What the fields mean**
+
+- **Units are in the name** where there is one: `position_s`, `duration_s`, `seconds_left` are whole seconds, `_db` is decibels (two decimals), `hz` is hertz. `volume` is 0 to 100. `bass`, `treble`, `sub`, `surround`, `height` are the same steps the commands take (`bass` and `treble` -10 to 10, `sub` and `surround` -15 to 15, `height` -10 to 10).
+- **`status`** has null for what this speaker doesn't have: no sub means `"sub": null`. `trueplay` is `on`, `off` or `not_tuned`. `speech_enhancement` is `off`, `low`, `med`, `high` or `max`. `transport` is `playing`, `paused`, `stopped` or `starting`. `tv_input.family` is `atmos`, `dolby`, `pcm`, `silent` or `other`.
+- **A single setting** is `available: false` with the reason in `message` when the speaker doesn't have it (no sub, no TV input). `value` is a number, `true` or `false`, or a word for speech enhancement. It is null when the speaker doesn't say. The names are `volume`, `bass`, `treble`, `loudness`, `sub`, `surround`, `height`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_volume`.
+- **`now`**: `source` is `tv`, `line_in`, `queue`, `spotify`, `radio`, `file`, `stream`, `other_room` or `nothing`. `state` is `playing`, `paused`, `stopped` or `starting`. `controls` says which of `pause`, `next`, `previous`, `seek` this source allows. A radio station has no `duration_s`.
+- **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.
+- **`library`**: `number` is what `library` takes for the server and for a step in a path. `kind` is `album`, `artist`, `playlist`, `genre`, `folder` or `song`; `id` is what `--id` takes. `skipped` counts video and pictures that were left out, `elsewhere` songs left out for an address on another machine, `truncated` is true when the folder holds more than the 2000 things we read. Playing (`--play`, `--add`) has no JSON answer. In scripts use the server's name, not its number: numbers follow the order of the list, which changes when a server is switched off.
+- **Alarm times** are the speaker's own clock, as in the Sonos app. `number` in `favourites` and `playlists` is what `play --favourite` takes.
+- **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `compare` is only in builds with the measuring feature, like the plain command.
+
 ## Roadmap and known limitations
 
 **Done**
 
-- **Grouped rooms.** We won't measure a room that is grouped with other rooms, and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). Run `sonostune ungroup` first, or press **leave group** in the window.
+- **Grouped rooms.** We won't measure a room that is grouped with other rooms unless you add `--ungroup` (or tick the box in the window), and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). The room leaves its group for the measurement and the group is put back afterwards ([#29](https://github.com/nijkampr/sonostune/issues/29)).
 - **Folders and playlists.** `play` takes a folder or an `.m3u` / `.m3u8` file, with `--shuffle`, in the command line and the window ([#2](https://github.com/nijkampr/sonostune/issues/2)).
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).
+- **The speaker's own queue.** `play --queue` and `--add` put a folder or playlist in the speaker's queue, so the Sonos app shows it and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
+- **Edit the speaker's queue.** See it, play a track, remove, move, empty it and save it as a Sonos playlist, from the command line and the window ([#45](https://github.com/nijkampr/sonostune/issues/45)).
 - **Sleep timer.** Stop the music by itself after a set time, from the command line and the window ([#19](https://github.com/nijkampr/sonostune/issues/19)).
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
+- **Switch profiles by themselves.** Rules by source and time of day, in the window and with `sonostune auto` ([#22](https://github.com/nijkampr/sonostune/issues/22)).
+- **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).
+- **Playing in a group.** A file, a folder, a favourite or a queue sent to a room that plays together with others goes to the room that leads the group, so nobody is taken out of the group. We say what plays and where: "Playing song.flac in Living Room and Kitchen." The pause, next and seek buttons, and the track shown, also work from a room that plays together with another: they go to the room that leads ([#59](https://github.com/nijkampr/sonostune/issues/59)).
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
+- **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
+- **Web radio and audio links.** `play` takes an `http://` or `https://` link to a radio stream, a playlist (`.m3u`, `.m3u8`, `.pls`) or an audio file, in the command line and the window ([#48](https://github.com/nijkampr/sonostune/issues/48)).
+- **Output for scripts.** `--json` on the commands that show or change something once, with documented field names and errors in JSON too ([#47](https://github.com/nijkampr/sonostune/issues/47)). See [For scripts and home automation](#for-scripts-and-home-automation).
+- **Music from a NAS or media server.** Browse a music server on your network and put an album or a song on the speaker, from the command line and the window, with nothing to sign in to ([#46](https://github.com/nijkampr/sonostune/issues/46)).
+- **Pin rooms.** `sonostune pin Kitchen` puts a room at the top of the list, in the order you pinned them; the rest follow from A to Z. `unpin` takes it off. The window's room picker has a **pin** button next to each room, and `--json rooms` has a `pinned` field ([#49](https://github.com/nijkampr/sonostune/issues/49)). A pinned room that is switched off stays pinned and shows up again when it is back.
+- **Safer on the network.** The file server only answers the speaker, with one time limit for each request. Searching uses every network connection and only trusts addresses on your own network. Album art only comes from the speaker. An answer that is cut off is an error, and the "can't find a speaker" message has Mac, Windows and Linux steps ([#72](https://github.com/nijkampr/sonostune/issues/72)).
 
 **Next**
 
-- **Measuring a grouped room by itself.** Ungroup the room for the measurement and put it back after, so you don't ungroup and regroup by hand ([#29](https://github.com/nijkampr/sonostune/issues/29)).
-- **The speaker's own queue.** `play` already plays a folder or `.m3u` playlist track after track from your computer ([#2](https://github.com/nijkampr/sonostune/issues/2)). Next comes loading the same list into the speaker's own queue, so it shows up in the Sonos app and skipping works from anywhere ([#3](https://github.com/nijkampr/sonostune/issues/3)).
+- **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). A test build that only opens the window is there to try ([#33](https://github.com/nijkampr/sonostune/issues/33), see `android/README.md`). No iPhone version: Apple charges a yearly fee for that.
-
-**Ideas**
-
-- **Switch profiles by themselves,** for example a quieter one late in the evening ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 
 **Known limitations**
 
@@ -339,6 +647,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 |---|---|---|
 | `gui` | the window | yes |
 | `measure` | `sonostune measure` and the measure section in the window | yes |
+| `tags` | song titles, artists and lengths from the files, for the speaker's queue (without it the Sonos app shows file names) | yes |
 | `spectrum` | `sonostune spectrum <file>`, a scrolling spectrum in the terminal (shows the first 13 seconds or so of the file) | no |
 
 `cargo install --path . --no-default-features` gives a command-line-only build with no window or audio libraries.

@@ -7,8 +7,9 @@ default-members = ["."]
 
 [package]
 name = "sonostune"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
+rust-version = "1.96"
 description = "Control a Sonos speaker from your computer: EQ, sub, surround and height levels, speech enhancement, undo, profiles, the live TV audio format, low-latency local file playback, and a measurement of what Trueplay changed in your room."
 license = "MIT"
 repository = "https://github.com/nijkampr/sonostune"
@@ -17,13 +18,29 @@ keywords = ["sonos", "trueplay", "atmos", "upnp", "home-audio"]
 categories = ["command-line-utilities", "multimedia::audio"]
 
 [dependencies]
-ctrlc = { version = "3", optional = true }
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = { version = "0.18.2", optional = true }
+# Ctrl-C (and SIGTERM, SIGHUP when the terminal closes) puts the sound back, for measuring and for automatic profiles
+ctrlc = { version = "3", features = ["termination"] }
 # album art in the window: only the two picture kinds Sonos serves
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
+getrandom = "0.4"
+# the --json output for scripts: small output structs in src/ui/json.rs, nothing in the domain is serialized
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
 rustfft = { version = "6.4.1", optional = true }
+# song tags and lengths for the speaker's queue; the spectrum view decodes with it too
 symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac", "wav"], optional = true }
+# checking web links (radio streams, playlists) before the speaker is given them; https works, with the ring crypto and the bundled web roots
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+# the computer's time zone and the console's colour support, read in the program itself; on unix, libc also picks the network connection a speaker search leaves by
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Time", "Win32_System_Console", "Win32_Foundation"] }
 
 # a file picker does not exist on a phone
 [target.'cfg(not(target_os = "android"))'.dependencies]
@@ -38,13 +55,15 @@ android-activity = { version = "0.6", features = ["game-activity"], optional = t
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "android-game-activity", "default_fonts", "glow"], optional = true }
 
 [features]
-default = ["gui", "measure"]
+# song titles, artists and lengths read from the files for the speaker's queue (without it, the file name is shown)
+tags = ["dep:symphonia"]
+default = ["gui", "measure", "tags"]
 # the window (egui) and its file picker
 gui = ["dep:eframe", "dep:rfd", "dep:image", "dep:android-activity"]
 # measuring what Trueplay changed: microphone capture and the spectrum maths
-measure = ["dep:cpal", "dep:rustfft", "dep:ctrlc"]
+measure = ["dep:cpal", "dep:rustfft"]
 # `sonostune spectrum`: a scrolling spectrum of an audio file in the terminal
-spectrum = ["dep:symphonia", "dep:rustfft"]
+spectrum = ["tags", "dep:rustfft"]
 
 [profile.release]
 opt-level = 3

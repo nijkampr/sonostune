@@ -2,13 +2,18 @@
 //! to control them. Pure `std`: no async runtime, no crates.
 
 pub mod alarms;
+pub mod calibration;
 pub mod discovery;
 pub mod events;
 pub mod http;
+pub mod library;
+pub mod mediaserver;
 pub mod now;
+pub mod queue;
 pub mod speaker;
 pub mod xml;
 
 pub use discovery::UpnpNetwork;
 pub use events::UpnpEvents;
-pub use speaker::UpnpSpeaker;
+pub use mediaserver::UpnpServers;
+pub use speaker::{leading, UpnpSpeaker};

@@ -11,13 +11,14 @@ pub struct Capabilities {
     pub surrounds: bool,
     pub height: bool,
     pub tv: bool,
+    pub line_in: bool,
 }
 
 impl Default for Capabilities {
     /// Until we know better, assume everything is there: hiding a control
     /// someone has is worse than showing one they don't.
     fn default() -> Self {
-        Capabilities { sub: true, surrounds: true, height: true, tv: true }
+        Capabilities { sub: true, surrounds: true, height: true, tv: true, line_in: true }
     }
 }
 
@@ -130,7 +131,7 @@ mod tests {
 
     fn bar_without_extras() -> State {
         State {
-            caps: Capabilities { sub: false, surrounds: false, height: false, tv: true },
+            caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true },
             trueplay: Trueplay::NotTuned,
             light: Some(false),
             ..Default::default()

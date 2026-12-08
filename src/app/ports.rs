@@ -2,12 +2,18 @@
 //! speaker, the settings folder, the file server and the microphone each
 //! implement one; the use-case tests run against in-memory fakes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use crate::domain::auto::AutoFile;
 use crate::domain::alarm::{Alarm, AlarmList};
+use crate::domain::library::Page;
+use crate::domain::musicserver::{Listing, Server};
+use crate::domain::link::Link;
+use crate::domain::tuning::{Field, Tuning};
+use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Media, NowPlaying, Player, Setting, Sound, State, Value};
 use crate::R;
 
@@ -24,6 +30,11 @@ pub trait Speaker: Send + Sync {
     fn set_media(&self, media: &Media) -> R<()>;
     /// Point the speaker at a URL and start it.
     fn play_url(&self, url: &str, title: &str) -> R<()>;
+    /// Point the speaker at a web link (a radio stream or a song file) and start it. `uri` is
+    /// the address as the speaker wants it; `live` says it is a stream with no end.
+    fn play_web(&self, uri: &str, title: &str, _live: bool) -> R<()> {
+        self.play_url(uri, title)
+    }
     fn play(&self) -> R<()>;
     /// Carry on after a pause: the same as `play`, but a refusal is put in plain words.
     fn resume(&self) -> R<()> {
@@ -47,14 +58,78 @@ pub trait Speaker: Send + Sync {
     /// (that room's own unit when it is alone), asked fresh. Any speaker can
     /// answer: every one reports the layout of the whole house.
     fn coordinator_of(&self, uuid: &str) -> R<String>;
+    /// Every room's main player, from the room layout this speaker reports,
+    /// asked fresh. Much quicker than searching the network. Fails when it can't tell.
+    fn layout_rooms(&self) -> R<Vec<Player>> {
+        Err("this speaker can't list the rooms".into())
+    }
     /// Make this room play together with the group led by `coordinator_uuid`.
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
     fn leave(&self) -> R<()>;
+    /// Make another room (any speaker answers for it) play together with the group led by
+    /// `coordinator_uuid`. Used to put a group back together after this room led it.
+    fn join_room(&self, _room: &Player, _coordinator_uuid: &str) -> R<()> {
+        Err("this speaker can't change other rooms".into())
+    }
     /// Stop the music after this long; None cancels the timer.
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
     fn sleep_timer(&self) -> R<Option<Duration>>;
+    /// A list the speaker keeps itself, one page at a time: "FV:2" (the Sonos
+    /// favourites), "SQ:" (the Sonos playlists) or "Q:0" (the queue).
+    fn browse(&self, _id: &str, _start: usize, _count: usize) -> R<Page> {
+        Err("this speaker can't list its music".into())
+    }
+    /// Point the speaker at something and start it. A refusal is put in plain words.
+    fn play_media(&self, item: &Media) -> R<()> {
+        self.set_media(item)?;
+        self.play()
+    }
+}
+
+/// A speaker's own play queue (the list the Sonos app shows).
+pub trait QueueSpeaker: Speaker {
+    /// How many tracks are in the queue now, asked fresh.
+    fn queue_size(&self) -> R<usize>;
+    /// Empty the queue. It can't be put back.
+    fn clear_queue(&self) -> R<()>;
+    /// Put these at the end of the queue, in order.
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()>;
+    /// Put one address at the end of the queue with the metadata it came with
+    /// (a favourite's playlist or album, listed by the speaker itself).
+    fn add_item_to_queue(&self, item: &Media) -> R<()>;
+    /// Switch the speaker to its queue, from the first track, and play.
+    fn play_queue(&self) -> R<()>;
+    /// `count` tracks of the queue from track `start` (counted from 1), asked
+    /// fresh, with how many there are and the speaker's number for this state
+    /// of the queue (the update id).
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage>;
+    /// The number of the track playing, when the speaker is playing from its queue.
+    fn current_track(&self) -> R<Option<usize>>;
+    /// Take `count` tracks out from track `first` on (counted from 1). `update_id` is
+    /// the one the last read gave: a queue that changed since is refused, with a
+    /// `SaidNo`, instead of the wrong tracks going.
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()>;
+    /// Move `count` tracks from track `first` on to in front of track `before`,
+    /// counted in the queue as it is before the move. Refused like `remove_tracks`.
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()>;
+    /// Switch the speaker to its queue, at this track (counted from 1), and play.
+    fn play_track(&self, number: usize) -> R<()>;
+    /// Keep the queue as a Sonos playlist with this name.
+    fn save_queue(&self, name: &str) -> R<()>;
+    /// Put these at the end of the queue, in order: each an address the speaker fetches by itself
+    /// (from a music server) with the description that came with it.
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()>;
+}
+
+/// One read of the queue.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueuePage {
+    pub tracks: Vec<TrackInfo>,
+    /// How many tracks the queue holds, of which this page is a part.
+    pub total: usize,
+    pub update_id: u64,
 }
 
 /// The alarms the speakers share. Every speaker in the house keeps the same
@@ -85,6 +160,25 @@ impl std::fmt::Display for SaidNo {
 
 impl std::error::Error for SaidNo {}
 
+/// The answer when the loop for a room asks for its lock.
+pub enum LockOutcome {
+    /// Ours; dropping this lets go of it.
+    Got(Box<dyn Send>),
+    /// Something else in this very sonostune holds it (a measurement, or a loop still putting the sound back).
+    HeldHere,
+    /// Another sonostune holds it.
+    HeldElsewhere,
+}
+
+impl LockOutcome {
+    pub fn got(self) -> Option<Box<dyn Send>> {
+        match self {
+            LockOutcome::Got(g) => Some(g),
+            _ => None,
+        }
+    }
+}
+
 /// What the speaker can tell us about, without being asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventService {
@@ -92,6 +186,18 @@ pub enum EventService {
     Transport,
     /// The volume and the sound settings.
     Rendering,
+}
+
+/// The most a notice may hold (bytes). A bigger one is refused.
+pub const MAX_NOTICE: usize = 1024 * 1024;
+
+/// Why the text of a notice wasn't kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A notice with this many bytes, more than `MAX_NOTICE`. It was turned away.
+    TooBig(usize),
+    /// A notice that is not text (UTF-8). The wake-up still came.
+    NotText,
 }
 
 /// The speaker's own notices ("something changed"), for one speaker.
@@ -108,12 +214,68 @@ pub trait Events: Send + Sync {
 pub trait Subscription: Send {
     /// One `()` per notice. It disconnects when the subscription is gone.
     fn changes(&self) -> &Receiver<()>;
+    /// The text of each notice (the speaker's own XML), for the few uses that
+    /// read it. Only the newest few are kept, so a reader that never looks
+    /// costs nothing. The text arrives before its `()`.
+    fn bodies(&self) -> &Receiver<String>;
+    /// A notice that was let in but not kept as text, and why.
+    fn refused(&self) -> Option<Refused>;
     /// How long the speaker keeps the subscription without a renewal.
     fn timeout(&self) -> Duration;
     /// Ask the speaker to keep it for another `timeout`.
     fn renew(&mut self) -> R<()>;
     /// Tell the speaker we're done. Safe to call twice.
     fn shutdown(&mut self);
+}
+
+/// What a speaker says about itself, for a note on a saved file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct About {
+    pub model: String,
+    pub software: String,
+}
+
+/// Reading a room's tuning. Read-only: nothing here changes the speaker.
+pub trait RoomTuning: Send + Sync {
+    fn player(&self) -> &Player;
+    fn about(&self) -> R<About>;
+    /// The answer to GetRoomCalibrationStatus, every `RoomCalibration*` value in it, as sent.
+    fn calibration_status(&self) -> R<Vec<Field>>;
+}
+
+/// Where saved room tunings are kept.
+pub trait TuningStore: Send + Sync {
+    /// Save one in a new file (never over an older one), and say where it went.
+    fn save_tuning(&self, tuning: &Tuning) -> R<std::path::PathBuf>;
+    /// Read one saved file. The error names the file.
+    fn load_tuning(&self, path: &Path) -> R<Tuning>;
+}
+
+/// What a web server says about a link, from its answer's headers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub content_type: Option<String>,
+    /// The name a radio station gives itself, when it says one.
+    pub station: Option<String>,
+}
+
+/// A small file read from a web link: a playlist.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WebPage {
+    pub content_type: Option<String>,
+    pub text: String,
+}
+
+/// What a web check says when it runs out of time.
+pub const SLOW: &str = "That link didn't answer in time. Check that this computer is online, then try again, or look for another stream link.";
+
+/// Looking at web links before they are sent to a speaker. Read-only. Each call ends by itself
+/// within `within`, which is what is left of the time for the whole check.
+pub trait Web: Send + Sync {
+    /// Ask the server for the headers of the link, and nothing more. A link that fails says what to do next.
+    fn probe(&self, link: &Link, within: Duration) -> R<Probe>;
+    /// The text of a small playlist file, with what the server says it is.
+    fn read_playlist(&self, link: &Link, within: Duration) -> R<WebPage>;
 }
 
 /// Finding speakers on the network.
@@ -124,15 +286,48 @@ pub trait Network {
     fn resolve(&self, address: &str) -> R<Player>;
 }
 
+/// Finding music servers on the network (a NAS, a media server app).
+pub trait Servers: Send + Sync {
+    /// Every music server that answers. An empty list is not an error.
+    fn find(&self) -> R<Vec<Server>>;
+    /// Talk to one of them.
+    fn open(&self, server: &Server) -> Box<dyn MediaServer>;
+}
+
+/// One music server. Read-only: nothing here changes the server.
+pub trait MediaServer: Send + Sync {
+    fn server(&self) -> &Server;
+    /// The things in folder `id` ("0" is the top), `count` of them from number `start` (counted from 0).
+    /// An answer from the server that says no is a `SaidNo`; a server that can't be reached is any other error.
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing>;
+}
+
 /// What sonostune keeps between runs.
 pub trait Store: Send + Sync {
-    fn save_undo(&self, sound: &Sound) -> R<()>;
-    fn load_undo(&self) -> R<Option<Sound>>;
+    /// The undo step is kept per room, by its Sonos unit id, so undo in one room never applies another room's sound.
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()>;
+    /// None when there is no step. A step that is there but can't be read is an error that says what to do.
+    fn load_undo(&self, room: &str) -> R<Option<Sound>>;
+    /// Forget the step for a room: what it holds no longer matches what undo would go back to.
+    fn clear_undo(&self, room: &str);
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
     fn load_profile(&self, name: &str) -> R<Option<Sound>>;
     fn saved_profiles(&self) -> Vec<String>;
     fn remember(&self, player: &Player);
     fn remembered(&self) -> Option<Player>;
+    /// The rules for switching profiles by themselves. None saved yet reads as no rules.
+    fn load_auto(&self) -> R<AutoFile>;
+    fn save_auto(&self, file: &AutoFile) -> R<()>;
+    /// Take the lock for the automatic-profiles loop of this room (a Sonos unit id), or say who holds it.
+    fn lock_auto(&self, room: &str) -> R<LockOutcome>;
+    /// The pinned room names, in the order they were pinned. None saved yet is an empty list.
+    /// An unreadable file is an error that says what to do; callers can carry on without pins.
+    fn load_pins(&self) -> R<Vec<String>>;
+    fn save_pins(&self, pinned: &[String]) -> R<()>;
+    /// Changes whenever the rules file does, so it is read again only then.
+    fn auto_version(&self) -> u64 {
+        0
+    }
 }
 
 /// Where measurements are kept (only with the `measure` feature).
@@ -158,8 +353,24 @@ pub trait Served: Send {
     fn first_fetch_ms(&self) -> u64;
 }
 
+/// A list of files the speaker can fetch from us, each at its own address;
+/// serving stops when it's dropped.
+pub trait ServedList: Send {
+    /// One address per file, in the order the files were given.
+    fn urls(&self) -> &[String];
+}
+
+/// The title, artist, album and length of a song file.
+pub trait Tags: Send + Sync {
+    /// Never fails: a file with no readable tags comes back with just its name.
+    fn read(&self, file: &Path) -> TrackInfo;
+}
+
 /// The local file server.
 pub trait MediaHost: Send + Sync {
+    /// Serve every file in the list, each only at its own address (a secret
+    /// per run and the file's place in the list), for as long as the handle lives.
+    fn serve_list(&self, files: &[PathBuf], speaker: &str) -> R<Box<dyn ServedList>>;
     fn serve_file(&self, file: &Path, speaker: &str) -> R<Box<dyn Served>>;
     fn serve_bytes(&self, name: &str, bytes: Vec<u8>, speaker: &str) -> R<Box<dyn Served>>;
     /// How our own URLs start, as the speaker sees them, if we can tell.

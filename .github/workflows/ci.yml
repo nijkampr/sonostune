@@ -94,10 +94,14 @@ jobs:
       - name: Tests, everything on
         run: cargo test --locked --all-features
 
+      # no audio libraries, no window: what is left must still pass
+      - name: Tests, nothing on
+        run: cargo test --locked --no-default-features
+
       # every build option, smallest first so each step reuses the last one's work
       - name: Clippy, every build option
         run: |
-          for f in "--no-default-features" "--no-default-features --features measure" "--no-default-features --features gui" "--no-default-features --features spectrum" "" "--all-features"; do
+          for f in "--no-default-features" "--no-default-features --features measure" "--no-default-features --features gui" "--no-default-features --features tags" "--no-default-features --features spectrum" "" "--all-features"; do
             echo "== ${f:-default}"
             cargo clippy --locked $f --all-targets -- -D warnings
           done
@@ -136,6 +140,33 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
+  # The oldest Rust we promise (rust-version in Cargo.toml) must still build
+  # everything. A check only, so it is cheap; Linux only.
+  msrv:
+    name: build on the promised Rust version
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: msrv
+        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
+      - run: cargo check --locked --all-features --all-targets
+
   # known security holes in the crates we use (RustSec). Not a required check:
   # an advisory can land any day, and shouldn't block an unrelated change.
   audit:
@@ -156,7 +187,7 @@ jobs:
     # always(): a cancelled run must not leave a skipped ci-ok, because a
     # skipped required check counts as passed
     if: ${{ always() }}
-    needs: [changes, linux, test]
+    needs: [changes, linux, msrv, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

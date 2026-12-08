@@ -2,16 +2,23 @@
 //! independent of how we talk to the speaker. No I/O in here: plain data,
 //! rules and maths, all of it tested without a network.
 
+pub mod auto;
 pub mod alarm;
 pub mod format;
+pub mod library;
+pub mod musicserver;
+pub mod link;
 pub mod now;
 pub mod player;
+pub mod playqueue;
 pub mod profile;
+pub mod rooms;
 pub mod setting;
 pub mod sleep;
 pub mod state;
 pub mod strip;
 pub mod tracklist;
+pub mod tuning;
 
 #[cfg(feature = "measure")]
 pub mod compare;

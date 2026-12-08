@@ -1,28 +1,50 @@
 //! The command line. Each command finds the speaker, calls one use case and
 //! prints the answer in plain words.
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 
 use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
-use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
-use crate::app::connect::{connect, Connected, NOT_FOUND};
-use crate::app::{control, grouping};
+use crate::adapters::clock::LocalWall;
+use crate::adapters::tags::FileTags;
+use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpServers, UpnpSpeaker};
+use crate::adapters::web::WebLinks;
+use crate::app::library::{self as music, Started as MusicStarted, Target};
+use crate::app::ports::Servers;
+use crate::domain::musicserver::{self, Node, Server};
+use crate::app::coded::{code_of, Code, Coded};
+use crate::app::connect::{connect, connect_once, not_found, Connected, NOT_FOUND};
+use crate::app::favourites::{self, Started};
+use crate::app::leader::Lead;
+use crate::app::{auto, control, grouping, rooms};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
+use crate::app::queue::{self, Mode, QStep};
+use crate::app::queue_edit::{self, Snapshot};
+use crate::domain::playqueue::{self as pq, Block};
+use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
-use crate::app::ports::{MediaHost, Network, Served, Speaker, Store};
+use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
+use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
 use crate::app::sleep;
+use crate::app::web;
+use crate::domain::link;
+use crate::app::tuning;
 use crate::app::alarms;
 use crate::domain::now::{clean_text, clock, parse_clock};
 use crate::domain::alarm::{parse_volume, Recurrence, TimeOfDay};
-use crate::domain::player::is_tv;
+use crate::domain::library::{self, Entry};
+use crate::domain::player::{find_room, is_tv, looks_like_address, Found};
 use crate::domain::{profile, Family, NowPlaying, Player, Setting, State};
 use crate::R;
+
+use super::json;
 
 #[derive(Parser)]
 #[command(
@@ -39,8 +61,26 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "ROOM")]
     room: Option<String>,
 
+    /// Print the answer as one line of JSON for scripts, and errors as JSON too. Works with the commands that show or change something once
+    #[arg(long, global = true)]
+    json: bool,
+
     #[command(subcommand)]
     command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum AutoCmd {
+    /// Add a rule, for example: auto add tv 22:00-07:00 Late
+    Add {
+        /// tv, music, line-in or any; then optionally a time window like 22:00-07:00; then a profile name
+        #[arg(required = true, num_args = 1.., value_name = "WHEN [HH:MM-HH:MM] PROFILE")]
+        rule: Vec<String>,
+    },
+    /// Show the rules, in the order they are tried
+    List,
+    /// Remove a rule by its number from "auto list"
+    Remove { number: String },
 }
 
 #[derive(Subcommand)]
@@ -52,6 +92,10 @@ enum Cmd {
     Rooms,
     /// Control this room from now on (a room name or the speaker's address)
     Use { room: String },
+    /// Put a room at the top of the list of rooms (pinned rooms come first, in the order you pinned them)
+    Pin { room: String },
+    /// Take a room off the top of the list of rooms
+    Unpin { room: String },
     /// Show where sonostune keeps its settings, profiles and measurements
     Paths,
     /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
@@ -141,6 +185,9 @@ enum Cmd {
         /// Measure even though the TV or music is playing
         #[arg(long)]
         force: bool,
+        /// If the room is grouped, take it out of the group for the measurement and put it back after
+        #[arg(long)]
+        ungroup: bool,
         /// Start without asking first
         #[arg(long, short)]
         yes: bool,
@@ -199,26 +246,85 @@ enum Cmd {
         time: Option<String>,
     },
 
+    /// See the speaker's queue and change it: play a track, remove, move, empty, save. Alone, it lists the tracks
+    Queue {
+        #[command(subcommand)]
+        action: Option<QueueCmd>,
+    },
+
+    /// Switch profiles by themselves while this runs, following your rules. Ctrl-C ends it and puts the sound back.
+    Auto {
+        #[command(subcommand)]
+        cmd: Option<AutoCmd>,
+    },
+
     /// See and set the speaker's alarms (the Sonos app shows the same ones). Alone, it lists them
     Alarm {
         #[command(subcommand)]
         action: Option<AlarmCmd>,
     },
 
-    /// Play an audio file from this computer on the speaker
+    /// Browse a music server on your network, such as a NAS (a storage box) or a computer sharing its music, and play from it. On its own, lists the servers it finds
+    #[command(alias = "nas")]
+    Library {
+        /// The server, by its number or its name (see: sonostune library)
+        server: Option<String>,
+        /// Where to look in it: names or numbers with a / between, like Music/Beatles/1. Leave it out for the top
+        path: Option<String>,
+        /// A folder by its own id (--json shows them) instead of a path
+        #[arg(long, value_name = "ID", conflicts_with = "path")]
+        id: Option<String>,
+        /// Play it now: an album or folder replaces the queue (and asks first when the queue holds songs), one song plays on its own
+        #[arg(long, requires = "server", conflicts_with = "add")]
+        play: bool,
+        /// Put it at the end of the speaker's queue instead, and leave what plays alone
+        #[arg(long, requires = "server")]
+        add: bool,
+        /// With --play: replace the queue without asking
+        #[arg(long, short, requires = "play")]
+        yes: bool,
+    },
+    /// List the speaker's Sonos favourites, numbered. Play one with: sonostune play --favourite 2
+    Favourites,
+    /// List the Sonos playlists the speaker keeps. Play one with: sonostune play --playlist Friday
+    Playlists,
+
+    /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning. Changes nothing
+    Tuning {
+        #[command(subcommand)]
+        action: TuningCmd,
+    },
+
+    /// Play an audio file from this computer on the speaker, a web radio link, or a Sonos favourite or playlist
     Play {
-        /// A file, a folder of songs, or a playlist file (.m3u or .m3u8)
-        file: PathBuf,
+        /// A file, a folder of songs, a playlist file (.m3u or .m3u8), or a web link (http:// or https://) to a radio stream or an audio file
+        #[arg(required_unless_present_any = ["favourite", "playlist"])]
+        file: Option<PathBuf>,
         /// Show how long the speaker took to start fetching it
         #[arg(long)]
         timing: bool,
         /// Play a folder or playlist in a random order
         #[arg(long)]
         shuffle: bool,
+        /// Put the songs in the speaker's own queue (the Sonos app shows them) and play from the first. Replaces what is in the queue
+        #[arg(long, conflicts_with_all = ["add", "favourite", "playlist"])]
+        queue: bool,
+        /// Put the songs at the end of the speaker's queue instead, and leave what plays alone
+        #[arg(long, conflicts_with_all = ["favourite", "playlist"])]
+        add: bool,
+        /// Play a Sonos favourite, by its number or its name (see: sonostune favourites)
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "playlist", "timing", "shuffle"])]
+        favourite: Option<String>,
+        /// Play a Sonos playlist, by its number or its name (see: sonostune playlists)
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "timing", "shuffle"])]
+        playlist: Option<String>,
+        /// With --queue, --favourite or --playlist: replace the queue without asking
+        #[arg(long, short)]
+        yes: bool,
     },
     /// Share an audio file on the network without playing it
     Serve { file: PathBuf },
-    /// Say something through the speaker (macOS only)
+    /// Say something through the speaker (needs a Mac, which has the voice)
     Say { text: Vec<String> },
 
     /// Show a scrolling spectrum of an audio file in the terminal
@@ -233,6 +339,62 @@ enum Cmd {
     /// Open the window (the same as running sonostune on its own)
     #[command(alias = "gui")]
     Window,
+}
+
+#[derive(Subcommand)]
+enum TuningCmd {
+    /// Ask the speaker for its room tuning and save it to a file. Nothing on the speaker changes
+    Save,
+    /// Show a saved file in a readable way
+    Show { file: PathBuf },
+}
+
+// A minus sign stays a value in these, so our own message can explain it; "--room" is still the room.
+#[derive(Subcommand)]
+enum QueueCmd {
+    /// Show the tracks in the queue, numbered, with the one that plays marked
+    List,
+    /// Play the queue from this track on
+    Play {
+        #[arg(allow_negative_numbers = true)]
+        number: String,
+    },
+    /// Take a track out of the queue, or a block of them, for example: queue remove 4 or queue remove 4-6
+    Remove {
+        #[arg(allow_negative_numbers = true)]
+        tracks: String,
+        /// Don't ask. The tracks that go are still named
+        #[arg(long, short)]
+        yes: bool,
+        /// With --yes: the name of the first track you mean. If track N has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
+    },
+    /// Move a track to another place, for example: queue move 5 to 2
+    Move {
+        #[arg(num_args = 2..=3, allow_negative_numbers = true, value_names = ["FROM", "to", "TO"])]
+        words: Vec<String>,
+        /// Don't ask
+        #[arg(long, short)]
+        yes: bool,
+        /// With --yes: the name of the track you mean to move. If it has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
+    },
+    /// Empty the queue. It asks first, because it can't be put back
+    Clear {
+        /// Don't ask
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Keep the queue as a Sonos playlist, for example: queue save Friday night
+    Save {
+        #[arg(required = true, num_args = 1..)]
+        name: Vec<String>,
+        /// Don't ask when a playlist with this name exists (a second one is made)
+        #[arg(long, short)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -259,8 +421,21 @@ enum AlarmCmd {
 }
 
 pub fn main() {
-    let cli = Cli::parse();
+    // with --json even a command line we can't read is answered in JSON; help and the version are not errors
+    // (what follows a lone "--" is a value, not a flag)
+    let json_asked = std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--json");
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) if json_asked && e.use_stderr() => {
+            say_line(&json::usage_error(&e.to_string()));
+            std::process::exit(2);
+        }
+        Err(e) => e.exit(),
+    };
     let room = cli.room.clone();
+    if cli.json {
+        return main_json(cli.command, room.as_deref());
+    }
     match cli.command {
         None | Some(Cmd::Window) => open_window(room),
         Some(cmd) => {
@@ -289,22 +464,40 @@ fn open_window(_room: Option<String>) {
     std::process::exit(2);
 }
 
+/// Every room on the network, or what to check when there are none.
+fn found_rooms() -> R<Vec<Player>> {
+    let found = UpnpNetwork.find()?;
+    if found.is_empty() {
+        return Err(not_found());
+    }
+    Ok(found)
+}
+
 /// The speaker to control, or a sentence on what to do about it.
 fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
     let store = FileStore::open();
-    match connect(&UpnpNetwork, &store, room)? {
+    match connect_once(&UpnpNetwork, &store, room)? {
         Connected::Ready(p) => Ok(UpnpSpeaker::new(p)),
-        Connected::Pick(list) => Err(pick_message(&list).into()),
+        Connected::Pick(list) => Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
     }
 }
 
+/// The speaker to ask to play something directly: the room that leads the
+/// group when the room we picked plays together with others (asking a member
+/// takes it out of the group), and the line to say when a group plays it.
+fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
+    leading(&UpnpNetwork, speaker(room)?)
+}
+
 fn pick_message(list: &[Player]) -> String {
-    let mut s = String::from("there's more than one room. Pick the one to control (sonostune remembers it):");
+    // rooms that share a name can only be told apart by address
+    let arg = |p: &Player| if matches!(find_room(list, &p.room), Found::Several(_)) { clean_text(&p.address) } else { p.room_arg() };
+    let mut s = String::from("There's more than one room. Pick the one to control (sonostune remembers it):");
     for p in list {
-        s += &format!("\n  sonostune use {}", p.room_arg());
+        s += &format!("\n  sonostune use {}", arg(p));
     }
     s += "\nOr add --room to a single command, for example: sonostune --room ";
-    s += &list.first().map(Player::room_arg).unwrap_or_else(|| "\"Kitchen\"".into());
+    s += &list.first().map(arg).unwrap_or_else(|| "\"Kitchen\"".into());
     s += " status";
     s
 }
@@ -316,27 +509,45 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Rooms => {
             let found = UpnpNetwork.find()?;
             if found.is_empty() {
-                return Err(NOT_FOUND.into());
+                return Err(not_found());
             }
             let last = store.remembered().map(|p| p.uuid);
-            let width = found.iter().map(|p| p.room.chars().count()).max().unwrap_or(4).max(4);
-            for p in &found {
-                let mark = if last.as_deref() == Some(p.uuid.as_str()) { "  (in use)" } else { "" };
+            let (listed, warning) = rooms::list(&store, found);
+            let unreadable = warning.is_some();
+            if let Some(w) = warning {
+                eprintln!("{w}");
+            }
+            let width = listed.iter().map(|l| l.player.room.chars().count()).max().unwrap_or(4).max(4);
+            for l in &listed {
+                let p = &l.player;
+                let marks: Vec<&str> = [(l.pinned, "pinned"), (last.as_deref() == Some(p.uuid.as_str()), "in use")].iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect();
+                let mark = if marks.is_empty() { String::new() } else { format!("  ({})", marks.join(", ")) };
                 println!("  {:width$}  {}{}", p.room, paint.dim(&p.address), mark);
             }
-            if found.len() > 1 && last.is_none() {
-                println!("\n  pick one with: sonostune use \"{}\"", found[0].room);
+            if listed.len() > 1 && last.is_none() {
+                println!("\n  pick one with: sonostune use \"{}\"", listed[0].player.room);
+            }
+            if listed.len() > 1 && !unreadable && !listed.iter().any(|l| l.pinned) {
+                println!("  put the rooms you use most at the top with: sonostune pin \"{}\"", listed[0].player.room);
             }
         }
+        Cmd::Pin { room } => println!("{}", rooms::pin(&store, &found_rooms()?, &room)?),
+        Cmd::Unpin { room } => println!("{}", rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
             Connected::Ready(p) => println!("sonostune now controls {} ({})", p.room, p.address),
-            Connected::Pick(list) => return Err(pick_message(&list).into()),
+            Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
         Cmd::Paths => {
-            println!("  settings     {}", store.dir().display());
-            println!("  profiles     {}", store.dir().join("profiles").display());
-            println!("  measurements {}", store.curves_dir().display());
-            println!("\n  Everything sonostune keeps is in that one folder. Delete it to start over.");
+            match (store.dir(), store.curves_dir(), store.tuning_dir()) {
+                (Some(dir), Some(curves), Some(tuning)) => {
+                    println!("  settings     {}", dir.display());
+                    println!("  profiles     {}", dir.join("profiles").display());
+                    println!("  measurements {}", curves.display());
+                    println!("  room tuning  {}", tuning.display());
+                    println!("\n  Everything sonostune keeps is in that one folder. Delete it to start over.");
+                }
+                _ => println!("  There is no settings folder, because sonostune can't find your home folder. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, and it will keep everything there."),
+            }
         }
         Cmd::Status => {
             let sp = speaker(room)?;
@@ -384,25 +595,25 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, yes, mic_test, show } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, yes, mic_test, show)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show)?
         }
 
         #[cfg(feature = "measure")]
         Cmd::Compare { before, after, room_only, explain } => {
-            let files = match (before, after) {
-                (Some(a), Some(b)) => Some((a, b)),
-                (None, None) => None,
-                _ => return Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
-            };
+            let files = compare_files(before, after)?;
             print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
         }
 
         Cmd::Now => {
             let sp = speaker(room)?;
-            let n = playback::now(&sp, ours(&sp).as_deref())?;
+            let rooms = || UpnpNetwork.find().unwrap_or_default();
+            let (n, leader) = playback::now_with_leader(&sp, &ours, &rooms, &open)?;
             println!();
             println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
+            if let Some(leader) = leader {
+                println!("  plays together with {leader}");
+            }
             for (name, val) in now_lines(&n) {
                 println!("  {name:9} {val}");
             }
@@ -423,6 +634,20 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("{}", grouping::group(&sp, &rooms, &other_room)?);
         }
         Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
+        Cmd::Tuning { action } => match action {
+            TuningCmd::Save => {
+                let sp = speaker(room)?;
+                println!("Asking {} for its room tuning. Nothing on the speaker is changed.", clean_text(&sp.player().room));
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let saved = tuning::save(&sp, &UpnpEvents::new(&sp.player().address), &store, now, FIRST_NOTICE)?;
+                for w in &saved.warnings {
+                    println!("{w}");
+                }
+                println!("Saved to {}", saved.path.display());
+                println!("{}", saved.tuning.summary());
+            }
+            TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
+        },
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
             println!(
@@ -434,6 +659,14 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             );
         }
 
+        Cmd::Queue { action } => queue_command(room, queue_plan(action.unwrap_or(QueueCmd::List))?)?,
+
+        Cmd::Auto { cmd } => match cmd {
+            Some(AutoCmd::Add { rule }) => println!("{}", auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
+            Some(AutoCmd::Remove { number }) => println!("{}", auto::remove(&store, &number)?),
+            Some(AutoCmd::List) => auto_list(room, &store)?,
+            None => auto_run(room, &store)?,
+        },
         Cmd::Alarm { action } => {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
@@ -449,7 +682,45 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
         }
 
-        Cmd::Play { file, timing, shuffle } => {
+        Cmd::Library { server, path, id, play, add, yes } => library_command(room, server, path, id, play, add, yes)?,
+        Cmd::Favourites => {
+            let sp = speaker(room)?;
+            print!("{}", library_table(&favourites::favourites(&sp)?, "favourite"));
+        }
+        Cmd::Playlists => {
+            let sp = speaker(room)?;
+            print!("{}", library_table(&favourites::playlists(&sp)?, "playlist"));
+        }
+        Cmd::Play { favourite: Some(q), yes, .. } => play_library(room, true, &q, yes)?,
+        Cmd::Play { playlist: Some(q), yes, .. } => play_library(room, false, &q, yes)?,
+        Cmd::Play { file, timing, shuffle, queue, add, yes, .. } => {
+            let file = file.ok_or("Say what to play: a file, a folder, a web link, or --favourite or --playlist with a name.")?;
+            if link::looks_like_link(&file.to_string_lossy()) {
+                let used: Vec<&str> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
+                if !used.is_empty() {
+                    let (verb, them) = if used.len() == 1 { ("works", "it") } else { ("work", "them") };
+                    return Err(format!("{} only {verb} with files and folders from this computer. Drop {them}, or play a file instead.", used.join(", ")).into());
+                }
+                // checked before the speaker is asked anything
+                let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
+                let (sp, lead) = playing_speaker(room)?;
+                web::start(&sp, &ready)?;
+                println!("{}", lead.playing(&ready.title).unwrap_or_else(|| format!("playing {} on {}", ready.title, sp.player().room)));
+                println!("{}", paint.dim("The speaker plays it from the internet, so you can close this window. To stop it: sonostune pause."));
+                return Ok(());
+            }
+            if queue || add {
+                if yes && add {
+                    return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
+                }
+                if timing {
+                    return Err("--timing only works with one song played on its own. Drop --timing, or drop --queue and --add.".into());
+                }
+                return queue_list(room, &file, shuffle, if add { Mode::Add } else { Mode::Replace }, yes, &paint);
+            }
+            if yes {
+                return Err("--yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.".into());
+            }
             if is_list(&file) {
                 if timing {
                     return Err("--timing only works with one song. Drop --timing, or give a single file.".into());
@@ -459,19 +730,19 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             if shuffle {
                 return Err("--shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.".into());
             }
-            let sp = speaker(room)?;
+            let (sp, lead) = playing_speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
-            println!("playing {} on {}", name_of(&file), sp.player().room);
+            println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| format!("playing {} on {}", name_of(&file), sp.player().room)));
             println!("{}", paint.dim("Keep this window open while it plays. Ctrl-C stops it."));
+            let hint = crate::app::play::firewall_hint(&*served, crate::app::play::FETCH_WAIT);
             if timing {
-                let t0 = Instant::now();
-                while served.first_fetch_ms() == 0 && t0.elapsed() < Duration::from_secs(6) {
-                    std::thread::sleep(Duration::from_millis(40));
-                }
                 match served.first_fetch_ms() {
                     0 => println!("the speaker hadn't asked for the file after 6 seconds"),
                     ms => println!("the speaker started fetching after {ms} ms"),
                 }
+            }
+            if let Some(h) = hint {
+                eprintln!("{h}");
             }
             hold(&*served);
         }
@@ -490,6 +761,377 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::Window => unreachable!("handled in main"),
     }
+    Ok(())
+}
+
+/// The two files given to `compare`, or none to compare the newest two.
+#[cfg(feature = "measure")]
+fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(PathBuf, PathBuf)>> {
+    match (before, after) {
+        (Some(a), Some(b)) => Ok(Some((a, b))),
+        (None, None) => Ok(None),
+        _ => Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
+    }
+}
+
+// ------------------------------------------------------------------ --json
+
+/// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
+/// A new command goes on one side here or in `json_answer` below (both name every command), and in the
+/// test `every_command_is_answered_in_json_or_refused_by_name`.
+fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
+    match cmd {
+        Cmd::Watch { .. } => Some("watch"),
+        Cmd::Paths => Some("paths"),
+        Cmd::Play { .. } => Some("play"),
+        Cmd::Serve { .. } => Some("serve"),
+        Cmd::Say { .. } => Some("say"),
+        Cmd::Tuning { .. } => Some("tuning"),
+        Cmd::Auto { cmd: None } => Some("auto"),
+        Cmd::Window => Some("window"),
+        // looking around a music server has a JSON answer; putting something on the speaker doesn't
+        Cmd::Library { play: true, .. } => Some("library play"),
+        Cmd::Library { add: true, .. } => Some("library add"),
+        // only looking at the queue has a JSON answer; changes to it stay plain text
+        Cmd::Queue { action: Some(a) } => match a {
+            QueueCmd::List => None,
+            QueueCmd::Play { .. } => Some("queue play"),
+            QueueCmd::Remove { .. } => Some("queue remove"),
+            QueueCmd::Move { .. } => Some("queue move"),
+            QueueCmd::Clear { .. } => Some("queue clear"),
+            QueueCmd::Save { .. } => Some("queue save"),
+        },
+        #[cfg(feature = "measure")]
+        Cmd::Measure { .. } => Some("measure"),
+        #[cfg(feature = "spectrum")]
+        Cmd::Spectrum { .. } => Some("spectrum"),
+        _ => None,
+    }
+}
+
+/// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
+fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
+    // a bug must not leave a script with a Rust backtrace: it gets the error object like any other failure
+    std::panic::set_hook(Box::new(|_| {
+        say_line(&json::error(
+            Code::Bug,
+            "sonostune stopped because of a bug.",
+            "Run the command again without --json to see more, and report it at https://github.com/nijkampr/sonostune/issues if it keeps happening.",
+        ));
+        std::process::exit(1);
+    }));
+    let out = match cmd {
+        None => Err(json::error(Code::Usage, "--json needs a command.", "Say what to show, for example: sonostune --json status")),
+        Some(cmd) => match not_for_json(&cmd) {
+            Some(name) => Err(json::not_for_json(name)),
+            None => json_answer(cmd, room).map_err(|e| json::error_from(code_of(&*e), &e.to_string())),
+        },
+    };
+    match out {
+        Ok(line) => say_line(&line),
+        Err(line) => {
+            say_line(&line);
+            std::process::exit(1);
+        }
+    }
+}
+
+/// One line on stdout. A reader that went away (a closed pipe, `| head -0`) is its own business: no panic, no second message.
+fn say_line(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}").and_then(|_| out.flush());
+}
+
+/// Show one setting, or change it, as JSON.
+fn json_setting(room: Option<&str>, store: &FileStore, s: Setting, value: Option<String>) -> R<String> {
+    let sp = speaker(room)?;
+    Ok(match value {
+        None => json::setting(s, &sp.read()?),
+        Some(raw) => json::ok(&control::change(&sp, store, s, s.parse(&raw)?, true)?),
+    })
+}
+
+/// The same commands as `run`, answered as JSON. The answer comes from the same use case; only the printing differs.
+fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
+    let store = FileStore::open();
+    Ok(match cmd {
+        Cmd::Rooms => {
+            let found = UpnpNetwork.find()?;
+            if found.is_empty() {
+                return Err(not_found());
+            }
+            // a pin file that can't be read only costs the order, so the warning stays out of the JSON
+            let (listed, _) = rooms::list(&store, found);
+            json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
+        }
+        Cmd::Pin { room } => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
+        Cmd::Unpin { room } => json::ok(&rooms::unpin(&store, &room)?),
+        Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
+            Connected::Ready(p) => json::ok(&format!("sonostune now controls {} ({})", p.room, p.address)),
+            Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
+        },
+        Cmd::Status => {
+            let sp = speaker(room)?;
+            json::status(sp.player(), &sp.read()?)
+        }
+
+        Cmd::Volume { value } => json_setting(room, &store, Setting::Volume, value)?,
+        Cmd::Bass { value } => json_setting(room, &store, Setting::Bass, value)?,
+        Cmd::Treble { value } => json_setting(room, &store, Setting::Treble, value)?,
+        Cmd::Sub { value } => json_setting(room, &store, Setting::Sub, value)?,
+        Cmd::Surround { value } => json_setting(room, &store, Setting::Surround, value)?,
+        Cmd::Height { value } => json_setting(room, &store, Setting::Height, value)?,
+        Cmd::Loudness { value } => json_setting(room, &store, Setting::Loudness, value)?,
+        Cmd::Night { value } => json_setting(room, &store, Setting::Night, value)?,
+        Cmd::Speech { value } => json_setting(room, &store, Setting::Speech, value)?,
+        Cmd::Light { value } => json_setting(room, &store, Setting::Light, value)?,
+        Cmd::Lock { value } => json_setting(room, &store, Setting::Lock, value)?,
+        Cmd::Trueplay { value } => json_setting(room, &store, Setting::Trueplay, value)?,
+        Cmd::TvVolume { value } => json_setting(room, &store, Setting::TvVolume, Some(value))?,
+        Cmd::Tv => json::ok(&control::select_tv(&speaker(room)?)?),
+
+        Cmd::Film => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
+        Cmd::Music => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
+        Cmd::Late => json::ok(&control::apply_profile(&speaker(room)?, &store, "late")?),
+        Cmd::Party => json::ok(&control::apply_profile(&speaker(room)?, &store, "party")?),
+        Cmd::Profile { name } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Save { name } => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Profiles => json::profiles(&control::profiles(&store)),
+        Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
+
+        #[cfg(feature = "measure")]
+        Cmd::Compare { before, after, room_only, .. } => {
+            use crate::app::compare::compare_saved;
+            use crate::domain::compare::Which;
+            let files = compare_files(before, after)?;
+            let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
+            json::compare(&compare_saved(&store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?)
+        }
+
+        Cmd::Now => {
+            let sp = speaker(room)?;
+            json::now(sp.player(), &playback::now(&sp, ours(&sp).as_deref())?)
+        }
+        Cmd::Pause => json::ok(&act(room, Action::Pause)?),
+        Cmd::Resume => json::ok(&act(room, Action::Resume)?),
+        Cmd::Next => json::ok(&act(room, Action::Next)?),
+        Cmd::Previous => json::ok(&act(room, Action::Previous)?),
+        Cmd::Seek { time } => json::ok(&act(room, Action::Seek(seek_time(&time)?))?),
+
+        Cmd::Group { other_room } => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+            json::ok(&grouping::group(&sp, &rooms, &other_room)?)
+        }
+        Cmd::Ungroup => json::ok(&grouping::ungroup(&speaker(room)?)?),
+        Cmd::Sleep { time } => {
+            let sp = speaker(room)?;
+            match time {
+                Some(t) => json::ok(&sleep::set(&sp, crate::domain::sleep::parse(&t)?)?),
+                None => json::sleep(sleep::remaining(&sp)?),
+            }
+        }
+
+        Cmd::Auto { cmd } => match cmd {
+            Some(AutoCmd::Add { rule }) => json::ok(&auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
+            Some(AutoCmd::Remove { number }) => json::ok(&auto::remove(&store, &number)?),
+            Some(AutoCmd::List) => {
+                let file = store.load_auto()?;
+                let caps = list_caps(room, &store);
+                json::auto_rules(&file, caps.as_ref())
+            }
+            None => return Err("--json doesn't work with auto on its own".into()),
+        },
+        Cmd::Alarm { action } => {
+            let sp = speaker(room)?;
+            match action.unwrap_or(AlarmCmd::List) {
+                AlarmCmd::List => json::alarms(&alarms::list(&sp, sp.player())?, sp.player()),
+                AlarmCmd::Add { time, days, volume } => {
+                    let (time, days, volume) = (TimeOfDay::parse_typed(&time)?, Recurrence::parse_typed(&days)?, parse_volume(&volume)?);
+                    json::ok(&alarms::add(&sp, sp.player(), time, &days, volume)?)
+                }
+                AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
+                AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::Remove { id } => json::ok(&alarms::remove(&sp, &id)?),
+            }
+        }
+
+        Cmd::Queue { action: None | Some(QueueCmd::List) } => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
+        Cmd::Queue { .. } => return Err("--json doesn't work with that command".into()),
+        Cmd::Library { play: true, .. } | Cmd::Library { add: true, .. } => return Err("--json doesn't work with that command".into()),
+        Cmd::Library { server: None, .. } => json::music_servers(&music::servers(&UpnpServers)?),
+        Cmd::Library { server: Some(q), path, id, .. } => {
+            let list = music::servers(&UpnpServers)?;
+            let server = music::pick_server(&list, &q)?;
+            let view = music::look(&*UpnpServers.open(server), path.as_deref(), id.as_deref())?;
+            json::music_listing(server, &view)
+        }
+        Cmd::Favourites => json::favourites(&favourites::favourites(&speaker(room)?)?),
+        Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
+
+        // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
+        Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Window => return Err("--json doesn't work with that command".into()),
+        #[cfg(feature = "measure")]
+        Cmd::Measure { .. } => return Err("--json doesn't work with that command".into()),
+        #[cfg(feature = "spectrum")]
+        Cmd::Spectrum { .. } => return Err("--json doesn't work with that command".into()),
+    })
+}
+
+/// A word for a command line: in quotes when it has a space in it.
+fn quoted(s: &str) -> String {
+    if s.contains(' ') { format!("\"{s}\"") } else { s.to_string() }
+}
+
+/// The servers, numbered, with how to look inside one.
+fn servers_table(list: &[Server]) -> String {
+    let n_w = list.len().to_string().len();
+    let name_w = list.iter().map(|s| clean_text(&s.name).chars().count()).max().unwrap_or(4).min(40);
+    let mut out = String::new();
+    for (i, s) in list.iter().enumerate() {
+        out += &format!("  {:>n_w$}  {:name_w$}  {}\n", i + 1, clean_text(&s.name), s.address);
+    }
+    out += &format!("\n  Look inside one with its number or its name: sonostune library 1  or  sonostune library {}\n", quoted(&clean_text(&list[0].name)));
+    out
+}
+
+/// What is in a folder, numbered, with how to open one and how to play it.
+fn music_table(server: &Server, path: &str, view: &music::View) -> String {
+    let mut out = String::new();
+    let name = quoted(&clean_text(&server.name));
+    let (title, children) = match view {
+        music::View::Song(t) => {
+            let len = t.duration.map(|d| format!("  {}", musicserver::length(d))).unwrap_or_default();
+            let by = if t.artist.is_empty() { String::new() } else { format!("  {}", t.artist) };
+            out += &format!("  song  {}{by}{len}\n\n  Play it with: sonostune library {name} {} --play\n  Or put it at the end of the queue: use --add instead of --play.\n", t.title, quoted(path));
+            return out;
+        }
+        music::View::Folder { title, children, .. } => (title, children),
+    };
+    if children.nodes.is_empty() {
+        out += &format!("  {} is empty.\n", clean_text(title));
+    }
+    let n_w = children.nodes.len().to_string().len();
+    let kind_w = children.nodes.iter().map(|n| n.label().len()).max().unwrap_or(4);
+    let title_w = children.nodes.iter().map(|n| clean_text(n.title()).chars().count()).max().unwrap_or(5).min(48);
+    for (i, n) in children.nodes.iter().enumerate() {
+        let extra = match n {
+            Node::Track(t) => [Some(t.artist.clone()).filter(|a| !a.is_empty()), t.duration.map(musicserver::length)].into_iter().flatten().collect::<Vec<_>>().join("  "),
+            Node::Folder(f) => f.count.map(|c| format!("{c} {}", if c == 1 { "item" } else { "items" })).unwrap_or_default(),
+        };
+        out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}  {extra}\n", i + 1, n.label(), clean_text(n.title()));
+    }
+    if children.truncated {
+        out += &format!("\n  Showing the first {} of {}.\n", children.nodes.len(), children.total);
+    }
+    if children.elsewhere > 0 {
+        out += &format!("\n  {}\n", musicserver::elsewhere_note(children.elsewhere, server));
+    }
+    if children.skipped > 0 {
+        out += &format!("\n  Left out: {} {} that aren't songs (video or pictures).\n", children.skipped, if children.skipped == 1 { "thing" } else { "things" });
+    }
+    if !children.nodes.is_empty() {
+        let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };
+        out += &format!("\n  Open one with its number or its name: sonostune library {name} {}\n", quoted(&at(1)));
+        if !path.trim_matches('/').is_empty() {
+            out += &format!("  Play all of this: sonostune library {name} {} --play  (or --add to put it at the end of the queue)\n", quoted(path.trim_matches('/')));
+        }
+    }
+    out
+}
+
+/// Browse a music server, or put an album or a song from it on the speaker.
+fn library_command(room: Option<&str>, server: Option<String>, path: Option<String>, id: Option<String>, play: bool, add: bool, yes: bool) -> R<()> {
+    let list = music::servers(&UpnpServers)?;
+    let Some(query) = server else {
+        print!("{}", servers_table(&list));
+        return Ok(());
+    };
+    let server = music::pick_server(&list, &query)?;
+    let ms = UpnpServers.open(server);
+    if !(play || add) {
+        let view = music::look(&*ms, path.as_deref(), id.as_deref())?;
+        print!("{}", music_table(server, path.as_deref().unwrap_or(""), &view));
+        return Ok(());
+    }
+    let target = match (&id, &path) {
+        (Some(id), _) => Target::Folder { id: id.clone(), title: id.clone() },
+        (None, Some(p)) if !p.trim().trim_matches('/').is_empty() => music::resolve(&*ms, p)?,
+        _ => return Err("Say what to play: a path inside the server, like Music/Beatles/1, or --id with a folder's id. Run sonostune library to look around.".into()),
+    };
+    let what = music::prepare(&*ms, target)?;
+    let mode = if play { Mode::Replace } else { Mode::Add };
+    let (sp, lead) = playing_speaker(room)?;
+    if !what.one {
+        if let Some(note) = lead.queue() {
+            println!("{note}");
+        }
+    }
+    let done = match music::start(&sp, &what, mode, yes)? {
+        MusicStarted::Done(d) => d,
+        MusicStarted::Replaces(replacing) => {
+            if !ask(&replacing.question())? {
+                nothing_changed();
+                return Ok(());
+            }
+            match music::start(&sp, &what, mode, true)? {
+                MusicStarted::Done(d) => d,
+                MusicStarted::Replaces(_) => return Err("The queue changed while we asked. Run the command again.".into()),
+            }
+        }
+    };
+    match (done.direct, lead.playing(&done.title)) {
+        (true, Some(group)) => println!("{group}"),
+        _ => println!("{}", done.words()),
+    }
+    println!("The speaker fetches the songs from {} itself, so you can close sonostune now.", clean_text(&done.from));
+    Ok(())
+}
+
+/// The numbered list of favourites or playlists, with a hint on how to play one.
+fn library_table(list: &[Entry], noun: &str) -> String {
+    if list.is_empty() {
+        return format!("No Sonos {noun}s yet. Add one in the Sonos app, then run sonostune {noun}s again.\n");
+    }
+    let n_w = list.len().to_string().len();
+    let kind_w = list.iter().map(|e| e.kind.label().len()).max().unwrap_or(5);
+    let title_w = list.iter().map(|e| e.title.chars().count()).max().unwrap_or(5).min(48);
+    let mut out = String::new();
+    for (i, e) in list.iter().enumerate() {
+        let from = if e.service.is_empty() { String::new() } else { format!("  {}", e.service) };
+        out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}{from}\n", i + 1, e.kind.label(), clean_text(&e.title));
+    }
+    let first = &list[0];
+    let name = if first.title.contains(' ') { format!("\"{}\"", first.title) } else { first.title.clone() };
+    out += &format!("\n  Play one with its number or its name: sonostune play --{noun} 1  or  sonostune play --{noun} {name}\n");
+    out
+}
+
+/// The answer to "no" to the replace question.
+fn nothing_changed() {
+    println!("Nothing changed.");
+}
+
+/// Play a favourite or a Sonos playlist. When it goes in the queue and the
+/// queue holds songs, ask first, the same way `play --queue` does.
+fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> R<()> {
+    let (sp, lead) = playing_speaker(room)?;
+    let (noun, list) = if favourite { ("favourite", favourites::favourites(&sp)?) } else { ("playlist", favourites::playlists(&sp)?) };
+    let entry = library::pick(&list, noun, query)?;
+    if matches!(entry.how(), library::How::Queue) {
+        if let Some(note) = lead.queue() {
+            println!("{note}");
+        }
+    }
+    if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
+        if !ask(&replacing.question())? {
+            nothing_changed();
+            return Ok(());
+        }
+        favourites::start(&sp, entry, true)?;
+    }
+    println!("{}", lead.playing(&entry.title).unwrap_or_else(|| format!("playing {} on {}", clean_text(&entry.title), sp.player().room)));
     Ok(())
 }
 
@@ -519,6 +1161,136 @@ fn alarm_table(l: &alarms::Listing) -> String {
     out
 }
 
+/// What a `queue` command asks for, read before the speaker is asked anything.
+#[derive(Debug, PartialEq, Eq)]
+enum QueuePlan {
+    List,
+    Play(usize),
+    Remove { block: Block, yes: bool, expect: Option<String> },
+    Move { from: usize, to: usize, yes: bool, expect: Option<String> },
+    Clear { yes: bool },
+    Save { name: String, yes: bool },
+}
+
+fn queue_plan(action: QueueCmd) -> R<QueuePlan> {
+    Ok(match action {
+        QueueCmd::List => QueuePlan::List,
+        QueueCmd::Play { number } => QueuePlan::Play(pq::parse_number(&number)?),
+        QueueCmd::Remove { tracks, yes, expect } => QueuePlan::Remove { block: pq::parse_block(&tracks)?, yes, expect },
+        QueueCmd::Move { words, yes, expect } => {
+            let (from, to) = pq::parse_move(&words)?;
+            QueuePlan::Move { from, to, yes, expect }
+        }
+        QueueCmd::Clear { yes } => QueuePlan::Clear { yes },
+        QueueCmd::Save { name, yes } => {
+            let name = clean_text(&name.join(" "));
+            if name.is_empty() {
+                return Err("Give the playlist a name, like: sonostune queue save \"Friday night\"".into());
+            }
+            QueuePlan::Save { name, yes }
+        }
+    })
+}
+
+/// The speaker whose queue it is: this room's, or the room that leads its group, and what to say when it is the leader's.
+fn queue_target(room: Option<&str>) -> R<(UpnpSpeaker, Option<String>)> {
+    let sp = speaker(room)?;
+    let t = queue_edit::target(&UpnpNetwork, &sp)?;
+    Ok(match t.note {
+        None => (sp, None),
+        Some(note) => (UpnpSpeaker::new(t.player), Some(note)),
+    })
+}
+
+fn queue_speaker(room: Option<&str>) -> R<UpnpSpeaker> {
+    let (sp, note) = queue_target(room)?;
+    if let Some(note) = note {
+        println!("{note}");
+    }
+    Ok(sp)
+}
+
+fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
+    let sp = queue_speaker(room)?;
+    match plan {
+        QueuePlan::List => print!("{}", queue_table(&queue_edit::read(&sp)?)),
+        QueuePlan::Play(n) => println!("{}", queue_edit::play(&sp, &queue_edit::read(&sp)?, n)?),
+        // what goes is shown and asked about first; the speaker also checks the queue is the one we read
+        QueuePlan::Remove { block, yes, expect } => {
+            let snap = queue_edit::read(&sp)?;
+            let question = queue_edit::remove_question(&snap, block)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, block.first, t)?;
+            }
+            if yes || ask(&question)? {
+                println!("{}", queue_edit::remove(&sp, &snap, block)?);
+            } else {
+                declined();
+            }
+        }
+        QueuePlan::Move { from, to, yes, expect } => {
+            let snap = queue_edit::read(&sp)?;
+            let question = queue_edit::move_question(&snap, from, to)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, from, t)?;
+            }
+            if yes || ask(&question)? {
+                println!("{}", queue_edit::move_track(&sp, &snap, from, to)?);
+            } else {
+                declined();
+            }
+        }
+        QueuePlan::Save { name, yes } => match queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, yes)? {
+            queue_edit::Saved::Done(said) => println!("{said}"),
+            queue_edit::Saved::NameTaken(question) => {
+                if ask(&question)? {
+                    if let queue_edit::Saved::Done(said) = queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, true)? {
+                        println!("{said}");
+                    }
+                } else {
+                    declined();
+                }
+            }
+        },
+        QueuePlan::Clear { yes } => {
+            let e = queue_edit::emptying(&sp)?;
+            if e.tracks == 0 {
+                println!("The queue in {} is already empty.", e.room);
+            } else if yes || ask(&e.question())? {
+                println!("{}", queue_edit::clear(&sp, &e.room)?);
+            } else {
+                declined();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The question was answered with no.
+fn declined() {
+    println!("Nothing changed.");
+}
+
+/// The queue as lines of text: the number, a marker on the track that plays, the track and its length.
+fn queue_table(s: &Snapshot) -> String {
+    if s.tracks.is_empty() {
+        return format!("The queue in {} is empty.\nPut songs in it with: sonostune play <folder> --queue\n", s.room);
+    }
+    let w = s.tracks.len().to_string().len();
+    let mut out = format!("  Queue in {}: {}\n\n", s.room, pq::tracks(s.tracks.len()));
+    for (i, t) in s.tracks.iter().enumerate() {
+        let mark = if s.current == Some(i + 1) { '>' } else { ' ' };
+        let len = pq::length(t);
+        let len = if len.is_empty() { len } else { format!("  {len}") };
+        out += &format!("{mark} {:>w$}  {}{len}\n", i + 1, pq::label(t));
+    }
+    if s.current.is_some() {
+        out += "\n  > is playing.";
+    }
+    out += "\n  Change it with: sonostune queue play <number>, remove <number or 3-5>, move <number> to <place>, clear, save <name>\n";
+    out
+}
+
 /// The time `seek` was given, or a sentence on what to type instead.
 fn seek_time(text: &str) -> R<Duration> {
     if text.trim_start().starts_with('-') {
@@ -533,10 +1305,19 @@ fn ours(sp: &dyn Speaker) -> Option<String> {
 }
 
 fn do_action(room: Option<&str>, action: Action) -> R<()> {
+    println!("{}", act(room, action)?);
+    Ok(())
+}
+
+fn act(room: Option<&str>, action: Action) -> R<String> {
     let sp = speaker(room)?;
     let rooms = || UpnpNetwork.find().unwrap_or_default();
-    println!("{}", playback::act_with(&sp, ours(&sp).as_deref(), &rooms, action)?);
-    Ok(())
+    playback::act_following(&sp, &ours, &rooms, &open, action)
+}
+
+/// The speaker of another room, for what a room that plays together with it shows and does.
+fn open(p: Player) -> Box<dyn Speaker> {
+    Box::new(UpnpSpeaker::new(p))
 }
 
 /// What `sonostune now` prints: only what the speaker said and the source allows.
@@ -593,6 +1374,99 @@ fn name_of(file: &Path) -> String {
     file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.display().to_string())
 }
 
+/// `auto list`: the rules, marking any this speaker can't use when it can be asked.
+/// What the speaker can do, for `auto list` to say which rules it could never use. Asks only a speaker we already
+/// know (`--room` with an address, or the remembered one); it never searches the network and never changes
+/// which speaker is remembered. Without an answer the list is shown without that note.
+fn list_caps(room: Option<&str>, store: &FileStore) -> Option<crate::domain::Capabilities> {
+    let known = match room {
+        Some(w) if looks_like_address(w) => UpnpNetwork.resolve(w).ok(),
+        Some(_) => None,
+        None => store.remembered(),
+    }?;
+    UpnpSpeaker::new(known).read().ok().map(|st| st.caps)
+}
+
+fn auto_list(room: Option<&str>, store: &FileStore) -> R<()> {
+    let file = store.load_auto()?;
+    if file.rules.is_empty() && file.unread.is_empty() {
+        println!("No rules yet. Add one, for example: sonostune auto add tv 22:00-07:00 Late");
+        return Ok(());
+    }
+    let caps = list_caps(room, store);
+    for line in auto::list(&file, caps.as_ref()) {
+        println!("  {line}");
+    }
+    println!("\n  The first rule that fits wins. Run sonostune auto to use them. Remove one with sonostune auto remove <number>.");
+    Ok(())
+}
+
+/// What a stop signal means for `auto`.
+#[derive(Debug, PartialEq, Eq)]
+enum Signal {
+    /// The first one: stop, and put the sound back.
+    Stopping,
+    /// Another while that is going on.
+    Waiting,
+    /// Too impatient: leave without putting it back.
+    Quit,
+}
+
+/// A stop signal arrived: set the flag the loop watches and say what comes next.
+fn stop_signal(stop: &AtomicBool, presses: &std::sync::atomic::AtomicU8) -> Signal {
+    stop.store(true, Ordering::SeqCst);
+    match presses.fetch_add(1, Ordering::SeqCst) {
+        0 => Signal::Stopping,
+        1 => Signal::Waiting,
+        _ => Signal::Quit,
+    }
+}
+
+/// `auto`: follow the rules in the foreground until Ctrl-C.
+fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
+    let file = store.load_auto()?;
+    if file.rules.is_empty() {
+        return Err("There are no rules yet. Add one first, for example: sonostune auto add tv 22:00-07:00 Late".into());
+    }
+    let sp = speaker(room)?;
+    // one loop per room on this computer: held until the sound is back
+    let _lock = match store.lock_auto(&sp.player().uuid)? {
+        LockOutcome::Got(l) => l,
+        LockOutcome::HeldHere => return Err(auto::BUSY_HERE.into()),
+        LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
+    };
+    let caps = sp.read().ok().map(|st| st.caps);
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): all of them end it the same way
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => eprintln!("\nstopping and putting the sound back, one moment"),
+        Signal::Waiting => eprintln!("\nstill putting the sound back. Press Ctrl-C once more to quit without that."),
+        Signal::Quit => {
+            eprintln!("\nquitting without putting the sound back");
+            std::process::exit(130);
+        }
+    }) {
+        return Err(format!("Couldn't set up Ctrl-C, so automatic profiles couldn't promise to put the sound back, and didn't start ({e}). Try again, or use the window.").into());
+    }
+    println!("Automatic profiles for {}. The rules, first to last:", clean_text(&sp.player().room));
+    for line in auto::list(&file, caps.as_ref()) {
+        println!("  {line}");
+    }
+    println!("Each switch is printed here. Ctrl-C stops it and puts the sound back as it was before the first switch.\n");
+    let wall = LocalWall::new();
+    let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
+    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None };
+    let res = auto::run(&env, &mut watcher, &mut |m| {
+        let now = auto::Wall::minute(&wall);
+        // a closed pipe must not end the loop before the sound is put back
+        let _ = writeln!(std::io::stdout(), "  {:02}:{:02}  {m}", now / 60, now % 60);
+    });
+    watcher.finish();
+    res
+}
+
 /// Play a folder or playlist file track after track. Reads "n" (next), "p"
 /// (previous) and "q" (quit) from the keyboard; Ctrl-C stops it like it does
 /// for a single file. Ends when the list does, or when something else starts
@@ -600,8 +1474,9 @@ fn name_of(file: &Path) -> String {
 fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R<()> {
     let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
     let found = playlist::load(path, seed)?;
-    let sp = speaker(room)?;
-    println!("{} to play on {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    let (sp, lead) = playing_speaker(room)?;
+    let shown = name_of(path);
+    println!("{} to play{}{}", plural(found.tracks.len(), "track"), at(&sp, lead.playing(&shown)), if shuffle { " (shuffled)" } else { "" });
     if let Some(left) = found.left_out() {
         println!("{left}");
     }
@@ -648,6 +1523,97 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
     }
 }
 
+/// What to say when a question needs a yes and nobody is at the keyboard.
+const NEEDS_YES: &str = "This needs a yes, and there is no one here to ask. Add --yes (or -y). sonostune doesn't read answers from a pipe.";
+
+/// Ask a yes or no question on the terminal. Anything but yes is a no. With no terminal (a script, a
+/// pipe, cron) it is an error instead, so a script never reads "nothing changed" as success.
+fn ask(question: &str) -> R<bool> {
+    ask_from(question, std::io::stdin().is_terminal(), &mut std::io::stdin().lock())
+}
+
+fn ask_from(question: &str, terminal: bool, input: &mut dyn std::io::BufRead) -> R<bool> {
+    if !terminal {
+        return Err(Coded::boxed(Code::NeedsYes, NEEDS_YES));
+    }
+    print!("{question} ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    Ok(input.read_line(&mut line).is_ok() && queue::answered_yes(&line))
+}
+
+/// Put a folder, a playlist or one song in the speaker's own queue, then keep
+/// serving the files until the queue has moved on to something else, q and
+/// Enter, or Ctrl-C. Ctrl-C ends the program and with it the serving; the
+/// speaker is left as it is.
+fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: bool, paint: &Paint) -> R<()> {
+    let seed = shuffle.then(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
+    let found = if path.is_file() && is_audio(path) {
+        Listing { tracks: vec![path.to_path_buf()], ..Default::default() }
+    } else {
+        playlist::load(path, seed)?
+    };
+    let (sp, lead) = playing_speaker(room)?;
+    println!("{} for the queue in {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    if let Some(line) = lead.queue().or_else(|| lead.playing(&name_of(path))) {
+        println!("{line}");
+    }
+    if let Some(left) = found.left_out() {
+        println!("{left}");
+    }
+    if let Some(replacing) = queue::prepare(&sp, mode, yes)? {
+        if !ask(&replacing.question())? {
+            nothing_changed();
+            return Ok(());
+        }
+    }
+    let mut list = queue::load(&sp, &LocalServer, &FileTags, &found.tracks, mode)?;
+    println!("{}", list.started());
+    println!("{}", paint.dim(queue::KEEP_OPEN));
+    let (tx, keys) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        let line = match keys.recv_timeout(Duration::from_secs(1)) {
+            Ok(l) => Some(l),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // no keyboard (input closed): keep serving
+                std::thread::sleep(Duration::from_secs(1));
+                None
+            }
+        };
+        let step = match line.as_deref().map(|l| l.trim().to_lowercase()) {
+            None => list.poll(&sp)?,
+            Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
+            Some(k) if k.is_empty() => QStep::Same,
+            Some(_) => {
+                println!("{}", paint.dim("Type q and Enter to stop sharing your songs. Skip tracks in the Sonos app."));
+                QStep::Same
+            }
+        };
+        if let Some(said) = list.say(&step) {
+            println!("{said}");
+        }
+        if step.is_over() {
+            return Ok(());
+        }
+    }
+}
+
+/// " on Kitchen", or when a group plays it, the sentence that names the rooms.
+fn at(sp: &UpnpSpeaker, together: Option<String>) -> String {
+    match together {
+        Some(t) => format!(". {t}"),
+        None => format!(" on {}", sp.player().room),
+    }
+}
+
 fn plural(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
@@ -671,13 +1637,13 @@ fn say(room: Option<&str>, text: &str) -> R<()> {
     match made {
         Ok(s) if s.success() => {}
         Ok(_) => return Err("macOS couldn't turn that text into speech".into()),
-        Err(_) => return Err("this needs the macOS `say` command, so it only works on a Mac".into()),
+        Err(_) => return Err("Saying a message only works on a Mac, because it uses the Mac's built-in voice. To get a spoken message from another computer, record it as an audio file and play that with: sonostune play message.mp3".into()),
     }
-    let sp = speaker(room)?;
+    let (sp, lead) = playing_speaker(room)?;
     let before = sp.media().ok();
     let served = play_file(&sp, &LocalServer, &aiff);
     let result = served.map(|served| {
-        println!("speaking on {}", sp.player().room);
+        println!("{}", lead.playing("").map(|t| t.replacen("Playing", "Speaking", 1)).unwrap_or_else(|| format!("speaking on {}", sp.player().room)));
         let t0 = Instant::now();
         let mut started = false;
         while t0.elapsed() < Duration::from_secs(120) {
@@ -724,6 +1690,15 @@ impl Drop for Scratch {
     }
 }
 
+/// Measuring makes noise, so someone has to say it is fine: at a keyboard by pressing Enter, anywhere else with `--yes`.
+#[cfg(feature = "measure")]
+fn ask_first(yes: bool, at_keyboard: bool) -> R<()> {
+    if yes || at_keyboard {
+        return Ok(());
+    }
+    Err("Measuring plays loud noise, and nobody is here to say that is fine. Add --yes to say it is, then try again.".into())
+}
+
 #[cfg(feature = "measure")]
 #[allow(clippy::too_many_arguments)]
 fn measure_cmd(
@@ -734,6 +1709,7 @@ fn measure_cmd(
     secs: f64,
     pairs: usize,
     force: bool,
+    ungroup: bool,
     yes: bool,
     mic_test: bool,
     show: Option<String>,
@@ -746,7 +1722,7 @@ fn measure_cmd(
     use crate::adapters::store::curve_csv;
     use crate::app::measure::{measure, mic_check, preflight};
     use crate::app::ports::{CurveStore, Microphone};
-    use crate::domain::measurement::{measurement_volume, noise_seconds, Opts};
+    use crate::domain::measurement::{measurement_volume, noise_seconds, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
 
     if mic_test {
         println!("listening for 3 seconds (nothing plays)");
@@ -762,19 +1738,24 @@ fn measure_cmd(
         print_curve(&c, paint);
         return Ok(());
     }
-    if !(2.0..=60.0).contains(&secs) {
-        return Err("--secs takes 2 to 60 seconds".into());
+    if !(MIN_SECS..=MAX_SECS).contains(&secs) {
+        return Err(format!("--secs takes {MIN_SECS:.0} to {MAX_SECS:.0} seconds. Pick a number in that range, then try again.").into());
     }
-    if !(2..=10).contains(&pairs) {
-        return Err("--pairs takes 2 to 10 (the result needs at least 2 to check itself)".into());
+    if !(MIN_PAIRS..=MAX_PAIRS).contains(&pairs) {
+        return Err(format!("--pairs takes {MIN_PAIRS} to {MAX_PAIRS} (the result needs at least {MIN_PAIRS} to check itself). Pick a number in that range, then try again.").into());
     }
+    // the noise is never started for nobody: with no one at a keyboard to say it is fine, the person has to say so up front
+    ask_first(yes, std::io::stdin().is_terminal())?;
     let sp = speaker(room)?;
+    // automatic profiles would change the sound in the middle of the measurement: hold the room's
+    // lock while measuring, so none start, and don't measure while another sonostune runs them
+    let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
     let st = sp.read()?;
-    if let Err(b) = preflight(&st, &sp.player().room, force) {
+    if let Err(b) = preflight(&st, &sp.player().room, force, ungroup) {
         let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };
         return Err(format!("{}{hint}", b.why).into());
     }
-    let o = Opts { vol: volume, secs, pairs, force, ..Opts::default() };
+    let o = Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() };
     let vol = measurement_volume(volume, st.volume);
     println!("This listens to the quiet room for {secs:.0} seconds, then plays pink noise (a steady hiss) through");
     println!(
@@ -782,6 +1763,13 @@ fn measure_cmd(
         sp.player().room,
         noise_seconds(&o)
     );
+    if ungroup && !st.grouped_with.is_empty() {
+        println!(
+            "{} is grouped with {}. It leaves the group for the measurement and joins back at the end, also if you stop it. If it led the group, the other rooms join it again, but the music they played may not come back.",
+            sp.player().room,
+            crate::app::grouping::names(&st.grouped_with)
+        );
+    }
     println!("Volume, Trueplay and the source are put back at the end. Put the computer where you sit and keep the room quiet.");
     if !yes && std::io::stdin().is_terminal() {
         print!("Press Enter to start, or Ctrl-C to cancel: ");
@@ -793,19 +1781,43 @@ fn measure_cmd(
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
-    let _ = ctrlc::set_handler(move || {
+    // said on the third press: when the room left its group, how to join it again
+    let group_hint = if ungroup && !st.grouped_with.is_empty() {
+        let room = clean_text(&sp.player().room);
+        let how = match crate::app::regroup::remember(&sp, &st.grouped_with) {
+            Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
+            // we can't say who was with whom, so no command that might be wrong
+            Err(_) => "Use the join menu in the window or sonostune group to put the rooms back together.".to_string(),
+        };
+        format!("\n{room} may still be out of its group. {how}")
+    } else {
+        String::new()
+    };
+    // without this handler a Ctrl-C would end the program with the speaker still measuring: don't start then
+    if let Err(e) = ctrlc::set_handler(move || {
         flag.store(true, Ordering::SeqCst);
         match presses.fetch_add(1, Ordering::SeqCst) {
             0 => eprintln!("\nstopping and putting your settings back, one moment"),
             1 => eprintln!("\nstill putting your settings back. Press Ctrl-C once more to quit without that."),
             _ => {
-                eprintln!("\nquitting without putting the settings back");
+                eprintln!("\nquitting without putting the settings back{group_hint}");
                 std::process::exit(130);
             }
         }
-    });
+    }) {
+        return Err(format!("Couldn't set up Ctrl-C, so the measurement couldn't promise to put the speaker back, and didn't start ({e}). Try again, or use the window.").into());
+    }
     let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
-    let c = measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}"))?;
+    let c = match measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}")) {
+        Ok(c) => c,
+        Err(e) => {
+            // the group is not back, but a finished measurement is still the result they came for
+            if let Some(c) = e.downcast_ref::<crate::app::measure::NotPutBack>().and_then(|g| g.curve.as_ref()) {
+                print_curve(c, paint);
+            }
+            return Err(e);
+        }
+    };
     print_curve(&c, paint);
     Ok(())
 }
@@ -819,7 +1831,7 @@ struct Paint {
 
 impl Paint {
     fn stdout() -> Paint {
-        Paint { on: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() }
+        Paint { on: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() && crate::adapters::console::colours_work() }
     }
     fn c(&self, code: &str, s: &str) -> String {
         if self.on {
@@ -1021,9 +2033,132 @@ mod tests {
     use super::*;
     use crate::domain::Capabilities;
 
+    #[cfg(feature = "measure")]
+    #[test]
+    fn noise_needs_a_person_at_the_keyboard_or_yes() {
+        assert!(ask_first(false, true).is_ok(), "at a keyboard, Enter is the question");
+        assert!(ask_first(true, false).is_ok(), "--yes says it up front");
+        let e = ask_first(false, false).unwrap_err().to_string();
+        assert!(e.contains("--yes") && e.contains("try again"), "{e}");
+    }
+
+    /// Every command is on one side: answered in JSON, or refused by name. json_answer names the refused ones
+    /// too, so a new command doesn't compile until it is put on a side; this keeps the two lists agreeing.
+    #[test]
+    fn every_command_is_answered_in_json_or_refused_by_name() {
+        let answered: &[&[&str]] = &[
+            &["rooms"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
+            &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
+            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
+            &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+            &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
+            &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
+            #[cfg(feature = "measure")]
+            &["compare"],
+        ];
+        let refused: &[(&[&str], &str)] = &[
+            (&["paths"], "paths"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
+            (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
+            (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
+            #[cfg(feature = "measure")]
+            (&["measure"], "measure"),
+            #[cfg(feature = "spectrum")]
+            (&["spectrum", "a.mp3"], "spectrum"),
+        ];
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}")).command.unwrap();
+        for args in answered {
+            assert_eq!(not_for_json(&parse(args)), None, "{args:?} should have a JSON answer");
+        }
+        for (args, name) in refused {
+            assert_eq!(not_for_json(&parse(args)), Some(*name), "{args:?} should be refused");
+            assert!(json::REFUSED.contains(name), "{name} is refused but not in json::REFUSED, so the README list would miss it");
+        }
+    }
+
+    /// The list the refusal and the README both come from: every name in it is one the command line can give,
+    /// and the README says each one.
+    #[test]
+    fn the_refused_commands_are_one_list_and_the_readme_names_each() {
+        let readme = include_str!("../../README.md");
+        for name in json::REFUSED {
+            assert!(readme.contains(&format!("`{name}`")), "the README doesn't list `{name}` among the commands --json refuses");
+        }
+        // and nothing else is claimed: a command the README calls refused is in the list
+        let line = readme.lines().find(|l| l.starts_with("`--json` works with the commands that answer once.")).expect("the README refusal paragraph");
+        let refused = line.split("It refuses ").nth(1).and_then(|r| r.split(", because").next()).expect("the sentence that lists them");
+        for word in refused.split('`').skip(1).step_by(2) {
+            assert!(json::REFUSED.contains(&word), "the README refuses `{word}` but json::REFUSED doesn't");
+        }
+    }
+
+    #[test]
+    fn a_question_with_no_one_to_answer_is_an_error_not_a_no() {
+        let e = ask_from("Replace the queue?", false, &mut "y\n".as_bytes()).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NeedsYes, "even a piped yes is not an answer");
+        assert!(e.to_string().contains("--yes") && e.to_string().contains("-y"), "{e}");
+        assert!(ask_from("Replace the queue?", true, &mut "yes\n".as_bytes()).unwrap());
+        assert!(!ask_from("Replace the queue?", true, &mut "n\n".as_bytes()).unwrap());
+        assert!(!ask_from("Replace the queue?", true, &mut "".as_bytes()).unwrap(), "a closed input at a terminal is a no");
+    }
+
+    #[test]
+    fn y_is_short_for_yes_wherever_yes_exists() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        assert!(matches!(parse(&["play", "a", "--queue", "-y"]).command, Some(Cmd::Play { yes: true, .. })));
+        assert!(matches!(parse(&["play", "--favourite", "1", "-y"]).command, Some(Cmd::Play { yes: true, .. })));
+        assert!(matches!(parse(&["queue", "clear", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Clear { yes: true }) })));
+        assert!(matches!(parse(&["queue", "remove", "1", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Remove { yes: true, .. }) })));
+        assert!(matches!(parse(&["queue", "move", "1", "to", "2", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Move { yes: true, .. }) })));
+        assert!(matches!(parse(&["queue", "save", "x", "-y"]).command, Some(Cmd::Queue { action: Some(QueueCmd::Save { yes: true, .. }) })));
+        assert!(matches!(parse(&["library", "nas", "a", "--play", "-y"]).command, Some(Cmd::Library { yes: true, .. })));
+    }
+
+    #[test]
+    fn rooms_with_one_name_are_offered_by_address() {
+        let a = Player { address: "192.0.2.5".into(), uuid: "A".into(), room: "Kitchen".into() };
+        let b = Player { address: "192.0.2.6".into(), uuid: "B".into(), room: "kitchen".into() };
+        let den = Player { address: "192.0.2.7".into(), uuid: "C".into(), room: "Den".into() };
+        let said = pick_message(&[a, b, den]);
+        assert!(said.contains("sonostune use 192.0.2.5") && said.contains("sonostune use 192.0.2.6") && said.contains("sonostune use \"Den\""), "{said}");
+        assert!(!said.contains("use \"Kitchen\"") && !said.contains("use \"kitchen\""), "{said}");
+    }
+
+    #[test]
+    fn the_servers_are_numbered_with_a_hint_and_a_folder_shows_its_songs_with_how_to_play_them() {
+        use crate::app::fakes::FakeMediaServer;
+        use crate::domain::musicserver::{Folder, FolderKind, Track};
+        let s = FakeMediaServer::new("Living room NAS");
+        let t = servers_table(&[s.info()]);
+        assert!(t.contains("1  Living room NAS  192.0.2.50:8200") && t.contains("sonostune library 1") && t.contains("sonostune library \"Living room NAS\""), "{t}");
+        s.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17) }), Node::Track(Track { id: "t".into(), title: "Loose".into(), artist: "X".into(), duration: Some(Duration::from_secs(201)), ..Default::default() })]);
+        let top = music::look(&s, None, None).unwrap();
+        let t = music_table(&s.info(), "", &top);
+        assert!(t.contains("1  album  Abbey Road  17 items") && t.contains("2  song   Loose") && t.contains("X  3:21"), "{t}");
+        assert!(t.contains("sonostune library \"Living room NAS\" 1") && !t.contains("--play"), "{t}");
+        s.put("a", vec![]);
+        let inside = music::look(&s, Some("Abbey Road"), None).unwrap();
+        let t = music_table(&s.info(), "Abbey Road", &inside);
+        assert!(t.contains("Abbey Road is empty"), "{t}");
+        let song = music::look(&s, Some("2"), None).unwrap();
+        let t = music_table(&s.info(), "2", &song);
+        assert!(t.contains("song  Loose") && t.contains("--play") && t.contains("--add"), "{t}");
+    }
+
+    #[test]
+    fn a_library_command_reads_its_flags() {
+        let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+        assert!(p(&["library", "nas", "Music", "--play", "--yes"]).is_ok());
+        assert!(p(&["library", "nas", "--id", "5", "--add"]).is_ok());
+        assert!(p(&["library", "nas", "Music", "--play", "--add"]).is_err(), "play and add are two different things");
+        assert!(p(&["library", "--play"]).is_err(), "play needs a server");
+        assert!(p(&["library", "nas", "--yes"]).is_err(), "--yes belongs to --play");
+        assert!(p(&["library", "nas", "Music", "--id", "5"]).is_err());
+    }
+
     #[test]
     fn status_hides_hardware_the_speaker_lacks() {
-        let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false }, ..Default::default() };
+        let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false, line_in: false }, ..Default::default() };
         let names: Vec<&str> = status_lines(&st).into_iter().map(|(n, _)| n).collect();
         assert!(names.contains(&"sub"));
         assert!(!names.contains(&"surround") && !names.contains(&"height"));
@@ -1136,6 +2271,14 @@ mod tests {
     }
 
     #[test]
+    fn pin_and_unpin_take_a_room_name() {
+        assert!(matches!(Cli::try_parse_from(["sonostune", "pin", "Living Room"]).unwrap().command, Some(Cmd::Pin { room }) if room == "Living Room"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "unpin", "Den"]).unwrap().command, Some(Cmd::Unpin { room }) if room == "Den"));
+        assert!(Cli::try_parse_from(["sonostune", "pin"]).is_err(), "pin needs a room");
+        assert!(Cli::try_parse_from(["sonostune", "unpin"]).is_err(), "unpin needs a room");
+    }
+
+    #[test]
     fn several_rooms_say_how_to_pick() {
         let list = vec![
             Player { address: "192.0.2.10".into(), uuid: "A".into(), room: "Den".into() },
@@ -1219,6 +2362,27 @@ mod tests {
     }
 
     #[test]
+    fn tuning_can_be_saved_and_shown_and_there_is_no_way_to_send_one_back() {
+        assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "save"]).unwrap().command, Some(Cmd::Tuning { action: TuningCmd::Save })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "show", "a.txt"]).unwrap().command, Some(Cmd::Tuning { action: TuningCmd::Show { .. } })));
+        assert!(Cli::try_parse_from(["sonostune", "tuning", "show"]).is_err(), "show needs a file");
+        for word in ["restore", "load", "apply", "set", "write"] {
+            assert!(Cli::try_parse_from(["sonostune", "tuning", word, "a.txt"]).is_err(), "{word}");
+            assert!(Cli::try_parse_from(["sonostune", word, "a.txt"]).is_err(), "{word}");
+        }
+    }
+
+    #[test]
+    fn play_takes_queue_add_and_yes() {
+        let play = |args: &[&str]| Cli::try_parse_from(["sonostune", "play"].into_iter().chain(args.iter().copied()));
+        assert!(matches!(play(&["Music"]).unwrap().command, Some(Cmd::Play { queue: false, add: false, yes: false, .. })));
+        assert!(matches!(play(&["Music", "--queue"]).unwrap().command, Some(Cmd::Play { queue: true, add: false, yes: false, .. })));
+        assert!(matches!(play(&["Music", "--queue", "--yes", "--shuffle"]).unwrap().command, Some(Cmd::Play { queue: true, yes: true, shuffle: true, .. })));
+        assert!(matches!(play(&["Music", "--add"]).unwrap().command, Some(Cmd::Play { queue: false, add: true, .. })));
+        assert!(play(&["Music", "--queue", "--add"]).is_err(), "replace or add, not both");
+    }
+
+    #[test]
     fn the_command_line_parses() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
@@ -1249,9 +2413,58 @@ mod tests {
         let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den", "off"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"));
         assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "auto"]).unwrap().command, Some(Cmd::Auto { cmd: None })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "list"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::List) })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "remove", "2"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::Remove { ref number }) }) if number == "2"));
+        let c = Cli::try_parse_from(["sonostune", "auto", "add", "tv", "22:00-07:00", "Late"]).unwrap();
+        assert!(matches!(c.command, Some(Cmd::Auto { cmd: Some(AutoCmd::Add { ref rule }) }) if rule == &["tv", "22:00-07:00", "Late"]));
+        let c = Cli::try_parse_from(["sonostune", "auto", "add", "any", "Movie night", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"), "--room after a rule is still the room");
+        assert!(matches!(c.command, Some(Cmd::Auto { cmd: Some(AutoCmd::Add { ref rule }) }) if rule == &["any", "Movie night"]));
+        assert!(Cli::try_parse_from(["sonostune", "auto", "add"]).is_err(), "a rule needs words");
+        let (stop, presses) = (AtomicBool::new(false), std::sync::atomic::AtomicU8::new(0));
+        assert_eq!(stop_signal(&stop, &presses), Signal::Stopping);
+        assert!(stop.load(Ordering::SeqCst), "the first signal sets the flag the loop watches");
+        assert_eq!(stop_signal(&stop, &presses), Signal::Waiting);
+        assert_eq!(stop_signal(&stop, &presses), Signal::Quit);
         for word in ["now", "pause", "resume", "next", "previous"] {
             assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
         }
+    }
+
+    #[test]
+    fn favourites_and_playlists_parse_and_play_takes_one_thing_at_a_time() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+        assert!(matches!(p(&["favourites"]).unwrap().command, Some(Cmd::Favourites)));
+        assert!(matches!(p(&["playlists"]).unwrap().command, Some(Cmd::Playlists)));
+        assert!(matches!(p(&["play", "--favourite", "Radio 2"]).unwrap().command, Some(Cmd::Play { favourite: Some(ref f), file: None, yes: false, .. }) if f == "Radio 2"));
+        assert!(matches!(p(&["play", "--playlist", "3", "--yes"]).unwrap().command, Some(Cmd::Play { playlist: Some(ref f), yes: true, .. }) if f == "3"));
+        assert!(matches!(p(&["play", "song.flac"]).unwrap().command, Some(Cmd::Play { file: Some(_), favourite: None, playlist: None, .. })));
+        assert!(p(&["play"]).is_err(), "play needs something to play");
+        assert!(p(&["play", "song.flac", "--favourite", "1"]).is_err());
+        assert!(p(&["play", "--favourite", "1", "--playlist", "2"]).is_err());
+        assert!(p(&["play", "--favourite", "1", "--shuffle"]).is_err());
+        assert!(p(&["play", "--favourite", "1", "--queue"]).is_err() && p(&["play", "--playlist", "1", "--add"]).is_err());
+    }
+
+    #[test]
+    fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
+        use crate::domain::library::Kind;
+        let e = |title: &str, kind, service: &str| Entry { title: title.into(), kind, service: service.into(), ..Default::default() };
+        let t = library_table(&[e("Radio 2", Kind::Radio, "TuneIn"), e("Today's Top Hits", Kind::Playlist, ""), e("Kind of Blue", Kind::Album, "Spotify")], "favourite");
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines[0], "  1  radio     Radio 2           TuneIn");
+        assert_eq!(lines[1], "  2  playlist  Today's Top Hits");
+        assert_eq!(lines[2], "  3  album     Kind of Blue      Spotify");
+        assert!(t.contains("sonostune play --favourite 1") && t.contains("--favourite \"Radio 2\""), "{t}");
+        let none = library_table(&[], "playlist");
+        assert!(none.contains("Sonos app") && none.contains("sonostune playlists"), "{none}");
+        // ten or more: the numbers line up on the right
+        let many: Vec<Entry> = (0..10).map(|i| e(&format!("S{i}"), Kind::Radio, "")).collect();
+        let t = library_table(&many, "favourite");
+        assert!(t.lines().next().unwrap().starts_with("   1  ") && t.lines().nth(9).unwrap().starts_with("  10  "), "{t}");
     }
 
     #[test]
@@ -1306,5 +2519,61 @@ mod tests {
         assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
         let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1 });
         assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
+    }
+
+    #[test]
+    fn queue_commands_parse_and_numbers_are_read_before_the_speaker_is_asked() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+        let plan = |args: &[&str]| -> R<QueuePlan> {
+            match Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap().command {
+                Some(Cmd::Queue { action }) => queue_plan(action.unwrap_or(QueueCmd::List)),
+                _ => panic!("not a queue command"),
+            }
+        };
+        assert_eq!(plan(&["queue"]).unwrap(), QueuePlan::List);
+        assert_eq!(plan(&["queue", "list"]).unwrap(), QueuePlan::List);
+        assert_eq!(plan(&["queue", "play", "4"]).unwrap(), QueuePlan::Play(4));
+        assert_eq!(plan(&["queue", "remove", "4"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "remove", "4-6"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 6 }, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "move", "5", "to", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "move", "5", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+        assert_eq!(plan(&["queue", "remove", "4", "--yes", "--expect", "So What"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: true, expect: Some("So What".into()) });
+        assert_eq!(plan(&["queue", "move", "5", "to", "2", "--yes", "--expect", "Blue"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: true, expect: Some("Blue".into()) });
+        assert!(Cli::try_parse_from(["sonostune", "queue", "remove", "4", "--expect", "x"]).is_err(), "--expect goes with --yes");
+        assert_eq!(plan(&["queue", "clear"]).unwrap(), QueuePlan::Clear { yes: false });
+        assert_eq!(plan(&["queue", "clear", "--yes"]).unwrap(), QueuePlan::Clear { yes: true });
+        assert_eq!(plan(&["queue", "save", "Friday", "night"]).unwrap(), QueuePlan::Save { name: "Friday night".into(), yes: false });
+        assert_eq!(plan(&["queue", "save", "Mix"]).unwrap(), QueuePlan::Save { name: "Mix".into(), yes: false });
+        // our own sentence for a number that can't be a track, not clap's
+        assert!(plan(&["queue", "play", "-2"]).unwrap_err().to_string().contains("Couldn't read \"-2\""));
+        assert!(plan(&["queue", "play", "0"]).unwrap_err().to_string().starts_with("Track numbers start at 1"));
+        assert!(plan(&["queue", "remove", "5-3"]).unwrap_err().to_string().contains("like 3-5"));
+        assert!(plan(&["queue", "move", "5", "into", "2"]).unwrap_err().to_string().contains("queue move 5 to 2"));
+        assert!(plan(&["queue", "save", " "]).unwrap_err().to_string().contains("Give the playlist a name"));
+        for bad in [&["queue", "play"][..], &["queue", "remove"], &["queue", "move", "5"], &["queue", "save"], &["queue", "juggle"]] {
+            assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+        }
+        let c = Cli::try_parse_from(["sonostune", "queue", "play", "3", "--room", "Den"]).unwrap();
+        assert_eq!(c.room.as_deref(), Some("Den"), "--room after the number is still the room");
+    }
+
+    #[test]
+    fn the_queue_reads_as_a_numbered_list_with_the_playing_track_marked() {
+        use crate::domain::tracklist::TrackInfo;
+        let t = |title: &str, artist: &str, secs: u64| TrackInfo { title: title.into(), artist: artist.into(), duration: (secs > 0).then(|| Duration::from_secs(secs)), ..Default::default() };
+        let mut tracks: Vec<TrackInfo> = (0..9).map(|i| t(&format!("Song {i}"), "", 0)).collect();
+        tracks.push(t("So What", "Miles Davis", 562));
+        let s = Snapshot { room: "Kitchen".into(), tracks, update_id: 1, current: Some(10) };
+        let out = queue_table(&s);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines[0], "  Queue in Kitchen: 10 tracks");
+        assert_eq!(lines[2], "   1  Song 0");
+        assert_eq!(lines[11], "> 10  Miles Davis - So What  9:22");
+        assert!(out.contains("> is playing.") && out.contains("sonostune queue play"), "{out}");
+        let quiet = queue_table(&Snapshot { current: None, ..s.clone() });
+        assert!(!quiet.contains("> is playing") && !quiet.lines().any(|l| l.starts_with('>')), "{quiet}");
+        let empty = queue_table(&Snapshot { room: "Kitchen".into(), ..Default::default() });
+        assert_eq!(empty, "The queue in Kitchen is empty.\nPut songs in it with: sonostune play <folder> --queue\n");
     }
 }

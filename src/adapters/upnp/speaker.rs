@@ -3,11 +3,17 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::discovery::{coordinator_of, group_mates, satellites, topology};
-use super::http::{soap, soap_error, Service, AVT, DEVICE, RENDER};
+use super::discovery::{coordinator_of, group_mates, rooms_in, satellites, topology};
+use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, RENDER};
+use super::library;
+use super::queue;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
-use super::xml::{didl, escape, tag};
-use crate::app::ports::Speaker;
+use super::xml::{didl, didl_stream, didl_track, escape, tag};
+use crate::adapters::fileserver::mime_for;
+use crate::app::leader::Lead;
+use crate::app::ports::{Network, QueuePage, QueueSpeaker, SaidNo, Speaker};
+use crate::domain::library::Page;
+use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
 use crate::domain::sleep;
@@ -19,6 +25,8 @@ pub struct UpnpSpeaker {
     /// What the room layout said about this room, and when we last asked. The
     /// layout is a large document and rarely changes, so it isn't fetched on every read.
     wired: Mutex<Option<(Instant, Layout)>>,
+    /// Whether the speaker has a line-in: asked once, the answer does not change.
+    line_in: Mutex<Option<bool>>,
 }
 
 /// What we take from the room layout: the satellites and the other rooms in
@@ -41,9 +49,17 @@ type Wired = (bool, bool);
 /// How long a room layout is trusted before asking again.
 const LAYOUT_FOR: Duration = Duration::from_secs(30);
 
+/// The speaker to ask to play something directly: the room that leads the
+/// group when `picked` plays together with others, else `picked` itself. With
+/// what to tell people about who plays it. See `app::leader`.
+pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)> {
+    let l = crate::app::leader::lead(net, &picked)?;
+    Ok(if l.player == picked.player { (picked, l) } else { (UpnpSpeaker::new(l.player.clone()), l) })
+}
+
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None) }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None) }
     }
 
     /// The room layout, from the cache when it's recent.
@@ -60,6 +76,22 @@ impl UpnpSpeaker {
         };
         *cache = Some((Instant::now(), known.clone()));
         known
+    }
+
+    /// Does this speaker have a line-in? A speaker that answers no (it has no such
+    /// service) does not. If it can't be reached we say yes for now and ask again
+    /// next time: hiding a rule for hardware someone has is worse than showing one they don't.
+    fn has_line_in(&self) -> bool {
+        let mut known = self.line_in.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = *known {
+            return k;
+        }
+        match self.call(AUDIO_IN, "GetAudioInputAttributes", "") {
+            Ok(_) => *known = Some(true),
+            Err(e) if soap_error(e.as_ref()).is_some() => *known = Some(false),
+            Err(_) => return true,
+        }
+        known.unwrap_or(true)
     }
 
     /// The layout is out of date once the group changes.
@@ -111,6 +143,76 @@ fn absent_is_none<T>(r: R<T>) -> R<Option<T>> {
     }
 }
 
+/// How many songs go to the speaker in one call.
+const QUEUE_BATCH: usize = 16;
+
+/// The arguments that put `items` at the end of the queue: one song, or up to
+/// `QUEUE_BATCH` (their addresses and descriptions each joined by spaces).
+/// `first` counts the songs already sent, so each gets its own id.
+fn add_action(items: &[QueueEntry], first: usize) -> (&'static str, String) {
+    let pairs: Vec<(String, String)> =
+        items.iter().enumerate().map(|(i, e)| (e.uri.clone(), didl_track(e, mime_for(e.uri.rsplit('/').next().unwrap_or("")), first + i + 1))).collect();
+    enqueue(&pairs)
+}
+
+/// The same for songs that come with their own description (from a music server).
+/// A space in an address would end it early in the joined list, so it is written as %20.
+fn add_media_action(items: &[Media]) -> (&'static str, String) {
+    let pairs: Vec<(String, String)> = items.iter().map(|m| (m.uri.replace(' ', "%20"), m.meta.clone())).collect();
+    enqueue(&pairs)
+}
+
+/// One (address, description) pair goes in on its own, several as one list.
+fn enqueue(pairs: &[(String, String)]) -> (&'static str, String) {
+    if let [(uri, meta)] = pairs {
+        let args = format!(
+            "<InstanceID>0</InstanceID><EnqueuedURI>{}</EnqueuedURI><EnqueuedURIMetaData>{}</EnqueuedURIMetaData>\
+<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+            escape(uri),
+            escape(meta)
+        );
+        return ("AddURIToQueue", args);
+    }
+    let uris: Vec<&str> = pairs.iter().map(|(u, _)| u.as_str()).collect();
+    let metas: Vec<&str> = pairs.iter().map(|(_, m)| m.as_str()).collect();
+    let args = format!(
+        "<InstanceID>0</InstanceID><UpdateID>0</UpdateID><NumberOfURIs>{}</NumberOfURIs><EnqueuedURIs>{}</EnqueuedURIs>\
+<EnqueuedURIsMetaData>{}</EnqueuedURIsMetaData><ContainerURI></ContainerURI><ContainerMetaData></ContainerMetaData>\
+<DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+        pairs.len(),
+        escape(&uris.join(" ")),
+        escape(&metas.join(" "))
+    );
+    ("AddMultipleURIsToQueue", args)
+}
+
+/// A queue action the speaker turned down, in words a person can act on.
+fn queue_refused(what: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if soap_error(e.as_ref()).is_none() {
+        return e;
+    }
+    format!("The speaker said no to {what} ({e}). Check the Sonos app, then try again.").into()
+}
+
+/// The speaker answered no to a read or a change of its queue: a no with a next
+/// step. Not being able to reach it stays as it is.
+fn queue_said_no(what: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if soap_error(e.as_ref()).is_none() {
+        return e;
+    }
+    Box::new(SaidNo(format!("The speaker said no to {what}. Check the Sonos app, then try again.")))
+}
+
+/// An edit of the queue the speaker turned down. It answered, so this is a no
+/// with a next step. The use case looks at whether the queue changed in the
+/// meantime and says so if it did. Not being able to reach it stays as it is.
+fn edit_refused(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if soap_error(e.as_ref()).is_none() {
+        return e;
+    }
+    Box::new(SaidNo("The speaker said no to that change to its queue. Look at the queue again, then try again. If it keeps failing, check the Sonos app.".into()))
+}
+
 /// A refused write in words a person can act on.
 fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(s) = soap_error(e.as_ref()) else { return e };
@@ -122,6 +224,85 @@ fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<d
             format!("{why}{code}").into()
         }
         _ => e,
+    }
+}
+
+impl QueueSpeaker for UpnpSpeaker {
+    fn queue_size(&self) -> R<usize> {
+        let args = "<ObjectID>Q:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>";
+        let b = self.call(DIRECTORY, "Browse", args).map_err(|e| queue_refused("saying what is in its queue", e))?;
+        tag(&b, "TotalMatches").and_then(|v| v.trim().parse().ok()).ok_or_else(|| "no <TotalMatches> in the Browse reply".into())
+    }
+
+    fn clear_queue(&self) -> R<()> {
+        self.call(AVT, "RemoveAllTracksFromQueue", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(|e| queue_refused("emptying its queue", e))
+    }
+
+    fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> {
+        for (n, batch) in items.chunks(QUEUE_BATCH).enumerate() {
+            let (action, args) = add_action(batch, n * QUEUE_BATCH);
+            self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
+        }
+        Ok(())
+    }
+
+    fn add_media_to_queue(&self, items: &[Media]) -> R<()> {
+        for batch in items.chunks(QUEUE_BATCH) {
+            let (action, args) = add_media_action(batch);
+            self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
+        }
+        Ok(())
+    }
+
+    fn add_item_to_queue(&self, item: &Media) -> R<()> {
+        let args = format!(
+            "<InstanceID>0</InstanceID><EnqueuedURI>{}</EnqueuedURI><EnqueuedURIMetaData>{}</EnqueuedURIMetaData><DesiredFirstTrackNumberEnqueued>0</DesiredFirstTrackNumberEnqueued><EnqueueAsNext>0</EnqueueAsNext>",
+            escape(&item.uri),
+            escape(&item.meta)
+        );
+        self.call(AVT, "AddURIToQueue", &args).map(|_| ()).map_err(library::plain_play)
+    }
+
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> {
+        let b = self.call(DIRECTORY, "Browse", &queue::browse_args(start, count)).map_err(|e| queue_said_no("saying what is in its queue", e))?;
+        queue::page(&b)
+    }
+
+    fn current_track(&self) -> R<Option<usize>> {
+        if self.media()?.uri != self.player.queue_uri() {
+            return Ok(None);
+        }
+        let b = self.call(AVT, "GetPositionInfo", "<InstanceID>0</InstanceID>")?;
+        Ok(queue::position_track(&b))
+    }
+
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()> {
+        let (action, args) = queue::remove_action(first, count, update_id);
+        self.call(AVT, action, &args).map(|_| ()).map_err(edit_refused)
+    }
+
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()> {
+        self.call(AVT, "ReorderTracksInQueue", &queue::move_args(first, count, before, update_id)).map(|_| ()).map_err(edit_refused)
+    }
+
+    fn play_track(&self, number: usize) -> R<()> {
+        let queue_uri = self.player.queue_uri();
+        if self.media()?.uri != queue_uri {
+            self.set_media(&Media { uri: queue_uri, meta: String::new() }).map_err(|e| queue_said_no("switching to its queue", e))?;
+        }
+        self.call(AVT, "Seek", &queue::seek_args(number)).map_err(|e| queue_said_no("playing that track", e))?;
+        self.play()
+    }
+
+    fn save_queue(&self, name: &str) -> R<()> {
+        self.call(AVT, "SaveQueue", &queue::save_args(name)).map(|_| ()).map_err(|e| queue_said_no("saving its queue as a playlist", e))
+    }
+
+    fn play_queue(&self) -> R<()> {
+        self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
+        // a queue just filled starts at its first track anyway: a speaker that won't seek still plays
+        let _ = self.call(AVT, "Seek", "<InstanceID>0</InstanceID><Unit>TRACK_NR</Unit><Target>1</Target>");
+        self.play()
     }
 }
 
@@ -159,6 +340,7 @@ impl Speaker for UpnpSpeaker {
             surrounds: surround.is_some() && has_surrounds,
             height: height.is_some(),
             tv: night.is_some(),
+            line_in: self.has_line_in(),
         };
 
         if let Ok(b) = self.call(RENDER, "GetRoomCalibrationStatus", zero) {
@@ -181,7 +363,8 @@ impl Speaker for UpnpSpeaker {
     }
 
     fn write(&self, setting: Setting, value: Value) -> R<()> {
-        let uuid = &self.player.uuid;
+        // the id came from the network: it goes into the request escaped
+        let uuid = &escape(&self.player.uuid);
         let on = |b: bool| if b { "On" } else { "Off" };
         let r = match (setting, value) {
             (Setting::Volume, Value::Level(v)) => self.call(
@@ -260,6 +443,11 @@ impl Speaker for UpnpSpeaker {
         self.play()
     }
 
+    fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
+        self.set_media(&Media { uri: uri.into(), meta: if live { didl_stream(title) } else { didl(title) } })?;
+        self.play()
+    }
+
     fn play(&self) -> R<()> {
         self.call(AVT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")?;
         Ok(())
@@ -322,6 +510,20 @@ impl Speaker for UpnpSpeaker {
         read().map_err(plain_sleep_read)
     }
 
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<Page> {
+        let args = format!(
+            "<ObjectID>{}</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>{}</Filter><StartingIndex>{start}</StartingIndex><RequestedCount>{count}</RequestedCount><SortCriteria></SortCriteria>",
+            escape(id),
+            library::FILTER
+        );
+        let body = self.call(DIRECTORY, "Browse", &args).map_err(library::plain_list)?;
+        library::page(&body)
+    }
+
+    fn play_media(&self, item: &Media) -> R<()> {
+        self.set_media(item).and_then(|_| self.play()).map_err(library::plain_play)
+    }
+
     fn grouped_with(&self) -> R<Vec<String>> {
         let layout = topology(&self.player.address)?;
         group_mates(&layout, &self.player.uuid).ok_or_else(|| "this speaker is not in the room layout".into())
@@ -332,8 +534,18 @@ impl Speaker for UpnpSpeaker {
         coordinator_of(&layout, uuid).ok_or_else(|| "that speaker is not in the room layout".into())
     }
 
+    fn layout_rooms(&self) -> R<Vec<Player>> {
+        Ok(rooms_in(&topology(&self.player.address)?))
+    }
+
     fn join(&self, coordinator_uuid: &str) -> R<()> {
         let r = self.set_media(&Media { uri: format!("x-rincon:{coordinator_uuid}"), meta: String::new() });
+        self.forget_layout();
+        r
+    }
+
+    fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
+        let r = UpnpSpeaker::new(room.clone()).join(coordinator_uuid);
         self.forget_layout();
         r
     }
@@ -342,5 +554,56 @@ impl Speaker for UpnpSpeaker {
         let r = self.call(AVT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>");
         self.forget_layout();
         r.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::tracklist::TrackInfo;
+
+    fn entry(n: usize) -> QueueEntry {
+        QueueEntry { uri: format!("http://192.0.2.9:5000/s/{n}.flac"), info: TrackInfo { title: format!("Song {n} & more"), ..Default::default() } }
+    }
+
+    #[test]
+    fn one_song_goes_in_with_add_uri_to_queue_and_is_escaped_for_the_envelope() {
+        let (action, args) = add_action(&[entry(0)], 0);
+        assert_eq!(action, "AddURIToQueue");
+        assert_eq!(tag(&args, "EnqueuedURI").as_deref(), Some("http://192.0.2.9:5000/s/0.flac"));
+        assert!(!args.contains("<DIDL-Lite"), "the metadata is escaped text, not markup: {args}");
+        let meta = tag(&args, "EnqueuedURIMetaData").unwrap();
+        assert_eq!(tag(&meta, "dc:title").as_deref(), Some("Song 0 & more"));
+        assert!(meta.contains("audio/flac"));
+        assert_eq!(tag(&args, "EnqueueAsNext").as_deref(), Some("0"));
+        assert_eq!(tag(&args, "DesiredFirstTrackNumberEnqueued").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn songs_from_a_music_server_go_in_with_their_own_description_and_no_space_in_an_address() {
+        let one = Media { uri: "http://nas:8200/a b.flac".into(), meta: "<DIDL-Lite>x</DIDL-Lite>".into() };
+        let (action, args) = add_media_action(std::slice::from_ref(&one));
+        assert_eq!(action, "AddURIToQueue");
+        assert_eq!(tag(&args, "EnqueuedURI").as_deref(), Some("http://nas:8200/a%20b.flac"));
+        assert_eq!(tag(&args, "EnqueuedURIMetaData").as_deref(), Some("<DIDL-Lite>x</DIDL-Lite>"));
+        let two = [one, Media { uri: "http://nas:8200/c.flac".into(), meta: "<DIDL-Lite>y</DIDL-Lite>".into() }];
+        let (action, args) = add_media_action(&two);
+        assert_eq!(action, "AddMultipleURIsToQueue");
+        assert_eq!(tag(&args, "NumberOfURIs").as_deref(), Some("2"));
+        assert_eq!(tag(&args, "EnqueuedURIs").as_deref(), Some("http://nas:8200/a%20b.flac http://nas:8200/c.flac"));
+        assert_eq!(tag(&args, "EnqueuedURIsMetaData").as_deref(), Some("<DIDL-Lite>x</DIDL-Lite> <DIDL-Lite>y</DIDL-Lite>"));
+    }
+
+    #[test]
+    fn several_songs_go_in_with_add_multiple_with_matching_counts_and_ids() {
+        let items: Vec<_> = (0..3).map(entry).collect();
+        let (action, args) = add_action(&items, 16);
+        assert_eq!(action, "AddMultipleURIsToQueue");
+        assert_eq!(tag(&args, "NumberOfURIs").as_deref(), Some("3"));
+        let uris = tag(&args, "EnqueuedURIs").unwrap();
+        assert_eq!(uris.split(' ').count(), 3);
+        let metas = tag(&args, "EnqueuedURIsMetaData").unwrap();
+        assert_eq!(metas.matches("<DIDL-Lite ").count(), 3);
+        assert!(metas.contains("id=\"sonostune-17\"") && metas.contains("id=\"sonostune-19\""), "{metas}");
     }
 }

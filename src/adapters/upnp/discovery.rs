@@ -2,30 +2,53 @@
 //! speaker that answers. Sonos lists every room's main unit there and marks
 //! satellites (a sub, surrounds, the second half of a stereo pair) as
 //! invisible, so we never end up controlling a sub by accident.
+//!
+//! Whatever comes in from the network is checked: only IP numbers on this
+//! network are tried, only a few of them, and the whole search has a time limit.
 
-use std::net::UdpSocket;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
-use super::http::{get, soap, PORT, TOPOLOGY};
+use super::http::{get_within, is_local_address, soap_within, PORT, TOPOLOGY};
 use super::xml::{attr, elements, tag};
 use crate::app::ports::Network;
+use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::R;
+
+/// How many speakers we ask about the rooms: a real home has a handful.
+const MAX_CANDIDATES: usize = 8;
+/// The most time finding rooms may take after the search itself.
+const ASK_BUDGET: Duration = Duration::from_secs(10);
+/// The most time one speaker gets to answer while we look around.
+const ASK_ONE: Duration = Duration::from_secs(3);
+/// Where an SSDP search goes.
+const SSDP_GROUP: &str = "239.255.255.250:1900";
 
 pub struct UpnpNetwork;
 
 impl Network for UpnpNetwork {
     fn find(&self) -> R<Vec<Player>> {
         let answered = ssdp(Duration::from_secs(2))?;
+        let end = Instant::now() + ASK_BUDGET;
+        let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero());
         for addr in &answered {
-            if let Ok(rooms) = rooms(addr) {
+            let Some(left) = left() else { break };
+            if let Ok(rooms) = rooms_within(addr, left.min(ASK_ONE)) {
                 if !rooms.is_empty() {
                     return Ok(rooms);
                 }
             }
         }
         // no room layout to go on: every speaker that answered, as itself
-        Ok(answered.iter().filter_map(|a| describe(a).ok()).collect())
+        let mut alone = Vec::new();
+        for addr in &answered {
+            let Some(left) = left() else { break };
+            if let Ok(p) = describe_within(addr, left.min(ASK_ONE)) {
+                alone.push(p);
+            }
+        }
+        Ok(alone)
     }
 
     fn resolve(&self, address: &str) -> R<Player> {
@@ -36,38 +59,189 @@ impl Network for UpnpNetwork {
     }
 }
 
-/// Addresses of the Sonos speakers that answer a search. Other UPnP devices
-/// (a TV, a light bridge) answer too and are left out.
-fn ssdp(wait: Duration) -> R<Vec<String>> {
-    let sock = UdpSocket::bind("0.0.0.0:0")?;
-    sock.set_read_timeout(Some(Duration::from_millis(300)))?;
-    let msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n\
-MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n";
-    for _ in 0..2 {
-        let _ = sock.send_to(msg.as_bytes(), "239.255.255.250:1900");
+/// One answer to an SSDP search.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The address it came from.
+    pub from: String,
+    /// What it said, as text.
+    pub text: String,
+    /// The address of its description, when it gave one.
+    pub location: Option<String>,
+}
+
+/// An answer to a search: the text and its Location header.
+pub fn answer(text: &str, from: &str) -> Answer {
+    let location = text
+        .lines()
+        .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string()))
+        .filter(|l| !l.is_empty());
+    Answer { from: from.to_string(), text: text.to_string(), location }
+}
+
+/// Search the network for devices of type `st` and collect what answers for `wait`, in all, on every network
+/// connection of this computer (a VPN, Hyper-V or WSL adapter can be the one the speakers are on). On Mac and Linux
+/// the connections are listed; Windows has no list here, so it goes by the addresses the system picks toward a few
+/// destinations, and a connection none of those routes touch is not searched.
+/// Nothing is trusted here: the caller checks each answer. At most 256 answers are kept.
+pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
+    let dest: SocketAddr = SSDP_GROUP.parse()?;
+    msearch_to(st, wait, &local_ipv4s(), dest)
+}
+
+/// `msearch`, from each of `sources` (none: wherever the system sends it from) to `dest`. All the searches go out
+/// first and all the answers are collected in the one `wait`.
+pub fn msearch_to(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: SocketAddr) -> R<Vec<Answer>> {
+    let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {st}\r\n\r\n");
+    let unbound = [Ipv4Addr::UNSPECIFIED];
+    let mut socks = Vec::new();
+    let mut last_error = None;
+    for src in if sources.is_empty() { &unbound[..] } else { sources } {
+        match UdpSocket::bind((*src, 0)).and_then(|s| s.set_nonblocking(true).map(|_| s)) {
+            Ok(s) => {
+                leave_by(&s, *src);
+                for _ in 0..2 {
+                    let _ = s.send_to(msg.as_bytes(), dest);
+                }
+                socks.push(s);
+            }
+            Err(e) => last_error = Some(e),
+        }
     }
-    let mut found: Vec<String> = Vec::new();
+    if socks.is_empty() {
+        return Err(match last_error {
+            Some(e) => format!("couldn't start looking for speakers on this network: {e}").into(),
+            None => "couldn't start looking for speakers on this network".into(),
+        });
+    }
+    let mut found = Vec::new();
     let mut buf = [0u8; 2048];
     let deadline = Instant::now() + wait;
-    while Instant::now() < deadline {
-        if let Ok((n, src)) = sock.recv_from(&mut buf) {
-            let text = String::from_utf8_lossy(&buf[..n]);
-            if !text.to_lowercase().contains("sonos") {
-                continue;
+    while Instant::now() < deadline && found.len() < 256 {
+        let mut any = false;
+        for s in &socks {
+            while let Ok((n, src)) = s.recv_from(&mut buf) {
+                any = true;
+                found.push(answer(&String::from_utf8_lossy(&buf[..n]), &src.ip().to_string()));
             }
-            let addr = text
-                .lines()
-                .find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("location")).map(|(_, v)| v.trim()))
-                .and_then(address_of)
-                // only trust a Location that points back at the device that answered
-                .filter(|a| crate::adapters::upnp::http::endpoint(a).0 == src.ip().to_string())
-                .unwrap_or_else(|| src.ip().to_string());
-            if !found.contains(&addr) {
-                found.push(addr);
-            }
+        }
+        if !any {
+            std::thread::sleep(Duration::from_millis(25));
         }
     }
     Ok(found)
+}
+
+/// Make a search from `sock` leave by the network connection that has `src`, not by the one the system prefers.
+#[cfg(unix)]
+fn leave_by(sock: &UdpSocket, src: Ipv4Addr) {
+    use std::os::fd::AsRawFd;
+    let addr = libc::in_addr { s_addr: u32::from(src).to_be() };
+    // SAFETY: the descriptor is open for as long as `sock` is, and the option value is an in_addr of the size we pass.
+    let set = unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::IPPROTO_IP,
+            libc::IP_MULTICAST_IF,
+            &addr as *const libc::in_addr as *const libc::c_void,
+            std::mem::size_of::<libc::in_addr>() as libc::socklen_t,
+        )
+    };
+    if set != 0 && cfg!(debug_assertions) {
+        eprintln!("sonostune: couldn't make the search leave by {src}: {}", std::io::Error::last_os_error());
+    }
+}
+
+/// Elsewhere the socket is bound to `src`, which is what the system goes by.
+#[cfg(not(unix))]
+fn leave_by(_sock: &UdpSocket, _src: Ipv4Addr) {}
+
+/// This computer's IPv4 addresses on the networks it is connected to: one per connection, no loopback.
+fn local_ipv4s() -> Vec<Ipv4Addr> {
+    // what the system would pick for a few destinations: finds the connections where the list can't be read.
+    // These come first, so the cap never cuts one of them off.
+    let mut all = Vec::new();
+    for to in ["239.255.255.250:1900", "8.8.8.8:80", "192.168.0.1:80", "192.168.1.1:80", "10.0.0.1:80", "172.16.0.1:80"] {
+        if let Some(a) = UdpSocket::bind("0.0.0.0:0").ok().and_then(|s| s.connect(to).ok().and_then(|_| s.local_addr().ok())) {
+            if let std::net::IpAddr::V4(v4) = a.ip() {
+                all.push(v4);
+            }
+        }
+    }
+    all.extend(interface_addresses());
+    sources_of(all)
+}
+
+/// The addresses worth searching from: no repeats, nothing that isn't a real connection, at most 16.
+pub fn sources_of(all: Vec<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    let mut out: Vec<Ipv4Addr> = Vec::new();
+    for a in all {
+        if !a.is_unspecified() && !a.is_loopback() && !a.is_multicast() && !a.is_broadcast() && !out.contains(&a) && out.len() < 16 {
+            out.push(a);
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn interface_addresses() -> Vec<Ipv4Addr> {
+    let mut out = Vec::new();
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills `list` with a chain we only read, then give back with freeifaddrs.
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return out;
+        }
+        let mut at = list;
+        while !at.is_null() {
+            let i = &*at;
+            let flags = i.ifa_flags;
+            let wanted = flags & libc::IFF_UP as u32 != 0 && flags & libc::IFF_RUNNING as u32 != 0 && flags & libc::IFF_MULTICAST as u32 != 0 && flags & libc::IFF_LOOPBACK as u32 == 0;
+            if wanted && !i.ifa_addr.is_null() && (*i.ifa_addr).sa_family as i32 == libc::AF_INET {
+                let sin = &*(i.ifa_addr as *const libc::sockaddr_in);
+                out.push(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)));
+            }
+            at = i.ifa_next;
+        }
+        libc::freeifaddrs(list);
+    }
+    out
+}
+
+#[cfg(not(unix))]
+fn interface_addresses() -> Vec<Ipv4Addr> {
+    Vec::new()
+}
+
+/// Addresses of the Sonos speakers that answer a search. Other UPnP devices
+/// (a TV, a light bridge) answer too and are left out.
+fn ssdp(wait: Duration) -> R<Vec<String>> {
+    Ok(sonos_addresses(&msearch("urn:schemas-upnp-org:device:ZonePlayer:1", wait)?))
+}
+
+/// The Sonos speakers among some answers, as addresses we may talk to: from an IP number on this network, at most
+/// `MAX_CANDIDATES`, none twice. Anything else (a name, an address on the internet) is left out.
+pub fn sonos_addresses(answers: &[Answer]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for a in answers {
+        if found.len() >= MAX_CANDIDATES {
+            break;
+        }
+        if !a.text.to_lowercase().contains("sonos") || !is_local_address(&a.from) {
+            continue;
+        }
+        let addr = a
+            .location
+            .as_deref()
+            .and_then(address_of)
+            // only trust a Location that points back at the device that answered
+            .filter(|l| crate::adapters::upnp::http::endpoint(l).0 == a.from)
+            .unwrap_or_else(|| a.from.clone());
+        if is_local_address(&addr) && !found.contains(&addr) {
+            found.push(addr);
+        }
+    }
+    found
 }
 
 /// `http://192.168.1.20:1400/xml/...` to `192.168.1.20`; another port is kept.
@@ -85,27 +259,39 @@ pub fn address_of(url: &str) -> Option<String> {
 
 /// A speaker's own identity, from its device description.
 pub fn describe(address: &str) -> R<Player> {
-    let body = get(address, "/xml/device_description.xml", Duration::from_millis(1500))?;
+    describe_within(address, Duration::from_secs(10))
+}
+
+/// `describe`, in no more than `total`.
+fn describe_within(address: &str, total: Duration) -> R<Player> {
+    let body = get_within(address, "/xml/device_description.xml", Duration::from_millis(1500), total)?;
     let uuid = tag(&body, "UDN").unwrap_or_default().replace("uuid:", "");
     if uuid.is_empty() {
         return Err(format!("{address} doesn't look like a Sonos speaker").into());
     }
-    let room = tag(&body, "roomName")
-        .filter(|s| !s.is_empty())
-        .or_else(|| tag(&body, "friendlyName"))
-        .unwrap_or_else(|| address.to_string());
-    Ok(Player { address: address.to_string(), uuid, room })
+    // a name that is nothing but hidden characters is no name: the next one, then the address
+    let named = |t: &str| tag(&body, t).filter(|s| !clean_text(s).is_empty());
+    let room = named("roomName").or_else(|| named("friendlyName")).unwrap_or_else(|| address.to_string());
+    Ok(Player::new(address, &uuid, &room))
 }
 
 /// The room layout as one speaker reports it.
 pub fn topology(address: &str) -> R<String> {
-    let b = soap(address, TOPOLOGY, "GetZoneGroupState", "")?;
+    topology_within(address, Duration::from_secs(10))
+}
+
+fn topology_within(address: &str, total: Duration) -> R<String> {
+    let b = soap_within(address, TOPOLOGY, "GetZoneGroupState", "", total)?;
     tag(&b, "ZoneGroupState").ok_or_else(|| "no room layout in the reply".into())
 }
 
 /// Every room's main unit, from the room layout.
 pub fn rooms(address: &str) -> R<Vec<Player>> {
     Ok(rooms_in(&topology(address)?))
+}
+
+fn rooms_within(address: &str, total: Duration) -> R<Vec<Player>> {
+    Ok(rooms_in(&topology_within(address, total)?))
 }
 
 pub fn rooms_in(layout: &str) -> Vec<Player> {
@@ -115,11 +301,9 @@ pub fn rooms_in(layout: &str) -> Vec<Player> {
         // a Boost or Bridge has no sound: never a room to join
         .filter(|m| attr(m, "IsZoneBridge").as_deref() != Some("1"))
         .filter_map(|m| {
-            Some(Player {
-                address: address_of(&attr(m, "Location")?)?,
-                uuid: attr(m, "UUID")?,
-                room: attr(m, "ZoneName").unwrap_or_default(),
-            })
+            // the layout comes from a device on the network: only addresses on this network are rooms
+            let address = address_of(&attr(m, "Location")?).filter(|a| is_local_address(a))?;
+            Some(Player::new(&address, &attr(m, "UUID")?, &attr(m, "ZoneName").unwrap_or_default()))
         })
         .collect()
 }
@@ -143,10 +327,10 @@ pub fn group_mates(layout: &str, uuid: &str) -> Option<Vec<String>> {
     layout.split("<ZoneGroup ").skip(1).find_map(|group| {
         let members = elements(group, "ZoneGroupMember");
         let me = members.iter().find(|m| attr(m, "UUID").as_deref() == Some(uuid))?;
-        let mine = attr(me, "ZoneName").unwrap_or_default();
+        let mine = clean_text(&attr(me, "ZoneName").unwrap_or_default());
         let mut mates: Vec<String> = Vec::new();
         for m in &members {
-            let name = attr(m, "ZoneName").unwrap_or_default();
+            let name = clean_text(&attr(m, "ZoneName").unwrap_or_default());
             if attr(m, "Invisible").as_deref() == Some("1") || name.is_empty() || name == mine || mates.contains(&name) {
                 continue;
             }
@@ -172,13 +356,114 @@ mod tests {
 
     const LAYOUT: &str = r#"<ZoneGroupState><ZoneGroups>
 <ZoneGroup Coordinator="RINCON_BAR01400" ID="RINCON_BAR01400:1">
-<ZoneGroupMember UUID="RINCON_BAR01400" Location="http://192.0.2.49:1400/xml/device_description.xml" ZoneName="Living Room" HTSatChanMapSet="RINCON_BAR01400:LF,RF;RINCON_SUB01400:SW">
-<Satellite UUID="RINCON_SUB01400" Location="http://192.0.2.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
+<ZoneGroupMember UUID="RINCON_BAR01400" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Living Room" HTSatChanMapSet="RINCON_BAR01400:LF,RF;RINCON_SUB01400:SW">
+<Satellite UUID="RINCON_SUB01400" Location="http://192.168.1.50:1400/xml/device_description.xml" ZoneName="Living Room" Invisible="1"/>
 </ZoneGroupMember></ZoneGroup>
 <ZoneGroup Coordinator="RINCON_L01400" ID="RINCON_L01400:2">
-<ZoneGroupMember UUID="RINCON_L01400" Location="http://192.0.2.60:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" ChannelMapSet="RINCON_L01400:LF,LF;RINCON_R01400:RF,RF"/>
-<ZoneGroupMember UUID="RINCON_R01400" Location="http://192.0.2.61:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" Invisible="1"/>
+<ZoneGroupMember UUID="RINCON_L01400" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" ChannelMapSet="RINCON_L01400:LF,LF;RINCON_R01400:RF,RF"/>
+<ZoneGroupMember UUID="RINCON_R01400" Location="http://192.168.1.61:1400/xml/device_description.xml" ZoneName="Kitchen &amp; Dining" Invisible="1"/>
 </ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+
+    fn heard(text: &str, from: &str) -> Answer {
+        answer(text, from)
+    }
+
+    const SONOS: &str = "HTTP/1.1 200 OK\r\nSERVER: Linux UPnP/1.0 Sonos/80.1 (ZPS9)\r\n";
+
+    #[test]
+    fn only_sonos_speakers_at_addresses_on_this_network_are_tried() {
+        let at = |from: &str, loc: &str| heard(&format!("{SONOS}LOCATION: {loc}\r\n\r\n"), from);
+        let good = at("192.168.1.9", "http://192.168.1.9:1400/xml/device_description.xml");
+        let public = at("8.8.8.8", "http://8.8.8.8:1400/xml/device_description.xml");
+        let elsewhere = at("192.168.1.10", "http://192.168.1.99:1400/xml/device_description.xml");
+        let name = at("192.168.1.11", "http://evil.example.com:1400/x.xml");
+        let tv = heard("HTTP/1.1 200 OK\r\nSERVER: Samsung UPnP\r\nLOCATION: http://192.168.1.12:1400/x\r\n\r\n", "192.168.1.12");
+        let again = at("192.168.1.9", "http://192.168.1.9:1400/xml/device_description.xml");
+        let all = [public, good, elsewhere, name, tv, again];
+        // the public sender and the name are out, a location that points elsewhere falls back to the sender, a TV is out, no repeats
+        assert_eq!(sonos_addresses(&all), ["192.168.1.9", "192.168.1.10", "192.168.1.11"]);
+    }
+
+    #[test]
+    fn only_a_few_answers_are_tried() {
+        let many: Vec<Answer> = (1..=50).map(|i| heard(SONOS, &format!("192.168.1.{i}"))).collect();
+        let tried = sonos_addresses(&many);
+        assert_eq!(tried.len(), 8);
+        assert_eq!(tried[0], "192.168.1.1");
+    }
+
+    #[test]
+    fn rooms_at_addresses_off_this_network_are_not_rooms() {
+        let g = r#"<ZoneGroups><ZoneGroup Coordinator="A" ID="A:1">
+<ZoneGroupMember UUID="A" Location="http://192.168.1.5:1400/xml/d.xml" ZoneName="Den"/>
+<ZoneGroupMember UUID="B" Location="http://8.8.8.8:1400/xml/d.xml" ZoneName="Public"/>
+<ZoneGroupMember UUID="C" Location="http://evil.example.com:1400/xml/d.xml" ZoneName="Named"/>
+</ZoneGroup></ZoneGroups>"#;
+        assert_eq!(rooms_in(g).iter().map(|p| p.room.as_str()).collect::<Vec<_>>(), ["Den"]);
+    }
+
+    #[test]
+    fn room_names_are_cleaned_where_players_are_made() {
+        let g = "<ZoneGroups><ZoneGroup Coordinator=\"A\" ID=\"A:1\"><ZoneGroupMember UUID=\"A\" Location=\"http://192.168.1.5:1400/x\" ZoneName=\"Kit&#27;[2Jchen\u{202E}\"/><ZoneGroupMember UUID=\"B\" Location=\"http://192.168.1.6:1400/x\" ZoneName=\"Ba\u{7}r\"/></ZoneGroup></ZoneGroups>";
+        let names: Vec<String> = rooms_in(g).into_iter().map(|p| p.room).collect();
+        assert!(names.iter().all(|n| !n.chars().any(|c| c.is_control() || c == '\u{202E}')), "{names:?}");
+        assert_eq!(names[1], "Bar");
+        assert_eq!(group_mates(g, "B"), Some(vec![names[0].clone()]), "the names of mates are clean too");
+    }
+
+    #[test]
+    fn local_addresses_for_searching_have_no_repeats_and_no_loopback() {
+        let a = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let all = vec![a("192.168.1.5"), a("127.0.0.1"), a("0.0.0.0"), a("10.0.0.7"), a("192.168.1.5"), a("224.0.0.1"), a("255.255.255.255")];
+        assert_eq!(sources_of(all), [a("192.168.1.5"), a("10.0.0.7")]);
+        let lots: Vec<Ipv4Addr> = (1..=60).map(|i| a(&format!("10.0.0.{i}"))).collect();
+        assert_eq!(sources_of(lots).len(), 16);
+    }
+
+    /// A speaker on this computer that answers every search it gets, and says how many it heard.
+    fn answers_searches(reply: &'static str) -> (SocketAddr, std::sync::mpsc::Receiver<String>) {
+        let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = sock.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            while let Ok((n, from)) = sock.recv_from(&mut buf) {
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+                let _ = sock.send_to(reply.as_bytes(), from);
+            }
+        });
+        (addr, rx)
+    }
+
+    #[test]
+    fn a_search_goes_out_from_each_connection_and_the_answers_come_back_within_one_wait() {
+        let (to, heard_by_speaker) = answers_searches("HTTP/1.1 200 OK\r\nSERVER: Sonos\r\nLOCATION: http://127.0.0.1:1400/x\r\n\r\n");
+        let t = Instant::now();
+        // two sources on this computer (both loopback here): the search goes out from each
+        let found = msearch_to("urn:test", Duration::from_millis(600), &[Ipv4Addr::LOCALHOST, Ipv4Addr::new(127, 0, 0, 2)], to).unwrap();
+        assert!(t.elapsed() < Duration::from_millis(1500), "one wait for all, not one each: {:?}", t.elapsed());
+        assert!(found.len() >= 2, "an answer for each source: {}", found.len());
+        assert!(found.iter().all(|a| a.from == "127.0.0.1" && a.location.is_some()));
+        let first = heard_by_speaker.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(first.starts_with("M-SEARCH") && first.contains("ST: urn:test"), "{first}");
+    }
+
+    #[test]
+    fn a_search_nobody_answers_ends_with_nothing_at_the_deadline() {
+        let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let t = Instant::now();
+        let found = msearch_to("urn:test", Duration::from_millis(300), &[Ipv4Addr::LOCALHOST], silent.local_addr().unwrap()).unwrap();
+        assert!(found.is_empty());
+        assert!(t.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_search_that_cannot_start_anywhere_says_so() {
+        // an address that isn't ours can't be bound
+        let e = msearch_to("urn:test", Duration::from_millis(100), &[Ipv4Addr::new(192, 0, 2, 200)], "127.0.0.1:9".parse().unwrap()).unwrap_err().to_string();
+        assert!(e.contains("couldn't start looking"), "{e}");
+    }
 
     #[test]
     fn the_coordinator_is_the_groups_own() {
@@ -192,7 +477,7 @@ mod tests {
 
     #[test]
     fn a_boost_or_bridge_is_not_a_room() {
-        let bridge = r#"<ZoneGroup Coordinator="RINCON_BR" ID="RINCON_BR:1"><ZoneGroupMember UUID="RINCON_BR" Location="http://192.0.2.70:1400/xml/device_description.xml" ZoneName="Boost" IsZoneBridge="1"/></ZoneGroup>"#;
+        let bridge = r#"<ZoneGroup Coordinator="RINCON_BR" ID="RINCON_BR:1"><ZoneGroupMember UUID="RINCON_BR" Location="http://192.168.1.70:1400/xml/device_description.xml" ZoneName="Boost" IsZoneBridge="1"/></ZoneGroup>"#;
         let g = LAYOUT.replace("</ZoneGroups>", &format!("{bridge}</ZoneGroups>"));
         let names: Vec<String> = rooms_in(&g).into_iter().map(|p| p.room).collect();
         assert_eq!(names, ["Living Room", "Kitchen & Dining"]);
@@ -209,7 +494,7 @@ mod tests {
     fn rooms_are_main_units_only() {
         let r = rooms_in(LAYOUT);
         let names: Vec<(&str, &str)> = r.iter().map(|p| (p.room.as_str(), p.address.as_str())).collect();
-        assert_eq!(names, [("Living Room", "192.0.2.49"), ("Kitchen & Dining", "192.0.2.60")]);
+        assert_eq!(names, [("Living Room", "192.168.1.49"), ("Kitchen & Dining", "192.168.1.60")]);
     }
 
     #[test]
@@ -264,8 +549,16 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_gives_its_location_whatever_the_case_of_the_header() {
+        let text = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nLocation: http://192.168.1.5:8200/rootDesc.xml\r\nST: x\r\n\r\n";
+        assert_eq!(answer(text, "192.168.1.5").location.as_deref(), Some("http://192.168.1.5:8200/rootDesc.xml"));
+        assert_eq!(answer("HTTP/1.1 200 OK\r\nlocation:\r\n\r\n", "192.168.1.5").location, None);
+        assert_eq!(answer("", "192.168.1.5").location, None);
+    }
+
+    #[test]
     fn addresses_from_locations() {
-        assert_eq!(address_of("http://192.0.2.49:1400/xml/device_description.xml").as_deref(), Some("192.0.2.49"));
+        assert_eq!(address_of("http://192.168.1.49:1400/xml/device_description.xml").as_deref(), Some("192.168.1.49"));
         assert_eq!(address_of("http://127.0.0.1:5555/xml/d.xml").as_deref(), Some("127.0.0.1:5555"));
         assert_eq!(address_of("ftp://x/"), None);
         assert_eq!(address_of("http:///x"), None);

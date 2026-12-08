@@ -2,8 +2,13 @@
 //! file server and the microphone. Each one implements a port from `app`.
 
 pub mod art;
+pub mod clock;
+pub mod console;
 pub mod fileserver;
+pub mod lock;
 #[cfg(feature = "measure")]
 pub mod mic;
 pub mod store;
+pub mod tags;
 pub mod upnp;
+pub mod web;
