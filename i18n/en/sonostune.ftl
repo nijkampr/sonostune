@@ -494,7 +494,7 @@ window-measure-stage-putting-back = putting your settings back
 # The header over a part that is folded away until someone opens it.
 window-details = details
 # The hint over the head of a part that folds away. Pressing the head opens it or closes it.
-window-fold-tip = Opens or closes this part.
+window-fold-tip = Opens or closes this section.
 window-measure-stop = stop
 window-measure-stop-tip = Stops the noise and puts everything back.
 window-measure-start = measure the room

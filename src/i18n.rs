@@ -272,15 +272,41 @@ pub mod tests {
         }
         let messages: Vec<String> = messages.into_iter().filter(|m| !m.is_empty()).map(|m| m.join("\n")).collect();
         assert!(messages.len() > 400, "only {} messages found", messages.len());
-        // a message made only of other messages ({ some-id } and nothing else) is marked through them
-        let only_references = |m: &str| {
-            let body = m.split_once('=').map_or("", |(_, b)| b);
-            let mut tokens = body.split_whitespace().peekable();
-            tokens.peek().is_some() && tokens.all(|t| t == "{" || t == "}" || t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-        };
+        // a message made only of other messages is marked through them
+        let known = ids(&made_up);
         for m in messages {
-            assert!(m.contains("xx: ") || only_references(&m), "not marked in the made-up language: {m}");
+            assert!(m.contains("xx: ") || only_references(&m, &known), "not marked in the made-up language: {m}");
         }
+    }
+
+    /// True when the message is nothing but one or more `{ some-id }` references to existing messages, and spaces.
+    fn only_references(message: &str, known: &[String]) -> bool {
+        let mut rest = message.split_once('=').map_or("", |(_, body)| body).trim();
+        let mut found = 0;
+        while !rest.is_empty() {
+            let Some((id, after)) = rest.strip_prefix('{').and_then(|r| r.split_once('}')) else { return false };
+            if !known.iter().any(|k| k == id.trim()) {
+                return false;
+            }
+            found += 1;
+            rest = after.trim_start();
+        }
+        found > 0
+    }
+
+    #[test]
+    fn only_a_message_made_of_references_to_real_messages_passes_without_a_mark() {
+        let made_up = String::from_utf8(MadeUp::get("xx/sonostune.ftl").unwrap().data.to_vec()).unwrap();
+        let known = ids(&made_up);
+        let composed = "connect-none-found = { connect-none-found-short }\n    { connect-none-found-details }";
+        assert!(only_references(composed, &known));
+        // an unmarked message, even in lowercase words, is not a reference
+        assert!(!only_references("window-details = details", &known));
+        assert!(!only_references("window-details = { window-details } and more", &known), "text besides the references");
+        assert!(!only_references("window-details = { no-such-message }", &known), "a reference to nothing");
+        assert!(!only_references("window-details =", &known), "nothing at all");
+        // the real file has the composed message and it passes
+        assert!(made_up.contains(composed));
     }
 
     #[test]
