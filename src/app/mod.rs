@@ -12,6 +12,7 @@ pub mod connect;
 pub mod dropoff;
 pub mod control;
 pub mod fast_volume;
+pub mod events;
 pub mod player_guard;
 pub mod favourite;
 pub mod favourites;

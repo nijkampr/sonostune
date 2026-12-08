@@ -61,8 +61,8 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
         // An automatic rule in force has put its own values in the room. The backup keeps the sound from before the rule,
         // which sonostune holds in its note to put back, for each setting still at the value the rule left. A measurement
         // changes things too: that is said, because its values can't be told apart.
-        match store.load_note(&p.uuid) {
-            Ok(Some(note)) => match note.job {
+        if let Ok(Some(note)) = store.load_note(&p.uuid) {
+            match note.job {
                 Job::Auto { before, wrote, .. } => {
                     for (s, original) in before {
                         if let Some(slot) = settings.iter_mut().find(|(k, v)| *k == s && wrote.iter().any(|(w, left)| *w == s && left == v)) {
@@ -71,8 +71,7 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
                     }
                 }
                 Job::Measure(_) => problems.push(msg!("backup-room-measuring", room = name.as_str())),
-            },
-            _ => {}
+            }
         }
         b.rooms.push(RoomEntry {
             id: p.uuid.clone(),

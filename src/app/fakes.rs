@@ -24,6 +24,8 @@ pub struct FakeSpeaker {
     media: Mutex<Media>,
     writes: Mutex<Vec<(Setting, Value)>>,
     fail_reads: AtomicBool,
+    /// How many times `read` was called.
+    reads: AtomicUsize,
     now: Mutex<NowPlaying>,
     actions: Mutex<Vec<String>>,
     fail_buttons: AtomicBool,
@@ -185,6 +187,7 @@ impl FakeSpeaker {
             media: Mutex::new(media),
             writes: Mutex::new(Vec::new()),
             fail_reads: AtomicBool::new(false),
+            reads: AtomicUsize::new(0),
             now: Mutex::new(NowPlaying { uri: tv.clone(), state: Play::Playing, ..Default::default() }.with_source(Source::Tv)),
             actions: Mutex::new(Vec::new()),
             fail_buttons: AtomicBool::new(false),
@@ -549,6 +552,9 @@ impl FakeSpeaker {
         self.actions.lock().unwrap().push(what);
         Ok(())
     }
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
     pub fn state(&self) -> State {
         self.state.lock().unwrap().clone()
     }
@@ -641,6 +647,7 @@ impl Speaker for FakeSpeaker {
         self.play()
     }
     fn read(&self) -> R<State> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         self.check_upnp()?;
         if self.fail_next_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
             return Err("GetBass failed (HTTP 500)".into());
