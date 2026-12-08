@@ -38,6 +38,7 @@ mod tests {
             file: None,
             software: String::new(),
             room: String::new(),
+            seat: String::new(),
         }
     }
 
