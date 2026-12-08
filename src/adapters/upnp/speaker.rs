@@ -583,6 +583,14 @@ impl Speaker for UpnpSpeaker {
         UpnpSpeaker::new(lead.clone()).call(GROUP_RENDER, "SnapshotGroupVolume", "<InstanceID>0</InstanceID>").map(|_| ())
     }
 
+    fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
+        UpnpSpeaker::new(room.clone()).int(RENDER, "SetRelativeVolume", &format!("<InstanceID>0</InstanceID><Channel>Master</Channel><Adjustment>{}</Adjustment>", delta.clamp(-100, 100)), "NewVolume")
+    }
+
+    fn step_group_volume(&self, lead: &Player, delta: i64) -> R<i64> {
+        UpnpSpeaker::new(lead.clone()).int(GROUP_RENDER, "SetRelativeGroupVolume", &format!("<InstanceID>0</InstanceID><Adjustment>{}</Adjustment>", delta.clamp(-100, 100)), "NewVolume")
+    }
+
     fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
         UpnpSpeaker::new(lead.clone())
             .call(GROUP_RENDER, "SetGroupVolume", &format!("<InstanceID>0</InstanceID><DesiredVolume>{}</DesiredVolume>", volume.clamp(0, 100)))

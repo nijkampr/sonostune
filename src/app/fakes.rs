@@ -90,6 +90,26 @@ pub struct FakeSpeaker {
     /// Setting the volume of these rooms (unit ids) fails.
     fail_room_volume: Mutex<Vec<String>>,
     fail_group_volume: AtomicBool,
+    /// How long a volume change takes, like a slow speaker.
+    volume_delay: Mutex<Duration>,
+    /// How many volume changes are running right now, and the most that ever ran at once.
+    volume_running: AtomicUsize,
+    volume_most_running: AtomicUsize,
+    /// The speaker keeps its volume at or below this, whatever it is told (a volume limit set in the Sonos app).
+    volume_ceiling: Mutex<Option<i64>>,
+    /// The relative volume calls that were made, in order ("room RINCON_X +3", "group RINCON_X -2").
+    step_log: Mutex<Vec<String>>,
+    /// A volume change panics (a bug in the thread that makes them).
+    volume_panics: AtomicBool,
+}
+
+/// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
+struct Running<'a>(&'a FakeSpeaker);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.volume_running.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl FakeSpeaker {
@@ -175,6 +195,12 @@ impl FakeSpeaker {
             group_log: Mutex::new(Vec::new()),
             fail_room_volume: Mutex::new(Vec::new()),
             fail_group_volume: AtomicBool::new(false),
+            volume_delay: Mutex::new(Duration::ZERO),
+            volume_running: AtomicUsize::new(0),
+            volume_most_running: AtomicUsize::new(0),
+            volume_ceiling: Mutex::new(None),
+            step_log: Mutex::new(Vec::new()),
+            volume_panics: AtomicBool::new(false),
         }
     }
     /// No device answers at any address.
@@ -276,7 +302,36 @@ impl FakeSpeaker {
             self.room_volumes.lock().unwrap().get(uuid).copied().unwrap_or(0)
         }
     }
+    /// Every volume change takes this long.
+    pub fn slow_volume(&self, d: Duration) {
+        *self.volume_delay.lock().unwrap() = d;
+    }
+    /// The most volume changes that ever ran at the same time.
+    pub fn most_volume_changes_at_once(&self) -> usize {
+        self.volume_most_running.load(Ordering::SeqCst)
+    }
+    /// The speaker never goes above this volume, whatever it is told.
+    pub fn volume_ceiling(&self, max: i64) {
+        *self.volume_ceiling.lock().unwrap() = Some(max);
+    }
+    /// The relative volume calls that were made, in order.
+    pub fn step_log(&self) -> Vec<String> {
+        self.step_log.lock().unwrap().clone()
+    }
+    /// A volume change starts: it takes the speaker's delay, and is counted until the guard is dropped.
+    pub fn panic_on_volume(&self, on: bool) {
+        self.volume_panics.store(on, Ordering::SeqCst);
+    }
+    fn running(&self) -> Running<'_> {
+        assert!(!self.volume_panics.load(Ordering::SeqCst), "the fake speaker was told to panic");
+        let now = self.volume_running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.volume_most_running.fetch_max(now, Ordering::SeqCst);
+        let guard = Running(self);
+        std::thread::sleep(*self.volume_delay.lock().unwrap());
+        guard
+    }
     fn put_volume(&self, uuid: &str, v: i64) {
+        let v = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max));
         if uuid == self.player.uuid {
             self.state.lock().unwrap().volume = v;
         } else {
@@ -497,7 +552,6 @@ impl FakeSpeaker {
     pub fn writes(&self) -> Vec<Setting> {
         self.writes.lock().unwrap().iter().map(|(s, _)| *s).collect()
     }
-    #[cfg(feature = "measure")]
     pub fn volumes_written(&self) -> Vec<i64> {
         self.writes
             .lock()
@@ -543,13 +597,14 @@ impl Speaker for FakeSpeaker {
         Ok(self.state())
     }
     fn write(&self, setting: Setting, value: Value) -> R<()> {
+        let _running = (setting == Setting::Volume).then(|| self.running());
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {
             return Err(format!("Set{} failed (HTTP 500)", setting.key()).into());
         }
         let mut st = self.state.lock().unwrap();
         match (setting, value) {
-            (Setting::Volume, Value::Level(v)) => st.volume = v,
+            (Setting::Volume, Value::Level(v)) => st.volume = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max)),
             (Setting::Bass, Value::Level(v)) => st.bass = v,
             (Setting::Treble, Value::Level(v)) => st.treble = v,
             (Setting::Sub, Value::Level(v)) => st.sub = v,
@@ -716,6 +771,7 @@ impl Speaker for FakeSpeaker {
         Ok(self.volume_of(&room.uuid))
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        let _running = self.running();
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
             return Err("SetVolume failed (HTTP 500)".into());
@@ -739,7 +795,36 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     // like the speaker: every room moves by the same factor, from the volumes at the last snapshot
+    fn step_room_volume(&self, room: &Player, delta: i64) -> R<i64> {
+        let _running = self.running();
+        self.check_upnp()?;
+        if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
+            return Err("SetRelativeVolume failed (HTTP 500)".into());
+        }
+        self.step_log.lock().unwrap().push(format!("room {} {delta:+}", room.uuid));
+        self.put_volume(&room.uuid, (self.volume_of(&room.uuid) + delta).clamp(0, 100));
+        if room.uuid == self.player.uuid {
+            self.writes.lock().unwrap().push((Setting::Volume, Value::Level(self.volume_of(&room.uuid))));
+        }
+        Ok(self.volume_of(&room.uuid))
+    }
+    // like the speaker: the whole group moves by `delta` from the snapshot, every room by the same factor
+    fn step_group_volume(&self, lead: &Player, delta: i64) -> R<i64> {
+        let _running = self.running();
+        self.lead_only(lead)?;
+        self.group_log.lock().unwrap().push(format!("step {} {delta:+}", lead.uuid));
+        self.step_log.lock().unwrap().push(format!("group {} {delta:+}", lead.uuid));
+        let snap = self.snapshot.lock().unwrap().clone().ok_or("SetRelativeGroupVolume without a snapshot")?;
+        let was = snap.values().sum::<i64>() as f64 / snap.len().max(1) as f64;
+        let want = (was.round() as i64 + delta).clamp(0, 100);
+        for (uuid, old) in snap {
+            let now = if was == 0.0 { want } else { ((old as f64) * (want as f64) / was).round() as i64 };
+            self.put_volume(&uuid, now.clamp(0, 100));
+        }
+        Ok(want)
+    }
     fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
+        let _running = self.running();
         self.lead_only(lead)?;
         self.group_log.lock().unwrap().push(format!("set {} {volume}", lead.uuid));
         let snap = self.snapshot.lock().unwrap().clone().ok_or("SetGroupVolume without a snapshot")?;
@@ -972,6 +1057,7 @@ pub struct MemStore {
     /// Only keeping it fails while this is set.
     pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
+    key_limit: Mutex<Option<i64>>,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
     /// Taking a room's lock fails while this is set.
@@ -1150,6 +1236,13 @@ impl Store for MemStore {
             return Err("can't read pinned.txt".into());
         }
         Ok(self.pins.lock().unwrap().clone())
+    }
+    fn load_key_limit(&self) -> Option<i64> {
+        *self.key_limit.lock().unwrap()
+    }
+    fn save_key_limit(&self, limit: Option<i64>) -> R<()> {
+        *self.key_limit.lock().unwrap() = limit;
+        Ok(())
     }
     fn save_pins(&self, pinned: &[String]) -> R<()> {
         if self.fail_pin_saves.load(Ordering::SeqCst) {
@@ -1457,6 +1550,8 @@ impl Speaker for Arc<FakeSpeaker> {
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
     fn snapshot_group_volume(&self, l: &Player) -> R<()> { (**self).snapshot_group_volume(l) }
     fn set_group_volume(&self, l: &Player, v: i64) -> R<()> { (**self).set_group_volume(l, v) }
+    fn step_room_volume(&self, r: &Player, d: i64) -> R<i64> { (**self).step_room_volume(r, d) }
+    fn step_group_volume(&self, l: &Player, d: i64) -> R<i64> { (**self).step_group_volume(l, d) }
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }

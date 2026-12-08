@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 
 import androidx.core.content.ContextCompat;
 
@@ -39,6 +40,32 @@ public class MainActivity extends GameActivity {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
         startPlayer();
+    }
+
+    /** The press of a volume key that the window took, until its key comes up: that key up is ours too. */
+    private boolean tookVolumeKey;
+
+    /**
+     * While the window is open the phone's volume keys move the speaker, not the phone. Asked first, before the
+     * window or the system see the key: a key the window takes is not passed on, so the phone's own volume stays.
+     * A key the window does not take (no speaker yet, a measurement running) is left to the phone as always.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int direction = VolumeKeys.direction(event.getKeyCode());
+        if (direction != 0) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                // a key held down repeats: every repeat is a press, and the Rust side folds them into one change
+                tookVolumeKey = Bridge.volumeKey(direction);
+                if (tookVolumeKey) {
+                    return true;
+                }
+            } else if (event.getAction() == KeyEvent.ACTION_UP && tookVolumeKey) {
+                tookVolumeKey = false;
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     /** The text size was changed in the phone's settings. The activity is kept (the manifest lists fontScale), so the window follows it from here. */

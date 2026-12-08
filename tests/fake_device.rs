@@ -57,6 +57,32 @@ struct Subs {
     first_rendering: Option<String>,
     /// Every SOAP action it was asked, in order.
     actions: Vec<String>,
+    /// Volume changes being answered right now, and the most that ever were at once.
+    volume_running: usize,
+    volume_most_running: usize,
+}
+
+/// A volume change the fake is answering. It takes as long as the test said ("slow:volume", in ms), and counts
+/// as running until it is dropped, so a test can see whether two were ever on their way at once.
+struct VolumeCall<'a>(&'a EventLog);
+
+impl<'a> VolumeCall<'a> {
+    fn enter(events: &'a EventLog, store: &Store) -> VolumeCall<'a> {
+        {
+            let mut e = events.lock().unwrap();
+            e.volume_running += 1;
+            e.volume_most_running = e.volume_most_running.max(e.volume_running);
+        }
+        let ms: u64 = store.lock().unwrap().get("slow:volume").and_then(|v| v.parse().ok()).unwrap_or(0);
+        thread::sleep(Duration::from_millis(ms));
+        VolumeCall(events)
+    }
+}
+
+impl Drop for VolumeCall<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().volume_running -= 1;
+    }
 }
 
 type EventLog = Arc<Mutex<Subs>>;
@@ -119,6 +145,14 @@ impl Fake {
     /// The speaker forgets everyone (a reboot): renewals now fail with 412.
     fn forget_subs(&self) {
         self.events.lock().unwrap().live.clear();
+    }
+    /// Every volume change takes this long to answer.
+    fn slow_volume(&self, d: Duration) {
+        self.set("slow:volume", &d.as_millis().to_string());
+    }
+    /// The most volume changes it was ever answering at the same time.
+    fn most_volume_changes_at_once(&self) -> usize {
+        self.events.lock().unwrap().volume_most_running
     }
     fn think_for(&self, d: Duration) {
         self.events.lock().unwrap().think = d;
@@ -305,6 +339,7 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     if !action.is_empty() {
         events.lock().unwrap().actions.push(action.clone());
     }
+    let _volume_call = (action.starts_with("Set") && action.contains("Volume")).then(|| VolumeCall::enter(events, store));
     let mut parts = line.split_whitespace();
     let (verb, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     // "UPnP off": a speaker with the switch off still describes itself, and turns away everything else
@@ -384,7 +419,8 @@ fn group_volume(action: &str, body: &str, s: &mut HashMap<String, String>) -> Re
             String::new()
         }
         _ => {
-            let want: f64 = inner(body, "DesiredVolume").and_then(|v| v.parse().ok()).ok_or(402u16)?;
+            let relative = action == "SetRelativeGroupVolume";
+            let asked: f64 = inner(body, if relative { "Adjustment" } else { "DesiredVolume" }).and_then(|v| v.parse().ok()).ok_or(402u16)?;
             // Sonos takes the snapshot as the starting point: a set without one is refused here, so a missing snapshot shows
             let snap: Vec<(String, f64)> = s
                 .get("snapshot")
@@ -393,6 +429,8 @@ fn group_volume(action: &str, body: &str, s: &mut HashMap<String, String>) -> Re
                 .filter_map(|p| p.split_once('=').map(|(a, v)| (a.to_string(), v.parse().unwrap_or(0.0))))
                 .collect();
             let was = snap.iter().map(|(_, v)| v).sum::<f64>() / snap.len() as f64;
+            // a relative change moves the group's own level (the average at the snapshot), and never past either end
+            let want = if relative { (was.round() + asked).clamp(0.0, 100.0) } else { asked };
             for (addr, old) in snap {
                 let now = if was == 0.0 { want } else { (old * want / was).round() }.clamp(0.0, 100.0) as i64;
                 if addr == me {
@@ -401,7 +439,7 @@ fn group_volume(action: &str, body: &str, s: &mut HashMap<String, String>) -> Re
                     HOUSE.lock().unwrap()[&addr].lock().unwrap().insert("Volume".into(), now.to_string());
                 }
             }
-            String::new()
+            if relative { format!("<NewVolume>{}</NewVolume>", want as i64) } else { String::new() }
         }
     })
 }
@@ -584,9 +622,15 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             list.replace_range(a..b, "");
             put(s, "Alarms", list)
         }
-        "GetGroupVolume" | "SnapshotGroupVolume" | "SetGroupVolume" => group_volume(action, body, s)?,
+        "GetGroupVolume" | "SnapshotGroupVolume" | "SetGroupVolume" | "SetRelativeGroupVolume" => group_volume(action, body, s)?,
         "Stop" => put(s, "TransportState", "STOPPED".into()),
         "SetVolume" => put(s, "Volume", arg("DesiredVolume")?),
+        // like the speaker: up or down from where it is now, never past either end, and it says where it got to
+        "SetRelativeVolume" => {
+            let now = (get(s, "Volume")?.parse::<i64>().map_err(|_| 402u16)? + arg("Adjustment")?.parse::<i64>().map_err(|_| 402u16)?).clamp(0, 100);
+            s.insert("Volume".into(), now.to_string());
+            format!("<NewVolume>{now}</NewVolume>")
+        }
         "SetBass" => put(s, "Bass", arg("DesiredBass")?),
         "SetTreble" => put(s, "Treble", arg("DesiredTreble")?),
         "SetLoudness" => put(s, "Loudness", arg("DesiredLoudness")?),
@@ -3594,6 +3638,58 @@ fn the_same_level_for_every_room_sets_each_room_on_its_own() {
     assert_eq!(volumes(&rooms), ["25", "25", "25"]);
     assert!(rooms.iter().all(|f| group_calls(f).is_empty()));
     assert!(rooms.iter().all(|f| actions_of(f).iter().filter(|a| *a == "SetVolume").count() == 1), "one SetVolume to each room");
+}
+
+#[test]
+fn a_step_is_one_relative_call_that_says_where_it_got_to_and_stops_at_the_ends() {
+    let f = Fake::start();
+    f.set("Volume", "30");
+    let sp = f.speaker();
+    let me = Player::new(&f.addr, "RINCON_FAKE01400", "Fake Room");
+    assert_eq!(sp.step_room_volume(&me, 4).unwrap(), 34);
+    assert_eq!(f.get("Volume"), "34");
+    assert_eq!(sp.step_room_volume(&me, -50).unwrap(), 0, "never below 0");
+    assert_eq!(sp.step_room_volume(&me, 500).unwrap(), 100, "never above 100, and a huge step is held to what a speaker takes");
+    assert_eq!(actions_of(&f).iter().filter(|a| *a == "SetRelativeVolume").count(), 3);
+    assert!(!actions_of(&f).iter().any(|a| a == "SetVolume"), "the speaker adds, we never write a level");
+}
+
+#[test]
+fn a_group_step_goes_to_the_lead_after_a_snapshot_and_keeps_the_balance() {
+    use sonostune::app::volume::{self, Way};
+    let rooms = trio([10, 20, 30]);
+    let (sp, st) = (room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen"), store("group-step"));
+    // asked of Kitchen, which is not the lead
+    let said = volume::step(&sp, &*st, 6, Way::Group, true).unwrap();
+    assert!(said.contains("26") && said.contains("Kitchen, Den and Living"), "{said}");
+    assert_eq!(group_calls(&rooms[1]), ["SnapshotGroupVolume", "SetRelativeGroupVolume"], "the snapshot comes first, on the lead");
+    assert!(group_calls(&rooms[0]).is_empty() && group_calls(&rooms[2]).is_empty());
+    assert_eq!(volumes(&rooms), ["13", "26", "39"], "the group went from 20 to 26, every room by the same factor");
+}
+
+#[test]
+fn a_fast_drag_on_a_slow_speaker_is_one_request_at_a_time_and_the_last_level_wins() {
+    use sonostune::app::fast_volume::{Aim, Reading, VolumeActor};
+    use std::sync::mpsc::channel;
+    let f = Fake::start();
+    f.set("Volume", "30");
+    f.slow_volume(Duration::from_millis(40));
+    let dir = std::env::temp_dir().join(format!("sonostune-it-fast-volume-{}", std::process::id()));
+    let (tx, rx) = channel();
+    let actor = VolumeActor::start(Arc::new(f.speaker()), Arc::new(FileStore::at(dir.clone())), move |d| {
+        let _ = tx.send(d);
+    });
+    for level in 31..=60 {
+        actor.set(Aim::Own, level, level == 31);
+    }
+    let done = rx.recv_timeout(Duration::from_secs(10)).expect("told when the run is over");
+    assert!(done.said.is_ok(), "{done:?}");
+    assert!(matches!(done.now, Some(Reading::Own(60))), "{done:?}");
+    assert_eq!(f.get("Volume"), "60", "the last level won");
+    assert_eq!(f.most_volume_changes_at_once(), 1, "the speaker was never asked two things at once");
+    let sent = actions_of(&f).iter().filter(|a| *a == "SetVolume").count();
+    assert!((1..30).contains(&sent), "thirty moves became {sent} requests");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

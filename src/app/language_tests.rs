@@ -53,6 +53,19 @@ fn control_says_its_errors_in_the_language() {
 }
 
 #[test]
+fn the_fast_volume_messages_come_from_the_language_file() {
+    use crate::app::volume::{self, Way};
+    in_language("xx", || {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        assert!(marked(&volume::step(&sp, &store, 1, Way::RoomOnly, false).unwrap()));
+        assert!(marked(&crate::i18n::msg!("volume-at-key-limit", limit = 40)));
+        assert!(marked(&crate::i18n::msg!("volume-stopped")));
+        assert!(marked(&crate::i18n::msg!("volume-restarted")));
+        assert!(marked(&crate::i18n::msg!("volume-still-moving")));
+    });
+}
+
+#[test]
 fn a_group_volume_says_what_it_did_in_the_language() {
     use crate::app::volume::{self, Way};
     use crate::domain::Player;
