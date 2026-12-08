@@ -65,7 +65,7 @@ The system destroys the window's activity when you swipe the app away, or when i
 - Then `android_main` ends the process (`_exit`). winit builds one event loop per process, so a window that opens again needs a new process. This is why the notification's service runs in its own process (`android:process=":player"`): swiping the app away still leaves the notification.
 - The window's process is the only one that saves the speaker's address. It hands the address to the service in the intent, and the notification's buttons hand it back. The service keeps it in memory only.
 - `configChanges` on the activity lists every kind of settings change (language, text size, layout direction, colours, font weight, and the rest), so none of them destroys the window and ends the process.
-- The emulator test (`scripts/android-e2e.sh`): after the Pause check it goes Home, opens the recent apps, and swipes the app's card away (the swipe is sized from `wm size`). It checks that the destroy was logged, that the window's process then ended while the service's process stayed, waits 20 seconds, fails if the error line comes back in numbers, then starts the app again and checks the window opens.
+- The emulator test (`scripts/android-e2e.sh`): after the Pause check it goes Home, opens the recent apps, and swipes the app's card away. The swipe is sized from `wm size`. A flick can miss the card, so the test checks for the destroy after each flick and starts again from Home. It tries up to twelve flicks, waiting 10 seconds for each. If none lands, it removes the app's task with `am stack remove`, because the API 34 emulator has no `cmd activity remove-task`. That is what a swipe does to the task ([#116]). The run still passes, but it prints "WARNING: the swipe never landed, used am stack remove" and a GitHub warning. To try the removal alone, run the workflow with `skip_flicks` ticked (`gh workflow run android-e2e.yml --ref <branch> -f skip_flicks=true`). That sets `E2E_SKIP_FLICKS=1` for the script. The test then checks that the destroy was logged and that the window's process ended while the service's process stayed. It waits 20 seconds and fails if the error line comes back in numbers. Last, it starts the app again and checks the window opens.
 
 Two limits, both about the speaker:
 
@@ -73,6 +73,7 @@ Two limits, both about the speaker:
 - **Opening the app again while the put-back runs.** The old process is still busy with the put-back when Android starts the new one, so for a moment two processes use the speaker. The new window reads the same note, and puts back only what still looks like ours.
 
 [#102]: https://github.com/nijkampr/sonostune/issues/102
+[#116]: https://github.com/nijkampr/sonostune/issues/116
 [#34]: https://github.com/nijkampr/sonostune/issues/34
 [#35]: https://github.com/nijkampr/sonostune/issues/35
 [#80]: https://github.com/nijkampr/sonostune/issues/80
