@@ -8,7 +8,7 @@
 //! `domain::strip`; this file only draws.
 
 use crate::app::ports::Device;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -35,6 +35,8 @@ use crate::domain::strip;
 use crate::domain::{NowPlaying, Player, Source};
 
 const EVERY: Duration = Duration::from_secs(2);
+/// How often the reader looks while the window is off the screen: slow, but a song that plays meanwhile is still kept.
+const HIDDEN_EVERY: Duration = Duration::from_secs(30);
 const ART: f32 = 64.0;
 
 /// What the window asks of the speaker besides reading it.
@@ -95,6 +97,9 @@ impl Drop for Strip {
 }
 
 pub struct Strip {
+    /// Wakes the reader: used when the window comes back on the screen.
+    wake: Sender<()>,
+    seen: super::shown::Seen,
     /// The reading worker crashed and this was said.
     ended: bool,
     now: Option<NowPlaying>,
@@ -157,11 +162,15 @@ impl Strip {
         // wakes the reader at once after a button; its end also stops the reader
         let (poke_tx, poke_rx) = channel::<()>();
         live.wake_on(poke_tx.clone());
+        let wake = poke_tx.clone();
+        // both workers look for another room's speaker rarely: see `RoomsCache`
+        let cache = Arc::new(playback::RoomsCache::new());
         let pace = live.pace();
+        let gate = super::shown::Gate::window();
         {
-            let (sp, ctx) = (sp.clone(), ctx.clone());
+            let (sp, ctx, cache) = (sp.clone(), ctx.clone(), cache.clone());
             thread::spawn(move || {
-                let rooms = || super::network().find().unwrap_or_default();
+                let rooms = || cache.get(Instant::now(), || super::network().find().unwrap_or_default());
                 // keeps what plays in the history while it is switched on: only the words of the track, never its address
                 let (store, mut recorder, room) = (super::store(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
                 loop {
@@ -181,19 +190,21 @@ impl Strip {
                         let _ = sleep_tx.send(left);
                     }
                     ctx.request_repaint();
-                    match poke_rx.recv_timeout(pace.every(EVERY)) {
+                    // While the window is off the screen the reads slow down but go on: they keep the history of what
+                    // played (the phone locked, the music on). Notices still wake it at once.
+                    match super::shown::wait_slow(&poke_rx, &gate, pace.every(EVERY), Some(HIDDEN_EVERY)) {
                         // a burst of notices is one read
-                        Ok(()) => while poke_rx.try_recv().is_ok() {},
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => break,
+                        Ok(Some(())) => while poke_rx.try_recv().is_ok() {},
+                        Ok(None) => {}
+                        Err(()) => break,
                     }
                 }
             });
         }
         {
-            let ctx = ctx.clone();
+            let (ctx, cache) = (ctx.clone(), cache.clone());
             thread::spawn(move || {
-                let rooms = || super::network().find().unwrap_or_default();
+                let rooms = || cache.get(Instant::now(), || super::network().find().unwrap_or_default());
                 while let Ok(job) = act_rx.recv() {
                     let res = match job {
                         Job::Press(action) => playback::act_following(&*sp, &ours_of, &rooms, &open, action),
@@ -209,14 +220,20 @@ impl Strip {
                         }
                     }
                     .map_err(|e| e.to_string());
+                    // a press that failed right after regrouping may have used old addresses: look again next time
+                    if res.is_err() {
+                        cache.forget();
+                    }
                     let _ = msg_tx.send(res);
                     let _ = poke_tx.send(());
                     ctx.request_repaint();
                 }
             });
         }
-        let art = ArtCache::start(ctx, art::literal_ip(&speaker_address));
+        let art = ArtCache::start(ctx, art::literal_addr(&speaker_address));
         Strip {
+            wake,
+            seen: super::shown::Seen::new(),
             ended: false,
             now: None,
             read_at: Instant::now(),
@@ -241,6 +258,10 @@ impl Strip {
 
     /// Take what the workers found. Returns what a button press said, for the status line.
     pub fn drain(&mut self, ctx: &egui::Context) -> Vec<Result<String, String>> {
+        // back on the screen after a stop: read now, the timed reads were paused
+        if self.seen.back() {
+            let _ = self.wake.send(());
+        }
         let (reads, gone) = super::take_all(&self.now_rx);
         let crashed = gone && !std::mem::replace(&mut self.ended, true);
         for r in reads {
@@ -537,8 +558,8 @@ impl Strip {
 }
 
 impl ArtCache {
-    /// `speaker`: the speaker's IP number. Pictures come from there and nowhere else.
-    fn start(ctx: &egui::Context, speaker: Option<std::net::IpAddr>) -> ArtCache {
+    /// `speaker`: the speaker's IP number and port. Pictures come from there and nowhere else.
+    fn start(ctx: &egui::Context, speaker: Option<std::net::SocketAddr>) -> ArtCache {
         let (ask, asked) = channel::<String>();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
