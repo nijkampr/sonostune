@@ -7,7 +7,6 @@
 
 use super::library::Entry;
 use super::now::clean_text;
-use super::tuning::escape_xml;
 use crate::i18n::{list_and, msg};
 use std::fmt;
 
@@ -229,8 +228,8 @@ fn days_in_words(mask: u8) -> String {
 /// leaves it out.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Program {
-    pub uri: String,
-    pub meta: String,
+    uri: String,
+    meta: String,
     /// Its name for a person, cleaned.
     pub title: String,
 }
@@ -242,20 +241,9 @@ impl fmt::Debug for Program {
 }
 
 impl Program {
-    /// A favourite or a Sonos playlist, handed back the way the speaker listed it.
+    /// A favourite, handed back the way the speaker listed it.
     pub fn from_entry(entry: &Entry) -> Program {
         Program { uri: entry.uri.clone(), meta: entry.meta.clone(), title: clean_text(&entry.title) }
-    }
-
-    /// A web link that was checked: a radio stream (`live`) or a song file. The description is ours, with a title and nothing else.
-    pub fn from_link(uri: &str, title: &str, live: bool) -> Program {
-        let class = if live { "object.item.audioItem.audioBroadcast" } else { "object.item.audioItem.musicTrack" };
-        let meta = format!(
-            "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">\
-<item id=\"sonostune\" parentID=\"-1\" restricted=\"1\"><dc:title>{}</dc:title><upnp:class>{class}</upnp:class></item></DIDL-Lite>",
-            escape_xml(title)
-        );
-        Program { uri: uri.into(), meta, title: clean_text(title) }
     }
 }
 
@@ -377,9 +365,9 @@ mod tests {
     #[test]
     fn what_an_alarm_plays_never_shows_in_its_debug_text() {
         let secret = "SA_RINCON9999_X_#Svc9999-0-Token";
-        let p = Program { uri: format!("x-sonosapi-stream:s1?sid=254&sn={secret}"), meta: format!("<desc id=\"cdudn\">{secret}</desc>"), title: "Radio".into() };
+        let p = Program::from_entry(&Entry { title: "Radio".into(), uri: format!("x-sonosapi-stream:s1?sid=254&sn={secret}"), meta: format!("<desc id=\"cdudn\">{secret}</desc>"), ..Default::default() });
         let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_A", 20).with_program(&p);
-        assert_eq!((a.program_uri.as_str(), a.program_meta.as_str()), (p.uri.as_str(), p.meta.as_str()));
+        assert_eq!((a.program_uri.as_str(), a.program_meta.as_str()), (format!("x-sonosapi-stream:s1?sid=254&sn={secret}").as_str(), format!("<desc id=\"cdudn\">{secret}</desc>").as_str()));
         for text in [format!("{p:?}"), format!("{a:?}"), format!("{:#?}", Some(&a))] {
             assert!(!text.contains(secret) && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
         }
@@ -390,7 +378,8 @@ mod tests {
     fn a_favourite_keeps_the_speakers_text_and_a_name_without_control_characters() {
         let e = Entry { title: "Ra\x1b[2Jdio".into(), uri: "u:1?a=1&b=2".into(), meta: "<m/>".into(), ..Default::default() };
         let p = Program::from_entry(&e);
-        assert_eq!((p.uri.as_str(), p.meta.as_str(), p.title.as_str()), ("u:1?a=1&b=2", "<m/>", "Ra[2Jdio"));
+        let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_A", 20).with_program(&p);
+        assert_eq!((a.program_uri.as_str(), a.program_meta.as_str(), p.title.as_str()), ("u:1?a=1&b=2", "<m/>", "Ra[2Jdio"));
     }
 
     fn t(text: &str) -> Option<(u8, u8)> {
@@ -543,14 +532,14 @@ mod tests {
         assert_eq!(stored().plays(), "Morning & Coffee");
         let mut a = stored();
         a.program_meta = String::new();
-        assert_eq!(a.plays(), "music chosen in the Sonos app");
+        assert_eq!(a.plays(), "something other than the chime");
         a.program_uri = "X-Rincon-Buzzer:0".into();
         assert_eq!(a.plays(), "the Sonos chime", "case does not matter");
         a.program_uri = String::new();
         assert_eq!(a.plays(), "nothing we can name");
         a.program_uri = "x-rincon-playlist:RINCON_A#A:ALBUM/x".into();
         a.program_meta = "<dc:title>unterminated".into();
-        assert_eq!(a.plays(), "music chosen in the Sonos app");
+        assert_eq!(a.plays(), "something other than the chime");
         a.program_meta = "<dc:title>Wake\u{202e}up</dc:title>".into();
         assert_eq!(a.plays(), "Wakeup", "spoofing characters are dropped");
     }

@@ -469,7 +469,7 @@ enum QueueCmd {
 enum AlarmCmd {
     /// Show every alarm, in every room
     List,
-    /// Add an alarm in this room. It plays the Sonos chime, or music you pick, for example: alarm add 07:30 --days weekdays --play "Morning radio"
+    /// Add an alarm in this room. It plays the Sonos chime, or a Sonos favourite you pick, for example: alarm add 07:30 --days weekdays --play "Morning radio"
     Add {
         /// The time on the speaker's own clock, 24 hours: 07:30
         time: String,
@@ -480,14 +480,8 @@ enum AlarmCmd {
         #[arg(long, default_value = "20", allow_negative_numbers = true)]
         volume: String,
         /// Play a Sonos favourite, by its number or its name (see: sonostune favourites), instead of the chime
-        #[arg(long, value_name = "FAVOURITE", conflicts_with_all = ["playlist", "link"])]
+        #[arg(long, value_name = "FAVOURITE")]
         play: Option<String>,
-        /// Play a Sonos playlist, by its number or its name (see: sonostune playlists), instead of the chime
-        #[arg(long, value_name = "PLAYLIST", conflicts_with = "link")]
-        playlist: Option<String>,
-        /// Play a web radio link or a link to a song, instead of the chime
-        #[arg(long, value_name = "URL")]
-        link: Option<String>,
     },
     /// Turn an alarm on (the number is in alarm list)
     On { id: String },
@@ -874,7 +868,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => print!("{}", alarm_table(&alarms::list(&sp, sp.player())?)),
-                AlarmCmd::Add { time, days, volume, play, playlist, link } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref(), playlist.as_deref(), link.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
                 AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
                 AlarmCmd::Remove { id } => println!("{}", alarms::remove(&sp, &id)?),
@@ -1161,7 +1155,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => json::alarms(&alarms::list(&sp, sp.player())?, sp.player()),
-                AlarmCmd::Add { time, days, volume, play, playlist, link } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), playlist.as_deref(), link.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
                 AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
                 AlarmCmd::Remove { id } => json::ok(&alarms::remove(&sp, &id)?),
@@ -1349,18 +1343,12 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
     Ok(())
 }
 
-/// Make an alarm from what was typed. Everything typed is read, and the music looked up (a favourite
-/// that is gone, a link that is no good), before the speaker is asked to make anything.
-fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>, playlist: Option<&str>, link: Option<&str>) -> R<String> {
+/// Make an alarm from what was typed. Everything typed is read, and the favourite looked up (one that is
+/// gone, or that matches twice, is said), before the speaker is asked to make anything.
+fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>) -> R<String> {
     let (time, days, volume) = (TimeOfDay::parse_typed(time)?, Recurrence::parse_typed(days)?, parse_volume(volume)?);
-    let music = match (play, playlist, link) {
-        (Some(q), _, _) => alarms::Music::Favourite(q),
-        (_, Some(q), _) => alarms::Music::Playlist(q),
-        (_, _, Some(l)) => alarms::Music::Link(l),
-        _ => alarms::Music::Chime,
-    };
-    let program = alarms::resolve(sp, &WebLinks, music)?;
-    alarms::add_playing(sp, sp.player(), time, &days, volume, program.as_ref())
+    let program = play.map(|q| alarms::resolve(sp, q)).transpose()?;
+    alarms::add(sp, sp.player(), time, &days, volume, program.as_ref())
 }
 
 /// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
@@ -2956,19 +2944,11 @@ mod tests {
             _ => panic!("not an add"),
         }
         match p(&["alarm", "add", "07:30", "--play", "Morning radio"]) {
-            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { play, playlist, link, .. }) }) => assert_eq!((play.as_deref(), playlist, link), (Some("Morning radio"), None, None)),
+            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { play, .. }) }) => assert_eq!(play.as_deref(), Some("Morning radio")),
             _ => panic!("not an add"),
         }
-        match p(&["alarm", "add", "07:30", "--playlist", "Rise", "--volume", "10"]) {
-            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { play, playlist, link, .. }) }) => assert_eq!((play, playlist.as_deref(), link), (None, Some("Rise"), None)),
-            _ => panic!("not an add"),
-        }
-        match p(&["alarm", "add", "07:30", "--link", "http://s.example/jazz"]) {
-            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { link, .. }) }) => assert_eq!(link.as_deref(), Some("http://s.example/jazz")),
-            _ => panic!("not an add"),
-        }
-        for both in [&["alarm", "add", "7:00", "--play", "a", "--link", "http://x.example/"][..], &["alarm", "add", "7:00", "--play", "a", "--playlist", "b"], &["alarm", "add", "7:00", "--playlist", "a", "--link", "http://x.example/"], &["alarm", "add", "7:00", "--play"]] {
-            assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(both.iter().copied())).is_err(), "{both:?}: one kind of music only");
+        for bad in [&["alarm", "add", "7:00", "--play"][..], &["alarm", "add", "7:00", "--playlist", "Rise"], &["alarm", "add", "7:00", "--link", "http://x.example/"]] {
+            assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
         }
         assert!(matches!(p(&["alarm", "on", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::On { ref id }) }) if id == "14"));
         assert!(matches!(p(&["alarm", "off", "14"]), Some(Cmd::Alarm { action: Some(AlarmCmd::Off { .. }) })));

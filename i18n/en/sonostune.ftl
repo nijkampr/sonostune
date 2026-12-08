@@ -589,7 +589,7 @@ alarm-days-own-schedule-with = On its own schedule ({ $what })
 # What an alarm plays.
 alarm-plays-chime = the Sonos chime
 alarm-plays-unnamed = nothing we can name
-alarm-plays-chosen = music chosen in the Sonos app
+alarm-plays-chosen = something other than the chime
 
 # Automatic profile rules (src/domain/auto.rs). tv, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.
@@ -1134,6 +1134,8 @@ alarm-now = { $on ->
   }
 alarm-removed = removed alarm { $id } ({ $time }, { $days })
 alarm-none = There is no alarm { $id }. Run sonostune alarm list to see the alarms.
+# Said when the favourites on the speaker changed between showing them and making the alarm.
+alarm-favourite-changed = The favourites changed on the speaker. Pick the favourite again, then add the alarm.
 # Comparing two saved measurements (src/app/compare.rs). { $skips } is lines about files that were skipped, each ending with a new line, or nothing. { $count } is a whole number.
 compare-need-two = { $count ->
     [one] { $skips }There is { $count } saved Trueplay measurement, and comparing needs two. Make another one with: sonostune measure
