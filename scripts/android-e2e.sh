@@ -22,6 +22,8 @@ finish() {
   if [ "$status" -ne 0 ]; then
     echo "--- the fake speaker's log ---"
     cat "$FAKE_LOG" 2>/dev/null
+    echo "--- a crash of the app, if there was one ---"
+    grep -A 12 'FATAL EXCEPTION' "$OUT/logcat.txt" | head -n 30
     echo "--- the last of logcat (all of it is in $OUT/logcat.txt) ---"
     tail -n 60 "$OUT/logcat.txt"
   fi
