@@ -58,7 +58,8 @@ final class NowStatus {
         }
     }
 
-    private static NowStatus unreadable() {
+    /** The answer could not be read, or the call failed unexpectedly. */
+    static NowStatus unreadable() {
         return new NowStatus("", "Couldn't read the speaker's answer", "Press Refresh. If it keeps happening, update sonostune.", false, true);
     }
 

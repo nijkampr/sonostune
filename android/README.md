@@ -66,7 +66,7 @@ What the spike found, and what it decided:
 
 You need the debug APK (see "Get the APK" below) and `adb`.
 
-1. Start the app with the speaker's address: `adb shell am start -n nl.itsrene.tune.debug/nl.itsrene.tune.MainActivity --es address 192.168.1.20`. Allow notifications when Android asks.
+1. Start the app with the speaker's address: `adb shell am start -n nl.itsrene.tune.debug/nl.itsrene.tune.MainActivity --es address 192.168.1.20`. Allow notifications when Android asks. Only the debug build reads this address, and only an address on the home network (10.x, 172.16 to 172.31, 192.168.x, or 169.254.x, with an optional port) is accepted, because any app on the phone can start the app with an extra. The service checks it again before saving it.
 2. Play something on the speaker. A notification shows the track, the artist and the state. If it only says the room, the source has no track information (for example the TV).
 3. **Swipe the app away** from the recent apps. The notification stays.
 4. Press **Pause** in the notification. The speaker pauses, and the notification then says "paused".

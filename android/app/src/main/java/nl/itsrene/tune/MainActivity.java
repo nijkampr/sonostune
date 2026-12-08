@@ -40,8 +40,12 @@ public class MainActivity extends GameActivity {
      * After that the app remembers it. Without an address there is nothing to ask, so nothing starts.
      */
     private void startPlayer() {
-        String given = getIntent() == null ? null : getIntent().getStringExtra(PlayerService.EXTRA_ADDRESS);
-        boolean haveAddress = (given != null && !given.trim().isEmpty()) || !PlayerService.savedAddress(this).isEmpty();
+        // Any app can start this activity with an extra, so only a debug build reads it, and only a home network address counts.
+        String given = null;
+        if (BuildConfig.DEBUG && getIntent() != null) {
+            given = LocalAddress.clean(getIntent().getStringExtra(PlayerService.EXTRA_ADDRESS));
+        }
+        boolean haveAddress = given != null || !PlayerService.savedAddress(this).isEmpty();
         if (haveAddress) {
             Intent intent = new Intent(this, PlayerService.class);
             if (given != null) {

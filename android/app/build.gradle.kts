@@ -15,6 +15,11 @@ android {
         versionName = "0.0.0-spike"
     }
 
+    buildFeatures {
+        // BuildConfig.DEBUG: the launch address is only read in debug builds
+        buildConfig = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -36,6 +41,13 @@ android {
 configurations.all {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+}
+
+// the log of a test run lists each test, so a run that tested nothing shows
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
 }
 
 dependencies {
