@@ -184,16 +184,14 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
             return r;
         }
     };
-    // a note from a run that died comes first: its speaker is put back before we look at it again. A note that is
-    // there because a loop lent us the room is the loop's: it is left for the loop to take back.
-    if !lent {
-        match recover::recover_locked(sp, store) {
-            Recovery::Nothing | Recovery::Done(None) => {}
-            Recovery::Done(Some(said)) => r.notes.push(said),
-            Recovery::Pending(said) => {
-                r.failed.push(msg!("announce-pending", said = said));
-                return r;
-            }
+    // a note from a run that died comes first: its speaker is put back before we look at it again. When a loop lent us
+    // the room, its own note is not a dead run's and is left alone; a note of a job that died on this room is ours to put back.
+    match recover::recover_for_job(sp, store, lent) {
+        Recovery::Nothing | Recovery::Done(None) => {}
+        Recovery::Done(Some(said)) => r.notes.push(said),
+        Recovery::Pending(said) => {
+            r.failed.push(msg!("announce-pending", said = said));
+            return r;
         }
     }
     // a Ctrl-C that came while we were looking for the speaker: no sound follows it
@@ -245,7 +243,7 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
         since: recover::unix_now(),
         job: Job::Announce(Box::new(Announce { volumes: raised.clone(), ours: ours.clone(), back: back_of(&before.media, &now.source.word(), before.track, before.position), playing: before.playing })),
     };
-    if let Err(e) = store.save_note(&note) {
+    if let Err(e) = store.save_note_for(lent, &note) {
         r.notes.push(recover::no_note(&e.to_string()));
     }
     // whatever happens inside, including a bug that panics, we get here and put the speaker back
@@ -268,7 +266,7 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     }
     let clean = put_back(sp, &mut r, &before, &raised, &achieved, started, ours.as_deref(), served.url(), &room);
     if clean {
-        if let Err(e) = store.clear_note(&uuid) {
+        if let Err(e) = store.clear_note_for(lent, &uuid) {
             r.notes.push(msg!("announce-note-stays", why = e.to_string()));
         }
     }

@@ -7,7 +7,7 @@ use std::io::Read;
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use super::upnp::http::{body_bytes, ip_of, status_code};
+use super::upnp::http::{body_bytes, endpoint, ip_of, status_code, PORT};
 use crate::R;
 
 /// How long the whole fetch may take.
@@ -15,10 +15,11 @@ pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// The largest picture we take.
 pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Where to connect and the path, for an `http://` address whose host is the speaker's own IP number. A name, any
-/// other address (a router, another computer, the internet) or anything else is None, so a picture address that
-/// comes in a track's details never causes a lookup or a connection to somewhere else.
-fn target(url: &str, speaker: IpAddr) -> Option<(SocketAddr, String, String)> {
+/// Where to connect and the path, for an `http://` address whose host is the speaker's own IP number and whose port is
+/// the speaker's (1400) or the one it was reached on (`speaker.port()`). A name, any other address (a router, another
+/// computer, the internet), any other port or anything else is None, so a picture address that comes in a track's
+/// details never causes a lookup or a connection to somewhere else, or knocks on another service of the speaker.
+fn target(url: &str, speaker: SocketAddr) -> Option<(SocketAddr, String, String)> {
     let rest = url.get(..7).filter(|p| p.eq_ignore_ascii_case("http://")).map(|_| &url[7..])?;
     let (auth, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -31,17 +32,18 @@ fn target(url: &str, speaker: IpAddr) -> Option<(SocketAddr, String, String)> {
         Ok(sa) => sa,
         Err(_) => SocketAddr::new(auth.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().ok()?, 80),
     };
-    (sa.ip().to_canonical() == speaker.to_canonical()).then(|| (sa, auth.to_string(), path.to_string()))
+    let port_ok = sa.port() == PORT || sa.port() == speaker.port();
+    (port_ok && sa.ip().to_canonical() == speaker.ip().to_canonical()).then(|| (sa, auth.to_string(), path.to_string()))
 }
 
-/// The IP number in a speaker's address (`192.168.1.20` or `host:port`), when it is one.
-pub fn literal_ip(address: &str) -> Option<IpAddr> {
-    ip_of(address)
+/// The IP number and port in a speaker's address (`192.168.1.20` means port 1400, or `host:port`), when the host is an IP number.
+pub fn literal_addr(address: &str) -> Option<SocketAddr> {
+    Some(SocketAddr::new(ip_of(address)?, endpoint(address).1))
 }
 
 /// The picture's bytes. Errors are for the log only; the window shows a plain
 /// square whatever went wrong.
-pub fn fetch(url: &str, speaker: IpAddr, timeout: Duration, max: u64) -> R<Vec<u8>> {
+pub fn fetch(url: &str, speaker: SocketAddr, timeout: Duration, max: u64) -> R<Vec<u8>> {
     crate::adapters::demo::refuse()?;
     let (sa, auth, path) = target(url, speaker).ok_or("not an http address on the speaker")?;
     let deadline = Instant::now() + timeout;
@@ -110,7 +112,7 @@ pub fn decode(bytes: &[u8]) -> Option<Picture> {
 mod tests {
     use super::*;
     use std::io::Write;
-    use std::net::TcpListener;
+    use std::net::{IpAddr, TcpListener};
     use std::thread;
 
     /// A one-shot server that answers the first request with `reply`.
@@ -139,20 +141,51 @@ mod tests {
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
     }
+    fn at(s: &str, port: u16) -> SocketAddr {
+        SocketAddr::new(ip(s), port)
+    }
+    /// The speaker as the tests' one-shot server stands in for it: loopback, on the port the url names.
+    fn own(url: &str) -> SocketAddr {
+        SocketAddr::new(LOOP, url.rsplit_once(':').and_then(|(_, r)| r.split('/').next()?.parse().ok()).unwrap())
+    }
 
     #[test]
     fn only_http_to_the_speakers_own_ip_is_a_target() {
-        let sp = ip("192.168.1.20");
+        let sp = at("192.168.1.20", 1400);
         let ok = |u: &str| target(u, sp).map(|(sa, auth, path)| (sa.to_string(), auth, path));
         assert_eq!(ok("http://192.168.1.20:1400/getaa?s=1"), Some(("192.168.1.20:1400".into(), "192.168.1.20:1400".into(), "/getaa?s=1".into())));
-        assert_eq!(ok("HTTP://192.168.1.20").map(|t| t.0), Some("192.168.1.20:80".into()));
-        assert_eq!(target("http://[fe80::1]:1400/x", ip("fe80::1")).map(|t| t.0.to_string()), Some("[fe80::1]:1400".into()));
-        assert!(target("http://[::ffff:192.168.1.20]/x", sp).is_some(), "a v4 address in v6 clothes is the same speaker");
+        assert_eq!(target("http://[fe80::1]:1400/x", at("fe80::1", 1400)).map(|t| t.0.to_string()), Some("[fe80::1]:1400".into()));
+        assert!(target("http://[::ffff:192.168.1.20]:1400/x", sp).is_some(), "a v4 address in v6 clothes is the same speaker");
         // another computer on the same network, a router, loopback: not the speaker
         for u in ["192.168.1.21", "192.168.1.1", "10.0.0.5", "127.0.0.1", "169.254.1.1", "8.8.8.8"] {
             assert!(target(&format!("http://{u}:1400/x"), sp).is_none(), "{u}");
         }
-        assert!(target("http://[fe80::2]/x", ip("fe80::1")).is_none());
+        assert!(target("http://[fe80::2]:1400/x", at("fe80::1", 1400)).is_none());
+    }
+
+    #[test]
+    fn only_the_speakers_port_or_the_one_it_was_reached_on_is_a_target() {
+        let sp = at("192.168.1.20", 1400);
+        // no port means 80, a web server or the speaker's setup page, not its picture service
+        for u in ["http://192.168.1.20/x", "http://192.168.1.20:80/x", "http://192.168.1.20:22/x", "http://192.168.1.20:8080/x", "http://192.168.1.20:0/x", "http://[::ffff:192.168.1.20]:3400/x"] {
+            assert!(target(u, sp).is_none(), "{u}");
+        }
+        assert!(target("http://192.168.1.20:1400/x", sp).is_some());
+        // a speaker reached on another port (a stand-in on a test port) may also serve from that port, and still from 1400
+        let odd = at("192.168.1.20", 5555);
+        assert!(target("http://192.168.1.20:5555/x", odd).is_some());
+        assert!(target("http://192.168.1.20:1400/x", odd).is_some());
+        assert!(target("http://192.168.1.20:5556/x", odd).is_none());
+        assert!(target("http://192.168.1.20/x", odd).is_none());
+        assert!(target("http://192.168.1.20/x", at("192.168.1.20", 80)).is_some(), "a speaker that was reached on 80 may serve there");
+    }
+
+    #[test]
+    fn a_picture_on_another_port_than_the_speakers_is_not_fetched() {
+        // the server is on the speaker's IP number but not on its port: refused before any connection
+        let url = serve(ok(b"pic"), NOW);
+        assert!(fetch(&url, at("127.0.0.1", 1400), TIMEOUT, MAX_BYTES).is_err());
+        assert_eq!(fetch(&url, own(&url), TIMEOUT, MAX_BYTES).unwrap(), b"pic");
     }
 
     #[test]
@@ -172,9 +205,9 @@ mod tests {
             "http://127.0.0.1:99999/x",
             "x",
         ] {
-            assert!(target(u, LOOP).is_none(), "{u}");
+            assert!(target(u, at("127.0.0.1", 1400)).is_none(), "{u}");
             let t = Instant::now();
-            assert!(fetch(u, LOOP, TIMEOUT, MAX_BYTES).is_err(), "{u}");
+            assert!(fetch(u, at("127.0.0.1", 1400), TIMEOUT, MAX_BYTES).is_err(), "{u}");
             assert!(t.elapsed() < Duration::from_millis(200), "{u} was refused without waiting on the network");
         }
     }
@@ -182,65 +215,65 @@ mod tests {
     #[test]
     fn a_picture_from_the_speaker_is_taken_and_one_from_anywhere_else_is_not() {
         let url = serve(ok(b"pic"), NOW);
-        assert!(fetch(&url, ip("192.168.1.20"), TIMEOUT, MAX_BYTES).is_err(), "the server is on loopback, the speaker is not");
+        assert!(fetch(&url, at("192.168.1.20", 1400), TIMEOUT, MAX_BYTES).is_err(), "the server is on loopback, the speaker is not");
         let url = serve(ok(b"pic"), NOW);
-        assert_eq!(fetch(&url, LOOP, TIMEOUT, MAX_BYTES).unwrap(), b"pic");
+        assert_eq!(fetch(&url, own(&url), TIMEOUT, MAX_BYTES).unwrap(), b"pic");
     }
 
     #[test]
     fn the_speakers_ip_is_read_from_its_address() {
-        assert_eq!(literal_ip("192.168.1.20"), Some(ip("192.168.1.20")));
-        assert_eq!(literal_ip("127.0.0.1:5555"), Some(LOOP));
-        assert_eq!(literal_ip("[fe80::1]:1400"), Some(ip("fe80::1")));
-        assert_eq!(literal_ip("living-room.local"), None);
+        assert_eq!(literal_addr("192.168.1.20"), Some(at("192.168.1.20", 1400)));
+        assert_eq!(literal_addr("127.0.0.1:5555"), Some(at("127.0.0.1", 5555)));
+        assert_eq!(literal_addr("[fe80::1]:1400"), Some(at("fe80::1", 1400)));
+        assert_eq!(literal_addr("living-room.local"), None);
     }
 
     #[test]
     fn a_picture_comes_back_as_bytes_that_are_not_text() {
         let bytes: Vec<u8> = (0..=255u8).collect();
         let url = serve(ok(&bytes), NOW);
-        assert_eq!(fetch(&url, LOOP, TIMEOUT, MAX_BYTES).unwrap(), bytes);
+        assert_eq!(fetch(&url, own(&url), TIMEOUT, MAX_BYTES).unwrap(), bytes);
     }
 
     #[test]
     fn a_chunked_picture_is_put_back_together() {
         let r = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n\xff\xd8\x00\r\n2\r\n\x01\xfe\r\n0\r\n\r\n".to_vec();
         let url = serve(r, NOW);
-        assert_eq!(fetch(&url, LOOP, TIMEOUT, MAX_BYTES).unwrap(), vec![0xff, 0xd8, 0x00, 0x01, 0xfe]);
+        assert_eq!(fetch(&url, own(&url), TIMEOUT, MAX_BYTES).unwrap(), vec![0xff, 0xd8, 0x00, 0x01, 0xfe]);
     }
 
     #[test]
     fn an_answer_that_is_not_200_is_no_picture() {
         let url = serve(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(), NOW);
-        assert!(fetch(&url, LOOP, TIMEOUT, MAX_BYTES).is_err());
+        assert!(fetch(&url, own(&url), TIMEOUT, MAX_BYTES).is_err());
         let url = serve(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\n\r\n".to_vec(), NOW);
-        assert!(fetch(&url, LOOP, TIMEOUT, MAX_BYTES).is_err(), "redirects are not followed");
+        assert!(fetch(&url, own(&url), TIMEOUT, MAX_BYTES).is_err(), "redirects are not followed");
         let url = serve(ok(b""), NOW);
-        assert!(fetch(&url, LOOP, TIMEOUT, MAX_BYTES).is_err(), "an empty body is no picture");
+        assert!(fetch(&url, own(&url), TIMEOUT, MAX_BYTES).is_err(), "an empty body is no picture");
     }
 
     #[test]
     fn a_picture_over_the_limit_is_refused() {
         let url = serve(ok(&vec![7u8; 10_000]), NOW);
-        assert!(fetch(&url, LOOP, TIMEOUT, 9_999).is_err());
+        assert!(fetch(&url, own(&url), TIMEOUT, 9_999).is_err());
         let url = serve(ok(&vec![7u8; 10_000]), NOW);
-        assert_eq!(fetch(&url, LOOP, TIMEOUT, 10_000).unwrap().len(), 10_000, "exactly the limit is fine");
+        assert_eq!(fetch(&url, own(&url), TIMEOUT, 10_000).unwrap().len(), 10_000, "exactly the limit is fine");
         // a flood with no end stops at the limit instead of filling memory
         let url = serve(ok(&vec![7u8; 100_000]), NOW);
-        assert!(fetch(&url, LOOP, TIMEOUT, 1_000).is_err());
+        assert!(fetch(&url, own(&url), TIMEOUT, 1_000).is_err());
     }
 
     #[test]
     fn a_host_that_goes_quiet_is_given_up_on() {
         let url = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nab".to_vec(), Duration::from_secs(3));
         let t = Instant::now();
-        assert!(fetch(&url, LOOP, Duration::from_millis(300), MAX_BYTES).is_err());
+        assert!(fetch(&url, own(&url), Duration::from_millis(300), MAX_BYTES).is_err());
         assert!(t.elapsed() < Duration::from_secs(2), "the deadline holds");
     }
 
     #[test]
     fn a_dead_address_is_an_error_not_a_hang() {
-        assert!(fetch("http://127.0.0.1:1/x", LOOP, Duration::from_millis(500), MAX_BYTES).is_err());
+        assert!(fetch("http://127.0.0.1:1/x", at("127.0.0.1", 1), Duration::from_millis(500), MAX_BYTES).is_err());
     }
 }
 

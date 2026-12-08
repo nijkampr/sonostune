@@ -927,15 +927,23 @@ auto-regrouped-follows = xx: The TV is off: { $room } is back with { $other }, a
 auto-regrouped-leads = xx: The TV is off: { $room } is back with { $rooms }, at volume { $level }.
 auto-internal-error = xx: sonostune hit an internal error. The sound was put back; start automatic profiles again.
 # { $room } is the name of a room.
-auto-already-running = xx: Another sonostune is already running automatic profiles for { $room }. Close it, then try again.
+auto-already-running = xx: Another sonostune is already looking after { $room }: it runs automatic profiles, or its window keeps a volume ceiling. Close it, then try again.
 # { $room } is a room name. { $names } is the settings that were not put back, for example "sub and height". { $count } is how many.
 # Said when the loop was stopped while a fade or an announcement still had the room, so nothing was written over it.
 auto-lent-left = { $count ->
     [one] xx: Stopped while a fade or an announcement still had { $room }, so { $names } was not put back.
    *[other] xx: Stopped while a fade or an announcement still had { $room }, so { $names } were not put back.
   }
+# { $room } is a room name. { $names } is the settings that were not put back. { $count } is how many. { $command } is a command to type: keep it exactly as it is.
+# Said when the loop was stopped while a fade or an announcement still had the room. The note about the sound is kept.
+auto-lent-kept = { $count ->
+    [one] xx: Stopped while a fade or an announcement still had { $room }, so { $names } was not put back yet. It is kept in a note, and goes back the next time sonostune starts, or when you type { $command }.
+   *[other] xx: Stopped while a fade or an announcement still had { $room }, so { $names } were not put back yet. They are kept in a note, and go back the next time sonostune starts, or when you type { $command }.
+  }
+# { $room } is a room name. Printed when Ctrl-C is pressed while a fade or an announcement still has the room.
+cli-waiting-for-job = xx: Waiting for the fade or announcement in { $room } to finish, then the sound is put back.
 auto-busy-here = xx: Something else in sonostune is using this room (a measurement, or putting the sound back). Wait a moment, then try again.
-auto-cant-measure = xx: Automatic profiles are running for { $room } in another sonostune, and they would change the sound during the measurement. Close that one (Ctrl-C there, or switch it off in its window), then measure.
+auto-cant-measure = xx: Another sonostune is working with { $room } (automatic profiles, or a window that keeps a volume ceiling), and it would change the sound during the measurement. Close that one (Ctrl-C there, or close its window), then measure.
 # The rules (add, remove, list). { $rule } is the rule in a sentence, made by the rule-says messages.
 auto-rule-exists = xx: That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.

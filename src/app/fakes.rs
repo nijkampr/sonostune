@@ -1469,6 +1469,8 @@ pub struct MemStore {
     locks: Arc<Mutex<Vec<String>>>,
     /// Rooms a job is asking for, one asker per room, like the real folder.
     asks: Arc<Mutex<Vec<String>>>,
+    /// Rooms whose loop waits for a job that has them.
+    lent: Arc<Mutex<Vec<String>>>,
     /// Rooms another sonostune is pretending to hold.
     pub foreign: Mutex<Vec<String>>,
     #[cfg(feature = "measure")]
@@ -1633,6 +1635,23 @@ impl Store for MemStore {
     }
     fn room_asked(&self, room: &str) -> bool {
         self.asks.lock().unwrap().iter().any(|r| r == room)
+    }
+    fn lend_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        let mut lent = self.lent.lock().unwrap();
+        if lent.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        lent.push(room.to_string());
+        struct Marker(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Marker(self.lent.clone(), room.to_string()))))
+    }
+    fn room_lent(&self, room: &str) -> bool {
+        self.lent.lock().unwrap().iter().any(|r| r == room)
     }
     fn save_note(&self, note: &Note) -> R<()> {
         if self.fail_note_saves.load(Ordering::SeqCst) {

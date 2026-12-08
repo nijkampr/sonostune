@@ -145,14 +145,12 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         LockOutcome::HeldHere => return Err(msg!("fade-busy-here", room = room.as_str()).into()),
         LockOutcome::HeldElsewhere => return Err(msg!("fade-busy", room = room.as_str()).into()),
     };
-    // a note from a run that died comes first: its volume is put back before we look at it again. A note that is
-    // there because a loop lent us the room is the loop's, not a dead run's: it is left for the loop to take back.
-    if !lent {
-        match recover::recover_locked(sp, store) {
-            Recovery::Nothing | Recovery::Done(None) => {}
-            Recovery::Done(Some(said)) => log(&said),
-            Recovery::Pending(said) => return Err(said.into()),
-        }
+    // a note from a run that died comes first: its volume is put back before we look at it again. When a loop lent us
+    // the room, its own note is not a dead run's and is left alone; a note of a job that died on this room is ours to put back.
+    match recover::recover_for_job(sp, store, lent) {
+        Recovery::Nothing | Recovery::Done(None) => {}
+        Recovery::Done(Some(said)) => log(&said),
+        Recovery::Pending(said) => return Err(said.into()),
     }
     let real = volume(sp).map_err(|_| wifi())?;
     // a room's ceiling is never passed, not by the way up and not by the volume put back (a file that can't be read
@@ -195,7 +193,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     // Written before the first change, taken away once the volume is back. If this process is killed in
     // between, the next start puts back what it finds still ours.
     let note = Note { room: uuid.clone(), name: room.clone(), since: recover::unix_now(), job: Job::Fade(Fade { before: was, low, high, started: start_music, restore }) };
-    let kept = match store.save_note(&note) {
+    let kept = match store.save_note_for(lent, &note) {
         Ok(()) => true,
         Err(e) => {
             log(&recover::no_note(&e.to_string()));
@@ -312,7 +310,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     }
     // the note goes once the volume is where it should be; otherwise it stays, and the next start tries again
     if settled && kept && !music_left {
-        if let Err(e) = store.clear_note(&uuid) {
+        if let Err(e) = store.clear_note_for(lent, &uuid) {
             log(&msg!("fade-log-note-stays", why = e.to_string()));
         }
     }

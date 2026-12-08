@@ -222,7 +222,7 @@ fn every_way_to_the_network_is_refused_in_the_demo() {
     says_demo("speaker", UpnpSpeaker::new(sonostune::adapters::demo::player()).read().expect_err("must not talk to a speaker"));
     let link = sonostune::domain::link::parse("http://192.0.2.77/radio").unwrap();
     says_demo("web", sonostune::adapters::web::WebLinks.probe(&link, Duration::from_millis(50)).expect_err("must not fetch"));
-    says_demo("art", sonostune::adapters::art::fetch("http://192.0.2.77:1400/a.jpg", "192.0.2.77".parse().unwrap(), Duration::from_millis(50), 1000).expect_err("must not fetch"));
+    says_demo("art", sonostune::adapters::art::fetch("http://192.0.2.77:1400/a.jpg", "192.0.2.77:1400".parse().unwrap(), Duration::from_millis(50), 1000).expect_err("must not fetch"));
     says_demo("file server", sonostune::adapters::fileserver::lan_ip_toward("192.0.2.77").expect_err("must not open a socket"));
     says_demo("live updates", match sonostune::adapters::upnp::events::Listener::start("127.0.0.1".parse().unwrap(), "127.0.0.1".parse().unwrap()) {
         Err(e) => e,

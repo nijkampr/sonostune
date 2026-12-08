@@ -288,6 +288,11 @@ impl std::fmt::Display for NotASpeaker {
 
 impl std::error::Error for NotASpeaker {}
 
+/// The key of the note slot of a job that works on a room a loop lent it. The loop's own note keeps the room's key.
+pub fn job_slot(room: &str) -> String {
+    format!("{room}-job")
+}
+
 /// The answer when the loop for a room asks for its lock.
 pub enum LockOutcome {
     /// Ours; dropping this lets go of it.
@@ -540,6 +545,32 @@ pub trait Store: Send + Sync {
     fn room_asked(&self, _room: &str) -> bool {
         false
     }
+    /// A loop that lets go of its room for a job says so while it waits: the loop is alive and its note is its own.
+    /// The marker lives as long as the loop waits; a loop that dies drops it. None when there is nothing to say it with.
+    fn lend_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+    /// Is a live loop waiting for this room, which it lent to a job? The note in the room's main slot is then that
+    /// loop's, not a dead run's.
+    fn room_lent(&self, _room: &str) -> bool {
+        false
+    }
+    /// Keep a job's note. A job on a lent room writes to a slot of its own, so it never replaces the loop's note.
+    fn save_note_for(&self, lent: bool, note: &Note) -> R<()> {
+        if lent {
+            self.save_note(&Note { room: job_slot(&note.room), ..note.clone() })
+        } else {
+            self.save_note(note)
+        }
+    }
+    /// Take a job's note away, from the slot it was kept in.
+    fn clear_note_for(&self, lent: bool, room: &str) -> R<()> {
+        if lent {
+            self.clear_note(&job_slot(room))
+        } else {
+            self.clear_note(room)
+        }
+    }
     /// The pinned room names, in the order they were pinned. None saved yet is an empty list.
     /// An unreadable file is an error that says what to do; callers can carry on without pins.
     fn load_pins(&self) -> R<Vec<String>>;
@@ -619,6 +650,11 @@ pub trait Store: Send + Sync {
     /// never kept, so turning it off stops the writing at once, in every running copy.
     fn history_enabled(&self) -> bool {
         false
+    }
+    /// Changes whenever the history file does (its size and time), so a reader can skip parsing it again. None when this store
+    /// can't tell: the reader then reads every time.
+    fn history_version(&self) -> Option<u64> {
+        None
     }
     /// Is there anything kept at all (a file)? False after "clear", so a running copy knows to start over.
     fn has_history(&self) -> bool {

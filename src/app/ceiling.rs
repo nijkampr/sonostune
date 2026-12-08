@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::auto::{Wake, FAST};
 use super::lease::{Lease, Lent};
 use super::ports::{Speaker, Store};
-use super::recover::Told;
+use super::recover::{Recovery, Told};
 use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::now::clean_text;
 use crate::domain::{Player, Setting, Sound, Value};
@@ -156,7 +156,15 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, stop: &AtomicBool, tick: Duratio
     let (mut notice, mut last) = (true, None::<Instant>);
     while !stop.load(Ordering::SeqCst) {
         match lease.map(|l| l.make_room(stop)) {
-            Some(Lent::Back) => notice = true,
+            Some(Lent::Back) => {
+                // a job that died while it had the room left a note of its own: it is put back first
+                match super::recover::recover_jobs(sp, store) {
+                    Recovery::Nothing | Recovery::Done(None) => {}
+                    Recovery::Done(Some(m)) => say(Told::News(m)),
+                    Recovery::Pending(m) => say(Told::Stuck(m)),
+                }
+                notice = true;
+            }
             Some(Lent::Lost) => return,
             _ => {}
         }

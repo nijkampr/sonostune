@@ -3,7 +3,7 @@
 //! for as long as it runs. The system lets go of it when the program ends, however
 //! it ends (a crash, a kill, a power cut), so no lock is ever left behind.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 
 use std::collections::HashSet;
@@ -37,8 +37,9 @@ impl Drop for RoomLock {
 /// Take the lock for room `uuid` in `dir`, or say who holds it.
 pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    super::store::make_root(dir);
     let folder = dir.join("locks");
-    fs::create_dir_all(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
+    super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
     let path = folder.join(format!("auto-{safe}.lock"));
     let file = OpenOptions::new()
         .read(true)
@@ -63,11 +64,12 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
 }
 
 /// The file that says a job wants the room: whoever holds its lock is asking.
-fn ask_path(dir: &Path, uuid: &str) -> R<std::path::PathBuf> {
+fn marker_path(dir: &Path, uuid: &str, kind: &str) -> R<std::path::PathBuf> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     let folder = dir.join("locks");
-    fs::create_dir_all(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
-    Ok(folder.join(format!("auto-{safe}.ask")))
+    super::store::make_root(dir);
+    super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
+    Ok(folder.join(format!("auto-{safe}.{kind}")))
 }
 
 fn open_ask(path: &Path) -> R<File> {
@@ -84,7 +86,7 @@ fn open_ask(path: &Path) -> R<File> {
 /// system lock on a file, so a job that crashes withdraws it, and a loop in another sonostune sees it too.
 /// None when someone else is asking right now.
 pub fn ask(dir: &Path, uuid: &str) -> R<Option<Box<dyn Send>>> {
-    let file = open_ask(&ask_path(dir, uuid)?)?;
+    let file = open_ask(&marker_path(dir, uuid, "ask")?)?;
     Ok(match file.try_lock() {
         Ok(()) => Some(Box::new(file) as Box<dyn Send>),
         Err(_) => None,
@@ -94,7 +96,24 @@ pub fn ask(dir: &Path, uuid: &str) -> R<Option<Box<dyn Send>>> {
 /// Is somebody asking for room `uuid`? A look only: it briefly takes the ask lock itself, and a job that asks in
 /// that moment finds it busy and asks again a moment later.
 pub fn asked(dir: &Path, uuid: &str) -> bool {
-    let Ok(path) = ask_path(dir, uuid) else { return false };
+    let Ok(path) = marker_path(dir, uuid, "ask") else { return false };
+    let Ok(file) = open_ask(&path) else { return false };
+    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+}
+
+/// Say that a loop waits for room `uuid`, which it lent to a job: as long as the marker lives. Like the ask, it is an
+/// operating system lock on a file, so it goes when the loop dies.
+pub fn lend(dir: &Path, uuid: &str) -> R<Option<Box<dyn Send>>> {
+    let file = open_ask(&marker_path(dir, uuid, "lent")?)?;
+    Ok(match file.try_lock() {
+        Ok(()) => Some(Box::new(file) as Box<dyn Send>),
+        Err(_) => None,
+    })
+}
+
+/// Does a live loop wait for room `uuid`, which it lent to a job?
+pub fn lent(dir: &Path, uuid: &str) -> bool {
+    let Ok(path) = marker_path(dir, uuid, "lent") else { return false };
     let Ok(file) = open_ask(&path) else { return false };
     matches!(file.try_lock(), Err(TryLockError::WouldBlock))
 }
@@ -102,6 +121,7 @@ pub fn asked(dir: &Path, uuid: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::path::PathBuf;
 
@@ -146,6 +166,20 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_that_lent_its_room_says_so_until_it_ends_or_dies() {
+        let _serial = serial();
+        let d = dir("lent");
+        assert!(!lent(&d, "RINCON_A"));
+        let marker = lend(&d, "RINCON_A").unwrap().expect("the loop says it waits");
+        assert!(lent(&d, "RINCON_A"));
+        assert!(!lent(&d, "RINCON_B"));
+        assert!(!asked(&d, "RINCON_A"), "a different thing from an ask");
+        drop(marker);
+        assert!(!lent(&d, "RINCON_A"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn dropping_the_lock_lets_the_next_one_in() {
         let _serial = serial();
         let d = dir("release");
@@ -174,6 +208,18 @@ mod tests {
         fs::create_dir_all(d.join("locks")).unwrap();
         fs::write(d.join("locks/auto-RINCON_A.lock"), "12345").unwrap();
         assert!(take(&d, "RINCON_A").unwrap().got().is_some(), "nothing holds it, so it is free");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_folders_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("private");
+        let _lock = take(&d, "RINCON_A").unwrap().got().unwrap();
+        for p in [&d, &d.join("locks")] {
+            assert_eq!(fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o700, "{}", p.display());
+        }
         let _ = fs::remove_dir_all(&d);
     }
 

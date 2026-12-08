@@ -359,7 +359,7 @@ mod tests {
             let _ = tx.send(t);
         }), None);
         let told = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(told.text().contains("already running"), "{}", told.text());
+        assert!(told.text().contains("already looking after"), "{}", told.text());
         h.finish_within(Duration::from_secs(5));
         assert!(h.refused());
         assert!(done_soon(&h));

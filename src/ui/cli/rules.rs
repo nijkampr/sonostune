@@ -29,7 +29,8 @@ pub(super) fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
         LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
     };
-    let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock);
+    let room_name = clean_text(&sp.player().room);
+    let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock).with_waiting(|| eprintln!("{}", msg!("cli-waiting-for-job", room = room_name.as_str())));
     let caps = sp.read().ok().map(|st| st.caps);
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
@@ -77,7 +78,8 @@ pub(super) fn ceiling_watch(room: Option<&str>, store: &FileStore) -> R<()> {
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
         LockOutcome::HeldElsewhere => return Err(msg!("cli-ceiling-already-running", room = clean_text(&sp.player().room)).into()),
     };
-    let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock);
+    let room_name = clean_text(&sp.player().room);
+    let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock).with_waiting(|| eprintln!("{}", msg!("cli-waiting-for-job", room = room_name.as_str())));
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);

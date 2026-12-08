@@ -42,16 +42,24 @@ pub struct Lease<'a> {
     held: Mutex<Option<Box<dyn Send>>>,
     /// How long to wait for a job once the loop was stopped.
     patience: Duration,
+    /// Called once when the loop was stopped while a job still has the room (the terminal says it waits).
+    on_waiting: Option<Box<dyn Fn() + Send + Sync + 'a>>,
 }
 
 impl<'a> Lease<'a> {
     pub fn new(store: &'a dyn Store, uuid: &str, lock: Box<dyn Send>) -> Lease<'a> {
-        Lease { store, uuid: uuid.to_string(), held: Mutex::new(Some(lock)), patience: PATIENCE }
+        Lease { store, uuid: uuid.to_string(), held: Mutex::new(Some(lock)), patience: PATIENCE, on_waiting: None }
     }
 
     /// The same, with its own patience (for a test).
     pub fn with_patience(mut self, patience: Duration) -> Lease<'a> {
         self.patience = patience;
+        self
+    }
+
+    /// Say something when the loop is stopped while a job has the room and it has to wait for the job.
+    pub fn with_waiting(mut self, say: impl Fn() + Send + Sync + 'a) -> Lease<'a> {
+        self.on_waiting = Some(Box::new(say));
         self
     }
 
@@ -71,10 +79,17 @@ impl<'a> Lease<'a> {
         if !self.holding() || !self.store.room_asked(&self.uuid) {
             return Lent::No;
         }
+        // the loop says it is alive and waiting before it lets go: a note in the room's main slot is its own
+        let lent_marker = self.store.lend_room(&self.uuid).ok().flatten();
         drop(self.held().take());
         let mut stopped: Option<Instant> = None;
         loop {
             if stop.load(Ordering::SeqCst) {
+                if stopped.is_none() {
+                    if let Some(say) = &self.on_waiting {
+                        say();
+                    }
+                }
                 let since = *stopped.get_or_insert_with(Instant::now);
                 if since.elapsed() >= self.patience {
                     return Lent::Lost;
@@ -84,6 +99,7 @@ impl<'a> Lease<'a> {
             if !self.store.room_asked(&self.uuid) {
                 if let Ok(LockOutcome::Got(lock)) = self.store.lock_auto(&self.uuid) {
                     *self.held() = Some(lock);
+                    drop(lent_marker);
                     return Lent::Back;
                 }
             }
@@ -112,11 +128,13 @@ impl<'a> Lease<'a> {
 }
 
 /// Take the room for a job: at once when it is free, otherwise ask the loop that holds it to let go, and wait up to
-/// `wait` for it. The bool is true when the room was handed over by waiting: a note in the room's file then belongs
-/// to the loop that is paused, not to a run that died, so the job must not put it back.
+/// `wait` for it. The bool is true when the room was lent by a live loop that waits for it: the loop's note in the
+/// room's main slot is then not a run that died, so the job leaves it alone and keeps its own note in a slot of its own.
 pub fn take_room_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<(LockOutcome, bool)> {
     if let LockOutcome::Got(lock) = store.lock_auto(uuid)? {
-        return Ok((LockOutcome::Got(lock), false));
+        // free at once, but a loop may be waiting for a job that was here a moment ago
+        let lent = store.room_lent(uuid);
+        return Ok((LockOutcome::Got(lock), lent));
     }
     let until = Instant::now() + wait;
     let mut ask: Option<Box<dyn Send>> = None;
@@ -127,7 +145,10 @@ pub fn take_room_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<(Loc
         }
         sleep(POLL);
         match store.lock_auto(uuid)? {
-            LockOutcome::Got(lock) => return Ok((LockOutcome::Got(lock), true)),
+            LockOutcome::Got(lock) => {
+                let lent = store.room_lent(uuid);
+                return Ok((LockOutcome::Got(lock), lent));
+            }
             busy => last = busy,
         }
         if Instant::now() >= until {

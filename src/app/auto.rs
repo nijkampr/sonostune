@@ -730,12 +730,17 @@ impl Auto {
         }
     }
 
-    /// The way out without the room: a job still has it, so nothing is written. Says what was not put back.
-    pub fn give_up(&mut self, sp: &dyn Speaker) -> Option<String> {
+    /// The way out without the room: a job still has it, so nothing is written. Says what was not put back. The
+    /// loop's note is in a slot the job does not touch, so when it is there the next start puts the sound back.
+    pub fn give_up(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
         let before = self.before.take()?;
         let old: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s)).copied().collect();
         let room = clean_text(&sp.player().room);
-        Some(format!("{} {}", msg!("auto-lent-left", room = room.as_str(), names = names_of(&old), count = (old.len() as i64)), set_by_hand(&old)))
+        let (names, count) = (names_of(&old), old.len() as i64);
+        if store.load_note(&sp.player().uuid).is_ok_and(|n| n.is_some()) {
+            return Some(msg!("auto-lent-kept", room = room.as_str(), names = names, count = count, command = "sonostune recover"));
+        }
+        Some(format!("{} {}", msg!("auto-lent-left", room = room.as_str(), names = names, count = count), set_by_hand(&old)))
     }
 
     /// The way out: put the sound back as it was before the first switch, if there was one.
@@ -803,7 +808,7 @@ pub fn run(env: &Env, wake: &mut dyn Wake, say: &mut dyn FnMut(Told)) -> R<()> {
         if let Some(m) = auto.finish(env.sp, env.store) {
             say(Told::News(m));
         }
-    } else if let Some(m) = auto.give_up(env.sp) {
+    } else if let Some(m) = auto.give_up(env.sp, env.store) {
         say(Told::News(m));
     }
     res.unwrap_or_else(|_| Err(msg!("auto-internal-error").into()))
@@ -827,8 +832,14 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
             match lease.make_room(env.stop) {
                 Lent::No => {}
                 Lent::Back => {
-                    // a job had the room: its note may have taken the place of ours, so ours is kept again, and the
-                    // speaker is looked at anew. The sound we switched stays what it was: it was the job's starting point.
+                    // a job that died while it had the room left a note of its own: it is put back first
+                    match recover::recover_jobs(env.sp, env.store) {
+                        Recovery::Nothing | Recovery::Done(None) => {}
+                        Recovery::Done(Some(m)) => say(Told::News(m)),
+                        Recovery::Pending(m) => say(Told::Stuck(m)),
+                    }
+                    // our note was never touched, but is kept again in case it could not be written before. The sound
+                    // we switched stays what it was: it was the job's starting point.
                     if let Some(m) = auto.keep_note(env.sp, env.store) {
                         say(Told::News(m));
                     }
@@ -1698,7 +1709,7 @@ mod tests {
         store.foreign.lock().unwrap().push(uuid.clone());
         let e = measure_guard(&*store, &uuid, room).err().expect("refused").to_string();
         assert_eq!(e, cant_measure(room));
-        assert!(e.contains("another sonostune") && e.contains("then measure"), "{e}");
+        assert!(e.contains("Another sonostune") && e.contains("keeps a volume ceiling") && e.contains("then measure"), "{e}");
         store.foreign.lock().unwrap().clear();
         // something in this sonostune has it: not "another sonostune"
         let guard = measure_guard(&*store, &uuid, room).unwrap();
@@ -1719,7 +1730,7 @@ mod tests {
         let h = loop_for(&sp, &store, None, said.clone());
         wait_until(|| !said.lock().unwrap().is_empty());
         assert!(h.refused());
-        assert_eq!(*said.lock().unwrap(), ["Another sonostune is already running automatic profiles for Fake Room. Close it, then try again."]);
+        assert_eq!(*said.lock().unwrap(), ["Another sonostune is already looking after Fake Room: it runs automatic profiles, or its window keeps a volume ceiling. Close it, then try again."]);
     }
 
     #[test]
@@ -3271,5 +3282,161 @@ mod tests {
         drop(job);
         done.recv_timeout(Duration::from_secs(5)).expect("the loop ended");
         assert_eq!(sp.state().sub, 4, "it took the room back, and put the sound back");
+    }
+
+    // ---------------------------------------------------------- two note slots: the loop's and a job's on a lent room
+
+    /// A fade that was killed at volume 0: its note says the volume was 30.
+    fn fade_note(key: &str) -> crate::domain::note::Note {
+        use crate::domain::note::{Fade, Job, Note};
+        Note { room: key.into(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30, started: false, restore: true }) }
+    }
+
+    #[test]
+    fn a_job_killed_on_a_lent_room_is_put_back_by_the_loop_when_it_gets_the_room_back_and_its_note_stays() {
+        use crate::app::ports::job_slot;
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| {
+            s.format = AudioFormat(59);
+            s.volume = 30;
+        });
+        with_rules(&store, &["tv film"]);
+        let uuid = sp.player().uuid.clone();
+        let handle = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| handle.switched());
+        assert!(store.note_text(&uuid).is_some(), "the loop's note");
+        let (taken, lent) = crate::app::lease::take_room_within(&*store, &uuid, Duration::from_secs(5)).unwrap();
+        assert!(lent, "a live loop lent the room");
+        let job = taken.got().unwrap();
+        // the job writes to its own slot, never over the loop's note, and dies at volume 0
+        store.save_note_for(true, &fade_note(&uuid)).unwrap();
+        sp.edit(|s| s.volume = 0);
+        assert!(store.note_text(&uuid).unwrap().contains("auto"), "the loop's note is still its own: {}", store.note_text(&uuid).unwrap());
+        drop(job);
+        wait_until(|| sp.state().volume == 30);
+        wait_until(|| store.note_text(&job_slot(&uuid)).is_none());
+        assert_eq!(sp.state().sub, 5, "the loop's profile is still on");
+        assert!(store.note_text(&uuid).is_some(), "and its note is still there");
+        assert!(!handle.is_done());
+        drop(handle);
+        assert_eq!(sp.state().sub, 4);
+        assert!(store.note_text(&uuid).is_none());
+    }
+
+    #[test]
+    fn startup_recovery_puts_back_the_job_slot_first_and_then_the_loops_note() {
+        use crate::app::ports::job_slot;
+        use crate::domain::note::{Job, Note};
+        use crate::domain::Value;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let uuid = sp.player().uuid.clone();
+        sp.edit(|s| {
+            s.sub = 5;
+            s.volume = 0;
+        });
+        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None } }).unwrap();
+        store.save_note(&fade_note(&job_slot(&uuid))).unwrap();
+        let Recovery::Done(Some(said)) = recover::recover_locked(&sp, &store) else { panic!("both slots are dealt with") };
+        assert_eq!((sp.state().volume, sp.state().sub), (30, 4));
+        assert!(store.note_text(&uuid).is_none() && store.note_text(&job_slot(&uuid)).is_none());
+        let (fade_at, auto_at) = (said.find("fade").unwrap_or(usize::MAX), said.find("automatic").unwrap_or(usize::MAX - 1));
+        assert!(fade_at != usize::MAX && auto_at != usize::MAX - 1, "{said}");
+        assert!(fade_at < auto_at, "the job's change is undone first: {said}");
+        assert!(matches!(recover::recover_locked(&sp, &store), Recovery::Nothing));
+    }
+
+    #[test]
+    fn a_loop_killed_during_a_lent_job_keeps_its_note_and_recovery_puts_the_profile_back_after_the_jobs_change() {
+        use crate::app::ports::job_slot;
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| {
+            s.format = AudioFormat(59);
+            s.volume = 30;
+        });
+        with_rules(&store, &["tv film"]);
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let uuid = sp.player().uuid.clone();
+        let (_tx, rx) = channel::<()>();
+        let stop = AtomicBool::new(false);
+        let (log, wall) = (said.clone(), FixedWall::at(MIN));
+        std::thread::scope(|s| {
+            struct Stops<'a>(&'a AtomicBool);
+            impl Drop for Stops<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let _stops = Stops(&stop);
+            let looping = s.spawn(|| {
+                let lock = store.lock_auto(&uuid).unwrap().got().unwrap();
+                let lease = Lease::new(&*store, &uuid, lock).with_patience(Duration::from_millis(150));
+                let env = Env { sp: &*sp, store: &*store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(5), gated: true, switched: None, lease: Some(&lease) };
+                run(&env, &mut Channel::new(rx, Pace::default()), &mut |m| log.lock().unwrap().push(m.text().to_string())).unwrap();
+            });
+            wait_until(|| sp.state().sub == 5);
+            let (taken, lent) = crate::app::lease::take_room_within(&*store, &uuid, Duration::from_secs(5)).unwrap();
+            assert!(lent);
+            let job = taken.got().unwrap();
+            store.save_note_for(true, &fade_note(&uuid)).unwrap();
+            sp.edit(|s| s.volume = 0);
+            stop.store(true, Ordering::SeqCst);
+            looping.join().unwrap();
+            // the loop is gone and the job dies too: both notes are on disk
+            drop(job);
+        });
+        let said = said.lock().unwrap().join(" ");
+        assert!(said.contains("kept in a note") && said.contains("sonostune recover"), "{said}");
+        assert!(store.note_text(&uuid).is_some() && store.note_text(&job_slot(&uuid)).is_some(), "both notes survive");
+        let Recovery::Done(Some(_)) = recover::recover_locked(&*sp, &*store) else { panic!("recovery has work") };
+        assert_eq!((sp.state().volume, sp.state().sub), (30, 4), "the job's change is undone, then the profile");
+        assert!(store.note_text(&uuid).is_none() && store.note_text(&job_slot(&uuid)).is_none());
+    }
+
+    #[test]
+    fn a_second_job_recovers_what_the_first_one_left_on_a_lent_room_and_leaves_the_loops_note() {
+        use crate::app::ports::job_slot;
+        use crate::domain::note::{Job, Note};
+        use crate::domain::Value;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let uuid = sp.player().uuid.clone();
+        sp.edit(|s| {
+            s.volume = 0;
+            s.sub = 5;
+        });
+        sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None } }).unwrap();
+        // a live loop waits for the room, and the first job died on it
+        let _waiting = store.lend_room(&uuid).unwrap().unwrap();
+        store.save_note_for(true, &fade_note(&uuid)).unwrap();
+        let mut log = Vec::new();
+        let o = crate::app::fade::Opts { way: crate::domain::fade::Way::Out, length: Duration::from_secs(300), to: None };
+        let done = crate::app::fade::fade(&sp, &store, &o, &Instant_, &mut |m| log.push(m.to_string())).unwrap();
+        assert_eq!(done.ended, crate::app::fade::Ended::Finished, "{}", done.said);
+        assert!(log.iter().any(|l| l.contains("fade")), "the first job's leftover was dealt with first: {log:?}");
+        assert_eq!(sp.volumes_written()[0], 30, "its volume was put back before the new fade started");
+        assert_eq!(sp.state().sub, 5, "the loop's profile was not undone");
+        assert!(store.note_text(&uuid).unwrap().contains("auto"), "the loop's note is untouched");
+        assert!(store.note_text(&job_slot(&uuid)).is_none(), "the second job cleared its own slot");
+    }
+
+    #[test]
+    fn the_ceiling_loop_puts_back_a_job_that_died_on_its_lent_room() {
+        use crate::app::ports::job_slot;
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.volume = 30);
+        ceiling::set(&*sp, &*store, Some(50), ceiling::Via::Window).unwrap();
+        let uuid = sp.player().uuid.clone();
+        let (h, _tx, _said) = ceilings_only(&sp, &store);
+        wait_until(|| store.lock_held(&uuid));
+        let (taken, lent) = crate::app::lease::take_room_within(&*store, &uuid, Duration::from_secs(5)).unwrap();
+        assert!(lent);
+        let job = taken.got().unwrap();
+        store.save_note_for(true, &fade_note(&uuid)).unwrap();
+        sp.edit(|s| s.volume = 0);
+        drop(job);
+        wait_until(|| sp.state().volume == 30);
+        wait_until(|| store.note_text(&job_slot(&uuid)).is_none());
+        wait_until(|| !store.room_lent(&uuid));
+        h.finish();
     }
 }

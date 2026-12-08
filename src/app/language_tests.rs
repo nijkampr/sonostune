@@ -309,7 +309,7 @@ fn a_room_that_is_busy_or_lent_to_a_job_speaks_the_language() {
             assert!(marked(&m), "{m}");
         }
         // a loop that has nothing switched has nothing to say when it gives up
-        assert!(Auto::default().give_up(&FakeSpeaker::new()).is_none());
+        assert!(Auto::default().give_up(&FakeSpeaker::new(), &crate::app::fakes::MemStore::default()).is_none());
     });
 }
 
