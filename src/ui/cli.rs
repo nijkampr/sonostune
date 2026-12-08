@@ -1622,6 +1622,8 @@ fn change_text(c: &Change) -> String {
         Change::Group(rooms) if rooms.is_empty() => msg!("cli-events-group-none"),
         Change::Group(rooms) => msg!("cli-events-group", rooms = rooms.join(", ")),
         Change::Format(f) => msg!("cli-events-format", format = f.name()),
+        Change::Reachable(false) => msg!("cli-events-unreachable"),
+        Change::Reachable(true) => msg!("cli-events-reachable"),
     }
 }
 
@@ -1636,9 +1638,9 @@ fn events_cmd(room: Option<&str>, json: bool, initial: bool) -> R<()> {
     // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): the speaker is told we are done before it ends.
     // A second press quits at once; the speaker's subscription then lapses on its own.
     if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
-        Signal::Stopping | Signal::Waiting => eprintln!("\n{}", msg!("cli-events-stopping")),
+        Signal::Stopping | Signal::Waiting => say_err(&format!("\n{}", msg!("cli-events-stopping"))),
         Signal::Quit => {
-            eprintln!("\n{}", msg!("cli-events-quitting"));
+            say_err(&format!("\n{}", msg!("cli-events-quitting")));
             std::process::exit(130);
         }
     }) {
@@ -1662,13 +1664,20 @@ fn events_cmd(room: Option<&str>, json: bool, initial: bool) -> R<()> {
             if json {
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                 try_say_line(&json::event(&name, at, c, first))
+            } else if first {
+                try_say_line(&format!("  {}", msg!("cli-events-initial", what = change_text(c))))
             } else {
                 let s = t0.elapsed().as_secs();
                 try_say_line(&format!("  {}", msg!("cli-events-line", time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), what = change_text(c))))
             }
         },
-        &mut |note| eprintln!("{note}"),
+        &mut |note| say_err(&note),
     )
+}
+
+/// A line on stderr. A closed stderr is nobody's problem here: no panic, and the run goes on.
+fn say_err(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// `auto`: follow the rules in the foreground until Ctrl-C.
@@ -2373,7 +2382,7 @@ mod tests {
             let all = [
                 Change::Volume(3), Change::Muted(true), Change::Muted(false), Change::State(Play::Paused), Change::State(Play::Busy),
                 Change::Track { title: "T".into(), artist: "A".into(), album: "".into() }, Change::Track { title: "".into(), artist: "".into(), album: "".into() },
-                Change::Source(Source::Radio), Change::Group(vec!["Den".into(), "Hall".into()]), Change::Group(vec![]), Change::Format(AudioFormat(59)),
+                Change::Source(Source::Radio), Change::Group(vec!["Den".into(), "Hall".into()]), Change::Group(vec![]), Change::Format(AudioFormat(59)), Change::Reachable(false), Change::Reachable(true),
             ];
             for c in &all {
                 let said = change_text(c);

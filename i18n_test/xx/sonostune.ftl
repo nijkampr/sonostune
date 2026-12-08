@@ -2141,6 +2141,15 @@ cli-events-group-none = xx: plays on its own
 # { $format } is the name of an audio format.
 cli-events-format = xx: TV audio format: { $format }
 
+cli-events-unreachable = xx: the speaker stopped answering
+cli-events-reachable = xx: the speaker answers again
+
+# { $what } says how one thing is when it starts, for example "volume 20".
+cli-events-initial = xx: now: { $what }
+
+events-unreachable = xx: The speaker has stopped answering. sonostune keeps trying and will say when it is back. Check that the speaker is on and on the same network.
+events-reachable = xx: The speaker answers again.
+
 # Said next to a profile you saved yourself.
 cli-profile-saved = xx: saved by you
 

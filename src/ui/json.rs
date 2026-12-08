@@ -509,6 +509,7 @@ enum What {
     Source { source: &'static str },
     Group { with: Vec<String> },
     Format { code: i64, name: String, family: &'static str },
+    Reachable { reachable: bool },
 }
 
 #[derive(Serialize)]
@@ -531,6 +532,7 @@ pub fn event(room: &str, at: u64, change: &Change, initial: bool) -> String {
         Change::Track { title, artist, album } => What::Track { title: some(title), artist: some(artist), album: some(album) },
         Change::Source(s) => What::Source { source: source_name(s) },
         Change::Group(rooms) => What::Group { with: rooms.iter().map(|r| text(r)).collect() },
+        Change::Reachable(r) => What::Reachable { reachable: *r },
         Change::Format(f) => What::Format { code: f.code(), name: f.name(), family: family_word(f.family()) },
     };
     line(Event { what, room: text(room), at, initial })
@@ -918,6 +920,7 @@ mod tests {
             (Change::Source(Source::LineIn), "source", &["source"]),
             (Change::Group(vec!["Den".into()]), "group", &["with"]),
             (Change::Format(AudioFormat(59)), "format", &["code", "name", "family"]),
+            (Change::Reachable(false), "reachable", &["reachable"]),
         ];
         for (change, kind, fields) in all {
             let line = event("Living", 1_796_718_000, &change, false);

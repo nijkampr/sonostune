@@ -8,13 +8,14 @@
 //! The address of what plays is not kept, because a stream address can carry an account key.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::live::{Clock, Watcher};
 use super::playback;
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
 use crate::domain::{AudioFormat, Play, Source};
+use crate::i18n::msg;
 use crate::R;
 
 /// One thing that changed.
@@ -29,6 +30,8 @@ pub enum Change {
     Group(Vec<String>),
     /// The TV audio format. Only for a speaker with a TV input.
     Format(AudioFormat),
+    /// The speaker stopped answering (false) or answers again (true).
+    Reachable(bool),
 }
 
 /// What we remember between two readings.
@@ -122,13 +125,25 @@ pub struct Plan {
     pub initial: bool,
 }
 
+/// The longest wait between two readings while the speaker doesn't answer.
+const LONGEST_WAIT: Duration = Duration::from_secs(10);
+/// So many readings in a row that fail before we say the speaker has stopped answering.
+const UNREACHABLE_AFTER: u32 = 3;
+
+/// How long to wait before the next reading after `failures` in a row: `gap`, then twice that, then four times, up to 10 seconds.
+fn wait_after(gap: Duration, failures: u32) -> Duration {
+    gap.saturating_mul(1u32 << failures.saturating_sub(1).min(16)).min(LONGEST_WAIT.max(gap))
+}
+
 /// Say every change until `stop` is set, then hang up on the speaker. `ours` is how the addresses of our own
 /// file server start, so a file we play reads as a file. With `plan.initial`, the first thing said is the current
 /// value of every kind (each marked as initial). `change` gets the change and whether it is initial, and
 /// answers false when nobody reads the output any more (a closed pipe): that stops the run like `stop` does.
-/// `said` gets a sentence about live updates not working, at most once per cause.
-/// Fails only if the first reading does: a later reading that fails is tried again after `gap`, so a change
-/// is never dropped for one bad answer.
+/// `said` gets a sentence for the person: live updates not working (at most once per cause), the speaker no
+/// longer answering, and the speaker answering again (the same two as `Change::Reachable`).
+/// Fails only if the first reading does. A later reading that fails is tried again after `gap`, then after twice
+/// that and so on up to 10 seconds, until one works, so a change is never dropped for a bad answer and a speaker
+/// that is off isn't asked four times a second. Time is the watcher's clock.
 pub fn run<C: Clock>(
     sp: &dyn Speaker,
     ours: Option<&str>,
@@ -148,13 +163,17 @@ pub fn run<C: Clock>(
     if let Some(note) = watcher.take_note() {
         said(note);
     }
-    if plan.initial && !seen.all().iter().all(|c| change(c, true)) {
-        stop.store(true, Ordering::SeqCst);
+    // false once nobody reads the output any more
+    let mut open = true;
+    if plan.initial {
+        open = seen.all().iter().all(|c| change(c, true));
     }
-    let mut last = Instant::now();
+    let mut last = watcher.now();
     // a notice came, or a reading failed, and we have not read since
     let mut wanted = false;
-    while !stop.load(Ordering::SeqCst) {
+    let mut failures: u32 = 0;
+    let mut down = false;
+    while open && !stop.load(Ordering::SeqCst) {
         wanted |= watcher.wait(plan.tick);
         if let Some(note) = watcher.take_note() {
             said(note);
@@ -162,22 +181,38 @@ pub fn run<C: Clock>(
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        let waited = last.elapsed();
-        if (wanted && waited >= plan.gap) || waited >= watcher.interval(plan.fast) {
-            last = Instant::now();
-            match Seen::read(sp, ours) {
-                Ok(now) => {
-                    wanted = false;
-                    let said_all = seen.changes_to(&now).iter().all(|c| change(c, false));
-                    seen = now;
-                    if !said_all {
-                        stop.store(true, Ordering::SeqCst);
+        let waited = watcher.now().saturating_sub(last);
+        if waited < wait_after(plan.gap, failures) || !(wanted || waited >= watcher.interval(plan.fast)) {
+            continue;
+        }
+        last = watcher.now();
+        match Seen::read(sp, ours) {
+            Ok(now) => {
+                wanted = false;
+                failures = 0;
+                if std::mem::take(&mut down) {
+                    said(msg!("events-reachable"));
+                    open = change(&Change::Reachable(true), false);
+                }
+                for c in seen.changes_to(&now) {
+                    if open {
+                        open = change(&c, false);
                     }
                 }
-                Err(_) => wanted = true,
+                seen = now;
+            }
+            Err(_) => {
+                wanted = true;
+                failures = failures.saturating_add(1);
+                if failures >= UNREACHABLE_AFTER && !down {
+                    down = true;
+                    said(msg!("events-unreachable"));
+                    open = change(&Change::Reachable(false), false);
+                }
             }
         }
     }
+    stop.store(true, Ordering::SeqCst);
     watcher.finish();
     Ok(())
 }
@@ -185,6 +220,7 @@ pub fn run<C: Clock>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     use crate::app::fakes::{FakeClock, FakeEvents, FakeSpeaker};
     use crate::domain::NowPlaying;
     use std::sync::{Arc, Mutex};
@@ -198,6 +234,19 @@ mod tests {
         NowPlaying { title: title.into(), artist: "Band".into(), state: Play::Playing, ..Default::default() }.with_source(Source::Queue)
     }
 
+    /// A fake clock that keeps up with real time (1 ms for each ms) until `stop`, so the use case's waits mean what they say.
+    fn ticking(stop: &Arc<AtomicBool>) -> FakeClock {
+        let clock = FakeClock::default();
+        let (c, stop) = (clock.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+                c.advance(Duration::from_millis(1));
+            }
+        });
+        clock
+    }
+
     /// Run `events` against the speaker on a thread; `act` changes things and says when to stop. Returns what was said.
     fn session(sp: &Arc<FakeSpeaker>, events: &FakeEvents, act: impl FnOnce(&FakeSpeaker, &FakeEvents)) -> (Vec<Change>, Vec<String>) {
         let stop = Arc::new(AtomicBool::new(false));
@@ -205,7 +254,7 @@ mod tests {
         let handle = {
             let (sp, events, stop, changes, notes) = (sp.clone(), events.clone(), stop.clone(), changes.clone(), notes.clone());
             std::thread::spawn(move || {
-                let mut w = Watcher::start_with(Arc::new(events), FakeClock::default(), stop.clone());
+                let mut w = Watcher::start_with(Arc::new(events), ticking(&stop), stop.clone());
                 run(&sp, None, &mut w, &stop, TIMING, &mut |c, _| { changes.lock().unwrap().push(c.clone()); true }, &mut |n| notes.lock().unwrap().push(n)).unwrap();
             })
         };
@@ -317,7 +366,9 @@ mod tests {
             // no second notice: the change is still said once the speaker answers again
             sp.fail_reads(false);
         });
-        assert_eq!(changes, vec![Change::Volume(7)], "said once, after the speaker answered again");
+        // a short outage may or may not be long enough to count as not answering: the change is what matters
+        let said: Vec<Change> = changes.into_iter().filter(|c| !matches!(c, Change::Reachable(_))).collect();
+        assert_eq!(said, vec![Change::Volume(7)], "said once, after the speaker answered again");
     }
 
     #[test]
@@ -325,32 +376,108 @@ mod tests {
         let sp = Arc::new(FakeSpeaker::new());
         let events = FakeEvents::new(Duration::from_secs(600));
         let stop = Arc::new(AtomicBool::new(false));
+        let clock = FakeClock::default();
         let gap = Duration::from_millis(100);
-        let timing = Plan { tick: TICK, fast: Duration::from_secs(60), gap, initial: false };
-        let reads = Arc::new(Mutex::new(Vec::<Instant>::new()));
+        let plan = Plan { tick: TICK, fast: Duration::from_secs(60), gap, initial: false };
+        // a change on every reading, so each reading is said, with the time on the fake clock
+        let reads = Arc::new(Mutex::new(Vec::<Duration>::new()));
         let handle = {
-            let (sp, events, stop, reads) = (sp.clone(), events.clone(), stop.clone(), reads.clone());
+            let (sp, events, stop, reads, clock) = (sp.clone(), events.clone(), stop.clone(), reads.clone(), clock.clone());
             std::thread::spawn(move || {
-                let mut w = Watcher::start_with(Arc::new(events), FakeClock::default(), stop.clone());
-                // a change on every reading shows when it was read
-                let mut n = 0;
-                run(&sp, None, &mut w, &stop, timing, &mut |_, _| { reads.lock().unwrap().push(Instant::now()); true }, &mut |_| {}).unwrap();
-                let _ = &mut n;
+                let mut w = Watcher::start_with(Arc::new(events), clock.clone(), stop.clone());
+                run(&sp, None, &mut w, &stop, plan, &mut |_, _| { reads.lock().unwrap().push(clock.now()); true }, &mut |_| {}).unwrap();
             })
         };
-        std::thread::sleep(Duration::from_millis(30));
+        // 40 notices, one every 5 ms of fake time: 200 ms in all
         for i in 0..40 {
             sp.edit(|s| s.volume = 10 + i);
             events.notify();
-            std::thread::sleep(Duration::from_millis(5));
+            clock.advance(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(3));
         }
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(30));
         stop.store(true, Ordering::SeqCst);
         handle.join().unwrap();
         let reads = reads.lock().unwrap().clone();
-        assert!(!reads.is_empty() && reads.len() <= 4, "40 notices in 200 ms are a few readings, got {}", reads.len());
-        assert!(reads.windows(2).all(|w| w[1] - w[0] >= gap.mul_f32(0.9)), "readings closer than the gap");
-        assert_eq!(sp.state().volume, 49);
+        assert!(!reads.is_empty() && reads.len() <= 3, "200 ms of notices with a 100 ms gap are at most 3 readings, got {reads:?}");
+        assert!(reads.windows(2).all(|w| w[1] - w[0] >= gap - Duration::from_millis(25)), "readings closer than the gap: {reads:?}");
+    }
+
+    #[test]
+    fn the_wait_after_failed_readings_doubles_up_to_ten_seconds_and_starts_over() {
+        let gap = Duration::from_millis(250);
+        let waits: Vec<u128> = (0..9).map(|n| wait_after(gap, n).as_millis()).collect();
+        assert_eq!(waits, vec![250, 250, 500, 1000, 2000, 4000, 8000, 10_000, 10_000]);
+        assert_eq!(wait_after(gap, u32::MAX), LONGEST_WAIT);
+        assert_eq!(wait_after(Duration::from_secs(20), 5), Duration::from_secs(20), "a gap longer than the cap is kept");
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_answer_is_asked_less_and_less_often_over_thirty_seconds() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let events = FakeEvents::new(Duration::from_secs(600));
+        let stop = Arc::new(AtomicBool::new(false));
+        let clock = FakeClock::default();
+        let plan = Plan { tick: Duration::from_millis(1), fast: Duration::from_secs(2), gap: Duration::from_millis(250), initial: false };
+        let handle = {
+            let (sp, events, stop, clock) = (sp.clone(), events.clone(), stop.clone(), clock.clone());
+            std::thread::spawn(move || {
+                let mut w = Watcher::start_with(Arc::new(events), clock, stop.clone());
+                run(&sp, None, &mut w, &stop, plan, &mut |_, _| true, &mut |_| {}).unwrap();
+            })
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        let before = sp.reads();
+        sp.fail_reads(true);
+        events.notify();
+        // thirty seconds, in steps of 100 ms
+        for _ in 0..300 {
+            clock.advance(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let asked = sp.reads() - before;
+        stop.store(true, Ordering::SeqCst);
+        handle.join().unwrap();
+        // 0.25, 0.25, 0.5, 1, 2, 4, 8, 10 seconds apart: about 8 readings, not 120
+        assert!((5..=12).contains(&asked), "asked {asked} times in 30 seconds");
+    }
+
+    #[test]
+    fn a_speaker_that_stops_answering_is_said_once_and_again_when_it_is_back_and_the_wait_starts_over() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let events = FakeEvents::new(Duration::from_secs(600));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (seen, notes) = (Arc::new(Mutex::new(Vec::<Change>::new())), Arc::new(Mutex::new(Vec::<String>::new())));
+        let clock = FakeClock::default();
+        let plan = Plan { tick: Duration::from_millis(1), fast: Duration::from_secs(2), gap: Duration::from_millis(250), initial: false };
+        let handle = {
+            let (sp, events, stop, clock, seen, notes) = (sp.clone(), events.clone(), stop.clone(), clock.clone(), seen.clone(), notes.clone());
+            std::thread::spawn(move || {
+                let mut w = Watcher::start_with(Arc::new(events), clock, stop.clone());
+                run(&sp, None, &mut w, &stop, plan, &mut |c, _| { seen.lock().unwrap().push(c.clone()); true }, &mut |n| notes.lock().unwrap().push(n)).unwrap();
+            })
+        };
+        let step = |secs: u64| {
+            for _ in 0..secs * 10 {
+                clock.advance(Duration::from_millis(100));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        sp.fail_reads(true);
+        events.notify();
+        step(20);
+        assert_eq!(*seen.lock().unwrap(), vec![Change::Reachable(false)], "said once, however long it lasts");
+        sp.edit(|s| s.volume = 9);
+        sp.fail_reads(false);
+        step(11);
+        stop.store(true, Ordering::SeqCst);
+        handle.join().unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![Change::Reachable(false), Change::Reachable(true), Change::Volume(9)]);
+        let notes = notes.lock().unwrap().clone();
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("stopped answering") && notes[0].contains("Check"), "{}", notes[0]);
+        assert!(notes[1].contains("again"), "{}", notes[1]);
     }
 
     #[test]
@@ -364,7 +491,7 @@ mod tests {
         let handle = {
             let (sp, events, stop, said) = (sp.clone(), events.clone(), stop.clone(), said.clone());
             std::thread::spawn(move || {
-                let mut w = Watcher::start_with(Arc::new(events), FakeClock::default(), stop.clone());
+                let mut w = Watcher::start_with(Arc::new(events), ticking(&stop), stop.clone());
                 run(&sp, None, &mut w, &stop, Plan { initial: true, ..TIMING }, &mut |c, i| { said.lock().unwrap().push((c.clone(), i)); true }, &mut |_| {}).unwrap();
             })
         };
@@ -421,7 +548,7 @@ mod tests {
         let handle = {
             let (sp, events, stop) = (sp.clone(), events.clone(), stop.clone());
             std::thread::spawn(move || {
-                let mut w = Watcher::start_with(Arc::new(events), FakeClock::default(), stop.clone());
+                let mut w = Watcher::start_with(Arc::new(events), ticking(&stop), stop.clone());
                 run(&sp, None, &mut w, &stop, TIMING, &mut |_, _| false, &mut |_| {})
             })
         };
