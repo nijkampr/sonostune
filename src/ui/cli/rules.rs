@@ -23,12 +23,14 @@ pub(super) fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
         return Err(msg!("cli-auto-none-run", command = "sonostune auto add tv 22:00-07:00 Late").into());
     }
     let sp = speaker(room)?;
-    // one loop per room on this computer: held until the sound is back
-    let _lock = match store.lock_auto(&sp.player().uuid)? {
+    // one loop per room on this computer: held until the sound is back, except while a fade or an announcement has the room
+    let lock = match store.lock_auto(&sp.player().uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
         LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
     };
+    let room_name = clean_text(&sp.player().room);
+    let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock).with_waiting(|| eprintln!("{}", msg!("cli-waiting-for-job", room = room_name.as_str())));
     let caps = sp.read().ok().map(|st| st.caps);
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
@@ -51,7 +53,7 @@ pub(super) fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     println!("{}\n", msg!("cli-auto-intro"));
     let wall = LocalWall::new();
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
-    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None };
+    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None, lease: Some(&lease) };
     let res = auto::run(&env, &mut watcher, &mut |m| {
         let now = auto::Wall::minute(&wall);
         // a closed pipe must not end the loop before the sound is put back
@@ -71,11 +73,13 @@ pub(super) fn ceiling_watch(room: Option<&str>, store: &FileStore) -> R<()> {
     let sp = speaker(room)?;
     // one loop per room on this computer, the same lock the automatic profiles use (they keep the ceilings too): two
     // of them looking at one room would only get in each other's way
-    let _lock = match store.lock_auto(&sp.player().uuid)? {
+    let lock = match store.lock_auto(&sp.player().uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
         LockOutcome::HeldElsewhere => return Err(msg!("cli-ceiling-already-running", room = clean_text(&sp.player().room)).into()),
     };
+    let room_name = clean_text(&sp.player().room);
+    let lease = crate::app::lease::Lease::new(store, &sp.player().uuid, lock).with_waiting(|| eprintln!("{}", msg!("cli-waiting-for-job", room = room_name.as_str())));
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
@@ -88,7 +92,7 @@ pub(super) fn ceiling_watch(room: Option<&str>, store: &FileStore) -> R<()> {
     println!("{}\n{}\n", kept.0, msg!("cli-ceiling-intro"));
     let wall = LocalWall::new();
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
-    ceiling::run(&sp, store, &stop, Duration::from_millis(250), &mut watcher, &mut |m| {
+    ceiling::run(&sp, store, &stop, Duration::from_millis(250), &mut watcher, Some(&lease), &mut |m| {
         let now = auto::Wall::minute(&wall);
         // a closed pipe must not end the loop
         let _ = writeln!(std::io::stdout(), "  {:02}:{:02}  {}", now / 60, now % 60, m.text());

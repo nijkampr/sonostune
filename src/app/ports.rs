@@ -288,6 +288,11 @@ impl std::fmt::Display for NotASpeaker {
 
 impl std::error::Error for NotASpeaker {}
 
+/// The key of the note slot of a job that works on a room a loop lent it. The loop's own note keeps the room's key.
+pub fn job_slot(room: &str) -> String {
+    format!("{room}-job")
+}
+
 /// The answer when the loop for a room asks for its lock.
 pub enum LockOutcome {
     /// Ours; dropping this lets go of it.
@@ -529,7 +534,55 @@ pub trait Store: Send + Sync {
     fn load_auto(&self) -> R<AutoFile>;
     fn save_auto(&self, file: &AutoFile) -> R<()>;
     /// Take the lock for the automatic-profiles loop of this room (a Sonos unit id), or say who holds it.
-    fn lock_auto(&self, room: &str) -> R<LockOutcome>;
+    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        match self.lock_raw(room)? {
+            // a live loop lent the room to a job and waits for it: its note is live, so nobody but a job that asks
+            // through the lease may take the room, and a measurement, a hold or a second loop is turned away
+            LockOutcome::Got(lock) if self.room_lent(room) => {
+                drop(lock);
+                Ok(LockOutcome::HeldElsewhere)
+            }
+            other => Ok(other),
+        }
+    }
+    /// The store's own lock for the room, without looking at whether a loop lent it. Only the lease takes it this way.
+    fn lock_raw(&self, room: &str) -> R<LockOutcome>;
+    /// Ask the loop that holds a room's lock to let go for a while, so a job (a fade, an announcement) can use the
+    /// room. The room is asked for as long as the returned marker lives; dropping it withdraws the ask. None when
+    /// someone else is already asking: try again in a moment. A store with no loops to ask says None.
+    fn ask_for_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+    /// Has a job asked for this room, so the loop that holds it should let go?
+    fn room_asked(&self, _room: &str) -> bool {
+        false
+    }
+    /// A loop that lets go of its room for a job says so while it waits: the loop is alive and its note is its own.
+    /// The marker lives as long as the loop waits; a loop that dies drops it. None when there is nothing to say it with.
+    fn lend_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+    /// Is a live loop waiting for this room, which it lent to a job? The note in the room's main slot is then that
+    /// loop's, not a dead run's.
+    fn room_lent(&self, _room: &str) -> bool {
+        false
+    }
+    /// Keep a job's note. A job on a lent room writes to a slot of its own, so it never replaces the loop's note.
+    fn save_note_for(&self, lent: bool, note: &Note) -> R<()> {
+        if lent {
+            self.save_note(&Note { room: job_slot(&note.room), ..note.clone() })
+        } else {
+            self.save_note(note)
+        }
+    }
+    /// Take a job's note away, from the slot it was kept in.
+    fn clear_note_for(&self, lent: bool, room: &str) -> R<()> {
+        if lent {
+            self.clear_note(&job_slot(room))
+        } else {
+            self.clear_note(room)
+        }
+    }
     /// The pinned room names, in the order they were pinned. None saved yet is an empty list.
     /// An unreadable file is an error that says what to do; callers can carry on without pins.
     fn load_pins(&self) -> R<Vec<String>>;

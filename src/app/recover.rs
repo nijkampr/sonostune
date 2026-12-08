@@ -12,7 +12,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::announce::put_source_back;
-use super::ports::{BrokenNote, LockOutcome, Speaker, Store};
+use super::ports::{job_slot, BrokenNote, LockOutcome, Speaker, Store};
 use super::rulegroup::{self, Undone};
 use super::retry::retry;
 use crate::domain::note::{plan_announce, plan_sound, Announce, Back, Job, Note, STALE_AFTER};
@@ -134,9 +134,14 @@ fn stuck(store: &dyn Store, uuid: &str, room: &str, what_happened: Vec<String>) 
 /// The command is made here and handed to the message as it is: a translation can't change it.
 fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
     let command = format!("sonostune recover --forget --room {}", super::regroup::shell_word(room));
-    match store.note_file(uuid) {
-        Some(file) => msg!("recover-way-out-file", file = file, command = command),
-        None => msg!("recover-way-out-command", command = command),
+    // `uuid` may be the key of the job's slot: both slots are named when both have a note, and `--forget` clears both
+    let base = uuid.strip_suffix("-job").unwrap_or(uuid);
+    let there = |key: &str| !matches!(store.load_note(key), Ok(None));
+    let files: Vec<String> = [base.to_string(), job_slot(base)].iter().filter(|k| *k == uuid || there(k)).filter_map(|k| store.note_file(k)).collect();
+    match files.as_slice() {
+        [] => msg!("recover-way-out-command", command = command),
+        [file] => msg!("recover-way-out-file", file = file.as_str(), command = command),
+        [file, other, ..] => msg!("recover-way-out-files", file = file.as_str(), other = other.as_str(), command = command),
     }
 }
 
@@ -166,7 +171,7 @@ fn ago(secs: u64) -> String {
 /// The message goes to the person, when there is one.
 pub fn recover(sp: &dyn Speaker, store: &dyn Store) -> Looked {
     let uuid = &sp.player().uuid;
-    if matches!(store.load_note(uuid), Ok(None)) {
+    if matches!(store.load_note(uuid), Ok(None)) && matches!(store.load_note(&job_slot(uuid)), Ok(None)) {
         return Looked::Nothing;
     }
     let _lock = match store.lock_auto(uuid) {
@@ -184,9 +189,58 @@ pub fn recover(sp: &dyn Speaker, store: &dyn Store) -> Looked {
     }
 }
 
-/// Like [recover], for a caller that holds the room's lock already.
+/// Like [recover], for a caller that holds the room's lock already. A room has two note slots: the one of a job that
+/// worked on a room a loop lent it, and the room's own. The job's comes first: what the job changed goes back, and
+/// then what the loop switched.
 pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
     let uuid = sp.player().uuid.clone();
+    // a live loop that lent its room to a job waits for it: its note is its own, never a dead run's, even when the lock
+    // was free for a moment and this sonostune took it
+    if store.room_lent(&uuid) {
+        return recover_jobs(sp, store);
+    }
+    let job = recover_slot(sp, store, &job_slot(&uuid));
+    if matches!(job, Recovery::Pending(_)) {
+        return job;
+    }
+    after(job, recover_slot(sp, store, &uuid))
+}
+
+/// For a job that got its room from a loop that waits for it: the note in the room's own slot is that loop's and is
+/// left alone, unless it is a job's (then it is a dead job's). The job's own slot is always a dead job's.
+pub fn recover_for_job(sp: &dyn Speaker, store: &dyn Store, lent: bool) -> Recovery {
+    if lent { recover_jobs(sp, store) } else { recover_locked(sp, store) }
+}
+
+/// What a dead job left, and nothing of a loop's: the job's own slot, and a job's note in the room's own slot.
+pub fn recover_jobs(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
+    let uuid = sp.player().uuid.clone();
+    let job = recover_slot(sp, store, &job_slot(&uuid));
+    if matches!(job, Recovery::Pending(_)) {
+        return job;
+    }
+    let main_is_a_job = matches!(store.load_note(&uuid), Ok(Some(n)) if !matches!(n.job, Job::Auto { .. }));
+    if main_is_a_job { after(job, recover_slot(sp, store, &uuid)) } else { job }
+}
+
+/// Two recoveries one after the other: what the first said, then what the second did.
+fn after(first: Recovery, second: Recovery) -> Recovery {
+    let join = |a: Option<String>, b: Option<String>| match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a} {b}")),
+        (a, b) => a.or(b),
+    };
+    match (first, second) {
+        (Recovery::Nothing, b) => b,
+        (a, Recovery::Nothing) => a,
+        (Recovery::Done(a), Recovery::Done(b)) => Recovery::Done(join(a, b)),
+        (Recovery::Done(a), Recovery::Pending(b)) => Recovery::Pending(join(a, Some(b)).unwrap_or_default()),
+        (pending, _) => pending,
+    }
+}
+
+/// One slot: the note kept under `key`.
+fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
+    let uuid = key.to_string();
     let room = clean_text(&sp.player().room);
     let unusable = |store: &dyn Store, why: &str| {
         let stays = clear(store, &uuid);
@@ -241,7 +295,7 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
             }
             if !plan.write.is_empty() {
                 // like the loop's own going back: undo then goes back to the sound we found
-                let _ = store.save_undo(&uuid, &st.sound());
+                let _ = store.save_undo(&sp.player().uuid, &st.sound());
             }
             let mut failed: Sound = Vec::new();
             let mut restored: Vec<String> = Vec::new();
@@ -296,16 +350,25 @@ pub fn forget(player: &Player, store: &dyn Store) -> R<String> {
     let LockOutcome::Got(_lock) = store.lock_auto(&player.uuid)? else {
         return Err(msg!("recover-forget-busy", room = room.as_str()).into());
     };
-    let held = match store.load_note(&player.uuid) {
-        Ok(None) => return Ok(msg!("recover-forget-none", room = room.as_str())),
-        Ok(Some(n)) => msg!("recover-held", held = n.held().to_string()),
-        Err(e) => msg!("recover-held-unreadable", why = e.to_string()),
-    };
-    // "removed" only when it is gone
-    if let Some(stays) = clear(store, &player.uuid) {
-        return Err(together([stays, msg!("recover-forget-nothing-back"), held]).into());
+    // both slots: the room's own, and the one of a job that worked on a room a loop lent it. (A room a live loop lent
+    // to a job is refused by the lock above: its note is live.)
+    let (mut helds, mut stays) = (Vec::new(), Vec::new());
+    for key in [player.uuid.clone(), job_slot(&player.uuid)] {
+        match store.load_note(&key) {
+            Ok(None) => continue,
+            Ok(Some(n)) => helds.push(msg!("recover-held", held = n.held().to_string())),
+            Err(e) => helds.push(msg!("recover-held-unreadable", why = e.to_string())),
+        }
+        // "removed" only when it is gone
+        stays.extend(clear(store, &key));
     }
-    Ok(together([msg!("recover-forget-done", room = room.as_str()), held, msg!("recover-forget-check", room = room.as_str())]))
+    if helds.is_empty() {
+        return Ok(msg!("recover-forget-none", room = room.as_str()));
+    }
+    if !stays.is_empty() {
+        return Err(together(stays.into_iter().chain([msg!("recover-forget-nothing-back")]).chain(helds)).into());
+    }
+    Ok(together(std::iter::once(msg!("recover-forget-done", room = room.as_str())).chain(helds).chain([msg!("recover-forget-check", room = room.as_str())])))
 }
 
 fn describe(s: Setting, v: Value) -> String {
@@ -557,6 +620,60 @@ mod tests {
         Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }
     }
 
+    fn job_note() -> Note {
+        use crate::domain::note::Fade;
+        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30, started: false, restore: true }) }
+    }
+
+    #[test]
+    fn a_room_a_live_loop_lent_keeps_its_note_when_another_sonostune_looks_and_forgets() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&auto_note()).unwrap();
+        let _waiting = store.lend_room(ME).unwrap().unwrap();
+        // the lock is free for a moment: taking it the plain way is refused, and the note is the live loop's, not a dead run's
+        assert_eq!(recover(&sp, &store), Looked::Busy);
+        assert_eq!(recover_locked(&sp, &store), Recovery::Nothing);
+        assert_eq!(sp.state().sub, 0, "the loop's profile was not put back");
+        assert!(store.note_text(ME).is_some(), "and its note was not deleted");
+        // forgetting is refused too, and nothing is thrown away, the job's note included (the loop deals with that)
+        store.save_note_for(true, &job_note()).unwrap();
+        let e = forget(sp.player(), &store).unwrap_err().to_string();
+        assert_eq!(e, "Another sonostune is working with Fake Room. Stop it first, then try again.");
+        assert!(store.note_text(&crate::app::ports::job_slot(ME)).is_some() && store.note_text(ME).is_some());
+    }
+
+    #[test]
+    fn a_job_note_alone_is_found_and_put_back_at_the_start_and_forgetting_clears_both_slots() {
+        use crate::app::ports::job_slot;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 0);
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        store.save_note_for(true, &job_note()).unwrap();
+        let Looked::Said(said) = recover(&sp, &store) else { panic!("the job's note is dealt with") };
+        assert!(said.contains("fade"), "{said}");
+        assert_eq!(sp.state().volume, 30);
+        assert!(store.note_text(&job_slot(ME)).is_none());
+        // both slots, then forget
+        store.save_note(&auto_note()).unwrap();
+        store.save_note_for(true, &job_note()).unwrap();
+        let said = forget(sp.player(), &store).unwrap();
+        assert!(said.contains("removed") || said.contains("Removed") || said.contains("forgot"), "{said}");
+        assert!(store.note_text(ME).is_none() && store.note_text(&job_slot(ME)).is_none());
+    }
+
+    #[test]
+    fn the_way_out_names_both_note_files_when_both_slots_hold_a_note() {
+        use crate::app::ports::job_slot;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&auto_note()).unwrap();
+        store.save_note_for(true, &job_note()).unwrap();
+        sp.fail_reads(true);
+        let Recovery::Pending(m) = recover_slot(&sp, &store, &job_slot(ME)) else { panic!() };
+        assert!(m.contains(&format!("{ME}-job.json and")) || m.contains(&format!("{ME}.json and")), "{m}");
+        assert!(m.contains(&format!("memory/notes/{ME}.json")) && m.contains(&format!("memory/notes/{ME}-job.json")) && m.contains("removes both"), "{m}");
+    }
+
     #[test]
     fn no_note_means_no_lock_and_no_traffic() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
@@ -802,10 +919,14 @@ mod tests {
         let Recovery::Pending(not_back) = recover_locked(&sp, &store) else { panic!() };
         store.fail_note_reads.store(true, std::sync::atomic::Ordering::SeqCst);
         let Recovery::Pending(unread) = recover_locked(&sp, &store) else { panic!() };
-        for m in [unreachable, not_back, unread] {
+        // a note that can't be read may be in either slot, so both files are named
+        for (m, file) in [
+            (unreachable, format!("delete memory/notes/{ME}.json. That works even when the speaker is off.")),
+            (not_back, format!("delete memory/notes/{ME}.json. That works even when the speaker is off.")),
+            (unread, format!("delete memory/notes/{ME}.json and memory/notes/{ME}-job.json. That works even when the speaker is off.")),
+        ] {
             assert!(m.starts_with("The speaker is not back yet."), "{m}");
-            let file = format!("delete memory/notes/{ME}.json. That works even when the speaker is off. Or run: sonostune recover --forget --room {}", crate::app::regroup::shell_word("Fake Room"));
-            assert!(m.contains(&file), "the file first, then the command with the room: {m}");
+            assert!(m.contains(&file) && m.contains(&crate::app::regroup::shell_word("Fake Room")), "the file first, then the command with the room: {m}");
         }
     }
 
@@ -901,7 +1022,7 @@ mod tests {
         store.save_note(&auto_note()).unwrap();
         let _running = store.lock_auto(ME).unwrap().got().unwrap();
         let e = forget(sp.player(), &store).unwrap_err().to_string();
-        assert!(e.contains("is running") && e.contains("try again"), "{e}");
+        assert!(e.contains("is working with") && e.contains("try again"), "{e}");
         assert_eq!(store.note_count(), 1);
     }
 

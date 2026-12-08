@@ -1488,6 +1488,12 @@ pub struct MemStore {
     /// Reading the rules fails while this is set.
     pub fail_auto_loads: AtomicBool,
     locks: Arc<Mutex<Vec<String>>>,
+    /// Rooms a job is asking for, one asker per room, like the real folder.
+    asks: Arc<Mutex<Vec<String>>>,
+    /// The next this many tries to say a loop waits find the marker taken (a look at it by someone else).
+    pub lend_collisions: std::sync::atomic::AtomicUsize,
+    /// Rooms whose loop waits for a job that has them.
+    lent: Arc<Mutex<Vec<String>>>,
     /// Rooms another sonostune is pretending to hold.
     pub foreign: Mutex<Vec<String>>,
     #[cfg(feature = "measure")]
@@ -1629,7 +1635,7 @@ impl Store for MemStore {
         let kept = self.house.lock().unwrap().clone();
         if kept.is_empty() { self.remembered().into_iter().collect() } else { kept }
     }
-    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+    fn lock_raw(&self, room: &str) -> R<LockOutcome> {
         if self.fail_locks.load(Ordering::SeqCst) {
             return Err("can't open the lock file".into());
         }
@@ -1648,6 +1654,46 @@ impl Store for MemStore {
             }
         }
         Ok(LockOutcome::Got(Box::new(Guard(self.locks.clone(), room.to_string()))))
+    }
+    fn ask_for_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        let mut asks = self.asks.lock().unwrap();
+        if asks.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        asks.push(room.to_string());
+        struct Marker(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Marker(self.asks.clone(), room.to_string()))))
+    }
+    fn room_asked(&self, room: &str) -> bool {
+        self.asks.lock().unwrap().iter().any(|r| r == room)
+    }
+    fn lend_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        // someone looking at the marker at the same moment holds it: the first few tries find it taken
+        let collisions = self.lend_collisions.load(Ordering::SeqCst);
+        if collisions > 0 {
+            self.lend_collisions.store(collisions - 1, Ordering::SeqCst);
+            return Ok(None);
+        }
+        let mut lent = self.lent.lock().unwrap();
+        if lent.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        lent.push(room.to_string());
+        struct Marker(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Marker(self.lent.clone(), room.to_string()))))
+    }
+    fn room_lent(&self, room: &str) -> bool {
+        self.lent.lock().unwrap().iter().any(|r| r == room)
     }
     fn save_note(&self, note: &Note) -> R<()> {
         let nth = self.note_saves.fetch_add(1, Ordering::SeqCst) + 1;

@@ -787,7 +787,7 @@ mod tests {
     #[test]
     fn a_climb_that_could_not_start_says_the_real_reason_and_nothing_about_music_that_was_playing() {
         let (sp, store, mut watch) = playing_room(25);
-        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        store.foreign.lock().unwrap().push(sp.player().uuid.clone()); // another sonostune holds the room and never makes room
         let mut lines = Vec::new();
         clock(&sp, 7, 0);
         sp.edit(|s| s.volume = START);
@@ -798,7 +798,6 @@ mod tests {
         assert!(lines[0].contains("was not brought up") && lines[0].contains("Another sonostune"), "{lines:?}");
         assert!(!lines.iter().any(|l| l.contains("could not tell")), "{lines:?}");
         assert!(sp.volumes_written().is_empty());
-        drop(held);
     }
 
     #[test]
@@ -1004,14 +1003,32 @@ mod tests {
     }
 
     #[test]
+    fn a_loop_that_holds_the_room_makes_room_for_the_climb() {
+        use crate::app::auto::{Channel, Handle};
+        use crate::app::live::Pace;
+        let (sp, store) = room();
+        let (sp, store) = (std::sync::Arc::new(sp), std::sync::Arc::new(store));
+        crate::app::ceiling::set(&*sp, &*store, Some(90), crate::app::ceiling::Via::Window).unwrap();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let looping = Handle::start_ceilings(sp.clone(), store.clone(), Box::new(Channel::new(rx, Pace::default())), Box::new(|_| {}), None);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !store.lock_held(&sp.player().uuid) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let (done, lines) = rings(&sp, &store, &on);
+        assert!(done.is_some(), "the alarm climbed: {lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("was not brought up")), "{lines:?}");
+        looping.finish();
+    }
+
+    #[test]
     fn another_sonostune_holding_the_room_means_no_climb_and_a_line_that_says_so() {
         let (sp, store) = room();
-        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        store.foreign.lock().unwrap().push(sp.player().uuid.clone()); // another sonostune holds the room and never makes room
         let (done, lines) = rings(&sp, &store, &on);
         assert!(done.is_none());
         assert!(lines.iter().any(|l| l.contains("was not brought up") && l.contains("Another sonostune")), "{lines:?}");
         assert!(sp.volumes_written().is_empty());
-        drop(held);
     }
 
     #[test]
