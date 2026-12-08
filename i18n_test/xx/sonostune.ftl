@@ -3212,3 +3212,15 @@ window-demo-no-music = xx: Favourites and music servers are not in the demo. You
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = xx: The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
+
+# { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
+ceiling-set-window = xx: The volume in { $room } will not stay above { $level } while this window is open.
+# { $file } is a path. { $number } is a line number in it.
+store-ceilings-bad-line = xx: Line { $number } of { $file } isn't a ceiling. It should be a volume from 1 to 100, the room's id and its name. Fix that line, or delete the file and set the ceilings again.
+# { $why } is the reason the ceilings could not be read, with what to do.
+auto-volume-kept = xx: The volume stays as it is, because the volume ceilings can't be read. { $why }
+# { $room } is a room name.
+cli-ceiling-already-running = xx: Another sonostune is already looking after { $room }, and it keeps the ceilings too. Close it, then try again.
+
+# { $asked } is the volume that was asked for. { $level } is the volume the alarm got. { $room } is a room name.
+alarm-volume-capped = xx: The alarm was asked for volume { $asked }, but { $room } has a volume ceiling of { $level }, so it rings at { $level }.

@@ -61,21 +61,28 @@ pub fn to_text(list: &[Ceiling]) -> String {
     list.iter().map(|c| format!("{}\t{}\t{}\n", c.level, c.uuid, clean_text(&c.room).replace('\t', " "))).collect()
 }
 
-/// The list from the file. A line that makes no sense reads as no ceiling for that line.
-pub fn from_text(text: &str) -> Vec<Ceiling> {
+/// The list from the file. A line that can't be read is an error with its number (counted from 1, comments and
+/// empty lines too), so a hand-edited level of 0 or 101 is never dropped without a word. A room named twice keeps its first line.
+pub fn from_text(text: &str) -> Result<Vec<Ceiling>, usize> {
     let mut out: Vec<Ceiling> = Vec::new();
-    for line in text.lines().take(MAX_KEPT * 2) {
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
         let mut parts = line.splitn(3, '\t');
-        let (Some(level), Some(uuid)) = (parts.next(), parts.next()) else { continue };
-        let Some(level) = level.trim().parse::<i64>().ok().filter(|n| (1..=100).contains(n)) else { continue };
+        let (Some(level), Some(uuid)) = (parts.next(), parts.next()) else { return Err(i + 1) };
+        let Some(level) = level.trim().parse::<i64>().ok().filter(|n| (1..=100).contains(n)) else { return Err(i + 1) };
         let uuid = uuid.trim();
-        if uuid.is_empty() || out.iter().any(|c| c.uuid == uuid) {
+        if uuid.is_empty() {
+            return Err(i + 1);
+        }
+        if out.iter().any(|c| c.uuid == uuid) {
             continue;
         }
         out.push(Ceiling { uuid: uuid.to_string(), room: clean_text(parts.next().unwrap_or("")), level });
     }
     out.truncate(MAX_KEPT);
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -125,13 +132,13 @@ mod tests {
     }
 
     #[test]
-    fn the_file_round_trips_and_ignores_lines_that_make_no_sense() {
+    fn the_file_round_trips_and_a_line_that_cannot_be_read_is_an_error_with_its_number() {
         let list = with(&with(&[], "RINCON_1", "Living Room", Some(40)), "RINCON_2", "Kid's room", Some(25));
         assert_eq!(to_text(&list), "40\tRINCON_1\tLiving Room\n25\tRINCON_2\tKid's room\n");
-        assert_eq!(from_text(&to_text(&list)), list);
-        let junk = "garbage\n0\tRINCON_3\tX\n101\tRINCON_4\tX\nloud\tRINCON_5\tX\n30\t\tNo id\n30\tRINCON_6\n30\tRINCON_6\tAgain\n";
-        let read = from_text(junk);
-        assert_eq!(read.len(), 1, "{read:?}");
-        assert_eq!((read[0].uuid.as_str(), read[0].level), ("RINCON_6", 30));
+        assert_eq!(from_text(&to_text(&list)).unwrap(), list);
+        assert_eq!(from_text("# mine\n\n30\tRINCON_6\n30\tRINCON_6\tAgain\n").unwrap().len(), 1, "a room named twice keeps its first line");
+        for (bad, line) in [("garbage\n", 1), ("40\tRINCON_1\tA\n0\tRINCON_3\tX\n", 2), ("101\tRINCON_4\tX\n", 1), ("40\tRINCON_1\tA\n\nloud\tRINCON_5\tX\n", 3), ("30\t\tNo id\n", 1), ("-5\tRINCON_7\tX\n", 1)] {
+            assert_eq!(from_text(bad), Err(line), "{bad:?}");
+        }
     }
 }

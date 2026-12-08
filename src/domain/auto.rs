@@ -409,6 +409,12 @@ pub fn pick<'a>(rules: &'a [Rule], caps: &Capabilities, input: &Input) -> Option
     rules.iter().find(|r| r.applies(caps) && r.matches(input))
 }
 
+/// The lowest volume ceiling of every rule that applies to this speaker and fits right now. Not "the first rule that
+/// fits": that one picks the profile, but a ceiling holds whichever rule is in charge of the sound.
+pub fn ceiling_of(rules: &[Rule], caps: &Capabilities, input: &Input) -> Option<i64> {
+    rules.iter().filter(|r| r.applies(caps) && r.matches(input)).filter_map(|r| r.ceiling).min()
+}
+
 /// What is in the rules file: the on/off switch for the window, and the rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AutoFile {
@@ -767,6 +773,19 @@ mod tests {
         }
         assert!(Rule::parse_line("any +ceiling 30 +ceiling 40").unwrap_err().contains("+ceiling"));
         assert!(Rule::parse_line("any +ceiling 30 Late").is_err(), "it ends the rule");
+    }
+
+    #[test]
+    fn the_lowest_ceiling_of_every_rule_that_fits_counts_not_only_the_first_rule() {
+        let rules = [rule("tv Film"), rule("any 22:00-07:00 +ceiling 30"), rule("tv +ceiling 40"), rule("music +ceiling 10"), rule("any 08:00-09:00 +ceiling 5")];
+        let caps = Capabilities { tv: true, ..Default::default() };
+        let tv = input(&Source::Tv, at(23, 0));
+        assert_eq!(pick(&rules, &caps, &tv), Some(&rules[0]), "the first rule picks the profile");
+        assert_eq!(ceiling_of(&rules, &caps, &tv), Some(30), "and the lowest ceiling of the ones that fit holds: 30, not 40, and not the 10 of music");
+        assert_eq!(ceiling_of(&rules, &caps, &input(&Source::Tv, at(12, 0))), Some(40), "outside the window only the tv rule fits");
+        assert_eq!(ceiling_of(&rules, &caps, &input(&Source::Spotify, at(12, 0))), Some(10));
+        assert_eq!(ceiling_of(&rules, &Capabilities { tv: false, ..Default::default() }, &tv), Some(30), "a speaker without a TV skips the tv rules, the any rule still holds");
+        assert_eq!(ceiling_of(&rules[..1], &caps, &tv), None);
     }
 
     #[test]

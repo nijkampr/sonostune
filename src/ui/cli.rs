@@ -897,7 +897,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         },
         Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
             Some(w) if w.eq_ignore_ascii_case("watch") => ceiling_watch(room, &store)?,
-            Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?)?),
+            Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => println!("{}", ceiling::show(&store)?),
         },
         Cmd::Sleep { time } => {
@@ -1211,7 +1211,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Move { to_room } => json::ok(&move_music_to(room, &to_room)?),
         Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
             Some(w) if w.eq_ignore_ascii_case("watch") => return Err(msg!("cli-json-not-that").into()),
-            Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?)?),
+            Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => json::ceilings(&ceiling::all(&store)?),
         },
         Cmd::Sleep { time } => {
@@ -1429,7 +1429,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
 fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>) -> R<String> {
     let (time, days, volume) = (TimeOfDay::parse_typed(time)?, Recurrence::parse_typed(days)?, parse_volume(volume)?);
     let program = play.map(|q| alarms::resolve(sp, q)).transpose()?;
-    alarms::add(sp, sp.player(), time, &days, volume, program.as_ref())
+    alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref())
 }
 
 /// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
@@ -1644,8 +1644,7 @@ fn act(room: Option<&str>, action: Action) -> R<String> {
 fn move_music_to(room: Option<&str>, to: &str) -> R<String> {
     let sp = speaker(room)?;
     let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?;
-    let ceilings = FileStore::open().load_ceilings().unwrap_or_default();
-    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to, &ceilings)
+    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to, &FileStore::open())
 }
 
 /// The speaker of another room, for what a room that plays together with it shows and does.
@@ -1940,6 +1939,13 @@ fn ceiling_watch(room: Option<&str>, store: &FileStore) -> R<()> {
         return Err(msg!("cli-ceiling-none-run", command = "sonostune ceiling 40").into());
     }
     let sp = speaker(room)?;
+    // one loop per room on this computer, the same lock the automatic profiles use (they keep the ceilings too): two
+    // of them looking at one room would only get in each other's way
+    let _lock = match store.lock_auto(&sp.player().uuid)? {
+        LockOutcome::Got(l) => l,
+        LockOutcome::HeldHere => return Err(auto::busy_here().into()),
+        LockOutcome::HeldElsewhere => return Err(msg!("cli-ceiling-already-running", room = clean_text(&sp.player().room)).into()),
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);

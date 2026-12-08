@@ -235,7 +235,8 @@ impl Auto {
             minute,
         };
         let chosen = pick(rules, &st.caps, &input);
-        self.rule_ceiling = chosen.and_then(|r| r.ceiling);
+        // the ceiling of every rule that fits counts, not only the one that picks the profile
+        self.rule_ceiling = crate::domain::auto::ceiling_of(rules, &st.caps, &input);
         if self.rules_then != rules {
             self.rules_then = rules.to_vec();
             self.alone_since = None;
@@ -422,8 +423,17 @@ impl Auto {
                 profile.push((s, v));
             }
         }
-        // a profile never takes the volume above a ceiling: this room's own, or the one this rule sets
-        ceiling::cap_sound(&mut profile, crate::domain::ceiling::lowest(ceiling::standing(store, &sp.player().uuid), rule.ceiling));
+        // a profile never takes the volume above a ceiling: this room's own, or one a rule that fits sets. A ceilings file
+        // that can't be read is not "no ceiling": nothing is written, and the person is told what to do (said once)
+        if profile.iter().any(|(s, _)| *s == Setting::Volume) {
+            match ceiling::standing(store, &sp.player().uuid) {
+                Ok(own) => ceiling::cap_sound(&mut profile, crate::domain::ceiling::lowest(own, crate::domain::ceiling::lowest(rule.ceiling, self.rule_ceiling))),
+                Err(e) => {
+                    self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
+                    return Err(e);
+                }
+            }
+        }
         if name.is_none() && profile.is_empty() {
             // nothing to set here: said once, then not tried again until the rule changes
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
@@ -636,8 +646,18 @@ impl Auto {
         let before = self.before.as_mut()?;
         let theirs: Vec<Setting> = before.wrote.iter().filter(|(s, v)| current.value(*s).is_some_and(|c| c != *v)).map(|(s, _)| *s).collect();
         let mut left: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s) && !theirs.contains(s)).copied().collect();
-        // the volume from before comes back, but never above the room's ceiling
-        ceiling::cap_sound(&mut left, ceiling::standing(store, &sp.player().uuid));
+        // the volume from before comes back, but never above the room's ceiling. When the ceilings can't be read the
+        // volume is left where it is (it was held under the ceiling when the rule started), and we say so.
+        let mut volume_kept = None;
+        if left.iter().any(|(s, _)| *s == Setting::Volume) {
+            match ceiling::standing(store, &sp.player().uuid) {
+                Ok(own) => ceiling::cap_sound(&mut left, own),
+                Err(e) => {
+                    left.retain(|(s, _)| *s != Setting::Volume);
+                    volume_kept = Some(msg!("auto-volume-kept", why = e.to_string()));
+                }
+            }
+        }
         // one dropped packet shouldn't leave someone's speaker on the wrong sound
         let waits: &[u64] = if way == Way::Final { &[0, 300, 1000] } else { &[0] };
         for wait in waits {
@@ -662,7 +682,10 @@ impl Auto {
         }
         if left.is_empty() {
             self.left_said.clear();
-            return Some(msg!("auto-put-back-done"));
+            return Some(match volume_kept {
+                Some(kept) => format!("{} {kept}", msg!("auto-put-back-done")),
+                None => msg!("auto-put-back-done"),
+            });
         }
         // trying again every few seconds is not news: say it once per set of leftovers
         if way == Way::Quick && std::mem::replace(&mut self.left_said, keys.clone()) == keys {
@@ -754,6 +777,15 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
         if let Some(s) = env.switched {
             s.store(auto.switched(), Ordering::SeqCst);
         }
+        // The ceilings come first, even while an old note is waiting to be put back: the guard only ever turns a volume
+        // down, so it can't bury the note, and what the recovery writes afterwards is looked at again a moment later.
+        if notice || last_guard.is_none_or(|t| t.elapsed() >= wake.every(FAST)) {
+            last_guard = Some(Instant::now());
+            // a rule's ceiling counts only while the rules are on
+            for m in guard.look(env.sp, env.store, if on { auto.rule_ceiling() } else { None }) {
+                say(Told::News(m));
+            }
+        }
         if !recovered {
             if try_again.is_none_or(|t| Instant::now() >= t) {
                 match recover::recover_locked(env.sp, env.store) {
@@ -771,13 +803,6 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
             if !recovered {
                 notice = wake.wait(env.tick);
                 continue;
-            }
-        }
-        if notice || last_guard.is_none_or(|t| t.elapsed() >= wake.every(FAST)) {
-            last_guard = Some(Instant::now());
-            // a rule's ceiling counts only while the rules are on
-            for m in guard.look(env.sp, env.store, if on { auto.rule_ceiling() } else { None }) {
-                say(Told::News(m));
             }
         }
         // read again only when the file changed, so a rule added elsewhere counts at once
@@ -2926,5 +2951,52 @@ mod tests {
         auto.finish(&sp, &store).unwrap();
         assert_eq!(sp.state().volume, 40, "50 from before is above the ceiling, so it is not put back");
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_rule_ceiling_holds_when_an_earlier_rule_picks_the_profile() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.volume = 80);
+        let r = rules(&["tv film", "any +ceiling 30"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        assert!(auto.switched(), "the first rule picked the profile");
+        assert_eq!(auto.rule_ceiling(), Some(30), "and the ceiling of the second still holds");
+        ceiling::Guard::default().look(&sp, &store, auto.rule_ceiling());
+        assert_eq!(sp.state().volume, 30);
+        // the lowest of the rules that fit
+        let r = rules(&["tv film +ceiling 50", "any +ceiling 40", "music +ceiling 5"]);
+        sp.edit(|s| s.volume = 80);
+        auto.tick(&sp, &store, &r, MIN, at(1)).unwrap();
+        assert_eq!(auto.rule_ceiling(), Some(40), "music does not fit, so 5 does not count");
+    }
+
+    #[test]
+    fn a_profile_with_a_volume_is_not_written_when_the_ceilings_cannot_be_read_and_the_volume_is_not_put_back() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.volume = 10);
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70))]).unwrap();
+        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &rules(&["tv loud"]), MIN, at(0)).unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt"), "{e}");
+        assert_eq!(sp.state().volume, 10, "nothing was written");
+        assert!(!auto.switched() && store.note_count() == 0);
+        // a profile without a volume does not need the file
+        store.save_profile("calm", &vec![(Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv calm"]), MIN, at(0)).unwrap();
+        assert_eq!(sp.state().sub, 2);
+        // the way back: the volume is left where it is when the file can't be read, and it is said
+        let (sp, store) = rig();
+        sp.edit(|s| s.volume = 10);
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(30)), (Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv loud"]), MIN, at(0)).unwrap();
+        assert_eq!((sp.state().volume, sp.state().sub), (30, 2));
+        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+        let said = auto.finish(&sp, &store).unwrap();
+        assert_eq!((sp.state().volume, sp.state().sub), (30, 4), "the sub came back, the volume stayed where it is");
+        assert!(said.contains("volume stays as it is") && said.contains("ceilings.txt"), "{said}");
     }
 }

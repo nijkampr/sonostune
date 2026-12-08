@@ -1,7 +1,7 @@
 //! A volume ceiling per room: the most a room's volume may be while sonostune runs. A look at the room reads its
 //! volume, and when it is above the ceiling it is lowered. The ceiling only ever lowers a volume: it never raises one,
-//! never sets the volume to a value (a relative step cannot turn up a volume the person turned down a moment ago),
-//! and taking it away sends nothing to the speaker. Rooms in a group each keep their own ceiling.
+//! only ever sets a volume to the ceiling itself (and only when it read a volume above it), and taking it away sends
+//! nothing to the speaker. Rooms in a group each keep their own ceiling.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -18,9 +18,18 @@ use crate::R;
 /// What a person types to keep the ceilings: with no window open, this keeps running and holds them.
 const WATCH: &str = "sonostune ceiling watch";
 
+/// Who is asking, so the message says the right way to keep the ceiling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Via {
+    /// The command line: keeping it means leaving `sonostune ceiling watch` (or auto) running.
+    Terminal,
+    /// The window: it keeps the ceiling while it is open.
+    Window,
+}
+
 /// Set the ceiling of the room `sp` talks to, or take it away with None. Nothing is sent to the speaker, so taking
 /// it away changes nothing there, and a volume above a new ceiling comes down when sonostune looks next.
-pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>) -> R<String> {
+pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>, via: Via) -> R<String> {
     let me = sp.player();
     let room = clean_text(&me.room);
     let kept = store.load_ceilings()?;
@@ -28,7 +37,10 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>) -> R<String>
     store.save_ceilings(&ceiling::with(&kept, &me.uuid, &me.room, level))?;
     Ok(match level {
         Some(level) => {
-            let said = msg!("ceiling-set", room = room.as_str(), level = level, command = WATCH);
+            let said = match via {
+                Via::Terminal => msg!("ceiling-set", room = room.as_str(), level = level, command = WATCH),
+                Via::Window => msg!("ceiling-set-window", room = room.as_str(), level = level),
+            };
             match sp.room_volume(me).ok().filter(|v| *v > level) {
                 Some(volume) => format!("{said} {}", msg!("ceiling-set-above", volume = volume, level = level)),
                 None => said,
@@ -54,10 +66,10 @@ pub fn show(store: &dyn Store) -> R<String> {
     Ok(msg!("ceiling-list", list = list_and(&each), command = WATCH))
 }
 
-/// The ceiling kept for this room, on its own. A file that can't be read reads as none here: the loop that
-/// enforces ceilings says so, and this is only used to keep our own changes under it.
-pub fn standing(store: &dyn Store, uuid: &str) -> Option<i64> {
-    store.load_ceilings().ok().and_then(|l| ceiling::of(&l, uuid))
+/// The ceiling kept for this room, on its own. A file that can't be read is an error that says what to do
+/// (never "no ceiling"): what writes a volume under it must stop rather than guess.
+pub fn standing(store: &dyn Store, uuid: &str) -> R<Option<i64>> {
+    Ok(ceiling::of(&store.load_ceilings()?, uuid))
 }
 
 /// A sound that is about to be written, with the volume in it held under `limit`. Anything else is left alone.
@@ -69,19 +81,21 @@ pub fn cap_sound(sound: &mut Sound, limit: Option<i64>) {
     }
 }
 
-/// Look at one room, and lower it when it is above `limit`. The step is relative to where the volume is now, so a
-/// person who turned it down between our look and our step is never turned up. None when it was fine.
+/// Look at one room, and lower it to `limit` when it is above. The volume is set to the limit, not stepped down by what
+/// we saw: two of us (the window and a `ceiling watch`) that both saw 60 must not both take 20 off. The worst case
+/// is a person who turned it below the limit in the same few milliseconds, who gets the limit back, never less.
+/// None when it was fine.
 pub fn pull(sp: &dyn Speaker, room: &Player, limit: i64) -> R<Option<String>> {
     let was = sp.room_volume(room)?;
     if was <= limit {
         return Ok(None);
     }
-    let now = sp.step_room_volume(room, limit - was)?;
+    sp.set_room_volume(room, limit)?;
     let name = clean_text(&room.room);
-    if now > limit {
+    if sp.room_volume(room)? > limit {
         return Err(msg!("ceiling-not-taken", room = name.as_str(), level = limit).into());
     }
-    Ok(Some(msg!("ceiling-pulled", room = name.as_str(), from = was, to = now)))
+    Ok(Some(msg!("ceiling-pulled", room = name.as_str(), from = was, to = limit)))
 }
 
 /// Keeps the ceilings, a look at a time, and says a trouble once while it lasts.
@@ -178,10 +192,10 @@ mod tests {
     fn a_ceiling_is_kept_and_says_it_works_only_while_sonostune_runs() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 20);
-        let said = set(&sp, &store, Some(40)).unwrap();
+        let said = set(&sp, &store, Some(40), Via::Terminal).unwrap();
         assert!(said.contains("40") && said.contains("while sonostune is running") && said.contains("sonostune ceiling watch"), "{said}");
         assert!(!said.contains("comes down"), "20 is under 40: {said}");
-        assert_eq!(standing(&store, &sp.player().uuid), Some(40));
+        assert_eq!(standing(&store, &sp.player().uuid).unwrap(), Some(40));
         assert!(sp.writes().is_empty(), "setting a ceiling sends nothing to the speaker");
     }
 
@@ -189,7 +203,7 @@ mod tests {
     fn a_ceiling_under_the_volume_says_it_will_come_down_and_sends_nothing_yet() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 55);
-        let said = set(&sp, &store, Some(40)).unwrap();
+        let said = set(&sp, &store, Some(40), Via::Terminal).unwrap();
         assert!(said.contains("55") && said.contains("comes down to 40"), "{said}");
         assert_eq!(sp.state().volume, 55);
         assert!(sp.writes().is_empty());
@@ -199,12 +213,12 @@ mod tests {
     fn turning_it_off_changes_nothing_on_the_speaker() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 55);
-        set(&sp, &store, Some(40)).unwrap();
-        let said = set(&sp, &store, None).unwrap();
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
+        let said = set(&sp, &store, None, Via::Terminal).unwrap();
         assert!(said.contains("off") && said.contains("as it is"), "{said}");
-        assert_eq!((sp.state().volume, standing(&store, &sp.player().uuid)), (55, None));
+        assert_eq!((sp.state().volume, standing(&store, &sp.player().uuid).unwrap()), (55, None));
         assert!(sp.writes().is_empty() && sp.step_log().is_empty());
-        let again = set(&sp, &store, None).unwrap();
+        let again = set(&sp, &store, None, Via::Terminal).unwrap();
         assert!(again.contains("had no ceiling"), "{again}");
         assert!(Guard::default().look(&sp, &store, None).is_empty());
         assert_eq!(sp.state().volume, 55, "no ceiling, no pulling");
@@ -214,7 +228,7 @@ mod tests {
     fn a_ceiling_is_refused_when_the_file_cannot_be_read_so_nothing_is_overwritten() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         store.fail_ceiling_loads.store(true, Ordering::SeqCst);
-        assert!(set(&sp, &store, Some(40)).unwrap_err().to_string().contains("ceilings.txt"));
+        assert!(set(&sp, &store, Some(40), Via::Terminal).unwrap_err().to_string().contains("ceilings.txt"));
         assert!(show(&store).is_err());
     }
 
@@ -222,7 +236,7 @@ mod tests {
     fn a_speaker_that_gets_louder_by_itself_is_pulled_back_every_time() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 30);
-        set(&sp, &store, Some(40)).unwrap();
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
         let mut guard = Guard::default();
         assert!(guard.look(&sp, &store, None).is_empty(), "under the ceiling: left alone");
         assert_eq!(sp.state().volume, 30);
@@ -238,21 +252,41 @@ mod tests {
     }
 
     #[test]
-    fn it_never_raises_a_volume_and_never_sets_one() {
+    fn it_never_raises_a_volume_and_only_ever_sets_the_ceiling() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 10);
-        set(&sp, &store, Some(40)).unwrap();
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
         let mut guard = Guard::default();
         for quiet in [0, 1, 10, 39, 40] {
             sp.edit(|s| s.volume = quiet);
             guard.look(&sp, &store, None);
             assert_eq!(sp.state().volume, quiet, "{quiet} is under or at the ceiling");
         }
-        assert!(sp.step_log().is_empty() && sp.writes().is_empty(), "nothing was sent");
+        assert!(sp.writes().is_empty(), "nothing was sent for a volume under or at the ceiling");
         sp.edit(|s| s.volume = 60);
         guard.look(&sp, &store, None);
-        assert_eq!(sp.step_log(), [format!("room {} -20", sp.player().uuid)], "one relative step down, never a set");
+        assert_eq!(sp.values_written(Setting::Volume), [Value::Level(40)], "one set, to the ceiling and nothing else");
         assert!(sp.writes().iter().all(|w| *w == Setting::Volume), "only the volume was touched");
+    }
+
+    #[test]
+    fn a_volume_that_changes_between_the_read_and_the_write_ends_at_the_ceiling_not_below_it() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
+        // two guards on one room: both read 60, the other one gets there first and the volume is 40 when we write
+        sp.edit(|s| s.volume = 60);
+        sp.change_after_next_read(40);
+        Guard::default().look(&sp, &store, None);
+        assert_eq!(sp.state().volume, 40, "never 20");
+        // a person turns it down at the same moment: the worst case is the ceiling, never less
+        sp.edit(|s| s.volume = 60);
+        sp.change_after_next_read(25);
+        Guard::default().look(&sp, &store, None);
+        assert_eq!(sp.state().volume, 40);
+        // and two guards one after the other leave it where the first one put it
+        sp.edit(|s| s.volume = 90);
+        let (a, b) = (Guard::default().look(&sp, &store, None), Guard::default().look(&sp, &store, None));
+        assert_eq!((a.len(), b.len(), sp.state().volume), (1, 0, 40));
     }
 
     #[test]
@@ -309,7 +343,7 @@ mod tests {
     #[test]
     fn the_lower_of_the_room_ceiling_and_the_rule_ceiling_counts() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        set(&sp, &store, Some(40)).unwrap();
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
         for (rule, want) in [(Some(30), 30), (Some(60), 40), (None, 40)] {
             sp.edit(|s| s.volume = 90);
             Guard::default().look(&sp, &store, rule);
@@ -321,7 +355,7 @@ mod tests {
     fn a_speaker_that_does_not_come_down_is_said_with_what_to_do() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 90);
-        set(&sp, &store, Some(40)).unwrap();
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
         sp.fail_volume_of(&sp.player().uuid.clone());
         let said = Guard::default().look(&sp, &store, None);
         assert_eq!(sp.state().volume, 90);
@@ -332,7 +366,7 @@ mod tests {
     fn the_loop_keeps_looking_until_stopped_and_stopping_changes_nothing() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 90);
-        set(&sp, &store, Some(40)).unwrap();
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
         let stop = AtomicBool::new(false);
         let looks = AtomicUsize::new(0);
         let mut told: Vec<String> = Vec::new();
@@ -369,5 +403,24 @@ mod tests {
         store.save_ceilings(&list).unwrap();
         let said = show(&store).unwrap();
         assert!(said.contains("Kids at 25") && said.contains("Den at 50") && said.contains("while sonostune is running"), "{said}");
+    }
+
+    #[test]
+    fn a_ceiling_file_that_cannot_be_read_is_an_error_and_never_no_ceiling() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        set(&sp, &store, Some(40), Via::Terminal).unwrap();
+        assert_eq!(standing(&store, &sp.player().uuid).unwrap(), Some(40));
+        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+        let e = standing(&store, &sp.player().uuid).unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt"), "{e}");
+    }
+
+    #[test]
+    fn the_window_message_does_not_send_the_person_to_the_terminal() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 55);
+        let said = set(&sp, &store, Some(40), Via::Window).unwrap();
+        assert!(said.contains("window is open") && !said.contains("sonostune ceiling watch"), "{said}");
+        assert!(said.contains("comes down to 40"), "{said}");
     }
 }

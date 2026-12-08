@@ -481,11 +481,15 @@ fn the_volume_ceiling_says_everything_in_the_language() {
     in_language("xx", || {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 80);
-        let set = ceiling::set(&sp, &store, Some(40)).unwrap();
+        let set = ceiling::set(&sp, &store, Some(40), ceiling::Via::Terminal).unwrap();
         let pulled = Guard::default().look(&sp, &store, None);
-        let lines = [set, ceiling::show(&store).unwrap(), pulled[0].clone(), ceiling::set(&sp, &store, None).unwrap(), ceiling::set(&sp, &store, None).unwrap(), ceiling::show(&store).unwrap(), parse("loud").unwrap_err()];
+        let lines = [set, ceiling::show(&store).unwrap(), pulled[0].clone(), ceiling::set(&sp, &store, None, ceiling::Via::Window).unwrap(), ceiling::set(&sp, &store, None, ceiling::Via::Window).unwrap(), ceiling::show(&store).unwrap(), parse("loud").unwrap_err()];
         for line in lines {
             assert!(marked(&line), "not in the language: {line}");
         }
+        let window = ceiling::set(&sp, &store, Some(40), ceiling::Via::Window).unwrap();
+        assert!(marked(&window), "{window}");
+        let alarm = crate::app::alarms::add_under(&sp, &store, sp.player(), crate::domain::alarm::TimeOfDay { hour: 7, minute: 0 }, &crate::domain::alarm::Recurrence::Daily, 60, None).unwrap();
+        assert!(alarm.contains("xx: The alarm was asked for"), "{alarm}");
     });
 }

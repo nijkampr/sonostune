@@ -118,6 +118,8 @@ pub struct FakeSpeaker {
     group_log: Mutex<Vec<String>>,
     /// Setting the volume of these rooms (unit ids) fails.
     fail_room_volume: Mutex<Vec<String>>,
+    /// The volume the room has right after the next read of it (someone changed it in between).
+    after_read: Mutex<Option<i64>>,
     fail_group_volume: AtomicBool,
     /// How long a volume change takes, like a slow speaker.
     volume_delay: Mutex<Duration>,
@@ -269,6 +271,7 @@ impl FakeSpeaker {
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
             fail_room_volume: Mutex::new(Vec::new()),
+            after_read: Mutex::new(None),
             fail_group_volume: AtomicBool::new(false),
             volume_delay: Mutex::new(Duration::ZERO),
             volume_running: AtomicUsize::new(0),
@@ -417,6 +420,10 @@ impl FakeSpeaker {
     /// The group volume calls that were made, in order.
     pub fn group_log(&self) -> Vec<String> {
         self.group_log.lock().unwrap().clone()
+    }
+    /// Right after the next read of a room's volume, that room's volume becomes `to`: a change between a read and a write.
+    pub fn change_after_next_read(&self, to: i64) {
+        *self.after_read.lock().unwrap() = Some(to);
     }
     /// Setting this room's volume (from another room) fails.
     pub fn fail_volume_of(&self, uuid: &str) {
@@ -948,7 +955,11 @@ impl Speaker for FakeSpeaker {
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetVolume failed (HTTP 500)".into());
         }
-        Ok(self.volume_of(&room.uuid))
+        let seen = self.volume_of(&room.uuid);
+        if let Some(to) = self.after_read.lock().unwrap().take() {
+            self.put_volume(&room.uuid, to);
+        }
+        Ok(seen)
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
         let _running = self.running();

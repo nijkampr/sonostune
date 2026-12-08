@@ -477,7 +477,7 @@ impl Store for FileStore {
             return Err(cant(&msg!("store-reason-too-big")).into());
         }
         match fs::read_to_string(&path) {
-            Ok(t) => Ok(ceiling::from_text(&t)),
+            Ok(t) => ceiling::from_text(&t).map_err(|line| msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(cant(&e.to_string()).into()),
         }
@@ -1056,8 +1056,11 @@ mod tests {
         fs::write(store.dir().unwrap().join("ceilings.txt"), vec![b'x'; 70 * 1024]).unwrap();
         let e = store.load_ceilings().unwrap_err().to_string();
         assert!(e.contains("ceilings.txt") && e.contains("too big") && e.contains("Delete that file"), "{e}");
-        fs::write(store.dir().unwrap().join("ceilings.txt"), "garbage\n").unwrap();
-        assert!(store.load_ceilings().unwrap().is_empty(), "a line that makes no sense reads as no ceiling");
+        for bad in ["garbage\n", "0\tRINCON_1\tKids\n", "101\tRINCON_1\tKids\n"] {
+            fs::write(store.dir().unwrap().join("ceilings.txt"), format!("30\tRINCON_2\tDen\n{bad}")).unwrap();
+            let e = store.load_ceilings().unwrap_err().to_string();
+            assert!(e.contains("Line 2") && e.contains("ceilings.txt") && e.contains("delete the file"), "{bad:?}: {e}");
+        }
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 

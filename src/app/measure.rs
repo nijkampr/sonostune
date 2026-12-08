@@ -158,7 +158,7 @@ pub fn measure(
     let before = sp.read()?;
     let room = &sp.player().room;
     // a measurement raises the volume to its own level: never above the room's ceiling, and said before any noise
-    if let Some(ceiling) = super::ceiling::standing(notes, &sp.player().uuid) {
+    if let Some(ceiling) = super::ceiling::standing(notes, &sp.player().uuid)? {
         let volume = measurement_volume(o.vol, before.volume);
         if volume > ceiling {
             return Err(msg!("measure-over-ceiling", room = clean_text(room), ceiling = ceiling, volume = volume, command = "sonostune ceiling off").into());
@@ -623,6 +623,18 @@ mod tests {
         assert!(e.contains("ceiling for Fake Room is 20") && e.contains("needs 30") && e.contains("sonostune ceiling off") && e.contains("Nothing was played"), "{e}");
         assert_untouched(&sp, &store, &uri);
         assert_eq!(sp.state().volume, 30, "the volume was never raised");
+    }
+
+    #[test]
+    fn a_measurement_is_refused_when_the_ceilings_cannot_be_read() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let uri = sp.media().unwrap().uri;
+        sp.edit(|s| s.volume = 30);
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut mic = mic;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt"), "{e}");
+        assert_untouched(&sp, &store, &uri);
     }
 
     #[test]
