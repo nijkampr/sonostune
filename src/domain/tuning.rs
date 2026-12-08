@@ -383,7 +383,7 @@ pub fn iso(unix: u64) -> String {
 }
 
 /// (year, month, day, hour, minute, second) of a time since 1970, UTC.
-fn civil(unix: u64) -> (i64, i64, i64, i64, i64, i64) {
+pub(crate) fn civil(unix: u64) -> (i64, i64, i64, i64, i64, i64) {
     let days = (unix / 86_400) as i64;
     let rem = (unix % 86_400) as i64;
     let z = days + 719_468;
