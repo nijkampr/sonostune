@@ -272,8 +272,14 @@ pub mod tests {
         }
         let messages: Vec<String> = messages.into_iter().filter(|m| !m.is_empty()).map(|m| m.join("\n")).collect();
         assert!(messages.len() > 400, "only {} messages found", messages.len());
+        // a message made only of other messages ({ some-id } and nothing else) is marked through them
+        let only_references = |m: &str| {
+            let body = m.split_once('=').map_or("", |(_, b)| b);
+            let mut tokens = body.split_whitespace().peekable();
+            tokens.peek().is_some() && tokens.all(|t| t == "{" || t == "}" || t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        };
         for m in messages {
-            assert!(m.contains("xx: "), "not marked in the made-up language: {m}");
+            assert!(m.contains("xx: ") || only_references(&m), "not marked in the made-up language: {m}");
         }
     }
 

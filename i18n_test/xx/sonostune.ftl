@@ -488,8 +488,14 @@ window-measuring = xx: measuring, { $elapsed } of about { $total } s: { $log }
 window-measure-stage-noise = xx: playing noise, { $n } of { $total }
 # Said while a measurement listens to the quiet room, before any noise.
 window-measure-stage-quiet = xx: listening to the quiet room
+# Said while a measurement works out the result, after the noise.
+window-measure-stage-analysing = xx: working out the result
+# Said while a measurement puts the volume, the setting and what played back, however it ended.
+window-measure-stage-putting-back = xx: putting your settings back
 # The header over a part that is folded away until someone opens it.
 window-details = xx: details
+# The hint over the head of a part that folds away. Pressing the head opens it or closes it.
+window-fold-tip = xx: Opens or closes this part.
 window-measure-stop = xx: stop
 window-measure-stop-tip = xx: Stops the noise and puts everything back.
 window-measure-start = xx: measure the room
@@ -2240,13 +2246,8 @@ spectrum-header = xx: spectrum of { $file }: { $rate } Hz, the first { $secs } s
 ## The command line
 
 # Said when nothing answers on the network. The lines that start with { "  * " } are a list: keep each as its own line. { "  * " } is a bullet with two spaces before it.
-connect-none-found = xx: We could not find a Sonos speaker on this network.
-    { "  * " }Is the speaker plugged in and on?
-    { "  * " }Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
-    { "  * " }Does sonostune have permission to look around your network? On a Mac, this is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
-    { "  * " }Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall (with ufw: sudo ufw allow from 192.168.1.0/24, using your own network).
-    { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System.
-    Then try again.
+connect-none-found = { connect-none-found-short }
+    { connect-none-found-details }
 
 # The short sentence the window shows when nothing answers on the network. The checklist is behind a "details" header.
 connect-none-found-short = xx: We could not find a Sonos speaker on this network.
@@ -2942,19 +2943,19 @@ check-hint-network = { "  * " }xx: Is this computer on the same Wi-Fi or cable n
 check-hint-mac = { "  * " }xx: On a Mac, does sonostune have permission to look around your network? This is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
 check-hint-firewall = { "  * " }xx: Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
 # { $command } is a command to type. Keep it exactly as it is.
-check-hint-address = { "  * " }xx: Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In a terminal, run { $command }. In the window, choose Back and type the address in the box under the problem.
+check-hint-address = { "  * " }xx: Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In a terminal, run { $command }. In the window, choose "back" and type the address in the box under the problem.
 
 # The title of the window page that shows the report.
 window-check-title = xx: Check my system
 window-check-working = xx: Looking at your speakers. This takes a few seconds.
-window-check-hint = xx: This is what would be copied. Nothing leaves this computer until you choose Copy report.
+window-check-hint = xx: This is what would be copied. Nothing leaves this computer until you choose "copy report".
 window-check-copy = xx: copy report
 window-check-copied = xx: Copied. Paste it where you are asking for help.
 window-check-back = xx: back
 window-check-open = xx: check my system
 window-check-open-tip = xx: See what sonostune can find, and copy a report to ask for help.
 # Shown when the check could not finish, for example because its thread stopped.
-window-check-failed = xx: The check did not finish. Choose Back, then try Check my system again.
+window-check-failed = xx: The check did not finish. Choose "back", then try "check my system" again.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-check-tip = xx: Not sure what is wrong? Run { $command } to see what we tried. It makes a report you can copy, with no account details or full addresses in it.
@@ -3220,7 +3221,7 @@ store-paused-cant-read = xx: can't read { $file } ({ $why }). Resume can't tell 
 window-pause-everywhere = xx: pause everywhere
 window-pause-everywhere-tip = xx: Pauses every room that is playing. Rooms that play the TV are left alone.
 window-resume-everywhere = xx: resume what I paused
-window-resume-everywhere-tip = xx: Starts again the rooms that Pause everywhere paused. A room you started or changed since is left alone.
+window-resume-everywhere-tip = xx: Starts again the rooms that "pause everywhere" paused. A room you started or changed since is left alone.
 
 everywhere-some-failed-resume = xx: Not every room was started again. Check the rooms named above, then run it again.
 
@@ -3594,7 +3595,7 @@ window-history-empty-off = xx: The history is off. Switch it on above, and what 
 window-history-empty-on = xx: Nothing has been kept yet. What plays while this window is open is kept here.
 window-history-no-match = xx: Nothing matches. Try fewer words.
 # { $shown } and { $total } are numbers.
-window-history-more = xx: Showing the newest { $shown } of { $total }. Search to narrow it down.
+window-history-more = xx: Showing the newest { $shown } of { $total }. Use "search" to narrow it down.
 window-history-clear = xx: empty the history
 window-history-clear-sure = xx: Empty it for good?
 window-history-clear-yes = xx: yes, empty it

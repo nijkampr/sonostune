@@ -207,7 +207,10 @@ fn fold_row(ui: &mut egui::Ui, key: &str, title: &str, right: Option<RichText>) 
     ui.horizontal(|ui| {
         let (rect, arrow) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
         egui::collapsing_header::paint_default_icon(ui, if open { 1.0 } else { 0.0 }, &arrow.clone().with_new_rect(rect));
-        let name = ui.add(egui::Label::new(mono(title)).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let name = ui
+            .add(egui::Label::new(mono(title)).sense(egui::Sense::click()))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::i18n::msg!("window-fold-tip"));
         flip = arrow.clicked() || name.clicked();
         if let Some(r) = right {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -266,9 +269,15 @@ mod tests {
     #[test]
     fn a_folded_line_has_its_own_state_too() {
         let ctx = egui::Context::default();
-        let mut line = None;
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| line = Some(folded_line(ui, "share", "title")));
-        out.textures_delta.clear();
-        assert_eq!(line, Some(false));
+        let line = |key: &str| {
+            let mut open = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| open = Some(folded_line(ui, key, "title")));
+            out.textures_delta.clear();
+            open.unwrap()
+        };
+        assert!(!line("share") && !line("tag"), "closed until someone opens it");
+        set_open(&ctx, "share", true);
+        assert!(line("share"));
+        assert!(!line("tag"), "the other line stays closed");
     }
 }

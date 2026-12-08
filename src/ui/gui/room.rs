@@ -164,6 +164,8 @@ fn stage_words(s: Stage) -> String {
     match s {
         Stage::Quiet => msg!("window-measure-stage-quiet"),
         Stage::Noise { n, total } => msg!("window-measure-stage-noise", n = n, total = total),
+        Stage::Analysing => msg!("window-measure-stage-analysing"),
+        Stage::PuttingBack => msg!("window-measure-stage-putting-back"),
     }
 }
 
@@ -956,6 +958,8 @@ mod tests {
     fn a_running_measurement_says_where_it_is_in_plain_words() {
         assert_eq!(stage_words(Stage::Quiet), "listening to the quiet room");
         assert_eq!(stage_words(Stage::Noise { n: 2, total: 6 }), "playing noise, 2 of 6");
+        assert_eq!(stage_words(Stage::Analysing), "working out the result");
+        assert_eq!(stage_words(Stage::PuttingBack), "putting your settings back");
         in_language("xx", || {
             assert_eq!(stage_words(Stage::Quiet), "xx: listening to the quiet room");
             assert_eq!(stage_words(Stage::Noise { n: 2, total: 6 }), "xx: playing noise, 2 of 6");

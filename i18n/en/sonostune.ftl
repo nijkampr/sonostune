@@ -487,8 +487,14 @@ window-measuring = measuring, { $elapsed } of about { $total } s: { $log }
 window-measure-stage-noise = playing noise, { $n } of { $total }
 # Said while a measurement listens to the quiet room, before any noise.
 window-measure-stage-quiet = listening to the quiet room
+# Said while a measurement works out the result, after the noise.
+window-measure-stage-analysing = working out the result
+# Said while a measurement puts the volume, the setting and what played back, however it ended.
+window-measure-stage-putting-back = putting your settings back
 # The header over a part that is folded away until someone opens it.
 window-details = details
+# The hint over the head of a part that folds away. Pressing the head opens it or closes it.
+window-fold-tip = Opens or closes this part.
 window-measure-stop = stop
 window-measure-stop-tip = Stops the noise and puts everything back.
 window-measure-start = measure the room
@@ -2936,19 +2942,19 @@ check-hint-network = { "  * " }Is this computer on the same Wi-Fi or cable netwo
 check-hint-mac = { "  * " }On a Mac, does sonostune have permission to look around your network? This is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
 check-hint-firewall = { "  * " }Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
 # { $command } is a command to type. Keep it exactly as it is.
-check-hint-address = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In a terminal, run { $command }. In the window, choose Back and type the address in the box under the problem.
+check-hint-address = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In a terminal, run { $command }. In the window, choose "back" and type the address in the box under the problem.
 
 # The title of the window page that shows the report.
 window-check-title = Check my system
 window-check-working = Looking at your speakers. This takes a few seconds.
-window-check-hint = This is what would be copied. Nothing leaves this computer until you choose Copy report.
+window-check-hint = This is what would be copied. Nothing leaves this computer until you choose "copy report".
 window-check-copy = copy report
 window-check-copied = Copied. Paste it where you are asking for help.
 window-check-back = back
 window-check-open = check my system
 window-check-open-tip = See what sonostune can find, and copy a report to ask for help.
 # Shown when the check could not finish, for example because its thread stopped.
-window-check-failed = The check did not finish. Choose Back, then try Check my system again.
+window-check-failed = The check did not finish. Choose "back", then try "check my system" again.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-check-tip = Not sure what is wrong? Run { $command } to see what we tried. It makes a report you can copy, with no account details or full addresses in it.
@@ -3214,7 +3220,7 @@ store-paused-cant-read = can't read { $file } ({ $why }). Resume can't tell whic
 window-pause-everywhere = pause everywhere
 window-pause-everywhere-tip = Pauses every room that is playing. Rooms that play the TV are left alone.
 window-resume-everywhere = resume what I paused
-window-resume-everywhere-tip = Starts again the rooms that Pause everywhere paused. A room you started or changed since is left alone.
+window-resume-everywhere-tip = Starts again the rooms that "pause everywhere" paused. A room you started or changed since is left alone.
 
 everywhere-some-failed-resume = Not every room was started again. Check the rooms named above, then run it again.
 
@@ -3589,7 +3595,7 @@ window-history-empty-off = The history is off. Switch it on above, and what play
 window-history-empty-on = Nothing has been kept yet. What plays while this window is open is kept here.
 window-history-no-match = Nothing matches. Try fewer words.
 # { $shown } and { $total } are numbers.
-window-history-more = Showing the newest { $shown } of { $total }. Search to narrow it down.
+window-history-more = Showing the newest { $shown } of { $total }. Use "search" to narrow it down.
 window-history-clear = empty the history
 window-history-clear-sure = Empty it for good?
 window-history-clear-yes = yes, empty it

@@ -157,6 +157,10 @@ pub enum Stage {
     Quiet,
     /// Playing noise: pass `n` of `total`.
     Noise { n: usize, total: usize },
+    /// The passes are done and the result is being worked out.
+    Analysing,
+    /// The speaker is being put back, whichever way the run ended.
+    PuttingBack,
 }
 
 /// Run the whole measurement and save the result. `open_mic` is called once
@@ -294,6 +298,7 @@ pub fn measure_staged(
         c
     });
 
+    stage(Stage::PuttingBack);
     // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
     let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
@@ -503,6 +508,7 @@ fn run(
     drop(served);
     let _ = sp.stop();
 
+    stage(Stage::Analysing);
     let bands = analyze(&on, &off, &floor, mic.rate());
     let offset_db = offset_of(&bands);
     let when = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -606,14 +612,14 @@ mod tests {
         measure_staged(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string()), &mut |s| stages.push(s)).unwrap();
         // two pairs: four passes, after the quiet room
         let noise = |n| Stage::Noise { n, total: 4 };
-        assert_eq!(stages, vec![Stage::Quiet, noise(1), noise(2), noise(3), noise(4)]);
+        assert_eq!(stages, vec![Stage::Quiet, noise(1), noise(2), noise(3), noise(4), Stage::Analysing, Stage::PuttingBack]);
         assert!(lines.iter().any(|l| l.contains("dBFS")), "the command line still gets its numbers");
         // a run that is stopped before the first pass says only that it listened
         let cancel = AtomicBool::new(false);
         let mut seen = Vec::new();
         let e = measure_staged(&sp, &host, &store, &mut mic, &quick(), &cancel, &mut |_| cancel.store(true, Ordering::SeqCst), &mut |s| seen.push(s)).unwrap_err();
         assert!(!e.to_string().is_empty());
-        assert!(seen.iter().all(|s| *s == Stage::Quiet), "{seen:?}");
+        assert_eq!(seen, vec![Stage::Quiet, Stage::PuttingBack], "listened once, then went straight to putting back");
     }
 
     #[test]
