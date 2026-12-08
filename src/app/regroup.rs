@@ -123,7 +123,27 @@ pub fn join_hint(mine: &str, layout: &Layout) -> String {
 
 /// The command that makes `room` join `other`.
 fn join_command(room: &str, other: &str) -> String {
-    format!("sonostune --room \"{room}\" group \"{other}\"")
+    format!("sonostune --room {} group {}", shell_word(room), shell_word(other))
+}
+
+/// A room name as one word of a command a person pastes. On Mac and Linux that is single quotes, in which a shell
+/// reads nothing but the closing quote as more than text: each ' becomes '\'' . On Windows single quotes mean
+/// nothing to cmd.exe, so it is double quotes there, with each " escaped the way the program reads its own
+/// command line. PowerShell would still read $ and ` inside them: room names with those need typing by hand.
+pub fn shell_word(name: &str) -> String {
+    if cfg!(windows) {
+        double_quoted(name)
+    } else {
+        single_quoted(name)
+    }
+}
+
+fn single_quoted(name: &str) -> String {
+    format!("'{}'", name.replace('\'', "'\\''"))
+}
+
+fn double_quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\\\""))
 }
 
 #[cfg(test)]
@@ -136,10 +156,22 @@ mod tests {
     }
 
     #[test]
+    fn a_room_name_is_one_word_that_a_shell_reads_as_text() {
+        assert_eq!(single_quoted("Living Room"), "'Living Room'");
+        assert_eq!(single_quoted("Tom's Den"), r"'Tom'\''s Den'");
+        assert_eq!(single_quoted(r#"The "Den" $HOME! `x` \"#), r#"'The "Den" $HOME! `x` \'"#, "inside single quotes only ' is special");
+        assert_eq!(single_quoted("''"), r"''\'''\'''");
+        assert_eq!(double_quoted("Living Room"), "\"Living Room\"");
+        assert_eq!(double_quoted(r#"The "Den""#), r#""The \"Den\"""#);
+        assert_eq!(double_quoted("Tom's Den!"), "\"Tom's Den!\"");
+        assert_eq!(shell_word("Den"), if cfg!(windows) { "\"Den\"" } else { "'Den'" });
+    }
+
+    #[test]
     fn a_room_that_followed_is_told_to_join_its_coordinator() {
         // Office followed Kitchen, and Kitchen is the coordinator: not the first room named, not a mate
         let hint = join_hint("Office", &Layout::Follows(p("Kitchen", "RINCON_K")));
-        assert_eq!(hint, "To join again, run: sonostune --room \"Office\" group \"Kitchen\"");
+        assert_eq!(hint, format!("To join again, run: sonostune --room {} group {}", shell_word("Office"), shell_word("Kitchen")));
     }
 
     #[test]
@@ -147,7 +179,7 @@ mod tests {
         let hint = join_hint("Living Room", &Layout::Leads(vec![p("Kitchen", "RINCON_K"), p("Office", "RINCON_O")]));
         assert_eq!(
             hint,
-            "To join again, run: sonostune --room \"Kitchen\" group \"Living Room\" and sonostune --room \"Office\" group \"Living Room\""
+            format!("To join again, run: sonostune --room {k} group {l} and sonostune --room {o} group {l}", k = shell_word("Kitchen"), l = shell_word("Living Room"), o = shell_word("Office"))
         );
     }
 }

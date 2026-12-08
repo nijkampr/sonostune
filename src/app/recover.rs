@@ -101,16 +101,11 @@ fn stuck(store: &dyn Store, uuid: &str, room: &str, what_happened: Vec<String>) 
 /// How to get out of a note that keeps the room stuck. Deleting the file comes first: it works when the speaker is off.
 /// The command is made here and handed to the message as it is: a translation can't change it.
 fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
-    let command = format!("sonostune recover --forget --room \"{}\"", in_double_quotes(room));
+    let command = format!("sonostune recover --forget --room {}", super::regroup::shell_word(room));
     match store.note_file(uuid) {
         Some(file) => msg!("recover-way-out-file", file = file, command = command),
         None => msg!("recover-way-out-command", command = command),
     }
-}
-
-/// A room name for inside double quotes in a command a person pastes: what a shell would read as more than text is escaped.
-pub(super) fn in_double_quotes(name: &str) -> String {
-    name.chars().flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`' | '!') { vec!['\\', c] } else { vec![c] }).collect()
 }
 
 /// Take the note away. When that fails, a sentence that says so and where the file is, never "removed".
@@ -538,13 +533,15 @@ mod tests {
         let Recovery::Pending(unread) = recover_locked(&sp, &store) else { panic!() };
         for m in [unreachable, not_back, unread] {
             assert!(m.starts_with("The speaker is not back yet."), "{m}");
-            let file = format!("delete memory/notes/{ME}.json. That works even when the speaker is off. Or run: sonostune recover --forget --room \"Fake Room\"");
+            let file = format!("delete memory/notes/{ME}.json. That works even when the speaker is off. Or run: sonostune recover --forget --room {}", crate::app::regroup::shell_word("Fake Room"));
             assert!(m.contains(&file), "the file first, then the command with the room: {m}");
         }
     }
 
     /// The command a person pastes, and the made-up language's version of every message a run can end with.
-    const HINT: &str = "sonostune recover --forget --room \"Fake Room\"";
+    fn hint() -> String {
+        format!("sonostune recover --forget --room {}", crate::app::regroup::shell_word("Fake Room"))
+    }
 
     #[test]
     fn the_way_out_has_no_invisible_marks_so_a_pasted_command_matches_the_room() {
@@ -552,14 +549,14 @@ mod tests {
         store.save_note(&auto_note()).unwrap();
         sp.fail_reads(true);
         let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
-        assert!(m.contains(HINT), "{m}");
+        assert!(m.contains(&hint()), "{m}");
         assert!(!m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
         // the same for a room whose name needs escaping, and for the lock message
         let (sp, store) = (FakeSpeaker::with_room(r#"The "Den""#), MemStore::default());
         store.save_note(&auto_note()).unwrap();
         store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
         let Looked::LockFailed(m) = recover(&sp, &store) else { panic!() };
-        assert!(m.contains(r#"sonostune recover --forget --room "The \"Den\"""#) && !m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
+        assert!(m.contains(&format!("sonostune recover --forget --room {}", crate::app::regroup::shell_word(r#"The "Den""#))) && !m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
     }
 
     #[test]
@@ -586,7 +583,7 @@ mod tests {
             sp.fail_reads(true);
             let Looked::Stuck(m) = recover(&sp, &store) else { panic!("still stuck, whatever the words are") };
             assert!(m.starts_with("xx: The speaker is not back yet. xx: A run for Fake Room ended halfway"), "{m}");
-            assert!(m.contains(HINT) && m.contains("xx: To skip the put-back, delete "), "the command is made by the program: {m}");
+            assert!(m.contains(&hint()) && m.contains("xx: To skip the put-back, delete "), "the command is made by the program: {m}");
             assert!(!m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
             assert_eq!(store.note_count(), 1);
             // put back, and told so
@@ -645,7 +642,7 @@ mod tests {
         store.save_note(&auto_note()).unwrap();
         store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
         let Looked::LockFailed(m) = recover(&sp, &store) else { panic!("should be a lock failure") };
-        assert!(m.contains("couldn't take the room's lock") && m.contains(&format!("memory/notes/{ME}.json")) && m.contains("--forget --room \"Fake Room\""), "{m}");
+        assert!(m.contains("couldn't take the room's lock") && m.contains(&format!("memory/notes/{ME}.json")) && m.contains(&format!("--forget --room {}", crate::app::regroup::shell_word("Fake Room"))), "{m}");
         assert!(sp.writes().is_empty());
         assert_eq!(store.note_count(), 1);
         store.fail_locks.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -682,16 +679,22 @@ mod tests {
 
 
     #[test]
-    fn a_room_name_with_quotes_makes_a_command_that_still_works() {
-        assert_eq!(in_double_quotes("Living Room"), "Living Room");
-        assert_eq!(in_double_quotes(r#"Tom's "Den""#), r#"Tom's \"Den\""#);
-        assert_eq!(in_double_quotes(r"a\b $HOME"), r"a\\b \$HOME");
-        assert_eq!(in_double_quotes("Den!"), r"Den\!");
-        let (sp, store) = (FakeSpeaker::with_room(r#"The "Den""#), MemStore::default());
-        store.save_note(&auto_note()).unwrap();
-        sp.fail_reads(true);
-        let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
-        assert!(m.contains(r#"sonostune recover --forget --room "The \"Den\"""#), "{m}");
+    fn a_room_name_with_odd_characters_makes_a_recover_command_that_still_works() {
+        use crate::app::regroup::shell_word;
+        for name in ["Living Room", "Tom's Den", "Den!", "Costs $5", r#"The "Den""#, "a`b\\c"] {
+            let (sp, store) = (FakeSpeaker::with_room(name), MemStore::default());
+            store.save_note(&auto_note()).unwrap();
+            sp.fail_reads(true);
+            let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
+            assert!(m.contains(&format!("sonostune recover --forget --room {}", shell_word(name))), "{name}: {m}");
+        }
+        if !cfg!(windows) {
+            let (sp, store) = (FakeSpeaker::with_room("Tom's Den!"), MemStore::default());
+            store.save_note(&auto_note()).unwrap();
+            sp.fail_reads(true);
+            let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
+            assert!(m.contains(r"--room 'Tom'\''s Den!'"), "{m}");
+        }
     }
 
 }

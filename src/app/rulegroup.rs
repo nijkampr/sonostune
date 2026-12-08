@@ -187,9 +187,9 @@ fn names_of(ps: &[Player]) -> Vec<String> {
     ps.iter().map(|p| clean_text(&p.room)).collect()
 }
 
-/// A room name in double quotes, safe to paste into a shell.
+/// A room name as one word of a command to paste.
 fn quoted(name: &str) -> String {
-    format!("\"{}\"", super::recover::in_double_quotes(&clean_text(name)))
+    regroup::shell_word(&clean_text(name))
 }
 
 /// The commands that put what this job changed back by hand.
@@ -479,7 +479,7 @@ mod tests {
         auto.tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap();
         sp.fail_group_change(true);
         let said = auto.finish(&sp, &store).unwrap();
-        assert!(said.contains("Couldn't put the group back for Fake Room") && said.contains("sonostune --room \"Fake Room\" ungroup"), "{said}");
+        assert!(said.contains("Couldn't put the group back for Fake Room") && said.contains(&format!("sonostune --room {} ungroup", regroup::shell_word("Fake Room"))), "{said}");
         assert_eq!(store.note_count(), 1, "what is left stays in the note");
         sp.fail_group_change(false);
         let said = said_by(recover::recover_locked(&sp, &store));
@@ -629,7 +629,7 @@ mod tests {
         drop(auto);
         sp.nobody_answers();
         let said = said_by(recover::recover_locked(&sp, &store));
-        assert!(said.contains("nothing answered at Kitchen's old address") && said.contains("sonostune --room \"Kitchen\" ungroup"), "{said}");
+        assert!(said.contains("nothing answered at Kitchen's old address") && said.contains(&format!("sonostune --room {} ungroup", regroup::shell_word("Kitchen"))), "{said}");
         assert_eq!(sp.changes(), [format!("{KITCHEN} joins {ME}")], "nothing was moved on a guess");
     }
 
@@ -798,10 +798,17 @@ mod tests {
 
     #[test]
     fn the_hint_for_a_room_with_odd_characters_is_safe_to_paste() {
-        let g = GroupJob { was: None, joined: true, moved: vec![Moved { room: room("Tom's \"Den\" $HOME", "RINCON_T"), back: None }], ours: Vec::new() };
         let sp = FakeSpeaker::new();
-        let hint = by_hand(&sp, &g);
-        assert!(hint.contains(r#"--room "Tom's \"Den\" \$HOME" ungroup"#), "{hint}");
+        for name in ["Living Room", "Tom's Den", "Den!", "Costs $5", r#"The "Den""#] {
+            let g = GroupJob { was: None, joined: true, moved: vec![Moved { room: room(name, "RINCON_T"), back: None }], ours: Vec::new() };
+            let hint = by_hand(&sp, &g);
+            assert!(hint.contains(&format!("--room {} ungroup", regroup::shell_word(name))), "{name}: {hint}");
+        }
+        if !cfg!(windows) {
+            let g = GroupJob { was: None, joined: true, moved: vec![Moved { room: room("Tom's \"Den\" $HOME!", "RINCON_T"), back: Some(room("It's", "RINCON_I")) }], ours: Vec::new() };
+            let hint = by_hand(&sp, &g);
+            assert!(hint.contains(r#"--room 'Tom'\''s "Den" $HOME!' group 'It'\''s'"#), "{hint}");
+        }
     }
 
     /// Grouped at 0, alone from `alone_at`, the TV rule comes in at `tv_at`, and ends. What the room did.

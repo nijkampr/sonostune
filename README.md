@@ -248,7 +248,507 @@ If a note is still there, the last run ended halfway. Then:
 - **The note stays when we can't finish.** That is when it can't be read right now, the speaker can't be reached or something can't be put back. The message starts with "The speaker is not back yet" (the window shows it as a problem), and we try again at the next start. Nothing new starts for that room until the old note is dealt with.
 - **If another sonostune is using the room,** its note is left alone, and `sonostune recover` says so.
 
-**To skip the put-back,** delete the file the message names (`notes/<room id>.json` in your settings folder). That works even when the speaker is off. Or run `sonostune recover --forget --room "Living Room"`, which removes the note, says what it held and leaves the speaker as it is. `sonostune recover` alone looks for the note now and says where things stand. If your computer has no settings folder, no note is kept and we say so; everything is still put back when sonostune ends by itself.
+**To skip the put-back,** delete the file the message names (`notes/<room id>.json` in your settings folder). That works even when the speaker is off. Or run `sonostune recover --forget --room "Living Room"`, which removes the note, says what it held and leaves the speaker as it is. On Mac and Linux the room name in these commands is in single quotes, so a name with a `!`, a `<p align="center"><img src="docs/hero.svg" alt="sonostune: tune a Sonos speaker from your computer, and see what Trueplay changed in your room" width="880"></p>
+
+sonostune is a small Sonos client for your computer. It talks to the speaker directly on your own network, with no account, no cloud and no app store. You get one program with a window and a command line.
+
+What it does:
+
+- **Every sound setting** the speaker has. Settings for hardware you don't have stay hidden: if there is no sub, we hide the sub slider. The full list:
+  - volume, bass, treble and loudness
+  - sub level, surround level, and height level (the up-firing speakers for Dolby Atmos)
+  - night sound and speech enhancement
+  - home theatre extras: surround speakers on or off, ambient or full surround for music, the surround level for music, the TV delay (dialog sync), and the sub crossover on a Sonos Amp. Each one shows only when the speaker has it and gives a value Sonos allows. Sub polarity and the rear delays are not here: we looked in the SoCo project, which lists the Sonos settings, and found no names or ranges for them, and a wrong guess could leave a speaker sounding wrong
+  - the status light and the button lock
+  - Trueplay on or off
+  - the volume the speaker jumps to when the TV turns on
+- **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step. A volume change to a group of rooms keeps how loud every room was, and undo puts them all back.
+- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
+- **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this.
+- **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
+- **Play a file from this computer** on the speaker. It starts quickly because we serve it the way Sonos likes it.
+
+sonostune is not made by or affiliated with Sonos. Sonos and Trueplay are trademarks of Sonos, Inc.
+
+---
+
+## Getting it
+
+Download the file for your computer from the [latest release](https://github.com/nijkampr/sonostune/releases/latest).
+
+**Mac** (`sonostune-macos.zip`, for both Apple Silicon and Intel Macs):
+
+1. Open the zip and drag **sonostune** into your **Applications** folder.
+2. Open it. We don't pay Apple to sign the app yet, so the first time macOS says it can't check it. Click **Done**, then go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to sonostune. You only do this once.
+3. macOS asks whether sonostune may find devices on your local network. Click **Allow**, or we can't find your speakers.
+
+**Windows** (`sonostune-windows.zip`): unzip it and double-click `sonostune.exe`. If Windows SmartScreen warns about an unknown app, click **More info**, then **Run anyway**. A black console window opens next to the app; leave it open, it closes with the app.
+
+**Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`. It needs a few system libraries that most desktops already have. If it won't start, install them. On Debian and Ubuntu:
+
+```bash
+sudo apt install libasound2 libgtk-3-0 libxkbcommon0
+```
+
+**Firewall.** Playing a file from your computer, live updates and some other things need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. On Windows the question pops up the first time, in a Windows Defender Firewall window: tick **Private networks** and click **Allow access**. On a Mac, open **System Settings > Network > Firewall**, click **Options**, and make sure sonostune is on the list with **Allow incoming connections**. On Linux with `ufw` or another firewall, allow incoming connections from your home network. If a file starts and then the speaker stays quiet, the firewall is the first thing to check.
+
+### Checking your download
+
+**Why the downloads are safe to run.** Every file on a release page is built by GitHub from the released code, not on someone's computer. GitHub signs a proof of that for each file, and the release lists a fingerprint for each one. The two checks below let you confirm that what you downloaded is that file, whole and untouched. The Mac app is only signed ad hoc, which is why the first start asks you to confirm it.
+
+From 0.2.0 on, every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. This check needs the [GitHub command line](https://cli.github.com) (`gh`), installed and signed in (run `gh auth login` once). Use your own file's name in this command:
+
+`gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune`
+
+To check the fingerprint yourself, run this in the folder with the download, and compare the result with that file's line in `SHA256SUMS.txt`. The two must be the same.
+
+- **Mac and Linux:** `shasum -a 256 sonostune-linux-x86_64.tar.gz`
+- **Windows** (PowerShell): `Get-FileHash sonostune-windows.zip`
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the release page shows the same notes for that version.
+
+### Building it yourself
+
+If you'd rather build it, or your computer isn't covered above, you need a terminal and about ten minutes for the first build.
+
+1. Install Rust from [rustup.rs](https://rustup.rs). It explains each step as it goes. On Windows it also asks for the Visual Studio C++ build tools; say yes. Close and reopen the terminal afterwards.
+2. On this page, choose **Code > Download ZIP**, unzip it, and open a terminal in the unzipped folder.
+3. Run this and wait until it finishes. Lots of scrolling text is normal.
+
+```bash
+cargo install --path .
+```
+
+That puts the `sonostune` command on your computer. Type `sonostune` and press Enter to open the window.
+
+**On Linux** a few more system packages are needed first (these are the ones for building; the list for just running it is under [Getting it](#getting-it)). On Debian and Ubuntu:
+
+```bash
+sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
+```
+
+---
+
+## First run
+
+Open sonostune. We look for Sonos speakers on your network, which takes a few seconds, and then:
+
+- **one room found:** the window opens straight on that speaker.
+- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later. Press **pin** next to a room to put it at the top of that list.
+- **nothing found:** we say what to check, and you can type the speaker's address.
+
+If nothing is found, check these:
+
+1. **The speaker is on** and plugged in.
+2. **Same network.** Your computer has to be on the same Wi-Fi as the speaker. A guest network or a VPN keeps them apart.
+3. **Mac permission.** The first time, macOS asks whether sonostune may find devices on your local network. Click **Allow**. If you missed it: **System Settings > Privacy & Security > Local Network**, and switch on sonostune (or your terminal app).
+4. **Type the address.** The Sonos app shows it under **Settings > System > About My System**, something like `192.168.1.20`. Type it in the window, or run `sonostune use 192.168.1.20`.
+
+---
+
+### If the speaker is found but sonostune says UPnP is off
+
+**What it is.** UPnP is how programs on your home network talk to a Sonos speaker. sonostune uses it for everything: volume, sound settings, playing files, live updates. The Sonos app has a switch for it: **Account > Privacy & Security > UPnP**.
+
+**What Sonos advises.** Sonos security advisory [SSA-2025-0002](https://www.sonos.com/en-us/security-advisory-2025-0002) (25 August 2025) tells owners to switch UPnP off, because anything on your network can then send the speaker commands. Switching it off is the safer choice. It also means apps that control the speaker over your own network, like sonostune, stop working.
+
+**What happens with it off.** The speaker still shows up and still says who it is, but it turns away every command and every request for live updates (HTTP 403, with nothing in it). sonostune says so in those words: the speaker was found, its UPnP setting is off, and where to switch it on. It never says "no speaker found" for this. In scripts the error `code` is `upnp_off`. In the window, live updates fall back to reading every few seconds and say why, and ask again once a minute.
+
+**What to do.** Switch UPnP on in the Sonos app, use sonostune, and switch it off again afterwards if you prefer. That choice is yours. sonostune never changes the switch, and can't: it has no way in while it is off.
+
+### Check my system, and copy a report
+
+Not sure what is wrong? Run `sonostune check`, or choose **Check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
+
+- the room name, model and software version
+- how it is set up: a stereo pair, a sub, surround speakers, the rooms it plays together with (only what applies is shown)
+- whether it takes commands, and whether its UPnP setting is off
+- whether it can reach this computer. We ask the speaker to send us one notice, wait a few seconds and say goodbye. That is how live updates work too, so a firewall on this computer shows up here.
+
+Room names and model names appear as the speaker gives them, so look the report over before you post it.
+
+When nothing is found, the report says what we tried: how many network connections we searched from, whether a VPN may be on, and what to check next.
+
+**Nothing changes and nothing plays.** The check only reads. It does not try playing a file from this computer, because that makes a sound on the speaker. The report says so.
+
+**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **Copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
+
+`sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
+
+### If sonostune can't find your speaker
+
+- Run [`sonostune check`](#check-my-system-and-copy-a-report). It shows what we tried and what to look at next.
+- Check the speaker is on, and that this computer is on the same Wi-Fi or cable network. A guest network or a VPN keeps them apart.
+- On a Mac, check the privacy permission: System Settings > Privacy & Security > Local Network must allow sonostune (or the terminal app you started it from).
+- Check your firewall. On Windows, choose **Allow** when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
+- Give the address yourself: `sonostune --room 192.168.1.20 status`. The Sonos app shows it under Settings > System > About My System. If you named a room and the search misses it, sonostune also tries the address it used last time.
+- sonostune searches on every network connection of this computer, so a VPN or a virtual network doesn't hide the speaker. It only talks to addresses on your own network.
+- If you play a file and the speaker doesn't ask for it within 6 seconds, sonostune says so and points to the firewall. The speaker fetches the file from this computer, so the firewall has to let it in.
+
+## The command line
+
+Everything in the window also works from a terminal. Leave out the number and a setting shows its current value. Add `--json` for output a script can read ([more](#for-scripts-and-home-automation)).
+
+**Running commands.** The examples below say `sonostune`. That works once the command is somewhere your terminal looks for programs, which is already so after `cargo install`. From a download:
+
+- **Windows:** open the unzipped folder, click the address bar, type `powershell` and press Enter. Then run commands as `.\sonostune.exe status`. To type just `sonostune` from any folder, add the folder to your Path (search for "environment variables" in the Start menu).
+- **Linux:** in the folder you unpacked it in, run `./sonostune status`. To type just `sonostune`, move the file to `~/.local/bin` (create that folder if it isn't there).
+- **Mac:** with the app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with the two lines below. The first makes the folder, which newer Macs don't have yet; it is harmless if it exists.
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/sonostune
+```
+
+```text
+sonostune                     open the window
+sonostune status              everything at once
+sonostune rooms               the rooms we can see, pinned ones first
+sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
+sonostune use Kitchen         control this room from now on (a name or an address)
+sonostune check               what we can see on your network, as a report you can copy
+sonostune --room Kitchen ...  one command for another room
+
+sonostune volume 20           0 to 100 (rooms that play together: the whole group)
+sonostune volume 20 --room-only   just this room, not the group
+sonostune volume 20 --level-all   every room of the group at 20
+sonostune bass -2             -10 to 10, the same for treble and height
+sonostune sub 4               -15 to 15, the same for surround
+sonostune surrounds off      on or off: the surround speakers
+sonostune music-mode full     ambient or full: how loud the surround speakers play music (the window calls it "music at the back")
+sonostune music-surround -3   -15 to 15: the surround level for music (`surround` is the level for TV)
+sonostune delay 2             0 to 5 (Sonos gives no unit): holds the sound back so it lines up with the picture, also called dialog sync (needs a soundbar)
+sonostune crossover 80        50 to 110 Hz: sounds below this pitch go to the sub (a Sonos Amp only)
+sonostune loudness on         on or off, the same for night, light and lock
+sonostune speech high         off, low, med, high or max
+sonostune trueplay off        switch Trueplay off and on to hear what it does
+sonostune tv-volume 30        the volume when the TV turns on, or off
+sonostune tv                  switch back to the TV
+
+sonostune film                a profile; also music, late and party
+sonostune save evening        save the current sound as a profile
+sonostune profile evening     apply it
+sonostune profiles            list them
+sonostune undo                put back the sound from before the last change
+
+sonostune watch               print each change of the TV audio format
+sonostune now                what's playing: track, source, time, album art address
+sonostune pause               also resume, next, previous and seek 1:23
+sonostune group Kitchen       this room plays together with Kitchen
+sonostune ungroup             this room plays on its own again
+sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune auto                switch profiles by themselves, following your rules (see below)
+sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
+sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
+sonostune tuning show FILE    read a saved copy
+sonostune play song.flac      play a file from this computer (in a group, the whole group plays it)
+sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
+sonostune play http://radio.example/live   play a web radio stream or an audio link
+sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
+sonostune play --favourite 2  play a favourite by number or name (also --playlist)
+sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
+sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
+sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
+sonostune say dinner is ready speak through the speaker (needs a Mac)
+sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
+sonostune compare             what changed between your two newest measurements (see below)
+sonostune paths               where sonostune keeps its files
+```
+
+`sonostune --help` and `sonostune <command> --help` explain the rest.
+
+---
+
+## What did Trueplay change?
+
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start unless you say so, because the noise would play in all of them. Add `--ungroup` (`sonostune measure --ungroup`) and the room leaves its group for the measurement and joins back at the end. The window asks first, with a tick box. The group goes back when the measurement finishes, when you stop it, when it fails and when something inside breaks. It comes back after the volume, the measured setting and the source are put back. If it was a member, it joins its old group again. If the room led the group, the other rooms join it again, but the music they played may not come back. If a room can't be put back, we say which one and give the exact command to run, for example `sonostune --room "Kitchen" group "Living Room"`, or you use the **join...** menu in the window. If we can't tell how the room is grouped, we don't touch anything and say so.
+
+<p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
+
+1. We listen to the quiet room for a few seconds, so we know its background noise.
+2. The speaker plays a steady soft hiss (pink noise).
+3. Underneath it, Trueplay switches **on, off, on, off**, 10 seconds each, while the microphone listens.
+4. Each pass is split into narrow frequency bands, from the deepest bass (50 Hz) to the highest treble (16.5 kHz), with the room's own noise taken out.
+5. **On minus off**, band by band, is the curve. The microphone colours the sound the same way in both, so that cancels out, and a laptop microphone does the job.
+6. **Real or noise.** Two passes with the same setting show how much the measurement wobbles by itself. A band only counts as a real change when it clearly beats that wobble, rises above the room noise, and is at least half a decibel. Those are drawn solid, the rest hollow. With around 50 bands, the odd band can still look real by chance, so trust the shape more than a single dot.
+
+(The curve in the picture is an illustration, not a real room.)
+
+**Measure another setting.** The same noise and the same passes work for any setting that changes how the room sounds, not only Trueplay. Name it with `--setting`:
+
+```
+sonostune measure --setting loudness            loudness off against on
+sonostune measure --setting night               night sound off against on (needs a TV input)
+sonostune measure --setting sub --values 0,4    the sub at 0 against the sub at +4
+```
+
+A switch (loudness, night sound) is measured off against on. A level (sub, surround, height, bass, treble, musicsurround, and crossover on an Amp) needs `--values` with exactly two numbers, inside the range of that setting, and the result shows the second value against the first. The window has a row of buttons for this in the measure box: it only lists the settings your speaker has (no sub, no sub button), and a level gets two number boxes. We refuse a setting the speaker doesn't have, a value outside the range and two equal values, before anything plays, and say what to type instead. The result has the same confidence band as before. Trueplay is not needed for the others, so a room that was never tuned can measure them. The setting goes back to what it was in every case the volume does: when the measurement finishes, when you stop it, when it fails, when something inside breaks, and after a kill (the note keeps the value it had, and the next start puts it back only while it still looks like ours). Measurements of another setting are saved like the others, with the setting and the two values in the file, and are shown on their own: `compare` only works on Trueplay measurements for now: with no files it takes the newest two Trueplay ones and skips the others.
+
+**Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway. If something could not be put back, the result says what it is and how to set it right by hand, and the window stays open so you can read it. Each pass takes 3 to 60 seconds.
+
+**If sonostune is killed.** A hard kill or a power cut gives the program no chance to put anything back. So before a measurement or an automatic switch changes the speaker, sonostune writes a small note in your settings folder (`notes`, one file per room). It holds the volume, Trueplay, source and group the speaker had, the sound settings it is about to change, and what it set them to. When everything is back, the note is removed.
+
+If a note is still there, the last run ended halfway. Then:
+
+- **The next start puts the speaker back by itself.** That is any command that connects to the room (`status` too, so even a quick look does it), or opening the window. It happens before the command does its own work. The message goes to stderr, so `--json` output stays clean.
+- **Only what still looks like ours goes back.** If the volume is still the measurement volume, it goes back. If someone changed it since, it stays as it is, and we say what we found. The same goes for Trueplay, the source, the group and the sound settings of automatic profiles.
+- **A note older than a day is only reported.** We say what it held, put nothing back and remove it. For automatic profiles the age counts from the last time the loop wrote the note: at every switch, and at least once an hour while a profile is held. So a loop that held a profile for days and was killed is still put back.
+- **A group is only put back from a note less than an hour old,** because rooms get regrouped all the time. Before a room joins, we also check that the device at its old address is still that room. If it isn't, or doesn't answer, nobody joins, and we say which command to run by hand.
+- **A note that can't be used is reported and removed,** and nothing is changed. That is a note that can't be read, is too big, is for another room, holds a volume outside 0 to 100 or names a room that isn't on your network.
+- **The note stays when we can't finish.** That is when it can't be read right now, the speaker can't be reached or something can't be put back. The message starts with "The speaker is not back yet" (the window shows it as a problem), and we try again at the next start. Nothing new starts for that room until the old note is dealt with.
+- **If another sonostune is using the room,** its note is left alone, and `sonostune recover` says so.
+
+**To skip the put-back,** delete the file the message names (`notes/<room id>.json` in your settings folder). That works even when the speaker is off. Or run `sonostune recover --forget --room "Living Room"`,  or an apostrophe (`'Tom'\''s Den'`) pastes safely. On Windows it is in double quotes, with each `"` inside the name escaped; a name with a `<p align="center"><img src="docs/hero.svg" alt="sonostune: tune a Sonos speaker from your computer, and see what Trueplay changed in your room" width="880"></p>
+
+sonostune is a small Sonos client for your computer. It talks to the speaker directly on your own network, with no account, no cloud and no app store. You get one program with a window and a command line.
+
+What it does:
+
+- **Every sound setting** the speaker has. Settings for hardware you don't have stay hidden: if there is no sub, we hide the sub slider. The full list:
+  - volume, bass, treble and loudness
+  - sub level, surround level, and height level (the up-firing speakers for Dolby Atmos)
+  - night sound and speech enhancement
+  - home theatre extras: surround speakers on or off, ambient or full surround for music, the surround level for music, the TV delay (dialog sync), and the sub crossover on a Sonos Amp. Each one shows only when the speaker has it and gives a value Sonos allows. Sub polarity and the rear delays are not here: we looked in the SoCo project, which lists the Sonos settings, and found no names or ranges for them, and a wrong guess could leave a speaker sounding wrong
+  - the status light and the button lock
+  - Trueplay on or off
+  - the volume the speaker jumps to when the TV turns on
+- **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step. A volume change to a group of rooms keeps how loud every room was, and undo puts them all back.
+- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
+- **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this.
+- **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
+- **Play a file from this computer** on the speaker. It starts quickly because we serve it the way Sonos likes it.
+
+sonostune is not made by or affiliated with Sonos. Sonos and Trueplay are trademarks of Sonos, Inc.
+
+---
+
+## Getting it
+
+Download the file for your computer from the [latest release](https://github.com/nijkampr/sonostune/releases/latest).
+
+**Mac** (`sonostune-macos.zip`, for both Apple Silicon and Intel Macs):
+
+1. Open the zip and drag **sonostune** into your **Applications** folder.
+2. Open it. We don't pay Apple to sign the app yet, so the first time macOS says it can't check it. Click **Done**, then go to **System Settings > Privacy & Security**, scroll down, and click **Open Anyway** next to sonostune. You only do this once.
+3. macOS asks whether sonostune may find devices on your local network. Click **Allow**, or we can't find your speakers.
+
+**Windows** (`sonostune-windows.zip`): unzip it and double-click `sonostune.exe`. If Windows SmartScreen warns about an unknown app, click **More info**, then **Run anyway**. A black console window opens next to the app; leave it open, it closes with the app.
+
+**Linux** (`sonostune-linux-x86_64.tar.gz`): unpack it and run `./sonostune`. It needs a few system libraries that most desktops already have. If it won't start, install them. On Debian and Ubuntu:
+
+```bash
+sudo apt install libasound2 libgtk-3-0 libxkbcommon0
+```
+
+**Firewall.** Playing a file from your computer, live updates and some other things need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. On Windows the question pops up the first time, in a Windows Defender Firewall window: tick **Private networks** and click **Allow access**. On a Mac, open **System Settings > Network > Firewall**, click **Options**, and make sure sonostune is on the list with **Allow incoming connections**. On Linux with `ufw` or another firewall, allow incoming connections from your home network. If a file starts and then the speaker stays quiet, the firewall is the first thing to check.
+
+### Checking your download
+
+**Why the downloads are safe to run.** Every file on a release page is built by GitHub from the released code, not on someone's computer. GitHub signs a proof of that for each file, and the release lists a fingerprint for each one. The two checks below let you confirm that what you downloaded is that file, whole and untouched. The Mac app is only signed ad hoc, which is why the first start asks you to confirm it.
+
+From 0.2.0 on, every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. This check needs the [GitHub command line](https://cli.github.com) (`gh`), installed and signed in (run `gh auth login` once). Use your own file's name in this command:
+
+`gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune`
+
+To check the fingerprint yourself, run this in the folder with the download, and compare the result with that file's line in `SHA256SUMS.txt`. The two must be the same.
+
+- **Mac and Linux:** `shasum -a 256 sonostune-linux-x86_64.tar.gz`
+- **Windows** (PowerShell): `Get-FileHash sonostune-windows.zip`
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and the release page shows the same notes for that version.
+
+### Building it yourself
+
+If you'd rather build it, or your computer isn't covered above, you need a terminal and about ten minutes for the first build.
+
+1. Install Rust from [rustup.rs](https://rustup.rs). It explains each step as it goes. On Windows it also asks for the Visual Studio C++ build tools; say yes. Close and reopen the terminal afterwards.
+2. On this page, choose **Code > Download ZIP**, unzip it, and open a terminal in the unzipped folder.
+3. Run this and wait until it finishes. Lots of scrolling text is normal.
+
+```bash
+cargo install --path .
+```
+
+That puts the `sonostune` command on your computer. Type `sonostune` and press Enter to open the window.
+
+**On Linux** a few more system packages are needed first (these are the ones for building; the list for just running it is under [Getting it](#getting-it)). On Debian and Ubuntu:
+
+```bash
+sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
+```
+
+---
+
+## First run
+
+Open sonostune. We look for Sonos speakers on your network, which takes a few seconds, and then:
+
+- **one room found:** the window opens straight on that speaker.
+- **several rooms found:** we ask which one, and remember it. **Switch room** at the top changes it later. Press **pin** next to a room to put it at the top of that list.
+- **nothing found:** we say what to check, and you can type the speaker's address.
+
+If nothing is found, check these:
+
+1. **The speaker is on** and plugged in.
+2. **Same network.** Your computer has to be on the same Wi-Fi as the speaker. A guest network or a VPN keeps them apart.
+3. **Mac permission.** The first time, macOS asks whether sonostune may find devices on your local network. Click **Allow**. If you missed it: **System Settings > Privacy & Security > Local Network**, and switch on sonostune (or your terminal app).
+4. **Type the address.** The Sonos app shows it under **Settings > System > About My System**, something like `192.168.1.20`. Type it in the window, or run `sonostune use 192.168.1.20`.
+
+---
+
+### If the speaker is found but sonostune says UPnP is off
+
+**What it is.** UPnP is how programs on your home network talk to a Sonos speaker. sonostune uses it for everything: volume, sound settings, playing files, live updates. The Sonos app has a switch for it: **Account > Privacy & Security > UPnP**.
+
+**What Sonos advises.** Sonos security advisory [SSA-2025-0002](https://www.sonos.com/en-us/security-advisory-2025-0002) (25 August 2025) tells owners to switch UPnP off, because anything on your network can then send the speaker commands. Switching it off is the safer choice. It also means apps that control the speaker over your own network, like sonostune, stop working.
+
+**What happens with it off.** The speaker still shows up and still says who it is, but it turns away every command and every request for live updates (HTTP 403, with nothing in it). sonostune says so in those words: the speaker was found, its UPnP setting is off, and where to switch it on. It never says "no speaker found" for this. In scripts the error `code` is `upnp_off`. In the window, live updates fall back to reading every few seconds and say why, and ask again once a minute.
+
+**What to do.** Switch UPnP on in the Sonos app, use sonostune, and switch it off again afterwards if you prefer. That choice is yours. sonostune never changes the switch, and can't: it has no way in while it is off.
+
+### Check my system, and copy a report
+
+Not sure what is wrong? Run `sonostune check`, or choose **Check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
+
+- the room name, model and software version
+- how it is set up: a stereo pair, a sub, surround speakers, the rooms it plays together with (only what applies is shown)
+- whether it takes commands, and whether its UPnP setting is off
+- whether it can reach this computer. We ask the speaker to send us one notice, wait a few seconds and say goodbye. That is how live updates work too, so a firewall on this computer shows up here.
+
+Room names and model names appear as the speaker gives them, so look the report over before you post it.
+
+When nothing is found, the report says what we tried: how many network connections we searched from, whether a VPN may be on, and what to check next.
+
+**Nothing changes and nothing plays.** The check only reads. It does not try playing a file from this computer, because that makes a sound on the speaker. The report says so.
+
+**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **Copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
+
+`sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
+
+### If sonostune can't find your speaker
+
+- Run [`sonostune check`](#check-my-system-and-copy-a-report). It shows what we tried and what to look at next.
+- Check the speaker is on, and that this computer is on the same Wi-Fi or cable network. A guest network or a VPN keeps them apart.
+- On a Mac, check the privacy permission: System Settings > Privacy & Security > Local Network must allow sonostune (or the terminal app you started it from).
+- Check your firewall. On Windows, choose **Allow** when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
+- Give the address yourself: `sonostune --room 192.168.1.20 status`. The Sonos app shows it under Settings > System > About My System. If you named a room and the search misses it, sonostune also tries the address it used last time.
+- sonostune searches on every network connection of this computer, so a VPN or a virtual network doesn't hide the speaker. It only talks to addresses on your own network.
+- If you play a file and the speaker doesn't ask for it within 6 seconds, sonostune says so and points to the firewall. The speaker fetches the file from this computer, so the firewall has to let it in.
+
+## The command line
+
+Everything in the window also works from a terminal. Leave out the number and a setting shows its current value. Add `--json` for output a script can read ([more](#for-scripts-and-home-automation)).
+
+**Running commands.** The examples below say `sonostune`. That works once the command is somewhere your terminal looks for programs, which is already so after `cargo install`. From a download:
+
+- **Windows:** open the unzipped folder, click the address bar, type `powershell` and press Enter. Then run commands as `.\sonostune.exe status`. To type just `sonostune` from any folder, add the folder to your Path (search for "environment variables" in the Start menu).
+- **Linux:** in the folder you unpacked it in, run `./sonostune status`. To type just `sonostune`, move the file to `~/.local/bin` (create that folder if it isn't there).
+- **Mac:** with the app from the release, the command lives inside the app. Make it available as `sonostune` in Terminal with the two lines below. The first makes the folder, which newer Macs don't have yet; it is harmless if it exists.
+
+```bash
+sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/sonostune.app/Contents/MacOS/sonostune /usr/local/bin/sonostune
+```
+
+```text
+sonostune                     open the window
+sonostune status              everything at once
+sonostune rooms               the rooms we can see, pinned ones first
+sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
+sonostune use Kitchen         control this room from now on (a name or an address)
+sonostune check               what we can see on your network, as a report you can copy
+sonostune --room Kitchen ...  one command for another room
+
+sonostune volume 20           0 to 100 (rooms that play together: the whole group)
+sonostune volume 20 --room-only   just this room, not the group
+sonostune volume 20 --level-all   every room of the group at 20
+sonostune bass -2             -10 to 10, the same for treble and height
+sonostune sub 4               -15 to 15, the same for surround
+sonostune surrounds off      on or off: the surround speakers
+sonostune music-mode full     ambient or full: how loud the surround speakers play music (the window calls it "music at the back")
+sonostune music-surround -3   -15 to 15: the surround level for music (`surround` is the level for TV)
+sonostune delay 2             0 to 5 (Sonos gives no unit): holds the sound back so it lines up with the picture, also called dialog sync (needs a soundbar)
+sonostune crossover 80        50 to 110 Hz: sounds below this pitch go to the sub (a Sonos Amp only)
+sonostune loudness on         on or off, the same for night, light and lock
+sonostune speech high         off, low, med, high or max
+sonostune trueplay off        switch Trueplay off and on to hear what it does
+sonostune tv-volume 30        the volume when the TV turns on, or off
+sonostune tv                  switch back to the TV
+
+sonostune film                a profile; also music, late and party
+sonostune save evening        save the current sound as a profile
+sonostune profile evening     apply it
+sonostune profiles            list them
+sonostune undo                put back the sound from before the last change
+
+sonostune watch               print each change of the TV audio format
+sonostune now                what's playing: track, source, time, album art address
+sonostune pause               also resume, next, previous and seek 1:23
+sonostune group Kitchen       this room plays together with Kitchen
+sonostune ungroup             this room plays on its own again
+sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune auto                switch profiles by themselves, following your rules (see below)
+sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
+sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
+sonostune tuning show FILE    read a saved copy
+sonostune play song.flac      play a file from this computer (in a group, the whole group plays it)
+sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
+sonostune play http://radio.example/live   play a web radio stream or an audio link
+sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
+sonostune play --favourite 2  play a favourite by number or name (also --playlist)
+sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
+sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
+sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
+sonostune say dinner is ready speak through the speaker (needs a Mac)
+sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
+sonostune compare             what changed between your two newest measurements (see below)
+sonostune paths               where sonostune keeps its files
+```
+
+`sonostune --help` and `sonostune <command> --help` explain the rest.
+
+---
+
+## What did Trueplay change?
+
+Trueplay writes a correction into the speaker, and Sonos gives you no way to read it back. So we measure the result instead. Start it from the measure section of the window, or with `sonostune measure`. It takes a few minutes. Keep the room quiet and put the computer where you normally sit. If the room is grouped with other rooms, we won't start unless you say so, because the noise would play in all of them. Add `--ungroup` (`sonostune measure --ungroup`) and the room leaves its group for the measurement and joins back at the end. The window asks first, with a tick box. The group goes back when the measurement finishes, when you stop it, when it fails and when something inside breaks. It comes back after the volume, the measured setting and the source are put back. If it was a member, it joins its old group again. If the room led the group, the other rooms join it again, but the music they played may not come back. If a room can't be put back, we say which one and give the exact command to run, for example `sonostune --room "Kitchen" group "Living Room"`, or you use the **join...** menu in the window. If we can't tell how the room is grouped, we don't touch anything and say so.
+
+<p align="center"><img src="docs/measurement.svg" alt="The measurement: the quiet room first, then Trueplay switches on and off under steady noise, and the difference per frequency becomes the curve" width="880"></p>
+
+1. We listen to the quiet room for a few seconds, so we know its background noise.
+2. The speaker plays a steady soft hiss (pink noise).
+3. Underneath it, Trueplay switches **on, off, on, off**, 10 seconds each, while the microphone listens.
+4. Each pass is split into narrow frequency bands, from the deepest bass (50 Hz) to the highest treble (16.5 kHz), with the room's own noise taken out.
+5. **On minus off**, band by band, is the curve. The microphone colours the sound the same way in both, so that cancels out, and a laptop microphone does the job.
+6. **Real or noise.** Two passes with the same setting show how much the measurement wobbles by itself. A band only counts as a real change when it clearly beats that wobble, rises above the room noise, and is at least half a decibel. Those are drawn solid, the rest hollow. With around 50 bands, the odd band can still look real by chance, so trust the shape more than a single dot.
+
+(The curve in the picture is an illustration, not a real room.)
+
+**Measure another setting.** The same noise and the same passes work for any setting that changes how the room sounds, not only Trueplay. Name it with `--setting`:
+
+```
+sonostune measure --setting loudness            loudness off against on
+sonostune measure --setting night               night sound off against on (needs a TV input)
+sonostune measure --setting sub --values 0,4    the sub at 0 against the sub at +4
+```
+
+A switch (loudness, night sound) is measured off against on. A level (sub, surround, height, bass, treble, musicsurround, and crossover on an Amp) needs `--values` with exactly two numbers, inside the range of that setting, and the result shows the second value against the first. The window has a row of buttons for this in the measure box: it only lists the settings your speaker has (no sub, no sub button), and a level gets two number boxes. We refuse a setting the speaker doesn't have, a value outside the range and two equal values, before anything plays, and say what to type instead. The result has the same confidence band as before. Trueplay is not needed for the others, so a room that was never tuned can measure them. The setting goes back to what it was in every case the volume does: when the measurement finishes, when you stop it, when it fails, when something inside breaks, and after a kill (the note keeps the value it had, and the next start puts it back only while it still looks like ours). Measurements of another setting are saved like the others, with the setting and the two values in the file, and are shown on their own: `compare` only works on Trueplay measurements for now: with no files it takes the newest two Trueplay ones and skips the others.
+
+**Safety first.** Before it starts, we check that nothing else is playing and say how long it takes. The noise never plays louder than volume 40. **When it ends, or when you stop it** (the stop button, closing the window, or Ctrl-C), we put the volume, Trueplay and whatever was playing back, and read them from the speaker to make sure. That also happens if something goes wrong halfway. If something could not be put back, the result says what it is and how to set it right by hand, and the window stays open so you can read it. Each pass takes 3 to 60 seconds.
+
+**If sonostune is killed.** A hard kill or a power cut gives the program no chance to put anything back. So before a measurement or an automatic switch changes the speaker, sonostune writes a small note in your settings folder (`notes`, one file per room). It holds the volume, Trueplay, source and group the speaker had, the sound settings it is about to change, and what it set them to. When everything is back, the note is removed.
+
+If a note is still there, the last run ended halfway. Then:
+
+- **The next start puts the speaker back by itself.** That is any command that connects to the room (`status` too, so even a quick look does it), or opening the window. It happens before the command does its own work. The message goes to stderr, so `--json` output stays clean.
+- **Only what still looks like ours goes back.** If the volume is still the measurement volume, it goes back. If someone changed it since, it stays as it is, and we say what we found. The same goes for Trueplay, the source, the group and the sound settings of automatic profiles.
+- **A note older than a day is only reported.** We say what it held, put nothing back and remove it. For automatic profiles the age counts from the last time the loop wrote the note: at every switch, and at least once an hour while a profile is held. So a loop that held a profile for days and was killed is still put back.
+- **A group is only put back from a note less than an hour old,** because rooms get regrouped all the time. Before a room joins, we also check that the device at its old address is still that room. If it isn't, or doesn't answer, nobody joins, and we say which command to run by hand.
+- **A note that can't be used is reported and removed,** and nothing is changed. That is a note that can't be read, is too big, is for another room, holds a volume outside 0 to 100 or names a room that isn't on your network.
+- **The note stays when we can't finish.** That is when it can't be read right now, the speaker can't be reached or something can't be put back. The message starts with "The speaker is not back yet" (the window shows it as a problem), and we try again at the next start. Nothing new starts for that room until the old note is dealt with.
+- **If another sonostune is using the room,** its note is left alone, and `sonostune recover` says so.
+
+**To skip the put-back,** delete the file the message names (`notes/<room id>.json` in your settings folder). That works even when the speaker is off. Or run `sonostune recover --forget --room "Living Room"`,  or a backtick needs typing by hand in PowerShell. `sonostune recover` alone looks for the note now and says where things stand. If your computer has no settings folder, no note is kept and we say so; everything is still put back when sonostune ends by itself.
 
 **Closing the window.** The window does the same when you press Ctrl-C in the terminal it was started from, when that terminal is closed, and when you quit with Cmd-Q on a Mac. If you close the window while a measurement runs or automatic profiles have changed the sound, it stays open, says it is putting the sound back, and closes by itself. Switching room waits until then. Press close a second time and it asks "The speaker isn't back yet. Close anyway?", with what to check in the Sonos app if you do. Quitting with Cmd-Q can take up to 40 seconds while the sound goes back, and gives up after that. A hard kill (`kill -9`) or a power cut can't put anything back at that moment. Before it changes anything, sonostune writes a small note in your settings folder about what the speaker had and what it set it to, and the next start uses it (see **If sonostune is killed** above).
 
