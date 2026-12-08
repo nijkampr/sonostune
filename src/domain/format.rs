@@ -1,5 +1,7 @@
 //! The audio format the TV is sending, as the speaker reports it.
 
+use crate::i18n::msg;
+
 /// The speaker's own code for its TV input format (`HTAudioIn`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AudioFormat(pub i64);
@@ -22,27 +24,26 @@ impl AudioFormat {
 
     /// The name, from the speaker's own table.
     pub fn name(self) -> String {
-        let n = match self.0 {
-            0 => "No input connected",
-            2 => "Stereo",
-            7 => "Dolby 2.0",
-            18 => "Dolby 5.1",
-            21 => "No input",
-            22 => "No audio",
-            59 => "Dolby Atmos (DD+)",
-            61 => "Dolby Atmos (TrueHD)",
-            63 => "Dolby Atmos (MAT 2.0)",
-            33554434 => "PCM 2.0",
-            33554490 => "Dolby Digital Plus 2.0",
-            84934658 => "Multichannel PCM 5.1",
-            84934713 => "Dolby 5.1",
-            84934714 => "Dolby Digital Plus 5.1",
-            84934716 => "Dolby TrueHD 5.1",
-            84934721 => "DTS 5.1",
-            118489146 => "Dolby Digital Plus 7.1",
-            code => return format!("Unknown ({code})"),
-        };
-        n.to_string()
+        match self.0 {
+            0 => msg!("format-no-input-connected"),
+            2 => msg!("format-stereo"),
+            7 => "Dolby 2.0".to_string(),
+            18 => "Dolby 5.1".to_string(),
+            21 => msg!("format-no-input"),
+            22 => msg!("format-no-audio"),
+            59 => "Dolby Atmos (DD+)".to_string(),
+            61 => "Dolby Atmos (TrueHD)".to_string(),
+            63 => "Dolby Atmos (MAT 2.0)".to_string(),
+            33554434 => "PCM 2.0".to_string(),
+            33554490 => "Dolby Digital Plus 2.0".to_string(),
+            84934658 => msg!("format-multichannel-pcm"),
+            84934713 => "Dolby 5.1".to_string(),
+            84934714 => "Dolby Digital Plus 5.1".to_string(),
+            84934716 => "Dolby TrueHD 5.1".to_string(),
+            84934721 => "DTS 5.1".to_string(),
+            118489146 => "Dolby Digital Plus 7.1".to_string(),
+            code => msg!("format-unknown", code = code.to_string()),
+        }
     }
 
     pub fn family(self) -> Family {

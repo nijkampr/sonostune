@@ -7,6 +7,8 @@
 //! The little readers below are our own, so a value is unescaped exactly as
 //! many times as the speaker escaped it.
 
+use crate::i18n::msg;
+
 /// One value the speaker reported. `value` is the text a person would read;
 /// `raw` is the same text as the speaker wrote it (escaped, numeric
 /// references and all), which is what goes back to the speaker in a restore,
@@ -78,11 +80,11 @@ impl Tuning {
 
     /// One line for the screen after a save. "none reported" means the speaker didn't send it.
     pub fn summary(&self) -> String {
-        const NONE: &str = "none reported";
-        let id = if self.id().is_some() { "yes" } else { NONE };
-        let coefficients = self.coefficients().map_or(NONE.to_string(), |c| format!("{} characters", c.chars().count()));
-        let mode = self.mode().map_or(NONE.to_string(), clean);
-        format!("Calibration ID: {id}. Coefficients: {coefficients}. Mode: {mode}.")
+        let none = || msg!("tuning-none-reported");
+        let id = if self.id().is_some() { msg!("tuning-yes") } else { none() };
+        let coefficients = self.coefficients().map_or_else(none, |c| msg!("tuning-characters", count = (c.chars().count() as i64)));
+        let mode = self.mode().map_or_else(none, clean);
+        msg!("tuning-summary", id = id, coefficients = coefficients, mode = mode)
     }
 
     /// The file's text: one `key=value` per line, values kept as they are
@@ -121,12 +123,12 @@ impl Tuning {
                 continue;
             }
             let Some((k, v)) = line.split_once('=') else {
-                return Err(format!("a line without an \"=\" in it: {}.", clean(line)));
+                return Err(msg!("tuning-line-no-equals", line = clean(line)));
             };
             let v = unescape_line(v);
             match k {
                 "format" => format = Some(v),
-                "saved_unix" => t.saved_unix = v.parse().map_err(|_| format!("the saved time is not a number: {}.", clean(&v)))?,
+                "saved_unix" => t.saved_unix = v.parse().map_err(|_| msg!("tuning-time-bad", value = clean(&v)))?,
                 "room" => t.room = v,
                 "model" => t.model = v,
                 "software" => t.software = v,
@@ -143,7 +145,7 @@ impl Tuning {
                     } else if let Some((list, name)) = k.strip_prefix("raw.event.").map(|n| (&mut t.event, n)).or_else(|| k.strip_prefix("raw.status.").map(|n| (&mut t.status, n))) {
                         match list.last_mut().filter(|f| f.name == name) {
                             Some(f) => f.raw = v,
-                            None => return Err(format!("a raw value for {} with no value before it.", clean(name))),
+                            None => return Err(msg!("tuning-raw-orphan", name = clean(name))),
                         }
                     }
                 }
@@ -151,33 +153,34 @@ impl Tuning {
         }
         match format.as_deref() {
             Some(FORMAT) => Ok(t),
-            Some(other) => Err(format!("this file has format {}, and this sonostune reads format {FORMAT}. Update sonostune and try again.", clean(other))),
-            None => Err("this doesn't look like a file from `sonostune tuning save` (no format line).".to_string()),
+            Some(other) => Err(msg!("tuning-format-other", found = clean(other), wanted = FORMAT)),
+            None => Err(msg!("tuning-format-none", command = "`sonostune tuning save`")),
         }
     }
 
     /// The saved file for a person to read. Long values are cut: the file has them whole.
     pub fn describe(&self) -> String {
-        let mut s = String::from("Saved room tuning\n");
-        s += &format!("  saved      {}\n", iso(self.saved_unix));
-        s += &format!("  room       {}\n", clean(&self.room));
-        s += &format!("  model      {}\n", clean(&self.model));
-        s += &format!("  software   {}\n", clean(&self.software));
+        let mut s = msg!("tuning-describe-title");
+        s += "\n";
+        s += &format!("  {}\n", msg!("tuning-label-saved", value = iso(self.saved_unix)));
+        s += &format!("  {}\n", msg!("tuning-label-room", value = clean(&self.room)));
+        s += &format!("  {}\n", msg!("tuning-label-model", value = clean(&self.model)));
+        s += &format!("  {}\n", msg!("tuning-label-software", value = clean(&self.software)));
         let mut group = |title: &str, list: &[Field]| {
             if list.is_empty() {
-                s += &format!("\n{title}: nothing\n");
+                s += &format!("\n{}\n", msg!("tuning-group-nothing", title = title));
                 return;
             }
-            s += &format!("\n{title}:\n");
+            s += &format!("\n{}\n", msg!("tuning-group-head", title = title));
             for f in list {
                 s += &format!("  {}  {}\n", f.name, preview(&f.value));
             }
         };
-        group("From the speaker's notice", &self.event);
-        group("From asking the speaker", &self.status);
+        group(&msg!("tuning-from-notice"), &self.event);
+        group(&msg!("tuning-from-asking"), &self.status);
         s += "\n";
         s += &self.summary();
-        s += "\nThe file holds every value in full.";
+        s += &format!("\n{}", msg!("tuning-describe-footer"));
         s
     }
 }
@@ -187,7 +190,7 @@ fn preview(v: &str) -> String {
     let n = v.chars().count();
     let head: String = v.chars().take(SHOWN).collect();
     if n > SHOWN {
-        format!("{}... ({n} characters)", clean(&head))
+        msg!("tuning-cut", head = clean(&head), count = (n as i64))
     } else {
         clean(&head)
     }

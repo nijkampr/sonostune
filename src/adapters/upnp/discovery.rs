@@ -15,6 +15,7 @@ use crate::app::ports::Network;
 use crate::app::upnp_off::{is_off, UpnpOff};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
+use crate::i18n::msg;
 use crate::R;
 
 /// How many speakers we ask about the rooms: a real home has a handful.
@@ -119,8 +120,8 @@ pub fn msearch_to(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: SocketAd
     }
     if socks.is_empty() {
         return Err(match last_error {
-            Some(e) => format!("couldn't start looking for speakers on this network: {e}").into(),
-            None => "couldn't start looking for speakers on this network".into(),
+            Some(e) => msg!("discovery-cant-start", why = e.to_string()).into(),
+            None => msg!("discovery-cant-start-bare").into(),
         });
     }
     let mut found = Vec::new();
@@ -291,7 +292,7 @@ pub fn topology(address: &str) -> R<String> {
 
 fn topology_within(address: &str, total: Duration) -> R<String> {
     let b = soap_within(address, TOPOLOGY, "GetZoneGroupState", "", total)?;
-    tag(&b, "ZoneGroupState").ok_or_else(|| "no room layout in the reply".into())
+    tag(&b, "ZoneGroupState").ok_or_else(|| msg!("upnp-no-layout").into())
 }
 
 /// Every room's main unit, from the room layout.

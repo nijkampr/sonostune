@@ -11,11 +11,14 @@ use crate::domain::library::pick_by;
 use crate::domain::musicserver::{self, elsewhere_note, Node, Server, Track};
 use crate::domain::now::clean_text;
 use crate::domain::Media;
+use crate::i18n::msg;
 use crate::R;
 use std::time::{Duration, Instant};
 
 /// What to say when no server answers.
-pub const NO_SERVER: &str = "No music server found on this network. If you have a NAS or a media server app, turn on media sharing in its settings (it may be called DLNA, UPnP or media server). Make sure it is on the same network as this computer, then try again.";
+pub fn no_server() -> String {
+    msg!("library-no-server")
+}
 
 /// How many things to ask for at a time.
 const PAGE: usize = 100;
@@ -30,16 +33,16 @@ const MOST_FOLDERS: usize = 100;
 
 /// Every music server that answers, by name. None found is an error that says what to do.
 pub fn servers(finder: &dyn Servers) -> R<Vec<Server>> {
-    let list = finder.find().map_err(|e| format!("Couldn't look for music servers: {e}. Check this computer is on your network, then try again."))?;
+    let list = finder.find().map_err(|e| msg!("library-cant-look", why = e.to_string()))?;
     if list.is_empty() {
-        return Err(NO_SERVER.into());
+        return Err(no_server().into());
     }
     Ok(list)
 }
 
 /// Pick a server by its number in the list (starting at 1) or by its name.
 pub fn pick_server<'a>(list: &'a [Server], query: &str) -> Result<&'a Server, String> {
-    pick_by(list, |s| &s.name, "server", query, NO_SERVER.into(), "Run sonostune library to see the list.".into())
+    pick_by(list, |s| &s.name, "server", query, no_server(), msg!("library-see-list", command = "sonostune library"))
 }
 
 /// A server that can't be answered: said no (kept as it is) or not reachable (told what to do).
@@ -47,7 +50,7 @@ fn failed(server: &Server, e: Box<dyn std::error::Error + Send + Sync>) -> Box<d
     if e.downcast_ref::<SaidNo>().is_some() {
         return e;
     }
-    format!("Couldn't reach {}: {e}. Check it is on and on the same network, then try again.", clean_text(&server.name)).into()
+    msg!("library-cant-reach", server = clean_text(&server.name), why = e.to_string()).into()
 }
 
 /// Everything in one folder.
@@ -73,7 +76,7 @@ pub fn children(ms: &dyn MediaServer, id: &str) -> R<Children> {
 const WALK_LIMIT: Duration = Duration::from_secs(60);
 
 fn took_too_long(ms: &dyn MediaServer) -> Box<dyn std::error::Error + Send + Sync> {
-    format!("Reading the songs from {} took too long. Pick a smaller folder, such as one album, then try again.", clean_text(&ms.server().name)).into()
+    msg!("library-took-too-long", server = clean_text(&ms.server().name)).into()
 }
 
 /// `children`, giving up with a sentence once `until` has passed (checked before each page).
@@ -125,14 +128,14 @@ pub fn resolve(ms: &dyn MediaServer, path: &str) -> R<Target> {
     let mut rest = path.trim().trim_matches('/');
     while !rest.is_empty() {
         let kids = children(ms, &id)?;
-        let (i, after) = musicserver::step(&kids.nodes, rest).map_err(|e| format!("In {title}: {e}"))?;
+        let (i, after) = musicserver::step(&kids.nodes, rest).map_err(|e| msg!("library-in-folder", title = title.as_str(), why = e))?;
         match kids.nodes[i].clone() {
             Node::Folder(f) => {
                 (id, title, rest) = (f.id, clean_text(&f.title), after);
             }
             Node::Track(t) => {
                 if !after.is_empty() {
-                    return Err(format!("\"{}\" is a song, so there is nothing inside it. Leave off \"{after}\".", clean_text(&t.title)).into());
+                    return Err(msg!("library-is-a-song", title = clean_text(&t.title), after = after).into());
                 }
                 return Ok(Target::Track(t));
             }
@@ -231,8 +234,12 @@ pub fn prepare(ms: &dyn MediaServer, target: Target) -> R<Playable> {
             let s = songs(ms, &id)?;
             let elsewhere = (s.elsewhere > 0).then(|| elsewhere_note(s.elsewhere, ms.server()));
             if s.tracks.is_empty() {
-                let why = elsewhere.map(|e| format!(" {e}")).unwrap_or_default();
-                return Err(format!("There are no songs in \"{title}\" that the speaker can play.{why} Pick another folder: run sonostune library to look around.").into());
+                let command = "sonostune library";
+                return Err(match elsewhere {
+                    Some(note) => msg!("library-no-songs-elsewhere", title = title.as_str(), note = note, command = command),
+                    None => msg!("library-no-songs", title = title.as_str(), command = command),
+                }
+                .into());
             }
             Ok(Playable { title, tracks: s.tracks, one: false, left_out: s.left_out, more: s.more, from, elsewhere })
         }
@@ -265,20 +272,20 @@ pub struct Done {
 impl Done {
     /// What was done, for a person.
     pub fn words(&self) -> String {
-        let n = format!("{} {}", self.tracks, if self.tracks == 1 { "song" } else { "songs" });
+        let (title, room, count) = (clean_text(&self.title), self.room.as_str(), self.tracks as i64);
         let mut s = match (self.direct, self.mode) {
-            (true, _) => format!("Playing {} in {}.", clean_text(&self.title), self.room),
-            (false, Mode::Replace) => format!("Put {n} from \"{}\" in the queue in {} and started it.", clean_text(&self.title), self.room),
-            (false, Mode::Add) => format!("Added {n} from \"{}\" to the end of the queue in {}. What was playing carries on.", clean_text(&self.title), self.room),
+            (true, _) => msg!("library-done-playing", title = title, room = room),
+            (false, Mode::Replace) => msg!("library-done-replaced", count = count, title = title, room = room),
+            (false, Mode::Add) => msg!("library-done-added", count = count, title = title, room = room),
         };
         if self.left_out > 0 {
-            s += &format!(" Left out: {} {} the speaker can't play (video or pictures).", self.left_out, if self.left_out == 1 { "thing" } else { "things" });
+            s += &format!(" {}", msg!("library-left-out", count = (self.left_out as i64)));
         }
         if let Some(e) = &self.elsewhere {
             s += &format!(" {e}");
         }
         if self.more {
-            s += &format!(" That is the first {MOST_SONGS} songs: there are more than the speaker's queue should hold.");
+            s += &format!(" {}", msg!("library-first-songs", count = (MOST_SONGS as i64)));
         }
         s
     }
@@ -304,7 +311,7 @@ pub fn start(sp: &dyn QueueSpeaker, what: &Playable, mode: Mode, agreed: bool) -
     if what.one && mode == Mode::Replace {
         // an answer of no from the speaker: the usual advice (sign in to a music service) doesn't fit a music server
         sp.play_media(&media(&what.tracks[0])).map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
-            if e.downcast_ref::<SaidNo>().is_some() { format!("The speaker wouldn't play \"{name}\" from {}. Check that {} is on and that the speaker can reach it, then try again.", what.from, what.from).into() } else { e }
+            if e.downcast_ref::<SaidNo>().is_some() { msg!("library-wont-play", title = name.as_str(), server = what.from.as_str()).into() } else { e }
         })?;
         return Ok(Started::Done(done(true)));
     }
@@ -313,14 +320,14 @@ pub fn start(sp: &dyn QueueSpeaker, what: &Playable, mode: Mode, agreed: bool) -
     }
     let items: Vec<Media> = what.tracks.iter().map(media).collect();
     if mode == Mode::Replace {
-        sp.clear_queue().map_err(|e| format!("Couldn't empty the queue in {room}: {e}"))?;
+        sp.clear_queue().map_err(|e| msg!("queue-cant-empty", room = room.as_str(), why = e.to_string()))?;
     }
     sp.add_media_to_queue(&items).map_err(|e| match mode {
-        Mode::Replace => format!("The queue in {room} was emptied, but \"{name}\" didn't all go in: {} Play it again to fill the queue.", sentence(&*e)),
-        Mode::Add => format!("Not every song of \"{name}\" went into the queue in {room}: {} Some may have been added, so check the queue in the Sonos app.", sentence(&*e)),
+        Mode::Replace => msg!("library-queue-emptied", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
+        Mode::Add => msg!("library-add-partial", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
     })?;
     if mode == Mode::Replace {
-        sp.play_queue().map_err(|e| format!("\"{name}\" is in the queue in {room}, but it wouldn't start: {} Check the speaker is on, then play it again.", sentence(&*e)))?;
+        sp.play_queue().map_err(|e| msg!("favourite-wont-start", title = name.as_str(), room = room.as_str(), why = sentence(&*e)))?;
     }
     Ok(Started::Done(done(false)))
 }

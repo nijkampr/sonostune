@@ -97,10 +97,25 @@ impl std::fmt::Display for Coded {
 
 impl std::error::Error for Coded {}
 
+/// Nothing answered when we searched the network. Typed on its own, apart from a typed address that nobody answered
+/// at (a `Coded` with the same code), so the command line can give the "use an address" tip only for a search.
+#[derive(Debug)]
+pub struct Searched(pub String);
+
+impl std::fmt::Display for Searched {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Searched {}
+
 /// The code of any error: the one it carries, or `speaker_said_no` for a refusal, or `failed`.
 pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
     if let Some(c) = e.downcast_ref::<Coded>() {
         c.0
+    } else if e.downcast_ref::<Searched>().is_some() {
+        Code::NoSpeaker
     } else if e.downcast_ref::<UpnpOff>().is_some() {
         Code::UpnpOff
     } else if e.downcast_ref::<SaidNo>().is_some() || e.downcast_ref::<QueueChanged>().is_some_and(|c| c.refused) {

@@ -12,6 +12,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
+use crate::i18n::msg;
 use crate::R;
 
 const FFT_SIZE: usize = 2048;
@@ -39,13 +40,13 @@ pub fn decode_mono(path: &Path, max_secs: f64) -> R<(Vec<f32>, u32)> {
     )?;
     let track = format
         .default_track(TrackType::Audio)
-        .ok_or("there is no audio in that file. Try an MP3, FLAC, WAV or M4A file.")?;
+        .ok_or_else(|| msg!("spectrum-no-audio"))?;
     let track_id = track.id;
     let params = track
         .codec_params
         .as_ref()
         .and_then(|p| p.audio())
-        .ok_or("there is no audio in that file. Try an MP3, FLAC, WAV or M4A file.")?;
+        .ok_or_else(|| msg!("spectrum-no-audio"))?;
     let sr = params.sample_rate.unwrap_or(44100);
     let limit = (max_secs * f64::from(sr)) as usize;
     let mut decoder = symphonia::default::get_codecs()
@@ -71,7 +72,7 @@ pub fn decode_mono(path: &Path, max_secs: f64) -> R<(Vec<f32>, u32)> {
         }
     }
     if out.is_empty() {
-        return Err("couldn't read any audio from that file. Try an MP3, FLAC, WAV or M4A file.".into());
+        return Err(msg!("spectrum-cant-read").into());
     }
     out.truncate(limit);
     Ok((out, sr))
@@ -110,18 +111,12 @@ pub fn spectrum(window: &[f32], bands: usize) -> Vec<f32> {
 pub fn terminal_spectrum(path: &Path, bands: usize) -> R<()> {
     let (samples, sr) = decode_mono(path, READ_SECS)?;
     if samples.len() < FFT_SIZE {
-        return Err("that file is too short to show a spectrum".into());
+        return Err(msg!("spectrum-too-short").into());
     }
     let hop = (sr as usize / 30).max(256);
     let blocks = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     let shown = samples.len().min((MAX_FRAMES - 1) * hop + FFT_SIZE);
-    println!(
-        "spectrum of {}: {} Hz, the first {:.1} s, {} bands",
-        path.display(),
-        sr,
-        shown as f32 / sr as f32,
-        bands
-    );
+    println!("{}", msg!("spectrum-header", file = path.display().to_string(), rate = sr.to_string(), secs = format!("{:.1}", shown as f32 / sr as f32), bands = bands.to_string()));
     let mut pos = 0usize;
     let mut frames = 0usize;
     while pos + FFT_SIZE <= samples.len() && frames < MAX_FRAMES {

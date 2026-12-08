@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use super::upnp::http::endpoint;
 use crate::app::ports::{MediaHost, Served, ServedList};
+use crate::i18n::msg;
 use crate::R;
 
 #[derive(Clone)]
@@ -104,7 +105,7 @@ pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
         Ok(ip) => ip,
         Err(_) => std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
             .next()
-            .ok_or_else(|| format!("can't find {host}"))?
+            .ok_or_else(|| msg!("net-cant-find", host = host))?
             .ip(),
     })
 }
@@ -112,7 +113,7 @@ pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
 /// Our address on the network that reaches `speaker` (no packets are sent).
 pub fn lan_ip_toward(speaker: &str) -> R<IpAddr> {
     let (host, port) = endpoint(speaker);
-    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| format!("this computer has no network route to {host}: {e}").into())
+    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| msg!("net-no-route", host = host, why = e.to_string()).into())
 }
 
 /// Like `lan_ip_toward`, for a speaker address that is already resolved.
@@ -222,7 +223,7 @@ fn read_headers(r: &mut impl BufRead) -> std::io::Result<Vec<String>> {
             break;
         }
         if out.len() > 100 {
-            return Err(std::io::Error::other("too many headers"));
+            return Err(std::io::Error::other(msg!("file-too-many-headers")));
         }
         out.push(line.trim_end().to_string());
     }
@@ -277,7 +278,7 @@ const MAX_CONNECTIONS: u64 = 8;
 /// through the link we hand to the speaker: 16 bytes (128 bits) from the system.
 pub(crate) fn secret() -> R<String> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|e| format!("couldn't get random numbers from the system to make a private address: {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| msg!("file-cant-random", why = e.to_string()))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -372,7 +373,7 @@ fn start_waiting(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAd
     let ip = lan_ip_toward(speaker)?;
     // only on the network that leads to the speaker, not on every interface
     let listener = TcpListener::bind(SocketAddr::new(ip, 0))
-        .map_err(|e| format!("couldn't open a port to serve the file: {e}"))?;
+        .map_err(|e| msg!("file-cant-open-port", why = e.to_string()))?;
     let port = listener.local_addr()?.port();
     let token = secret()?;
     let urls: Vec<String> = items.iter().map(|(_, name)| format!("{}{port}/{token}/{}", base_url(ip), url_encode(name))).collect();
@@ -428,10 +429,10 @@ pub fn start_file_server(file: &Path, speaker: &str) -> R<FileServer> {
 /// out of the address, and nothing but these paths is answered.
 pub fn start_list_server(files: &[PathBuf], speaker: &str) -> R<FileServer> {
     if files.is_empty() {
-        return Err("there are no files to serve".into());
+        return Err(msg!("file-none").into());
     }
     if let Some(missing) = files.iter().find(|f| !f.is_file()) {
-        return Err(format!("can't find the file {}", missing.display()).into());
+        return Err(msg!("file-missing", file = missing.display().to_string()).into());
     }
     let items = files.iter().enumerate().map(|(i, f)| (Body::File(f.clone()), format!("{i}.{}", list_extension(f)))).collect();
     // only the speaker fetches these: the same rule as the listener for its notices
@@ -456,7 +457,7 @@ pub fn start_file_server_for_speaker(file: &Path, speaker: &str) -> R<FileServer
 
 fn start_file_to(file: &Path, speaker: &str, only_from: Option<IpAddr>) -> R<FileServer> {
     if !file.is_file() {
-        return Err(format!("can't find the file {}", file.display()).into());
+        return Err(msg!("file-missing", file = file.display().to_string()).into());
     }
     let name = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());
     start(vec![(Body::File(file.to_path_buf()), name)], false, only_from, speaker)

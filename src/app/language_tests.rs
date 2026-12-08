@@ -149,3 +149,141 @@ fn measuring_and_comparing_speak_the_language() {
         assert!(marked(&crate::app::grouping::tv_gone("Den")));
     });
 }
+
+#[test]
+fn the_music_library_says_what_it_did_in_the_language() {
+    use crate::app::fakes::{FakeMediaServer, FakeServers};
+    use crate::app::library::{pick_server, prepare, servers, start, Started, Target};
+    use crate::app::queue::Mode;
+    use crate::domain::musicserver::{Node, Track};
+    use std::sync::Arc;
+    in_language("xx", || {
+        assert!(marked(&servers(&FakeServers::default()).unwrap_err().to_string()), "no server");
+        assert!(marked(&servers(&FakeServers { fail: true, ..Default::default() }).unwrap_err().to_string()), "a search that fails");
+        let server = Arc::new(FakeMediaServer::new("Synology"));
+        server.put("0", vec![Node::Track(Track { id: "t".into(), title: "Song".into(), uri: "http://192.0.2.50:8200/t.flac".into(), ..Default::default() })]);
+        let list = servers(&FakeServers { list: vec![server.clone()], ..Default::default() }).unwrap();
+        assert!(marked(&pick_server(&list, "nope").unwrap_err()));
+        let sp = FakeSpeaker::new();
+        let what = prepare(&*server, Target::Folder { id: "empty".into(), title: "Nothing".into() });
+        assert!(marked(&what.unwrap_err().to_string()), "a folder with no songs");
+        let track = Track { id: "t".into(), title: "Song".into(), uri: "http://192.0.2.50:8200/t.flac".into(), ..Default::default() };
+        let what = prepare(&*server, Target::Track(track)).unwrap();
+        let Started::Done(done) = start(&sp, &what, Mode::Replace, true).unwrap() else { panic!("asked") };
+        assert!(marked(&done.words()), "{}", done.words());
+    });
+}
+
+#[test]
+fn loading_a_queue_and_playing_a_list_speak_the_language() {
+    use crate::app::fakes::{FakeHost, FakeTags};
+    use crate::app::playlist::{Ending, Step};
+    use crate::app::queue::{load, Mode, Replacing};
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        let e = load(&sp, &FakeHost::default(), &FakeTags, &[], Mode::Replace).err().unwrap().to_string();
+        assert!(marked(&e), "{e}");
+        let replacing = Replacing { room: "Den".into(), tracks: 1 };
+        assert!(marked(&replacing.notice()) && replacing.notice().contains("(1 track)"), "{}", replacing.notice());
+        assert!(replacing.question().contains("xx: Go on?"), "{}", replacing.question());
+        for step in [Step::LastTrack, Step::Retrying { number: 2 }, Step::Missing { number: 2, name: "a.mp3".into(), staying: 1 }, Step::Over { ending: Ending::Finished, played: 3 }, Step::Over { ending: Ending::TakenOver, played: 1 }] {
+            assert!(marked(&step.say().unwrap()), "{step:?}");
+        }
+        assert!(marked(&crate::app::playlist::load(std::path::Path::new("/nowhere/at/all.txt"), None).unwrap_err().to_string()));
+    });
+}
+
+#[test]
+fn the_buttons_say_what_they_did_in_the_language() {
+    use crate::app::playback::{act, Action};
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        let said = |r: Result<String, Box<dyn std::error::Error + Send + Sync>>| r.unwrap_or_else(|e| e.to_string());
+        assert!(marked(&said(act(&sp, None, Action::Resume))), "the TV input has no play button");
+        sp.cut_buttons(true);
+        assert!(marked(&act(&sp, None, Action::Pause).unwrap_err().to_string()), "a source without that button");
+        sp.fail_reads(true);
+        assert!(marked(&act(&sp, None, Action::Pause).unwrap_err().to_string()), "a speaker that can't be reached");
+    });
+}
+
+#[test]
+fn saving_the_room_tuning_says_what_went_wrong_in_the_language() {
+    use crate::app::fakes::{FakeEvents, FakeTuning};
+    use crate::app::tuning::save;
+    use crate::domain::tuning::Tuning;
+    in_language("xx", || {
+        let events = FakeEvents::new(std::time::Duration::from_secs(600));
+        let e = save(&FakeTuning::new(), &events, &MemStore::default(), 1, std::time::Duration::from_millis(100)).err().unwrap().to_string();
+        assert!(marked(&e) && e.contains("within 1 second,"), "{e}");
+        let t = Tuning::default();
+        assert!(marked(&t.summary()) && marked(&t.describe()));
+        assert!(marked(&Tuning::from_text("room=x").unwrap_err()));
+        assert!(marked(&crate::domain::format::AudioFormat(0).name()) && marked(&crate::domain::format::AudioFormat(5).name()));
+        assert!(crate::domain::format::AudioFormat(18).name() == "Dolby 5.1", "a brand name is not translated");
+    });
+}
+
+#[test]
+fn the_adapters_say_their_errors_in_the_language() {
+    in_language("xx", || {
+        assert!(marked(&crate::adapters::store::no_folder()));
+        assert!(marked(&crate::adapters::upnp::library::cant_list()) && marked(&crate::adapters::upnp::library::cant_play()));
+        assert!(marked(&crate::app::ports::slow()));
+        let e = crate::adapters::fileserver::start_file_server(std::path::Path::new("/nowhere/at/all.mp3"), "192.0.2.1").err().unwrap().to_string();
+        assert!(marked(&e), "{e}");
+        assert!(marked(&crate::app::ports::Unreachable { host: "192.0.2.1".into(), why: "refused".into() }.to_string()));
+        assert!(marked(&crate::app::ports::NotASpeaker("192.0.2.1".into()).to_string()));
+        assert!(marked(&crate::app::connect::not_found_text()));
+    });
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn the_measurement_logs_and_files_speak_the_language() {
+    use crate::adapters::store::curve_csv;
+    use crate::app::fakes::FakeMic;
+    use crate::app::measure::mic_check;
+    in_language("xx", || {
+        let e = curve_csv::load(std::path::Path::new("/nowhere/at/all.csv")).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        let said = mic_check(&mut FakeMic { silent: false, seed: 1, takes: 1 }, 0.1).unwrap();
+        assert!(marked(&said), "{said}");
+        let blocked = mic_check(&mut FakeMic { silent: true, seed: 1, takes: 0 }, 0.1).unwrap_err().to_string();
+        assert!(marked(&blocked), "{blocked}");
+    });
+}
+
+#[test]
+fn json_errors_split_at_the_end_of_the_first_sentence_in_any_script() {
+    use crate::ui::json::{error_from, not_for_json, usage_error};
+    use crate::app::coded::Code;
+    let split = |text: &str| -> (String, String) {
+        let v: serde_json::Value = serde_json::from_str(&error_from(Code::Failed, text)).unwrap();
+        (v["error"]["message"].as_str().unwrap().into(), v["error"]["what_to_do"].as_str().unwrap().into())
+    };
+    // a language without capital letters, one that puts no space after its full stop, one with its own mark
+    assert_eq!(split("\u{30B9}\u{30D4}\u{30FC}\u{30AB}\u{30FC}\u{304C}\u{3042}\u{308A}\u{307E}\u{305B}\u{3093}\u{3002}\u{3082}\u{3046}\u{4E00}\u{5EA6}\u{8A66}\u{3057}\u{3066}\u{304F}\u{3060}\u{3055}\u{3044}\u{3002}").0, "\u{30B9}\u{30D4}\u{30FC}\u{30AB}\u{30FC}\u{304C}\u{3042}\u{308A}\u{307E}\u{305B}\u{3093}\u{3002}");
+    assert_eq!(split("\u{0644}\u{0645} \u{0646}\u{062C}\u{062F}\u{0647}\u{061F} \u{062D}\u{0627}\u{0648}\u{0644} \u{0645}\u{0631}\u{0629} \u{0623}\u{062E}\u{0631}\u{0649}.").0, "\u{0644}\u{0645} \u{0646}\u{062C}\u{062F}\u{0647}\u{061F}");
+    // the marks `sentence` accepts as an end are the ones the split cuts at: an ellipsis, a danda
+    assert_eq!(split("Wait\u{2026} Try again.").0, "Wait\u{2026}");
+    assert_eq!(split("\u{0930}\u{0941}\u{0915}\u{094B}\u{0964} \u{092B}\u{093F}\u{0930} \u{0915}\u{094B}\u{0936}\u{093F}\u{0936} \u{0915}\u{0930}\u{0947}\u{0902}\u{0964}").0, "\u{0930}\u{0941}\u{0915}\u{094B}\u{0964}");
+    for end in crate::i18n::SPACED_ENDS {
+        assert_eq!(split(&format!("One{end} Two.")).0, format!("One{end}"), "{end}");
+        assert_eq!(crate::i18n::sentence(&format!("One{end}")), format!("One{end}"));
+    }
+    // a question or an exclamation ends the message, and so does a digit after the mark
+    assert_eq!(split("Is it on? Check the cable.").0, "Is it on?");
+    assert_eq!(split("It failed! 3 tries are left.").0, "It failed!");
+    // English stays as it was: no split in an address, none before a lower case word
+    assert_eq!(split("Type 192.168.1.20 and try again").0, "Type 192.168.1.20 and try again");
+    assert_eq!(split("It is e.g. this one. Try again.").0, "It is e.g. this one.");
+    assert_eq!(split("It failed. Try again.").1, "Try again.");
+    in_language("xx", || {
+        let v: serde_json::Value = serde_json::from_str(&usage_error("error: unexpected argument")).unwrap();
+        assert!(marked(v["error"]["what_to_do"].as_str().unwrap()));
+        let v: serde_json::Value = serde_json::from_str(&not_for_json("play")).unwrap();
+        assert!(marked(v["error"]["message"].as_str().unwrap()) && marked(v["error"]["what_to_do"].as_str().unwrap()));
+        assert_eq!(v["error"]["code"], "not_for_json", "the code never changes");
+    });
+}

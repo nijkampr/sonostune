@@ -18,6 +18,7 @@ use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
 use crate::domain::sleep;
 use crate::domain::*;
+use crate::i18n::msg;
 use crate::R;
 
 pub struct UpnpSpeaker {
@@ -105,7 +106,7 @@ impl UpnpSpeaker {
 
     fn int(&self, svc: Service, action: &str, args: &str, want: &str) -> R<i64> {
         let b = self.call(svc, action, args)?;
-        tag(&b, want).and_then(|v| v.trim().parse().ok()).ok_or_else(|| format!("no <{want}> in the {action} reply").into())
+        tag(&b, want).and_then(|v| v.trim().parse().ok()).ok_or_else(|| msg!("upnp-reply-missing", tag = want, action = action).into())
     }
 
     /// One of the GetEQ settings; None when this speaker doesn't have it.
@@ -193,7 +194,7 @@ fn queue_refused(what: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box
     if soap_error(e.as_ref()).is_none() {
         return e;
     }
-    format!("The speaker said no to {what} ({e}). Check the Sonos app, then try again.").into()
+    msg!("speaker-queue-refused", what = what, why = e.to_string()).into()
 }
 
 /// The speaker answered no to a read or a change of its queue: a no with a next
@@ -202,7 +203,7 @@ fn queue_said_no(what: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box
     if soap_error(e.as_ref()).is_none() {
         return e;
     }
-    Box::new(SaidNo(format!("The speaker said no to {what}. Check the Sonos app, then try again.")))
+    Box::new(SaidNo(msg!("speaker-queue-no", what = what)))
 }
 
 /// An edit of the queue the speaker turned down. It answered, so this is a no
@@ -212,18 +213,21 @@ fn edit_refused(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::err
     if soap_error(e.as_ref()).is_none() {
         return e;
     }
-    Box::new(SaidNo("The speaker said no to that change to its queue. Look at the queue again, then try again. If it keeps failing, check the Sonos app.".into()))
+    Box::new(SaidNo(msg!("speaker-queue-edit-no")))
 }
 
 /// A refused write in words a person can act on.
 fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(s) = soap_error(e.as_ref()) else { return e };
-    let code = s.upnp.map(|c| format!(" (the speaker answered with error {c})")).unwrap_or_default();
+    let with_code = |why: String| match s.upnp {
+        Some(code) => msg!("speaker-error-code", why = why, code = code.to_string()),
+        None => why,
+    };
     match (setting, s.upnp) {
-        (Setting::Trueplay, Some(800)) => format!("{}{code}", setting.missing_hardware().unwrap_or_default()).into(),
+        (Setting::Trueplay, Some(800)) => with_code(setting.missing_hardware().unwrap_or_default()).into(),
         _ if s.is_absent() => {
-            let why = setting.missing_hardware().unwrap_or_else(|| format!("this speaker has no {} setting", setting.name()));
-            format!("{why}{code}").into()
+            let why = setting.missing_hardware().unwrap_or_else(|| msg!("speaker-no-setting", setting = setting.name()));
+            with_code(why).into()
         }
         _ => e,
     }
@@ -232,18 +236,18 @@ fn plain(setting: Setting, e: Box<dyn std::error::Error + Send + Sync>) -> Box<d
 impl QueueSpeaker for UpnpSpeaker {
     fn queue_size(&self) -> R<usize> {
         let args = "<ObjectID>Q:0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria>";
-        let b = self.call(DIRECTORY, "Browse", args).map_err(|e| queue_refused("saying what is in its queue", e))?;
-        tag(&b, "TotalMatches").and_then(|v| v.trim().parse().ok()).ok_or_else(|| "no <TotalMatches> in the Browse reply".into())
+        let b = self.call(DIRECTORY, "Browse", args).map_err(|e| queue_refused("read", e))?;
+        tag(&b, "TotalMatches").and_then(|v| v.trim().parse().ok()).ok_or_else(|| msg!("upnp-reply-missing", tag = "TotalMatches", action = "Browse").into())
     }
 
     fn clear_queue(&self) -> R<()> {
-        self.call(AVT, "RemoveAllTracksFromQueue", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(|e| queue_refused("emptying its queue", e))
+        self.call(AVT, "RemoveAllTracksFromQueue", "<InstanceID>0</InstanceID>").map(|_| ()).map_err(|e| queue_refused("empty", e))
     }
 
     fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> {
         for (n, batch) in items.chunks(QUEUE_BATCH).enumerate() {
             let (action, args) = add_action(batch, n * QUEUE_BATCH);
-            self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
+            self.call(AVT, action, &args).map_err(|e| queue_refused("add", e))?;
         }
         Ok(())
     }
@@ -251,7 +255,7 @@ impl QueueSpeaker for UpnpSpeaker {
     fn add_media_to_queue(&self, items: &[Media]) -> R<()> {
         for batch in items.chunks(QUEUE_BATCH) {
             let (action, args) = add_media_action(batch);
-            self.call(AVT, action, &args).map_err(|e| queue_refused("adding songs to its queue", e))?;
+            self.call(AVT, action, &args).map_err(|e| queue_refused("add", e))?;
         }
         Ok(())
     }
@@ -266,7 +270,7 @@ impl QueueSpeaker for UpnpSpeaker {
     }
 
     fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> {
-        let b = self.call(DIRECTORY, "Browse", &queue::browse_args(start, count)).map_err(|e| queue_said_no("saying what is in its queue", e))?;
+        let b = self.call(DIRECTORY, "Browse", &queue::browse_args(start, count)).map_err(|e| queue_said_no("read", e))?;
         queue::page(&b)
     }
 
@@ -290,14 +294,14 @@ impl QueueSpeaker for UpnpSpeaker {
     fn play_track(&self, number: usize) -> R<()> {
         let queue_uri = self.player.queue_uri();
         if self.media()?.uri != queue_uri {
-            self.set_media(&Media { uri: queue_uri, meta: String::new() }).map_err(|e| queue_said_no("switching to its queue", e))?;
+            self.set_media(&Media { uri: queue_uri, meta: String::new() }).map_err(|e| queue_said_no("switch", e))?;
         }
-        self.call(AVT, "Seek", &queue::seek_args(number)).map_err(|e| queue_said_no("playing that track", e))?;
+        self.call(AVT, "Seek", &queue::seek_args(number)).map_err(|e| queue_said_no("play", e))?;
         self.play()
     }
 
     fn save_queue(&self, name: &str) -> R<()> {
-        self.call(AVT, "SaveQueue", &queue::save_args(name)).map(|_| ()).map_err(|e| queue_said_no("saving its queue as a playlist", e))
+        self.call(AVT, "SaveQueue", &queue::save_args(name)).map(|_| ()).map_err(|e| queue_said_no("save", e))
     }
 
     fn play_queue(&self) -> R<()> {
@@ -412,7 +416,7 @@ impl Speaker for UpnpSpeaker {
             (Setting::TvVolume, Value::TvVolume(Some(v))) => self
                 .call(DEVICE, "SetAutoplayVolume", &format!("<Volume>{v}</Volume><Source>{uuid}</Source>"))
                 .and_then(|_| self.call(DEVICE, "SetUseAutoplayVolume", &format!("<UseVolume>1</UseVolume><Source>{uuid}</Source>"))),
-            (s, v) => return Err(format!("{} can't be set to {}", s.name(), v.text()).into()),
+            (s, v) => return Err(msg!("speaker-cant-set", setting = s.name(), value = v.text()).into()),
         };
         r.map(|_| ()).map_err(|e| plain(setting, e))
     }
@@ -506,7 +510,7 @@ impl Speaker for UpnpSpeaker {
     fn sleep_timer(&self) -> R<Option<Duration>> {
         let read = || -> R<Option<Duration>> {
             let b = self.call(AVT, "GetRemainingSleepTimerDuration", "<InstanceID>0</InstanceID>")?;
-            let left = tag(&b, "RemainingSleepTimerDuration").ok_or("no <RemainingSleepTimerDuration> in the GetRemainingSleepTimerDuration reply")?;
+            let left = tag(&b, "RemainingSleepTimerDuration").ok_or_else(|| msg!("upnp-reply-missing", tag = "RemainingSleepTimerDuration", action = "GetRemainingSleepTimerDuration"))?;
             Ok(sleep::from_speaker(&left))
         };
         read().map_err(plain_sleep_read)
@@ -528,12 +532,12 @@ impl Speaker for UpnpSpeaker {
 
     fn grouped_with(&self) -> R<Vec<String>> {
         let layout = topology(&self.player.address)?;
-        group_mates(&layout, &self.player.uuid).ok_or_else(|| "this speaker is not in the room layout".into())
+        group_mates(&layout, &self.player.uuid).ok_or_else(|| msg!("speaker-not-in-layout").into())
     }
 
     fn coordinator_of(&self, uuid: &str) -> R<String> {
         let layout = topology(&self.player.address)?;
-        coordinator_of(&layout, uuid).ok_or_else(|| "that speaker is not in the room layout".into())
+        coordinator_of(&layout, uuid).ok_or_else(|| msg!("speaker-other-not-in-layout").into())
     }
 
     fn layout_rooms(&self) -> R<Vec<Player>> {

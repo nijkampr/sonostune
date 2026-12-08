@@ -25,6 +25,7 @@ use super::http::{endpoint, status_code};
 use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, secret, speaker_ip};
 use crate::app::ports::{EventService, Events, Refused, Subscription, MAX_NOTICE};
 use crate::app::upnp_off::UpnpOff;
+use crate::i18n::msg;
 use crate::R;
 
 /// What we ask the speaker for. It may give less.
@@ -78,7 +79,7 @@ impl Events for UpnpEvents {
         // the name is resolved once: every later step uses this address
         let (host, port) = endpoint(&self.speaker);
         let from = speaker_ip(&self.speaker)?;
-        let ip = (self.route)(from, port).map_err(|e| format!("this computer has no network route to {host}: {e}"))?;
+        let ip = (self.route)(from, port).map_err(|e| msg!("net-no-route", host = host, why = e.to_string()))?;
         let listener = Listener::start(ip, from)?;
         let mut sub = UpnpSubscription {
             at: SocketAddr::new(from, port),
@@ -92,7 +93,7 @@ impl Events for UpnpEvents {
         for &service in services {
             // closed in the middle: dropping `sub` lets go of what was got so far
             if cancel.load(Ordering::SeqCst) {
-                return Err("closed while subscribing".into());
+                return Err(msg!("events-closed").into());
             }
             sub.subscribe(service)?;
         }
@@ -119,7 +120,7 @@ impl UpnpSubscription {
         // while this runs, a notice with a SID we don't know yet is held, not turned away
         let _subscribing = self.listener.subscribing();
         let head = call(self.at, &self.host, "SUBSCRIBE", path_of(service), &[("CALLBACK", &callback), ("NT", "upnp:event"), ("TIMEOUT", &ask)])?;
-        let sid = header(&head, "sid").filter(|s| !s.is_empty()).ok_or("the speaker gave no subscription id")?;
+        let sid = header(&head, "sid").filter(|s| !s.is_empty()).ok_or_else(|| msg!("events-no-id"))?;
         self.listener.allow(&sid);
         let given = granted(&head);
         self.timeout = if self.held.is_empty() { given } else { self.timeout.min(given) };
@@ -155,7 +156,7 @@ impl Subscription for UpnpSubscription {
         // The speaker keeps sending to the address we gave it. If ours has
         // changed (another Wi-Fi), that is no use: say so, and the caller starts over.
         if (self.route)(self.at.ip(), self.at.port())? != self.listener.ip {
-            return Err("this computer's address changed".into());
+            return Err(msg!("upnp-address-changed").into());
         }
         let ask = format!("Second-{ASK}");
         let mut least: Option<Duration> = None;
@@ -192,7 +193,7 @@ impl Drop for UpnpSubscription {
 /// that trickles bytes doesn't get more); the head of the answer if it said yes.
 fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> R<String> {
     let until = Instant::now() + CALL_FOR;
-    let left = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or("the speaker took too long to answer");
+    let left = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| msg!("events-slow"));
     let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
     s.set_write_timeout(Some(left()?))?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHOST: {host}\r\n");
@@ -217,7 +218,7 @@ fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, 
         return Err(Box::new(UpnpOff));
     }
     if code != 200 {
-        return Err(format!("{method} {path} answered HTTP {code}").into());
+        return Err(msg!("http-answered", method = method, path = path, code = code.to_string()).into());
     }
     let text = String::from_utf8_lossy(&buf).to_string();
     Ok(text.split("\r\n\r\n").next().unwrap_or("").to_string())
@@ -325,7 +326,7 @@ impl Listener {
     /// Listen on `bind` (one address, a port the system picks) and take
     /// connections from `from` only.
     pub fn start(bind: IpAddr, from: IpAddr) -> R<Listener> {
-        let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| format!("couldn't open a port for the speaker's notices: {e}"))?;
+        let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = e.to_string()))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
         let path = format!("/notify/{}", secret()?);

@@ -28,7 +28,7 @@ use eframe::egui::{self, RichText};
 
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpNetwork;
-use crate::app::connect::{connect, pick, Connected, NOT_FOUND};
+use crate::app::connect::{connect, not_found, pick, Connected};
 use crate::app::upnp_off::is_off;
 use crate::i18n::msg;
 use crate::app::ports::Network;
@@ -235,7 +235,7 @@ fn search(ctx: &egui::Context, wanted: Option<String>, list_all: bool) -> Phase 
             Found::Several(list, warning)
         };
         let found: R<Found> = if list_all {
-            UpnpNetwork.find().and_then(|v| if v.is_empty() { Err(NOT_FOUND.into()) } else { Ok(several(v)) })
+            UpnpNetwork.find().and_then(|v| if v.is_empty() { Err(not_found()) } else { Ok(several(v)) })
         } else {
             connect(&UpnpNetwork, &store, wanted.as_deref()).map(|c| match c {
                 Connected::Ready(p) => Found::One(p),

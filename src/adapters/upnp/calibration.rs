@@ -13,6 +13,7 @@ use super::speaker::UpnpSpeaker;
 use super::xml::tag;
 use crate::app::ports::{About, RoomTuning, Speaker};
 use crate::domain::tuning::{calibration_fields, Field, Tuning};
+use crate::i18n::msg;
 use crate::R;
 
 impl RoomTuning for UpnpSpeaker {
@@ -42,7 +43,7 @@ impl RoomTuning for UpnpSpeaker {
 /// on the way. Refuses a tuning that is missing any of the three values.
 pub fn restore_args(saved: &Tuning) -> R<String> {
     let Some((id, coefficients, mode)) = saved.restore_raw() else {
-        return Err("this saved tuning doesn't have all three values (ID, coefficients and mode), so nothing is sent".into());
+        return Err(msg!("calibration-incomplete").into());
     };
     Ok(format!(
         "<InstanceID>0</InstanceID><CalibrationID>{id}</CalibrationID><Coefficients>{coefficients}</Coefficients><CalibrationMode>{mode}</CalibrationMode>"

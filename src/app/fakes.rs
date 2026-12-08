@@ -475,7 +475,7 @@ impl Speaker for FakeSpeaker {
     fn write(&self, setting: Setting, value: Value) -> R<()> {
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_writes_of.lock().unwrap().contains(&setting) {
-            return Err(format!("Set{} failed (HTTP 500)", setting.name()).into());
+            return Err(format!("Set{} failed (HTTP 500)", setting.key()).into());
         }
         let mut st = self.state.lock().unwrap();
         match (setting, value) {
@@ -969,7 +969,7 @@ impl Store for MemStore {
     }
     fn save_note(&self, note: &Note) -> R<()> {
         if self.fail_note_saves.load(Ordering::SeqCst) {
-            return Err(crate::adapters::store::NO_FOLDER.into());
+            return Err(crate::adapters::store::no_folder().into());
         }
         self.notes.lock().unwrap().insert(note.room.clone(), note.to_text());
         Ok(())
@@ -1207,7 +1207,7 @@ impl FakeWeb {
         let delay = self.delays.get(url).copied().unwrap_or_default();
         std::thread::sleep(delay.min(within));
         if delay > within {
-            return Err(super::ports::SLOW.into());
+            return Err(super::ports::slow().into());
         }
         Ok(())
     }

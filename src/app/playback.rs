@@ -7,6 +7,7 @@ use std::time::Duration;
 use super::ports::{SaidNo, Speaker};
 use crate::domain::now::{clean_text, clock};
 use crate::domain::{NowPlaying, Player, Source};
+use crate::i18n::msg;
 use crate::R;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +26,7 @@ pub fn now(sp: &dyn Speaker, ours: Option<&str>) -> R<NowPlaying> {
         if e.downcast_ref::<SaidNo>().is_some() {
             e
         } else {
-            "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
+            msg!("playback-cant-reach").into()
         }
     })?;
     Ok(n.with_ours(ours).sanitized())
@@ -82,7 +83,7 @@ pub fn act_following(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Playe
     let Some(leader) = leader_of(sp, &mine, rooms, open) else { return press(sp, &mine, rooms, action) };
     let playing = now(&*leader, ours(&*leader).as_deref())?;
     let said = press(&*leader, &playing, rooms, action)?;
-    Ok(format!("{said}. {} plays together with it.", clean_text(&sp.player().room)))
+    Ok(msg!("playback-with-leader", said = said, room = clean_text(&sp.player().room)))
 }
 
 /// Press a button for what `playing` shows on `sp`.
@@ -94,23 +95,23 @@ fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>
     Ok(match action {
         Action::Pause => {
             sp.pause().map_err(next_step)?;
-            format!("paused {room}")
+            msg!("playback-paused", room = room.as_str())
         }
         Action::Resume => {
             sp.resume().map_err(next_step)?;
-            format!("playing on {room}")
+            msg!("playback-resumed", room = room.as_str())
         }
         Action::Next => {
             sp.next().map_err(next_step)?;
-            format!("next track on {room}")
+            msg!("playback-next", room = room.as_str())
         }
         Action::Previous => {
             sp.previous().map_err(next_step)?;
-            format!("previous track on {room}")
+            msg!("playback-previous", room = room.as_str())
         }
         Action::Seek(to) => {
             sp.seek(to).map_err(next_step)?;
-            format!("jumped to {} on {room}", clock(to))
+            msg!("playback-seeked", time = clock(to), room = room.as_str())
         }
     })
 }
@@ -122,7 +123,7 @@ fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
     if e.downcast_ref::<SaidNo>().is_some() {
         return e;
     }
-    "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
+    msg!("playback-cant-reach").into()
 }
 
 /// Why this can't be done with what's playing, if it can't.
@@ -139,42 +140,43 @@ fn refusal(n: &NowPlaying, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> O
     }
     if let (Action::Seek(to), Some(len)) = (action, n.duration) {
         if to > len {
-            return Some(format!("That is past the end: this track is {} long. Try an earlier time.", clock(len)));
+            return Some(msg!("playback-past-end", length = clock(len)));
         }
     }
     None
 }
 
 fn unavailable(source: &Source, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> String {
-    let what = match source {
-        Source::Tv => "The TV input",
-        Source::LineIn => "The line-in",
-        Source::Radio => "Radio",
-        Source::File => "A file from this computer",
-        Source::Stream => "An internet stream",
-        Source::Queue => "The queue",
-        Source::Spotify => "Spotify",
+    // the keys of the playback-no-* messages
+    let key = match source {
+        Source::Tv => "tv",
+        Source::LineIn => "line-in",
+        Source::Radio => "radio",
+        Source::File => "file",
+        Source::Stream => "stream",
+        Source::Queue => "queue",
+        Source::Spotify => "spotify",
         Source::Following(id) => {
             return match rooms().into_iter().find(|p| p.uuid == *id) {
                 Some(p) => {
                     let room = clean_text(&p.room);
-                    format!("This room is playing what {room} plays. Use --room {} to control that room instead.", p.room_arg())
+                    msg!("playback-following", room = room, flag = format!("--room {}", p.room_arg()))
                 },
-                None => "This room is playing what another room plays. Use --room to control that room instead.".into(),
+                None => msg!("playback-following-other", flag = "--room"),
             };
         }
-        Source::Nothing => return "Nothing is playing. Start something first, then try again.".into(),
+        Source::Nothing => return msg!("playback-nothing"),
     };
     let instead = match source {
-        Source::Tv => "Use the TV remote or the Sonos app.",
-        Source::LineIn => "Use the device that plays into the line-in (a cable plugged into the speaker), or the Sonos app.",
-        _ => "Use the Sonos app.",
+        Source::Tv => msg!("playback-use-tv"),
+        Source::LineIn => msg!("playback-use-line-in"),
+        _ => msg!("playback-use-app"),
     };
     match action {
-        Action::Pause | Action::Resume => format!("{what} can't be paused or resumed from here. {instead}"),
-        Action::Next => format!("{what} has no next track."),
-        Action::Previous => format!("{what} has no previous track."),
-        Action::Seek(_) => format!("{what} can't jump to a time."),
+        Action::Pause | Action::Resume => msg!("playback-no-pause", source = key, instead = instead),
+        Action::Next => msg!("playback-no-next", source = key),
+        Action::Previous => msg!("playback-no-previous", source = key),
+        Action::Seek(_) => msg!("playback-no-seek", source = key),
     }
 }
 

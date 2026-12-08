@@ -7,6 +7,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::app::ports::Microphone;
+use crate::i18n::msg;
 use crate::R;
 
 /// The default input, mixed down to mono.
@@ -22,9 +23,9 @@ impl CpalMic {
         let host = cpal::default_host();
         let dev = host
             .default_input_device()
-            .ok_or("no microphone found. Plug one in or pick one in your system's sound settings.")?;
-        let name = dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "microphone".into());
-        let cfg = dev.default_input_config().map_err(|e| format!("can't use the microphone {name}: {e}"))?;
+            .ok_or_else(|| msg!("mic-none"))?;
+        let name = dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| msg!("mic-name-fallback"));
+        let cfg = dev.default_input_config().map_err(|e| msg!("mic-cant-use", name = name.as_str(), why = e.to_string()))?;
         let rate = cfg.sample_rate();
         let ch = (cfg.channels() as usize).max(1);
         let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
@@ -40,7 +41,7 @@ impl CpalMic {
             cpal::SampleFormat::U16 => input::<u16>(&dev, &config, &buf, ch)?,
             cpal::SampleFormat::U24 => input::<cpal::U24>(&dev, &config, &buf, ch)?,
             cpal::SampleFormat::U32 => input::<u32>(&dev, &config, &buf, ch)?,
-            f => return Err(format!("the microphone {name} sends {f:?} samples, which sonostune can't read. Pick another microphone in your system's sound settings, or set this one to 16-bit or 24-bit audio there, then try again.").into()),
+            f => return Err(msg!("mic-format", name = name.as_str(), format = format!("{f:?}")).into()),
         };
         stream.play()?;
         // the first moments after opening are often silent or clicky
@@ -63,7 +64,7 @@ where
                 g.extend(d.chunks(ch).map(|f| f.iter().map(|&x| cpal::Sample::to_sample::<f32>(x)).sum::<f32>() / ch as f32));
             }
         },
-        |e| eprintln!("microphone error: {e}"),
+        |e| eprintln!("{}", msg!("mic-error", why = e.to_string())),
         None,
     )
 }
