@@ -701,7 +701,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
         }
         Cmd::Export { name } => println!("{}", share::export(&store, &name)?),
-        Cmd::Import { text, name } => println!("{}", share::import(import_room(room).as_ref().map(|s| s as &dyn Speaker), &store, &text, name.as_deref())?),
+        Cmd::Import { text, name } => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
@@ -1015,7 +1015,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Save { name } => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => json::profiles(&control::profiles(&store)),
         Cmd::Export { name } => json::ok(&share::export(&store, &name)?),
-        Cmd::Import { text, name } => json::ok(&share::import(import_room(room).as_ref().map(|s| s as &dyn Speaker), &store, &text, name.as_deref())?),
+        Cmd::Import { text, name } => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
@@ -1532,9 +1532,14 @@ fn json_volume(room: Option<&str>, store: &FileStore, value: Option<String>, way
 }
 
 /// The room to compare an imported profile with: the one asked for, or last time's, if it answers within a moment. It
-/// never searches, so an import with no speaker around is not slowed down. It reads only.
-fn import_room(room: Option<&str>) -> Option<UpnpSpeaker> {
-    share::room_to_compare(&UpnpNetwork, &FileStore::open(), room, share::ROOM_WAIT).map(UpnpSpeaker::new)
+/// never searches, and finding it and reading it together are given up on after two seconds, so an import with no
+/// speaker around, or a slow one, is not held up. It reads only.
+fn import_room(room: Option<&str>) -> share::Room {
+    let wanted = room.map(str::to_string);
+    share::within(share::ROOM_WAIT, move || {
+        share::room_to_compare(&UpnpNetwork, &FileStore::open(), wanted.as_deref(), share::ROOM_WAIT).room(|p| UpnpSpeaker::new(p).read().ok())
+    })
+    .unwrap_or(share::Room::Unchecked)
 }
 
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {

@@ -2756,7 +2756,9 @@ share-name-taken = xx: You already have a profile called '{ $name }'. Import it 
 share-imported = xx: Saved '{ $name }'. It sets { $sets }. Apply it with: sonostune profile { $name }
 # { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list).
 share-imported-skipped = xx: Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: sonostune profile { $name }
-share-imported-unchecked = xx: Saved '{ $name }'. It sets { $sets }. The room couldn't be checked, so a setting it doesn't have is left out when you apply it. Apply it with: sonostune profile { $name }
+share-imported-unchecked = xx: Saved '{ $name }'. It sets { $sets }. The room couldn't be checked, so you'll see what it leaves out when you apply it. Apply it with: sonostune profile { $name }
+# { $room } is the room that was typed.
+share-imported-no-room = xx: Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Apply it with: sonostune profile { $name }
 share-imported-nothing = xx: Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
 
 window-share-title = xx: share a profile (copies its text)

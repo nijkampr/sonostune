@@ -6,7 +6,7 @@ use std::time::Duration;
 use super::connect::confirm_kept;
 use super::ports::{Network, Speaker, Store};
 use crate::domain::share::{self, is_shared};
-use crate::domain::{Player, Setting, Sound};
+use crate::domain::{Player, Sound, State};
 use crate::i18n::msg;
 use crate::R;
 
@@ -19,24 +19,74 @@ pub fn export(store: &dyn Store, name: &str) -> R<String> {
     Ok(share::encode(name, &sound))
 }
 
-/// How long an import waits for the room it compares with.
+/// How long an import waits for the room it compares with, the read included.
 pub const ROOM_WAIT: Duration = Duration::from_secs(2);
 
-/// The room to say "what is left out" for: the one asked for, or last time's, if it still answers at its old
-/// address within `within`. It never searches the network. None when there is no such room or it doesn't answer.
-pub fn room_to_compare(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, within: Duration) -> Option<Player> {
-    let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
-    let kept = match wanted {
-        Some(w) => store.remembered_house().into_iter().chain(store.remembered()).find(|p| p.room.eq_ignore_ascii_case(w) || p.uuid == w || p.address == w),
-        None => store.remembered(),
-    }?;
-    confirm_kept(net, &kept, within)
+/// Which room an import compares with, before it is read.
+#[derive(Debug, PartialEq)]
+pub enum Lookup {
+    /// Still answering at its old address.
+    Found(Player),
+    /// `--room` named a room that was never kept.
+    NoRoomCalled(String),
+    /// No room kept, or the kept one doesn't answer.
+    Unchecked,
 }
 
-/// Read a shared text and save it as a profile, under `name` or the name it came with. Never replaces a profile
-/// you already have. The answer says what it sets and, when the room can be read, what this room doesn't have;
-/// without a room it says the room couldn't be checked.
-pub fn import(sp: Option<&dyn Speaker>, store: &dyn Store, text: &str, name: Option<&str>) -> R<String> {
+/// The room to say "what is left out" for: the one asked for, or last time's, if it still answers at its old
+/// address within `within`. It never searches the network.
+pub fn room_to_compare(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, within: Duration) -> Lookup {
+    let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
+    let kept = match wanted {
+        Some(w) => match store.remembered_house().into_iter().chain(store.remembered()).find(|p| p.room.eq_ignore_ascii_case(w) || p.uuid == w || p.address == w) {
+            Some(p) => p,
+            None => return Lookup::NoRoomCalled(w.to_string()),
+        },
+        None => match store.remembered() {
+            Some(p) => p,
+            None => return Lookup::Unchecked,
+        },
+    };
+    confirm_kept(net, &kept, within).map_or(Lookup::Unchecked, Lookup::Found)
+}
+
+impl Lookup {
+    /// Read the room that was found; a room that can't be read counts as not checked.
+    pub fn room(self, read: impl FnOnce(Player) -> Option<State>) -> Room {
+        match self {
+            Lookup::Found(p) => read(p).map_or(Room::Unchecked, Room::Seen),
+            Lookup::NoRoomCalled(w) => Room::NoRoomCalled(w),
+            Lookup::Unchecked => Room::Unchecked,
+        }
+    }
+}
+
+/// What an import knows about the room.
+pub enum Room {
+    Seen(State),
+    Unchecked,
+    NoRoomCalled(String),
+}
+
+/// Run `f` and give up on it after `limit`: None. The work is left to end by itself, so only use it for a short
+/// command that is about to finish anyway.
+pub fn within<T: Send + 'static>(limit: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(limit).ok()
+}
+
+/// A shared text that was read and passed every check, not yet saved.
+pub struct Ready {
+    name: String,
+    sound: Sound,
+}
+
+/// Read a shared text and settle its name, before anything asks the network about a room. A damaged text, a bad
+/// name or a name you already have stops here. Never replaces a profile you already have.
+pub fn prepare(store: &dyn Store, text: &str, name: Option<&str>) -> R<Ready> {
     let shared = share::decode(text)?;
     let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) => {
@@ -48,35 +98,46 @@ pub fn import(sp: Option<&dyn Speaker>, store: &dyn Store, text: &str, name: Opt
     if store.load_profile(&name)?.is_some() {
         return Err(msg!("share-name-taken", name = name.as_str()).into());
     }
-    let split = split_by_room(sp, &shared.sound);
-    store.save_profile(&name, &shared.sound)?;
-    let Some((fits, skipped)) = split else {
-        let sets = shared.sound.iter().map(|(s, v)| format!("{} {}", s.name(), v.shown())).collect::<Vec<_>>().join(", ");
-        return Ok(msg!("share-imported-unchecked", name = name.as_str(), sets = sets));
+    Ok(Ready { name, sound: shared.sound })
+}
+
+/// Save a prepared profile. The answer says what it sets and, when the room was read, what this room doesn't have.
+pub fn finish(store: &dyn Store, ready: Ready, room: Room) -> R<String> {
+    let Ready { name, sound } = ready;
+    store.save_profile(&name, &sound)?;
+    let words = |s: &Sound| s.iter().map(|(s, v)| format!("{} {}", s.name(), v.shown())).collect::<Vec<_>>().join(", ");
+    let st = match room {
+        Room::Seen(st) => st,
+        Room::Unchecked => return Ok(msg!("share-imported-unchecked", name = name.as_str(), sets = words(&sound))),
+        Room::NoRoomCalled(w) => return Ok(msg!("share-imported-no-room", name = name.as_str(), room = w, sets = words(&sound))),
     };
-    let list = |sound: Vec<Setting>| sound.iter().map(|s| s.name()).collect::<Vec<_>>().join(", ");
-    let sets = fits.iter().map(|(s, v)| format!("{} {}", s.name(), v.shown())).collect::<Vec<_>>().join(", ");
+    let (fits, skipped): (Sound, Sound) = sound.iter().partition(|(s, _)| st.supports(*s));
+    let skipped = skipped.iter().map(|(s, _)| s.name()).collect::<Vec<_>>().join(", ");
     Ok(if fits.is_empty() && !skipped.is_empty() {
         msg!("share-imported-nothing", name = name.as_str())
     } else if skipped.is_empty() {
-        msg!("share-imported", name = name.as_str(), sets = sets)
+        msg!("share-imported", name = name.as_str(), sets = words(&fits))
     } else {
-        msg!("share-imported-skipped", name = name.as_str(), sets = sets, skipped = list(skipped))
+        msg!("share-imported-skipped", name = name.as_str(), sets = words(&fits), skipped = skipped)
     })
 }
 
-/// What this room takes from the profile and what it doesn't have. None when there is no room, or it can't be read.
-fn split_by_room(sp: Option<&dyn Speaker>, sound: &Sound) -> Option<(Sound, Vec<Setting>)> {
-    let st = sp?.read().ok()?;
-    let (fits, left): (Sound, Sound) = sound.iter().partition(|(s, _)| st.supports(*s));
-    Some((fits, left.into_iter().map(|(s, _)| s).collect()))
+/// Read a shared text and save it. `look` finds out about the room and only runs once the text has passed.
+pub fn import_with(store: &dyn Store, text: &str, name: Option<&str>, look: impl FnOnce() -> Room) -> R<String> {
+    let ready = prepare(store, text, name)?;
+    finish(store, ready, look())
+}
+
+/// The same with a room that is already connected (the window).
+pub fn import(sp: Option<&dyn Speaker>, store: &dyn Store, text: &str, name: Option<&str>) -> R<String> {
+    import_with(store, text, name, || sp.and_then(|sp| sp.read().ok()).map_or(Room::Unchecked, Room::Seen))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::fakes::{FakeSpeaker, MemStore};
-    use crate::domain::{profile, Value};
+    use crate::domain::{profile, Setting, Value};
 
     fn mine(store: &MemStore) {
         store.save_profile("evening", &vec![(Setting::Sub, Value::Level(4)), (Setting::Bass, Value::Level(2)), (Setting::Volume, Value::Level(60)), (Setting::Lock, Value::On(true))]).unwrap();
@@ -99,8 +160,8 @@ mod tests {
     #[test]
     fn no_remembered_room_means_no_waiting_and_no_search() {
         let t = std::time::Instant::now();
-        assert!(room_to_compare(&Hangs, &MemStore::default(), None, ROOM_WAIT).is_none());
-        assert!(room_to_compare(&Hangs, &MemStore::default(), Some("Den"), ROOM_WAIT).is_none());
+        assert_eq!(room_to_compare(&Hangs, &MemStore::default(), None, ROOM_WAIT), Lookup::Unchecked);
+        assert_eq!(room_to_compare(&Hangs, &MemStore::default(), Some("Den"), ROOM_WAIT), Lookup::NoRoomCalled("Den".into()));
         assert!(t.elapsed() < Duration::from_millis(200), "{:?}", t.elapsed());
     }
 
@@ -109,7 +170,7 @@ mod tests {
         let store = MemStore::default();
         store.remember(&Player::new("192.0.2.10", "A", "Den"));
         let t = std::time::Instant::now();
-        assert!(room_to_compare(&Hangs, &store, None, Duration::from_millis(200)).is_none());
+        assert_eq!(room_to_compare(&Hangs, &store, None, Duration::from_millis(200)), Lookup::Unchecked);
         assert!(t.elapsed() < Duration::from_millis(800), "{:?}", t.elapsed());
     }
 
@@ -120,9 +181,46 @@ mod tests {
         let store = MemStore::default();
         store.remember(&den);
         store.remember_house(&[den.clone(), garage.clone()]);
-        assert_eq!(room_to_compare(&net, &store, None, ROOM_WAIT), Some(den));
-        assert_eq!(room_to_compare(&net, &store, Some("garage"), ROOM_WAIT), Some(garage));
-        assert_eq!(room_to_compare(&net, &store, Some("Attic"), ROOM_WAIT), None);
+        assert_eq!(room_to_compare(&net, &store, None, ROOM_WAIT), Lookup::Found(den));
+        assert_eq!(room_to_compare(&net, &store, Some("garage"), ROOM_WAIT), Lookup::Found(garage));
+        assert_eq!(room_to_compare(&net, &store, Some("Attic"), ROOM_WAIT), Lookup::NoRoomCalled("Attic".into()));
+    }
+
+    #[test]
+    fn a_bad_text_or_name_fails_before_anyone_looks_for_a_room() {
+        let (a, b) = (MemStore::default(), MemStore::default());
+        mine(&a);
+        let text = export(&a, "evening").unwrap();
+        let boom = || -> Room { panic!("the room must not be looked up") };
+        assert!(import_with(&b, "sonostune1:garbage", None, boom).is_err());
+        assert!(import_with(&b, &text[..text.len() - 2], None, boom).is_err());
+        assert!(import_with(&b, &text, Some("../x"), boom).is_err());
+        assert!(import_with(&a, &text, None, boom).is_err(), "name taken");
+        assert!(b.saved_profiles().is_empty());
+        // a good one does look
+        let mut looked = false;
+        import_with(&b, &text, None, || { looked = true; Room::Unchecked }).unwrap();
+        assert!(looked);
+    }
+
+    #[test]
+    fn a_room_that_was_never_kept_is_named_and_nothing_is_checked() {
+        let (a, b) = (MemStore::default(), MemStore::default());
+        mine(&a);
+        let said = import_with(&b, &export(&a, "evening").unwrap(), None, || Room::NoRoomCalled("Attic".into())).unwrap();
+        assert!(said.contains("No room called Attic was found, so nothing was checked") && said.contains("sub 4"), "{said}");
+        assert!(b.load_profile("evening").unwrap().is_some());
+    }
+
+    #[test]
+    fn looking_at_the_room_and_reading_it_is_given_up_on_after_the_limit() {
+        let t = std::time::Instant::now();
+        let got = within(Duration::from_millis(100), || { std::thread::sleep(Duration::from_secs(3)); 1 });
+        assert_eq!(got, None);
+        assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
+        assert_eq!(within(Duration::from_secs(1), || 7), Some(7));
+        // a room that was found but can't be read is not checked
+        assert!(matches!(Lookup::Found(Player::new("192.0.2.10", "A", "Den")).room(|_| None), Room::Unchecked));
     }
 
     #[test]
