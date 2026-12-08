@@ -1,6 +1,6 @@
 [package]
 name = "sonostune"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.96"
 description = "Control a Sonos speaker from your computer: EQ, sub, surround and height levels, speech enhancement, undo, profiles, the live TV audio format, low-latency local file playback, and a measurement of what Trueplay changed in your room."

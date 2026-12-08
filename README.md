@@ -607,6 +607,7 @@ $ sonostune --json compare
 
 **Next**
 
+- **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
 - **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). No iPhone version: Apple charges a yearly fee for that.
 
 **Known limitations**
