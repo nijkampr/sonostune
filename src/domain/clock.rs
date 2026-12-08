@@ -81,6 +81,23 @@ pub struct Held {
     /// The room's Sonos unit id.
     pub room: String,
     pub rule: Rule,
+    /// When the rule's time ends (seconds since 1970), worked out when it was switched on. The phone's retries to put
+    /// the sound back are counted from here, and nothing else moves it, so they always stop.
+    pub until: u64,
+}
+
+/// When the rule's window ends, for a switch made at `minute` (inside the window) at Unix time `now`. Within an hour
+/// of the truth if the clocks change in between, which the retry limit does not mind.
+pub fn ends_at(rule: &Rule, minute: u16, now: u64) -> u64 {
+    let Some(w) = rule.window else { return now };
+    let ahead = (u64::from(w.to) + 1440 - u64::from(minute)) % 1440;
+    now - now % 60 + ahead * 60
+}
+
+/// Should the phone still try to put the sound back? Only while a profile is held past its end, for [RETRY_FOR] after
+/// that end, whatever else happened to the files.
+pub fn retry_until(held: &Held) -> u64 {
+    held.until.saturating_add(RETRY_FOR)
 }
 
 /// What the phone keeps between one alarm and the next.
@@ -136,7 +153,7 @@ impl ClockFile {
     pub fn to_text(&self) -> String {
         let mut t = String::from(HEADER);
         if let Some(h) = &self.holding {
-            t += &format!("holding {} {}\n", h.room, h.rule.to_line());
+            t += &format!("holding {} {} {}\n", h.room, h.until, h.rule.to_line());
         }
         for m in &self.missed {
             t += &format!("missed {} {} {} {} {}\n", m.at, m.minute, m.why.word(), if m.end { "end" } else { "start" }, m.rule.to_line());
@@ -151,9 +168,9 @@ impl ClockFile {
         for line in txt.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.as_slice() {
-                ["holding", room, rule @ ..] if room.len() <= 80 => {
-                    if let Some(rule) = Rule::parse(rule).ok().filter(is_clock) {
-                        f.holding = Some(Held { room: room.to_string(), rule });
+                ["holding", room, until, rule @ ..] if room.len() <= 80 => {
+                    if let (Ok(until), Some(rule)) = (until.parse::<u64>(), Rule::parse(rule).ok().filter(is_clock)) {
+                        f.holding = Some(Held { room: room.to_string(), rule, until });
                     }
                 }
                 ["missed", at, minute, why, kind, rule @ ..] => {
@@ -218,7 +235,7 @@ mod tests {
 
     #[test]
     fn the_file_is_written_and_read_back() {
-        let mut f = ClockFile { holding: Some(Held { room: "RINCON_1".into(), rule: rule("any 21:00-23:00 late") }), missed: Vec::new() };
+        let mut f = ClockFile { holding: Some(Held { room: "RINCON_1".into(), rule: rule("any 21:00-23:00 late"), until: 1_800_007_200 }), missed: Vec::new() };
         f.miss(Miss { at: 1_000, minute: at(21, 0), rule: rule("any 21:00-23:00 late"), why: Why::Away, end: false });
         f.miss(Miss { at: 2_000, minute: at(7, 0), rule: rule("any 07:00-09:00 film"), why: Why::Busy, end: false });
         f.miss(Miss { at: 3_000, minute: at(9, 0), rule: rule("any 07:00-09:00 film"), why: Why::Away, end: true });
@@ -242,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_damaged_or_edited_file_reads_as_far_as_it_can_and_never_guesses() {
-        let text = "\u{feff}# comment\nholding RINCON_1 tv 21:00-23:00 late\nholding RINCON_2 any 21:00-23:00 late\n\
+        let text = "\u{feff}# comment\nholding RINCON_1 5 tv 21:00-23:00 late\nholding RINCON_3 any 21:00-23:00 late\nholding RINCON_2 7 any 21:00-23:00 late\n\
 missed x 1260 away start any 21:00-23:00 late\nmissed 5 99999 away start any 21:00-23:00 late\nmissed 5 1500 away start any 21:00-23:00 late\n\
 missed 5 1260 later start any 21:00-23:00 late\nmissed 5 1260 away start any late\nmissed 7 1260 away whenever any 21:00-23:00 late\nmissed 5 1260 away start any 21:00-23:00 \nmissed 6 1260 busy start any 21:00-23:00 late\nnonsense\n";
         let f = ClockFile::from_text(text);
@@ -275,6 +292,19 @@ missed 5 1260 later start any 21:00-23:00 late\nmissed 5 1260 away start any lat
         }
         assert!(f.missed.iter().filter(|m| m.end).count() <= MAX_MISSED);
         assert_eq!(f.missed.iter().filter(|m| !m.end).count(), MAX_MISSED, "the starts are still there");
+    }
+
+    #[test]
+    fn the_end_of_a_rule_is_worked_out_from_the_minute_it_was_switched_on() {
+        let r = rule("any 21:00-23:00 late");
+        let t = 1_800_000_000; // a whole minute
+        assert_eq!(ends_at(&r, at(21, 0), t), t + 7200);
+        assert_eq!(ends_at(&r, at(22, 59), t + 30), t + 60, "the seconds do not count");
+        let night = rule("any 22:00-07:00 late");
+        assert_eq!(ends_at(&night, at(23, 0), t), t + 8 * 3600, "across midnight");
+        assert_eq!(ends_at(&night, at(6, 0), t), t + 3600);
+        let held = Held { room: "R".into(), rule: r, until: 100 };
+        assert_eq!(retry_until(&held), 100 + RETRY_FOR);
     }
 
     #[test]

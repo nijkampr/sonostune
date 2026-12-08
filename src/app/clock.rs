@@ -178,7 +178,8 @@ fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: b
                     });
                 }
             };
-            file.holding = Some(Held { room: uuid, rule });
+            let until = clock::ends_at(&rule, minute, now);
+            file.holding = Some(Held { room: uuid, rule, until });
             // the speaker was reached: no profile is waiting to be put back any more
             file.missed.retain(|m| !m.end);
             let warn = store.save_clock(&file).err().map(|e| msg!("clock-cant-keep", why = e.to_string()));
@@ -236,18 +237,15 @@ pub fn holds(store: &dyn Store, room: &str, minute: u16) -> bool {
     in_charge(&auto.rules, &h.rule, minute) && matches!(store.load_note(room), Ok(Some(_)))
 }
 
-/// Should the phone try again soon? True while a profile is held past its end (or its rule was taken out), its note
-/// is still there, and fewer than [clock::RETRY_FOR] seconds have gone since the end was first noticed not to have run.
-/// Only a look: nothing is written here. A try that fails keeps the first time (see [ClockFile::miss]), so it stops.
+/// Should the phone try again soon? True while a profile is held past its end (or its rule was taken out), its note is
+/// still there, and the time is before the end the profile was switched on for, plus [clock::RETRY_FOR]. That end is
+/// kept with the profile when it is switched on and nothing moves it: not a failed try, not a miss that is kept or
+/// forgotten, not an early return. Only a look: nothing is written here.
 /// The alarm then comes every quarter of an hour (ClockSchedule.java) and calls [apply_due], which puts back and ends it.
 pub fn retry_wanted(store: &dyn Store, minute: u16, now: u64) -> bool {
     let (Ok(file), Ok(auto)) = (store.load_clock(), store.load_auto()) else { return false };
     let Some(h) = file.holding.clone() else { return false };
-    if in_charge(&auto.rules, &h.rule, minute) || !matches!(store.load_note(&h.room), Ok(Some(_))) {
-        return false;
-    }
-    // no end noticed yet: one try is due, and it keeps the time if it fails
-    file.end_noticed(&h.rule).is_none_or(|first| now.saturating_sub(first) <= clock::RETRY_FOR)
+    !in_charge(&auto.rules, &h.rule, minute) && matches!(store.load_note(&h.room), Ok(Some(_))) && now < clock::retry_until(&h)
 }
 
 /// A rule that did not run, for the window to show.
@@ -459,8 +457,8 @@ mod tests {
         assert!(!holds(&store, &room(&sp), at(23, 30)), "its time is over: opening the window may put it back");
         // the alarm comes again every quarter of an hour, for a few hours
         assert!(retry_wanted(&store, at(23, 15), T + 7200 + 900));
-        assert!(retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR));
-        assert!(!retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR + 60), "and then it stops");
+        assert!(retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR - 1));
+        assert!(!retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR), "and then it stops");
         // every try that fails keeps the first time: the four hours never start over
         let mut t = T + 7200;
         let mut tries = 0;
@@ -473,7 +471,7 @@ mod tests {
             assert_eq!(kept.len(), 1);
             assert_eq!(kept[0].at, T + 7200, "the first time stays");
         }
-        assert_eq!(tries, (clock::RETRY_FOR / 900) as usize + 1, "a quarter of an hour apart, for four hours");
+        assert_eq!(tries, (clock::RETRY_FOR / 900) as usize, "a quarter of an hour apart, for four hours");
         assert!(retry_wanted(&store, at(23, 15), T + 7200), "a look changes nothing");
         assert_eq!(sp.writes().len(), writes, "nothing was written while out of reach");
         // back in reach: the next try puts the sound back and ends the retries
@@ -588,6 +586,79 @@ mod tests {
         let out = apply_due(&sp, &store, at(22, 0), now() + STALE_AFTER + 100);
         assert!(!matches!(out, Outcome::Nothing), "{out:?}");
         assert!(sp.writes().len() > writes, "the rule was applied again, from a fresh look");
+    }
+
+    /// Count the quarter-hours the phone would try for, calling `each` at every try.
+    fn tries(store: &MemStore, minute: u16, from: u64, mut each: impl FnMut(u64)) -> usize {
+        let (mut t, mut n) = (from, 0);
+        while retry_wanted(store, minute, t) {
+            n += 1;
+            assert!(n < 100, "the retries never stopped");
+            each(t);
+            t += 900;
+        }
+        n
+    }
+
+    #[test]
+    fn the_four_hours_stop_when_another_rule_is_due_and_its_switch_fails() {
+        // real time: the note is dated by the real clock, and a note from the future is not trusted
+        let t0 = now() / 60 * 60;
+        let (sp, store) = rig(&["any 21:00-22:00 late", "any 22:00-23:00 film"]);
+        apply_due(&sp, &store, at(21, 0), t0);
+        // A is over at T + 1 h, B is due, and every write fails: the switch is refused each time
+        sp.fail_all_writes(true);
+        let n = tries(&store, at(22, 15), t0 + 3600, |t| {
+            assert!(matches!(apply_due(&sp, &store, at(22, 15), t), Outcome::Problem(_)));
+        });
+        assert_eq!(n, (clock::RETRY_FOR / 900) as usize, "four hours after A ended, not after the last try");
+        assert!(!retry_wanted(&store, at(22, 15), t0 + 3600 + clock::RETRY_FOR));
+        // the speaker out of reach is the same
+        let (sp, store) = rig(&["any 21:00-22:00 late", "any 22:00-23:00 film"]);
+        apply_due(&sp, &store, at(21, 0), t0);
+        sp.fail_reads(true);
+        let n = tries(&store, at(22, 15), t0 + 3600, |t| {
+            assert!(matches!(apply_due(&sp, &store, at(22, 15), t), Outcome::Away(_)));
+        });
+        assert_eq!(n, (clock::RETRY_FOR / 900) as usize);
+    }
+
+    #[test]
+    fn a_day_old_end_miss_that_is_forgotten_does_not_open_the_retries_again() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        apply_due(&sp, &store, at(21, 0), T);
+        sp.fail_reads(true);
+        let over = T + 7200 + clock::RETRY_FOR;
+        // a failing try after the four hours keeps a fresh end miss, which must not start them again
+        assert!(matches!(apply_due(&sp, &store, at(3, 15), over + 60), Outcome::Away(_)));
+        assert!(!retry_wanted(&store, at(3, 15), over + 120));
+        // a day later the miss is forgotten by the next save, and still there is nothing to retry
+        assert!(matches!(apply_due(&sp, &store, at(3, 15), over + 25 * 3600), Outcome::Away(_)));
+        assert!(!retry_wanted(&store, at(3, 15), over + 25 * 3600 + 900));
+        let mut gone = store.load_clock().unwrap();
+        gone.missed.clear();
+        store.save_clock(&gone).unwrap();
+        assert!(!retry_wanted(&store, at(3, 15), over + 26 * 3600), "no miss at all, and still no retries");
+        assert!(store.load_clock().unwrap().holding.is_some(), "the profile is still held: the window puts it back when it opens");
+    }
+
+    #[test]
+    fn early_returns_do_not_extend_the_four_hours() {
+        for setup in 0..2 {
+            let (sp, store) = rig(&["any 21:00-23:00 late"]);
+            apply_due(&sp, &store, at(21, 0), T);
+            let n = tries(&store, at(23, 15), T + 7200, |t| {
+                match setup {
+                    0 => store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst),
+                    _ => store.fail_auto_loads.store(true, std::sync::atomic::Ordering::SeqCst),
+                }
+                let out = apply_due(&sp, &store, at(23, 15), t);
+                assert!(!matches!(out, Outcome::PutBack(_)), "{out:?}");
+                store.fail_locks.store(false, std::sync::atomic::Ordering::SeqCst);
+                store.fail_auto_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+            });
+            assert_eq!(n, (clock::RETRY_FOR / 900) as usize, "setup {setup}");
+        }
     }
 
     #[test]

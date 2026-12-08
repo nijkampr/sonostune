@@ -193,7 +193,7 @@ adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune && cp /data/local/tmp/e2e
 app_file() { adb shell "run-as $PKG cat files/sonostune/$1" 2>/dev/null | tr -d '\r'; }
 sets() { grep -c 'asked SetEQ' "$FAKE_LOG" 2>/dev/null; }
 more_sets() { [ "$(sets)" -gt "$1" ]; }
-holding() { app_file clock.txt | grep -q '^holding RINCON_FAKE01400 any 00:00-23:59 late'; }
+holding() { app_file clock.txt | grep -q '^holding RINCON_FAKE01400 [0-9][0-9]* any 00:00-23:59 late'; }
 not_holding() { ! holding; }
 has_note() { adb shell "run-as $PKG ls files/sonostune/notes" 2>/dev/null | grep -q RINCON_FAKE01400; }
 no_note() { ! has_note; }
