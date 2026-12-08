@@ -280,6 +280,9 @@ enum Cmd {
         /// Show a saved measurement instead ("last", or the path of a .csv)
         #[arg(long, value_name = "WHICH")]
         show: Option<String>,
+        /// With --show: save the chart as a picture (a .png file) instead of printing it. Nothing plays.
+        #[arg(long, value_name = "FILE", requires = "show")]
+        picture: Option<PathBuf>,
         /// The setting to measure: trueplay (the default), loudness, night, sub, surround, height, bass or treble
         #[arg(long, value_name = "SETTING")]
         setting: Option<String>,
@@ -859,8 +862,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values)?
         }
 
         #[cfg(feature = "measure")]
@@ -2288,6 +2291,7 @@ fn measure_cmd(
     yes: bool,
     mic_test: bool,
     show: Option<String>,
+    picture: Option<PathBuf>,
     setting: Option<String>,
     values: Option<String>,
 ) -> R<()> {
@@ -2296,9 +2300,8 @@ fn measure_cmd(
     use std::sync::Arc;
 
     use crate::adapters::mic::CpalMic;
-    use crate::adapters::store::curve_csv;
     use crate::app::measure::{measure, mic_check, preflight};
-    use crate::app::ports::{CurveStore, Microphone};
+    use crate::app::ports::Microphone;
     use crate::domain::measurement::{measurement_volume, noise_seconds, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
     use crate::domain::Change;
 
@@ -2308,12 +2311,14 @@ fn measure_cmd(
         return Ok(());
     }
     if let Some(which) = show {
-        let c = if which == "last" {
-            store.curves(1).into_iter().next().ok_or_else(|| msg!("cli-no-saved-measurements"))?
-        } else {
-            curve_csv::load(Path::new(&which))?
-        };
-        print_curve(&c, paint);
+        let c = crate::app::picture::pick(store, &which)?;
+        match picture {
+            Some(file) => {
+                crate::ui::picture::save(&c, crate::adapters::clock::local_offset(), &file)?;
+                println!("{}", msg!("picture-saved", file = file.display().to_string()));
+            }
+            None => print_curve(&c, paint),
+        }
         return Ok(());
     }
     if !(MIN_SECS..=MAX_SECS).contains(&secs) {

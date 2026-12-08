@@ -3264,3 +3264,32 @@ window-demo-no-music = xx: Favourites and music servers are not in the demo. You
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = xx: The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
+
+## The picture of a measurement
+
+# The key to the filled square on the picture of a measurement: a band that really changed.
+picture-real = xx: real change
+
+# The key to the hollow square on the picture: a band whose change is within the measurement's own noise.
+picture-noise = xx: within the noise
+
+# The unit of the up and down scale on the picture.
+picture-axis-db = xx: dB
+
+# The line at the bottom of the picture that anyone can post.
+picture-footer = xx: Made with sonostune
+
+# { $file } is the file the picture was saved to.
+picture-saved = xx: Saved the picture to { $file }.
+
+# { $example } is a file name that ends in .png.
+picture-needs-png = xx: The picture has to be a .png file. Give it a name that ends in .png, for example { $example }, and try again.
+
+# { $file } is the file that could not be written. { $why } is the reason, as the computer says it.
+picture-write-failed = xx: Could not save the picture to { $file }: { $why }. Check that the folder exists and that you may write there, then try again.
+
+# The button under a measurement's chart that saves it as a picture to share.
+window-measure-picture = xx: save as picture
+
+# Said when the mouse is over the picture button.
+window-measure-picture-tip = xx: Save this chart as a picture with the date and what was compared. Your room's name and your microphone's name are not in it.
