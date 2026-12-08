@@ -3441,13 +3441,13 @@ demo-no-backup = xx: The demo has no real rooms, so there is nothing to back up 
 seat-bad-name = xx: A seat name needs between 1 and { $max } characters. Pick a short name, for example: { $command }
 
 # { $skips } is lines about files that were skipped, each ending with a new line, or nothing. { $count } is a whole number of seats. { $command } is a command to type. Keep it exactly as it is.
-seats-need-two = xx: { $count ->
+seats-need-two = { $count ->
     [one] xx: { $skips }There is { $count } seat measured, and a comparison needs two. Move the microphone to the next seat and run: { $command }
    *[other] xx: { $skips }There are { $count } seats measured, and a comparison needs two. Move the microphone to the next seat and run: { $command }
   }
 
 # { $count } is a whole number of seats.
-seats-other-room = xx: { $count ->
+seats-other-room = { $count ->
     [one] xx: { $count } seat was measured in another room and is left out.
    *[other] xx: { $count } seats were measured in another room and are left out.
   }
@@ -3456,7 +3456,7 @@ seats-none-differ = xx: The seats sound alike. No band differs by more than the 
 seats-cant-judge = xx: These files are from an older version and have no noise check, so nothing could be judged. Measure the seats again to compare them.
 
 # { $count } is a whole number of bands.
-seats-too-quiet = xx: { $count ->
+seats-too-quiet = { $count ->
     [one] xx: { $count } band was too quiet to judge in at least one pair of seats. Measure again with the room as quiet as you can.
    *[other] xx: { $count } bands were too quiet to judge in at least one pair of seats. Measure again with the room as quiet as you can.
   }
@@ -3476,3 +3476,9 @@ cli-seats-table = xx: Only the bands where the seats differ by more than the wob
 cli-measure-seat = xx: Put the microphone at { $seat }, where you would sit. The result is saved under that name.
 # { $seat } is the name of a seat. { $next } and { $compare } are commands to type. Keep them exactly as they are.
 cli-measure-seat-saved = xx: Saved as the seat { $seat }. For another seat, move the microphone and run { $next }. To compare the seats, run { $compare }.
+
+# Said when the seats were not all measured with the same microphone.
+seats-different-mic = xx: These seats were not measured with the same microphone, so a difference between them may come from the microphone and not from the seat. Measure the seats again with one microphone.
+# Said when the seats were measured with different speaker software.
+seats-different-software = xx: These seats were measured with different speaker software, so a difference between them may come from an update and not from the seat. Measure the seats again to be sure.
+seats-no-bands = xx: These seats have no bands in common, so there is nothing to compare. Measure the seats again with the same settings.

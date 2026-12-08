@@ -7,6 +7,9 @@ use crate::domain::seats::{newest_per_seat, seat_map, SeatMap};
 use crate::i18n::msg;
 use crate::R;
 
+/// How many saved seat measurements are read at most (a seat measured again leaves older ones behind).
+const MAX_SEAT_FILES: usize = 100;
+
 pub struct Seats {
     pub map: SeatMap,
     /// Newer saved files that were skipped because they couldn't be read.
@@ -17,7 +20,8 @@ pub struct Seats {
 
 /// The newest measurement of every seat, compared. Fewer than two seats is an error that says how to measure the next.
 pub fn seats(store: &dyn CurveStore, which: Which) -> R<Seats> {
-    let (found, skipped) = store.recent(200);
+    // only seat measurements are asked for, so other measurements can't push seats out
+    let (found, skipped) = store.recent_where(&|c| !c.seat.is_empty() && c.change.is_trueplay(), MAX_SEAT_FILES);
     let (kept, other_room) = newest_per_seat(found);
     if kept.len() < 2 {
         let skips: String = skipped.iter().map(|s| format!("{s}\n")).collect();
@@ -66,6 +70,18 @@ mod tests {
         let s = seats(&store, Which::TrueplayOn).unwrap();
         assert_eq!(s.map.seats.iter().map(|c| c.when).collect::<Vec<_>>(), vec![1, 3]);
         assert!(s.map.widest.is_none());
+    }
+
+    #[test]
+    fn many_other_measurements_never_push_the_seats_out() {
+        let store = MemStore::default();
+        put(&store, seat("Desk", 1, 0.0));
+        put(&store, seat("Sofa", 2, 6.0));
+        for i in 0..300 {
+            put(&store, seat("", 10 + i, 0.0));
+        }
+        let s = seats(&store, Which::TrueplayOn).unwrap();
+        assert_eq!(s.map.seats.len(), 2);
     }
 
     #[test]

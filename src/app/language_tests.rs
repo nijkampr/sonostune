@@ -63,7 +63,6 @@ fn the_update_notice_and_the_compare_note_say_everything_in_the_language() {
 #[cfg(feature = "measure")]
 #[test]
 fn the_seat_messages_say_everything_in_the_language() {
-    use crate::app::ports::CurveStore;
     use crate::domain::compare::Which;
     in_language("xx", || {
         let store = MemStore::default();
@@ -71,7 +70,6 @@ fn the_seat_messages_say_everything_in_the_language() {
         assert!(marked(&e) && e.contains("sonostune measure --seat"), "{e}");
         let bad = crate::domain::seats::clean_name(" ").unwrap_err();
         assert!(marked(&bad), "{bad}");
-        let _ = store.curves(1);
     });
 }
 

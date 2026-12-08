@@ -2516,7 +2516,7 @@ fn measure_cmd(
     };
     print_curve(&c, paint);
     if let Some(seat) = &seat {
-        println!("  {}\n", msg!("cli-measure-seat-saved", seat = seat.as_str(), next = "sonostune measure --seat <name>", compare = "sonostune seats"));
+        println!("  {}\n", msg!("cli-measure-seat-saved", seat = seat.as_str(), next = format!("sonostune measure --seat {}", another_seat(seat)), compare = "sonostune seats"));
     }
     Ok(())
 }
@@ -2665,9 +2665,15 @@ fn update_line(sp: &dyn crate::app::ports::Speaker, curves: &dyn crate::app::por
     crate::app::update_notice::check(sp, curves, store).map(|u| u.cli_text("sonostune compare"))
 }
 
-/// What `sonostune compare` prints. Only reads saved files.
+/// A name to show in the hint for the next seat: one that is not the seat just measured.
 #[cfg(feature = "measure")]
-fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint: &Paint) -> R<String> {
+fn another_seat(seat: &str) -> &'static str {
+    if seat.to_lowercase() == "desk" { "sofa" } else { "desk" }
+}
+
+/// What `sonostune seats` prints: the seats side by side and where they differ most. Only reads saved files.
+#[cfg(feature = "measure")]
+pub(crate) fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint: &Paint) -> R<String> {
     use crate::domain::compare::Which;
 
     let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
@@ -2686,7 +2692,9 @@ fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint:
         s += &format!("  {}\n", msg!("seats-other-room", count = (found.other_room as i64)));
     }
     s += "\n";
-    let sentence = if map.cannot_judge {
+    let sentence = if map.nothing_in_common {
+        msg!("seats-no-bands")
+    } else if map.cannot_judge {
         msg!("seats-cant-judge")
     } else if let Some(w) = &map.widest {
         let db = format!("{:.0}", w.db.max(1.0));
@@ -2701,6 +2709,13 @@ fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint:
     s += &format!("  {sentence}\n");
     if map.too_quiet > 0 {
         s += &format!("  {}\n", msg!("seats-too-quiet", count = (map.too_quiet as i64)));
+    }
+    // a difference between seats may be the microphone or an update: said plainly, whatever was found
+    if map.mixed_mics {
+        s += &format!("  {}\n", msg!("seats-different-mic"));
+    }
+    if map.mixed_software {
+        s += &format!("  {}\n", msg!("seats-different-software"));
     }
     let differing: Vec<_> = map.rows.iter().filter(|r| r.differs).collect();
     if !differing.is_empty() {
@@ -2729,6 +2744,7 @@ fn seats_text(store: &dyn crate::app::ports::CurveStore, room_only: bool, paint:
     Ok(s)
 }
 
+/// What `sonostune compare` prints. Only reads saved files.
 #[cfg(feature = "measure")]
 fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBuf, PathBuf)>, room_only: bool, explain: bool, paint: &Paint) -> R<String> {
     use crate::app::compare::compare_saved;
@@ -3204,28 +3220,140 @@ mod tests {
         assert!(room.contains("Trueplay off (the room itself)"), "{room}");
     }
 
+    /// Save a seat measurement (a bump of `bass_db` at 63 Hz) and let `tweak` change it before it is saved.
+    #[cfg(feature = "measure")]
+    fn put_seat(store: &crate::app::fakes::MemStore, name: &str, when: u64, bass_db: f64, tweak: impl FnOnce(&mut crate::domain::measurement::Curve)) {
+        use crate::app::ports::CurveStore;
+        let mut c = store.load_curve(&saved_as(store, when, bass_db, "", "R")).unwrap();
+        c.seat = name.into();
+        c.when = when + 100;
+        tweak(&mut c);
+        store.save_curve(&c).unwrap();
+    }
+
+    #[cfg(feature = "measure")]
+    fn plain() -> Paint {
+        Paint { on: false }
+    }
+
+    /// The rows of the table in the text: the frequency and then a level per seat.
+    #[cfg(feature = "measure")]
+    fn table_rows(text: &str) -> Vec<Vec<String>> {
+        text.lines().map(|l| l.split_whitespace().map(str::to_string).collect::<Vec<_>>()).filter(|w| w.len() >= 3 && w.iter().all(|t| t.trim_end_matches('k').parse::<f64>().is_ok())).collect()
+    }
+
     #[cfg(feature = "measure")]
     #[test]
     fn seats_show_side_by_side_and_name_where_they_differ_most() {
-        use crate::app::ports::CurveStore;
         let store = crate::app::fakes::MemStore::default();
-        for (name, when, bass) in [("Desk", 1, 0.0), ("Sofa", 2, 6.0)] {
-            let mut c = crate::app::ports::CurveStore::load_curve(&store, &saved_as(&store, when, bass, "", "R")).unwrap();
-            c.seat = name.into();
-            c.when = when + 100;
-            store.save_curve(&c).unwrap();
-        }
-        let text = seats_text(&store, false, &Paint { on: false }).unwrap();
-        assert!(text.contains("Sofa is 6 dB louder than Desk"), "{text}");
-        assert!(text.contains("Desk") && text.contains("Sofa") && text.contains("63"), "{text}");
+        put_seat(&store, "Desk", 1, 0.0, |_| {});
+        put_seat(&store, "Sofa", 2, 6.0, |_| {});
+        let text = seats_text(&store, false, &plain()).unwrap();
+        assert!(text.contains("The seats differ most around 63 Hz: Sofa is 6 dB louder than Desk there."), "{text}");
+        assert_eq!(table_rows(&text), vec![vec!["63", "0.0", "6.0"]], "{text}");
         assert!(!text.contains('\x1b'));
+        assert!(!text.contains("same microphone") && !text.contains("different speaker software"), "nothing to flag: {text}");
         // one seat is not a map, and the error says what to do
         let one = crate::app::fakes::MemStore::default();
-        let mut c = crate::app::ports::CurveStore::load_curve(&store, &saved_as(&one, 1, 0.0, "", "R")).unwrap();
-        c.seat = "Desk".into();
-        one.save_curve(&c).unwrap();
-        let e = seats_text(&one, false, &Paint { on: false }).unwrap_err().to_string();
+        put_seat(&one, "Desk", 1, 0.0, |_| {});
+        let e = seats_text(&one, false, &plain()).unwrap_err().to_string();
         assert!(e.contains("sonostune measure --seat"), "{e}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn three_seats_have_every_level_on_the_scale_of_the_sentence() {
+        let store = crate::app::fakes::MemStore::default();
+        // Bed is 3 dB louder overall, which is not a difference of the seat; Sofa has 6 dB more bass
+        put_seat(&store, "Bed", 1, 0.0, |c| c.bands.iter_mut().for_each(|b| (b.on_db, b.off_db) = (b.on_db + 3.0, b.off_db + 3.0)));
+        put_seat(&store, "Desk", 2, 0.0, |_| {});
+        put_seat(&store, "Sofa", 3, 6.0, |_| {});
+        let text = seats_text(&store, false, &plain()).unwrap();
+        assert!(text.contains("Sofa is 6 dB louder than"), "{text}");
+        // only the bass row differs; the seats come in name order, each on the scale of the first (Bed)
+        assert_eq!(table_rows(&text), vec![vec!["63", "3.0", "3.0", "9.0"]], "{text}");
+        let header = text.lines().find(|l| l.contains("Bed") && l.contains("Desk") && l.contains("Sofa")).expect("a header with the seat names");
+        assert!(header.find("Bed") < header.find("Desk") && header.find("Desk") < header.find("Sofa"), "{header}");
+        // a seat's own line says its volume and file
+        assert_eq!(text.lines().filter(|l| l.contains("was measured at volume 12")).count(), 3, "{text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn seats_say_when_nothing_can_be_judged_or_a_band_was_too_quiet() {
+        let none = crate::app::fakes::MemStore::default();
+        for (name, when) in [("Desk", 1), ("Sofa", 2)] {
+            put_seat(&none, name, when, 6.0 * (when - 1) as f64, |c| c.bands.iter_mut().for_each(|b| b.ci_db = f64::NAN));
+        }
+        let text = seats_text(&none, false, &plain()).unwrap();
+        assert!(text.contains("older version") && text.contains("nothing could be judged"), "{text}");
+        assert!(!text.contains("differ most"), "no claim without a wobble: {text}");
+        assert!(table_rows(&text).is_empty(), "{text}");
+
+        let quiet = crate::app::fakes::MemStore::default();
+        put_seat(&quiet, "Desk", 1, 0.0, |_| {});
+        put_seat(&quiet, "Sofa", 2, 6.0, |c| c.bands.iter_mut().filter(|b| b.hz > 1000.0).for_each(|b| b.snr_db = 2.0));
+        let text = seats_text(&quiet, false, &plain()).unwrap();
+        assert!(text.contains("1 band was too quiet to judge"), "{text}");
+        assert!(text.contains("Sofa is 6 dB louder than Desk"), "the quiet band does not stop the others: {text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn seats_say_when_the_microphone_or_the_software_was_not_the_same() {
+        let store = crate::app::fakes::MemStore::default();
+        put_seat(&store, "Desk", 1, 0.0, |c| c.software = "98.1-83231".into());
+        put_seat(&store, "Sofa", 2, 6.0, |c| (c.mic, c.software) = ("Headset".into(), "99.9-12345".into()));
+        let text = seats_text(&store, false, &plain()).unwrap();
+        assert!(text.contains("not measured with the same microphone") && text.contains("may come from the microphone"), "{text}");
+        assert!(text.contains("different speaker software") && text.contains("update"), "{text}");
+        assert!(text.contains("Sofa is 6 dB louder"), "the result is still shown: {text}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_next_seat_hint_has_a_real_name_in_it() {
+        assert_eq!(another_seat("sofa"), "desk");
+        assert_eq!(another_seat("Desk"), "sofa");
+        assert_eq!(another_seat("a b"), "desk");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn the_whole_seats_text_and_the_measure_hints_come_from_the_language_file() {
+        let store = crate::app::fakes::MemStore::default();
+        let wide = |c: &mut crate::domain::measurement::Curve| c.bands.iter_mut().filter(|b| b.hz <= 100.0).for_each(|b| (b.on_db, b.off_db) = (b.on_db + 6.0, b.off_db + 6.0));
+        put_seat(&store, "Cabin", 0, 0.0, |c| c.room = "OTHER".into());
+        put_seat(&store, "Desk", 1, 0.0, |c| c.software = "98.1-83231".into());
+        put_seat(&store, "Sofa", 2, 0.0, |c| {
+            wide(c);
+            c.mic = "Headset".into();
+            c.software = "99.9-12345".into();
+            c.bands.iter_mut().filter(|b| b.hz > 1000.0).for_each(|b| b.snr_db = 2.0);
+        });
+        let marked = |text: &str| -> Vec<String> { text.lines().filter(|l| !l.trim().is_empty()).filter(|l| !l.contains(" Hz") || l.contains("xx:")).filter(|l| !l.trim_start().starts_with("xx: ") && table_rows(l).is_empty()).map(str::to_string).collect() };
+        let text = crate::i18n::tests::in_language("xx", || seats_text(&store, false, &plain()).unwrap());
+        assert!(text.contains("xx: The seats differ most between 63 and 100 Hz"), "{text}");
+        assert!(text.contains("xx: 1 seat was measured in another room"), "{text}");
+        assert!(text.contains("xx: THE SEATS, SIDE BY SIDE") && text.contains("xx: 1 band was too quiet"), "{text}");
+        let unmarked = marked(&text);
+        // what is left is the header of the table (the seat names), not a message
+        assert!(unmarked.iter().all(|l| l.contains("Desk") && l.contains("Sofa")), "{unmarked:?}");
+        // one band wide
+        let one = crate::app::fakes::MemStore::default();
+        put_seat(&one, "Desk", 1, 0.0, |_| {});
+        put_seat(&one, "Sofa", 2, 6.0, |_| {});
+        let single = crate::i18n::tests::in_language("xx", || seats_text(&one, true, &plain()).unwrap());
+        assert!(single.contains("xx: The seats differ most around 63 Hz"), "{single}");
+        // no seats: the error and the other messages
+        let said = crate::i18n::tests::in_language("xx", || {
+            let e = seats_text(&crate::app::fakes::MemStore::default(), false, &plain()).unwrap_err().to_string();
+            [e, msg!("seat-bad-name", max = 40, command = "x"), msg!("cli-measure-seat", seat = "Sofa"), msg!("cli-measure-seat-saved", seat = "Sofa", next = "sonostune measure --seat desk", compare = "sonostune seats"), msg!("seats-no-bands"), msg!("seats-cant-judge"), msg!("seats-none-differ")]
+        });
+        for m in &said {
+            assert!(m.starts_with("xx: "), "{m}");
+        }
+        assert!(said[3].contains("sonostune measure --seat desk") && !said[3].contains('<'), "{}", said[3]);
     }
 
     #[cfg(feature = "measure")]

@@ -746,6 +746,26 @@ impl crate::app::ports::CurveStore for FileStore {
         files.iter().filter_map(|p| curve_csv::load(p).ok()).find(|c| keep(c))
     }
 
+    fn recent_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
+            .unwrap_or_default();
+        curve_csv::newest_first(&mut files);
+        let (mut found, mut skipped) = (Vec::new(), Vec::new());
+        // reads on until `max` fit, so files of other kinds in between never push the ones we want out
+        for p in files {
+            if found.len() >= max {
+                break;
+            }
+            match curve_csv::load(&p) {
+                Ok(c) if keep(&c) => found.push(c),
+                Ok(_) => {}
+                Err(e) => skipped.push(msg!("store-skipped", file = p.file_name().unwrap_or_default().to_string_lossy().to_string(), why = e.to_string())),
+            }
+        }
+        (found, skipped)
+    }
+
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
         let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
@@ -1184,6 +1204,26 @@ pub mod curve_csv {
             assert_eq!(found.len(), 2);
             assert_eq!(skipped.len(), 1);
             assert!(skipped[0].starts_with("Skipped trueplay-3.csv: ") && skipped[0].contains("line 4"), "{skipped:?}");
+        }
+
+        #[test]
+        fn recent_where_reads_on_past_other_files_until_enough_fit() {
+            let head = "# seat=Sofa\nhz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant\n100.0,-50,-45,-5,0,0.5,0.3,20,0\n";
+            let dir = std::env::temp_dir().join(format!("sonostune-where-{}", std::process::id()));
+            let curves = dir.join("curves");
+            fs::create_dir_all(&curves).unwrap();
+            // two seat files, then 30 newer files that are not seats
+            fs::write(curves.join("trueplay-1.csv"), head).unwrap();
+            fs::write(curves.join("trueplay-2.csv"), head).unwrap();
+            for i in 10..40 {
+                fs::write(curves.join(format!("trueplay-{i}.csv")), head.replace("# seat=Sofa\n", "")).unwrap();
+            }
+            let store = crate::adapters::store::FileStore::at(&dir);
+            let (found, skipped) = crate::app::ports::CurveStore::recent_where(&store, &|c| !c.seat.is_empty(), 5);
+            let (one, _) = crate::app::ports::CurveStore::recent_where(&store, &|c| !c.seat.is_empty(), 1);
+            let _ = fs::remove_dir_all(&dir);
+            assert_eq!((found.len(), skipped.len()), (2, 0));
+            assert_eq!(one.len(), 1, "stops at max");
         }
 
         #[test]

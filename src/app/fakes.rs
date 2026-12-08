@@ -2066,6 +2066,9 @@ impl super::ports::CurveStore for MemStore {
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
         (self.curves(max), self.unreadable.lock().unwrap().clone())
     }
+    fn recent_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        (self.curves(usize::MAX).into_iter().filter(|c| keep(c)).take(max).collect(), self.unreadable.lock().unwrap().clone())
+    }
     fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
         let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();
         found.ok_or_else(|| format!("can't find the measurement {}", path.display()).into())

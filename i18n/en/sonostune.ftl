@@ -3475,3 +3475,9 @@ cli-seats-table = Only the bands where the seats differ by more than the wobble 
 cli-measure-seat = Put the microphone at { $seat }, where you would sit. The result is saved under that name.
 # { $seat } is the name of a seat. { $next } and { $compare } are commands to type. Keep them exactly as they are.
 cli-measure-seat-saved = Saved as the seat { $seat }. For another seat, move the microphone and run { $next }. To compare the seats, run { $compare }.
+
+# Said when the seats were not all measured with the same microphone.
+seats-different-mic = These seats were not measured with the same microphone, so a difference between them may come from the microphone and not from the seat. Measure the seats again with one microphone.
+# Said when the seats were measured with different speaker software.
+seats-different-software = These seats were measured with different speaker software, so a difference between them may come from an update and not from the seat. Measure the seats again to be sure.
+seats-no-bands = These seats have no bands in common, so there is nothing to compare. Measure the seats again with the same settings.
