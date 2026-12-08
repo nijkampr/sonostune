@@ -154,7 +154,7 @@ public class PlayerService extends Service {
         }
         if (Intent.ACTION_MEDIA_BUTTON.equals(action)) {
             // a media key that came in as an intent: hand it to the session, which calls the callbacks above
-            KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent.class);
+            KeyEvent key = intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT); // the typed form needs Android 13
             if (key != null) {
                 session.getController().dispatchMediaButtonEvent(key);
             }
