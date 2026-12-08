@@ -70,8 +70,8 @@ pub fn age_note(when: u64, now: u64, on: Surface) -> Option<String> {
     age_note_from_days(age_days(when, now), on)
 }
 
-/// The note for a verdict. A verdict that already says to measure again (a noisy one, a changed one, an old file) gets the age
-/// alone, so the line is not said twice.
+/// The note for a verdict, for every verdict. One that already says to measure again (a suggestion, a dip or a peak, a noisy
+/// one, a changed one, an old file) gets the age alone, so the line is not said twice.
 pub fn age_note_for(verdict: &Verdict, days: u64, on: Surface) -> Option<String> {
     if verdict.asks_to_measure() {
         return (days >= OLD_AFTER_DAYS).then(|| msg!("suggest-age", days = (days as i64)));
@@ -179,9 +179,9 @@ impl Verdict {
         }
     }
 
-    /// Does its own text already end by asking for a new measurement?
+    /// Does its own text already say to measure again?
     pub fn asks_to_measure(&self) -> bool {
-        matches!(self, Verdict::Noisy | Verdict::Changed(_) | Verdict::Old)
+        matches!(self, Verdict::Try(_) | Verdict::Noisy | Verdict::Changed(_) | Verdict::Old | Verdict::Dip { .. } | Verdict::Peak { .. })
     }
 
     /// A fixed word for scripts, never translated.
@@ -580,18 +580,31 @@ mod tests {
 
     #[test]
     fn the_age_is_not_said_with_a_second_measure_again() {
-        let day = 86_400;
-        for v in [Verdict::Changed(Setting::Sub), Verdict::Old, Verdict::Noisy] {
-            let all = format!("{} {}", v.say(), age_note_for(&v, 45, Surface::Command).unwrap());
-            assert_eq!(all.matches("sonostune measure").count(), 1, "said twice: {all}");
-            let window = format!("{} {}", v.say_window(), age_note_for(&v, 45, Surface::Window).unwrap());
-            assert_eq!(window.matches("measure the room").count(), 1, "said twice: {window}");
-            assert_eq!(age_note_for(&v, 29, Surface::Command), None);
+        let verdicts = [
+            judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()),
+            Verdict::Dip { hz: 90.0, db: -6.0 },
+            Verdict::Peak { hz: 90.0, db: 6.0 },
+            Verdict::Rolloff { hz: 9000.0, db: -6.0 },
+            Verdict::LowRolloff { hz: 80.0, db: -6.0 },
+            Verdict::NoSetting { hz: 800.0, db: 5.0 },
+            Verdict::AtLimit { setting: Setting::Sub, value: -15 },
+            Verdict::Changed(Setting::Sub),
+            Verdict::Old,
+            Verdict::Noisy,
+        ];
+        assert!(matches!(verdicts[0], Verdict::Try(_)), "{:?}", verdicts[0]);
+        for v in verdicts {
+            for (on, said) in [(Surface::Command, v.say()), (Surface::Window, v.say_window())] {
+                let note = age_note_for(&v, 45, on).unwrap();
+                assert!(note.contains("45 days old"), "{note}");
+                let all = format!("{said} {note}").to_lowercase();
+                assert_eq!(all.matches("measure again").count(), 1, "{:?} said it twice: {all}", v.code());
+                assert_eq!(age_note_for(&v, 29, on), None);
+            }
         }
         // a verdict that does not ask to measure again gets the age with it
         let flat = age_note_for(&Verdict::Flat, 45, Surface::Command).unwrap();
         assert!(flat.contains("45 days old") && flat.contains("sonostune measure"), "{flat}");
-        let _ = day;
     }
 
     #[test]

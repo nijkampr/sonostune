@@ -335,14 +335,14 @@ impl Room {
             }
             None => {}
         }
-        // the line already asks to measure again for these two, so the age is added without asking twice
+        // the short Flat and Noisy line does not ask to measure again, every other line is judged by age_note_for
         let verdict = self.verdict(st, here);
         let note = self.ours(here).filter(|c| c.when > 0).and_then(|c| {
             use crate::domain::suggest::{age_days, age_note_for, age_note_from_days, Surface};
             let days = age_days(c.when, crate::app::recover::unix_now());
             match &verdict {
-                Some(v @ (Verdict::Changed(_) | Verdict::Old)) => age_note_for(v, days, Surface::Window),
-                _ => age_note_from_days(days, Surface::Window),
+                Some(Verdict::Flat | Verdict::Noisy) | None => age_note_from_days(days, Surface::Window),
+                Some(v) => age_note_for(v, days, Surface::Window),
             }
         });
         if let Some(old) = note {
