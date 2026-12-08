@@ -107,7 +107,7 @@ pub fn prepare(sp: &dyn Speaker, rule: &Rule) -> Result<Option<Plan>, String> {
                     continue;
                 }
                 let back = if c == t.uuid {
-                    if !under(&t.uuid)?.is_empty() {
+                    if under(&t.uuid)?.iter().any(|p| p.uuid != t.uuid) {
                         return Err(cant(rule, msg!("auto-group-leads", room = clean_text(&t.room))));
                     }
                     None
@@ -188,7 +188,7 @@ fn names_of(ps: &[Player]) -> Vec<String> {
 }
 
 /// The commands that put what this job changed back by hand.
-fn by_hand(sp: &dyn Speaker, g: &GroupJob) -> String {
+pub fn by_hand(sp: &dyn Speaker, g: &GroupJob) -> String {
     let mine = clean_text(&sp.player().room);
     let mut commands: Vec<String> = Vec::new();
     for m in &g.moved {
@@ -298,4 +298,433 @@ pub fn rejoin(sp: &dyn Speaker, seen: &Seen) -> Option<String> {
         Layout::Leads(ms) => msg!("auto-regrouped-leads", room = mine.as_str(), rooms = list_and(&names_of(ms)), level = seen.volume),
     };
     Some(if volume_failed { format!("{said} {}", msg!("auto-couldnt-set", list = Setting::Volume.name())) } else { said })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::app::auto::{run, Auto, Env, GRACE};
+    use crate::app::fakes::{FakeClock, FakeSpeaker, FakeWake, FixedWall, MemStore};
+    use crate::app::ports::Store;
+    use crate::app::recover::{self, Recovery};
+    use crate::domain::auto::{AutoFile, Rule};
+    use crate::domain::note::Job;
+    use crate::domain::{AudioFormat, Player};
+
+    const KITCHEN: &str = "RINCON_K";
+    const OFFICE: &str = "RINCON_O";
+    const ME: &str = "RINCON_FAKE01400";
+    /// 06:55 and 12:00.
+    const EARLY: u16 = 6 * 60 + 55;
+    const NOON: u16 = 12 * 60;
+
+    fn room(name: &str, uuid: &str) -> Player {
+        Player { address: format!("192.0.2.{}", uuid.len() + name.len()), uuid: uuid.into(), room: name.into() }
+    }
+    fn at(secs: u64) -> Duration {
+        Duration::from_secs(secs)
+    }
+    fn rules(lines: &[&str]) -> Vec<Rule> {
+        lines.iter().map(|l| Rule::parse_line(l).unwrap()).collect()
+    }
+
+    /// Three rooms: the speaker under test ("Fake Room"), Kitchen and Office, each on its own.
+    fn trio() -> (FakeSpeaker, MemStore) {
+        let sp = FakeSpeaker::new();
+        let rooms = vec![sp.player().clone(), room("Kitchen", KITCHEN), room("Office", OFFICE)];
+        for p in &rooms {
+            sp.knows(&p.address, &p.uuid);
+        }
+        sp.set_layout_rooms(rooms);
+        (sp, MemStore::default())
+    }
+
+    /// Kitchen leads, Office follows it, and the room under test is alone.
+    fn kitchen_group(sp: &FakeSpeaker) {
+        sp.set_coordinator(OFFICE, KITCHEN);
+        sp.will_group_with(&["Kitchen", "Office"]);
+    }
+
+    /// The room under test follows Kitchen, with Office in the group too, at volume 20.
+    fn in_the_group(sp: &FakeSpeaker) {
+        kitchen_group(sp);
+        sp.set_coordinator(ME, KITCHEN);
+        sp.edit(|s| {
+            s.grouped_with = vec!["Kitchen".into(), "Office".into()];
+            s.volume = 20;
+        });
+    }
+
+    /// What Sonos does when the TV starts: the soundbar leaves the group.
+    fn pulled_out(sp: &FakeSpeaker) {
+        sp.set_coordinator(ME, ME);
+        sp.edit(|s| s.grouped_with = Vec::new());
+    }
+
+    fn mates(sp: &FakeSpeaker) -> Vec<String> {
+        sp.state().grouped_with
+    }
+
+    fn said_by(r: Recovery) -> String {
+        match r {
+            Recovery::Done(Some(m)) => m,
+            other => panic!("expected a message, got {other:?}"),
+        }
+    }
+
+    // ------------------------------------------------------------ a rule that joins a group
+
+    #[test]
+    fn a_join_rule_puts_the_room_in_the_group_and_the_end_of_the_rule_takes_it_out_again() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let r = rules(&["any 06:55-07:30 +join Kitchen"]);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, EARLY, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Grouped by itself: Fake Room now plays together with Kitchen and Office"), "{said}");
+        assert_eq!(mates(&sp), ["Kitchen", "Office"]);
+        assert_eq!(store.note_count(), 1, "the note says what the rule did");
+        // the rule is over: after the grace the room is on its own again
+        assert_eq!(auto.tick(&sp, &store, &r, NOON, at(10)).unwrap(), None);
+        let said = auto.tick(&sp, &store, &r, NOON, at(10) + GRACE).unwrap().unwrap();
+        assert!(said.contains("The rule is over: the group is put back"), "{said}");
+        assert_eq!(sp.changes(), [format!("join {KITCHEN}"), "leave".to_string()]);
+        assert!(mates(&sp).is_empty());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_room_that_was_in_a_group_goes_back_to_it_when_the_rule_ends() {
+        let (sp, store) = trio();
+        // it followed Office, and Kitchen leads its own group
+        sp.set_coordinator(ME, OFFICE);
+        sp.edit(|s| s.grouped_with = vec!["Office".into()]);
+        sp.will_group_with(&["Kitchen"]);
+        let r = rules(&["any 06:55-07:30 +join Kitchen"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, EARLY, at(0)).unwrap();
+        assert_eq!(mates(&sp), ["Kitchen"]);
+        sp.will_group_with(&["Office"]);
+        let said = auto.finish(&sp, &store).unwrap();
+        assert!(said.contains("The rule is over"), "{said}");
+        assert_eq!(sp.changes(), [format!("join {KITCHEN}"), "leave".to_string(), format!("join {OFFICE}")]);
+        assert_eq!(mates(&sp), ["Office"]);
+    }
+
+    #[test]
+    fn a_room_already_in_that_group_is_left_alone() {
+        let (sp, store) = trio();
+        in_the_group(&sp);
+        let said = Auto::default().tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap().unwrap();
+        assert!(said.contains("already plays together as the rule says"), "{said}");
+        assert!(sp.changes().is_empty());
+        assert_eq!(store.note_count(), 0, "nothing was changed, so nothing is noted");
+    }
+
+    #[test]
+    fn a_rule_for_a_room_that_is_not_there_changes_nothing_and_says_what_to_do() {
+        let (sp, store) = trio();
+        let e = Auto::default().tick(&sp, &store, &rules(&["any +join Garage"]), NOON, at(0)).unwrap_err().to_string();
+        assert!(e.contains("no room called 'Garage'") && e.contains("Kitchen, Office") && e.contains("Change or remove that rule"), "{e}");
+        let e = Auto::default().tick(&sp, &store, &rules(&["any +join fake room"]), NOON, at(0)).unwrap_err().to_string();
+        assert!(e.contains("can't group Fake Room with itself"), "{e}");
+        assert!(sp.changes().is_empty());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_join_the_speaker_refuses_is_said_and_leaves_no_note() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        sp.fail_join(true);
+        let e = Auto::default().tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap_err().to_string();
+        assert!(e.contains("could not be grouped") && e.contains("same Wi-Fi"), "{e}");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    // ------------------------------------------------------------ the other ways out of a join
+
+    #[test]
+    fn stopping_puts_the_group_back() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap();
+        assert!(auto.switched());
+        auto.finish(&sp, &store).unwrap();
+        assert!(mates(&sp).is_empty());
+        assert_eq!(store.note_count(), 0);
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap();
+        let said = auto.stand_down(&sp, &store, at(5)).unwrap();
+        assert!(said.contains("Automatic profiles are off") && said.contains("put back"), "{said}");
+        assert!(mates(&sp).is_empty(), "switching the loop off is a way out too");
+    }
+
+    #[test]
+    fn a_group_that_cannot_be_put_back_is_said_with_what_to_type_and_the_note_stays_until_it_is() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap();
+        sp.fail_group_change(true);
+        let said = auto.finish(&sp, &store).unwrap();
+        assert!(said.contains("Couldn't put the group back for Fake Room") && said.contains("sonostune --room \"Fake Room\" ungroup"), "{said}");
+        assert_eq!(store.note_count(), 1, "what is left stays in the note");
+        sp.fail_group_change(false);
+        let said = said_by(recover::recover_locked(&sp, &store));
+        assert!(said.contains("Put back: the group"), "{said}");
+        assert!(mates(&sp).is_empty());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_panic_inside_the_loop_still_puts_the_group_back() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        store.save_auto(&AutoFile { on: true, rules: rules(&["any +join Kitchen"]), unread: vec![] }).unwrap();
+        let (wall, clock, stop) = (FixedWall::at(NOON), FakeClock::default(), AtomicBool::new(false));
+        let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, switched: None };
+        let mut boom = true;
+        let mut said = Vec::new();
+        let res = run(&env, &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
+            if m.starts_with("Grouped by itself") && std::mem::take(&mut boom) {
+                panic!("a bug in the code that says things");
+            }
+            said.push(m);
+        });
+        assert!(res.unwrap_err().to_string().contains("internal error"));
+        assert!(mates(&sp).is_empty());
+        assert!(said.iter().any(|m| m.contains("The rule is over")), "{said:?}");
+    }
+
+    #[test]
+    fn a_kill_in_the_middle_of_a_group_is_put_back_by_the_next_start() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap();
+        drop(auto); // killed: nothing was put back
+        assert_eq!(mates(&sp), ["Kitchen", "Office"]);
+        let said = said_by(recover::recover_locked(&sp, &store));
+        assert!(said.contains("Put back: the group"), "{said}");
+        assert!(mates(&sp).is_empty());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_kill_between_the_note_and_the_join_finds_the_room_where_it_was_and_changes_nothing() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let plan = prepare(&sp, &rules(&["any +join Kitchen"])[0]).unwrap().unwrap();
+        let note = crate::domain::note::Note { room: ME.into(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![], group: Some(plan.job.clone()) } };
+        store.save_note(&note).unwrap();
+        // killed before the join: the room is on its own, as the note says it was
+        assert_eq!(recover::recover_locked(&sp, &store), Recovery::Done(None));
+        assert!(sp.changes().is_empty(), "{:?}", sp.changes());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_group_the_person_changed_meanwhile_is_left_alone_when_the_rule_ends() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let mut auto = Auto::default();
+        let r = rules(&["any +join Kitchen"]);
+        auto.tick(&sp, &store, &r, NOON, at(0)).unwrap();
+        // someone adds a room by hand
+        sp.edit(|s| s.grouped_with.push("Den".into()));
+        // the loop notices and does not fight it
+        assert_eq!(auto.tick(&sp, &store, &r, NOON, at(5)).unwrap(), None);
+        let said = auto.finish(&sp, &store).unwrap();
+        assert!(said.contains("The group was left alone, because it changed since") && said.contains("Kitchen, Office and Den"), "{said}");
+        assert_eq!(sp.changes(), [format!("join {KITCHEN}")], "no leave");
+        assert_eq!(store.note_count(), 0, "nothing of ours is left to put back");
+    }
+
+    #[test]
+    fn a_group_the_person_changed_before_a_restart_is_left_alone_by_the_recovery() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap();
+        drop(auto);
+        sp.edit(|s| s.grouped_with = vec!["Den".into()]);
+        let said = said_by(recover::recover_locked(&sp, &store));
+        assert!(said.contains("Left alone, because it changed since") && said.contains("grouped with Den"), "{said}");
+        assert_eq!(sp.changes(), [format!("join {KITCHEN}")], "no leave");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    // ------------------------------------------------------------ a rule that leads a group
+
+    #[test]
+    fn a_lead_rule_brings_the_rooms_in_and_sends_them_back_when_it_ends() {
+        let (sp, store) = trio();
+        let r = rules(&["any 06:55-07:30 +lead Kitchen, Office"]);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, EARLY, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Grouped by itself: Fake Room now plays together with Kitchen and Office"), "{said}");
+        auto.tick(&sp, &store, &r, NOON, at(10)).unwrap();
+        auto.tick(&sp, &store, &r, NOON, at(10) + GRACE).unwrap();
+        assert_eq!(sp.changes(), [format!("{KITCHEN} joins {ME}"), format!("{OFFICE} joins {ME}"), format!("{KITCHEN} leaves"), format!("{OFFICE} leaves")]);
+        assert!(mates(&sp).is_empty());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_room_that_was_in_another_group_goes_back_there() {
+        let (sp, store) = trio();
+        sp.set_coordinator(KITCHEN, OFFICE);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(0)).unwrap();
+        auto.finish(&sp, &store).unwrap();
+        assert_eq!(sp.changes(), [format!("{KITCHEN} joins {ME}"), format!("{KITCHEN} joins {OFFICE}")]);
+    }
+
+    #[test]
+    fn a_lead_rule_will_not_take_a_room_that_leads_a_group_of_its_own() {
+        let (sp, store) = trio();
+        sp.set_coordinator(OFFICE, KITCHEN); // Kitchen leads Office
+        let e = Auto::default().tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(0)).unwrap_err().to_string();
+        assert!(e.contains("Kitchen leads a group of its own") && e.contains("Take it out of its group first"), "{e}");
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn a_kill_in_the_middle_of_a_lead_is_put_back_and_a_room_moved_since_is_not_touched() {
+        let (sp, store) = trio();
+        let r = rules(&["any +lead Kitchen, Office"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, NOON, at(0)).unwrap();
+        drop(auto);
+        let said = said_by(recover::recover_locked(&sp, &store));
+        assert!(said.contains("Put back: the group"), "{said}");
+        assert!(mates(&sp).is_empty());
+        // again, and this time Office was moved to another group while sonostune was away
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, NOON, at(0)).unwrap();
+        drop(auto);
+        sp.edit(|s| s.grouped_with = vec!["Kitchen".into()]);
+        let said = said_by(recover::recover_locked(&sp, &store));
+        assert!(said.contains("Left alone"), "{said}");
+    }
+
+    #[test]
+    fn rooms_in_the_note_are_only_moved_when_the_devices_at_their_old_addresses_are_still_those_rooms() {
+        let (sp, store) = trio();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(0)).unwrap();
+        drop(auto);
+        sp.nobody_answers();
+        let said = said_by(recover::recover_locked(&sp, &store));
+        assert!(said.contains("nothing answered at Kitchen's old address") && said.contains("sonostune --room \"Kitchen\" ungroup"), "{said}");
+        assert_eq!(sp.changes(), [format!("{KITCHEN} joins {ME}")], "nothing was moved on a guess");
+    }
+
+    // ------------------------------------------------------------ the TV takes the soundbar out of its group
+
+    fn tv_on(sp: &FakeSpeaker) {
+        sp.edit(|s| s.format = AudioFormat(59));
+    }
+    fn tv_off(sp: &FakeSpeaker) {
+        sp.edit(|s| s.format = AudioFormat(0));
+    }
+
+    /// The soundbar is in the group, the TV starts and Sonos takes it out, the TV is turned up, then it ends.
+    fn a_tv_evening(sp: &FakeSpeaker, store: &MemStore, auto: &mut Auto, r: &[Rule]) {
+        in_the_group(sp);
+        tv_off(sp);
+        assert_eq!(auto.tick(sp, store, r, NOON, at(0)).unwrap(), None, "the last look before the TV: still in the group");
+        pulled_out(sp);
+        tv_on(sp);
+        auto.tick(sp, store, r, NOON, at(10)).unwrap();
+        sp.edit(|s| s.volume = 40); // louder for the film
+        tv_off(sp);
+    }
+
+    #[test]
+    fn a_tv_rule_puts_the_room_back_in_the_group_it_was_in_at_the_volume_from_before() {
+        let (sp, store) = trio();
+        let r = rules(&["tv +regroup"]);
+        let mut auto = Auto::default();
+        a_tv_evening(&sp, &store, &mut auto, &r);
+        sp.will_group_with(&["Kitchen", "Office"]);
+        assert_eq!(auto.tick(&sp, &store, &r, NOON, at(100)).unwrap(), None, "the grace first");
+        let said = auto.tick(&sp, &store, &r, NOON, at(100) + GRACE).unwrap().unwrap();
+        assert!(said.contains("The TV is off: Fake Room is back with Kitchen, at volume 20"), "{said}");
+        assert_eq!(mates(&sp), ["Kitchen", "Office"]);
+        assert_eq!(sp.state().volume, 20);
+        assert_eq!(sp.changes(), [format!("join {KITCHEN}")]);
+    }
+
+    #[test]
+    fn stopping_while_the_tv_is_on_does_not_put_the_room_back_and_take_the_tv_sound_away() {
+        let (sp, store) = trio();
+        let r = rules(&["tv +regroup"]);
+        let mut auto = Auto::default();
+        in_the_group(&sp);
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(0)).unwrap();
+        pulled_out(&sp);
+        tv_on(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(10)).unwrap();
+        auto.finish(&sp, &store);
+        assert!(sp.changes().is_empty(), "{:?}", sp.changes());
+        assert!(mates(&sp).is_empty());
+    }
+
+    #[test]
+    fn a_room_someone_grouped_while_the_tv_was_on_is_not_moved_back() {
+        let (sp, store) = trio();
+        let r = rules(&["tv +regroup"]);
+        let mut auto = Auto::default();
+        a_tv_evening(&sp, &store, &mut auto, &r);
+        sp.edit(|s| s.grouped_with = vec!["Den".into()]);
+        auto.tick(&sp, &store, &r, NOON, at(100)).unwrap();
+        let said = auto.tick(&sp, &store, &r, NOON, at(100) + GRACE).unwrap().unwrap();
+        assert!(said.contains("plays together with Den now, so it was not put back in its old group"), "{said}");
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn a_room_that_was_on_its_own_before_the_tv_is_not_put_in_a_group() {
+        let (sp, store) = trio();
+        let r = rules(&["tv +regroup"]);
+        let mut auto = Auto::default();
+        kitchen_group(&sp);
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(0)).unwrap();
+        tv_on(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(10)).unwrap();
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(100)).unwrap();
+        assert_eq!(auto.tick(&sp, &store, &r, NOON, at(100) + GRACE).unwrap(), None);
+        assert!(sp.changes().is_empty());
+    }
+
+    #[test]
+    fn a_room_the_person_took_out_of_the_group_long_before_the_tv_stays_out() {
+        let (sp, store) = trio();
+        let r = rules(&["tv +regroup"]);
+        let mut auto = Auto::default();
+        in_the_group(&sp);
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(0)).unwrap();
+        pulled_out(&sp); // by hand, with the TV off
+        auto.tick(&sp, &store, &r, NOON, at(60)).unwrap();
+        kitchen_group(&sp);
+        tv_on(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(3600)).unwrap();
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(3700)).unwrap();
+        auto.tick(&sp, &store, &r, NOON, at(3700) + GRACE).unwrap();
+        assert!(sp.changes().is_empty());
+    }
 }

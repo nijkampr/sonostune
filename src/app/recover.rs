@@ -12,11 +12,12 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::ports::{BrokenNote, LockOutcome, Speaker, Store};
+use super::rulegroup::{self, Undone};
 use super::retry::retry;
-use crate::domain::note::{plan_sound, Job, STALE_AFTER};
+use crate::domain::note::{plan_sound, Job, Note, STALE_AFTER};
 use crate::domain::now::clean_text;
 use crate::domain::{Player, Setting, Sound, Value};
-use crate::i18n::msg;
+use crate::i18n::{list_and, msg};
 use crate::R;
 
 /// The outcome of looking for a note.
@@ -85,16 +86,6 @@ pub fn unix_now() -> u64 {
 /// Said when a note can't be kept.
 pub fn no_note(why: &str) -> String {
     msg!("recover-no-note", why = why)
-}
-
-/// The key a message picks its words by for a switch. A fixed key, never a word a person reads, so a translation
-/// can't be handed English.
-fn on_off(on: bool) -> &'static str {
-    if on {
-        "is-on"
-    } else {
-        "is-off"
-    }
 }
 
 /// Whole messages, one after the other.
@@ -204,8 +195,10 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
         (Ok(st), Ok(m)) => (st, m),
         _ => return Recovery::Pending(stuck(store, &uuid, &room, vec![msg!("recover-unreachable", room = room.as_str())])),
     };
+    // what a rule grouped and could not be put back: the note keeps only that, so the next try starts from there
+    let mut left_group = None;
     let done = match &note.job {
-        Job::Auto { before, wrote } => {
+        Job::Auto { before, wrote, group } => {
             let plan = plan_sound(before, wrote, &st);
             if !plan.write.is_empty() {
                 // like the loop's own going back: undo then goes back to the sound we found
@@ -219,11 +212,39 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
                     Err(_) => failed.push((s, v)),
                 }
             }
-            let theirs = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
-            Outcome { what: What::Auto, restored, theirs, failed: failed.iter().map(|&(s, v)| describe(s, v)).collect(), by_hand: Vec::new() }
+            let mut theirs: Vec<String> = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
+            let mut failed: Vec<String> = failed.iter().map(|&(s, v)| describe(s, v)).collect();
+            let mut by_hand = Vec::new();
+            // the group a rule made goes last, like the end of a measurement; it is taken apart only while it is still ours
+            if let Some(g) = group {
+                match unconfirmed_players(sp, &group_players(g)) {
+                    Some(gone) => {
+                        let hint = rulegroup::by_hand(sp, g);
+                        theirs.push(match gone {
+                            Gone::Replaced(other) => msg!("recover-group-other", room = room.as_str(), other = other, hint = hint),
+                            Gone::Silent(other) => msg!("recover-group-silent", room = room.as_str(), other = other, hint = hint),
+                        });
+                    }
+                    None => match rulegroup::undo(sp, g, true) {
+                        Undone::Done => restored.push(msg!("recover-item-group")),
+                        Undone::Nothing => {}
+                        Undone::Theirs(mates) if mates.is_empty() => theirs.push(msg!("note-theirs-alone")),
+                        Undone::Theirs(mates) => theirs.push(msg!("note-theirs-grouped", rooms = list_and(&mates))),
+                        Undone::Stuck { left, hand } => {
+                            failed.push(msg!("recover-item-group"));
+                            by_hand.push(hand);
+                            left_group = Some(left);
+                        }
+                    },
+                }
+            }
+            Outcome { what: What::Auto, restored, theirs, failed, by_hand }
         }
         Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
     };
+    if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
+        let _ = store.save_note(&Note { job: Job::Auto { before: before.clone(), wrote: wrote.clone(), group: Some(left) }, ..note.clone() });
+    }
     finish(store, &uuid, &room, done)
 }
 
@@ -324,8 +345,9 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     if let Some(v) = plan.volume {
         step(msg!("recover-item-volume", level = v), retry(|| sp.write(Setting::Volume, Value::Level(v))));
     }
-    if let Some(on) = plan.trueplay {
-        step(msg!("recover-item-trueplay", state = on_off(on)), retry(|| sp.write(Setting::Trueplay, Value::On(on))));
+    if let Some(v) = plan.setting {
+        let setting = m.change.setting;
+        step(msg!("recover-item-setting", name = setting.name(), value = setting.shown(v)), retry(|| sp.write(setting, v)));
     }
     if plan.source {
         let target = restore_target(m.media.clone(), m.ours.as_deref(), m.fallback.clone());
@@ -348,7 +370,6 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
 }
 
 /// Why a room in the note can't be joined, with its name: the device at its old address is another one now, or doesn't answer.
-#[cfg(feature = "measure")]
 enum Gone {
     Replaced(String),
     Silent(String),
@@ -361,7 +382,26 @@ fn unconfirmed(sp: &dyn Speaker, layout: &crate::domain::note::Layout) -> Option
         Layout::Follows(p) => vec![p],
         Layout::Leads(ms) => ms.iter().collect(),
     };
-    players.into_iter().find_map(|p| match sp.identify(&p.address) {
+    unconfirmed_players(sp, &players)
+}
+
+/// Every room a rule's group names, to be checked before any of them is joined or moved.
+fn group_players(g: &crate::domain::note::GroupJob) -> Vec<&Player> {
+    use crate::domain::note::Layout;
+    let mut all: Vec<&Player> = match &g.was {
+        Some(Layout::Follows(p)) => vec![p],
+        Some(Layout::Leads(ms)) => ms.iter().collect(),
+        None => Vec::new(),
+    };
+    for m in &g.moved {
+        all.push(&m.room);
+        all.extend(m.back.as_ref());
+    }
+    all
+}
+
+fn unconfirmed_players(sp: &dyn Speaker, players: &[&Player]) -> Option<Gone> {
+    players.iter().find_map(|p| match sp.identify(&p.address) {
         Ok(uuid) if uuid == p.uuid => None,
         Ok(_) => Some(Gone::Replaced(clean_text(&p.room))),
         Err(_) => Some(Gone::Silent(clean_text(&p.room))),
@@ -371,7 +411,7 @@ fn unconfirmed(sp: &dyn Speaker, layout: &crate::domain::note::Layout) -> Option
 #[cfg(not(feature = "measure"))]
 fn measure_back(_sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, _st: &crate::domain::State, _uri: &str, _age: u64) -> Outcome {
     // this build can't measure, so it can't know how a measurement is put back: say what the speaker had
-    let hand = msg!("recover-cannot-measure", room = room, volume = m.volume, trueplay = on_off(m.trueplay));
+    let hand = msg!("recover-cannot-measure", room = room, volume = m.volume, name = m.change.setting.name(), value = m.change.shown(m.was));
     Outcome { what: What::Measure, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: vec![hand] }
 }
 
@@ -384,7 +424,7 @@ mod tests {
     const ME: &str = "RINCON_FAKE01400";
 
     fn auto_note() -> Note {
-        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }
+        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }
     }
 
     #[test]
@@ -436,7 +476,7 @@ mod tests {
     fn a_measurement_note_in_a_build_that_cannot_measure_says_what_the_speaker_had() {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        let m = Measure { volume: 33, set_volume: 20, trueplay: true, media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
         assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");

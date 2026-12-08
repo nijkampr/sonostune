@@ -1299,7 +1299,7 @@ mod tests {
         assert_eq!(
             auto_rules(&file, None),
             format!(
-                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"profile":"film","description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
+                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","action":"profile","profile":"Late","rooms":[],"regroup":false,"description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"action":"profile","profile":"film","rooms":[],"regroup":false,"description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
             )
         );
         let no_tv = Capabilities { tv: false, ..Capabilities::default() };
@@ -1332,7 +1332,7 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
             };
             let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
-            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, file: file.map(Into::into) }
+            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), file: file.map(Into::into) }
         }
 
         #[test]

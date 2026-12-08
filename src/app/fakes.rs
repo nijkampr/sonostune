@@ -577,6 +577,10 @@ impl FakeSpeaker {
     pub fn writes(&self) -> Vec<Setting> {
         self.writes.lock().unwrap().iter().map(|(s, _)| *s).collect()
     }
+    /// The values written to one setting, in order.
+    pub fn values_written(&self, setting: Setting) -> Vec<Value> {
+        self.writes.lock().unwrap().iter().filter(|(s, _)| *s == setting).map(|(_, v)| *v).collect()
+    }
     pub fn volumes_written(&self) -> Vec<i64> {
         self.writes
             .lock()

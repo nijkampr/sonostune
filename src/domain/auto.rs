@@ -483,4 +483,44 @@ mod tests {
         assert_eq!(AutoFile::from_text(""), AutoFile::default());
         assert!(!AutoFile::from_text("switch off\ntv late").on);
     }
+
+    #[test]
+    fn a_rule_can_join_a_group_or_lead_one_and_is_written_back_the_same() {
+        let join = rule("any 06:55-07:30 +join Living Room");
+        assert_eq!(join.action, Action::Join("Living Room".into()));
+        assert_eq!(join.profile(), None);
+        assert!(join.groups());
+        let lead = rule("any 06:55-07:30 +lead Kitchen,  Living Room , Office");
+        assert_eq!(lead.action, Action::Lead(vec!["Kitchen".into(), "Living Room".into(), "Office".into()]));
+        for line in ["any 06:55-07:30 +join Living Room", "any 06:55-07:30 +lead Kitchen, Living Room, Office", "tv Film +regroup", "tv 22:00-07:00 +lead Kitchen +regroup", "tv +regroup", "music +join Den"] {
+            assert_eq!(rule(line).to_line(), line);
+            assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
+        }
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true });
+    }
+
+    #[test]
+    fn a_rule_that_groups_says_so_in_plain_words() {
+        assert_eq!(rule("any 06:55-07:30 +join Kitchen").says(), "between 06:55 and 07:30, join the group of Kitchen");
+        assert_eq!(rule("any 06:55-07:30 +lead Kitchen, Office").says(), "between 06:55 and 07:30, lead a group with Kitchen and Office");
+        assert_eq!(rule("tv Film +regroup").says(), "when the TV is on, use Film, and put the room back in its group when it ends");
+        assert_eq!(rule("tv +regroup").says(), "when the TV is on, put the room back in its group when it ends");
+    }
+
+    #[test]
+    fn a_rule_that_groups_wrongly_says_what_to_write() {
+        assert!(Rule::parse_line("any +join").unwrap_err().contains("no room to join"));
+        assert!(Rule::parse_line("any 06:00-07:00 +lead , ,").unwrap_err().contains("separated by commas"));
+        assert!(Rule::parse_line("music film +regroup").unwrap_err().contains("only goes with a tv rule"));
+        assert!(Rule::parse_line("tv +join Kitchen").unwrap_err().contains("loses the TV sound"));
+        assert!(Rule::parse_line("tv +regroup Film").unwrap_err().contains("won't work as a profile name"), "+regroup is the last word");
+    }
+
+    #[test]
+    fn a_rule_that_groups_is_not_a_clock_rule_for_the_phone() {
+        let rules = vec![rule("any 06:55-07:30 +join Kitchen"), rule("any 06:00-08:00 Late")];
+        assert!(!crate::domain::clock::is_clock(&rules[0]));
+        assert_eq!(crate::domain::clock::due(&rules, at(7, 0)).unwrap().profile(), Some("Late"));
+        assert_eq!(crate::domain::clock::edges(&rules), [at(6, 0), at(8, 0)]);
+    }
 }

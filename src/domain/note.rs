@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Media, Player, Setting, Sound, State, Trueplay, Value};
+use super::{Change, Media, Player, Setting, Sound, State, Value};
 use crate::i18n::{list_and, list_comma, msg};
 
 /// The most a note may hold (bytes). A bigger file is not one of ours.
@@ -57,8 +57,10 @@ pub struct Measure {
     pub volume: i64,
     /// The volume the noise plays at.
     pub set_volume: i64,
-    /// Was Trueplay on before?
-    pub trueplay: bool,
+    /// The setting the run switches, and the two values it switches between.
+    pub change: Change,
+    /// What that setting was before.
+    pub was: Value,
     /// The source before, when it was read (it is read after the room left its group).
     pub media: Option<Media>,
     /// Where to go back to when the source before can't be used.
@@ -121,12 +123,26 @@ struct WireGroupJob {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireChange {
+    key: String,
+    was: String,
+    first: String,
+    second: String,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum WireJob {
     Measure {
         volume: i64,
         set_volume: i64,
-        trueplay: bool,
+        /// Trueplay before. Only for a run that switches Trueplay: the form of the first notes, which stay readable.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trueplay: Option<bool>,
+        /// The setting a run switches, when it is not Trueplay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setting: Option<Box<WireChange>>,
         media: Option<(String, String)>,
         fallback: String,
         ours: Option<String>,
@@ -178,6 +194,28 @@ fn wire_sound(s: &Sound) -> Vec<(String, String)> {
     s.iter().map(|(k, v)| (k.key().to_string(), v.text())).collect()
 }
 
+/// What a note says was measured: Trueplay (the first notes) or a setting with two values. Exactly one of the two, and
+/// every value exactly as we would have written it: a hand-edited number is refused, never pulled into range.
+fn measured(trueplay: Option<bool>, setting: Option<WireChange>) -> Result<(Change, Value), String> {
+    match (trueplay, setting) {
+        (Some(on), None) => Ok((Change::trueplay(), Value::On(on))),
+        (None, Some(w)) => {
+            let s = Setting::from_key(&w.key).ok_or_else(|| msg!("note-bad-setting", key = w.key.as_str()))?;
+            let strict = |raw: &str| match s.parse(raw) {
+                Ok(v) if v.text() == raw => Ok(v),
+                _ => Err(msg!("note-bad-value", key = w.key.as_str(), value = raw)),
+            };
+            let (was, first, second) = (strict(&w.was)?, strict(&w.first)?, strict(&w.second)?);
+            let change = Change { setting: s, first, second };
+            match change.problem() {
+                Some(why) => Err(msg!("note-bad-measured", why = why)),
+                None => Ok((change, was)),
+            }
+        }
+        _ => Err(msg!("note-no-measured")),
+    }
+}
+
 /// Every entry must make sense: one that doesn't makes the whole note unusable, so part of it is never applied.
 fn sound(w: Vec<(String, String)>) -> Result<Sound, String> {
     w.into_iter()
@@ -195,7 +233,8 @@ impl Note {
             Job::Measure(m) => WireJob::Measure {
                 volume: m.volume,
                 set_volume: m.set_volume,
-                trueplay: m.trueplay,
+                trueplay: m.change.is_trueplay().then(|| m.was == Value::On(true)),
+                setting: (!m.change.is_trueplay()).then(|| Box::new(WireChange { key: m.change.setting.key().into(), was: m.was.text(), first: m.change.first.text(), second: m.change.second.text() })),
                 media: m.media.as_ref().map(|x| (x.uri.clone(), x.meta.clone())),
                 fallback: m.fallback.clone(),
                 ours: m.ours.clone(),
@@ -229,15 +268,19 @@ impl Note {
                 // a hand-edited number is never clamped into something we would then write to the speaker
                 return Err(msg!("note-bad-volume", volume = volume, set_volume = set_volume));
             }
-            WireJob::Measure { volume, set_volume, trueplay, media, fallback, ours, group } => Job::Measure(Box::new(Measure {
+            WireJob::Measure { volume, set_volume, trueplay, setting, media, fallback, ours, group } => {
+                let (change, was) = measured(trueplay, setting.map(|w| *w))?;
+                Job::Measure(Box::new(Measure {
                 volume,
                 set_volume,
-                trueplay,
+                change,
+                was,
                 media: media.map(|(uri, meta)| Media { uri, meta }),
                 fallback,
                 ours,
                 group: group.map(layout),
-            })),
+            }))
+            }
             WireJob::Auto { before, wrote, group } => Job::Auto {
                 before: sound(before)?,
                 wrote: sound(wrote)?,
@@ -264,7 +307,7 @@ impl Note {
     pub fn held(&self) -> String {
         match &self.job {
             Job::Measure(m) => {
-                let mut parts = vec![msg!("note-held-volume", volume = m.volume), msg!("note-held-trueplay", state = is_on(m.trueplay))];
+                let mut parts = vec![msg!("note-held-volume", volume = m.volume), msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was))];
                 if let Some(x) = &m.media {
                     parts.push(msg!("note-held-source", label = super::player::source_label(&x.uri)));
                 }
@@ -365,7 +408,8 @@ pub fn plan_group(g: &GroupJob, mates: &[String]) -> GroupPlan {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MeasurePlan {
     pub volume: Option<i64>,
-    pub trueplay: Option<bool>,
+    /// The measured setting is still ours: put back to this.
+    pub setting: Option<Value>,
     /// The speaker is still on our noise: stop it and go back to the source before.
     pub source: bool,
     /// The room is still alone: put the group back.
@@ -382,17 +426,9 @@ pub fn layout_intact(layout: &Layout, mates: &[String]) -> bool {
     }
 }
 
-/// The key the messages choose on or off by.
-fn is_on(on: bool) -> &'static str {
-    if on {
-        "is-on"
-    } else {
-        "is-off"
-    }
-}
-
 /// Only what still looks like ours is put back. The volume is ours while it is the noise volume; the source
-/// while it is our noise; Trueplay (which the run switches both ways) while either of those still is.
+/// while it is our noise; the measured setting (which the run switches between two values) while it has one of
+/// those two values and either of the other two still is ours.
 pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePlan {
     let mut plan = MeasurePlan::default();
     let vol_ours = now.volume == m.set_volume;
@@ -402,16 +438,11 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
     } else if now.volume != m.volume {
         plan.theirs.push(msg!("note-theirs-volume", now = now.volume, used = m.set_volume, was = m.volume));
     }
-    let tp_now = match now.trueplay {
-        Trueplay::On => Some(true),
-        Trueplay::Off => Some(false),
-        Trueplay::NotTuned => None,
-    };
-    if let Some(on) = tp_now.filter(|on| *on != m.trueplay) {
-        if vol_ours || src_ours {
-            plan.trueplay = Some(m.trueplay);
+    if let Some(cur) = now.value(m.change.setting).filter(|c| *c != m.was) {
+        if (cur == m.change.first || cur == m.change.second) && (vol_ours || src_ours) {
+            plan.setting = Some(m.was);
         } else {
-            plan.theirs.push(msg!("note-theirs-trueplay", now = is_on(on), was = is_on(m.trueplay)));
+            plan.theirs.push(msg!("note-theirs-setting", name = m.change.setting.name(), now = m.change.shown(cur), was = m.change.shown(m.was)));
         }
     }
     plan.source = src_ours;
@@ -439,13 +470,16 @@ mod tests {
         Measure {
             volume: 33,
             set_volume: 20,
-            trueplay: true,
+            change: Change::trueplay(),
+            was: Value::On(true),
             media: Some(Media { uri: "x-sonos-htastream:RINCON_A:spdif".into(), meta: "<DIDL-Lite a=\"1\">\n\t&amp;</DIDL-Lite>".into() }),
             fallback: "x-rincon-queue:RINCON_A#0".into(),
             ours: Some("http://192.0.2.5:4000/".into()),
             group: Some(Layout::Leads(vec![p("Kitchen", "RINCON_K")])),
         }
     }
+
+    use crate::domain::Trueplay;
 
     fn state(volume: i64, trueplay: Trueplay, mates: &[&str]) -> State {
         State { volume, trueplay, grouped_with: mates.iter().map(|s| s.to_string()).collect(), ..State::default() }
@@ -457,13 +491,13 @@ mod tests {
     fn a_note_survives_the_text_it_is_kept_in() {
         let measure = Note { room: "RINCON_A".into(), name: "Living Room".into(), since: 1_700_000_000, job: Job::Measure(Box::new(measure())) };
         assert_eq!(Note::from_text(&measure.to_text()), Ok(measure));
-        let auto = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } };
+        let auto = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } };
         assert_eq!(Note::from_text(&auto.to_text()), Ok(auto));
     }
 
     #[test]
     fn a_broken_note_is_refused_whole() {
-        let good = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }.to_text();
+        let good = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }.to_text();
         for bad in [
             "".to_string(),
             "not a note".to_string(),
@@ -481,7 +515,7 @@ mod tests {
     #[test]
     fn what_is_still_ours_is_put_back() {
         let plan = plan_measure(&measure(), &state(20, Trueplay::Off, &[]), NOISE, 0);
-        assert_eq!(plan, MeasurePlan { volume: Some(33), trueplay: Some(true), source: true, group: true, theirs: vec![] });
+        assert_eq!(plan, MeasurePlan { volume: Some(33), setting: Some(Value::On(true)), source: true, group: true, theirs: vec![] });
     }
 
     #[test]
@@ -495,12 +529,12 @@ mod tests {
     fn trueplay_is_only_ours_while_the_volume_or_the_source_is() {
         let m = measure();
         // the volume is no longer ours but the noise still plays: ours
-        assert_eq!(plan_measure(&m, &state(50, Trueplay::Off, &[]), NOISE, 0).trueplay, Some(true));
+        assert_eq!(plan_measure(&m, &state(50, Trueplay::Off, &[]), NOISE, 0).setting, Some(Value::On(true)));
         // the volume is ours but the source is not
-        assert_eq!(plan_measure(&m, &state(20, Trueplay::Off, &[]), "x-sonos-htastream:RINCON_A:spdif", 0).trueplay, Some(true));
+        assert_eq!(plan_measure(&m, &state(20, Trueplay::Off, &[]), "x-sonos-htastream:RINCON_A:spdif", 0).setting, Some(Value::On(true)));
         // neither: someone changed it since
         let plan = plan_measure(&m, &state(50, Trueplay::Off, &[]), "x-sonos-htastream:RINCON_A:spdif", 0);
-        assert_eq!(plan.trueplay, None);
+        assert_eq!(plan.setting, None);
         assert!(plan.theirs.iter().any(|t| t.contains("Trueplay")), "{plan:?}");
     }
 
@@ -556,7 +590,7 @@ mod tests {
 
     #[test]
     fn age_is_counted_and_a_note_from_the_future_is_not_believed() {
-        let n = Note { room: "R".into(), name: "Den".into(), since: 1_000, job: Job::Auto { before: vec![], wrote: vec![] } };
+        let n = Note { room: "R".into(), name: "Den".into(), since: 1_000, job: Job::Auto { before: vec![], wrote: vec![], group: None } };
         assert_eq!(n.age(1_600), Ok(600));
         assert_eq!(n.age(1_000 - CLOCK_SLACK), Ok(0), "a clock a little behind is fine");
         assert!(n.age(1_000 - CLOCK_SLACK - 1).is_err());
@@ -566,7 +600,7 @@ mod tests {
     fn what_the_note_held_is_said_in_words() {
         let n = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(measure())) };
         assert_eq!(n.held(), "the volume was 33, Trueplay was on, it was playing TV, Kitchen played with it");
-        let a = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![] } };
+        let a = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![], group: None } };
         assert_eq!(a.held(), "sub was 4");
     }
 
@@ -578,6 +612,81 @@ mod tests {
         assert!(young.group);
     }
 
+    fn loudness_run() -> Measure {
+        Measure { change: Change { setting: Setting::Loudness, first: Value::On(false), second: Value::On(true) }, was: Value::On(false), ..measure() }
+    }
+
+    fn sub_run() -> Measure {
+        Measure { change: Change { setting: Setting::Sub, first: Value::Level(0), second: Value::Level(4) }, was: Value::Level(2), ..measure() }
+    }
+
+    #[test]
+    fn a_note_for_another_setting_survives_its_text_and_the_first_notes_keep_their_form() {
+        for m in [loudness_run(), sub_run()] {
+            let note = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(m)) };
+            let text = note.to_text();
+            assert!(text.contains("\"setting\"") && !text.contains("\"trueplay\""), "{text}");
+            assert_eq!(Note::from_text(&text), Ok(note));
+        }
+        let first = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(measure())) }.to_text();
+        assert!(first.contains("\"trueplay\": true") && !first.contains("\"setting\""), "a Trueplay run writes what the first notes had: {first}");
+        // a note exactly as the version before wrote it
+        let old = "{\"version\":1,\"room\":\"R\",\"name\":\"Den\",\"since\":1,\"job\":{\"kind\":\"measure\",\"volume\":30,\"set_volume\":20,\"trueplay\":false,\"media\":null,\"fallback\":\"x\",\"ours\":null,\"group\":null}}";
+        let Job::Measure(m) = Note::from_text(old).unwrap().job else { panic!() };
+        assert_eq!((m.change, m.was), (Change::trueplay(), Value::On(false)));
+    }
+
+    #[test]
+    fn a_note_that_says_what_was_measured_twice_or_not_at_all_is_refused() {
+        let sub = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(sub_run())) }.to_text();
+        let both = sub.replacen("\"volume\": 33,", "\"volume\": 33,\n    \"trueplay\": true,", 1);
+        assert!(Note::from_text(&both).unwrap_err().contains("which setting"), "{both}");
+        let none = sub.replacen("\"setting\"", "\"nothing\"", 1);
+        assert!(Note::from_text(&none).is_err());
+    }
+
+    #[test]
+    fn a_hand_edited_setting_in_a_note_is_refused_and_never_pulled_into_range() {
+        let sub = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(sub_run())) }.to_text();
+        for (from, to) in [("\"second\": \"4\"", "\"second\": \"40\""), ("\"second\": \"4\"", "\"second\": \"loud\""), ("\"first\": \"0\"", "\"first\": \"4\""), ("\"key\": \"sub\"", "\"key\": \"sofa\""), ("\"was\": \"2\"", "\"was\": \"99\"")] {
+            assert!(sub.contains(from), "{from}: {sub}");
+            assert!(Note::from_text(&sub.replace(from, to)).is_err(), "{to}");
+        }
+        let night = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { change: Change { setting: Setting::Volume, first: Value::Level(1), second: Value::Level(2) }, was: Value::Level(1), ..measure() })) }.to_text();
+        assert!(Note::from_text(&night).unwrap_err().contains("can't be measured"), "the volume is not a setting a run switches");
+    }
+
+    #[test]
+    fn a_setting_is_ours_only_while_it_has_one_of_the_two_values_and_the_noise_or_volume_is_ours() {
+        // loudness was off, the run left it on, the noise still plays: put back
+        let m = loudness_run();
+        let on = State { loudness: true, ..state(20, Trueplay::On, &[]) };
+        assert_eq!(plan_measure(&m, &on, NOISE, 0).setting, Some(Value::On(false)));
+        // already back: nothing
+        let off = State { loudness: false, ..state(33, Trueplay::On, &[]) };
+        assert_eq!(plan_measure(&m, &off, "x-sonos-htastream:RINCON_A:spdif", 0).setting, None);
+        // someone switched it on after the run was over: not ours
+        let theirs = State { loudness: true, ..state(33, Trueplay::On, &[]) };
+        let plan = plan_measure(&m, &theirs, "x-sonos-htastream:RINCON_A:spdif", 0);
+        assert!(plan.setting.is_none() && plan.theirs.iter().any(|t| t.contains("loudness is on")), "{plan:?}");
+        // a level moved to a third value is theirs, even in the middle of our noise
+        let s = sub_run();
+        let moved = State { sub: 9, ..state(20, Trueplay::On, &[]) };
+        let plan = plan_measure(&s, &moved, NOISE, 0);
+        assert!(plan.setting.is_none() && plan.theirs.iter().any(|t| t.contains("sub is +9, and it was +2")), "{plan:?}");
+        // one of the two values: ours
+        let ours = State { sub: 4, ..state(20, Trueplay::On, &[]) };
+        assert_eq!(plan_measure(&s, &ours, NOISE, 0).setting, Some(Value::Level(2)));
+        // a setting that is not read (an untuned room's Trueplay) is not touched
+        let untuned = State { trueplay: Trueplay::NotTuned, ..state(20, Trueplay::On, &[]) };
+        assert_eq!(plan_measure(&measure(), &untuned, NOISE, 0).setting, None);
+    }
+
+    #[test]
+    fn a_note_for_another_setting_says_what_it_held() {
+        let n = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { group: None, media: None, ..sub_run() })) };
+        assert_eq!(n.held(), "the volume was 33, sub was +2");
+    }
 
     fn group_job() -> GroupJob {
         GroupJob {

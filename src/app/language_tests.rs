@@ -122,6 +122,25 @@ fn automatic_profiles_say_their_rules_in_the_language() {
         let rule = crate::domain::auto::Rule::parse(&["tv", "22:00-07:00", "film"]).unwrap();
         assert!(rule.says().starts_with("xx: ") && rule.because().starts_with("xx: "), "{} / {}", rule.says(), rule.because());
         assert!(marked(&crate::domain::auto::Trigger::parse("sideways").unwrap_err()));
+        for line in ["any 06:55-07:30 +join Kitchen", "any +lead Kitchen, Office", "tv Film +regroup", "tv +regroup"] {
+            let says = crate::domain::auto::Rule::parse_line(line).unwrap().says();
+            assert!(says.starts_with("xx: ") && says.matches("xx: ").count() >= 2, "{says}");
+        }
+        for bad in ["any +join", "any +lead ,", "music late +regroup", "tv +join Den"] {
+            assert!(marked(&crate::domain::auto::Rule::parse_line(bad).unwrap_err()), "{bad}");
+        }
+        assert!(marked(&add_rule_from_form(&store, crate::domain::auto::Trigger::Any, "", "", Choice::Join(""), false).unwrap_err().to_string()));
+        // the grouping itself, in the language
+        let sp = FakeSpeaker::new();
+        sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);
+        sp.will_group_with(&["Kitchen"]);
+        let mut auto = Auto::default();
+        let rules = [crate::domain::auto::Rule::parse_line("any +join Kitchen").unwrap()];
+        let said = auto.tick(&sp, &store, &rules, 0, std::time::Duration::ZERO).unwrap().unwrap();
+        assert!(marked(&said), "{said}");
+        let e = auto.tick(&sp, &store, &[crate::domain::auto::Rule::parse_line("any +join Garage").unwrap()], 0, std::time::Duration::ZERO).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        assert!(e.contains("xx: The rule is over") && e.contains("xx: Can't group"), "the old group goes back before the next rule: {e}");
     });
 }
 
@@ -212,8 +231,20 @@ fn measuring_and_comparing_speak_the_language() {
         let sp = FakeSpeaker::new();
         let mut st = sp.state();
         st.mute = true;
-        assert!(marked(&preflight(&st, "Den", false, false).unwrap_err().why));
+        assert!(marked(&preflight(&st, "Den", false, false, &crate::domain::Change::trueplay()).unwrap_err().why));
         assert!(marked(&stopped_text()));
+        // the setting to measure: the refusals, the notes and the results speak the language too
+        use crate::domain::{Change, Setting, Value};
+        assert!(marked(&Change::parse(Setting::Sub, None).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Sub, Some("0,99")).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Sub, Some("3,3")).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Loudness, Some("0,4")).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Light, None).unwrap_err()));
+        let bar = crate::domain::State { caps: crate::domain::Capabilities { sub: false, ..Default::default() }, ..Default::default() };
+        assert!(marked(&Change::levels(Setting::Sub, 0, 4).unwrap().refuse(&bar).unwrap()));
+        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let held = crate::domain::note::Note { room: "R".into(), name: "Den".into(), since: 1, job: crate::domain::note::Job::Measure(Box::new(note)) }.held();
+        assert!(marked(&held), "{held}");
         assert!(wobble_lines().iter().all(|l| marked(l)));
         assert!(marked(&Which::TrueplayOn.describe()));
         assert!(marked(&crate::app::grouping::tv_gone("Den")));
