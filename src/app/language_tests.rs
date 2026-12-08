@@ -60,6 +60,7 @@ fn the_fast_volume_messages_come_from_the_language_file() {
         assert!(marked(&volume::step(&sp, &store, 1, Way::RoomOnly, false).unwrap()));
         assert!(marked(&crate::i18n::msg!("volume-at-key-limit", limit = 40)));
         assert!(marked(&crate::i18n::msg!("volume-stopped")));
+        assert!(marked(&crate::i18n::msg!("volume-restarted")));
         assert!(marked(&crate::i18n::msg!("volume-still-moving")));
     });
 }

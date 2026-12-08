@@ -37,7 +37,7 @@ use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
 use crate::app::leader::Lead;
 use crate::app::live::Live;
-use crate::app::fast_volume::{key_request, Aim, Done, Reading, VolumeActor, Want, STEP};
+use crate::app::fast_volume::{key_request, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
 use crate::app::volume::{self, Levels};
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
@@ -190,7 +190,7 @@ pub struct Session {
     group_mirror: i64,
     room_mirror: BTreeMap<String, i64>,
     /// Every volume change goes through this: one request at a time to the speaker, the last level wins.
-    volume: VolumeActor,
+    volume: Keeper,
     /// What the speaker says after the last change of a run, so a level it did not take is put right.
     volume_rx: Receiver<Done>,
     /// The most the phone's volume keys may reach (None: no limit).
@@ -264,6 +264,25 @@ pub struct Session {
 const BUTTONS_BESIDE: f32 = 300.0;
 /// What the two buttons and the space between them take.
 const BUTTONS_WIDTH: f32 = 76.0;
+/// The least a slider shrinks to. Below this a row would be useless, and the screen is too small for it anyway.
+const SLIDER_MIN: f32 = 40.0;
+/// What the big number beside the main slider takes, with the space around it.
+const BIG_NUMBER_WIDTH: f32 = 84.0;
+/// What a room's small number takes, and the gaps between the three things on its row.
+const ROOM_NUMBER_WIDTH: f32 = 30.0;
+const ROOM_ROW_GAPS: f32 = 24.0;
+
+/// The main slider's width: what is left of the row after the number (and the buttons, when they are beside it).
+/// It shrinks as far as it must, so nothing spills over a narrow screen.
+fn main_slider_width(available: f32, buttons_beside: bool) -> f32 {
+    (available - BIG_NUMBER_WIDTH - if buttons_beside { BUTTONS_WIDTH } else { 0.0 }).max(SLIDER_MIN)
+}
+
+/// A room's row: the width of its name and of its slider. The name gets a third of the row, between 48 and 80.
+fn room_row_widths(available: f32) -> (f32, f32) {
+    let name = (available * 0.3).clamp(48.0, 80.0);
+    (name, (available - name - ROOM_NUMBER_WIDTH - ROOM_ROW_GAPS).max(SLIDER_MIN))
+}
 
 /// The most presses of the phone's volume keys one turn of the window acts on. A held key or a burst of presses is
 /// folded anyway; this keeps a pile-up (the window was busy, a stuck key) from becoming a big jump.
@@ -333,10 +352,13 @@ impl Session {
         // volume has its own thread: a slider, plus and minus and the phone's keys never wait behind a song or a queue
         let (volume_tx, volume_rx) = channel::<Done>();
         let volume = {
-            let ctx = ctx.clone();
-            VolumeActor::start(sp.clone(), Arc::new(FileStore::open()), move |done| {
-                let _ = volume_tx.send(done);
-                ctx.request_repaint();
+            let (sp, ctx) = (sp.clone(), ctx.clone());
+            Keeper::new(move |gauge| {
+                let (tx, ctx) = (volume_tx.clone(), ctx.clone());
+                VolumeActor::start_with(gauge, sp.clone(), Arc::new(FileStore::open()), move |done| {
+                    let _ = tx.send(done);
+                    ctx.request_repaint();
+                })
             })
         };
         let settle = volume.gauge();
@@ -730,17 +752,49 @@ impl Session {
     /// A volume slider moved: send the new level at once. The speaker is asked one thing at a time and the last
     /// level wins, so there is nothing to wait for here.
     fn change_volume(&mut self, aim: Aim, level: i64) {
+        if !self.volume_ready() {
+            return;
+        }
         let now = Instant::now();
         self.last_edit = now;
         let undoable = starts_burst(self.last_sent, now);
         self.last_sent = Some(now);
-        self.volume.set(aim, level, undoable);
+        self.volume.actor().set(aim, level, undoable);
+    }
+
+    /// Can a volume change be sent? When the thread that sends them died, it is started again once, and the window
+    /// reads the speaker again; if it dies a second time nothing is sent any more. Either way this change is not
+    /// sent and the sliders go back to what the speaker said last, so they never show a level that was not set.
+    fn volume_ready(&mut self) -> bool {
+        let said = match self.volume.ready() {
+            Ready::Go => return true,
+            Ready::Restarted => msg!("volume-restarted"),
+            Ready::Dead => msg!("volume-stopped"),
+        };
+        self.status = Some(Status::action(Err(said)));
+        self.resync_volume();
+        false
+    }
+
+    /// Show what the speaker said last, and let the next read of it settle the rest.
+    fn resync_volume(&mut self) {
+        if let Some(st) = &self.state {
+            self.mirror.volume = st.volume;
+        }
+        if let Some(l) = &self.levels {
+            self.group_mirror = l.group;
+            self.room_mirror = l.rooms.iter().map(|(p, v)| (p.uuid.clone(), *v)).collect();
+        }
+        self.last_edit = Instant::now() - Duration::from_secs(10);
     }
 
     /// A tap on plus or minus, or a press of a phone key: go `delta` up or down from wherever the speaker is. What
     /// the window shows moves at once; the speaker says where it really got to when it is done. With a limit for
     /// the keys, a step up stops there, and the speaker's own level decides, not what the window shows.
     fn step_volume(&mut self, delta: i64) {
+        if !self.volume_ready() {
+            return;
+        }
         let shown = self.shown_volume();
         let Some(want) = key_request(shown, delta, self.key_limit) else {
             self.status = Some(Status::action(Err(msg!("window-keys-at-limit", limit = self.key_limit.unwrap_or(100)))));
@@ -756,7 +810,7 @@ impl Session {
         self.last_edit = now;
         let undoable = starts_burst(self.last_sent, now);
         self.last_sent = Some(now);
-        self.volume.step(aim, delta, self.key_limit, undoable);
+        self.volume.actor().step(aim, delta, self.key_limit, undoable);
     }
 
     /// How loud the main slider says it is.
@@ -789,9 +843,15 @@ impl Session {
     /// The speaker said how loud it is after the last change of a run. Put the sliders right, unless a newer
     /// change is already on its way (its own answer comes after).
     fn volume_said(&mut self, done: Done) {
+        let failed = done.said.is_err();
         self.status = Some(Status::action(done.said));
         // a newer change for the same aim is on its way: its own answer comes after. Another aim's does not matter.
-        if self.volume.busy_for(&done.aim) {
+        if self.volume.actor().busy_for(&done.aim) {
+            return;
+        }
+        // the thread died with this change on its way: what the window shows was never set
+        if done.now.is_none() && failed {
+            self.resync_volume();
             return;
         }
         match done.now {
@@ -898,7 +958,7 @@ impl Session {
         self.strip_problem();
         let first = fresh && !self.synced;
         let quiet = self.pending.is_empty()
-            && !self.volume.busy()
+            && !self.volume.actor().busy()
             && !ctx.input(|i| i.pointer.any_down())
             && self.last_edit.elapsed() > Duration::from_millis(2500);
         if fresh && (first || quiet) {
@@ -1214,7 +1274,7 @@ impl Session {
         let full = ui.available_width();
         let beside = full >= BUTTONS_BESIDE;
         ui.horizontal(|ui| {
-            ui.spacing_mut().slider_width = phone::field_width(full, if beside { 84.0 + BUTTONS_WIDTH } else { 84.0 });
+            ui.spacing_mut().slider_width = main_slider_width(full, beside);
             let r = ui.add(egui::Slider::new(&mut self.mirror.volume, 0..=100).show_value(false).trailing_fill(true));
             ui.add_space(6.0);
             ui.label(big(self.mirror.volume.to_string(), 30.0).color(if r.dragged() { ACCENT } else { PAPER }));
@@ -1261,13 +1321,15 @@ impl Session {
                 self.key_limit = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
                 self.save_key_limit();
             }
-            if let Some(mut limit) = self.key_limit {
-                if ui.add(egui::Slider::new(&mut limit, 10..=100).trailing_fill(true)).changed() {
-                    self.key_limit = Some(limit);
-                    self.save_key_limit();
-                }
-            }
         });
+        if let Some(mut limit) = self.key_limit {
+            // on a row of its own, so the switch and the slider never push each other off a narrow screen
+            ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(SLIDER_MIN);
+            if ui.add(egui::Slider::new(&mut limit, 10..=100).trailing_fill(true)).changed() {
+                self.key_limit = Some(limit);
+                self.save_key_limit();
+            }
+        }
     }
 
     fn save_key_limit(&mut self) {
@@ -1283,7 +1345,7 @@ impl Session {
         let full = ui.available_width();
         let beside = full >= BUTTONS_BESIDE;
         ui.horizontal(|ui| {
-            ui.spacing_mut().slider_width = phone::field_width(full, if beside { 84.0 + BUTTONS_WIDTH } else { 84.0 });
+            ui.spacing_mut().slider_width = main_slider_width(full, beside);
             let before = self.group_mirror;
             let r = ui.add(egui::Slider::new(&mut self.group_mirror, 0..=100).show_value(false).trailing_fill(true));
             ui.add_space(6.0);
@@ -1309,8 +1371,9 @@ impl Session {
             let mut level = self.room_mirror.get(&room.uuid).copied().unwrap_or(0);
             let r = ui
                 .horizontal(|ui| {
-                    ui.spacing_mut().slider_width = phone::field_width(full, 170.0);
-                    ui.add_sized([80.0, 18.0], egui::Label::new(mono(clean_text(&room.room)).color(PAPER)).truncate());
+                    let (name, slider) = room_row_widths(full);
+                    ui.spacing_mut().slider_width = slider;
+                    ui.add_sized([name, 18.0], egui::Label::new(mono(clean_text(&room.room)).color(PAPER)).truncate());
                     let r = ui.add(egui::Slider::new(&mut level, 0..=100).show_value(false).trailing_fill(true));
                     ui.label(mono(level.to_string()).color(if r.dragged() { ACCENT } else { PAPER }));
                     r
@@ -1928,6 +1991,25 @@ mod tests {
         let (tx, rx) = channel::<()>();
         drop(tx);
         assert!(Ending::new(rx).is_done(), "crashed: nothing will ever come");
+    }
+
+    #[test]
+    fn the_volume_rows_fit_a_narrow_screen() {
+        for width in [180.0_f32, 230.0, 290.0] {
+            // buttons are under the slider below 300, so the main row holds the slider and the number
+            assert!(width < BUTTONS_BESIDE);
+            let slider = main_slider_width(width, false);
+            assert!(slider >= SLIDER_MIN && slider + BIG_NUMBER_WIDTH <= width, "main row at {width}: slider {slider}");
+            let (name, slider) = room_row_widths(width);
+            assert!(slider >= SLIDER_MIN, "room row at {width}: slider {slider}");
+            assert!(name + slider + ROOM_NUMBER_WIDTH + ROOM_ROW_GAPS <= width, "room row at {width}: name {name}, slider {slider}");
+            // two touch-size buttons under the slider fit too
+            assert!(2.0 * phone::TOUCH + 8.0 <= width);
+        }
+        // on a wide screen the buttons sit beside the slider and the row still fits
+        let wide = 400.0;
+        assert!(main_slider_width(wide, true) + BIG_NUMBER_WIDTH + BUTTONS_WIDTH <= wide);
+        assert_eq!(room_row_widths(wide).0, 80.0, "a long name is held to 80");
     }
 
     #[test]

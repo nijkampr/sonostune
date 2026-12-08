@@ -836,6 +836,7 @@ control-partly = xx: { $partly }: { $failed }. { $then }
 # { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
 volume-at-key-limit = xx: volume stays at { $limit }, the most the volume keys may take it to
 volume-still-moving = xx: The volume is still being set. Wait a moment and try again.
+volume-restarted = xx: Volume changes hit a problem and were started again. Try once more.
 volume-stopped = xx: Volume changes stopped working. Close the window and open it again.
 volume-group-set = xx: volume -> { $volume } for the whole group ({ $rooms }), each room keeps its balance
 volume-level-all-done = xx: volume -> { $volume } in every room of the group ({ $rooms })
