@@ -103,19 +103,20 @@ cp_logcat() { since_mark > "$OUT/$1" 2>&1; }
 
 mark_logcat
 echo "on top before leaving:"; top_activity
-adb shell cmd activity help 2>&1 | grep -i -B1 -A2 finish | head -n 20
-# 1st try: Home, with "Don't keep activities" on
-adb shell settings put global always_finish_activities 1
+adb shell cmd activity help > "$OUT/activity-help.txt" 2>&1
+# Leave the way a person closes an app: Home, open the recent apps, swipe the app's card away. (Home alone only
+# stops the window. "Don't keep activities" and Back did not destroy it on this emulator image.)
 adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
+sleep 3
+adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent apps"
+sleep 3
+adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
+# the card of the most recent app is in the middle; swipe it up and off the screen
+adb shell input swipe 540 1300 540 100 200
 for _ in $(seq 1 15); do destroyed && break; sleep 1; done
-adb shell settings put global always_finish_activities 0
 if ! destroyed; then
-  echo "Home alone did not close the window; on top now:"; top_activity
-  # 2nd try: bring the app back and press Back, which finishes a window that has nothing behind it
-  adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" > /dev/null
-  sleep 5
-  adb shell input keyevent KEYCODE_BACK
-  for _ in $(seq 1 15); do destroyed && break; sleep 1; done
+  echo "swiping the card did not close the window; on top now:"; top_activity
+  adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null
 fi
 destroyed || fail "the system did not close the window"
 echo "ok: the system closed the window"
