@@ -85,9 +85,9 @@ Nothing here changes the speaker. Write each result (pass or fail) on [#35].
 
 1. Install the debug APK on the Wi-Fi the speaker is on. Open the app. Within a few seconds it lists your rooms (one speaker: it opens straight to it). A sub or surround speaker is not listed as a room.
 2. `adb logcat -s sonostune` while you open it: a line "multicast lock held", then "multicast lock released" a few seconds later. A held line with no released line is a fail.
-3. Close the app (swipe it away) while it is still searching: "multicast lock released (the window closed)" shows, or "released" already did.
+3. Close the app while it is still searching (press Back, or press Home and swipe the app away from the recent apps). Pass: the log shows "multicast lock released (the window closed)", or no further line at all because Android ended the app's process and freed the lock then. Fail: the lock still shows as held (`adb shell dumpsys wifi | grep -i multicast`) after the app is gone.
 4. Without the lock: `adb shell am force-stop nl.itsrene.tune.debug`, then `adb shell am start -n nl.itsrene.tune.debug/nl.itsrene.tune.MainActivity --ez no_multicast_lock true` (debug builds only). The log says "multicast lock skipped". Note whether the speakers are still found. Then again without the flag. Write down both results and the phone's model: this is how we learn if the lock matters on that phone.
-5. Unplug the router's internet cable, switch mobile data on, and open the app. The speakers are still found, because they are on the home network. If they are not, write which phone it is.
+5. Switch off the router's internet (or unplug its internet cable), keep mobile data on, and open the app. The speakers are still found, because they are on the home network. If they are not, write which phone it is.
 6. Switch Wi-Fi off, open the app: the message says Wi-Fi is switched off. Join no network: "not on Wi-Fi". Switch a VPN on (if you have one): the message names the VPN.
 7. Close the app, and open it again: the last speaker comes back first, with no search.
 

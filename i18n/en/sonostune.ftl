@@ -1948,6 +1948,9 @@ find-phone-vpn = A VPN is on, and it can hide your speakers from this phone. Swi
 # Said when a search found nothing and the phone is on Wi-Fi with no VPN. The guest network and the router are guesses, so they say "might".
 find-phone-none = We could not find a Sonos speaker on this Wi-Fi. Check the speaker is plugged in and on. This phone might be on a guest network, or your router might keep devices apart (some routers call this "client isolation" or "AP isolation"). Join your main Wi-Fi network, or type the speaker's address (the Sonos app shows it under Settings, System, About My System), then try again.
 
+# Said when a search found nothing and the phone can't say what it is connected to. It does not claim the phone is on Wi-Fi.
+find-phone-unknown = We could not find a Sonos speaker. Check the speaker is plugged in and on, and that this phone is on the same Wi-Fi network as the speaker, with no VPN on. A guest network might keep them apart, and so might a router that keeps devices apart (some routers call this "client isolation" or "AP isolation"). You can also type the speaker's address (the Sonos app shows it under Settings, System, About My System), then try again.
+
 # { $command } is a command to type. Keep it exactly as it is.
 cli-address-tip = To use an address: { $command }
 

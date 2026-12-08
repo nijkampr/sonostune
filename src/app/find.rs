@@ -209,7 +209,8 @@ pub fn why_nothing(link: Link) -> String {
         Link::WifiOff => msg!("find-phone-wifi-off"),
         Link::NoWifi => msg!("find-phone-no-wifi"),
         Link::Vpn => msg!("find-phone-vpn"),
-        Link::Wifi | Link::Unknown => msg!("find-phone-none"),
+        Link::Wifi => msg!("find-phone-none"),
+        Link::Unknown => msg!("find-phone-unknown"),
     }
 }
 
@@ -449,7 +450,10 @@ mod tests {
         assert!(all[1].contains("not on Wi-Fi"), "{}", all[1]);
         assert!(all[2].contains("VPN"), "{}", all[2]);
         assert!(all[3].contains("might") && all[3].contains("guest network") && all[3].contains("address"), "a guess is worded as one: {}", all[3]);
-        assert_eq!(why_nothing(Link::Unknown), all[3], "when the phone can't say, the general message");
+        let unknown = why_nothing(Link::Unknown);
+        assert_ne!(unknown, all[3]);
+        assert!(!unknown.contains("on this Wi-Fi"), "the phone could not say it is on Wi-Fi: {unknown}");
+        assert!(unknown.contains("might") && unknown.contains("address") && unknown.contains("try again"), "{unknown}");
         for text in &all {
             assert!(text.contains("try again") || text.contains("Try again"), "an error says what to do next: {text}");
         }
