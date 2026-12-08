@@ -729,7 +729,7 @@ setting-name = { $setting ->
     [speech] xx: speech enhancement
     [light] xx: status light
     [lock] xx: touch lock
-    [trueplay] xx: trueplay
+    [trueplay] xx: Trueplay
    *[tvvol] xx: fixed TV volume
   }
 # { $name } is the name of a setting. { $min } and { $max } are numbers. { $raw } is what was typed.

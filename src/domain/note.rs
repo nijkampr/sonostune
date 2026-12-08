@@ -419,7 +419,7 @@ mod tests {
         // neither: someone changed it since
         let plan = plan_measure(&m, &state(50, Trueplay::Off, &[]), "x-sonos-htastream:RINCON_A:spdif", 0);
         assert_eq!(plan.setting, None);
-        assert!(plan.theirs.iter().any(|t| t.contains("trueplay")), "{plan:?}");
+        assert!(plan.theirs.iter().any(|t| t.contains("Trueplay")), "{plan:?}");
     }
 
     #[test]
@@ -483,7 +483,7 @@ mod tests {
     #[test]
     fn what_the_note_held_is_said_in_words() {
         let n = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(measure())) };
-        assert_eq!(n.held(), "the volume was 33, trueplay was on, it was playing TV, Kitchen played with it");
+        assert_eq!(n.held(), "the volume was 33, Trueplay was on, it was playing TV, Kitchen played with it");
         let a = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![] } };
         assert_eq!(a.held(), "sub was 4");
     }

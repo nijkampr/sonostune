@@ -384,7 +384,10 @@ impl Room {
 /// What the picker offers: any setting a measurement can switch that this speaker has and tells us the value of.
 /// New settings with a level or a switch show up here without a change.
 fn picks(st: &State) -> Vec<Setting> {
-    measurable_settings().into_iter().filter(|&s| st.supports(s) && st.value(s).is_some()).collect()
+    // Trueplay first: it is the default
+    let mut all: Vec<Setting> = measurable_settings().into_iter().filter(|&s| st.supports(s) && st.value(s).is_some()).collect();
+    all.sort_by_key(|&s| s != Setting::Trueplay);
+    all
 }
 
 /// The picked setting if the speaker still offers it; else Trueplay when the room has it, else the first one.
@@ -545,7 +548,7 @@ mod tests {
         let keys = |st: &State| picks(st).iter().map(|s| s.key()).collect::<Vec<_>>();
         assert_eq!(keys(&bar), ["bass", "treble", "loudness", "night"], "no sub, no height, and a room never tuned has no Trueplay to pick");
         let full = State { trueplay: Trueplay::On, ..State::default() };
-        assert_eq!(keys(&full), ["bass", "treble", "loudness", "sub", "surround", "height", "night", "trueplay"]);
+        assert_eq!(keys(&full), ["trueplay", "bass", "treble", "loudness", "sub", "surround", "height", "night"]);
         assert_eq!(chosen_setting(None, &picks(&full)), Setting::Trueplay);
         assert_eq!(chosen_setting(Some(Setting::Sub), &picks(&full)), Setting::Sub);
         assert_eq!(chosen_setting(Some(Setting::Sub), &picks(&bar)), Setting::Bass, "a pick the speaker lost falls back to what it has");

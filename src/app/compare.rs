@@ -23,8 +23,9 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
     let (before, after, skipped) = match files {
         Some((a, b)) => (store.load_curve(a)?, store.load_curve(b)?, Vec::new()),
         None => {
-            let (found, skipped) = store.recent(2);
-            let mut newest = found.into_iter();
+            // the newest two Trueplay measurements: one of another setting in between is skipped, not an error
+            let (found, skipped) = store.recent(100);
+            let mut newest = found.into_iter().filter(|c| c.change.is_trueplay());
             match (newest.next(), newest.next()) {
                 (Some(after), Some(before)) => (before, after, skipped),
                 (found, _) => {
@@ -80,11 +81,17 @@ mod tests {
         store.save_curve(&curve(1, 0.0)).unwrap();
         let other = Curve { change: crate::domain::Change::levels(crate::domain::Setting::Sub, 0, 4).unwrap(), ..curve(2, 0.0) };
         store.save_curve(&other).unwrap();
-        let e = compare_saved(&store, None, Which::TrueplayOn).err().expect("refused").to_string();
+        // only one Trueplay measurement: not enough, and the other one is not used
+        let e = compare_saved(&store, None, Which::TrueplayOn).err().expect("needs two").to_string();
+        assert!(e.contains("comparing needs two"), "{e}");
+        // two files named by hand, one of another setting: refused
+        let (a, b) = (std::path::PathBuf::from("memory/1.csv"), std::path::PathBuf::from("memory/2.csv"));
+        let e = compare_saved(&store, Some((&a, &b)), Which::TrueplayOn).err().expect("refused").to_string();
         assert!(e.contains("only works on Trueplay") && e.contains("sub") && e.contains("measure --show last"), "{e}");
         store.save_curve(&curve(3, 0.0)).unwrap();
-        store.save_curve(&curve(4, 0.0)).unwrap();
-        assert!(compare_saved(&store, None, Which::TrueplayOn).is_ok(), "the newest two are Trueplay again");
+        let c = compare_saved(&store, None, Which::TrueplayOn).unwrap();
+        assert_eq!((c.before.when, c.after.when), (1, 3), "the setting measured in between is skipped");
+        assert!(c.after.change.is_trueplay());
     }
 
     #[test]

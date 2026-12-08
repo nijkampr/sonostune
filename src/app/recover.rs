@@ -430,7 +430,7 @@ mod tests {
         let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
-        assert!(said.contains("volume was 33") && said.contains("trueplay was on"), "{said}");
+        assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");
         assert!(sp.writes().is_empty());
     }
 

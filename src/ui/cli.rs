@@ -212,7 +212,7 @@ enum Cmd {
         #[arg(long, value_name = "SETTING")]
         setting: Option<String>,
         /// For a level (sub, surround, height, bass, treble): the two values to compare, like 0,4
-        #[arg(long, value_name = "A,B", requires = "setting")]
+        #[arg(long, value_name = "A,B", requires = "setting", allow_hyphen_values = true)]
         values: Option<String>,
     },
 
@@ -2179,6 +2179,8 @@ mod tests {
         assert_eq!((setting.as_deref(), values.as_deref()), (Some("sub"), Some("0,4")));
         let Ok(Some(Cmd::Measure { setting, values, .. })) = parse(&["measure"]) else { panic!("should parse") };
         assert_eq!((setting, values), (None, None), "Trueplay as before");
+        let Ok(Some(Cmd::Measure { values, .. })) = parse(&["measure", "--setting", "bass", "--values", "-3,3"]) else { panic!("a negative first value should parse") };
+        assert_eq!(values.as_deref(), Some("-3,3"));
         assert!(parse(&["measure", "--values", "0,4"]).is_err(), "values without a setting is a mistake");
     }
 

@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(sp.transport().unwrap(), "PLAYING", "the TV input idles in PLAYING");
         assert!(c.file.is_some() && store.curve_count() == 1);
         let last = lines.last().unwrap();
-        assert!(last.contains("trueplay on") && last.contains("volume 60") && last.contains("source TV"), "{last}");
+        assert!(last.contains("Trueplay on") && last.contains("volume 60") && last.contains("source TV"), "{last}");
     }
 
     #[test]
@@ -1003,7 +1003,7 @@ mod tests {
         // pass 2 is Trueplay on, so the speaker is left on when it was off
         let (r, _) = run_breaking(&sp, "pass 1/", &quick(), &|| sp.fail_writes_of(Setting::Trueplay));
         let said = r.unwrap_err().to_string();
-        assert!(said.contains("The trueplay setting is "), "{said}");
+        assert!(said.contains("The Trueplay setting is "), "{said}");
         assert!(said.contains("Set it back to off."), "{said}");
     }
 
@@ -1230,7 +1230,7 @@ mod tests {
         let (dead, store) = left_behind(&d, FakeSpeaker::new());
         assert_ne!(dead.media().unwrap().uri, dead.player().tv_uri(), "still on the noise");
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("Last time the measurement of Fake Room ended") && m.contains("volume 60") && m.contains("trueplay off"), "{m}");
+        assert!(m.contains("Last time the measurement of Fake Room ended") && m.contains("volume 60") && m.contains("Trueplay off"), "{m}");
         let st = dead.state();
         assert_eq!((st.volume, st.trueplay), (60, Trueplay::Off));
         assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri(), "back on the TV input");
@@ -1245,7 +1245,7 @@ mod tests {
         // the volume was put back, then the process ended: Trueplay and the source were not
         dead.edit(|s| s.volume = 60);
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(!m.contains("volume") && m.contains("trueplay off") && m.contains("the source"), "{m}");
+        assert!(!m.contains("volume") && m.contains("Trueplay off") && m.contains("the source"), "{m}");
         assert_eq!((dead.state().volume, dead.state().trueplay), (60, Trueplay::Off));
         assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
         assert_eq!(store.note_count(), 0);
@@ -1277,7 +1277,7 @@ mod tests {
         });
         dead.set_media(&crate::domain::Media { uri: "x-sonos-spotify:track".into(), meta: String::new() }).unwrap();
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("Left alone") && m.contains("the volume is 55") && m.contains("trueplay is on"), "{m}");
+        assert!(m.contains("Left alone") && m.contains("the volume is 55") && m.contains("Trueplay is on"), "{m}");
         assert!(!m.contains("Put back"), "{m}");
         assert!(dead.writes().is_empty(), "nothing was written");
         assert_eq!(dead.media().unwrap().uri, "x-sonos-spotify:track");
@@ -1290,7 +1290,7 @@ mod tests {
         let (dead, store) = left_behind(&d, FakeSpeaker::new());
         dead.edit(|s| s.volume = 55);
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("the volume is 55") && m.contains("trueplay off") && m.contains("the source"), "still on our noise: {m}");
+        assert!(m.contains("the volume is 55") && m.contains("Trueplay off") && m.contains("the source"), "still on our noise: {m}");
         assert_eq!(dead.state().volume, 55);
         assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
     }
@@ -1654,7 +1654,7 @@ mod tests {
             assert!(d.state.loudness || d.state.sub != 2, "it was switched when it died");
             let (dead, store) = left_behind(&d, untuned(60));
             let m = said(recover::recover_locked(&dead, &store));
-            assert!(m.contains("Put back") && m.contains(name) && m.contains("volume 60") && !m.contains("trueplay"), "{m}");
+            assert!(m.contains("Put back") && m.contains(name) && m.contains("volume 60") && !m.contains("Trueplay"), "{m}");
             assert_eq!((dead.state().loudness, dead.state().sub, dead.state().volume), (false, 2, 60));
             assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
             assert_eq!(store.note_count(), 0);
