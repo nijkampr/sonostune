@@ -10,7 +10,8 @@ android {
     defaultConfig {
         applicationId = "nl.itsrene.tune"
         minSdk = 26
-        targetSdk = 36
+        // 37: Android 17, with the local network permission (#43). compileSdk stays 36 until the Android Gradle plugin supports 37.
+        targetSdk = 37
         versionCode = 1
         versionName = "0.0.0-spike"
     }

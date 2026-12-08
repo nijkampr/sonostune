@@ -23,7 +23,7 @@ Choices made for this spike:
   the window library uses, so there is one copy.
 - **Back is the system's for now.** The manifest turns the new Back callback off
   (`enableOnBackInvokedCallback="false"`). See "The core without the window" below for why that has to change.
-- Android 8 or newer (API 26), built for Android 16 (API 36). Phones
+- Android 8 or newer (API 26), built for Android 17 (API 37; it compiles against API 36 until the Android Gradle plugin supports 37). Phones
   (arm64-v8a) and the emulator (x86_64).
 - The window draws with OpenGL ES (glow), not Vulkan. The desktop app keeps wgpu.
 
@@ -55,6 +55,7 @@ This uses `dispatchKeyEvent` and not `onKeyDown`: GameActivity's surface can tak
 
 [#37]: https://github.com/nijkampr/sonostune/issues/37
 [#39]: https://github.com/nijkampr/sonostune/issues/39
+[#43]: https://github.com/nijkampr/sonostune/issues/43
 
 ## Lock screen player and volume keys outside the app ([#39])
 
@@ -124,7 +125,8 @@ Permissions, and why each is there (the manifest says it too):
 - `ACCESS_NETWORK_STATE`: tell "not on Wi-Fi" and "a VPN is on" apart.
 - `ACCESS_WIFI_STATE`: tell "Wi-Fi is switched off" apart. Read only.
 - `CHANGE_WIFI_MULTICAST_STATE`: the multicast lock.
-- Not asked: `NEARBY_WIFI_DEVICES` (Wi-Fi Aware, Wi-Fi Direct and hotspots, none of which we do; NsdManager does not need it). Android also has a newer local network permission. Unverified: whether it applies to an app that targets 36, and what it asks of apps that target later. Check it when the target version goes up.
+- Not asked: `NEARBY_WIFI_DEVICES` (Wi-Fi Aware, Wi-Fi Direct and hotspots, none of which we do; NsdManager does not need it).
+- `ACCESS_LOCAL_NETWORK` (Android 17, [#43]): from target 37 an app reaches devices on the home network only when the person allows it, in the Nearby devices group. It is asked for in `MainActivity.askForLocalNetwork`, with the reason in words before Android's own box, at every start until allowed and not twice in one run. We picked the permission over the system's device picker, which hands over one device at a time and has no search or room list. Before Android 17 the permission does not exist and nothing is asked. When it is refused, the search finds nothing and says why (`Link::NoLocalNetwork`, `LinkKind.NO_LOCAL_NETWORK`): allow local network access in the phone's settings, then search again. Not checked on a real Android 17 phone or emulator image: the CI emulator is API 34, so the question never shows there. Other changes that come with target 37 were not looked for beyond this one; check them on a phone ([#39]).
 
 What was not checked: the Java and the Android Rust code were written without an SDK or NDK at hand, so they are built by CI only (the `android` job checks the Rust, the `android-spike` workflow builds the APK and runs the Java tests). Whether `getHostAddresses` / `getHost` give an IPv4 address for a Sonos speaker on a real phone is unverified; an IPv6 answer is dropped, so the worst case is a search that falls back to the typed address.
 

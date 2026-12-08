@@ -9,9 +9,12 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Finder: WifiManager.MulticastLock. Without it Android drops the replies to a search for speakers (multicast packets) to save battery. Held for a search only. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Android 17 (API 37): an app that targets it reaches devices on the home network (every call to a speaker, the search, the
+         "_sonos._tcp" browse) only with this one, which the person allows at run time (MainActivity.askForLocalNetwork). Older Androids ignore it.
+         We picked this over the system's device picker, which hands over one device at a time and gives no way to search or to keep a room list. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Not asked for on purpose: NEARBY_WIFI_DEVICES is for Wi-Fi Aware, Wi-Fi Direct and setting up a hotspot, none of which we do, and NsdManager
-         (the "_sonos._tcp" browse in ServiceBrowser) does not need it. Android's newer local network permission is not
-         asked for either: this app targets 36, and what it does to apps that target later is unverified (see android/README.md). -->
+         (the "_sonos._tcp" browse in ServiceBrowser) does not need it. -->
     <!-- The test notification (what is playing, a Pause button) runs as a foreground service that plays media. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

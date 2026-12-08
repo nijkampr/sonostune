@@ -421,7 +421,7 @@ fn json_errors_split_at_the_end_of_the_first_sentence_in_any_script() {
 fn what_a_phone_says_when_nothing_is_found_comes_out_in_the_language() {
     use crate::app::find::{why_nothing, Link};
     in_language("xx", || {
-        for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::Unknown] {
+        for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::Unknown, Link::NoLocalNetwork] {
             assert!(marked(&why_nothing(link)), "{link:?}");
         }
     });

@@ -25,6 +25,11 @@ public class MainActivity extends GameActivity {
     private static volatile MainActivity current;
     /** The question about notifications was asked in this run of the app: not twice. */
     private static boolean askedThisRun;
+    /** Android 17: the person allows this app to reach devices on the home network (speakers). A runtime permission, in the Nearby devices group. */
+    static final String LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+    private static final int ASK_LOCAL_NETWORK = 2;
+    /** The question about the home network was asked in this run of the app: not twice. */
+    private static boolean askedLocalNetworkThisRun;
     /** Debug builds only: {@code --ez no_multicast_lock true} searches without the multicast lock, to see what it changes. */
     private static final String EXTRA_NO_LOCK = "no_multicast_lock";
 
@@ -45,6 +50,7 @@ public class MainActivity extends GameActivity {
         // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
         current = this;
         super.onCreate(savedInstanceState);
+        askForLocalNetwork();
     }
 
     /**
@@ -149,9 +155,35 @@ public class MainActivity extends GameActivity {
                 .show();
     }
 
+    /**
+     * From Android 17 an app that targets it can only reach the speakers when the person allows it. Without it the search finds
+     * nothing, so the question comes first, with the reason in words, before Android's own box. It is asked at every start until
+     * allowed (not twice in one run), and a no says what that costs.
+     */
+    private void askForLocalNetwork() {
+        boolean allowed = Finder.localNetworkAllowed(this);
+        if (!PlayerRules.askForLocalNetwork(Build.VERSION.SDK_INT, allowed, askedLocalNetworkThisRun)) {
+            return;
+        }
+        askedLocalNetworkThisRun = true;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.local_network_title)
+                .setMessage(R.string.local_network_reason)
+                .setPositiveButton(R.string.local_network_allow, (dialog, which) -> requestPermissions(new String[] {LOCAL_NETWORK}, ASK_LOCAL_NETWORK))
+                .setNegativeButton(R.string.local_network_no, (dialog, which) -> Toast.makeText(this, R.string.local_network_declined, Toast.LENGTH_LONG).show())
+                .setOnCancelListener(dialog -> Toast.makeText(this, R.string.local_network_declined, Toast.LENGTH_LONG).show())
+                .show();
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ASK_LOCAL_NETWORK) {
+            if (grantResults.length == 0 || grantResults[0] != PackageManager.PERMISSION_GRANTED) {
+                Toast.makeText(this, R.string.local_network_declined, Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (grantResults.length > 0 && grantResults[0] != PackageManager.PERMISSION_GRANTED) {
             Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show();
         }

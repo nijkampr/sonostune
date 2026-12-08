@@ -1,6 +1,8 @@
 package nl.itsrene.tune;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -112,6 +114,12 @@ final class Finder {
         }
     }
 
+    /** May the app reach the home network? Always before Android 17; from there the person has to allow it. */
+    static boolean localNetworkAllowed(Context context) {
+        return !PlayerRules.needsLocalNetworkPermission(Build.VERSION.SDK_INT)
+                || context.checkSelfPermission(MainActivity.LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED;
+    }
+
     /** What the phone is connected to, as a {@link LinkKind} number. */
     @SuppressWarnings("deprecation") // getAllNetworks: the one way to see a VPN next to the Wi-Fi it runs over
     static int link() {
@@ -135,7 +143,7 @@ final class Finder {
                 wifiConnected |= c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
                 vpn |= c.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
             }
-            return LinkKind.of(wifi.isWifiEnabled(), wifiConnected, vpn);
+            return LinkKind.of(wifi.isWifiEnabled(), wifiConnected, vpn, localNetworkAllowed(f.context));
         } catch (RuntimeException e) {
             Log.w(TAG, "network state: " + e);
             return LinkKind.UNKNOWN;

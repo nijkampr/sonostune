@@ -30,17 +30,20 @@ pub enum Link {
     NoWifi,
     /// Wi-Fi is switched off.
     WifiOff,
+    /// On Wi-Fi, but Android (17 and newer) keeps the app off the home network until the person allows it.
+    NoLocalNetwork,
 }
 
 impl Link {
     /// The number Java gives (Finder.link in the Android project, LinkKind.java): 1 Wi-Fi, 2 Wi-Fi with a VPN, 3 not
-    /// joined to Wi-Fi, 4 Wi-Fi switched off. Anything else is not known.
+    /// joined to Wi-Fi, 4 Wi-Fi switched off, 5 not allowed on the home network. Anything else is not known.
     pub fn from_code(code: i32) -> Link {
         match code {
             1 => Link::Wifi,
             2 => Link::Vpn,
             3 => Link::NoWifi,
             4 => Link::WifiOff,
+            5 => Link::NoLocalNetwork,
             _ => Link::Unknown,
         }
     }
@@ -218,6 +221,7 @@ pub fn why_nothing(link: Link) -> String {
     match link {
         Link::WifiOff => msg!("find-phone-wifi-off"),
         Link::NoWifi => msg!("find-phone-no-wifi"),
+        Link::NoLocalNetwork => msg!("find-phone-no-local-network"),
         Link::Vpn => msg!("find-phone-vpn"),
         Link::Wifi => msg!("find-phone-none"),
         Link::Unknown => msg!("find-phone-unknown"),
@@ -444,13 +448,13 @@ mod tests {
     #[test]
     fn the_numbers_java_gives_mean_what_java_says() {
         // the same numbers as LinkKind.java
-        assert_eq!([0, 1, 2, 3, 4].map(Link::from_code), [Link::Unknown, Link::Wifi, Link::Vpn, Link::NoWifi, Link::WifiOff]);
-        assert_eq!((Link::from_code(-1), Link::from_code(5), Link::from_code(i32::MAX)), (Link::Unknown, Link::Unknown, Link::Unknown));
+        assert_eq!([0, 1, 2, 3, 4, 5].map(Link::from_code), [Link::Unknown, Link::Wifi, Link::Vpn, Link::NoWifi, Link::WifiOff, Link::NoLocalNetwork]);
+        assert_eq!((Link::from_code(-1), Link::from_code(6), Link::from_code(i32::MAX)), (Link::Unknown, Link::Unknown, Link::Unknown));
     }
 
     #[test]
     fn each_cause_has_its_own_words() {
-        let all = [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi].map(why_nothing);
+        let all = [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::NoLocalNetwork].map(why_nothing);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert_ne!(a, b);
@@ -460,6 +464,8 @@ mod tests {
         assert!(all[1].contains("not on Wi-Fi"), "{}", all[1]);
         assert!(all[2].contains("VPN"), "{}", all[2]);
         assert!(all[3].contains("might") && all[3].contains("guest network") && all[3].contains("address"), "a guess is worded as one: {}", all[3]);
+        assert!(all[4].contains("local network") && all[4].contains("allow"), "{}", all[4]);
+        assert!(!all[4].contains("VPN") && !all[4].contains("guest network"), "the permission is the cause, not a guess: {}", all[4]);
         let unknown = why_nothing(Link::Unknown);
         assert_ne!(unknown, all[3]);
         assert!(!unknown.contains("on this Wi-Fi"), "the phone could not say it is on Wi-Fi: {unknown}");

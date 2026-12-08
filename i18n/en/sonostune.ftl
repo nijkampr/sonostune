@@ -2124,6 +2124,9 @@ find-phone-wifi-off = Wi-Fi is switched off on this phone, so it can't see your 
 # Said when a search found nothing and the phone is not joined to a Wi-Fi network.
 find-phone-no-wifi = This phone is not on Wi-Fi, so it can't see your speakers. Mobile data can't reach them. Join the same Wi-Fi network as your speakers, then try again.
 
+# Said when a search found nothing on a phone where Android 17 or newer keeps sonostune off the home network until the person allows it.
+find-phone-no-local-network = Android is not letting sonostune reach devices on your home network, so it can't see your speakers. Open the phone's settings, allow local network access for sonostune, then try again.
+
 # Said when a search found nothing and a VPN is on.
 find-phone-vpn = A VPN is on, and it can hide your speakers from this phone. Switch the VPN off, or allow it to reach devices on your home network, then try again.
 

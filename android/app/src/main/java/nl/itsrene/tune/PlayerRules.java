@@ -83,6 +83,22 @@ final class PlayerRules {
         return !allowed && !askedThisRun && timesAsked < NOTIFICATION_ASKS;
     }
 
+    /** The Android version (API level) from which an app that targets it needs the person's OK to reach the home network. */
+    static final int LOCAL_NETWORK_SDK = 37;
+
+    /** Is the app kept off the home network until the person allows it? Only on {@link #LOCAL_NETWORK_SDK} and newer. */
+    static boolean needsLocalNetworkPermission(int sdk) {
+        return sdk >= LOCAL_NETWORK_SDK;
+    }
+
+    /**
+     * Ask about the home network now? Only when Android keeps the app off it, the person has not allowed it, and it was not
+     * already asked in this run. It is asked at every start until allowed: without it no speaker can be found.
+     */
+    static boolean askForLocalNetwork(int sdk, boolean allowed, boolean askedThisRun) {
+        return needsLocalNetworkPermission(sdk) && !allowed && !askedThisRun;
+    }
+
     /** How long to wait before asking the speaker again. */
     static long delayMs(boolean screenOn, boolean playing) {
         if (!screenOn) {
