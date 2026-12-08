@@ -42,6 +42,11 @@ final class PlayerRules {
      * ({@code lastUseMs} is when, on the same clock as {@code nowMs}; negative means never). Never when the speaker was
      * not given by the app or a notification button ({@code speakerFromApp} false).
      */
+    static boolean mayAct(boolean speakerFromApp) {
+        // Pause, next, previous and the volume keys follow the same rule as Play: a speaker only a media key named is read, never changed.
+        return speakerFromApp;
+    }
+
     static boolean playKeyAllowed(boolean fromSystemUi, boolean speakerFromApp, long lastUseMs, long nowMs) {
         // A speaker that only a media key told the service about (a process that was ended and started again by a headset)
         // is not one the person picked in this run: it can be read, never started.

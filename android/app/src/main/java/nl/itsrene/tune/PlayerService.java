@@ -133,18 +133,27 @@ public class PlayerService extends Service {
 
             @Override
             public void onPause() {
+                if (!PlayerRules.mayAct(speakerFromApp)) {
+                    return;
+                }
                 touchFromSystemUi();
                 request(ACTION_PAUSE);
             }
 
             @Override
             public void onSkipToNext() {
+                if (!PlayerRules.mayAct(speakerFromApp)) {
+                    return;
+                }
                 touchFromSystemUi();
                 request(ACTION_NEXT);
             }
 
             @Override
             public void onSkipToPrevious() {
+                if (!PlayerRules.mayAct(speakerFromApp)) {
+                    return;
+                }
                 touchFromSystemUi();
                 request(ACTION_PREVIOUS);
             }
@@ -329,7 +338,7 @@ public class PlayerService extends Service {
     /** The phone's volume key: only counted here (this runs on the main thread), the worker sends it. */
     private void keyPressed(int direction) {
         // only while the session has the keys (the speaker plays); a press that was already on its way when that ended is dropped
-        if (direction == 0 || !remote) {
+        if (direction == 0 || !remote || !PlayerRules.mayAct(speakerFromApp)) {
             return;
         }
         presses.addAndGet(direction);

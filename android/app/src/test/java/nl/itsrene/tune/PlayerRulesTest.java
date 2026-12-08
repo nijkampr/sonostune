@@ -113,4 +113,10 @@ public class PlayerRulesTest {
     public void theLimitIsFifteenMinutes() {
         assertEquals(15 * MINUTE, PlayerRules.IDLE_LIMIT_MS);
     }
+
+    @Test
+    public void a_speaker_only_a_media_key_named_is_read_and_never_changed() {
+        assertFalse(PlayerRules.mayAct(false));
+        assertTrue(PlayerRules.mayAct(true));
+    }
 }
