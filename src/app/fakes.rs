@@ -1601,7 +1601,7 @@ impl Store for MemStore {
         let kept = self.house.lock().unwrap().clone();
         if kept.is_empty() { self.remembered().into_iter().collect() } else { kept }
     }
-    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+    fn lock_raw(&self, room: &str) -> R<LockOutcome> {
         if self.fail_locks.load(Ordering::SeqCst) {
             return Err("can't open the lock file".into());
         }

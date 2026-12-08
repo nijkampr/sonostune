@@ -86,7 +86,7 @@ recover-cannot-measure = xx: This version of sonostune can't measure, so it can'
 # { $volume } is a number. A test without a change, so no setting was switched.
 recover-cannot-measure-null = xx: This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume }. Set it in the Sonos app.
 
-recover-forget-busy = xx: A measurement or automatic profiles is running for { $room }, and it uses the note. Stop that first, then try again.
+recover-forget-busy = xx: Another sonostune is working with { $room }. Stop it first, then try again.
 recover-forget-none = xx: There is no note for { $room }. Nothing to forget.
 recover-forget-done = xx: Removed the note for { $room }.
 recover-forget-nothing-back = xx: Nothing was put back.

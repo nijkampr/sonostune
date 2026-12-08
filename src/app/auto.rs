@@ -3438,4 +3438,33 @@ mod tests {
         wait_until(|| !store.room_lent(&uuid));
         h.finish();
     }
+    #[test]
+    fn a_measurement_or_a_hold_is_refused_on_a_lent_room_and_the_loops_note_is_untouched() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let uuid = sp.player().uuid.clone();
+        let handle = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| handle.switched());
+        let note = store.note_text(&uuid).unwrap();
+        // a job asks, the loop lets go and waits: the lock is free for a moment but the room is lent
+        let ask = store.ask_for_room(&uuid).unwrap().unwrap();
+        wait_until(|| store.room_lent(&uuid));
+        let e = measure_guard(&*store, &uuid, "Fake Room").err().expect("refused").to_string();
+        assert!(e.contains("Another sonostune"), "{e}");
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = said.clone();
+        let hold = Handle::start_hold(sp.clone(), store.clone(), "late".into(), Duration::from_secs(600), Box::new(move |m| log.lock().unwrap().push(m.text().to_string())), None);
+        wait_until(|| hold.refused());
+        assert!(matches!(store.lock_auto(&uuid).unwrap(), LockOutcome::HeldElsewhere | LockOutcome::HeldHere), "a plain taker never gets a lent room");
+        assert_eq!(store.note_text(&uuid).unwrap(), note, "the loop's note was not written over");
+        assert_eq!(sp.state().sub, 5, "and nothing was changed on the speaker");
+        drop(ask);
+        drop(hold);
+        // the loop is only waiting for the ask to end: it takes the room back and goes on
+        wait_until(|| !store.room_lent(&uuid));
+        assert!(!handle.is_done());
+        drop(handle);
+        assert_eq!(sp.state().sub, 4);
+    }
 }

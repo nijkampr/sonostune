@@ -627,7 +627,7 @@ impl Store for FileStore {
         self.write(self.file("clock.txt")?, &file.to_text())
     }
 
-    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+    fn lock_raw(&self, room: &str) -> R<LockOutcome> {
         super::lock::take(self.dir.as_deref().ok_or_else(no_folder)?, room)
     }
 

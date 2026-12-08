@@ -308,12 +308,10 @@ pub fn forget(player: &Player, store: &dyn Store) -> R<String> {
     let LockOutcome::Got(_lock) = store.lock_auto(&player.uuid)? else {
         return Err(msg!("recover-forget-busy", room = room.as_str()).into());
     };
-    // both slots: the room's own, and the one of a job that worked on a room a loop lent it. A room a live loop lent to a
-    // job has a note of the loop's in its own slot: that one is not ours to throw away.
-    let lent = store.room_lent(&player.uuid);
+    // both slots: the room's own, and the one of a job that worked on a room a loop lent it. (A room a live loop lent
+    // to a job is refused by the lock above: its note is live.)
     let (mut helds, mut stays) = (Vec::new(), Vec::new());
-    let keys = if lent { vec![job_slot(&player.uuid)] } else { vec![player.uuid.clone(), job_slot(&player.uuid)] };
-    for key in keys {
+    for key in [player.uuid.clone(), job_slot(&player.uuid)] {
         match store.load_note(&key) {
             Ok(None) => continue,
             Ok(Some(n)) => helds.push(msg!("recover-held", held = n.held().to_string())),
@@ -321,9 +319,6 @@ pub fn forget(player: &Player, store: &dyn Store) -> R<String> {
         }
         // "removed" only when it is gone
         stays.extend(clear(store, &key));
-    }
-    if helds.is_empty() && lent {
-        return Err(msg!("recover-forget-busy", room = room.as_str()).into());
     }
     if helds.is_empty() {
         return Ok(msg!("recover-forget-none", room = room.as_str()));
@@ -589,20 +584,16 @@ mod tests {
         sp.edit(|s| s.sub = 0);
         store.save_note(&auto_note()).unwrap();
         let _waiting = store.lend_room(ME).unwrap().unwrap();
-        // the lock is free for a moment and this sonostune takes it: the note is the live loop's, not a dead run's
-        assert_eq!(recover(&sp, &store), Looked::Nothing);
+        // the lock is free for a moment: taking it the plain way is refused, and the note is the live loop's, not a dead run's
+        assert_eq!(recover(&sp, &store), Looked::Busy);
         assert_eq!(recover_locked(&sp, &store), Recovery::Nothing);
         assert_eq!(sp.state().sub, 0, "the loop's profile was not put back");
         assert!(store.note_text(ME).is_some(), "and its note was not deleted");
-        // forgetting leaves the loop's note alone, and says the room is busy when that is all there is
-        let e = forget(sp.player(), &store).unwrap_err().to_string();
-        assert!(e.contains("Fake Room"), "{e}");
-        assert!(store.note_text(ME).is_some());
-        // a job's note on that room is a dead job's: forgotten, and the loop's note stays
+        // forgetting is refused too, and nothing is thrown away, the job's note included (the loop deals with that)
         store.save_note_for(true, &job_note()).unwrap();
-        let said = forget(sp.player(), &store).unwrap();
-        assert!(said.contains("removed") || said.contains("Removed") || said.contains("forgot"), "{said}");
-        assert!(store.note_text(&crate::app::ports::job_slot(ME)).is_none() && store.note_text(ME).is_some());
+        let e = forget(sp.player(), &store).unwrap_err().to_string();
+        assert_eq!(e, "Another sonostune is working with Fake Room. Stop it first, then try again.");
+        assert!(store.note_text(&crate::app::ports::job_slot(ME)).is_some() && store.note_text(ME).is_some());
     }
 
     #[test]
@@ -920,7 +911,7 @@ mod tests {
         store.save_note(&auto_note()).unwrap();
         let _running = store.lock_auto(ME).unwrap().got().unwrap();
         let e = forget(sp.player(), &store).unwrap_err().to_string();
-        assert!(e.contains("is running") && e.contains("try again"), "{e}");
+        assert!(e.contains("is working with") && e.contains("try again"), "{e}");
         assert_eq!(store.note_count(), 1);
     }
 

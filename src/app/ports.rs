@@ -534,7 +534,19 @@ pub trait Store: Send + Sync {
     fn load_auto(&self) -> R<AutoFile>;
     fn save_auto(&self, file: &AutoFile) -> R<()>;
     /// Take the lock for the automatic-profiles loop of this room (a Sonos unit id), or say who holds it.
-    fn lock_auto(&self, room: &str) -> R<LockOutcome>;
+    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+        match self.lock_raw(room)? {
+            // a live loop lent the room to a job and waits for it: its note is live, so nobody but a job that asks
+            // through the lease may take the room, and a measurement, a hold or a second loop is turned away
+            LockOutcome::Got(lock) if self.room_lent(room) => {
+                drop(lock);
+                Ok(LockOutcome::HeldElsewhere)
+            }
+            other => Ok(other),
+        }
+    }
+    /// The store's own lock for the room, without looking at whether a loop lent it. Only the lease takes it this way.
+    fn lock_raw(&self, room: &str) -> R<LockOutcome>;
     /// Ask the loop that holds a room's lock to let go for a while, so a job (a fade, an announcement) can use the
     /// room. The room is asked for as long as the returned marker lives; dropping it withdraws the ask. None when
     /// someone else is already asking: try again in a moment. A store with no loops to ask says None.

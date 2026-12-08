@@ -92,6 +92,9 @@ impl<'a> Lease<'a> {
                 Err(_) => break,
             }
         }
+        // without the marker a job could take the loop's note for a dead run's: the room is not let go of, and the job
+        // waits and is told the room is busy
+        let Some(lent_marker) = lent_marker else { return Lent::No };
         drop(self.held().take());
         let mut stopped: Option<Instant> = None;
         loop {
@@ -108,7 +111,7 @@ impl<'a> Lease<'a> {
             }
             // a second job that asked comes before us
             if !self.store.room_asked(&self.uuid) {
-                if let Ok(LockOutcome::Got(lock)) = self.store.lock_auto(&self.uuid) {
+                if let Ok(LockOutcome::Got(lock)) = self.store.lock_raw(&self.uuid) {
                     *self.held() = Some(lock);
                     drop(lent_marker);
                     return Lent::Back;
@@ -126,7 +129,7 @@ impl<'a> Lease<'a> {
             if self.holding() {
                 return true;
             }
-            if let Ok(LockOutcome::Got(lock)) = self.store.lock_auto(&self.uuid) {
+            if let Ok(LockOutcome::Got(lock)) = self.store.lock_raw(&self.uuid) {
                 *self.held() = Some(lock);
                 return true;
             }
@@ -186,7 +189,7 @@ impl DeadJob {
 /// `wait` for it. The bool is true when the room was lent by a live loop that waits for it: the loop's note in the
 /// room's main slot is then not a run that died, so the job leaves it alone and keeps its own note in a slot of its own.
 pub fn take_room_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<(LockOutcome, bool)> {
-    if let LockOutcome::Got(lock) = store.lock_auto(uuid)? {
+    if let LockOutcome::Got(lock) = store.lock_raw(uuid)? {
         // free at once, but a loop may be waiting for a job that was here a moment ago
         let lent = store.room_lent(uuid);
         return Ok((LockOutcome::Got(lock), lent));
@@ -199,7 +202,7 @@ pub fn take_room_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<(Loc
             ask = store.ask_for_room(uuid)?;
         }
         sleep(POLL);
-        match store.lock_auto(uuid)? {
+        match store.lock_raw(uuid)? {
             LockOutcome::Got(lock) => {
                 let lent = store.room_lent(uuid);
                 return Ok((LockOutcome::Got(lock), lent));
@@ -320,6 +323,18 @@ mod tests {
         assert_eq!(sp.state().volume, 30, "put back on the next pass once the speaker answers");
         assert!(matches!(said.last(), Some(Told::News(_))) && !dead.waiting());
         assert!(store.note_text(&crate::app::ports::job_slot(&uuid)).is_none());
+    }
+
+    #[test]
+    fn a_loop_that_cannot_say_it_waits_keeps_the_room_and_the_job_is_told_it_is_busy() {
+        let store = MemStore::default();
+        store.lend_collisions.store(usize::MAX, Ordering::SeqCst); // the marker can never be taken
+        let lease = Lease::new(&store, ROOM, lock(&store));
+        let _ask = store.ask_for_room(ROOM).unwrap().unwrap();
+        assert_eq!(lease.make_room(&AtomicBool::new(false)), Lent::No);
+        assert!(lease.holding() && store.lock_held(ROOM), "the lock was not let go of");
+        let (outcome, lent) = take_room_within(&store, ROOM, Duration::from_millis(100)).unwrap();
+        assert!(matches!(outcome, LockOutcome::HeldHere) && !lent, "the job waits and is refused");
     }
 
     #[test]
