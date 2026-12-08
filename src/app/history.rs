@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use super::ports::Store;
+use super::playback;
+use super::ports::{Speaker, Store};
+use crate::domain::now::clean_text;
 use crate::domain::history::{self, Entry, Heard};
 use crate::i18n::msg;
 use crate::R;
@@ -34,6 +36,10 @@ impl Recorder {
             return Ok(false);
         }
         let Some(entry) = heard.entry(room, at) else { return Ok(false) };
+        // the history was emptied (here or somewhere else): what we remember of it is gone, so the song that plays now counts again
+        if !self.last.is_empty() && !store.has_history() {
+            self.last.clear();
+        }
         if self.last.get(&entry.room).is_some_and(|l| same_song(l, &entry)) {
             return Ok(false);
         }
@@ -48,6 +54,16 @@ impl Recorder {
         store.append_history(&entry)?;
         self.last.insert(entry.room.clone(), entry);
         Ok(true)
+    }
+}
+
+impl Recorder {
+    /// Read what the room plays now, whole, and say it to ¤observe¤. A change event tells that one thing changed; the
+    /// source, the state and the track of a station change one after the other, so the words of one change must not
+    /// be put together with the old others. Reading all of it together can't mix them.
+    pub fn observe_speaker(&mut self, store: &dyn Store, sp: &dyn Speaker, ours: Option<&str>, at: u64) -> R<bool> {
+        let now = playback::now(sp, ours)?;
+        self.observe(store, &clean_text(&sp.player().room), &Heard::of(&now), at)
     }
 }
 
@@ -193,6 +209,39 @@ mod tests {
         assert!(r.observe(&s, "Den", &song("Two"), 5).unwrap());
         assert!(r.observe(&s, "Den", &song("One"), 6).unwrap(), "back to it after another song is a new listening");
         assert_eq!(titles(&s), ["One", "Two", "One"]);
+    }
+
+    #[test]
+    fn after_clearing_the_song_that_plays_now_is_kept_again() {
+        let s = on();
+        let mut r = Recorder::new();
+        assert!(r.observe(&s, "Den", &song("One"), 1).unwrap());
+        assert!(!r.observe(&s, "Den", &song("One"), 2).unwrap());
+        clear(&s).unwrap();
+        assert!(r.observe(&s, "Den", &song("One"), 3).unwrap(), "emptied: it is the first line again");
+        assert_eq!(titles(&s), ["One"]);
+        assert!(!r.observe(&s, "Den", &song("One"), 4).unwrap());
+    }
+
+    #[test]
+    fn a_station_that_changes_one_thing_at_a_time_is_one_line_with_the_whole_reading() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::events::Change;
+        let sp = FakeSpeaker::new();
+        let queue = NowPlaying { title: "Queue Song".into(), artist: "Band".into(), state: Play::Playing, ..Default::default() }.with_source(Source::Queue);
+        sp.set_now(queue);
+        let s = on();
+        let mut r = Recorder::new();
+        assert!(r.observe_speaker(&s, &sp, None, 1).unwrap());
+        // the speaker is on the station now; the changes are told one at a time, in the order of events.rs
+        let radio = NowPlaying { title: "Radio 2".into(), artist: "Miles - So What".into(), state: Play::Playing, ..Default::default() }.with_source(Source::Radio);
+        sp.set_now(radio);
+        for _change in [Change::Source(Source::Radio), Change::State(Play::Playing), Change::Track { title: "Radio 2".into(), artist: "Miles - So What".into(), album: String::new() }] {
+            r.observe_speaker(&s, &sp, None, 2).unwrap();
+        }
+        let kept = s.load_history().unwrap();
+        let rows: Vec<(&str, &str, &str)> = kept.iter().map(|e| (e.source.as_str(), e.title.as_str(), e.artist.as_str())).collect();
+        assert_eq!(rows, [("queue", "Queue Song", "Band"), ("radio", "So What", "Miles")], "no line with the queue's words on the radio");
     }
 
     #[test]

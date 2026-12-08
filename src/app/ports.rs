@@ -541,6 +541,10 @@ pub trait Store: Send + Sync {
     fn history_enabled(&self) -> bool {
         false
     }
+    /// Is there anything kept at all (a file)? False after "clear", so a running copy knows to start over.
+    fn has_history(&self) -> bool {
+        false
+    }
     /// Switch the history on or off. Off keeps what was kept; "clear" empties it. Fails when there is nowhere to keep it.
     fn set_history_enabled(&self, _on: bool) -> R<()> {
         Err(msg!("store-no-folder").into())

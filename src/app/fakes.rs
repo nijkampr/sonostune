@@ -1331,6 +1331,9 @@ impl Store for MemStore {
     fn history_enabled(&self) -> bool {
         self.history_on.load(Ordering::SeqCst)
     }
+    fn has_history(&self) -> bool {
+        !self.history.lock().unwrap().is_empty()
+    }
     fn set_history_enabled(&self, on: bool) -> R<()> {
         self.history_on.store(on, Ordering::SeqCst);
         Ok(())

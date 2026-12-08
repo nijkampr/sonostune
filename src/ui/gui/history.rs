@@ -29,6 +29,7 @@ enum Job {
 }
 
 /// What the worker read.
+#[derive(PartialEq)]
 struct Kept {
     enabled: bool,
     list: Result<Vec<Entry>, String>,
@@ -36,6 +37,8 @@ struct Kept {
 
 pub struct History {
     kept: Option<Kept>,
+    /// The matches for a query, until the query or the list changes: the newest ones to show, and how many match.
+    matches: Option<(String, Vec<Entry>, usize)>,
     query: String,
     /// The first press of "empty the history" asks; the second one does it.
     asking: bool,
@@ -54,9 +57,14 @@ impl History {
         let ctx = ctx.clone();
         thread::spawn(move || {
             let store = FileStore::open();
+            // what was last sent, so the same thing is not sent twice
+            let mut sent: Option<Kept> = None;
             loop {
                 let job = match job_rx.recv_timeout(EVERY) {
                     Ok(job) => job,
+                    // While it is off nothing is being added, so the file is not read again, unless the switch was
+                    // moved from somewhere else.
+                    Err(RecvTimeoutError::Timeout) if sent.as_ref().is_some_and(|k| !k.enabled) && !store.history_enabled() => continue,
                     Err(RecvTimeoutError::Timeout) => Job::Reload,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
@@ -75,15 +83,21 @@ impl History {
                     }
                 }
                 let kept = Kept { enabled: store.history_enabled(), list: store.load_history().map_err(|e| e.to_string()) };
+                // the same as last time: nothing to tell
+                if sent.as_ref() == Some(&kept) {
+                    continue;
+                }
+                let copy = Kept { enabled: kept.enabled, list: kept.list.clone() };
                 if kept_tx.send(kept).is_err() {
                     break;
                 }
+                sent = Some(copy);
                 ctx.request_repaint();
             }
         });
         // read once at the start
         let _ = job_tx.send(Job::Reload);
-        History { kept: None, query: String::new(), asking: false, kept_rx, note_rx, job_tx, ended: false }
+        History { kept: None, matches: None, query: String::new(), asking: false, kept_rx, note_rx, job_tx, ended: false }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -92,6 +106,7 @@ impl History {
         // the last answer is the newest
         if let Some(k) = reads.into_iter().last() {
             self.kept = Some(k);
+            self.matches = None;
         }
         let mut notes: Vec<_> = self.note_rx.try_iter().collect();
         if gone && !std::mem::replace(&mut self.ended, true) {
@@ -103,7 +118,7 @@ impl History {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-history"), None);
         let Some(kept) = &self.kept else {
-            ui.label(mono(msg!("window-favourites-reading")));
+            ui.label(mono(msg!("window-history-reading")));
             return;
         };
         let enabled = kept.enabled;
@@ -126,16 +141,21 @@ impl History {
         ui.add_space(4.0);
         ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(msg!("window-history-search")).desired_width(f32::INFINITY)).on_hover_text(msg!("window-history-search-tip"));
         ui.add_space(4.0);
-        let found = history::search(list, &self.query);
-        if found.is_empty() {
+        // searched again only when the words or the list changed, not on every repaint
+        if self.matches.as_ref().is_none_or(|(q, _, _)| *q != self.query) {
+            let found = history::search(list, &self.query);
+            self.matches = Some((self.query.clone(), found.iter().take(SHOWN).map(|e| (*e).clone()).collect(), found.len()));
+        }
+        let (_, shown, total) = self.matches.as_ref().expect("just made");
+        if *total == 0 {
             ui.label(mono_sized(msg!("window-history-no-match"), 10.5).color(MUTED));
         }
         let offset = crate::adapters::clock::local_offset();
-        for e in found.iter().take(SHOWN) {
+        for e in shown {
             ui.add(egui::Label::new(mono_sized(e.text(offset), 10.5).color(PAPER)).truncate());
         }
-        if found.len() > SHOWN {
-            ui.label(mono_sized(msg!("window-history-more", shown = SHOWN, total = found.len()), 10.0).color(MUTED));
+        if *total > SHOWN {
+            ui.label(mono_sized(msg!("window-history-more", shown = SHOWN, total = (*total)), 10.0).color(MUTED));
         }
         self.clear_button(ui);
     }

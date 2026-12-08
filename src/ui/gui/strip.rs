@@ -118,12 +118,15 @@ impl Strip {
                 let (store, mut recorder, room) = (FileStore::open(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
                 loop {
                     let read = playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string());
-                    if let Ok(n) = &read {
-                        // a history that can't be kept is said by its own part of the window, which reads the same file
-                        let _ = recorder.observe(&store, &room, &Heard::of(n), unix_now());
-                    }
+                    let heard = read.as_ref().ok().map(Heard::of);
+                    // the window comes first: keeping a line is a file write and must not hold up what is shown
                     if now_tx.send(read).is_err() {
                         break;
+                    }
+                    ctx.request_repaint();
+                    if let Some(h) = heard {
+                        // a history that can't be kept is said by its own part of the window, which reads the same file
+                        let _ = recorder.observe(&store, &room, &h, unix_now());
                     }
                     // a failed read leaves what is shown as it was
                     if let Ok(left) = sleep::remaining(&*sp) {

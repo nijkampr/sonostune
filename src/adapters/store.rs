@@ -173,6 +173,23 @@ impl FileStore {
             })
     }
 
+    /// Like `write` (a copy next to it, then swapped in), for a file only the owner may read.
+    fn write_private(&self, path: PathBuf, text: &str) -> R<()> {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{}.tmp", std::process::id()));
+        let tmp = path.with_file_name(name);
+        let flush = || -> std::io::Result<()> {
+            let mut f = private(fs::OpenOptions::new().write(true).create(true).truncate(true)).open(&tmp)?;
+            std::io::Write::write_all(&mut f, text.as_bytes())?;
+            f.sync_all()
+        };
+        flush().and_then(|_| fs::rename(&tmp, &path)).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            let folder = path.parent().unwrap_or(&path).display();
+            msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
+        })
+    }
+
     /// One undo file per room, named by the room's Sonos unit id. The old single `undo.kv` is never read:
     /// it doesn't say which room it came from, and applying it to the wrong one would change that room's sound.
     fn undo_path(&self, room: &str) -> R<PathBuf> {
@@ -205,12 +222,28 @@ impl FileStore {
 
 /// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
 /// be another sonostune writing right now.
+/// Make a file that is created only the owner's to read (mode 0600) where the system has modes.
+fn private(opts: &mut fs::OpenOptions) -> &mut fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts
+}
+
 /// Save a text as a file that is not there yet. A file that is there is never replaced (the history export
 /// writes where the person says, and must not take a file of theirs away).
+/// Only the owner can read it, on systems that have such a thing (what played is private).
 pub fn save_new_file(path: &Path, text: &str) -> R<()> {
     let cant = |why: String| msg!("history-export-cant", file = path.display().to_string(), why = why);
-    match fs::OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut f) => std::io::Write::write_all(&mut f, text.as_bytes()).map_err(|e| cant(e.to_string()).into()),
+    match private(fs::OpenOptions::new().write(true).create_new(true)).open(path) {
+        Ok(mut f) => std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| {
+            // no half a file left behind
+            drop(f);
+            let _ = fs::remove_file(path);
+            cant(e.to_string()).into()
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(msg!("history-export-exists", file = path.display().to_string()).into()),
         Err(e) => Err(cant(e.to_string()).into()),
     }
@@ -485,6 +518,10 @@ impl Store for FileStore {
         self.file("history-on").is_ok_and(|p| p.exists())
     }
 
+    fn has_history(&self) -> bool {
+        self.file("history.txt").is_ok_and(|p| p.exists())
+    }
+
     fn set_history_enabled(&self, on: bool) -> R<()> {
         let path = self.file("history-on")?;
         if on {
@@ -518,7 +555,7 @@ impl Store for FileStore {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
-            let mut f = fs::OpenOptions::new().create(true).append(true).open(&path)?;
+            let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
             std::io::Write::write_all(&mut f, line.as_bytes())?;
             Ok(f.metadata()?.len())
         };
@@ -526,7 +563,7 @@ impl Store for FileStore {
         if size > history::MAX_FILE {
             // cut it back to the newest; a file that can't be read is left as it is, not overwritten
             let all = self.load_history()?;
-            self.write(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
+            self.write_private(path.clone(), &history::to_text(&history::trimmed(&all, history::CUT_TO)))?;
         }
         Ok(())
     }
@@ -1152,6 +1189,27 @@ mod tests {
         assert!(!path.exists());
         fs::write(&path, "garbage\n").unwrap();
         assert!(store.load_history().unwrap().is_empty(), "a line that makes no sense reads as nothing");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_history_and_an_export_can_only_be_read_by_their_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let store = temp_store("history-mode");
+        store.append_history(&played(1, "One")).unwrap();
+        let file = store.dir().unwrap().join("history.txt");
+        assert_eq!(mode(&file), 0o600);
+        // cut back: the rewritten file is private too
+        let big = "x".repeat(history::MAX_FIELD);
+        for i in 0..(history::MAX_FILE / 400 + 5) {
+            store.append_history(&played(i, &big)).unwrap();
+        }
+        assert_eq!(mode(&file), 0o600, "after a cut back");
+        let out = store.dir().unwrap().join("out.csv");
+        save_new_file(&out, "x").unwrap();
+        assert_eq!(mode(&out), 0o600);
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 

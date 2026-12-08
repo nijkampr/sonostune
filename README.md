@@ -458,7 +458,7 @@ sonostune can keep a list of what each room played and when, also the songs a ra
 ```bash
 sonostune history on                  start keeping it
 sonostune history                     the newest 20 (--limit 50, or 0 for all)
-sonostune history search miles blue   only entries with every word, in any case
+sonostune history miles blue          only entries with every word, in any case (also: history search miles blue)
 sonostune history export plays.csv    save everything to a new file for a spreadsheet
 sonostune history record              keep what this room plays, until Ctrl-C
 sonostune history off                 stop keeping it, at once. What was kept stays
@@ -469,9 +469,9 @@ sonostune history clear               empty it for good
 
 A line is kept when a room starts a new song while it plays. A pause and a resume of the same song is one line. The TV and a line-in have no song, so they are not kept. Each line holds the time, the room, the title, the artist and the album. For a radio station the album holds the station's name, and the title and artist are what the station says it plays now. A station that doesn't say keeps its name alone. We never keep the address of the music, anything from the speaker's notices or anything from your account. A title that is itself an address is dropped.
 
-The list lives in `history.txt` in your settings folder, and `history-on` there is the switch. It holds at most about 1 MB, which is a few thousand songs. When it is full the oldest lines go first. `history off` takes effect at the next song, in the window and in `record` alike. The window has a **history** part at the bottom with the switch, a search box, the newest 30 matches and **Empty the history**. It asks once before it empties.
+The list lives in `history.txt` in your settings folder (readable only by you on macOS and Linux), and `history-on` there is the switch. It holds at most about 1 MB, which is a few thousand songs. When it is full the oldest lines go first. `history off` takes effect at the next song, in the window and in `record` alike. The window has a **history** part at the bottom with the switch, a search box, the newest 30 matches and **Empty the history**. It asks once before it empties.
 
-`export` writes a CSV file with the columns `time` (UTC), `room`, `source`, `title`, `artist` and `album`, newest first. It never replaces a file that is there. A title that starts with `=`, `+`, `-` or `@` gets a quote mark in front so a spreadsheet doesn't read it as a formula.
+`export` writes a CSV file with the columns `time` (UTC), `room`, `source`, `title`, `artist` and `album`, newest first. It starts with a byte order mark so a spreadsheet program reads accents right. Only you can read the file on macOS and Linux. It never replaces a file that is there, and a save that fails leaves no half file behind. A title that starts with `=`, `+`, `-` or `@` gets a quote mark in front so a spreadsheet doesn't read it as a formula.
 
 ### Live updates
 

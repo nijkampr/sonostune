@@ -86,7 +86,9 @@ fn radio_parts(station: &str, content: &str, album: &str) -> (String, String, St
 /// Does this look like an address of music (a web address, or the speaker's own kind)? Never kept.
 fn looks_like_address(s: &str) -> bool {
     let low = s.to_lowercase();
-    low.contains("://") || (low.starts_with("x-") && low.contains(':')) || low.starts_with("http:") || low.starts_with("https:")
+    // the kinds of address the speaker holds. A title like "X-Ray Vision: Live" is not one
+    const SCHEMES: [&str; 9] = ["x-sonos", "x-rincon", "x-file-cifs", "x-sonosapi", "aac:", "hls-radio:", "file:", "http:", "https:"];
+    low.contains("://") || SCHEMES.iter().any(|p| low.starts_with(p))
 }
 
 /// Text from the speaker made safe to keep: no control characters (so no tab or line break that could break a
@@ -190,10 +192,11 @@ fn cell(s: &str) -> String {
     if s.contains([',', '"']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
 
-/// The list as a spreadsheet file (CSV), newest first. The headers are fixed English words for programs to read;
+/// The list as a spreadsheet file (CSV, starting with a UTF-8 byte order mark), newest first. The headers are fixed English words for programs to read;
 /// the time is UTC, like 2026-12-08T20:14:00Z, so it means the same on every computer.
 pub fn to_csv(list: &[Entry]) -> String {
-    let mut out = String::from("time,room,source,title,artist,album\r\n");
+    // a byte order mark first, so a spreadsheet program reads accents right
+    let mut out = String::from("\u{feff}time,room,source,title,artist,album\r\n");
     for e in list.iter().rev() {
         let row = [super::tuning::iso(e.at), cell(&e.room), e.source.clone(), cell(&e.title), cell(&e.artist), cell(&e.album)];
         out.push_str(&row.join(","));
@@ -250,6 +253,15 @@ mod tests {
             assert!(heard(Source::Radio, "Radio 2", bad, "").entry("Den", 1).is_none(), "a station whose song is an address says nothing to keep: {bad}");
             assert!(!to_text(&[e]).to_lowercase().contains("example"), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_title_that_only_looks_like_an_address_is_kept() {
+        for ok in ["X-Ray Vision: Live", "x-files theme", "File: a love story", "Http is dead"] {
+            assert_eq!(heard(Source::Queue, ok, "Band", "").entry("Den", 1).unwrap().title, ok);
+        }
+        assert!(heard(Source::Queue, "x-file-cifs://nas/music/a.mp3", "Band", "").entry("Den", 1).is_none());
+        assert!(heard(Source::Queue, "x-sonos-http:song.mp4?sid=9", "Band", "").entry("Den", 1).is_none());
     }
 
     #[test]
@@ -325,7 +337,7 @@ mod tests {
         e.album = "@x".into();
         let csv = to_csv(&[entry(1, "Den", "Old"), e]);
         let lines: Vec<&str> = csv.split("\r\n").collect();
-        assert_eq!(lines[0], "time,room,source,title,artist,album");
+        assert_eq!(lines[0], "\u{feff}time,room,source,title,artist,album", "the mark lets Excel read accents");
         assert_eq!(lines[1], "2026-12-08T20:14:00Z,Den,queue,\"'=HYPERLINK(\"\"y\"\")\",\"Doe, Jane\",'@x", "newest first");
         assert!(lines[2].starts_with("1970-01-01T00:00:01Z,Den,queue,Old,Band,"));
     }

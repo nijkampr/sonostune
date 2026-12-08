@@ -3100,6 +3100,7 @@ cli-history-record-off = The history is off, so nothing would be kept. Turn it o
 cli-history-recording = Keeping what plays in { $room }. Press Ctrl-C to stop.
 
 window-history = history
+window-history-reading = reading the history
 window-history-on = Keep a history of what plays
 window-history-on-tip = Keeps the title, artist, album, room and time of each song, on this computer only. Nothing is sent anywhere. It only sees what plays while this window is open.
 window-history-search = Search

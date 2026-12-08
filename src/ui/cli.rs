@@ -352,9 +352,15 @@ enum Cmd {
     },
 
     /// A history of what each room played, kept on this computer when you turn it on. Alone, it shows the newest
+    #[command(args_conflicts_with_subcommands = true)]
     History {
         #[command(subcommand)]
         cmd: Option<HistoryCmd>,
+        /// Words to look for, in any case: every word has to be in the song, the artist, the album, the room or the source
+        words: Vec<String>,
+        /// How many to show at most (0 shows all)
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
 
     /// Switch profiles by themselves while this runs, following your rules. Ctrl-C ends it and puts the sound back.
@@ -897,8 +903,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
 
         Cmd::Queue { action } => queue_command(room, queue_plan(action.unwrap_or(QueueCmd::List))?)?,
 
-        Cmd::History { cmd: Some(HistoryCmd::Record) } => history_record(room)?,
-        Cmd::History { cmd } => history_cmd(&store, cmd.unwrap_or(HistoryCmd::Show { words: Vec::new(), limit: 20 }))?,
+        Cmd::History { cmd: Some(HistoryCmd::Record), .. } => history_record(room)?,
+        Cmd::History { cmd, words, limit } => history_cmd(&store, cmd.unwrap_or(HistoryCmd::Show { words, limit }))?,
         Cmd::Auto { cmd } => match cmd {
             Some(AutoCmd::Add { rule }) => println!("{}", auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
             Some(AutoCmd::Remove { number }) => println!("{}", auto::remove(&store, &number)?),
@@ -1027,7 +1033,7 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Say { .. } => Some("say"),
         Cmd::Tuning { .. } => Some("tuning"),
         Cmd::Auto { cmd: None } => Some("auto"),
-        Cmd::History { cmd: Some(HistoryCmd::Record) } => Some("history record"),
+        Cmd::History { cmd: Some(HistoryCmd::Record), .. } => Some("history record"),
         Cmd::Window => Some("window"),
         // looking around a music server has a JSON answer; putting something on the speaker doesn't
         Cmd::Library { play: true, .. } => Some("library play"),
@@ -1206,7 +1212,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             }
         }
 
-        Cmd::History { cmd } => match cmd.unwrap_or(HistoryCmd::Show { words: Vec::new(), limit: 20 }) {
+        Cmd::History { cmd, words, limit } => match cmd.unwrap_or(HistoryCmd::Show { words, limit }) {
             HistoryCmd::Show { words, limit } => json::history(&crate::app::history::find(&store, &words.join(" "), limit)?),
             HistoryCmd::On => json::ok(&crate::app::history::switch(&store, true)?),
             HistoryCmd::Off => json::ok(&crate::app::history::switch(&store, false)?),
@@ -1902,7 +1908,6 @@ fn history_export(store: &FileStore, file: &std::path::Path) -> R<String> {
 /// store whether the history is on for every song, so `history off` from another window stops the writing at once.
 fn history_record(room: Option<&str>) -> R<()> {
     use crate::app::history::Recorder;
-    use crate::domain::history::Heard;
     let store = FileStore::open();
     if !store.history_enabled() {
         return Err(msg!("cli-history-record-off", command = "sonostune history on").into());
@@ -1925,7 +1930,7 @@ fn history_record(room: Option<&str>) -> R<()> {
     let prefix = ours(&sp);
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
     let plan = events::Plan { tick: Duration::from_millis(250), fast: Duration::from_secs(2), gap: Duration::from_millis(250), initial: true };
-    let (mut recorder, mut heard, mut failed) = (Recorder::new(), Heard::default(), false);
+    let (mut recorder, mut failed) = (Recorder::new(), false);
     events::run(
         &sp,
         prefix.as_deref(),
@@ -1933,14 +1938,12 @@ fn history_record(room: Option<&str>) -> R<()> {
         &stop,
         plan,
         &mut |c, _| {
-            // only the words of what plays are taken from a change
-            match c {
-                Change::Source(s) => heard.source = s.clone(),
-                Change::State(p) => heard.playing = *p == crate::domain::Play::Playing,
-                Change::Track { title, artist, album } => (heard.title, heard.artist, heard.album) = (title.clone(), artist.clone(), album.clone()),
-                _ => return true,
+            // a change only says that something changed. The source, the state and the track of a station arrive one
+            // by one, so what plays is read whole each time, and only its words are kept
+            if !matches!(c, Change::Source(_) | Change::State(_) | Change::Track { .. }) {
+                return true;
             }
-            match recorder.observe(&store, &name, &heard, crate::app::recover::unix_now()) {
+            match recorder.observe_speaker(&store, &sp, prefix.as_deref(), crate::app::recover::unix_now()) {
                 Ok(_) => failed = false,
                 // said once, until a song is kept again
                 Err(e) if !std::mem::replace(&mut failed, true) => say_err(&failure_lines(&*e)),
@@ -3086,7 +3089,9 @@ mod tests {
     #[test]
     fn history_has_one_command_with_words_and_a_limit() {
         let h = |args: &[&str]| Cli::try_parse_from(["sonostune", "history"].into_iter().chain(args.iter().copied()));
-        assert!(matches!(h(&[]).unwrap().command, Some(Cmd::History { cmd: None })));
+        assert!(matches!(h(&[]).unwrap().command, Some(Cmd::History { cmd: None, limit: 20, .. })));
+        assert!(matches!(h(&["miles", "blue", "--limit", "5"]).unwrap().command, Some(Cmd::History { cmd: None, ref words, limit: 5 }) if words == &["miles", "blue"]), "words straight after history search too");
+        assert!(h(&["clear", "--limit", "5"]).is_err(), "a subcommand takes no search options");
         assert!(matches!(h(&["show", "miles", "blue"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Show { ref words, limit: 20 }) }) if words == &["miles", "blue"]));
         assert!(matches!(h(&["search", "--limit", "0"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Show { limit: 0, .. }) })));
         assert!(matches!(h(&["export", "out.csv"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Export { .. }) })));

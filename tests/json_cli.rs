@@ -201,6 +201,8 @@ fn the_history_works_without_a_speaker_and_never_replaces_a_file() {
     assert_eq!((v["matching"].clone(), v["entries"][0]["title"].clone()), (1.into(), "So What".into()));
     let v = one_line(&home.run(&["--json", "history", "show", "--limit", "1"]));
     assert_eq!((v["entries"].as_array().unwrap().len(), v["matching"].clone()), (1, 2.into()));
+    let text = stdout(&home.run(&["history", "radio"]));
+    assert!(text.contains("Naima by Coltrane, on Radio 2") && !text.contains("So What"), "words straight after history: {text}");
     let text = stdout(&home.run(&["history", "search", "radio"]));
     assert!(text.contains("Naima by Coltrane, on Radio 2") && !text.contains("So What"), "{text}");
 
@@ -209,7 +211,7 @@ fn the_history_works_without_a_speaker_and_never_replaces_a_file() {
     let v = one_line(&home.run(&["--json", "history", "export", csv_arg]));
     assert_eq!(v["ok"], true);
     let body = std::fs::read_to_string(&csv).unwrap();
-    assert!(body.starts_with("time,room,source,title,artist,album\r\n2026-12-08T20:15:00Z,Den,radio,Naima,Coltrane,Radio 2\r\n"), "{body}");
+    assert!(body.starts_with("\u{feff}time,room,source,title,artist,album\r\n2026-12-08T20:15:00Z,Den,radio,Naima,Coltrane,Radio 2\r\n"), "{body}");
     std::fs::write(&csv, "mine").unwrap();
     failed(&home.run(&["--json", "history", "export", csv_arg]), 1);
     assert_eq!(std::fs::read_to_string(&csv).unwrap(), "mine", "a file that was there is kept");
