@@ -340,31 +340,36 @@ fn read_capped(path: &Path, max: u64) -> Result<Option<String>, Unread> {
     read_capped_bytes(path, max)?.map(|b| String::from_utf8(b).map_err(|_| Unread::Other(msg!("store-reason-not-text")))).transpose()
 }
 
-/// Whether a file name is one of our half-written copies: `name.<process id>.tmp` or `name.<process id>.<count>.tmp`
-/// (see `unique_tmp`). Someone's own `notes.tmp` is not.
+/// Whether a file name is one of our half-written copies, exactly the form `unique_tmp` writes:
+/// `name.<process id>.<count>.tmp`. Nothing else is ours: a person's own `report.2024.tmp` or `notes.tmp` is not.
 fn is_our_tmp(name: &str) -> bool {
-    let Some(stem) = name.strip_suffix(".tmp") else { return false };
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    match stem.rsplit_once('.') {
-        Some((rest, n)) if digits(n) => match rest.rsplit_once('.') {
-            Some((base, pid)) if digits(pid) => !base.is_empty() && !base.ends_with('.'),
-            _ => !rest.is_empty() && !rest.ends_with('.'),
-        },
-        _ => false,
+    let Some(stem) = name.strip_suffix(".tmp") else { return false };
+    let Some((rest, count)) = stem.rsplit_once('.') else { return false };
+    let Some((base, pid)) = rest.rsplit_once('.') else { return false };
+    digits(count) && digits(pid) && !base.is_empty() && !base.ends_with('.')
+}
+
+/// Remove half-written copies (`name.<pid>.<count>.tmp`) that a killed run left behind, once they are a minute old. A
+/// younger one may be another sonostune writing right now.
+fn sweep_old_tmp(dir: &Path) {
+    let old = std::time::Duration::from_secs(60);
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let aged = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= old);
+        if is_our_tmp(&e.file_name().to_string_lossy()) && aged {
+            let _ = fs::remove_file(e.path());
+        }
     }
 }
 
-/// Half-written copies (`name.<pid>.<count>.tmp`) that a killed run left behind, once they are a minute old. A younger
-/// one may be another sonostune writing right now. Runs before each save, in the folder the save goes to.
+/// `sweep_old_tmp` before a save, but once per folder and process: a dead run's copies are there when we start, so the
+/// folder is not read again on every save.
 fn sweep_tmp(dir: Option<&Path>) {
+    static SWEPT: std::sync::Mutex<Option<std::collections::HashSet<PathBuf>>> = std::sync::Mutex::new(None);
     let Some(dir) = dir else { return };
-    let old = std::time::Duration::from_secs(60);
-    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = e.path();
-        let aged = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= old);
-        if is_our_tmp(&e.file_name().to_string_lossy()) && aged {
-            let _ = fs::remove_file(p);
-        }
+    let first = SWEPT.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(dir.to_path_buf());
+    if first {
+        sweep_old_tmp(dir);
     }
 }
 
@@ -395,7 +400,7 @@ impl TuningStore for FileStore {
         let stamp = tuning::stamp(t.saved_unix);
         let (text, folder) = (t.to_text(), dir.display().to_string());
         let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
-        fs::create_dir_all(&dir).map_err(|e| cant(&dir, e.to_string()))?;
+        make_private_dir(&dir).map_err(|e| cant(&dir, e.to_string()))?;
         // a second save in the same second gets its own file. The file is created new, so an old one is never replaced,
         // not even by a save that runs at the same moment
         for n in 1..1000 {
@@ -725,7 +730,7 @@ impl Store for FileStore {
         let line = history::to_text(std::slice::from_ref(entry));
         let add = || -> std::io::Result<u64> {
             if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
+                make_private_dir(parent)?;
             }
             let mut f = private(fs::OpenOptions::new().create(true).append(true)).open(&path)?;
             std::io::Write::write_all(&mut f, line.as_bytes())?;
@@ -2331,32 +2336,58 @@ mod tests {
 
     #[test]
     fn only_our_own_copy_names_are_swept() {
-        for ours in ["x.txt.1.2.tmp", "x.txt.111.tmp", "RINCON_A.json.222.tmp", "a.kv.4242.17.tmp"] {
+        for ours in ["x.txt.1.2.tmp", "RINCON_A.json.222.0.tmp", "a.kv.4242.17.tmp", "x.1.2.tmp"] {
             assert!(is_our_tmp(ours), "{ours}");
         }
-        for not in ["notes.tmp", "x.txt", "x.tmp", ".tmp", "x.txt.12.tmp.bak", "x.txt..1.tmp", "my.draft.tmp", ".1.2.tmp"] {
+        for not in ["notes.tmp", "x.txt", "x.tmp", ".tmp", "x.txt.12.tmp.bak", "x.txt..1.tmp", "my.draft.tmp", ".1.2.tmp", "report.2024.tmp", "x.txt.111.tmp", "RINCON_A.json.222.tmp", "a.b.1.tmp", "x.1.b.tmp", "x.1.2.3.tmp.tmp"] {
             assert!(!is_our_tmp(not), "{not}");
         }
     }
 
     #[test]
-    fn old_copies_are_swept_on_any_save_and_other_tmp_files_are_left() {
+    fn old_copies_are_swept_once_per_folder_and_other_tmp_files_are_left() {
         let store = temp_store("sweep-any");
-        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
         let dir = store.dir().unwrap().join("profiles");
-        let (old, young, theirs) = (dir.join("a.kv.111.0.tmp"), dir.join("a.kv.222.0.tmp"), dir.join("draft.tmp"));
-        for p in [&old, &young, &theirs] {
+        fs::create_dir_all(&dir).unwrap();
+        let (old, young, theirs, report) = (dir.join("a.kv.111.0.tmp"), dir.join("a.kv.222.0.tmp"), dir.join("draft.tmp"), dir.join("report.2024.tmp"));
+        for p in [&old, &young, &theirs, &report] {
             fs::write(p, "half").unwrap();
         }
         let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        for p in [&old, &theirs] {
+        for p in [&old, &theirs, &report] {
             fs::File::options().write(true).open(p).unwrap().set_modified(long_ago).unwrap();
         }
         store.save_profile("b", &vec![(Setting::Sub, Value::Level(2))]).unwrap();
         assert!(!old.exists(), "an old copy of ours goes");
         assert!(young.exists(), "a young one may be live");
-        assert!(theirs.exists(), "a file that is not our pattern is never touched");
+        assert!(theirs.exists() && report.exists(), "a file that is not our pattern is never touched");
+        // the folder is read once per process: a copy that turns up later waits for the next start
+        let later = dir.join("a.kv.333.0.tmp");
+        fs::write(&later, "half").unwrap();
+        fs::File::options().write(true).open(&later).unwrap().set_modified(long_ago).unwrap();
+        store.save_profile("c", &vec![(Setting::Sub, Value::Level(3))]).unwrap();
+        assert!(later.exists(), "no second sweep in the same process");
+        sweep_old_tmp(&dir);
+        assert!(!later.exists());
         let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tuning_and_history_folders_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let tuning = temp_store("private-tuning");
+        tuning.save_tuning(&some_tuning(1_700_000_000)).unwrap();
+        let root = tuning.dir().unwrap().to_path_buf();
+        assert_eq!(mode(&root), 0o700);
+        assert_eq!(mode(&root.join("tuning")), 0o700);
+        let _ = fs::remove_dir_all(&root);
+        let history = temp_store("private-history");
+        history.append_history(&played(1, "One")).unwrap();
+        let root = history.dir().unwrap().to_path_buf();
+        assert_eq!(mode(&root), 0o700, "a root made by the first thing played");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
@@ -2417,14 +2448,15 @@ mod tests {
     #[test]
     fn half_written_copies_from_a_killed_run_are_swept_when_a_note_is_saved() {
         let store = temp_store("notes-sweep");
-        store.save_note(&a_note("RINCON_A")).unwrap();
         let notes = store.dir().unwrap().join("notes");
-        let (old, young) = (notes.join("RINCON_A.json.111.tmp"), notes.join("RINCON_A.json.222.tmp"));
+        fs::create_dir_all(&notes).unwrap();
+        let (old, young) = (notes.join("RINCON_A.json.111.0.tmp"), notes.join("RINCON_A.json.222.0.tmp"));
         for p in [&old, &young] {
             fs::write(p, "half").unwrap();
         }
         let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        store.save_note(&a_note("RINCON_A")).unwrap();
         store.save_note(&a_note("RINCON_B")).unwrap();
         assert!(!old.exists(), "a copy from an hour ago is a dead run's");
         assert!(young.exists(), "a copy from a moment ago may be another sonostune writing right now");
