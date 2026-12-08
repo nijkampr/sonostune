@@ -219,6 +219,8 @@ sonostune profiles            list them
 sonostune export evening      the profile as a short text to send to someone
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
+sonostune backup              save every room, profile, alarm, pin and rule in one file (see below)
+sonostune restore             put that file back, after showing what would change
 
 sonostune status --why        on a speaker that plays Atmos: why the TV is not sending it
 sonostune watch               print each change of the TV audio format
@@ -338,6 +340,70 @@ sonostune suggest --try    the same, and try it now (undo takes it back)
 **Here's how sure it is.** The sound is read against the middle of the sound, and a part only counts when it is heard well above the room noise, stands out by more than the measurement's own wobble and by at least 3 dB, and it does so over at least half an octave (three bands in a row). A flat measurement, a noisy one, or a bump that is smaller than the wobble gives no suggestion, and the command says which. It only offers a dial your speaker has: no sub, no sub suggestion (the bass dial is used instead), and the middle of the sound has no dial, so it says so. A narrow dip or peak in the bass (under three quarters of an octave wide) is usually a room effect that is there at the seat you measured and gone a step away, so it names it and suggests moving the speaker or your seat, or measuring from another seat, instead of touching a dial. A broad dip in the low bass (below about 150 Hz) may be the microphone: laptop and phone microphones roll off there, so the sub and bass dials are left alone. A treble that falls away up to the top may be the microphone and not the room, so it leaves the dial alone. One step is about 3 dB of the difference, never more than three steps, and never past the end of the dial.
 
 **It is a first try, not a correction, and it knows one seat.** The measurement was made at one spot, and the "wobble" it compares with is only how much two runs at that spot differ. The bass can be different a step away, so listen where you sit. Rooms are rarely flat, and a bump may be how you like it. A measurement 30 days old or more still works, but says how old it is and to measure again. Each measurement now keeps where the sub, bass and treble were. If any of them has moved since, the suggestion says so and asks you to measure again, so trying the same suggestion twice is refused and undo always reaches the original. It also only uses a measurement made in this room (the file keeps the room's unit id): one from another room, or from an earlier version that did not keep the room or the dials, is not used, and the message says to measure this room again. In the window, the suggestion shows under the chart with a **try it** button, which reads the dials again first and says "Tried it" only after the change went through. The **undo** button takes it back. When there is nothing to suggest, one quiet line says so.
+
+---
+
+## Back up and put back
+
+Updates and factory resets can wipe your setup. One file keeps what sonostune can read of it, and one command puts it back.
+
+```bash
+sonostune backup                 writes sonostune-backup.txt in this folder
+sonostune backup house.txt       or a name you choose
+sonostune restore house.txt      shows what would change, asks, then writes it
+sonostune restore house.txt --yes   for scripts: no question
+```
+
+**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
+
+**What is not in it:**
+
+- **Temporary values of an automatic rule.** If a rule is in force while you back up, the backup keeps the sound from before the rule (sonostune holds it to put back), for each setting still at the value the rule left. If you changed a setting yourself since, your value is kept. A room that is being measured at that moment is named: back up again afterwards.
+- **Trueplay tuning.** It can't be written back, so it is not saved. The Trueplay switch is, for a room that is tuned. If a room needs a tuning again, run Trueplay in the Sonos app.
+- **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
+- **Anything from your account:** no tokens, no service details.
+
+**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **Back up** asks for a folder and **Put back** asks for the file, then shows the same list with **Put back** and **Cancel**.
+
+- **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
+- **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
+- **A room that lost its sub** (or its surrounds) gets everything it has. The settings it doesn't have are named as left out.
+- **Alarms that are already there** are left alone, so putting a backup back twice never rings twice. Restore never deletes an alarm you have now that the backup doesn't.
+- **Some things are replaced, not added to.** Your pinned rooms and your automatic rules become the ones in the backup, and a saved profile with the same name as one in the backup is overwritten. The preview lists them first: every rule line and every value of a profile, and every setting with its old and new value, so a changed volume shows before you say yes.
+- **The automatic switch is never touched:** a restore writes the rules and leaves the switch where it is. If the backup had automatic profiles on, the preview and the answer say so, and you turn them on yourself.
+- **Automatic profiles in force:** a restore does not start while a room of the backup still holds a value from an automatic rule (sonostune sees this from the note it keeps, and looks again right before the first write), and the window does not start one while its automatic profiles switch is on or the sound is still being put back. While a restore preview is open or a restore runs, the switch can't be changed. Both say so: turn automatic profiles off, wait until the sound is back, then put the backup back. A rule that writes at the same time would undo the restore, or the restore would undo the rule.
+- **All rooms of the backup gone or another model:** nothing is put back, not even profiles and rules. `restore` says so, names each room and ends with a failing exit code (`nothing_restored` in `--json`).
+- **A room is not joined to a room that is playing** when you say yes, because joining would start sound there. It is skipped, and the answer names it with the command to join it yourself.
+- **A backup of a house that was grouped** puts the groups back too: rooms join the room that led them, and a room that played alone leaves its group.
+
+**If it stops halfway** (a speaker says no, or can't be reached, you press Ctrl-C, or sonostune itself crashes), nothing after that step is tried and what was written is put back as it was: settings, alarms, pinned rooms and rules. A setting that failed halfway is put back too, to what it was just before. If sonostune is killed outright, nothing can run: each room's sound from before is kept, so `sonostune undo --room "<room>"` puts it back. The answer lists what was written and put back, what could not be put back (a new profile can't be removed, and groups are left as they are, because joining or leaving can start sound) and what was not tried. Run `restore` again once the problem is fixed: what is already right is left alone. Each room's sound from before is also kept, so `sonostune undo` works for it too.
+
+**The file** is plain text, so you can read it. The first line is `sonostune-backup 1` (the version) and the last line is `end`: a file that was cut short is noticed, and a file from a newer sonostune says to update. A damaged line is named by its number. Sections start with `[room]`, `[profile]`, `[alarm]`, `[pins]` and `[rules]`, with one `key = value` per line, and settings are `set vol = 33`. A key this version doesn't know is ignored. It holds each room's id and name. Don't share it or put it somewhere public.
+
+```text
+sonostune-backup 1
+created = 1765187000
+
+[room]
+id = RINCON_000E58FE3AEA01400
+name = Living room
+model = Sonos Arc
+has = sub height tv
+group = alone
+set vol = 33
+set sub = 2
+
+[alarm]
+room = RINCON_000E58FE3AEA01400
+start = 07:30:00
+recurrence = WEEKDAYS
+volume = 25
+chime = yes
+...
+end
+```
+
+`restore` asks a question, so `--json` refuses it unless you add `--yes` (`backup` answers). With `--json --yes` nothing is shown first: you have already said yes. A backup covers every room, so neither works with `--room`.
 
 ---
 
@@ -838,6 +904,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `duplicate_room` | Two rooms have that name: use `--room` with the address or the id (`rooms` shows both) |
 | `needs_yes` | A question needs a yes and no one is there to answer: add `--yes` |
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
+| `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |
 | `undo_unreadable` | The undo file for this room can't be read |
 | `speaker_said_no` | The speaker or a music server refused the request |
@@ -847,7 +914,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `check --watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 

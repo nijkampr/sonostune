@@ -190,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "watch", "check --watch", "say", "serve", "paths", "recover", "history record", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "restore", "watch", "check --watch", "say", "serve", "paths", "recover", "history record", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -1120,7 +1120,8 @@ mod tests {
         assert_eq!(v["result"], "try");
         assert_eq!((v["setting"].as_str(), v["from"].as_i64(), v["to"].as_i64(), v["measured_at"].as_u64(), v["tried"].as_bool()), (Some("sub"), Some(2), Some(0), Some(5), Some(false)));
         assert!(v["message"].as_str().unwrap().contains("only a suggestion") && v["tried_message"].is_null());
-        assert!(v["age_days"].is_number() && v["note"].is_null(), "a measurement from just now says nothing about its age");
+        // the made-up measurement is dated 5 seconds after 1970: very old, and it says so
+        assert!(v["age_days"].as_u64().unwrap() > 30 && v["note"].as_str().unwrap().contains("days old"), "{v}");
         assert!(v["hz"].is_number() && v["from_hz"].is_number() && v["to_hz"].is_number() && v["db"].is_number() && v["wobble_db"].is_number());
         assert_eq!(sp.read().unwrap().sub, 2, "asking changed nothing");
         // with --try: tried, and the line says how to undo

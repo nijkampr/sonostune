@@ -52,8 +52,10 @@ use crate::app::play::play_file;
 use crate::app::web;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
+use crate::app::backup::Plan;
 use crate::app::pause_all;
 use crate::app::ports::Served;
+use crate::ui::backup::{new_file_in, read as read_backup, House};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::setting::MusicMode;
@@ -69,7 +71,15 @@ pub enum Leave {
     SwitchRoom,
 }
 
+// the backup buttons need a file picker, which a phone does not have yet
+#[cfg_attr(target_os = "android", allow(dead_code))]
 enum Cmd {
+    /// Back up every room into a new file in this folder.
+    BackUp(PathBuf),
+    /// Read this backup file and show what putting it back would change. Nothing is written.
+    PlanRestore(PathBuf),
+    /// Write a plan the person agreed to, for the rooms it was made with.
+    PutBack(Vec<Player>, Plan, Arc<crate::app::backup::Stopper>),
     /// The change, and whether to keep an undo step first.
     Set(Setting, Value, bool),
     Profile(String),
@@ -118,10 +128,78 @@ fn everywhere(sp: &dyn Device, which: pause_all::Which) -> Result<String, Box<dy
     if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
 }
 
+/// What putting a backup back would change, waiting for a yes.
+struct RestoreAsk {
+    /// The rooms the plan was made for, in the order it needs them.
+    players: Vec<Player>,
+    plan: Plan,
+    /// The preview, made once.
+    text: String,
+}
+
+/// Read a backup file and the rooms, and give the preview to the window to ask about. Nothing is written.
+fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let saved = read_backup(path)?;
+    let players = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
+    let plan = House::new(players.clone()).plan(&saved)?;
+    if let Some(why) = plan.refused() {
+        return Err(why.to_string().into());
+    }
+    let text = plan.text();
+    let _ = ask.send(RestoreAsk { players, plan, text });
+    Ok(String::new())
+}
+
 /// Replacing the queue needs a yes first; this is what the dialog shows.
 struct QueueAsk {
     path: PathBuf,
     notice: String,
+}
+
+/// Two flags the window and its worker share. A restore never counts as a measurement: its own stopper reads the
+/// measuring flag, so a restore that set it would block itself and roll back.
+#[derive(Clone, Default)]
+struct Busy {
+    measuring: Arc<AtomicBool>,
+    restoring: Arc<AtomicBool>,
+}
+
+/// Clears the restoring flag when dropped, so a worker that panics can't leave it set.
+struct RestoreDone(Arc<AtomicBool>);
+
+impl Drop for RestoreDone {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Busy {
+    /// Every frame: is a measurement running?
+    fn frame(&self, measuring: bool) {
+        self.measuring.store(measuring, Ordering::SeqCst);
+    }
+
+    fn measuring(&self) -> bool {
+        self.measuring.load(Ordering::SeqCst)
+    }
+
+    fn restoring(&self) -> bool {
+        self.restoring.load(Ordering::SeqCst)
+    }
+
+    /// A restore is sent to the worker: its stopper holds still while a measurement runs.
+    fn begin_restore(&self) -> Arc<crate::app::backup::Stopper> {
+        self.restoring.store(true, Ordering::SeqCst);
+        Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()))
+    }
+
+    fn restore_ended(&self) {
+        self.restoring.store(false, Ordering::SeqCst);
+    }
+
+    fn restore_done(&self) -> RestoreDone {
+        RestoreDone(self.restoring.clone())
+    }
 }
 
 /// What the window does with a request to close it (the close button, Cmd-W, a signal).
@@ -133,13 +211,15 @@ pub enum Close {
     StopMeasuring,
     /// Automatic profiles changed the sound: put it back, with the window still open, then close.
     WaitForSound,
+    /// A restore is being written: stop it, let it put back what it wrote, and close when that is done.
+    StopRestoring,
     /// Closing was already asked and the speaker is not back yet: ask whether to close anyway.
     AskToQuit,
 }
 
 /// Measuring comes first: the loop is already out of the way while it runs. A second request, while the first
 /// is still waiting for the speaker, is the person getting impatient: that asks instead of waiting again.
-pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing: bool, quit_anyway: bool) -> Close {
+pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing: bool, quit_anyway: bool, restoring: bool) -> Close {
     if quit_anyway {
         Close::Now
     } else if measuring {
@@ -147,6 +227,13 @@ pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing:
             Close::AskToQuit
         } else {
             Close::StopMeasuring
+        }
+    } else if restoring {
+        // a restore is stopped once; asking again means the put-back is taking long
+        if closing {
+            Close::AskToQuit
+        } else {
+            Close::StopRestoring
         }
     } else if sound_pending {
         if closing {
@@ -159,28 +246,175 @@ pub fn close_plan(measuring: bool, stopping: bool, sound_pending: bool, closing:
     }
 }
 
+/// What closing the window presses, behind a trait so the order can be tested with a recorder.
+trait Stops {
+    fn stop_restore(&self);
+    fn restoring(&self) -> bool;
+    /// Wait for a stopped restore to be put back, for a while at most.
+    fn wait_restore(&self);
+    fn stop_autopilot(&self);
+    /// Stop the automatic profiles and wait until they have put the sound back, for a while at most.
+    fn finish_autopilot(&self);
+}
+
+/// The order of the stops. A restore goes first and the rules after it: a rule that put its value back while the
+/// restore was still being rolled back could leave either one's value on the speaker.
+#[derive(Default)]
+struct CloseOrder {
+    autopilot_after_restore: bool,
+}
+
+impl CloseOrder {
+    /// A close request starts to wait.
+    fn begin(&mut self, close: Close, s: &dyn Stops) {
+        match close {
+            Close::StopRestoring => {
+                s.stop_restore();
+                self.autopilot_after_restore = true;
+            }
+            Close::WaitForSound => s.stop_autopilot(),
+            _ => {}
+        }
+    }
+
+    /// Every pass while the window waits to close: the rules are stopped once the restore is done.
+    fn frame(&mut self, s: &dyn Stops) {
+        if self.autopilot_after_restore && !s.restoring() {
+            self.autopilot_after_restore = false;
+            s.stop_autopilot();
+        }
+    }
+
+    /// Cmd-Q: the same order, and everything waited for.
+    fn shut_down(s: &dyn Stops) {
+        if s.restoring() {
+            s.stop_restore();
+            s.wait_restore();
+        }
+        s.finish_autopilot();
+    }
+}
+
+/// The real presses.
+struct Presses<'a> {
+    stop: &'a crate::app::backup::Stopper,
+    busy: &'a Busy,
+    autopilot: Option<&'a Handle>,
+}
+
+impl Stops for Presses<'_> {
+    fn stop_restore(&self) {
+        self.stop.stop();
+    }
+    fn restoring(&self) -> bool {
+        self.busy.restoring()
+    }
+    fn wait_restore(&self) {
+        let until = Instant::now() + auto::PUT_BACK_WAIT;
+        while self.busy.restoring() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    fn stop_autopilot(&self) {
+        if let Some(h) = self.autopilot {
+            h.stop();
+        }
+    }
+    fn finish_autopilot(&self) {
+        if let Some(h) = self.autopilot {
+            h.finish_within(auto::PUT_BACK_WAIT);
+        }
+    }
+}
+
+/// The worker's put back: the flag is cleared when this ends, also by a panic. Nothing is written in the demo, and
+/// not while a measurement owns the rooms.
+fn run_put_back(busy: &Busy, demo: bool, put: impl FnOnce() -> crate::R<String>) -> crate::R<String> {
+    let _done = busy.restore_done();
+    if demo {
+        Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into())
+    } else if busy.measuring() {
+        Err(msg!("window-restore-measuring").into())
+    } else {
+        put()
+    }
+}
+
+/// A window that was asked to close keeps waiting while the sound is not back or a restore is not done.
+pub fn still_waiting(sound_pending: bool, restoring: bool) -> bool {
+    sound_pending || restoring
+}
+
+/// Why a restore may not start now.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Refusal {
+    Measuring,
+    Closing,
+    Rules,
+}
+
+impl Refusal {
+    fn message(self) -> String {
+        match self {
+            Refusal::Measuring => msg!("window-restore-measuring"),
+            Refusal::Closing => msg!("window-restore-closing"),
+            Refusal::Rules => msg!("window-restore-rules-on", off = msg!("window-auto-not-switching")),
+        }
+    }
+}
+
+/// The cause that is told, when several hold: a measurement first, then the window closing, then the rules.
+fn restore_refusal(measuring: bool, closing: bool, rules: bool) -> Option<Refusal> {
+    if measuring {
+        Some(Refusal::Measuring)
+    } else if closing {
+        Some(Refusal::Closing)
+    } else if rules {
+        Some(Refusal::Rules)
+    } else {
+        None
+    }
+}
+
+/// What is shown next to a Put back that is grey: the cause, or nothing when it is not grey for a cause.
+fn restore_disabled_reason(refusal: Option<Refusal>, restoring: bool) -> Option<String> {
+    match (refusal, restoring) {
+        (Some(why), _) => Some(why.message()),
+        (None, true) => Some(msg!("window-restore-working")),
+        (None, false) => None,
+    }
+}
+
 /// Said while the window waits for the sound to come back.
 pub fn closing() -> String {
     msg!("window-closing")
 }
 
+/// What is being put back when the window is asked to close, which decides what to check by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    Measuring,
+    Restoring,
+    Sound,
+}
+
 /// What to check by hand when the window closes before the speaker is back.
-fn check_by_hand(measuring: bool) -> String {
-    if measuring {
-        msg!("window-check-measuring")
-    } else {
-        msg!("window-check-sound")
+fn check_by_hand(waiting: Waiting) -> String {
+    match waiting {
+        Waiting::Measuring => msg!("window-check-measuring"),
+        Waiting::Restoring => msg!("window-check-restoring"),
+        Waiting::Sound => msg!("window-check-sound"),
     }
 }
 
 /// The question for the person who asks to close twice while the speaker is being put back:
 /// `Some(true)` close anyway, `Some(false)` keep waiting.
-pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
+pub fn quit_dialog(ui: &mut egui::Ui, waiting: Waiting) -> Option<bool> {
     let mut choice = None;
     egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, ACCENT_DEEP)).corner_radius(2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(mono(msg!("window-quit-title")).color(ACCENT));
-        ui.add(egui::Label::new(RichText::new(msg!("window-quit-question", check = check_by_hand(measuring))).color(PAPER)).wrap());
+        ui.add(egui::Label::new(RichText::new(msg!("window-quit-question", check = check_by_hand(waiting))).color(PAPER)).wrap());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if toggle(ui, &msg!("window-keep-waiting"), false).clicked() {
@@ -196,9 +430,9 @@ pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
 }
 
 /// The person chose to close with the speaker not back: nothing waits any more, and the terminal says what to check.
-pub fn close_anyway(ctx: &egui::Context, measuring: bool) {
+pub fn close_anyway(ctx: &egui::Context, waiting: Waiting) {
     QUIT_ANYWAY.store(true, Ordering::SeqCst);
-    let _ = writeln!(std::io::stderr(), "{}", msg!("window-closed-early", check = check_by_hand(measuring)));
+    let _ = writeln!(std::io::stderr(), "{}", msg!("window-closed-early", check = check_by_hand(waiting)));
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }
 
@@ -243,6 +477,12 @@ pub struct Session {
     cmd_tx: Sender<Cmd>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
+    /// Whether a measurement or a restore runs, shared with the worker.
+    busy: Busy,
+    /// Stops that restore (closing the window) and puts back what it wrote.
+    restore_stop: Arc<crate::app::backup::Stopper>,
+    /// What closing the window still has to press, and when.
+    close_order: CloseOrder,
     stop: Arc<AtomicBool>,
     /// A folder or playlist is playing: the track buttons show.
     listing: Arc<AtomicBool>,
@@ -251,6 +491,9 @@ pub struct Session {
     /// The worker asks here before it replaces a queue; the dialog answers with a command.
     ask_rx: Receiver<QueueAsk>,
     asking: Option<QueueAsk>,
+    /// The worker shows what a restore would change here; the dialog answers with a command.
+    restore_rx: Receiver<RestoreAsk>,
+    restoring: Option<RestoreAsk>,
     status: Option<Status>,
     strip: Strip,
     alarms: Alarms,
@@ -408,6 +651,7 @@ impl Session {
         let listing = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicUsize::new(0));
         let (ask_tx, ask_rx) = channel::<QueueAsk>();
+        let (restore_tx, restore_rx) = channel::<RestoreAsk>();
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
@@ -477,6 +721,7 @@ impl Session {
 
         // rooms are waiting to be started again by "resume what I paused": read again on every round of the reader,
         // so a `pause --all` or `resume --all` from the command line shows up too
+        let busy = Busy::default();
         let paused_any = Arc::new(AtomicBool::new(store().load_paused().is_ok_and(|l| !l.is_empty())));
         {
             let (sp, stop, ctx, paused_any) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone());
@@ -526,7 +771,7 @@ impl Session {
             });
         }
         {
-            let (sp, ctx, listing, sharing, paused_any) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone());
+            let (sp, ctx, listing, sharing, paused_any, busy) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), busy.clone());
             thread::spawn(move || {
                 let store = store();
                 // whatever file is playing; replacing it stops the old one
@@ -633,6 +878,16 @@ impl Session {
                         }
                         Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
                         Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
+                        Cmd::BackUp(_) | Cmd::PlanRestore(_) if crate::adapters::demo::active() => Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into()),
+                        Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
+                            .map_err(|_| msg!("window-cant-see-rooms").into())
+                            .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
+                        Cmd::PlanRestore(path) => plan_restore(&*sp, &path, &restore_tx),
+                        Cmd::PutBack(players, plan, stop) => {
+                            // a measurement may have started since the dialog came up: it owns the room. The stopper
+                            // checks again before every step, and closing the window presses it.
+                            run_put_back(&busy, crate::adapters::demo::active(), || House::new(players).put_back(&plan, &stop))
+                        },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &*store))
@@ -704,11 +959,16 @@ impl Session {
             line_in_rooms: Vec::new(),
             cmd_tx,
             paused_any,
+            busy,
+            restore_stop: Arc::new(crate::app::backup::Stopper::default()),
+            close_order: CloseOrder::default(),
             stop,
             listing,
             sharing,
             ask_rx,
             asking: None,
+            restore_rx,
+            restoring: None,
             status: None,
             strip,
             alarms,
@@ -773,6 +1033,21 @@ impl Session {
         false
     }
 
+    /// Is a restore preview open, or a restore running? The rules' switch is not touched then.
+    fn restore_open(&self) -> bool {
+        self.restoring.is_some() || self.restoring()
+    }
+
+    /// Do automatic profiles run, or still hold a value in a room? A restore must not start then.
+    fn rules_busy(&self) -> bool {
+        self.auto_file.on || self.autopilot.is_some() || self.sound_pending()
+    }
+
+    /// Is a restore being written, or put back after a stop?
+    fn restoring(&self) -> bool {
+        self.busy.restoring()
+    }
+
     /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
     fn sound_pending(&self) -> bool {
         self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done())
@@ -790,7 +1065,7 @@ impl Session {
     /// the window closes by itself once the speaker is back the way it was.
     pub fn close_requested(&mut self, ctx: &egui::Context) -> bool {
         let stopping = self.stopping();
-        match close_plan(self.measuring(), stopping, self.sound_pending(), self.closing, QUIT_ANYWAY.load(Ordering::SeqCst)) {
+        match close_plan(self.measuring(), stopping, self.sound_pending(), self.closing, QUIT_ANYWAY.load(Ordering::SeqCst), self.restoring()) {
             Close::Now => false,
             Close::AskToQuit => {
                 self.quit_asked = true;
@@ -801,11 +1076,16 @@ impl Session {
                 self.room.stop(true);
                 true
             }
+            Close::StopRestoring => {
+                self.closing = true;
+                // the restore first; the rules' sound is put back after it, and the window closes once both are done
+                self.close_order.begin(Close::StopRestoring, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
+                ctx.request_repaint_after(Duration::from_millis(200));
+                true
+            }
             Close::WaitForSound => {
                 self.closing = true;
-                if let Some(h) = &self.autopilot {
-                    h.stop();
-                }
+                self.close_order.begin(Close::WaitForSound, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
             }
@@ -831,7 +1111,10 @@ impl Session {
             self.quit_asked = false;
         }
         if self.closing {
-            if self.sound_pending() {
+            // an open preview goes: nothing new starts while the window closes
+            self.restoring = None;
+            self.close_order.frame(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
+            if still_waiting(self.sound_pending(), self.restoring()) {
                 ctx.request_repaint_after(Duration::from_millis(200));
             } else {
                 self.closing = false;
@@ -849,9 +1132,7 @@ impl Session {
         }
         #[cfg(feature = "measure")]
         self.room.stop_and_wait(auto::PUT_BACK_WAIT);
-        if let Some(h) = &self.autopilot {
-            h.finish_within(auto::PUT_BACK_WAIT);
-        }
+        CloseOrder::shut_down(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
         if let Some(r) = &self.retiring {
             r.wait(auto::PUT_BACK_WAIT);
         }
@@ -859,9 +1140,15 @@ impl Session {
 
     /// The choice shown when closing is asked a second time: keep waiting, or close with the speaker not back.
     fn quit_dialog(&mut self, ui: &mut egui::Ui) {
-        let measuring = self.measuring();
-        match quit_dialog(ui, measuring) {
-            Some(true) => close_anyway(ui.ctx(), measuring),
+        let waiting = if self.measuring() {
+            Waiting::Measuring
+        } else if self.restoring() {
+            Waiting::Restoring
+        } else {
+            Waiting::Sound
+        };
+        match quit_dialog(ui, waiting) {
+            Some(true) => close_anyway(ui.ctx(), waiting),
             Some(false) => self.quit_asked = false,
             None => {}
         }
@@ -1112,11 +1399,21 @@ impl Session {
             self.asking = Some(ask);
         }
         self.replace_dialog(&ctx);
+        while let Ok(ask) = self.restore_rx.try_recv() {
+            // a preview that comes in while the window closes is dropped
+            if !self.closing {
+                self.restoring = Some(ask);
+            }
+        }
+        let restoring = self.restoring();
+        let busy = self.measuring() || restoring;
+        // only a measurement counts here: the restore's own stopper reads this flag, and must not block itself
+        self.busy.frame(self.measuring());
+        self.restore_dialog(&ctx, self.measuring() || self.closing || restoring || self.rules_busy());
 
-        let busy = self.measuring();
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
-            if self.closing {
+            if self.closing || restoring {
                 // the speaker is being put back: nothing new starts
             } else if busy {
                 self.status = Some(Status::action(Err(msg!("window-measuring-drop"))));
@@ -1140,6 +1437,9 @@ impl Session {
             }
             if self.closing {
                 ui.label(RichText::new(closing()).color(ACCENT));
+                ui.add_space(6.0);
+            } else if restoring {
+                ui.label(RichText::new(msg!("window-restore-working")).color(ACCENT));
                 ui.add_space(6.0);
             }
             if self.quit_asked && (self.closing || self.measuring()) {
@@ -1206,7 +1506,12 @@ impl Session {
             }
             #[cfg(feature = "measure")]
             if self.room.take_wanted() {
-                self.start_measuring(&ctx);
+                if restoring {
+                    // the restore owns the rooms until it is done
+                    self.status = Some(Status::action(Err(msg!("window-restore-blocks-measuring"))));
+                } else {
+                    self.start_measuring(&ctx);
+                }
             }
             ui.add_enabled_ui(!busy, |ui| self.footer(ui));
         });
@@ -1946,7 +2251,8 @@ impl Session {
     /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
     fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
         // a measurement owns the room: the loop starts again once it is over
-        if self.measuring() || self.closing || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
+        // a restore owns the rules and the rooms until it is done
+        if self.measuring() || self.closing || self.restoring() || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
             return;
         }
         self.auto_checked = Instant::now();
@@ -2014,9 +2320,11 @@ impl Session {
             self.auto_profile = names[0].clone();
         }
         let on = self.auto_file.on && !self.auto_refused;
+        // the switch stays as it is while a restore preview is open and a restore runs
+        let locked = self.restore_open();
         ui.horizontal_wrapped(|ui| {
-            if toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on)
-                .on_hover_text(msg!("window-auto-switch-tip"))
+            if ui.add_enabled_ui(!locked, |ui| toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on).on_hover_text(msg!("window-auto-switch-tip")))
+                .inner
                 .clicked()
             {
                 // pressing it is a new try, here
@@ -2171,6 +2479,49 @@ impl Session {
         }
     }
 
+    /// What a restore would change, and the question. Nothing is written until the answer is yes.
+    fn restore_dialog(&mut self, ctx: &egui::Context, busy: bool) {
+        let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
+        let reason = restore_disabled_reason(refusal, self.restoring());
+        let Some(ask) = &self.restoring else { return };
+        let mut answer = None;
+        egui::Window::new(msg!("window-restore-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).max_width(520.0).show(ui, |ui| {
+                ui.add(egui::Label::new(ask.text.as_str()).wrap());
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                // a restore that has nothing to write has nothing to agree to
+                if ui.add_enabled(ask.plan.can_apply() && !busy, egui::Button::new(msg!("window-restore-yes"))).clicked() {
+                    answer = Some(true);
+                }
+                if toggle(ui, &msg!("window-restore-no"), false).clicked() {
+                    answer = Some(false);
+                }
+            });
+            // the button is grey for a reason: say it, in words, under the buttons
+            if let Some(why) = &reason {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(why.as_str()).color(ACCENT)).wrap());
+            }
+        });
+        // checked again at the click: the rules may have started while the preview was open. The preview stays.
+        let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
+        match (answer, refusal) {
+            (Some(false), _) => self.restoring = None,
+            (Some(true), Some(why)) => self.status = Some(Status::action(Err(why.message()))),
+            (Some(true), None) => {
+                let Some(ask) = self.restoring.take() else { return };
+                self.restore_stop = self.busy.begin_restore();
+                self.send(Cmd::PutBack(ask.players, ask.plan, self.restore_stop.clone()));
+                if self.broken {
+                    self.busy.restore_ended();
+                }
+            }
+            (None, _) => {}
+        }
+    }
+
     fn footer(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.0);
         hairline(ui);
@@ -2229,6 +2580,28 @@ impl Session {
                 }
             }
         });
+        // the demo has no real rooms and no network: nothing to back up or put back
+        #[cfg(not(target_os = "android"))]
+        if !crate::adapters::demo::active() {
+            let busy = self.measuring() || self.restoring();
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    if toggle(ui, &msg!("window-backup"), false).on_hover_text(msg!("window-backup-tip")).clicked() {
+                        if let Some(folder) = rfd::FileDialog::new().set_title(msg!("window-backup-title")).pick_folder() {
+                            self.send(Cmd::BackUp(folder));
+                        }
+                    }
+                    if toggle(ui, &msg!("window-put-back"), false).on_hover_text(msg!("window-put-back-tip")).clicked() {
+                        // automatic profiles hold values in the rooms: they must be off, and the sound back, first
+                        if self.rules_busy() {
+                            self.status = Some(Status::action(Err(Refusal::Rules.message())));
+                        } else if let Some(file) = rfd::FileDialog::new().set_title(msg!("window-put-back-title")).pick_file() {
+                            self.send(Cmd::PlanRestore(file));
+                        }
+                    }
+                });
+            });
+        }
         if self.sharing.load(Ordering::SeqCst) > 0 {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -2467,21 +2840,185 @@ mod tests {
     #[test]
     fn closing_stops_a_measurement_first_then_waits_for_the_sound_and_only_then_closes() {
         // (measuring, stopping, sound_pending, closing, quit_anyway)
-        assert_eq!(close_plan(true, false, true, false, false), Close::StopMeasuring, "measuring: stop it, the window closes when it has put things back");
-        assert_eq!(close_plan(true, false, false, false, false), Close::StopMeasuring);
-        assert_eq!(close_plan(false, false, true, false, false), Close::WaitForSound, "automatic profiles still have the sound changed");
-        assert_eq!(close_plan(false, false, false, false, false), Close::Now);
+        assert_eq!(close_plan(true, false, true, false, false, false), Close::StopMeasuring, "measuring: stop it, the window closes when it has put things back");
+        assert_eq!(close_plan(true, false, false, false, false, false), Close::StopMeasuring);
+        assert_eq!(close_plan(false, false, true, false, false, false), Close::WaitForSound, "automatic profiles still have the sound changed");
+        assert_eq!(close_plan(false, false, false, false, false, false), Close::Now);
+    }
+
+    /// Records what closing presses, and in which order.
+    struct Recorder {
+        log: std::cell::RefCell<Vec<&'static str>>,
+        restoring: std::cell::Cell<bool>,
+    }
+
+    impl Recorder {
+        fn new(restoring: bool) -> Recorder {
+            Recorder { log: Default::default(), restoring: std::cell::Cell::new(restoring) }
+        }
+        fn log(&self) -> Vec<&'static str> {
+            self.log.borrow().clone()
+        }
+    }
+
+    impl Stops for Recorder {
+        fn stop_restore(&self) {
+            self.log.borrow_mut().push("stop_restore");
+        }
+        fn restoring(&self) -> bool {
+            self.restoring.get()
+        }
+        fn wait_restore(&self) {
+            self.log.borrow_mut().push("wait_restore");
+            self.restoring.set(false);
+        }
+        fn stop_autopilot(&self) {
+            self.log.borrow_mut().push("stop_autopilot");
+        }
+        fn finish_autopilot(&self) {
+            self.log.borrow_mut().push("finish_autopilot");
+        }
+    }
+
+    #[test]
+    fn closing_during_a_restore_stops_the_restore_first_and_the_rules_only_once_it_is_done() {
+        let r = Recorder::new(true);
+        let mut order = CloseOrder::default();
+        order.begin(Close::StopRestoring, &r);
+        assert_eq!(r.log(), ["stop_restore"], "the rules are not touched while the restore rolls back");
+        order.frame(&r);
+        order.frame(&r);
+        assert_eq!(r.log(), ["stop_restore"], "still rolling back");
+        r.restoring.set(false);
+        order.frame(&r);
+        order.frame(&r);
+        assert_eq!(r.log(), ["stop_restore", "stop_autopilot"], "once, after the restore ended");
+    }
+
+    #[test]
+    fn closing_without_a_restore_stops_the_rules_at_once_and_a_measurement_touches_neither() {
+        let r = Recorder::new(false);
+        CloseOrder::default().begin(Close::WaitForSound, &r);
+        assert_eq!(r.log(), ["stop_autopilot"]);
+        let m = Recorder::new(false);
+        let mut order = CloseOrder::default();
+        for close in [Close::StopMeasuring, Close::AskToQuit, Close::Now] {
+            order.begin(close, &m);
+        }
+        order.frame(&m);
+        assert!(m.log().is_empty());
+    }
+
+    #[test]
+    fn quitting_stops_and_waits_for_a_restore_before_the_rules_are_finished() {
+        let r = Recorder::new(true);
+        CloseOrder::shut_down(&r);
+        assert_eq!(r.log(), ["stop_restore", "wait_restore", "finish_autopilot"]);
+        let none = Recorder::new(false);
+        CloseOrder::shut_down(&none);
+        assert_eq!(none.log(), ["finish_autopilot"]);
+    }
+
+    #[test]
+    fn a_put_back_in_the_demo_or_while_measuring_writes_nothing_and_clears_the_flag() {
+        let busy = Busy::default();
+        for (demo, measuring) in [(true, false), (false, true), (true, true)] {
+            busy.begin_restore();
+            busy.frame(measuring);
+            let called = std::cell::Cell::new(false);
+            let said = run_put_back(&busy, demo, || {
+                called.set(true);
+                Ok(String::new())
+            });
+            assert!(said.is_err() && !called.get(), "demo {demo}, measuring {measuring}: nothing is written");
+            assert!(!busy.restoring(), "the flag is cleared");
+        }
+        busy.frame(false);
+        busy.begin_restore();
+        assert_eq!(run_put_back(&busy, false, || Ok("done".into())).unwrap(), "done");
+        assert!(!busy.restoring());
+    }
+
+    #[test]
+    fn closing_during_a_restore_waits_for_the_rules_put_back() {
+        // the frame after: the restore has rolled back and ended, the rules still have the sound changed
+        assert!(still_waiting(true, false), "the window stays open until the sound is back");
+        assert!(still_waiting(true, true) && still_waiting(false, true));
+        assert!(!still_waiting(false, false), "both done: it closes");
+        assert_eq!(close_plan(false, false, true, true, false, false), Close::AskToQuit, "asked again while the sound is not back");
+    }
+
+    #[test]
+    fn a_grey_put_back_shows_its_cause_and_a_live_one_shows_nothing() {
+        assert_eq!(restore_disabled_reason(None, false), None);
+        assert_eq!(restore_disabled_reason(Some(Refusal::Rules), false), Some(Refusal::Rules.message()));
+        assert_eq!(restore_disabled_reason(Some(Refusal::Measuring), true), Some(Refusal::Measuring.message()), "a cause beats the running restore");
+        assert_eq!(restore_disabled_reason(None, true), Some(msg!("window-restore-working")), "grey because a restore runs");
+        for why in [Refusal::Measuring, Refusal::Closing, Refusal::Rules] {
+            assert!(restore_disabled_reason(Some(why), false).is_some_and(|m| !m.is_empty()));
+        }
+    }
+
+    #[test]
+    fn a_refused_yes_names_its_own_cause() {
+        assert_eq!(restore_refusal(false, false, false), None);
+        assert_eq!(restore_refusal(true, true, true), Some(Refusal::Measuring));
+        assert_eq!(restore_refusal(false, true, true), Some(Refusal::Closing));
+        assert_eq!(restore_refusal(false, false, true), Some(Refusal::Rules));
+        let (m, c, r) = (Refusal::Measuring.message(), Refusal::Closing.message(), Refusal::Rules.message());
+        assert!(m.contains("measurement") && c.contains("closing") && r.contains("try again") && r.contains("not switching"), "{m} / {c} / {r}");
+        assert!(m != c && c != r && m != r);
+    }
+
+    #[test]
+    fn a_running_restore_never_blocks_itself_but_a_measurement_does() {
+        let busy = Busy::default();
+        let stop = busy.begin_restore();
+        assert!(busy.restoring() && !stop.blocked());
+        // every frame the window says whether a measurement runs: a restore is not one
+        for _ in 0..3 {
+            busy.frame(false);
+            assert!(busy.restoring() && !busy.measuring() && !stop.blocked(), "the restore must not stop itself");
+        }
+        busy.frame(true);
+        assert!(stop.blocked(), "a measurement that started does block it");
+        busy.frame(false);
+        busy.restore_ended();
+        assert!(!busy.restoring());
+    }
+
+    #[test]
+    fn the_restoring_flag_is_cleared_when_the_worker_panics() {
+        let busy = Busy::default();
+        busy.begin_restore();
+        let b = busy.clone();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _done = b.restore_done();
+            panic!("the worker died");
+        }));
+        assert!(caught.is_err() && !busy.restoring());
+    }
+
+    #[test]
+    fn closing_while_a_restore_is_written_stops_it_and_waits_for_the_put_back() {
+        // (measuring, stopping, sound_pending, closing, quit_anyway, restoring)
+        assert_eq!(close_plan(false, false, false, false, false, true), Close::StopRestoring, "stop it: it puts back what it wrote, then the window closes");
+        assert_eq!(close_plan(false, false, true, false, false, true), Close::StopRestoring);
+        assert_eq!(close_plan(false, false, false, true, false, true), Close::AskToQuit, "asked twice: the put-back takes long");
+        assert_eq!(close_plan(false, false, false, true, true, true), Close::Now, "the person chose to close anyway");
+        assert_eq!(close_plan(true, false, false, false, false, true), Close::StopMeasuring, "a measurement comes first");
+        assert_eq!(close_plan(false, false, false, true, false, false), Close::Now, "the restore ended in the meantime");
     }
 
     #[test]
     fn asking_twice_while_the_speaker_is_not_back_asks_whether_to_close_anyway() {
-        assert_eq!(close_plan(true, true, false, false, false), Close::AskToQuit, "stopping a measurement takes long");
-        assert_eq!(close_plan(false, false, true, true, false), Close::AskToQuit, "waiting for the sound takes long");
-        assert_eq!(close_plan(false, false, false, true, false), Close::Now, "it came back in the meantime");
+        assert_eq!(close_plan(true, true, false, false, false, false), Close::AskToQuit, "stopping a measurement takes long");
+        assert_eq!(close_plan(false, false, true, true, false, false), Close::AskToQuit, "waiting for the sound takes long");
+        assert_eq!(close_plan(false, false, false, true, false, false), Close::Now, "it came back in the meantime");
         for (m, st, p, c) in [(true, true, true, true), (false, false, true, true), (true, false, false, false)] {
-            assert_eq!(close_plan(m, st, p, c, true), Close::Now, "the person chose to close anyway");
+            assert_eq!(close_plan(m, st, p, c, true, false), Close::Now, "the person chose to close anyway");
         }
-        assert!(check_by_hand(true).contains("the sound settings") && check_by_hand(false).contains("bass"));
+        assert!(check_by_hand(Waiting::Measuring).contains("the sound settings") && check_by_hand(Waiting::Sound).contains("bass") && check_by_hand(Waiting::Restoring).contains("backup"));
     }
 
     #[test]
@@ -2589,10 +3126,10 @@ mod tests {
             for text in [msg!("window-volume-down"), msg!("window-volume-up"), msg!("window-keys-limit"), msg!("window-keys-limit-tip"), msg!("window-keys-at-limit", limit = 40)] {
                 assert!(text.starts_with("xx: "), "not from the language file: {text}");
             }
-            assert_eq!(check_by_hand(true), "xx: Check the volume, the sound settings and what was playing in the Sonos app.");
-            assert_eq!(check_by_hand(false), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
+            assert_eq!(check_by_hand(Waiting::Measuring), "xx: Check the volume, the sound settings and what was playing in the Sonos app.");
+            assert_eq!(check_by_hand(Waiting::Sound), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
             assert_eq!(closing(), "xx: Putting the sound back, then this window closes. It can take a few seconds.");
-            assert_eq!(msg!("window-quit-question", check = check_by_hand(true)), "xx: Close anyway? xx: Check the volume, the sound settings and what was playing in the Sonos app.");
+            assert_eq!(msg!("window-quit-question", check = check_by_hand(Waiting::Measuring)), "xx: Close anyway? xx: Check the volume, the sound settings and what was playing in the Sonos app.");
             for (s, word) in [(Setting::Sub, "sub"), (Setting::Bass, "bass"), (Setting::Treble, "treble"), (Setting::Surround, "surround"), (Setting::Height, "height")] {
                 assert_eq!(setting_label(s), format!("xx: {word}"));
             }

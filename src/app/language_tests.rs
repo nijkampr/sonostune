@@ -497,6 +497,57 @@ fn the_clock_rules_say_everything_in_the_language() {
 }
 
 #[test]
+fn backup_and_restore_say_everything_in_the_language() {
+    use crate::app::backup::{load, plan, save, take};
+    let apply = |p: &crate::app::backup::Plan, r: &[&dyn crate::app::ports::Speaker], c: &dyn AlarmClock, s: &dyn Store| crate::app::backup::apply(p, r, c, s, &crate::app::backup::Stopper::default());
+    use crate::app::fakes::MemFiles;
+    use crate::app::ports::{AlarmClock, Store};
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    use crate::domain::backup::decode;
+    use crate::domain::{Player, Setting};
+    use std::path::Path;
+    in_language("xx", || {
+        let player = |n: &str, id: &str| Player { address: "192.0.2.5".into(), uuid: id.into(), room: n.into() };
+        let (l, k, store) = (FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc"), FakeSpeaker::with_player(player("Attic", "RINCON_A")).with_model("Sonos One"), MemStore::default());
+        l.put_alarm(Alarm { id: "1".into(), ..Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_D", 20) });
+        l.set_coordinator("RINCON_A", "RINCON_D");
+        store.save_profile("mine", &vec![(Setting::Bass, crate::domain::Value::Level(1))]).unwrap();
+        store.save_pins(&["Den".to_string()]).unwrap();
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        let (l2, other, store2) = (FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc"), FakeSpeaker::with_player(player("Attic", "RINCON_A")).with_model("Sonos Five"), MemStore::default());
+        l2.edit(|s| s.bass = 5);
+        let p = plan(&taken.backup, &[&l2, &other], &l2, &store2);
+        let text = p.text();
+        // every line of the preview comes from the language file, except the room names
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            assert!(marked(line), "not in the language: {line}\n{text}");
+        }
+        assert!(text.contains("xx: the backup is of a") || text.contains("xx: Attic"), "{text}");
+        k.fail_reads(true);
+        assert!(marked(&take(&[&l, &k], &l, &store, 1).unwrap().problems[0]));
+        l2.fail_writes_of(Setting::Bass);
+        let report = apply(&p, &[&l2, &other], &l2, &store2);
+        let said = report.text();
+        for line in said.lines().filter(|l| !l.trim().is_empty()) {
+            assert!(marked(line), "{line}");
+        }
+        let files = MemFiles::default();
+        save(&files, Path::new("a.txt"), &taken.backup).unwrap();
+        assert!(marked(&save(&files, Path::new("a.txt"), &taken.backup).unwrap_err().to_string()));
+        assert!(marked(&load(&files, Path::new("none.txt")).unwrap_err().to_string()));
+        for bad in ["", "sonostune-backup 2\nend\n", "sonostune-backup 1\n", "sonostune-backup 1\nbad line\nend\n"] {
+            assert!(marked(&decode(bad).unwrap_err()), "{bad:?}");
+        }
+        // nothing to change, and a whole restore
+        let empty = plan(&taken.backup, &[&l, &k], &l, &store);
+        assert!(marked(empty.text().lines().next().unwrap().trim()));
+        let ok = apply(&plan(&taken.backup, &[&FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Arc")], &l2, &MemStore::default()), &[&l2], &l2, &MemStore::default());
+        assert!(marked(&ok.text()) || !ok.is_ok(), "{}", ok.text());
+        let _ = l2.alarms().unwrap();
+    });
+}
+
+#[test]
 fn the_line_in_says_everything_in_the_language() {
     use crate::app::line_in::select_line_in;
     in_language("xx", || {

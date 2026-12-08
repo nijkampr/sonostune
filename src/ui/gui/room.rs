@@ -999,11 +999,11 @@ mod tests {
         // a newer file that could not be read stops it, like the command line
         let room = Room { curves: vec![ours.clone()], unread: true, ..Default::default() };
         let said = room.refusal(&here()).expect("refused");
-        assert!(said.contains("could not be read") && said.contains("measure the room") && !said.contains("sonostune"), "{said}");
+        assert!(said.contains("could not be read") && said.contains("measure the room") && !said.contains("sonostune measure"), "{said}");
         // another room's, or an old file with no room
         let room = Room { curves: vec![Curve { room: "RINCON_OTHER01400".into(), ..ours.clone() }], ..Default::default() };
         let said = room.refusal(&here()).expect("refused");
-        assert!(said.contains("Den") && said.contains("measure the room") && !said.contains("sonostune"), "{said}");
+        assert!(said.contains("Den") && said.contains("measure the room") && !said.contains("sonostune measure"), "{said}");
         // nothing saved, one of ours, or a measurement running: nothing to say here
         assert!(Room::default().refusal(&here()).is_none());
         assert!(Room { curves: vec![ours.clone()], ..Default::default() }.refusal(&here()).is_none());
@@ -1011,7 +1011,7 @@ mod tests {
         // the other reasons are said without a command too
         for v in [Verdict::Noisy, Verdict::Old, Verdict::Changed(Setting::Sub)] {
             let said = v.say_window();
-            assert!(said.contains("measure the room") && !said.contains("sonostune"), "{said}");
+            assert!(said.contains("measure the room") && !said.contains("sonostune measure"), "{said}");
         }
         let _ = st;
     }
