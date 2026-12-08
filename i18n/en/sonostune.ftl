@@ -453,9 +453,11 @@ window-alarms-unreadable = { $count ->
    *[other] { $count } alarms can't be shown here, see { $command } or the Sonos app.
   }
 window-alarm-add = add alarm
-window-alarm-add-tip = Adds an alarm in this room that plays the Sonos chime at a gentle volume.
+# The first choice in the list of what a new alarm plays. The rest are the names of the speaker's favourites.
+window-alarm-music-chime = Sonos chime
+window-alarm-add-tip = Adds an alarm in this room at a gentle volume. It plays the Sonos chime, or the favourite you picked.
 # { $volume } is a number.
-window-alarm-footnote = times are the speaker's own clock. new alarms play the sonos chime at volume { $volume }.
+window-alarm-footnote = times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume { $volume }.
 
 # --- measuring the room
 
@@ -593,7 +595,7 @@ alarm-days-own-schedule-with = On its own schedule ({ $what })
 # What an alarm plays.
 alarm-plays-chime = the Sonos chime
 alarm-plays-unnamed = nothing we can name
-alarm-plays-chosen = music chosen in the Sonos app
+alarm-plays-chosen = something other than the chime
 
 # Automatic profile rules (src/domain/auto.rs). tv, atmos, surround, stereo, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.
@@ -1150,6 +1152,8 @@ alarm-now = { $on ->
   }
 alarm-removed = removed alarm { $id } ({ $time }, { $days })
 alarm-none = There is no alarm { $id }. Run sonostune alarm list to see the alarms.
+# Said when the favourites on the speaker changed between showing them and making the alarm.
+alarm-favourite-changed = The favourites changed on the speaker. Pick the favourite again, then add the alarm.
 # Comparing two saved measurements (src/app/compare.rs). { $skips } is lines about files that were skipped, each ending with a new line, or nothing. { $count } is a whole number.
 compare-need-two = { $count ->
     [one] { $skips }There is { $count } saved Trueplay measurement, and comparing needs two. Make another one with: sonostune measure
@@ -2933,6 +2937,56 @@ window-clock-skip = Skip
 window-clock-over = Its time is over.
 window-clock-dismiss = Got it
 
+# The one room of the demo, a made-up speaker.
+demo-room-name = Demo room
+# Said at the top of every command in the demo (sonostune --demo).
+demo-banner = DEMO: a made-up speaker. Nothing is sent to a real speaker and nothing is saved.
+# Said when something in the demo tries to reach the network.
+demo-no-network = The demo never uses the network. Close it and start sonostune without --demo to use your speaker.
+# { $name } is a setting, for example "sub".
+demo-not-on-this-speaker = The demo speaker has no { $name }, like some real ones. Try another setting.
+demo-no-sound = The demo plays no sound. Start sonostune without --demo to play on your speaker.
+demo-one-room = The demo has only one room, so there is nothing to group.
+# { $command } is a command to type, for example "sonostune --demo status".
+demo-not-here = That is not in the demo. Try { $command }. Start sonostune without --demo for everything else.
+# Said under the made-up result of "sonostune --demo measure".
+demo-measure-note = This result is made up. Nothing played and no microphone was used. A real measurement on your speaker looks like this, with your own numbers.
+# The heading of the made-up result in the demo.
+demo-measure-title = A MADE-UP MEASUREMENT (DEMO)
+
+# The name of the microphone in the made-up result of the demo.
+demo-mic-name = Demo microphone
+
+# Said when an alarm of the demo can't be found.
+demo-no-alarm = That alarm is not in the demo any more. Look at the list again.
+
+# Said in the window while the demo makes up a measurement.
+demo-measure-working = Making up a measurement. Nothing plays and nothing listens.
+
+# Said when the demo's made-up measurement is stopped.
+demo-measure-stopped = Stopped. Nothing was played. Press the button again to see the made-up result.
+
+# Shown at the top of every screen of the demo window.
+window-demo-banner = DEMO: a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
+# Said on the "no speaker found" screen, above the button that starts the demo.
+window-try-demo-intro = No speaker yet? You can look around on a made-up one first.
+# The button on the "no speaker found" screen that starts the demo.
+window-try-demo = Try it without a speaker
+# What the button says when the pointer rests on it.
+window-try-demo-tip = Opens the window on a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
+
+# Said in the demo when there is nothing in the queue to play, or the TV is the source.
+demo-nothing-queued = There is nothing queued to do that with. Press play on a song in the queue, or switch to the queue first.
+
+# Said in the demo when the queue changed since the window last looked.
+demo-queue-changed = The queue changed in the meantime. Look at the list again, then try once more.
+
+# Said in the demo when a track number is not in the queue.
+demo-no-such-track = That song is not in the queue. Look at the list again, then try once more.
+
+# Said in the demo when --room was given: the demo has one room.
+demo-room-ignored = The demo has one room, so --room is ignored.
+
 # Watch for speakers that drop off (sonostune check --watch).
 # { $count } is how many speakers. { $every } is how many seconds between looks. { $zone } is the time zone as an offset from UTC, for example UTC+01:00.
 dropoff-start = { $count ->
@@ -3151,3 +3205,9 @@ cli-ceiling-stopping = stopping
 # Window: the switch for a room's volume ceiling, and its hover help.
 window-ceiling = volume ceiling
 window-ceiling-tip = The volume in this room is turned down when it goes above this level, whoever raised it. It only works while sonostune is open or running. Off means no ceiling, and turning it off changes nothing on the speaker.
+
+# Shown in the demo window where the favourites and the music servers would be.
+window-demo-no-music = Favourites and music servers are not in the demo. Your own speaker has them.
+
+# Said in the demo when pausing every room is asked for: the demo has one room.
+demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.

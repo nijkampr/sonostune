@@ -94,6 +94,25 @@ If nothing is found, check these:
 3. **Mac permission.** The first time, macOS asks whether sonostune may find devices on your local network. Click **Allow**. If you missed it: **System Settings > Privacy & Security > Local Network**, and switch on sonostune (or your terminal app).
 4. **Type the address.** The Sonos app shows it under **Settings > System > About My System**, something like `192.168.1.20`. Type it in the window, or run `sonostune use 192.168.1.20`.
 
+### Try it without a speaker
+
+No speaker yet, or you want a screenshot? **Try it without a speaker** on the "nothing found" screen opens the window on a made-up one, and `sonostune --demo` does the same from the command line.
+
+- **Nothing leaves your computer.** The demo never searches the network and never sends anything. A real speaker is never touched.
+- **Nothing is saved.** Changes live in memory and are gone when you close the window or the command ends. Your settings folder stays as it is.
+- **It says so.** The window shows a DEMO line on every screen, and every command prints one.
+- **What is in it.** A soundbar called Demo room with a sub, playing a made-up song from a made-up queue of four (the position moves, and pause, resume, next, previous and seek work). It has no surround speakers, so nothing for them is shown. Volume, EQ, the switches, profiles, undo, `now` and `measure` work, and `sonostune --demo tv` switches to the TV input. In the window you can also play from the queue, take songs out and move them. `measure` shows a made-up result, marked as one: nothing plays and no microphone is used. Playing files, favourites, music servers, groups and the rest say they are not in the demo.
+- **Each command starts fresh.** Every `sonostune --demo ...` run starts from the same made-up speaker, because nothing is kept between runs. A change, an undo step or a saved profile is gone when the command ends. To try anything that needs memory across steps (change, then `undo`, or save a profile, then use it), open the window with `sonostune --demo`: it keeps its changes until you close it.
+- **One room.** `--room` is ignored in the demo, and it says so.
+
+```sh
+sonostune --demo status
+sonostune --demo sub 5
+sonostune --demo measure
+```
+
+To leave the demo, close the window. Start sonostune again without `--demo` for your own speaker.
+
 ---
 
 ### If the speaker is found but sonostune says UPnP is off
@@ -504,14 +523,15 @@ sonostune alarm                                  list every alarm, in every room
 sonostune alarm add 07:30                        a new alarm in this room, once
 sonostune alarm add 07:30 --days weekdays        also daily, weekends, once, or days like mon,wed,fri
 sonostune alarm add 6:45 --volume 15             volume 1 to 100 (20 if you leave it out)
+sonostune alarm add 7:00 --play "Morning radio"  wake up to a Sonos favourite, by its name or its number (see sonostune favourites)
 sonostune alarm on 14                            turn alarm 14 on (the number is in the list)
 sonostune alarm off 14
 sonostune alarm remove 14
 ```
 
-A new alarm plays **the Sonos chime** and rings for up to an hour. To stop it, pause the speaker or run `sonostune pause`. We don't pick music or streaming services: make an alarm with a playlist in the Sonos app, then turn it on and off here. Turning an alarm on or off changes nothing else about it, so its music, volume and schedule stay as the app set them. Alarms in other rooms are listed with the room's name.
+A new alarm plays **the Sonos chime** unless you pick a favourite with `--play` (see `sonostune favourites`). Want a playlist or a web radio link? Make a favourite of it in the Sonos app first, then use that favourite: alarms only take favourites, because the speaker describes a favourite in exactly the way an alarm needs. The alarm is stored on the speaker with the favourite as the speaker listed it, so the Sonos app shows it with that favourite and the speaker plays it. We look the favourite up when you make the alarm: one that is gone, or that matches more than one name, is said before anything is made. If a favourite is removed later, the alarm keeps working as long as the speaker can still play what it points at. A favourite from a streaming service plays only while that service is signed in on the speaker; we never sign in anywhere. What the speaker keeps with a favourite can include details of your music account. They go to the speaker as they came and are never shown, logged or saved by us: the alarm list shows the name only. An alarm rings for up to an hour. To stop it, pause the speaker or run `sonostune pause`. Turning an alarm on or off changes nothing else about it, so its music, volume and schedule stay as the app set them. Alarms in other rooms are listed with the room's name.
 
-Times are the speaker's own clock, in the 24-hour format (`07:30`). We never convert them with this computer's clock, so an alarm rings at the time you see even when the speaker is in another time zone. In the window, the **alarms** section lists them with an on/off button, **remove** (it asks once more) and a row to add one.
+Times are the speaker's own clock, in the 24-hour format (`07:30`). We never convert them with this computer's clock, so an alarm rings at the time you see even when the speaker is in another time zone. In the window, the **alarms** section lists them with an on/off button, **remove** (it asks once more) and a row to add one. When the speaker has favourites, the row also has a menu to pick what plays: the chime or one of the favourites (nothing else is offered). The menu follows the speaker's list, which is read again every 15 seconds, and hovering shows a long title in full.
 
 If we can't read an alarm (it has no number), the list says how many and points you to the Sonos app.
 
@@ -755,6 +775,8 @@ sonostune --json volume | jq .value
 {"version":1,"ok":true,"message":"volume -> 20"}
 ```
 
+With `--demo` every answer also has `"demo": true`, right after the version, so a script can never take it for a real speaker.
+
 `pause --all` and `resume --all` answer with `ok`, `message` and one list per outcome: `paused`, `resumed`, `left` (each `{"room": ..., "reason": "tv"}` or `"no_pause"`), `forgotten` (rooms someone changed since, so they were not started) and `failed` (a sentence each). `ok` is false and the exit code is 1 when `failed` is not empty. Rooms in `left` are not failures:
 
 ```json
@@ -927,7 +949,7 @@ $ sonostune --json compare
 - **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).
 - **Group volume.** `volume` sets the whole group and keeps the balance; `--room-only` and `--level-all` change one room or put every room at the same level; the window has a slider for the group, one for each room and a **same level for every room** button; undo puts every room back ([#83](https://github.com/nijkampr/sonostune/issues/83)).
 - **Playing in a group.** A file, a folder, a favourite or a queue sent to a room that plays together with others goes to the room that leads the group, so nobody is taken out of the group. We say what plays and where: "Playing song.flac in Living Room and Kitchen." The pause, next and seek buttons, and the track shown, also work from a room that plays together with another: they go to the room that leads ([#59](https://github.com/nijkampr/sonostune/issues/59)).
-- **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
+- **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime, or a Sonos favourite you pick ([#133](https://github.com/nijkampr/sonostune/issues/133)).
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
 - **Web radio and audio links.** `play` takes an `http://` or `https://` link to a radio stream, a playlist (`.m3u`, `.m3u8`, `.pls`) or an audio file, in the command line and the window ([#48](https://github.com/nijkampr/sonostune/issues/48)).
 - **A stream of changes for scripts.** `sonostune events --json` prints a line for each change of volume, mute, play state, track, source, group and TV audio format, from the same live updates the window uses ([#143](https://github.com/nijkampr/sonostune/issues/143)). See [A stream of changes](#a-stream-of-changes).

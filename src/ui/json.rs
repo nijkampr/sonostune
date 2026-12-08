@@ -1511,7 +1511,7 @@ mod tests {
     fn alarms_name_the_room_and_the_time_is_the_speakers_own_clock() {
         let sp = FakeSpeaker::new();
         assert_eq!(alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player()), r#"{"version":1,"alarms":[],"unreadable":0}"#);
-        alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, 20).unwrap();
+        alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, 20, None).unwrap();
         sp.set_rooms(&[("RINCON_K", "Kitchen")]);
         sp.put_alarm(Alarm { id: "5".into(), enabled: false, ..Alarm::new(TimeOfDay { hour: 6, minute: 0 }, &Recurrence::Daily, "RINCON_K", 30) });
         sp.set_unreadable(2);
@@ -1524,6 +1524,24 @@ mod tests {
                 r#"],"unreadable":2}"#
             )
         );
+    }
+
+    #[test]
+    fn an_alarm_with_music_shows_its_name_and_nothing_the_speaker_keeps_with_it() {
+        let sp = FakeSpeaker::new();
+        let secret = "SA_RINCON9999_X_#Svc9999-0-Token";
+        let p = crate::domain::alarm::Program::from_entry(&crate::domain::library::Entry {
+            title: "Morning radio".into(),
+            uri: format!("x-sonosapi-stream:s1?sid=254&sn={secret}"),
+            meta: format!("<DIDL-Lite><item><dc:title>Morning radio</dc:title><desc id=\"cdudn\">{secret}</desc></item></DIDL-Lite>"),
+            ..Default::default()
+        });
+        let said = alarms::add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Daily, 20, Some(&p)).unwrap();
+        let out = alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player());
+        assert!(out.contains(r#""plays":"Morning radio""#), "{out}");
+        for text in [out, said] {
+            assert!(!text.contains(secret) && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
+        }
     }
 
     #[test]
