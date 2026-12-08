@@ -937,6 +937,14 @@ control-partly = xx: { $partly }: { $failed }. { $then }
 
 # { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
 volume-at-key-limit = xx: volume stays at { $limit }, the most the volume keys may take it to
+# Said by the media notification's volume keys when the file that holds the limit for the keys can't be read. Nothing was changed.
+keys-limit-unreadable = xx: The volume limit could not be read, so the volume keys changed nothing. Open sonostune, then switch the limit off or set it again.
+# Said by the media notification and the volume keys when another speaker answers at the address of the one you picked.
+player-unit-changed = xx: Another speaker answers at this address now, so nothing was sent. Open sonostune and pick your speaker again.
+# Said by the media notification and the volume keys when the window has not picked a speaker yet (for example after an update).
+player-unit-unknown = xx: The player does not know which speaker is yours yet, so nothing was sent. Open sonostune once and pick your speaker.
+# Said by the volume keys outside the window when the speaker is not playing any more. The keys are the phone's own again.
+keys-not-playing = xx: The speaker is not playing, so the volume keys changed nothing. They are the phone's own again.
 volume-still-moving = xx: The volume is still being set. Wait a moment and try again.
 volume-restarted = xx: Volume changes hit a problem and were started again. Try once more.
 volume-stopped = xx: Volume changes stopped working. Close the window and open it again.
@@ -2817,6 +2825,84 @@ window-clock-apply-now = xx: Apply now
 window-clock-skip = xx: Skip
 window-clock-over = xx: Its time is over.
 window-clock-dismiss = xx: Got it
+
+## Sharing a profile as a text (src/domain/share.rs, src/app/share.rs)
+
+share-not-ours = xx: That text isn't a sonostune profile. Copy the whole text that starts with sonostune1: and try again.
+share-newer = xx: That profile was made by a newer sonostune. Update sonostune, then try again.
+share-too-long = xx: That text is too long to be a profile. Copy just the profile text, from sonostune1: to the end, and try again.
+share-damaged = xx: That profile text is damaged or cut short. Ask for it again and copy all of it, then try again.
+share-empty = xx: That profile has no sound settings in it. Ask for a new copy and try again.
+# { $name } is the name of a profile.
+share-nothing-to-share = xx: There is nothing in '{ $name }' to share.
+share-needs-name = xx: That profile has no name sonostune can use. Give it one and import it again (with --name on the command line, or the name box in the window).
+share-name-taken = xx: You already have a profile called '{ $name }'. Import it again under another name (with --name on the command line, or the name box in the window).
+share-imported = xx: Saved '{ $name }'. It sets { $sets }. Apply it with: sonostune profile { $name }
+# { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list).
+share-imported-skipped = xx: Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: sonostune profile { $name }
+share-imported-unchecked = xx: Saved '{ $name }'. It sets { $sets }. The room couldn't be checked, so it's not known what it leaves out. Settings a speaker doesn't have are skipped when you apply it. Apply it with: sonostune profile { $name }
+# { $room } is the room that was typed.
+share-imported-no-room = xx: Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Check the name with: sonostune rooms. Apply it with: sonostune profile { $name }
+share-imported-nothing = xx: Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
+
+window-share-title = xx: share a profile (copies its text)
+window-share-tip = xx: Copy this profile as a text you can send to someone
+# { $name } is the name of a profile.
+window-share-copied = xx: Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
+window-share-paste-hint = xx: paste a shared profile
+window-share-name-hint = xx: name (if you want another)
+window-share-import = xx: import
+
+## Pausing every room, and starting them again
+
+# { $rooms } is a list of room names, for example "Kitchen and Den".
+everywhere-paused = xx: Paused { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-tv-left = xx: Left alone, because a TV can't be paused: { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-no-pause-left = xx: Left alone, because what plays there can't be paused: { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-resumed = xx: Playing again on { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-changed = xx: Left alone because someone started or changed it since: { $rooms }.
+
+everywhere-nothing = xx: Nothing is playing, so there is nothing to pause.
+
+# { $command } is a command to type.
+everywhere-resume-nothing = xx: I haven't paused anything, so there is nothing to resume. Run { $command } first.
+
+# { $room } is a room name.
+everywhere-cant-reach = xx: Couldn't reach { $room }, so it may still be playing. Check that it is on and on the same network, then try again.
+
+# { $room } is a room name.
+everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. Check that it is on and on the same network, then run the same command again.
+
+# { $room } is a room name. { $why } is what the speaker said, in words.
+everywhere-room-failed = xx: { $room }: { $why }
+
+# { $why } is a short reason from the computer.
+everywhere-cant-remember = xx: Paused, but couldn't keep a note of which rooms, so resume won't know them ({ $why }). Start those rooms again from the Sonos app or the window.
+
+# { $why } is a short reason from the computer.
+everywhere-cant-forget = xx: Started again, but couldn't update the note of paused rooms ({ $why }). Running resume again is safe: rooms that already play are left alone.
+
+everywhere-some-failed = xx: Not every room was paused. Check the rooms named above, then run it again.
+
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-paused-cant-read = xx: can't read { $file } ({ $why }). Resume can't tell which rooms were paused. Delete that file, then start those rooms from the Sonos app or the window.
+
+window-pause-everywhere = xx: Pause everywhere
+window-pause-everywhere-tip = xx: Pauses every room that is playing. Rooms that play the TV are left alone.
+window-resume-everywhere = xx: Resume what I paused
+window-resume-everywhere-tip = xx: Starts again the rooms that Pause everywhere paused. A room you started or changed since is left alone.
+
+everywhere-some-failed-resume = xx: Not every room was started again. Check the rooms named above, then run it again.
+
+cli-all-and-room = xx: --all means every room, so it can't be used with --room. Leave one of them out.
 
 ## Why a speaker that plays Atmos is not getting it (src/app/atmos.rs)
 ## Each line is one sentence. The causes are things to check, in the order people usually find them.

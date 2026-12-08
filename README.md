@@ -13,7 +13,7 @@ What it does:
   - Trueplay on or off
   - the volume the speaker jumps to when the TV turns on
 - **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step. A volume change to a group of rooms keeps how loud every room was, and undo puts them all back.
-- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
+- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now. A profile can be shared as a short text (see "Sharing a profile").
 - **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this. On a speaker that plays Atmos, when the TV sends something lesser, the window says why in one line and lists what to check (the TV's sound output setting, the HDMI port and cable, the app, the content), and `sonostune status --why` prints the same. It shows only while the speaker plays the TV. A speaker counts as an Atmos speaker when it answers a height level or is a known Atmos model (Arc, Arc SL, Arc Ultra, Beam (Gen 2), Era 300). Nothing shows when the TV already sends Atmos, for a format we don't know, or on a speaker without Atmos. `status --why` says in one sentence when it can't tell whether the speaker plays Atmos, or when the TV is not the source.
 - **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
 - **Play a file from this computer** on the speaker. It starts quickly because we serve it the way Sonos likes it.
@@ -179,12 +179,15 @@ sonostune film                a profile; also music, late and party
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
+sonostune export evening      the profile as a short text to send to someone
+sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
 
 sonostune status --why        on a speaker that plays Atmos: why the TV is not sending it
 sonostune watch               print each change of the TV audio format
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
+sonostune pause --all         pause every room that plays; resume --all starts those again
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
@@ -274,7 +277,7 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 
 ## Where your settings live
 
-One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line).
+One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line) and the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address).
 
 | System | Folder |
 |---|---|
@@ -417,6 +420,19 @@ sonostune seek 1:23      or seek 83, in seconds
 
 A button a source doesn't have is refused with a sentence that says why. The TV input has no next track, and radio can't jump to a time. Everything comes from the speaker itself. No Spotify account or key is involved. The window shows the same at the top of the room: the album art, title, artist and album, where the source comes from, and a bar for how far along the track is. It has only the buttons that source supports, and clicking the bar jumps to that time. It updates at once when the speaker changes (see [Live updates](#live-updates)). Album art is only fetched from your own network, so art that lives on the internet (some Spotify art) shows as a plain square.
 
+### Pause everywhere
+
+Leaving the house? One command pauses every room that plays, and another starts them again.
+
+```bash
+sonostune pause --all            every room that plays
+sonostune resume --all           start again only what pause --all paused
+```
+
+A group is paused once, through the room that leads it. Rooms playing the TV are left alone, because a TV can't be paused. The same goes for a room that plays a line-in. They are said in the answer, and that is not a failure. `pause --all` remembers which rooms it paused, together with a number made from the source, title, artist and album, in `paused.txt` in your settings folder. That is how a later run, even from another terminal or after a restart, knows what to start. `resume --all` starts a room only when it is still paused with the same music. A room you started, changed or grouped since is left alone and forgotten, so nothing starts that you did not mean to. A room that could not be reached is kept for the next try. A pause older than a day is not resumed. If a room could not be reached or refused, the command says which and ends with a failing exit code, so a script notices. `--all` looks at every room of the house, so it can't be combined with `--room`. `--json` has fields for what happened to each room (see [For scripts](#for-scripts-and-home-automation)).
+
+The window has **Pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **Resume what I paused** shows beside it, also when the rooms were paused from the command line.
+
 ### Live updates
 
 The window now updates at once. When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it again right away. It still checks every 10 seconds as a safety net. The first time, your Mac may ask whether sonostune may accept incoming connections. That is the speaker sending its news. Saying no is fine: the window then checks every 2 seconds like before, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
@@ -518,7 +534,24 @@ The window shows the group in the volume section: the big slider is the whole gr
 
 Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
 
-On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
+On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. With the window closed or the screen off, the keys are the media notification's job (see "Lock screen player" in `android/README.md`): they move the speaker while it plays, and keep to the same limit.
+
+On Android the test build also shows a media notification with the song and the play, next and previous buttons, on the lock screen too. **Privacy:** the song, the artist and the room name are readable on the lock screen without unlocking the phone, and so are the buttons. Anyone holding the phone can pause, skip or change the volume. To get rid of it, switch notifications off for sonostune in the phone's settings. **Hide player** only hides it until you open the app again. The notification, and the volume keys for the speaker, need the notification permission: the app asks when you first pick a speaker, and says why. If you say **Not now**, or say no in Android's own box, it asks once more the next time you open the app, and then not again. Without it there is no lock screen player and the volume keys stay the phone's own. The keys are the speaker's only while it plays. **Battery:** while the speaker plays and the screen is on, the phone asks it one small question every 15 seconds. With the screen off it asks once every 5 minutes, and a button press or a volume key is one request. Nothing stays awake in between, and the notification goes away after 15 minutes without music or when you press **Hide player**. A Play key that comes from a headset, a car or a Bluetooth connect only resumes the speaker if you used the app or a notification button in the last 5 minutes. On Android 8 (the oldest we build for) the lock screen's Play button cannot be told from a headset's, so it is held back the same way; the notification's own buttons always work there. This is an estimate from how often it asks, not a measurement on a phone.
+
+## Sharing a profile
+
+A profile can travel as a short text, for the same sound on two computers or phones, or to give a tuning to a friend with the same speakers.
+
+```
+sonostune export evening
+sonostune import sonostune1:...
+```
+
+`export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If the room you used last answers within two seconds (or the one you name with `--room`), it also says which settings the profile sets there and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). It never searches the network for this, and the whole check is given up on after two seconds: with no room that answers, it saves the profile and says the room couldn't be checked. A `--room` that matches no room you have used says so. The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
+
+In the window, the **profiles** part has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
+
+The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
 
 ## Switching profiles by itself
 
@@ -630,6 +663,12 @@ sonostune --json volume | jq .value
 {"version":1,"ok":true,"message":"volume -> 20"}
 ```
 
+`pause --all` and `resume --all` answer with `ok`, `message` and one list per outcome: `paused`, `resumed`, `left` (each `{"room": ..., "reason": "tv"}` or `"no_pause"`), `forgotten` (rooms someone changed since, so they were not started) and `failed` (a sentence each). `ok` is false and the exit code is 1 when `failed` is not empty. Rooms in `left` are not failures:
+
+```json
+{"version":1,"ok":true,"message":"Paused Kitchen.\nLeft alone, because a TV can't be paused: Den.","paused":["Kitchen"],"resumed":[],"left":[{"room":"Den","reason":"tv"}],"forgotten":[],"failed":[]}
+```
+
 In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
 
 **Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it. `code` is for your script: a short word that stays the same from one version to the next, so check it instead of reading the message.
@@ -674,6 +713,8 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
+| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:` |
+| `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
 | `library` | `servers`: a list of `number`, `name`, `address`, `id` |
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
@@ -734,6 +775,7 @@ $ sonostune --json compare
 
 - **Grouped rooms.** We won't measure a room that is grouped with other rooms unless you add `--ungroup` (or tick the box in the window), and say so ([#1](https://github.com/nijkampr/sonostune/issues/1)). The room leaves its group for the measurement and the group is put back afterwards ([#29](https://github.com/nijkampr/sonostune/issues/29)).
 - **Folders and playlists.** `play` takes a folder or an `.m3u` / `.m3u8` file, with `--shuffle`, in the command line and the window ([#2](https://github.com/nijkampr/sonostune/issues/2)).
+- **Pause everywhere.** `pause --all` and `resume --all`, and a button in the window ([#136](https://github.com/nijkampr/sonostune/issues/136)).
 - **Now playing and controls.** The command line and the window both show what plays and have the buttons: `now`, `pause`, `resume`, `next`, `previous` and `seek` ([#4](https://github.com/nijkampr/sonostune/issues/4)).
 - **Compare two measurements.** `sonostune compare` and a picker in the window show what changed between two saved measurements, for example before and after you move the sofa ([#20](https://github.com/nijkampr/sonostune/issues/20)).
 - **Group and ungroup rooms.** `group` and `ungroup` on the command line and in the window ([#21](https://github.com/nijkampr/sonostune/issues/21)).

@@ -2,8 +2,15 @@
     <string name="app_name">sonostune</string>
     <string name="player_channel">What is playing</string>
     <string name="player_pause">Pause</string>
-    <string name="player_refresh">Refresh</string>
-    <string name="player_stop">Stop</string>
+    <string name="player_play">Play</string>
+    <string name="player_next">Next</string>
+    <string name="player_previous">Previous</string>
+    <string name="player_stop">Hide player</string>
+    <string name="notifications_title">Show the player on your lock screen?</string>
+    <string name="notifications_reason">The lock screen player shows the song with play, next and previous, and the volume keys on your phone move the speaker while it plays, also with the screen off. Both come with notifications, and Android needs your OK to show them. Without it, there is no lock screen player and the volume keys stay the phone\'s own. The app itself works as before.</string>
+    <string name="notifications_allow">Allow</string>
+    <string name="notifications_no">Not now</string>
+    <string name="notifications_declined">No lock screen player and no volume keys for the speaker. You can switch notifications on for sonostune in the phone\'s settings.</string>
     <!-- The home screen widget and the quick settings tile (#40). Fixed labels only: every other word comes from the Rust library. -->
     <string name="widget_label">sonostune room</string>
     <string name="widget_description">Play, pause and volume for the room you used last.</string>
