@@ -351,3 +351,5 @@ The share menu's entry is `ShareActivity`: no window, no Rust, no network. It ha
 - A start that Android brings back from the recent apps, or a window made again by the system, does not offer the share a second time.
 
 [#41]: https://github.com/nijkampr/sonostune/issues/41
+
+`MainActivity` is `singleTask`: any start of it, also an explicit one from another app, reaches the open window through `onNewIntent`. Without it the android-e2e run showed a second instance that hung loading the library (one event loop per process).

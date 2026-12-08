@@ -35,8 +35,11 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.AppCompat.NoActionBar">
 
+        <!-- singleTask: one window per process (winit allows one event loop). An explicit start of this activity from another app, or from the
+             share entry, must reach the open window (onNewIntent) and never make a second one, which would hang loading the library again. -->
         <activity
             android:name=".MainActivity"
+            android:launchMode="singleTask"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|layoutDirection|colorMode|grammaticalGender|fontWeightAdjustment|screenSize|smallestScreenSize"
             android:exported="true">
             <meta-data
