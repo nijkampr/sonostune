@@ -6,33 +6,96 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 import android.view.View;
 import android.widget.RemoteViews;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * The home screen widget for the favourite room (the room last used): its name, what plays, play and pause, and one step
- * louder or quieter. When the room plays the TV it also has night sound and speech enhancement. A tap goes to
- * {@link PlayerService}, a foreground service in its own process, so it works with the window closed. The widget never
+ * louder or quieter. When the room plays the TV it also has night sound and speech enhancement. A tap is a broadcast to this
+ * receiver, which runs in the player's process, so it works with the window closed and posts no notification. The widget never
  * refreshes on a timer (no network call while the phone idles): it reads when it is added and after every tap. Tap the text under the name to read again, and the name to open the app.
  */
 public class FavouriteWidget extends AppWidgetProvider {
+    /** A tap: the command for the favourite room is in {@link #EXTRA_COMMAND}. */
+    static final String ACTION_TAP = "nl.itsrene.tune.FAVOURITE";
+    static final String EXTRA_COMMAND = "command";
+    /** Like {@link ClockReceiver}: a broadcast that takes too long is cut off, so the system is told it is done by then at the latest. */
+    private static final long LIMIT_MS = 9_000;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        if (intent != null && ACTION_TAP.equals(intent.getAction())) {
+            final Context app = context.getApplicationContext();
+            final String word = intent.getStringExtra(EXTRA_COMMAND) == null ? "now" : intent.getStringExtra(EXTRA_COMMAND);
+            guarded(app, () -> Favourite.act(app, word));
+            return;
+        }
+        super.onReceive(context, intent);
+    }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         final Context app = context.getApplicationContext();
         show(app, null);
+        guarded(app, () -> Favourite.refresh(app));
+    }
+
+    /**
+     * Run {@code job} on the worker and tell the system when it is done, or after {@link #LIMIT_MS} at the latest. A job that is cut
+     * off this way shows that the speaker did not answer, unless the job has drawn its own answer by then. A job that had not started
+     * when the limit passed never starts (a tap must not press a button the person was told did not work). If a job that is running
+     * ends later, its own answer is drawn then.
+     */
+    private void guarded(final Context app, final Supplier<FavouriteStatus> job) {
         final PendingResult pending = goAsync();
+        final AtomicBoolean finished = new AtomicBoolean();
+        // one lock for the two sides, so "answered" and "gave up" cannot both be decided
+        final Object decision = new Object();
+        final boolean[] state = new boolean[2]; // [0] drawn an answer, [1] gave up
+        final Runnable finish = () -> {
+            if (finished.compareAndSet(false, true)) {
+                pending.finish();
+            }
+        };
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            synchronized (decision) {
+                if (!state[0]) {
+                    state[1] = true;
+                    Log.w("sonostune", "widget: the speaker did not answer in time");
+                    show(app, FavouriteStatus.timedOut());
+                }
+            }
+            finish.run();
+        }, LIMIT_MS);
         WORKER.execute(() -> {
             try {
-                show(app, Favourite.refresh(app));
-            } catch (Throwable t) {
-                show(app, FavouriteStatus.unreadable());
+                synchronized (decision) {
+                    if (state[1]) {
+                        return;
+                    }
+                }
+                FavouriteStatus answer;
+                try {
+                    answer = job.get();
+                } catch (Throwable t) {
+                    // a panic in the Rust library arrives here as an exception: say so, and keep the app alive
+                    answer = FavouriteStatus.unreadable();
+                }
+                synchronized (decision) {
+                    state[0] = true;
+                    show(app, answer);
+                }
             } finally {
-                pending.finish();
+                finish.run();
             }
         });
     }
@@ -77,10 +140,10 @@ public class FavouriteWidget extends AppWidgetProvider {
         return PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    /** A tap: start the player service with one command. A widget tap may start a foreground service. */
+    /** A tap: a broadcast to this receiver with one command. Not exported, so no other app can press the buttons. */
     private static PendingIntent tap(Context context, String command) {
-        Intent intent = new Intent(context, PlayerService.class).setAction(PlayerService.ACTION_FAVOURITE).putExtra(PlayerService.EXTRA_COMMAND, command);
+        Intent intent = new Intent(context, FavouriteWidget.class).setAction(ACTION_TAP).putExtra(EXTRA_COMMAND, command);
         // the extras do not tell two pending intents apart, so each command has its own request code
-        return PendingIntent.getForegroundService(context, command.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return PendingIntent.getBroadcast(context, command.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 }

@@ -319,10 +319,10 @@ echo "PASSED: the app stayed quiet when its window closed and opened again"
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
 # window writes when a room is picked: address, id and room name, tab separated. Then press the widget's buttons the way
-# the widget does (the player service's FAVOURITE action) and the tile the way the quick settings panel does.
+# the widget does (a FAVOURITE broadcast to the widget's receiver) and the tile the way the quick settings panel does.
 fake_count() { grep -c -- "$1" "$FAKE_LOG" 2>/dev/null; }
 adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune; printf \"$ADDRESS\tRINCON_FAKE01400\tFake Room\n\" > files/sonostune/speaker'" || fail "could not keep the fake as the room last used"
-widget() { adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.FAVOURITE --es command "$1" || fail "the service did not take the widget's $1"; }
+widget() { adb shell am broadcast -n "$PKG/nl.itsrene.tune.FavouriteWidget" -a nl.itsrene.tune.FAVOURITE --es command "$1" || fail "the widget's receiver did not take the widget's $1"; }
 # step 4b left the fake playing: pause it with the notification's button, so the widget's play button has something to start
 paused_before=$(fake_count 'TransportState=PAUSED_PLAYBACK')
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"

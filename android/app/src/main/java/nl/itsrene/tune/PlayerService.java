@@ -46,9 +46,6 @@ public class PlayerService extends Service {
     static final String EXTRA_ADDRESS = "address";
     /** The speaker's unit id, from the window: an address that now answers as another unit is refused. */
     static final String EXTRA_UNIT = "unit";
-    /** The widget's buttons (#40): one command for the favourite room, in {@link #EXTRA_COMMAND}. */
-    static final String ACTION_FAVOURITE = "nl.itsrene.tune.FAVOURITE";
-    static final String EXTRA_COMMAND = "command";
     static final String ACTION_PAUSE = "nl.itsrene.tune.PAUSE";
     static final String ACTION_PLAY = "nl.itsrene.tune.PLAY";
     static final String ACTION_VOLUME = "nl.itsrene.tune.VOLUME";
@@ -69,7 +66,7 @@ public class PlayerService extends Service {
     /** Guards `destroyed`, `current`, `next`, the session and the notification, so nothing is posted after the service is gone. */
     private final Object lock = new Object();
     private boolean destroyed;
-    private NowStatus current = new NowStatus("", "sonostune", "Asking the speaker...", false, false);
+    private NowStatus current = NowStatus.asking();
     private ScheduledFuture<?> next;
     /** When the ask that is waiting runs (on {@link SystemClock#elapsedRealtime}), or -1 when none is waiting. */
     private long nextAt = -1;
@@ -199,12 +196,6 @@ public class PlayerService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
-        if (ACTION_FAVOURITE.equals(action)) {
-            // a start like any other: a Hide player waiting to end the service must not end it under this tap, and a tap after
-            // Hide player (the service is still ending) is only for the tap, so it ends itself and leaves no notification behind
-            lastStartId = startId;
-            return favourite(intent.getStringExtra(EXTRA_COMMAND), startId);
-        }
         String given = intent == null ? null : intent.getStringExtra(EXTRA_ADDRESS);
         // only an address on the home network is used
         String valid = LocalAddress.clean(given);
@@ -300,7 +291,13 @@ public class PlayerService extends Service {
         }
     }
 
-    /** Names this service as the media button receiver, with the speaker it is for (the system fills the key in). */
+    /**
+     * Names this service as the media button receiver, with the speaker it is for (the system fills the key in).
+     * It has to be mutable: since Android 12 the system adds the key event to it by filling it in, and an immutable one gets no key.
+     * Only the system holds this pending intent (it is kept by the media session service), so no other app can fill in other extras.
+     * Even so the address and unit in it are never trusted over the service's own: {@link PlayerRules#takesSpeakerFromIntent} reads them
+     * only when the service has no speaker, only to read, and the address must be on the home network ({@link LocalAddress#clean}).
+     */
     private PendingIntent mediaButtonIntent() {
         Intent intent = new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, PlayerService.class).putExtra(EXTRA_ADDRESS, address).putExtra(EXTRA_UNIT, unit);
         return PendingIntent.getForegroundService(this, 0, intent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -414,34 +411,6 @@ public class PlayerService extends Service {
             show(NowStatus.unreadable());
         }
         afterAnswer();
-    }
-
-    /**
-     * A tap on the widget: press one button for the favourite room and draw the widget again. Android wants the notification
-     * within seconds of the start, so it is posted first. When the notification was not already running (the window did not start
-     * this service), the service ends when the tap is done.
-     */
-    private int favourite(String command, int startId) {
-        final boolean onlyForTheTap;
-        synchronized (lock) {
-            onlyForTheTap = address.isEmpty() || stopping;
-        }
-        ServiceCompat.startForeground(this, NOTIFICATION, build(current), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        final Context app = getApplicationContext();
-        final String word = command == null ? "now" : command;
-        worker.execute(() -> {
-            try {
-                FavouriteWidget.show(app, Favourite.act(app, word));
-            } catch (Throwable t) {
-                // a panic in the Rust library arrives here as an exception: say so, and keep the app alive
-                FavouriteWidget.show(app, FavouriteStatus.unreadable());
-            } finally {
-                if (onlyForTheTap) {
-                    stopSelf(startId);
-                }
-            }
-        });
-        return START_NOT_STICKY;
     }
 
     private void work(String address, String action) {

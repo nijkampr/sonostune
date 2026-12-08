@@ -85,6 +85,6 @@ public class NowStatusTest {
     public void noAddressSaysWhatToDo() {
         NowStatus s = NowStatus.noAddress();
         assertTrue(s.failed);
-        assertTrue(s.text.contains("address"));
+        assertTrue("it says what to do, with no address to type", s.text.contains("pick a speaker") && !s.text.contains("address"));
     }
 }

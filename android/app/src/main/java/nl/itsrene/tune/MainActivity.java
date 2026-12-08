@@ -201,7 +201,13 @@ public class MainActivity extends GameActivity {
         if (direction != 0) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 // a key held down repeats: every repeat is a press, and the Rust side folds them into one change
-                tookVolumeKey = Bridge.volumeKey(direction);
+                try {
+                    tookVolumeKey = Bridge.volumeKey(direction);
+                } catch (RuntimeException e) {
+                    // a panic in the Rust side arrives as an exception: the key stays the phone's own
+                    Log.w("sonostune", "the volume key failed", e);
+                    tookVolumeKey = false;
+                }
                 if (tookVolumeKey) {
                     return true;
                 }

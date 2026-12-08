@@ -54,6 +54,11 @@ final class FavouriteStatus {
         return problem(NowStatus.unreadable(), null);
     }
 
+    /** The speaker did not answer in time: a tap reads again. */
+    static FavouriteStatus timedOut() {
+        return problem(NowStatus.timedOut(), null);
+    }
+
     /** The home network is not allowed (Android 17 and newer): only the app can fix it, so a tap opens it. */
     static FavouriteStatus noLocalNetwork() {
         NowStatus n = NowStatus.noLocalNetwork();

@@ -7,6 +7,9 @@ import org.json.JSONObject;
  * `pause --json`, or an error). No Android classes in here, so a plain JVM test can run it.
  */
 final class NowStatus {
+    /** The words for a state the library gave none for. {@code App} sets them from strings.xml when the process starts. */
+    static volatile NowTexts texts = NowTexts.ENGLISH;
+
     /** The room's name, or "" when the answer has none. */
     final String room;
     /** The first line: the track, or the room when the speaker gave no track. */
@@ -51,12 +54,12 @@ final class NowStatus {
 
     /** No speaker address yet, so there is nothing to ask. */
     static NowStatus noAddress() {
-        return new NowStatus("", "No speaker yet", "Open sonostune with the speaker's address to start.", false, true);
+        return new NowStatus("", texts.noAddressTitle, texts.noAddressText, false, true);
     }
 
     /** Android keeps the app off the home network until the person allows it (Android 17 and newer), so nothing can be asked. */
     static NowStatus noLocalNetwork() {
-        return new NowStatus("", "Can't reach your speakers", "Allow Nearby devices (local network) for sonostune in the phone's settings, then open sonostune.", false, true);
+        return new NowStatus("", texts.noNetworkTitle, texts.noNetworkText, false, true);
     }
 
     static NowStatus fromJson(String json) {
@@ -67,16 +70,16 @@ final class NowStatus {
             JSONObject o = new JSONObject(json);
             JSONObject error = o.optJSONObject("error");
             if (error != null) {
-                return new NowStatus("", text(error, "message", "Something went wrong."), text(error, "what_to_do", "Try again."), false, true);
+                return new NowStatus("", text(error, "message", texts.errorFallback), text(error, "what_to_do", texts.errorTodoFallback), false, true);
             }
             if (o.optBoolean("ok", false)) {
-                return new NowStatus("", text(o, "message", "Done."), "", false, false);
+                return new NowStatus("", text(o, "message", texts.done), "", false, false);
             }
             String room = text(o, "room", "");
             String state = text(o, "state", "");
             String track = text(o, "title", "");
             String artist = text(o, "artist", "");
-            String title = track.isEmpty() ? (room.isEmpty() ? "Nothing to show" : room) : track;
+            String title = track.isEmpty() ? (room.isEmpty() ? texts.nothing : room) : track;
             String second = artist.isEmpty() ? state : (state.isEmpty() ? artist : artist + ", " + state);
             JSONObject controls = o.optJSONObject("controls");
             boolean canPause = controls != null && controls.optBoolean("pause", false);
@@ -90,7 +93,17 @@ final class NowStatus {
 
     /** The answer could not be read, or the call failed unexpectedly. */
     static NowStatus unreadable() {
-        return new NowStatus("", "Couldn't read the speaker's answer", "Press Refresh. If it keeps happening, update sonostune.", false, true);
+        return new NowStatus("", texts.unreadableTitle, texts.unreadableText, false, true);
+    }
+
+    /** The speaker did not answer in time. */
+    static NowStatus timedOut() {
+        return new NowStatus("", texts.timedOutTitle, texts.timedOutText, false, true);
+    }
+
+    /** Before the first answer. */
+    static NowStatus asking() {
+        return new NowStatus("", texts.appName, texts.asking, false, false);
     }
 
     /** A string field, or the fallback when it is missing or null (the JSON says "nothing" as null). */

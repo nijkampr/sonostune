@@ -19,12 +19,14 @@ use sonostune::R;
 pub struct AndroidPhone {
     vm: JavaVM,
     bridge: Global<JClass<'static>>,
+    /// The tag writer's state, for a second: the window asks on every repaint.
+    tag_state: sonostune::app::tag::StateCache,
 }
 
 impl AndroidPhone {
     /// `bridge` is the Bridge class, from a call Java made (so its class loader is the app's).
     pub fn new(env: &mut Env, bridge: &JClass) -> jni::errors::Result<AndroidPhone> {
-        Ok(AndroidPhone { vm: env.get_java_vm()?, bridge: env.new_global_ref(bridge)? })
+        Ok(AndroidPhone { vm: env.get_java_vm()?, bridge: env.new_global_ref(bridge)?, tag_state: sonostune::app::tag::StateCache::new() })
     }
 
     /// Run `call` on this thread, attached to Java. A Java exception is cleared and logged, not left pending.
@@ -167,6 +169,7 @@ impl sonostune::app::incoming::Files for AndroidPhone {
 
 impl sonostune::app::tag::Phone for AndroidPhone {
     fn write(&self, link: &str) {
+        self.tag_state.clear();
         self.call("write a tag", |env, bridge| {
             let link = JObject::from(JString::from_str(env, link)?);
             env.call_static_method(bridge, jni_str!("writeTag"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&link)]).map(|_| ())
@@ -175,10 +178,11 @@ impl sonostune::app::tag::Phone for AndroidPhone {
 
     fn state(&self) -> i32 {
         // a phone that can't say has no tag writer to show
-        self.call("tag writer state", |env, bridge| env.call_static_method(bridge, jni_str!("tagState"), jni_sig!("()I"), &[])?.i()).unwrap_or(7)
+        self.tag_state.get(|| self.call("tag writer state", |env, bridge| env.call_static_method(bridge, jni_str!("tagState"), jni_sig!("()I"), &[])?.i()).unwrap_or(7))
     }
 
     fn cancel(&self) {
+        self.tag_state.clear();
         self.call("cancel the tag writer", |env, bridge| env.call_static_method(bridge, jni_str!("cancelTag"), jni_sig!("()V"), &[]).map(|_| ()));
     }
 }
