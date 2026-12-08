@@ -30,6 +30,7 @@ use crate::app::queue::{self, Mode, QStep};
 use crate::app::queue_edit::{self, Snapshot};
 use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::{is_audio, Listing};
+use crate::app::pause_all;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
 use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
@@ -260,10 +261,18 @@ enum Cmd {
 
     /// Show what's playing: the track, where it comes from and how far in it is
     Now,
-    /// Pause what's playing
-    Pause,
-    /// Carry on playing after a pause
-    Resume,
+    /// Pause what's playing. With --all: every room that is playing (rooms playing the TV are left alone, because a TV can't be paused)
+    Pause {
+        /// Pause every room that is playing, a group once. Remembers which, for `resume --all`
+        #[arg(long)]
+        all: bool,
+    },
+    /// Carry on playing after a pause. With --all: start again only the rooms that `pause --all` paused
+    Resume {
+        /// Start again the rooms `pause --all` paused, except any you started or changed since
+        #[arg(long)]
+        all: bool,
+    },
     /// Skip to the next track
     Next,
     /// Go back to the previous track
@@ -781,8 +790,18 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             println!();
         }
-        Cmd::Pause => do_action(room, Action::Pause)?,
-        Cmd::Resume => do_action(room, Action::Resume)?,
+        Cmd::Pause { all: true } => {
+            let report = everywhere(room, pause_all::Which::Pause)?;
+            println!("{}", report.text());
+            report_ok(&report)?
+        }
+        Cmd::Resume { all: true } => {
+            let report = everywhere(room, pause_all::Which::Resume)?;
+            println!("{}", report.text());
+            report_ok(&report)?
+        }
+        Cmd::Pause { .. } => do_action(room, Action::Pause)?,
+        Cmd::Resume { .. } => do_action(room, Action::Resume)?,
         Cmd::Next => do_action(room, Action::Next)?,
         Cmd::Previous => do_action(room, Action::Previous)?,
         Cmd::Seek { time } => {
@@ -988,7 +1007,11 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
             Some(name) => Err(json::not_for_json(name)),
-            None => json_answer(cmd, room).map_err(|e| json::error_from(code_of(&*e), &e.to_string())),
+            None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
+                // already an answer of its own, with the fields of what happened
+                Some(s) => s.0.clone(),
+                None => json::error_from(code_of(&*e), &e.to_string()),
+            }),
         },
     };
     match out {
@@ -1082,8 +1105,10 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let sp = speaker(room)?;
             json::now(sp.player(), &playback::now(&sp, ours(&sp).as_deref())?)
         }
-        Cmd::Pause => json::ok(&act(room, Action::Pause)?),
-        Cmd::Resume => json::ok(&act(room, Action::Resume)?),
+        Cmd::Pause { all: true } => json_everywhere(room, pause_all::Which::Pause)?,
+        Cmd::Resume { all: true } => json_everywhere(room, pause_all::Which::Resume)?,
+        Cmd::Pause { .. } => json::ok(&act(room, Action::Pause)?),
+        Cmd::Resume { .. } => json::ok(&act(room, Action::Resume)?),
         Cmd::Next => json::ok(&act(room, Action::Next)?),
         Cmd::Previous => json::ok(&act(room, Action::Previous)?),
         Cmd::Seek { time } => json::ok(&act(room, Action::Seek(seek_time(&time)?))?),
@@ -1476,6 +1501,33 @@ fn seek_time(text: &str) -> R<Duration> {
 /// How our own file server's addresses start, as this speaker sees them.
 fn ours(sp: &dyn Speaker) -> Option<String> {
     LocalServer.url_prefix(&sp.player().address)
+}
+
+/// Pause or resume every room of the house.
+fn everywhere(room: Option<&str>, which: pause_all::Which) -> R<pause_all::Report> {
+    if room.is_some() {
+        return Err(msg!("cli-all-and-room").into());
+    }
+    Ok(super::everywhere::run(found_rooms()?, which))
+}
+
+/// A run where a room could not be reached or refused ends with a message and a failing exit code, so a script notices.
+fn report_ok(report: &pause_all::Report) -> R<()> {
+    match (report.any_failed(), report.resuming) {
+        (false, _) => Ok(()),
+        (true, false) => Err(msg!("everywhere-some-failed").into()),
+        (true, true) => Err(msg!("everywhere-some-failed-resume").into()),
+    }
+}
+
+/// `--json` for `pause --all` and `resume --all`: the fields of the report, and a failing exit code when a room failed.
+fn json_everywhere(room: Option<&str>, which: pause_all::Which) -> R<String> {
+    let report = everywhere(room, which)?;
+    let line = json::everywhere(&report);
+    if report.any_failed() {
+        return Err(Box::new(json::Structured(line)));
+    }
+    Ok(line)
 }
 
 fn do_action(room: Option<&str>, action: Action) -> R<()> {
@@ -2336,7 +2388,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
+            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
@@ -2955,5 +3007,22 @@ mod tests {
         assert!(!quiet.contains("> is playing") && !quiet.lines().any(|l| l.starts_with('>')), "{quiet}");
         let empty = queue_table(&Snapshot { room: "Kitchen".into(), ..Default::default() });
         assert_eq!(empty, "The queue in Kitchen is empty.\nPut songs in it with: sonostune play <folder> --queue\n");
+    }
+
+    #[test]
+    fn pause_and_resume_everywhere_parse_and_there_is_no_tv_option() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command.unwrap());
+        assert!(matches!(parse(&["pause"]).unwrap(), Cmd::Pause { all: false }));
+        assert!(matches!(parse(&["pause", "--all"]).unwrap(), Cmd::Pause { all: true }));
+        assert!(matches!(parse(&["resume", "--all"]).unwrap(), Cmd::Resume { all: true }));
+        assert!(parse(&["pause", "--all", "--tv"]).is_err(), "a TV can't be paused, so there is no option for it");
+    }
+
+    #[test]
+    fn everywhere_with_a_room_is_refused_before_anything_is_searched_for() {
+        for which in [pause_all::Which::Pause, pause_all::Which::Resume] {
+            let e = everywhere(Some("Den"), which).unwrap_err().to_string();
+            assert!(e.contains("--all") && e.contains("--room") && e.contains("Leave one of them out"), "{e}");
+        }
     }
 }
