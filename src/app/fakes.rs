@@ -1630,13 +1630,19 @@ pub struct FakeUnit {
 pub struct FakeSurvey {
     pub searched: Searched,
     pub units: Vec<FakeUnit>,
+    /// What a speaker that fails says about it, when it is not the plain "no answer". A test puts what must never be shown here.
+    pub error_text: String,
 }
 
 impl FakeSurvey {
     /// A search that finds these speakers, from one connection.
     pub fn with(units: Vec<FakeUnit>) -> Self {
         let addresses = units.iter().map(|u| u.address.clone()).collect();
-        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units }
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new() }
+    }
+
+    fn failure(&self, address: &str) -> Box<dyn std::error::Error + Send + Sync> {
+        if self.error_text.is_empty() { format!("no answer from {address}").into() } else { self.error_text.clone().into() }
     }
 }
 
@@ -1645,13 +1651,13 @@ impl Survey for FakeSurvey {
         self.searched.clone()
     }
     fn describe(&self, address: &str) -> R<Described> {
-        self.units.iter().find(|u| u.address == address).and_then(|u| u.described.clone()).ok_or_else(|| format!("no answer from {address}").into())
+        self.units.iter().find(|u| u.address == address).and_then(|u| u.described.clone()).ok_or_else(|| self.failure(address))
     }
     fn pairing(&self, address: &str, _unit: &str) -> R<crate::domain::check::Pairing> {
         match self.units.iter().find(|u| u.address == address).map(|u| &u.pairing) {
             Some(FakePairing::Answers(p)) => Ok(p.clone()),
             Some(FakePairing::UpnpOff) => Err(Box::new(super::upnp_off::UpnpOff)),
-            _ => Err(format!("no answer from {address}").into()),
+            _ => Err(self.failure(address)),
         }
     }
 }

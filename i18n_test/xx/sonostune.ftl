@@ -2484,8 +2484,10 @@ check-count = { $count ->
    *[other] xx: We see { $count } speakers.
   }
 check-none-seen = xx: We see no speakers.
-# The name shown for a speaker that answered the search but would not describe itself.
-check-room-unknown = xx: A speaker we could not read
+# The line over each speaker. { $number } is its place in the list, { $count } how many there are and { $room } its room name.
+check-speaker-named = xx: Speaker { $number } of { $count }: { $room }
+# The same for a speaker that answered the search but would not describe itself, so it has no room name.
+check-speaker-unnamed = xx: Speaker { $number } of { $count }, which we could not read
 # { $model } is the speaker's model, for example Sonos Arc.
 check-model = xx: Model: { $model }
 # { $software } is the speaker's software version.
@@ -2530,7 +2532,8 @@ check-hint-on = { "  * " }xx: Is the speaker plugged in and on?
 check-hint-network = { "  * " }xx: Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
 check-hint-mac = { "  * " }xx: On a Mac, does sonostune have permission to look around your network? This is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
 check-hint-firewall = { "  * " }xx: Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
-check-hint-address = { "  * " }xx: Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System.
+# { $command } is a command to type. Keep it exactly as it is.
+check-hint-address = { "  * " }xx: Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In a terminal, run { $command }. In the window, choose Back and type the address in the box under the problem.
 
 # The title of the window page that shows the report.
 window-check-title = xx: Check my system
@@ -2542,7 +2545,7 @@ window-check-back = xx: Back
 window-check-open = xx: Check my system
 window-check-open-tip = xx: See what sonostune can find, and copy a report to ask for help.
 # Shown when the check could not finish, for example because its thread stopped.
-window-check-failed = xx: The check did not finish. Close it and try again.
+window-check-failed = xx: The check did not finish. Choose Back, then try Check my system again.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-check-tip = xx: Not sure what is wrong? Run { $command } to see what we tried. It makes a report you can copy, with no account details or full addresses in it.

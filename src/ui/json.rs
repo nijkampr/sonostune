@@ -58,6 +58,8 @@ fn r2(x: f64) -> f64 {
 
 #[derive(Serialize)]
 struct CheckSpeaker {
+    /// Its place in the list, from 1: the label that tells speakers apart when the addresses are masked.
+    number: usize,
     room: String,
     model: Option<String>,
     software: Option<String>,
@@ -100,7 +102,9 @@ pub fn check(r: &crate::domain::check::Report) -> String {
     let speakers = r
         .speakers
         .iter()
-        .map(|s| CheckSpeaker {
+        .enumerate()
+        .map(|(i, s)| CheckSpeaker {
+            number: i + 1,
             room: text(&s.room),
             model: some(&s.model),
             software: some(&s.software),

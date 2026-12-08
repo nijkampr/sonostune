@@ -3158,6 +3158,23 @@ mod system_check {
     }
 
     #[test]
+    fn a_speaker_that_forgets_us_mid_wait_still_gets_the_goodbye() {
+        let f = Fake::start();
+        let report = thread::scope(|s| {
+            s.spawn(|| {
+                while f.live_subs() == 0 {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                f.forget_subs();
+            });
+            check(&At(f.addr.clone()), &events, Duration::from_millis(600))
+        });
+        assert_eq!(report.speakers[0].reach, Reach::No);
+        assert_eq!(f.subs("SUBSCRIBE").len(), 1);
+        assert_eq!(f.subs("UNSUBSCRIBE").len(), 1, "the goodbye is sent even when the speaker no longer knows us");
+    }
+
+    #[test]
     fn a_speaker_with_upnp_off_describes_itself_says_so_and_is_never_asked_to_subscribe() {
         let f = Fake::start();
         f.upnp_off();

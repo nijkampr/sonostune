@@ -114,6 +114,8 @@ Not sure what is wrong? Run `sonostune check`, or choose **Check my system** in 
 - whether it takes commands, and whether its UPnP setting is off
 - whether it can reach this computer. We ask the speaker to send us one notice, wait a few seconds and say goodbye. That is how live updates work too, so a firewall on this computer shows up here.
 
+Room names and model names appear as the speaker gives them, so look the report over before you post it.
+
 When nothing is found, the report says what we tried: how many network connections we searched from, whether a VPN may be on, and what to check next.
 
 **Nothing changes and nothing plays.** The check only reads. It does not try playing a file from this computer, because that makes a sound on the speaker. The report says so.
@@ -570,7 +572,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 
 | Command | What you get |
 | --- | --- |
-| `check` | `sonostune`, `system`, `speakers` (`room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) and `text` (the same report as plain text) |
+| `check` | `sonostune`, `system`, `speakers` (`number`, `room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) and `text` (the same report as plain text) |
 | `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
 | `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `transport`, `now_playing` |
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message` |

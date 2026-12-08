@@ -133,7 +133,7 @@ mod tests {
 
 We see 2 speakers.
 
-  Living Room
+  Speaker 1 of 2: Living Room
     Model: Sonos Arc Ultra
     Software version: 98.1-83231 (16.2)
     Address: 192.168.1.x
@@ -143,7 +143,7 @@ We see 2 speakers.
     Has surround speakers.
     Plays together with Kitchen and Den.
 
-  Kitchen
+  Speaker 2 of 2: Kitchen
     Model: Sonos Era 100
     Software version: 98.1-83231 (16.2)
     Address: 192.168.1.x
@@ -166,6 +166,41 @@ Playing a file from this computer was not tried, because that makes a sound on t
         let text = r.text();
         assert!(text.contains("Den 192.168.1.x (hidden) (hidden)"), "{text}");
         assert!(!text.contains("192.168.1.77") && !text.contains("RINCON") && !text.contains("5C:AA"), "{text}");
+    }
+
+    /// Everything a speaker can fill in, with a secret in each, stuck to other text the way real names are.
+    #[test]
+    fn a_secret_in_any_field_a_speaker_fills_never_gets_out() {
+        let secrets = ["192.168.1.77", "192.168.1.78", "192.168.1.79", "192.168.1.5", "192.168.1.6", "RINCON_ABC", "5C:AA:FD:1A:2B:3C", "fe80::1", TOKEN, "10.9.8.7"];
+        let group = vec!["Loft-192.168.1.5,192.168.1.6".to_string(), "Attic x_RINCON_ABC01400".to_string()];
+        let mut full = unit("192.168.1.49", "Den-192.168.1.77", "Sonos ip=192.168.1.78", FakePairing::Answers(Pairing { group, ..Pairing::default() }));
+        full.described.as_mut().unwrap().software = "98.1 mac=5C:AA:FD:1A:2B:3C ipv6=fe80::1".into();
+        // the two that fail say something with secrets in it, as a raw error from a speaker could
+        let described_fails = FakeUnit { address: "192.168.1.70:1400".into(), described: None, pairing: FakePairing::Silent };
+        let layout_fails = unit("192.168.1.71", "Attic", "Sonos One", FakePairing::Silent);
+        let mut survey = FakeSurvey::with(vec![full, described_fails, layout_fails]);
+        survey.error_text = format!("HTTP 500 from http://10.9.8.7:1400/x?token={TOKEN} unit RINCON_ABC01400");
+        let r = run(&survey, &leaky_events(), Duration::from_secs(5));
+        let (text, json, debug) = (r.text(), crate::ui::json::check(&r), format!("{r:?}"));
+        for secret in secrets.iter().copied().chain([UNIT, "AccountToken", "HTTP 500", "192.168.1.49", "192.168.1.70", "192.168.1.71"]) {
+            for (what, shown) in [("text", &text), ("JSON", &json), ("debug print", &debug)] {
+                assert!(!shown.contains(secret), "{secret} in the {what}:\n{shown}");
+            }
+        }
+        assert!(text.contains("Speaker 1 of 3: Den-192.168.1.x") && text.contains("Speaker 2 of 3, which we could not read") && text.contains("Speaker 3 of 3: Attic"), "{text}");
+        assert!(text.contains("Plays together with Loft-192.168.1.x,192.168.1.x and Attic x_(hidden)"), "{text}");
+    }
+
+    #[test]
+    fn two_rooms_with_one_name_and_speakers_we_could_not_read_are_told_apart_by_number() {
+        let silent = |a: &str| FakeUnit { address: a.into(), described: None, pairing: FakePairing::Silent };
+        let mut twin = unit("192.168.1.61", "Kitchen", "Sonos One", answers());
+        twin.described.as_mut().unwrap().unit = "OTHER".into();
+        let survey = FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers()), twin, silent("192.168.1.70"), silent("192.168.1.71")]);
+        let text = run(&survey, &leaky_events(), Duration::from_secs(5)).text();
+        for want in ["Speaker 1 of 4: Kitchen", "Speaker 2 of 4: Kitchen", "Speaker 3 of 4, which we could not read", "Speaker 4 of 4, which we could not read"] {
+            assert!(text.contains(want), "{want}:\n{text}");
+        }
     }
 
     #[test]
@@ -226,10 +261,28 @@ Playing a file from this computer was not tried, because that makes a sound on t
         let r = run(&survey, &ev, Duration::from_millis(50));
         assert_eq!(r.speakers[0].reach, Reach::Failed);
         assert!(r.text().contains("we could not check"));
-        // the speaker hangs up on us
+        // the request is turned away with a 403: nothing was taken, so there is nothing to let go of
         let ev = FakeEvents::new(Duration::from_secs(60));
         ev.upnp_off();
         assert_eq!(run(&survey, &ev, Duration::from_millis(50)).speakers[0].reach, Reach::Failed);
+        assert_eq!(ev.shutdowns(), 0);
+    }
+
+    #[test]
+    fn a_speaker_that_hangs_up_after_taking_the_subscription_still_gets_the_goodbye() {
+        let survey = FakeSurvey::with(vec![unit("192.168.1.49", "Den", "Sonos Beam", answers())]);
+        let ev = FakeEvents::new(Duration::from_secs(60));
+        let report = std::thread::scope(|s| {
+            s.spawn(|| {
+                while ev.subscribes().is_empty() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                ev.hang_up();
+            });
+            run(&survey, &ev, Duration::from_secs(30))
+        });
+        assert_eq!(report.speakers[0].reach, Reach::No, "no notice will ever come");
+        assert_eq!((ev.subscribes().len(), ev.shutdowns()), (1, 1), "and the subscription is let go of");
     }
 
     #[test]
@@ -270,7 +323,7 @@ Playing a file from this computer was not tried, because that makes a sound on t
         // a speaker that answered the search but not a question
         let survey = FakeSurvey::with(vec![FakeUnit { address: "192.168.1.99".into(), described: None, pairing: FakePairing::Silent }]);
         let text = run(&survey, &FakeEvents::new(Duration::from_secs(1)), Duration::from_millis(50)).text();
-        assert!(text.contains("We see one speaker.") && text.contains("A speaker we could not read") && text.contains("Takes commands: no."), "it is listed, with no name: {text}");
+        assert!(text.contains("We see one speaker.") && text.contains("Speaker 1 of 1, which we could not read") && text.contains("Takes commands: no."), "it is listed, with no name: {text}");
         assert!(!text.contains("What we tried"), "a speaker that answered the search is something we see: {text}");
     }
 
