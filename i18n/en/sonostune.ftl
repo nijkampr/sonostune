@@ -592,7 +592,7 @@ alarm-plays-chime = the Sonos chime
 alarm-plays-unnamed = nothing we can name
 alarm-plays-chosen = music chosen in the Sonos app
 
-# Automatic profile rules (src/domain/auto.rs). tv, music, line-in and any are words the person types: keep them as they are.
+# Automatic profile rules (src/domain/auto.rs). tv, atmos, surround, stereo, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.
 rule-trigger-unknown = '{ $text }' isn't something a rule can listen to. Use tv, atmos, surround, stereo, music, line-in or any.
 # { $text } is what was typed. 22:00-07:00 is what to type: keep that form.
@@ -605,7 +605,7 @@ rule-needs-profile = This rule has no profile. Add the name of one, like: tv 22:
 rule-needs-room = This rule has no room to join. Add the name of one, like: any 06:55-07:30 +join Kitchen
 rule-needs-rooms = This rule has no rooms to group. Add the names, separated by commas, like: any 06:55-07:30 +lead Kitchen, Office
 # +regroup is what to type. It goes with tv rules only.
-rule-regroup-tv-only = +regroup only goes with a tv rule, because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
+rule-regroup-tv-only = +regroup only goes with a tv rule (not atmos, surround or stereo), because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
 rule-regroup-last = Put +regroup at the end of the rule, like: tv Film +regroup
 # +light and +lock are what to type, and so are on and off. { $word } is +light or +lock.
 rule-switch-value = { $word } needs on or off after it, like: any 22:00-07:00 +light off

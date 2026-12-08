@@ -577,8 +577,8 @@ Rules say which profile to use when. For example: when the TV is on between 22:0
 sonostune auto add tv 22:00-07:00 Late    when the TV is on, late in the evening
 sonostune auto add tv Film                the rest of the time the TV is on
 sonostune auto add line-in Music          when the line-in plays
-sonostune auto add atmos Film              when the TV sends Dolby Atmos
-sonostune auto add stereo Music            when the TV sends plain stereo
+sonostune auto add atmos Film             when the TV sends Dolby Atmos
+sonostune auto add stereo Music           when the TV sends plain stereo
 sonostune auto add any 23:00-06:00 late   at those hours, whatever plays
 sonostune auto list                       the rules, in the order they are tried
 sonostune auto remove 2                   remove rule 2

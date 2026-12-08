@@ -62,12 +62,14 @@ impl AudioFormat {
         matches!(self.0, 84934721)
     }
 
-    /// For the rules that follow the format. Each code is listed on purpose: a number we don't know matches no rule.
+    /// For the rules that follow the format. Each code is listed on purpose: a number we don't know matches no rule
+    /// (a rule that was in charge lets go of it after the 90 seconds of grace). Multichannel PCM (84934658) is left
+    /// out: the speaker's table doesn't say how many channels it has, and it can be fewer than five.
     pub fn layout(self) -> Option<Layout> {
         match self.0 {
             59 | 61 | 63 => Some(Layout::Atmos),
             2 | 7 | 33554434 | 33554490 => Some(Layout::Stereo),
-            18 | 84934658 | 84934713 | 84934714 | 84934716 | 84934721 | 118489146 => Some(Layout::Surround),
+            18 | 84934713 | 84934714 | 84934716 | 84934721 | 118489146 => Some(Layout::Surround),
             _ => None,
         }
     }
@@ -98,7 +100,7 @@ mod tests {
         assert!(AudioFormat(59).name().to_lowercase().contains("atmos"));
         assert!(!AudioFormat(123_456).name().is_empty());
         assert!(AudioFormat(84934721).is_dts());
-        for (code, layout) in [(59, Some(Layout::Atmos)), (63, Some(Layout::Atmos)), (2, Some(Layout::Stereo)), (33554490, Some(Layout::Stereo)), (18, Some(Layout::Surround)), (84934714, Some(Layout::Surround)), (0, None), (22, None), (123_456, None)] {
+        for (code, layout) in [(59, Some(Layout::Atmos)), (63, Some(Layout::Atmos)), (2, Some(Layout::Stereo)), (33554490, Some(Layout::Stereo)), (18, Some(Layout::Surround)), (84934714, Some(Layout::Surround)), (84934658, None), (0, None), (22, None), (123_456, None)] {
             assert_eq!(AudioFormat(code).layout(), layout, "code {code}");
         }
         for not in [84934713, 84934714, 59, 0, 123_456, 84934722] {
