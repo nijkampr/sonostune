@@ -207,6 +207,7 @@ pub fn measure(
             set_volume: measurement_volume(o.vol, before.volume),
             change: o.change,
             was,
+            null: o.null,
             media: None,
             fallback: fallback.clone(),
             ours: ours.clone(),
@@ -780,7 +781,7 @@ mod tests {
         assert_eq!(store.note_count(), 0);
         // and a measurement of Trueplay in that room is still refused
         let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert!(!e.is_empty());
+        assert!(e.contains("no Trueplay tuning") && e.contains("Tune it in the Sonos app"), "{e}");
     }
 
     #[test]

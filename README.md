@@ -507,9 +507,8 @@ The room screen has the same measure button as on a computer. What differs:
 - **The microphone is asked for when you tap measure,** not before. The window first says what it is for: it listens only while a measurement runs and keeps no recording. If you say no, it says what you lose (measuring, nothing else) and asks once more if you tap again. After a second no, Android will not show the question any more, so the window shows a button to the app's page in the phone's settings. Switch the microphone on there ("While using the app").
 - **It names the microphone before any noise:** the phone's own, or a headset or USB microphone when one is plugged in. Plugging one in or out changes it, so look again before you start.
 - **Keep sonostune on the screen.** If you press Home, switch apps or the screen goes off, the noise stops and the speaker is put back, the same as the stop button. If the phone ends the app before that finishes, the next start puts the rest back.
-- **Test without a change** (next to "play the noise") plays the same noise and switches nothing. The passes should agree. The result says between which frequencies they agree well enough to trust, with this microphone and this room. A phone microphone is usually unsteady below 100 Hz or so. Nothing is saved.
+- **Test without a change** (next to "play the noise") plays the same noise and switches nothing. The passes should agree. The result says between which frequencies they agree well enough to trust, with this microphone and this room. A phone microphone can be less steady at the lowest bass. Nothing is saved.
 - **If the speaker can't reach the phone,** the message says so: a guest network, or a router setting called client isolation or AP isolation. Put the phone and the speaker on the same Wi-Fi network.
-
 
 ## A widget and a quick settings tile (Android test build)
 

@@ -319,7 +319,7 @@ Noise needs your OK each time. Write each result on [#38].
 2. Say no. Pass: the message says what you lose, and the button asks again. Say no again. Pass: the button now opens the phone's settings and the message says where to switch the microphone on.
 3. Switch it on in the settings, come back. Pass: the card shows "Microphone: ..." and "play the noise" works. Keep the volume where it is (it is capped at 40).
 4. Plug in a headset with a microphone, look again. Pass: the name changes to the headset's.
-5. Test without a change, seated where you sit. Pass: the result names a frequency, or says nothing could be trusted. Write it down with the phone model. Note if the speaker's Trueplay is the same afterwards.
+5. Test without a change, seated where you sit. Pass: the result names two frequencies, from and to, or says nothing could be trusted. Write it down with the phone model. Note if the speaker's Trueplay is the same afterwards.
 6. Measure, and press Home while the noise plays. Pass: the noise stops at once and the speaker is back at its volume, Trueplay and source as they were before.
 7. Measure, swipe the app away while the noise plays. Pass: the noise stops, and the speaker is back (if it is not, the next start puts it back).
 8. Put the phone on a guest network and measure. Pass: the message names the guest network and client isolation.

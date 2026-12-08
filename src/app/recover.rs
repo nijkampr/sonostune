@@ -471,7 +471,7 @@ mod tests {
     fn a_measurement_note_in_a_build_that_cannot_measure_says_what_the_speaker_had() {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
         assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");
