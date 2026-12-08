@@ -1408,9 +1408,9 @@ measure-only-group = xx: { $why } { $fixes }
 measure-no-start = xx: The speaker never started playing the test noise. Check that it is on and on the same network as this device, that your firewall lets sonostune share files, then try again.
 measure-cant-reach = xx: The speaker never asked for the test noise, so it can't reach this device. This often happens on a guest network, or when the router keeps devices apart from each other (look for "client isolation" or "AP isolation" in its settings). Join the same Wi-Fi network as the speaker, switch that setting off if there is one, then try again.
 measure-shown-same = xx: as it is
-# { $hz } is a number of hertz. { $db } is the largest difference between repeats over the trusted bands, in decibels.
-measure-null-trusted = xx: Nothing was changed, and the passes repeated steadily from { $hz } Hz up, within { $db } dB. In a real measurement, a change of more than that from { $hz } Hz up can be trusted. Below that, this microphone and this room are too noisy to tell. The phone may also smooth some changes out before sonostune hears them, so a small change can go unseen.
-measure-null-none = xx: The passes did not agree well enough anywhere to trust a result. Hold the phone where you sit, make the room quieter, and try again.
+# { $from } and { $to } are numbers of hertz: the ends of the trusted stretch. { $db } is the largest difference between repeats over it, in decibels.
+measure-null-trusted = xx: Nothing was changed, and the passes repeated steadily from { $from } Hz to { $to } Hz, within { $db } dB. In a real measurement, a change of more than that between those two frequencies can be trusted. Outside them, this microphone and this room are too noisy to tell. Your device may also smooth some changes out before sonostune hears them, so a small change can go unseen.
+measure-null-none = xx: The passes did not agree well enough anywhere to trust a result. Put the microphone where you sit, make the room quieter, and try again.
 
 ## Adapters: files, network, microphone, speaker, music servers and web
 
@@ -3119,6 +3119,3 @@ mic-phone-kind = xx: { $kind ->
   }
 # { $what } is the kind of microphone and { $product } the name the phone gives it.
 mic-phone-named = xx: { $what } ({ $product })
-## Leaving the screen during a measurement
-
-mic-phone-left = xx: You left the screen, so the measurement stopped and the speaker was put back the way it was.

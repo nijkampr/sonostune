@@ -170,7 +170,14 @@ pub fn measure(
     allowed.map_err(|b| b.why)?;
     // the preflight has seen that the speaker has it; reading it is what we put back
     let setting = o.change.setting;
-    let was = before.value(setting).ok_or_else(|| msg!("measure-cant-read-setting", name = setting.name()))?;
+    // A test without a change never writes the setting, so it may run where the setting can't be read (Trueplay in a room
+    // that was never tuned). The note then holds the first value as a placeholder: recovery only writes it back when
+    // the setting reads as one of the measured values, and an unreadable one never does.
+    let was = match before.value(setting) {
+        Some(v) => v,
+        None if o.null => o.change.first,
+        None => return Err(msg!("measure-cant-read-setting", name = setting.name()).into()),
+    };
     // the state above can be 30 seconds old, so ask again before any noise
     let layout = match sp.grouped_with() {
         Ok(mates) if mates.is_empty() => None,
@@ -353,10 +360,10 @@ fn nap(secs: f64, cancel: &AtomicBool) {
     }
 }
 
-/// What a test without a change says: from which frequency up a result can be trusted.
+/// What a test without a change says: between which frequencies a result can be trusted.
 pub fn null_verdict(c: &Curve) -> String {
     match c.trusted() {
-        Some(t) => msg!("measure-null-trusted", hz = format!("{:.0}", t.from_hz), db = format!("{:.1}", t.max_null_db)),
+        Some(t) => msg!("measure-null-trusted", from = format!("{:.0}", t.from_hz), to = format!("{:.0}", t.to_hz), db = format!("{:.1}", t.max_null_db)),
         None => msg!("measure-null-none"),
     }
 }
@@ -611,7 +618,7 @@ mod tests {
         assert_eq!(store.note_count(), 0);
         assert!(!c.bands.is_empty() && c.bands.iter().all(|b| b.diff_db.is_finite()), "there is something to read the answer from");
         let said = null_verdict(&c);
-        assert!(said.contains(" Hz up") || said.contains("did not agree"), "{said}");
+        assert!((said.contains(" Hz to ") && said.contains("repeated steadily")) || said.contains("did not agree"), "{said}");
     }
 
     #[test]
@@ -757,6 +764,23 @@ mod tests {
         let st = sp.state();
         assert!(preflight(&st, "Room", false, false, &Change::trueplay()).is_err(), "a measurement of Trueplay still needs a tuned room");
         assert!(preflight_null(&st, "Room", false, false).is_ok());
+    }
+
+    #[test]
+    fn a_test_without_a_change_runs_with_the_default_setting_in_a_room_that_was_never_tuned() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.trueplay = Trueplay::NotTuned;
+            s.volume = 30;
+        });
+        let c = measure(&sp, &host, &store, &mut mic, &Opts { null: true, ..quick() }, &AtomicBool::new(false), &mut |_| {});
+        assert!(c.is_ok(), "{:?}", c.err().map(|e| e.to_string()));
+        assert_eq!((sp.state().volume, sp.state().trueplay), (30, Trueplay::NotTuned));
+        assert!(sp.values_written(Setting::Trueplay).is_empty(), "Trueplay was never written");
+        assert_eq!(store.note_count(), 0);
+        // and a measurement of Trueplay in that room is still refused
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(!e.is_empty());
     }
 
     #[test]

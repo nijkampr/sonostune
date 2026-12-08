@@ -58,7 +58,7 @@ pub const TRUSTED_NULL_DB: f64 = 1.0;
 pub const TRUSTED_SHAPE_DB: f64 = 1.0;
 /// The top of the range the "trusted from" answer looks at. The bands above it are the microphone's own business.
 pub const TRUSTED_CEILING_HZ: f64 = 10_000.0;
-/// Fewer trusted bands than this (about half an octave) is not an answer.
+/// Fewer trusted bands than this is not an answer. The bands are a sixth of an octave wide, so three are half an octave.
 const TRUSTED_MIN_BANDS: usize = 3;
 
 /// What a run with no change vouches for.
@@ -66,6 +66,8 @@ const TRUSTED_MIN_BANDS: usize = 3;
 pub struct Trusted {
     /// The lowest frequency of the trusted stretch.
     pub from_hz: f64,
+    /// The highest frequency of the trusted stretch. It can be below 10 kHz: above it nothing is vouched for.
+    pub to_hz: f64,
     /// The largest difference between repeats (dB) over the bands of the stretch only.
     pub max_null_db: f64,
 }
@@ -120,7 +122,7 @@ impl Curve {
         if run.len() < TRUSTED_MIN_BANDS {
             return None;
         }
-        Some(Trusted { from_hz: run[0].hz, max_null_db: run.iter().map(|b| b.null_db).fold(0.0, f64::max) })
+        Some(Trusted { from_hz: run[0].hz, to_hz: run[run.len() - 1].hz, max_null_db: run.iter().map(|b| b.null_db).fold(0.0, f64::max) })
     }
 
     /// The lowest frequency of [Curve::trusted].
@@ -623,7 +625,8 @@ mod tests {
     fn a_top_band_the_microphone_rolled_off_does_not_make_the_answer_none() {
         let hz = [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 10_000.0];
         let bands = hz.iter().map(|&h| if h == 10_000.0 { flat_band(h, 2.0, 4.0, 0.0) } else { flat_band(h, 25.0, 0.3, 0.0) }).collect();
-        assert_eq!(curve_of(bands).trusted_from(), Some(125.0), "the stretch ends at the highest steady band");
+        let t = curve_of(bands).trusted().unwrap();
+        assert_eq!((t.from_hz, t.to_hz), (125.0, 8000.0), "the stretch ends at the highest steady band, and says so");
     }
 
     #[test]
@@ -632,6 +635,6 @@ mod tests {
         // 63 Hz is unsteady with a big null, and must not be the figure; 500 Hz is the largest of the stretch
         let bands = hz.iter().map(|&h| match h as u32 { 63 => flat_band(h, 25.0, 3.0, 0.0), 500 => flat_band(h, 25.0, 0.9, 0.0), _ => flat_band(h, 25.0, 0.2, 0.0) }).collect();
         let t = curve_of(bands).trusted().unwrap();
-        assert_eq!((t.from_hz, t.max_null_db), (125.0, 0.9));
+        assert_eq!((t.from_hz, t.to_hz, t.max_null_db), (125.0, 1000.0, 0.9));
     }
 }
