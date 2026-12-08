@@ -136,7 +136,7 @@ wait_destroyed() {
   for _ in $(seq 1 "$1"); do destroyed && return 0; sleep 1; done
   destroyed
 }
-# the app's task id, from the system's list of tasks ("Task{4f1c2 #57 type=standard A=10150:nl.itsrene.tune.debug ...")
+# the app's task id (the first match: the emulator runs one app), from the system's list of tasks ("Task{4f1c2 #57 type=standard A=10150:nl.itsrene.tune.debug ...")
 task_id() { adb shell dumpsys activity activities | tr -d '\r' | grep -o 'Task{[^}]*' | grep -F "$PKG" | grep -o '#[0-9]*' | head -n 1 | tr -d '#'; }
 : > "$OUT/swipe.txt"
 swiped=no
@@ -170,12 +170,12 @@ fi
 if [ "$swiped" = no ]; then
   # Swiping the card makes the system remove the app's task (the same thing as "am stack remove" on its stack), which
   # finishes its activities and destroys them. Do that by hand if no flick landed, and say so loudly.
-  echo "WARNING: the swipe never landed, used remove-task" | tee -a "$OUT/swipe.txt"
-  echo "::warning title=android-e2e::the swipe never landed, used remove-task (the test passed only through the fallback)"
+  echo "WARNING: the swipe never landed, used am stack remove" | tee -a "$OUT/swipe.txt"
+  echo "::warning title=android-e2e::the swipe never landed, used am stack remove (the test passed only through the fallback)"
   id=$(task_id)
   echo "the app's task id: '$id'" | tee -a "$OUT/swipe.txt"
   [ -n "$id" ] || fail "could not find the app's task to remove"
-  # this Android has no "remove-task" ("cmd activity help" lists "stack remove <STACK_ID>" only), so find the stack that holds the task
+  # API 34 has no "cmd activity remove-task" ("cmd activity help" lists "stack remove <STACK_ID>" only), so find the stack that holds the task
   adb shell am stack list | tr -d '\r' > "$OUT/stack-list.txt" 2>&1
   stack=$(awk -v t="taskId=$id:" '/^[[:space:]]*(RootTask|Stack)/ { for (i = 1; i <= NF; i++) if ($i ~ /^id=/) sid = substr($i, 4) } index($0, t) { print sid; exit }' "$OUT/stack-list.txt")
   echo "the stack of task $id: '$stack' (am stack list is in stack-list.txt)" | tee -a "$OUT/swipe.txt"
