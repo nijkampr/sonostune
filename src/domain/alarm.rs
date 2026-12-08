@@ -224,6 +224,42 @@ impl Recurrence {
         Ok(Recurrence::of_mask(mask))
     }
 
+    /// The days as one bit each (Sunday is bit 0). A one-off and a schedule we don't know have none.
+    fn mask(&self) -> u8 {
+        match self {
+            Recurrence::Daily => EVERY_DAY,
+            Recurrence::Weekdays => WEEKDAYS,
+            Recurrence::Weekends => WEEKENDS,
+            Recurrence::Days(mask) => mask & EVERY_DAY,
+            Recurrence::Once | Recurrence::Other(_) => 0,
+        }
+    }
+
+    /// A fixed word for scripts, never translated: `once`, `daily`, `weekdays`, `weekends`, `days` (some days,
+    /// see `day_keys`) or `own` (a schedule only the speaker's own app makes).
+    pub fn key(&self) -> &'static str {
+        match self {
+            Recurrence::Once => "once",
+            Recurrence::Daily => "daily",
+            Recurrence::Weekdays => "weekdays",
+            Recurrence::Weekends => "weekends",
+            Recurrence::Days(mask) => match Recurrence::of_mask(*mask) {
+                Recurrence::Days(_) => "days",
+                other => other.key(),
+            },
+            // no days at all is how the speaker (and SoCo) write a one-off alarm
+            Recurrence::Other(t) if clean_text(t) == "ON_" => "once",
+            Recurrence::Other(_) => "own",
+        }
+    }
+
+    /// The days it rings on as fixed words for scripts, never translated: `mon` to `sun`, Monday first. Empty for a
+    /// one-off and for a schedule we don't know.
+    pub fn day_keys(&self) -> Vec<&'static str> {
+        const NAMES: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+        WEEK.iter().filter(|d| self.mask() & (1 << **d) != 0).map(|d| NAMES[*d as usize]).collect()
+    }
+
     /// In plain words: "Every day", "Mon to Fri", "Sat and Sun", "Mon, Wed and Fri".
     pub fn words(&self) -> String {
         match self {
@@ -362,6 +398,21 @@ impl Alarm {
         self.volume.trim().parse().ok().filter(|v| *v <= 100)
     }
 
+    /// What it plays as a fixed word for scripts, never translated: `chime`, `named` (the Sonos app gave it a name),
+    /// `unnamed` (no address at all) or `chosen` (something picked, with no name we can read).
+    pub fn source_key(&self) -> &'static str {
+        let uri = self.program_uri.trim();
+        if uri.to_ascii_lowercase().starts_with("x-rincon-buzzer:") {
+            "chime"
+        } else if !clean_text(&didl_title(&self.program_meta)).is_empty() {
+            "named"
+        } else if uri.is_empty() {
+            "unnamed"
+        } else {
+            "chosen"
+        }
+    }
+
     /// What it plays: the chime, the name the Sonos app gave it, or what the address says.
     pub fn plays(&self) -> String {
         let uri = self.program_uri.trim();
@@ -430,6 +481,37 @@ mod tests {
         let p = Program::from_entry(&e);
         let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_A", 20).with_program(&p);
         assert_eq!((a.program_uri.as_str(), a.program_meta.as_str(), p.title.as_str()), ("u:1?a=1&b=2", "<m/>", "Ra[2Jdio"));
+    }
+
+    #[test]
+    fn days_and_sources_have_fixed_words_that_never_follow_the_language() {
+        let key = |text: &str| Recurrence::from_speaker(text).key();
+        assert_eq!([key("ONCE"), key("ON_"), key("DAILY"), key("WEEKDAYS"), key("WEEKENDS"), key("ON_135"), key("ON_0123456"), key("ON_12345"), key("ON_06"), key("SOMETIMES"), key("")], ["once", "once", "daily", "weekdays", "weekends", "days", "daily", "weekdays", "weekends", "own", "own"]);
+        let days = |text: &str| Recurrence::from_speaker(text).day_keys();
+        assert_eq!(days("WEEKDAYS"), ["mon", "tue", "wed", "thu", "fri"]);
+        assert_eq!(days("WEEKENDS"), ["sat", "sun"], "Monday first, Sunday last");
+        assert_eq!(days("ON_531"), ["mon", "wed", "fri"]);
+        assert_eq!(days("DAILY").len(), 7);
+        assert!(days("ONCE").is_empty() && days("ON_").is_empty() && days("SOMETIMES").is_empty());
+        // the same in a made-up language: the words in the answer are not the words a person reads
+        crate::i18n::tests::in_language("xx", || {
+            assert_ne!(Recurrence::Weekdays.words(), "weekdays");
+            assert_eq!(Recurrence::Weekdays.key(), "weekdays");
+            assert_eq!(Recurrence::Days(0b0000_0010).day_keys(), ["mon"]);
+        });
+    }
+
+    #[test]
+    fn what_an_alarm_plays_has_a_fixed_word() {
+        let mut a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_A", 20);
+        assert_eq!(a.source_key(), "chime");
+        a.program_uri = "".into();
+        assert_eq!(a.source_key(), "unnamed");
+        a.program_uri = "x-sonosapi-stream:s1".into();
+        assert_eq!(a.source_key(), "chosen");
+        a.program_meta = "<dc:title>Morning radio</dc:title>".into();
+        assert_eq!(a.source_key(), "named");
+        crate::i18n::tests::in_language("xx", || assert_eq!(a.source_key(), "named"));
     }
 
     fn t(text: &str) -> Option<(u8, u8)> {
