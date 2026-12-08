@@ -190,6 +190,8 @@ sonostune speech high         off, low, med, high or max
 sonostune trueplay off        switch Trueplay off and on to hear what it does
 sonostune tv-volume 30        the volume when the TV turns on, or off
 sonostune tv                  switch back to the TV
+sonostune line-in             play the line-in (a cable plugged into the speaker)
+sonostune line-in --from Shed play the line-in of the Shed in this room
 
 sonostune film                a profile; also music, late and party
 sonostune save evening        save the current sound as a profile
@@ -508,6 +510,12 @@ The Android test build has a home screen widget and a tile for the quick setting
 - **The tile** plays or pauses the room. It is greyed out when there is nothing to press, for example on the TV input, and says why. While a tap works it is greyed out and says so. When it can't read the room, tapping it either opens the app (no room picked yet, or another speaker has the old address) or tries again (the speaker doesn't answer).
 - Both work after you closed the app. They read the speaker when you add the widget or open the quick settings, and when you tap. They never check on a timer.
 - Before you have picked a room, or when the speaker has moved to another address (or another speaker has that address now), they say so, send nothing, and ask you to open sonostune once. Tapping the widget there opens the app. When the speaker just doesn't answer (it is off, or the Wi-Fi is), tapping the text under the name tries again.
+
+## The line-in
+
+Some speakers have a line-in, a socket for a cable (a Five or a Port, for example). `sonostune line-in` makes the room play it, and `sonostune line-in --from Shed` makes this room play what is plugged into the line-in of the Shed. The speaker with the cable keeps playing it too. Switching is what you asked for, so it is not put back afterwards. If the room switches but can't start, it goes back to what it had before.
+
+A speaker without a line-in says so and changes nothing, and a room you name with `--from` must have one too. A room that plays together with another room can't switch by itself: sonostune tells you which room to switch from. A line-in can't be paused, and its sound can't move to another room. The window doesn't have a line-in button yet. `auto add line-in ...` (see below) still works as a rule.
 
 ## Pinning rooms
 

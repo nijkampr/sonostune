@@ -936,6 +936,20 @@ control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profi
 control-saved = xx: saved the current sound as '{ $name }'
 control-no-tv-input = xx: This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.
 control-source-tv = xx: source -> TV
+# { $room } is the room name. A speaker without a line-in (a cable socket) has nothing to switch to.
+line-in-none = xx: { $room } has no line-in, so there is nothing to switch to. Pick a speaker that has one (a Five or a Port, for example) with --room, or choose the source in the Sonos app.
+# { $room } is the room that was asked for as the source of the line-in.
+line-in-source-none = xx: { $room } has no line-in, so its line-in can't play here. Nothing was changed. Pick a room that has one.
+line-in-cant-check = xx: Couldn't check { $room }, so nothing was changed. Check that it is on and on the same Wi-Fi, then try again.
+# { $lead } is the room that leads the group. { $command } is a command to type: keep it exactly as it is.
+line-in-follows = xx: { $room } plays together with { $lead }, so the source is { $lead }'s. Nothing was changed. Switch it from there instead. Run: { $command }
+# { $why } is the reason the speaker gave.
+line-in-refused = xx: { $room } would not switch to the line-in: { $why }. Nothing was changed. Try again, or choose the source in the Sonos app.
+line-in-not-started = xx: { $room } switched to the line-in but could not start it: { $why }. It was put back on what it had before. Check that a cable is plugged in, then try again.
+line-in-not-started-stuck = xx: { $room } switched to the line-in but could not start it: { $why }. It could not be put back either. Choose the source in the Sonos app.
+line-in-source = xx: source -> line-in
+# { $room } is the room whose line-in plays.
+line-in-source-from = xx: source -> the line-in of { $room }
 # { $name } is the name of a setting and { $why } the reason it could not be set.
 control-write-failed = xx: { $name }: { $why }
 # { $partly } says what went partly wrong, { $failed } lists the settings that failed and { $then } says what to do.

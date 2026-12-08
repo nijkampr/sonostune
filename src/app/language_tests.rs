@@ -464,3 +464,14 @@ fn the_clock_rules_say_everything_in_the_language() {
         assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "can't read");
     });
 }
+
+#[test]
+fn the_line_in_says_everything_in_the_language() {
+    use crate::app::line_in::select_line_in;
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap()));
+        sp.edit(|s| s.caps = crate::domain::Capabilities { line_in: false, ..s.caps });
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()));
+    });
+}

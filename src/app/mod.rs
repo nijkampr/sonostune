@@ -18,6 +18,7 @@ pub mod favourites;
 pub mod find;
 pub mod leader;
 pub mod library;
+pub mod line_in;
 pub mod live;
 pub mod grouping;
 pub mod move_music;

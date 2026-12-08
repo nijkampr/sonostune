@@ -774,6 +774,23 @@ fn a_line_in_shows_only_on_a_speaker_that_has_one() {
 }
 
 #[test]
+fn switching_to_the_line_in_only_where_there_is_one() {
+    let f = Fake::start();
+    let sp = f.speaker();
+    let before = f.get("MediaURI");
+    let e = sonostune::app::line_in::select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string();
+    assert!(e.contains("has no line-in") && e.contains("Sonos app"), "{e}");
+    assert_eq!(f.get("MediaURI"), before, "a speaker without a line-in is left as it was");
+
+    f.set("LineIn", "1");
+    let with = f.speaker();
+    sonostune::app::line_in::select_line_in(&with, &[], &|_| unreachable!(), None).unwrap();
+    assert_eq!(f.get("MediaURI"), "x-rincon-stream:RINCON_FAKE01400");
+    assert_eq!(f.get("TransportState"), "PLAYING");
+    assert_eq!(with.media().unwrap().uri, "x-rincon-stream:RINCON_FAKE01400");
+}
+
+#[test]
 fn hardware_that_is_not_there_is_hidden_and_refused() {
     let f = Fake::start();
     f.set("Layout", &layout(&f.addr, false)); // no sub, no surrounds in the room
