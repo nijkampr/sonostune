@@ -1077,12 +1077,12 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
             v["atmos_why"].clone()
         };
-        for code in [2, 33554434, 84934658, 7, 84934714, 84934721, 999] {
+        for code in [2, 33554434, 84934658, 7, 84934714, 84934721] {
             let w = why(code);
             assert!(w["summary"].as_str().is_some_and(|s| !s.is_empty()), "{code}");
             assert!(w["causes"].as_array().is_some_and(|c| c.len() >= 3 && c.iter().all(|x| x.is_string())), "{code}");
         }
-        for code in [59, 61, 63, 0, 21, 22] {
+        for code in [59, 61, 63, 0, 21, 22, 999] {
             assert!(why(code).is_null(), "{code}");
         }
         // a speaker without height speakers never gets one, whatever the TV sends
