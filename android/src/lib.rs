@@ -104,6 +104,12 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowStopped<'a>(env: EnvUno
     env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::window_stopped()) }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// MainActivity.onStart calls this: the window is on the screen again, so the readers that paused in `windowStopped` read now.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowShown<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {
+    sonostune::app::screen::set_on_screen(true);
+}
+
 /// MainActivity gives each press of the phone's volume keys here: 1 for up, -1 for down. It runs on the activity's
 /// own thread, so it only counts the press and wakes the window; nothing here touches the network. True when the
 /// window took the key, and Java then keeps the phone's own volume from changing.

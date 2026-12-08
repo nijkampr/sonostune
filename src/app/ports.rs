@@ -610,6 +610,11 @@ pub trait Store: Send + Sync {
     fn history_enabled(&self) -> bool {
         false
     }
+    /// Changes whenever the history file does (its size and time), so a reader can skip parsing it again. None when this store
+    /// can't tell: the reader then reads every time.
+    fn history_version(&self) -> Option<u64> {
+        None
+    }
     /// Is there anything kept at all (a file)? False after "clear", so a running copy knows to start over.
     fn has_history(&self) -> bool {
         false
