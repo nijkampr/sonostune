@@ -321,7 +321,8 @@ fn fade_back(sp: &dyn Speaker, f: &crate::domain::note::Fade, st: &crate::domain
     // Music the fade started goes first, so the volume does not come back loud under it. Music that would not pause
     // keeps the volume where it is.
     // a read that fails counts as music that may be playing
-    let may_play = |sp: &dyn Speaker| sp.now_playing().map_or(true, |n| n.state == crate::domain::Play::Playing);
+    // only paused or stopped proves silence: music that is still starting up counts as playing
+    let may_play = |sp: &dyn Speaker| sp.now_playing().map_or(true, |n| !matches!(n.state, crate::domain::Play::Paused | crate::domain::Play::Stopped));
     if f.started && may_play(sp) {
         let paused = sp.pause().is_ok() && !may_play(sp);
         if paused {

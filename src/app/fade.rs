@@ -121,9 +121,10 @@ fn put(sp: &dyn Speaker, v: i64, high: i64) -> R<()> {
     sp.write(crate::domain::Setting::Volume, crate::domain::Value::Level(v.clamp(0, high)))
 }
 
-/// Might music be playing? A read that fails counts as yes: the volume is never put back loud under music that may still play.
+/// Might music be playing? Only paused or stopped proves silence: a read that fails, or a speaker that is still busy
+/// (starting up or switching track), counts as yes, so the volume is never put back loud under music that may still play.
 fn may_play(sp: &dyn Speaker) -> bool {
-    sp.now_playing().map_or(true, |n| n.state == Play::Playing)
+    sp.now_playing().map_or(true, |n| !matches!(n.state, Play::Paused | Play::Stopped))
 }
 
 /// Run a fade on one room until it is done, stopped or fails, and leave the volume right. `log` gets the
@@ -189,12 +190,14 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
 
     let mut started = false;
     // what the speaker said the volume was after our last write (it may clamp), and the write that may be in flight
-    let mut last = from;
-    let mut inflight = None;
+    // (before the first write that is the volume the room had: a first write that fails must not look like a hand on the dial)
+    let mut last = was;
+    let mut inflight = Some(from);
     // whatever happens inside, including a bug that panics, we get here and put the volume back
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<Ended> {
         put(sp, from, ceiling)?;
         last = volume(sp)?;
+        inflight = None;
         if start_music {
             // a play that was answered with an error may have started anyway: the speaker says whether it did
             let played = sp.play();
@@ -286,7 +289,8 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
             // makes the next start pause music that played on purpose
             now = Some(last);
         } else {
-            let set = retry(|| put(sp, v, ceiling.max(v)));
+            // a volume that is already right is not written again (a speaker that did not answer has not changed)
+            let set = if volume(sp).ok() == Some(v) { Ok(()) } else { retry(|| put(sp, v, ceiling.max(v))) };
             now = volume(sp).ok();
             settled = set.is_ok() && now == Some(v);
         }
@@ -867,5 +871,65 @@ mod tests {
         assert_eq!(d.ended, Ended::Failed);
         assert!(lines.iter().any(|l| l == "The fade ran into a problem and is stopping."), "{lines:?}");
         assert!(lines.iter().all(|l| !l.contains("error")), "{lines:?}");
+    }
+
+    #[test]
+    fn music_that_is_still_busy_after_the_pause_counts_as_playing() {
+        let (sp, store) = room(30, true);
+        // the pause is refused and the speaker says "busy" (starting up), which does not prove silence
+        sp.fail_buttons(true);
+        let hook = |n: usize| {
+            if n == 2 {
+                sp.set_now(NowPlaying { state: Play::Busy, ..Default::default() });
+            }
+            true
+        };
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &hook);
+        assert_eq!(d.ended, Ended::Finished);
+        assert!(d.trouble);
+        assert_eq!(sp.state().volume, 0, "never loud under music that may still play");
+        assert!(d.said.contains("might still be playing"), "{}", d.said);
+    }
+
+    #[test]
+    fn a_busy_speaker_that_then_says_paused_gets_the_volume_back() {
+        let (sp, store) = room(30, true);
+        sp.fail_buttons(true);
+        let pace = Script { hook: &|n| {
+            if n == 2 {
+                sp.set_now(NowPlaying { state: Play::Busy, ..Default::default() });
+            }
+            true
+        }, settle_hook: &|n| {
+            if n == 2 {
+                sp.set_now(NowPlaying { state: Play::Paused, ..Default::default() });
+            }
+        }, calls: Cell::new(0), settles: Cell::new(0), waited: RefCell::new(Duration::ZERO) };
+        let d = fade(&sp, &store, &opts(Way::Out, 10, None), &pace, &mut |_| {}).unwrap();
+        assert_eq!((d.ended, d.trouble, sp.state().volume), (Ended::Finished, false, 30));
+        assert_eq!(pace.settles.get(), 2, "asked again after each busy answer");
+    }
+
+    #[test]
+    fn a_recovery_does_not_put_the_volume_back_under_music_that_is_still_busy() {
+        let (sp, store) = room(5, false);
+        sp.set_now(NowPlaying { state: Play::Busy, ..Default::default() });
+        sp.fail_buttons(true);
+        let note = Note { room: sp.player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Fade(Fade { before: 20, low: 0, high: 20, started: true, restore: true }) };
+        store.save_note(&note).unwrap();
+        let Recovery::Pending(said) = recover::recover_locked(&sp, &store) else { panic!("should be pending") };
+        assert!(said.contains("pausing the music"), "{said}");
+        assert_eq!((sp.state().volume, store.note_count()), (5, 1));
+    }
+
+    #[test]
+    fn a_first_write_that_fails_is_a_speaker_that_did_not_answer_not_a_hand_on_the_dial() {
+        let (sp, store) = room(30, true);
+        sp.fail_all_writes(true);
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &on);
+        assert_eq!(d.ended, Ended::Failed);
+        assert!(!d.trouble, "nothing changed, so nothing is left to put right");
+        assert_eq!(d.said, "The fade on Fake Room stopped because the speaker didn't answer. The volume is back at 30.");
+        assert_eq!((sp.state().volume, store.note_count()), (30, 0));
     }
 }
