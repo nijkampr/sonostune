@@ -5,14 +5,22 @@ plugins {
 android {
     // the id is permanent once people install the app
     namespace = "nl.itsrene.tune"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "nl.itsrene.tune"
         minSdk = 26
-        targetSdk = 36
+        // 37: Android 17, with the local network permission (#43)
+        targetSdk = 37
         versionCode = 1
         versionName = "0.0.0-spike"
+    }
+
+    // lint runs in the android-spike workflow and prints to the log; it does not fail the build yet (#43)
+    lint {
+        abortOnError = false
+        textReport = true
+        textOutput = file("stdout")
     }
 
     buildFeatures {

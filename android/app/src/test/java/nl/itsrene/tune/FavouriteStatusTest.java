@@ -187,4 +187,15 @@ public class FavouriteStatusTest {
         FavouriteStatus s = FavouriteStatus.from(SPOTIFY, null);
         assertEquals(s.text, s.after(SPOTIFY).text);
     }
+
+    @Test
+    public void aBlockedHomeNetworkIsAProblemOnlyTheAppCanFix() {
+        FavouriteStatus s = FavouriteStatus.noLocalNetwork();
+        assertTrue(s.failed);
+        assertTrue("a tap opens the app, where the question is", s.opensApp);
+        assertFalse(s.showToggle || s.showSound);
+        assertEquals(FavouriteStatus.TILE_INACTIVE, s.tileState());
+        assertTrue(s.text.contains("local network"));
+        assertEquals("a read after it keeps the same words", NowStatus.noLocalNetwork().title, s.title);
+    }
 }

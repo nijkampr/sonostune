@@ -54,6 +54,12 @@ final class FavouriteStatus {
         return problem(NowStatus.unreadable(), null);
     }
 
+    /** The home network is not allowed (Android 17 and newer): only the app can fix it, so a tap opens it. */
+    static FavouriteStatus noLocalNetwork() {
+        NowStatus n = NowStatus.noLocalNetwork();
+        return new FavouriteStatus("", n.title, n.text, true, false, false, false, false, false, true);
+    }
+
     /** A failure: the error's own words, and whether only the app can fix it (the error code is {@code no_speaker}). */
     private static FavouriteStatus problem(NowStatus n, JSONObject json) {
         JSONObject error = json == null ? null : json.optJSONObject("error");

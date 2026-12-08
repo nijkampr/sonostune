@@ -64,7 +64,7 @@ fn a_search_on_a_phone_that_finds_nothing_says_why_and_the_window_closing_lets_t
 
     let dir = std::env::temp_dir().join(format!("sonostune-phone-{}", std::process::id()));
     let store = FileStore::at(dir.clone());
-    for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::Unknown] {
+    for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::NoLocalNetwork, Link::Unknown] {
         *phone.link.lock().unwrap() = link;
         let e = connect(&Silence, &store, None).unwrap_err();
         assert_eq!(code_of(&*e), Code::NoSpeaker, "{link:?}");
