@@ -27,20 +27,35 @@ impl Gate {
     }
 }
 
+/// Counts the window's returns from off the screen, for something that draws frames (none are drawn while it is off).
+pub struct Seen(usize);
+
+impl Seen {
+    pub fn new() -> Seen {
+        Seen(returns())
+    }
+
+    /// True once for each return since the last call.
+    pub fn back(&mut self) -> bool {
+        let now = returns();
+        std::mem::replace(&mut self.0, now) != now
+    }
+}
+
 /// The window's side of a [Gate] for one part of the panel: each frame it says whether the part was drawn.
 pub struct Part {
     flag: Arc<AtomicBool>,
     drew: bool,
     /// What the last frame found, to tell when the part comes back.
     was: bool,
-    seen_returns: usize,
+    seen: Seen,
 }
 
 impl Part {
     /// Starts as shown, so the first timed read is not skipped.
     pub fn new() -> (Part, Gate) {
         let flag = Arc::new(AtomicBool::new(true));
-        (Part { flag: flag.clone(), drew: false, was: true, seen_returns: returns() }, Gate { part: Some(flag) })
+        (Part { flag: flag.clone(), drew: false, was: true, seen: Seen::new() }, Gate { part: Some(flag) })
     }
 
     /// The part is being drawn this frame.
@@ -55,8 +70,7 @@ impl Part {
         self.flag.store(drew, Ordering::SeqCst);
         let now = drew && window_shown();
         // the window was off the screen since the last frame: no frame saw that
-        let now_returns = returns();
-        let back = std::mem::replace(&mut self.seen_returns, now_returns) != now_returns;
+        let back = self.seen.back();
         (!std::mem::replace(&mut self.was, now) || back) && now
     }
 }
@@ -64,10 +78,17 @@ impl Part {
 /// Wait for a message. `Ok(None)` means a timed read is due: `every` has passed and the gate is open. While it is
 /// closed the timeouts pass silently (no read), and the first one after it opens is due. `Err` when the sender is gone.
 pub fn wait<T>(rx: &Receiver<T>, gate: &Gate, every: Duration) -> Result<Option<T>, ()> {
+    wait_slow(rx, gate, every, None)
+}
+
+/// Like `wait`, but a closed gate does not stop the timed reads, it slows them to `slow` (for a reader whose work
+/// must go on with the window hidden, such as keeping the history).
+pub fn wait_slow<T>(rx: &Receiver<T>, gate: &Gate, every: Duration, slow: Option<Duration>) -> Result<Option<T>, ()> {
     loop {
-        match rx.recv_timeout(every) {
+        let open = gate.is_open();
+        match rx.recv_timeout(if open { every } else { slow.unwrap_or(every) }) {
             Ok(m) => return Ok(Some(m)),
-            Err(RecvTimeoutError::Timeout) if gate.is_open() => return Ok(None),
+            Err(RecvTimeoutError::Timeout) if open || slow.is_some() => return Ok(None),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err(()),
         }
@@ -112,6 +133,34 @@ mod tests {
         assert_eq!(wait(&rx, &gate, TICK), Ok(None));
         assert!(t.elapsed() >= TICK * 5, "it read while closed: {:?}", t.elapsed());
         drop(opener.join().unwrap());
+    }
+
+    #[test]
+    fn a_slow_reader_keeps_reading_while_closed() {
+        let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let (_tx, rx) = channel::<u8>();
+        let (mut part, gate) = Part::new();
+        part.frame();
+        assert!(!gate.is_open());
+        let t = Instant::now();
+        // the fast time is long: only the slow one can end this wait
+        assert_eq!(wait_slow(&rx, &gate, Duration::from_secs(30), Some(TICK)), Ok(None));
+        assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn seen_counts_each_return_once() {
+        let _t = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        set_window_shown(true);
+        let mut s = Seen::new();
+        assert!(!s.back());
+        set_window_shown(true); // already on: not a return
+        assert!(!s.back());
+        set_window_shown(false);
+        assert!(!s.back(), "leaving is not a return");
+        set_window_shown(true);
+        assert!(s.back());
+        assert!(!s.back(), "once");
     }
 
     #[test]

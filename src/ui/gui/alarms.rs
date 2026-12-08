@@ -276,4 +276,19 @@ mod tests {
     fn the_footnote_names_the_volume() {
         assert_eq!(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), format!("times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume {DEFAULT_VOLUME}."));
     }
+
+    #[test]
+    fn the_look_job_reads_again_and_says_nothing() {
+        let sp: Arc<dyn Device> = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        let a = Alarms::start(&egui::Context::default(), sp);
+        let first = a.list_rx.recv_timeout(Duration::from_secs(5)).expect("the first read");
+        assert!(first.is_ok() || first.is_err());
+        a.job_tx.send(Job::Look).unwrap();
+        let _ = a.list_rx.recv_timeout(Duration::from_secs(5)).expect("a look reads the list again");
+        assert!(a.msg_rx.try_recv().is_err(), "a look is not something to tell the person");
+        // a real change is still told
+        a.job_tx.send(Job::Remove("nothing".into())).unwrap();
+        let _ = a.list_rx.recv_timeout(Duration::from_secs(5)).expect("read after the change");
+        assert!(a.msg_rx.try_recv().is_ok());
+    }
 }

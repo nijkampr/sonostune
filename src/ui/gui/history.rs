@@ -37,6 +37,12 @@ enum Job {
     Clear,
 }
 
+/// Is a reload pointless? Yes when the file is the same as at the last read (its version is known and equal) and the
+/// switch is as it was when that was sent. Any other job always runs, and a store that can't tell (`None`) always reads.
+fn unchanged(reload: bool, version: Option<u64>, stamp: Option<u64>, sent_enabled: Option<bool>, enabled_now: bool) -> bool {
+    reload && version.is_some() && version == stamp && sent_enabled == Some(enabled_now)
+}
+
 /// What the worker read.
 #[derive(PartialEq)]
 struct Kept {
@@ -84,7 +90,7 @@ impl History {
                     Err(()) => break,
                 };
                 let version = store.history_version();
-                if matches!(job, Job::Reload) && version.is_some() && version == stamp && sent.as_ref().is_some_and(|k| k.enabled == store.history_enabled()) {
+                if unchanged(matches!(job, Job::Reload), version, stamp, sent.as_ref().map(|k| k.enabled), store.history_enabled()) {
                     continue;
                 }
                 stamp = version;
@@ -207,5 +213,26 @@ impl History {
                 self.asking = false;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reload_is_skipped_only_when_nothing_changed() {
+        // same file, same switch: skip
+        assert!(unchanged(true, Some(5), Some(5), Some(true), true));
+        // the file changed
+        assert!(!unchanged(true, Some(6), Some(5), Some(true), true));
+        // the switch was moved from somewhere else
+        assert!(!unchanged(true, Some(5), Some(5), Some(true), false));
+        // nothing sent yet (the first read)
+        assert!(!unchanged(true, Some(5), Some(5), None, true));
+        // a store that can't tell reads every time
+        assert!(!unchanged(true, None, None, Some(true), true));
+        // a change the person asked for always runs
+        assert!(!unchanged(false, Some(5), Some(5), Some(true), true));
     }
 }

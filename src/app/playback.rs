@@ -63,6 +63,13 @@ impl RoomsCache {
         RoomsCache { kept: std::sync::Mutex::new(None) }
     }
 
+    /// Drop what is kept, so the next look is a fresh one (a press failed: the addresses may be old).
+    pub fn forget(&self) {
+        if let Ok(mut kept) = self.kept.lock() {
+            *kept = None;
+        }
+    }
+
     /// The kept rooms, or `find`'s answer when there are none or they are older than `ROOMS_KEPT` at `now`.
     pub fn get(&self, now: std::time::Instant, find: impl FnOnce() -> Vec<Player>) -> Vec<Player> {
         let Ok(mut kept) = self.kept.lock() else { return find() };
@@ -270,6 +277,9 @@ mod tests {
         assert_eq!(calls.get(), 2, "looked up again once it is old");
         cache.get(t0 + ROOMS_KEPT + Duration::from_secs(1), find);
         assert_eq!(calls.get(), 2);
+        cache.forget();
+        cache.get(t0 + ROOMS_KEPT + Duration::from_secs(2), find);
+        assert_eq!(calls.get(), 3, "forgotten: looked up again at once");
     }
 
     #[test]

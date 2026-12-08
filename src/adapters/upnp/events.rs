@@ -323,12 +323,16 @@ impl Shared {
     }
 }
 
+/// How often an idle listener looks for a connection.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
 impl Listener {
     /// Listen on `bind` (one address, a port the system picks) and take
     /// connections from `from` only.
     pub fn start(bind: IpAddr, from: IpAddr) -> R<Listener> {
         crate::adapters::demo::refuse()?;
         let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = e.to_string()))?;
+        socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
         let path = format!("/notify/{}", secret()?);
         let sids: SharedSids = Arc::default();
@@ -340,13 +344,11 @@ impl Listener {
         let sinks = Sinks { notice: tx, body: body_tx };
         let quit = stop.clone();
         let thread = thread::spawn(move || {
-            // a blocking accept: `stop` wakes it with a knock, so an idle listener sleeps
+            // Idle, it looks four times a second; `stop` wakes it at once (unpark), and a stop that can't wake it
+            // still ends within one look, so a join here can never hang.
             while !quit.load(Ordering::SeqCst) {
                 match socket.accept() {
                     Ok((conn, peer)) => {
-                        if quit.load(Ordering::SeqCst) {
-                            break;
-                        }
                         if !same_ip(peer.ip(), from) || shared.busy.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                             continue; // dropped: closed without a word
                         }
@@ -360,7 +362,7 @@ impl Listener {
                             s.busy.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
-                    Err(_) => thread::sleep(Duration::from_millis(200)), // a real failure (out of handles): don't spin
+                    Err(_) => thread::park_timeout(LOOK_EVERY),
                 }
             }
         });
@@ -403,8 +405,7 @@ impl Listener {
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
-            // wake the accept; it is bound to `ip` only, so that's where we knock
-            let _ = TcpStream::connect_timeout(&SocketAddr::new(self.ip, self.port), Duration::from_millis(300));
+            t.thread().unpark();
             let _ = t.join();
         }
     }
@@ -704,7 +705,8 @@ mod tests {
         thread::sleep(Duration::from_millis(100)); // the accept is waiting by now
         let t = Instant::now();
         l.stop();
-        assert!(t.elapsed() < Duration::from_millis(250), "stop took {:?}", t.elapsed());
+        // woken at once; even a missed wake-up ends within one look
+        assert!(t.elapsed() < Duration::from_secs(1), "stop took {:?}", t.elapsed());
     }
 
     #[test]
