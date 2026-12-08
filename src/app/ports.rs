@@ -74,6 +74,27 @@ pub trait Speaker: Send + Sync {
     fn join(&self, coordinator_uuid: &str) -> R<()>;
     /// Take this room out of its group, so it plays on its own.
     fn leave(&self) -> R<()>;
+    /// The volume of one room (any speaker answers for it), asked fresh.
+    fn room_volume(&self, _room: &Player) -> R<i64> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// Set the volume of one room (any speaker answers for it), on that room alone.
+    fn set_room_volume(&self, _room: &Player, _volume: i64) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// The volume of the whole group the room `lead` leads. Only the room that leads a group can be asked.
+    fn group_volume(&self, _lead: &Player) -> R<i64> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// Make the group led by `lead` note how loud each room is now. Sonos wants this before every
+    /// `set_group_volume`: it is how the balance between the rooms is kept.
+    fn snapshot_group_volume(&self, _lead: &Player) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// Set the volume of the whole group led by `lead`; the rooms keep their balance.
+    fn set_group_volume(&self, _lead: &Player, _volume: i64) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
     /// Make another room (any speaker answers for it) play together with the group led by
     /// `coordinator_uuid`. Used to put a group back together after this room led it.
     fn join_room(&self, _room: &Player, _coordinator_uuid: &str) -> R<()> {
@@ -395,6 +416,15 @@ pub trait MediaServer: Send + Sync {
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing>;
 }
 
+/// How loud every room of a group was before a change to the group's volume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupStep {
+    /// The unit id of the room that led the group then. Undo only touches rooms that room still leads.
+    pub lead: String,
+    /// Each room's unit id and its volume.
+    pub volumes: Vec<(String, i64)>,
+}
+
 /// What sonostune keeps between runs.
 pub trait Store: Send + Sync {
     /// The undo step is kept per room, by its Sonos unit id, so undo in one room never applies another room's sound.
@@ -403,6 +433,12 @@ pub trait Store: Send + Sync {
     fn load_undo(&self, room: &str) -> R<Option<Sound>>;
     /// Forget the step for a room: what it holds no longer matches what undo would go back to.
     fn clear_undo(&self, room: &str);
+    /// The other kind of undo step: a change to the volume of a whole group. It holds the volume of every room
+    /// in the group (their Sonos unit ids) from before. A room has a sound step or a group step, never both.
+    fn save_group_undo(&self, room: &str, step: &GroupStep) -> R<()>;
+    /// None when there is no step. A step that is there but can't be read is an error that says what to do.
+    fn load_group_undo(&self, room: &str) -> R<Option<GroupStep>>;
+    fn clear_group_undo(&self, room: &str);
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
     fn load_profile(&self, name: &str) -> R<Option<Sound>>;
     fn saved_profiles(&self) -> Vec<String>;

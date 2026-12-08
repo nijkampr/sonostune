@@ -35,6 +35,7 @@ use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
 use crate::app::leader::Lead;
 use crate::app::live::Live;
+use crate::app::volume::{self, Levels};
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
 use crate::adapters::web::WebLinks;
@@ -69,6 +70,12 @@ enum Cmd {
     StopSharing,
     NextTrack,
     PreviousTrack,
+    /// The volume of the whole group, and whether to keep an undo step first.
+    GroupVolume(i64, bool),
+    /// Every room of the group at this volume.
+    LevelAll(i64),
+    /// One room of the group, and whether to keep an undo step first.
+    RoomVolume(Player, i64, bool),
     /// Join the room with this name.
     Group(String),
     Ungroup,
@@ -175,6 +182,17 @@ pub struct Session {
     /// Closing was asked twice while the speaker is not back: the window asks whether to close anyway.
     quit_asked: bool,
     state_rx: Receiver<Result<State, super::Trouble>>,
+    /// How loud the group and each room are, read after every state; None while the room plays alone.
+    levels_rx: Receiver<Option<Levels>>,
+    levels: Option<Levels>,
+    /// The reader has said at least once how loud the group is (or that it can't tell).
+    levels_seen: bool,
+    /// What the group slider and each room's slider show (by unit id); follow the speaker unless you're touching them.
+    group_mirror: i64,
+    room_mirror: BTreeMap<String, i64>,
+    /// When the group slider, or a room's, last moved and has not been sent yet.
+    pending_group: Option<Instant>,
+    pending_rooms: BTreeMap<String, (Player, Instant)>,
     status_rx: Receiver<Result<String, String>>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
@@ -285,6 +303,7 @@ impl Session {
         let sharing = Arc::new(AtomicUsize::new(0));
         let (ask_tx, ask_rx) = channel::<QueueAsk>();
         let (state_tx, state_rx) = channel();
+        let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
@@ -339,7 +358,14 @@ impl Session {
                         });
                     }
                     round = round.wrapping_add(1);
-                    if state_tx.send(sp.read().map_err(|e| super::Trouble::of(&*e))).is_err() {
+                    let read = sp.read();
+                    // the group's levels are asked only for a room that plays with others: a room alone costs nothing
+                    let grouped = read.as_ref().is_ok_and(|st| !st.grouped_with.is_empty());
+                    if state_tx.send(read.map_err(|e| super::Trouble::of(&*e))).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                    if levels_tx.send(if grouped { volume::levels(&*sp) } else { None }).is_err() {
                         break;
                     }
                     ctx.request_repaint();
@@ -449,6 +475,9 @@ impl Session {
                             None => Ok(String::new()),
                         },
                         Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
+                        Cmd::GroupVolume(v, undoable) => volume::set(&*sp, &store, v, volume::Way::Group, undoable),
+                        Cmd::LevelAll(v) => volume::set(&*sp, &store, v, volume::Way::LevelAll, true),
+                        Cmd::RoomVolume(room, v, undoable) => volume::set_room(&*sp, &store, &room, v, undoable),
                         Cmd::Profile(n) => control::apply_profile(&*sp, &store, &n),
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
                         Cmd::Undo => control::undo(&*sp, &store),
@@ -490,6 +519,13 @@ impl Session {
             closing: false,
             quit_asked: false,
             state_rx,
+            levels_rx,
+            levels: None,
+            levels_seen: false,
+            group_mirror: 0,
+            room_mirror: BTreeMap::new(),
+            pending_group: None,
+            pending_rooms: BTreeMap::new(),
             status_rx,
             rooms_rx,
             rooms: Vec::new(),
@@ -637,8 +673,20 @@ impl Session {
         self.pending.insert(s, (v, now));
     }
 
+    fn edit_group(&mut self) {
+        let now = Instant::now();
+        self.last_edit = now;
+        self.pending_group = Some(now);
+    }
+
+    fn edit_room(&mut self, room: &Player) {
+        let now = Instant::now();
+        self.last_edit = now;
+        self.pending_rooms.insert(room.uuid.clone(), (room.clone(), now));
+    }
+
     fn flush(&mut self, ctx: &egui::Context) {
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.pending_group.is_none() && self.pending_rooms.is_empty() {
             return;
         }
         let (now, down) = (Instant::now(), ctx.input(|i| i.pointer.any_down()));
@@ -650,7 +698,21 @@ impl Session {
                 self.broken |= self.cmd_tx.send(Cmd::Set(s, v, undoable)).is_err();
             }
         }
-        if !self.pending.is_empty() {
+        if self.pending_group.is_some_and(|t| due(t, now, down)) {
+            self.pending_group = None;
+            let undoable = starts_burst(self.last_sent, now);
+            self.last_sent = Some(now);
+            self.broken |= self.cmd_tx.send(Cmd::GroupVolume(self.group_mirror, undoable)).is_err();
+        }
+        let ready: Vec<String> = self.pending_rooms.iter().filter(|(_, (_, t))| due(*t, now, down)).map(|(u, _)| u.clone()).collect();
+        for uuid in ready {
+            if let (Some((room, _)), Some(v)) = (self.pending_rooms.remove(&uuid), self.room_mirror.get(&uuid).copied()) {
+                let undoable = starts_burst(self.last_sent, now);
+                self.last_sent = Some(now);
+                self.broken |= self.cmd_tx.send(Cmd::RoomVolume(room, v, undoable)).is_err();
+            }
+        }
+        if !self.pending.is_empty() || self.pending_group.is_some() || !self.pending_rooms.is_empty() {
             // nothing else may wake us before the quiet period ends
             ctx.request_repaint_after(Duration::from_millis(60));
         }
@@ -667,6 +729,10 @@ impl Session {
         loop {
             match self.state_rx.try_recv() {
                 Ok(Ok(st)) => {
+                    // joining or leaving a group: what the reader says about levels starts over, so the note doesn't flash
+                    if self.state.as_ref().is_none_or(|old| old.grouped_with != st.grouped_with) {
+                        self.levels_seen = false;
+                    }
                     self.state = Some(st);
                     self.lost = None;
                     fresh = true;
@@ -682,6 +748,12 @@ impl Session {
         }
         while let Ok(list) = self.rooms_rx.try_recv() {
             self.rooms = list;
+        }
+        let mut levels_fresh = false;
+        while let Ok(l) = self.levels_rx.try_recv() {
+            self.levels = l;
+            self.levels_seen = true;
+            levels_fresh = true;
         }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
@@ -714,12 +786,25 @@ impl Session {
         self.strip_problem();
         let first = fresh && !self.synced;
         let quiet = self.pending.is_empty()
+            && self.pending_group.is_none()
+            && self.pending_rooms.is_empty()
             && !ctx.input(|i| i.pointer.any_down())
             && self.last_edit.elapsed() > Duration::from_millis(2500);
         if fresh && (first || quiet) {
             if let Some(st) = &self.state {
                 self.mirror = st.clone();
                 self.synced = true;
+            }
+        }
+
+        // the sliders of a group follow the speakers the same way, and are dropped when the room is alone again
+        if levels_fresh && (quiet || self.room_mirror.is_empty()) {
+            match &self.levels {
+                Some(l) => {
+                    self.group_mirror = l.group;
+                    self.room_mirror = l.rooms.iter().map(|(p, v)| (p.uuid.clone(), *v)).collect();
+                }
+                None => self.room_mirror.clear(),
             }
         }
 
@@ -917,6 +1002,10 @@ impl Session {
     }
 
     fn volume(&mut self, ui: &mut egui::Ui) {
+        // in a group the main slider is the group's, and each room has its own underneath
+        if let Some(rooms) = self.levels.as_ref().map(|l| l.rooms.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
+            return self.group_volume(ui, &rooms);
+        }
         section(ui, &msg!("window-section-volume"), None);
         let full = ui.available_width();
         ui.horizontal(|ui| {
@@ -928,6 +1017,59 @@ impl Session {
                 self.edit(Setting::Volume, Value::Level(self.mirror.volume));
             }
         });
+        // grouped, but a level couldn't be read: this slider is this room's own, and the person should know
+        let grouped = self.state.as_ref().is_some_and(|st| !st.grouped_with.is_empty());
+        if grouped && self.levels_seen {
+            ui.label(mono(msg!("window-volume-this-room-only")).color(MUTED));
+        }
+    }
+
+    /// The volume of a room that plays with others: the whole group on top, each room under it, and a button
+    /// that puts every room at the level of the group slider.
+    fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player]) {
+        section(ui, &msg!("window-section-volume-group"), None);
+        let full = ui.available_width();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = (full - 84.0).max(140.0);
+            let before = self.group_mirror;
+            let r = ui.add(egui::Slider::new(&mut self.group_mirror, 0..=100).show_value(false).trailing_fill(true));
+            ui.add_space(6.0);
+            ui.label(big(self.group_mirror.to_string(), 30.0).color(if r.dragged() { ACCENT } else { PAPER }));
+            if r.changed() {
+                // show the rooms where the speakers will put them: every room moves by the same factor
+                for v in self.room_mirror.values_mut() {
+                    *v = scaled(*v, before, self.group_mirror);
+                }
+                self.edit_group();
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(mono(msg!("window-volume-each-room")).color(MUTED));
+        for room in rooms {
+            let mut level = self.room_mirror.get(&room.uuid).copied().unwrap_or(0);
+            let r = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().slider_width = (full - 170.0).max(100.0);
+                    ui.add_sized([80.0, 18.0], egui::Label::new(mono(clean_text(&room.room)).color(PAPER)).truncate());
+                    let r = ui.add(egui::Slider::new(&mut level, 0..=100).show_value(false).trailing_fill(true));
+                    ui.label(mono(level.to_string()).color(if r.dragged() { ACCENT } else { PAPER }));
+                    r
+                })
+                .inner;
+            if r.changed() {
+                self.room_mirror.insert(room.uuid.clone(), level);
+                self.edit_room(room);
+            }
+        }
+        ui.add_space(4.0);
+        if toggle(ui, &msg!("window-level-all"), false).on_hover_text(msg!("window-level-all-tip")).clicked() {
+            let level = self.group_mirror;
+            self.room_mirror.values_mut().for_each(|v| *v = level);
+            self.last_edit = Instant::now();
+            self.pending_group = None;
+            self.pending_rooms.clear();
+            self.send(Cmd::LevelAll(level));
+        }
     }
 
     fn eq(&mut self, ui: &mut egui::Ui) {
@@ -1382,6 +1524,14 @@ fn due(changed: Instant, now: Instant, pointer_down: bool) -> bool {
     quiet >= if pointer_down { Duration::from_millis(400) } else { Duration::from_millis(120) }
 }
 
+/// Where a room's level goes when the group moves from `from` to `to`: every room moves by the same factor.
+fn scaled(level: i64, from: i64, to: i64) -> i64 {
+    if from <= 0 {
+        return to.clamp(0, 100);
+    }
+    ((level as f64) * (to as f64) / (from as f64)).round().clamp(0.0, 100.0) as i64
+}
+
 /// Keep an undo step only at the start of a burst of changes, so one drag
 /// (sent in several steps) is one undo, not just its last moment.
 fn starts_burst(last_sent: Option<Instant>, now: Instant) -> bool {
@@ -1458,6 +1608,16 @@ fn signed(v: i64) -> String {
 mod tests {
     use super::*;
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn rooms_move_by_the_same_factor_as_the_group() {
+        assert_eq!(scaled(10, 20, 40), 20);
+        assert_eq!(scaled(30, 20, 40), 60);
+        assert_eq!(scaled(60, 20, 10), 30);
+        assert_eq!(scaled(80, 20, 100), 100, "never past 100");
+        assert_eq!(scaled(5, 0, 30), 30, "a silent group has no balance to keep: every room goes to the level");
+        assert_eq!(scaled(0, 20, 40), 0, "a silent room stays silent");
+    }
 
     #[test]
     fn closing_stops_a_measurement_first_then_waits_for_the_sound_and_only_then_closes() {

@@ -11,7 +11,7 @@ What it does:
   - the status light and the button lock
   - Trueplay on or off
   - the volume the speaker jumps to when the TV turns on
-- **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step.
+- **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step. A volume change to a group of rooms keeps how loud every room was, and undo puts them all back.
 - **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
 - **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this.
 - **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
@@ -158,7 +158,9 @@ sonostune use Kitchen         control this room from now on (a name or an addres
 sonostune check               what we can see on your network, as a report you can copy
 sonostune --room Kitchen ...  one command for another room
 
-sonostune volume 20           0 to 100
+sonostune volume 20           0 to 100 (rooms that play together: the whole group)
+sonostune volume 20 --room-only   just this room, not the group
+sonostune volume 20 --level-all   every room of the group at 20
 sonostune bass -2             -10 to 10, the same for treble and height
 sonostune sub 4               -15 to 15, the same for surround
 sonostune loudness on         on or off, the same for night, light and lock
@@ -464,6 +466,17 @@ Joining makes a room play what the other room plays. A soundbar that was on the 
 
 In the window, a line under the room name shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
 
+**Volume in a group.** When a room plays together with others, `sonostune volume 20` sets the whole group, and the rooms keep their balance: a room that was half as loud as another stays half as loud. The command goes to the room that leads the group, which is how Sonos wants it. The rooms are moved the way the Sonos app moves them, so the volume you type is the group's, not each room's. A room on its own works as it always did.
+
+- `sonostune volume 20 --room-only` sets just the room you control. The others stay where they are.
+- `sonostune volume 20 --level-all` puts every room of the group at 20, whatever it was. If one room doesn't answer, we name it, and the others are still set.
+- `sonostune volume` with no number shows this room's volume, and for a group the group's volume and each room's.
+- `sonostune undo` puts every room of the group back to what it was before the change. A room that left the group since is left alone, and we say so. If this room is no longer in that group, or the speakers can't say who plays with whom, undo changes nothing and says what to do. One change keeps one undo step: a change to the bass afterwards replaces it.
+
+If we can't tell whether the room is grouped (the speaker doesn't answer the question), `volume` sets this room only, as it always did.
+
+The window shows the group in the volume section: the big slider is the whole group, each room has a slider under it, and **same level for every room** puts all of them at the level of the big slider. A room on its own shows one slider, as before.
+
 ## Switching profiles by itself
 
 Rules say which profile to use when. For example: when the TV is on between 22:00 and 07:00, use Late. Night sound and speech enhancement are part of a profile, so a rule can switch those too.
@@ -536,6 +549,8 @@ sonostune --json volume | jq .value
 {"version":1,"ok":true,"message":"volume -> 20"}
 ```
 
+In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
+
 **Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it. `code` is for your script: a short word that stays the same from one version to the next, so check it instead of reading the message.
 
 ```json
@@ -575,7 +590,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `check` | `sonostune`, `system`, `speakers` (`number`, `room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) and `text` (the same report as plain text) |
 | `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
 | `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `transport`, `now_playing` |
-| `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message` |
+| `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
@@ -647,6 +662,7 @@ $ sonostune --json compare
 - **Live updates.** The window changes the moment the speaker does, instead of checking every 2 seconds ([#23](https://github.com/nijkampr/sonostune/issues/23)).
 - **Switch profiles by themselves.** Rules by source and time of day, in the window and with `sonostune auto` ([#22](https://github.com/nijkampr/sonostune/issues/22)).
 - **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).
+- **Group volume.** `volume` sets the whole group and keeps the balance; `--room-only` and `--level-all` change one room or put every room at the same level; the window has a slider for the group, one for each room and a **same level for every room** button; undo puts every room back ([#83](https://github.com/nijkampr/sonostune/issues/83)).
 - **Playing in a group.** A file, a folder, a favourite or a queue sent to a room that plays together with others goes to the room that leads the group, so nobody is taken out of the group. We say what plays and where: "Playing song.flac in Living Room and Kitchen." The pause, next and seek buttons, and the track shown, also work from a room that plays together with another: they go to the room that leads ([#59](https://github.com/nijkampr/sonostune/issues/59)).
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.

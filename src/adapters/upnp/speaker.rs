@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::discovery::{coordinator_of, group_mates, rooms_in, satellites, topology};
-use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, RENDER};
+use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, GROUP_RENDER, RENDER};
 use super::library;
 use super::queue;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
@@ -564,6 +564,29 @@ impl Speaker for UpnpSpeaker {
         let r = self.call(AVT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>");
         self.forget_layout();
         r.map(|_| ())
+    }
+
+    fn room_volume(&self, room: &Player) -> R<i64> {
+        UpnpSpeaker::new(room.clone()).int(RENDER, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>", "CurrentVolume")
+    }
+
+    fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
+        UpnpSpeaker::new(room.clone()).write(Setting::Volume, Value::Level(volume.clamp(0, 100)))
+    }
+
+    // the group's own volume lives on the room that leads it, and only there
+    fn group_volume(&self, lead: &Player) -> R<i64> {
+        UpnpSpeaker::new(lead.clone()).int(GROUP_RENDER, "GetGroupVolume", "<InstanceID>0</InstanceID>", "CurrentVolume")
+    }
+
+    fn snapshot_group_volume(&self, lead: &Player) -> R<()> {
+        UpnpSpeaker::new(lead.clone()).call(GROUP_RENDER, "SnapshotGroupVolume", "<InstanceID>0</InstanceID>").map(|_| ())
+    }
+
+    fn set_group_volume(&self, lead: &Player, volume: i64) -> R<()> {
+        UpnpSpeaker::new(lead.clone())
+            .call(GROUP_RENDER, "SetGroupVolume", &format!("<InstanceID>0</InstanceID><DesiredVolume>{}</DesiredVolume>", volume.clamp(0, 100)))
+            .map(|_| ())
     }
 }
 

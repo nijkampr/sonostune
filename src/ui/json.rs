@@ -16,6 +16,7 @@ use crate::app::library::View;
 use crate::domain::musicserver::{Node, Server};
 use crate::app::queue_edit::Snapshot;
 use crate::app::rooms::Listed;
+use crate::app::volume::Levels;
 use crate::domain::auto::AutoFile;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
@@ -209,6 +210,45 @@ struct Done {
 /// A change was made. The message is the same sentence the plain output prints.
 pub fn ok(message: &str) -> String {
     line(Done { ok: true, message: message.trim().to_string() })
+}
+
+#[derive(Serialize)]
+struct RoomLevel {
+    room: String,
+    uuid: String,
+    volume: i64,
+}
+
+fn room_levels(l: &Levels) -> Vec<RoomLevel> {
+    l.rooms.iter().map(|(p, v)| RoomLevel { room: text(&p.room), uuid: text(&p.uuid), volume: *v }).collect()
+}
+
+#[derive(Serialize)]
+struct DoneInGroup {
+    ok: bool,
+    message: String,
+    group_volume: i64,
+    rooms: Vec<RoomLevel>,
+}
+
+/// A volume change in a group of rooms: the same answer, with how loud the group and each room are now.
+pub fn ok_in_group(message: &str, l: &Levels) -> String {
+    line(DoneInGroup { ok: true, message: message.trim().to_string(), group_volume: l.group, rooms: room_levels(l) })
+}
+
+#[derive(Serialize)]
+struct VolumeInGroup {
+    setting: &'static str,
+    available: bool,
+    value: i64,
+    message: Option<String>,
+    group_volume: i64,
+    rooms: Vec<RoomLevel>,
+}
+
+/// `volume` without a value in a group of rooms: this room's own volume, then the group's and each room's.
+pub fn volume_in_group(st: &State, l: &Levels) -> String {
+    line(VolumeInGroup { setting: "volume", available: true, value: st.volume, message: None, group_volume: l.group, rooms: room_levels(l) })
 }
 
 // ------------------------------------------------------------------ rooms and status
@@ -919,6 +959,21 @@ mod tests {
         let said = control::change(&sp, &store, Setting::Volume, Value::Level(20), true).unwrap();
         assert_eq!(ok(&said), format!(r#"{{"version":1,"ok":true,"message":{}}}"#, serde_json::to_string(&said).unwrap()));
         assert_eq!(ok("sleep timer off on Fake Room"), r#"{"version":1,"ok":true,"message":"sleep timer off on Fake Room"}"#);
+    }
+
+    #[test]
+    fn a_volume_change_in_a_group_lists_the_group_and_each_room() {
+        let (kitchen, den) = (Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }, Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den".into() });
+        let l = Levels { group: 25, rooms: vec![(kitchen, 20), (den, 30)] };
+        assert_eq!(
+            ok_in_group("volume -> 25 for the whole group", &l),
+            r#"{"version":1,"ok":true,"message":"volume -> 25 for the whole group","group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#
+        );
+        let st = State { volume: 20, ..Default::default() };
+        assert_eq!(
+            volume_in_group(&st, &l),
+            r#"{"version":1,"setting":"volume","available":true,"value":20,"message":null,"group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#
+        );
     }
 
     #[test]

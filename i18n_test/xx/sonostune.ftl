@@ -183,6 +183,11 @@ window-muted-tip = xx: Unmute it in the Sonos app or on the speaker.
 # --- volume, sound settings and modes
 
 window-section-volume = xx: volume
+window-section-volume-group = xx: volume, whole group
+window-volume-each-room = xx: each room
+window-level-all = xx: same level for every room
+window-level-all-tip = xx: Put every room of the group at the level of the slider above.
+window-volume-this-room-only = xx: Couldn't read every room of the group right now, so this slider sets only this room. Try again in a moment.
 window-section-eq = xx: eq
 window-eq-flat = xx: 0 = flat
 # The names of the sound settings next to their sliders.
@@ -804,6 +809,28 @@ control-source-tv = xx: source -> TV
 control-write-failed = xx: { $name }: { $why }
 # { $partly } says what went partly wrong, { $failed } lists the settings that failed and { $then } says what to do.
 control-partly = xx: { $partly }: { $failed }. { $then }
+
+## Volume of a group of rooms
+
+# { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
+volume-group-set = xx: volume -> { $volume } for the whole group ({ $rooms }), each room keeps its balance
+volume-level-all-done = xx: volume -> { $volume } in every room of the group ({ $rooms })
+volume-level-all-partly = xx: Not every room is at volume { $volume } yet
+volume-level-all-then = xx: Run the same command again to try once more, or run sonostune undo to put the volumes back.
+# { $room } is the name of one room.
+volume-room-set = xx: volume -> { $volume } in { $room } only
+volume-undo-room-gone = xx: A room of the group isn't in the house any more, so its volume was left as it is
+# { $room } is the name of one room.
+volume-undo-room-moved = xx: { $room } isn't in the group any more, so its volume was left as it is
+volume-undo-cant-see-group = xx: Couldn't tell which rooms play together right now, so no volumes were put back. Try again in a moment.
+# { $rooms } lists the rooms that were put back, for example "Kitchen and Den". What follows is each room that was not, and why.
+volume-undo-partly = xx: Undo only partly worked. These rooms were put back: { $rooms }. These were not
+volume-undo-partly-none = xx: Undo didn't put any room back. These were not
+# { $room } is the name of the room undo was run for.
+volume-undo-left-group = xx: { $room } doesn't play in the group it was in when the volume changed, so no volumes were put back. Put it back in that group first, or set the volumes by hand.
+volume-undo-cant-see-rooms = xx: Couldn't see which rooms are in the house, so their volumes were not put back. Check that the speakers are on, then run sonostune undo again.
+# { $group } is the level of the whole group. { $rooms } lists each room with its level, for example "Kitchen 10, Den 20".
+cli-volume-group = xx: The whole group is at { $group }: { $rooms }.
 
 ## Domain texts: web links, notes about a run and comparisons
 

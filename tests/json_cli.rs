@@ -130,6 +130,10 @@ fn a_command_line_that_cannot_be_read_is_an_error_object_with_exit_code_2() {
     assert_eq!(v["error"]["code"], "usage");
     assert!(v["error"]["what_to_do"].as_str().unwrap().contains("--help"));
     failed(&home.run(&["--json", "volume", "1", "2"]), 2);
+    // the group flags need a number, and only one of them at a time: caught before any speaker is asked
+    failed(&home.run(&["--json", "volume", "--level-all"]), 2);
+    failed(&home.run(&["--json", "volume", "--room-only"]), 2);
+    failed(&home.run(&["--json", "volume", "20", "--room-only", "--level-all"]), 2);
     // without --json the plain message stays on stderr
     let plain = home.run(&["bogus"]);
     assert_eq!(plain.status.code(), Some(2));

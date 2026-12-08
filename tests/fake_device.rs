@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -61,6 +61,10 @@ struct Subs {
 
 type EventLog = Arc<Mutex<Subs>>;
 
+/// Every fake's state by the address it listens on, so the fake that leads a group can reach its members like a
+/// real coordinator does.
+static HOUSE: LazyLock<Mutex<HashMap<String, Store>>> = LazyLock::new(Default::default);
+
 struct Fake {
     addr: String,
     store: Store,
@@ -78,7 +82,9 @@ impl Fake {
         let addr = advertise.map_or_else(|| listener.local_addr().unwrap().to_string(), str::to_string);
         let mut map = defaults();
         map.insert("Layout".into(), layout(&addr, true));
+        map.insert("self".into(), addr.clone());
         let store: Store = Arc::new(Mutex::new(map));
+        HOUSE.lock().unwrap().insert(addr.clone(), store.clone());
         let s2 = store.clone();
         let events = EventLog::default();
         let e2 = events.clone();
@@ -357,6 +363,49 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     }
 }
 
+/// GroupRenderingControl, for a fake that leads a group (its "group" is the addresses of every room in it). Any other
+/// fake refuses, like a speaker that is not the coordinator. A set moves every room by the same factor, from the
+/// volumes at the last snapshot, as Sonos does.
+fn group_volume(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<String, u16> {
+    let members: Vec<String> = s.get("group").ok_or(701u16)?.split(',').map(str::to_string).collect();
+    let me = s.get("self").cloned().unwrap_or_default();
+    let read = |s: &HashMap<String, String>, addr: &str| -> i64 {
+        let from = |m: &HashMap<String, String>| m.get("Volume").and_then(|v| v.parse().ok()).unwrap_or(0);
+        if addr == me { from(s) } else { from(&HOUSE.lock().unwrap()[addr].lock().unwrap()) }
+    };
+    Ok(match action {
+        "GetGroupVolume" => {
+            let all: Vec<i64> = members.iter().map(|a| read(s, a)).collect();
+            format!("<CurrentVolume>{}</CurrentVolume>", all.iter().sum::<i64>() / all.len() as i64)
+        }
+        "SnapshotGroupVolume" => {
+            let snap: Vec<String> = members.iter().map(|a| format!("{a}={}", read(s, a))).collect();
+            s.insert("snapshot".into(), snap.join(","));
+            String::new()
+        }
+        _ => {
+            let want: f64 = inner(body, "DesiredVolume").and_then(|v| v.parse().ok()).ok_or(402u16)?;
+            // Sonos takes the snapshot as the starting point: a set without one is refused here, so a missing snapshot shows
+            let snap: Vec<(String, f64)> = s
+                .get("snapshot")
+                .ok_or(800u16)?
+                .split(',')
+                .filter_map(|p| p.split_once('=').map(|(a, v)| (a.to_string(), v.parse().unwrap_or(0.0))))
+                .collect();
+            let was = snap.iter().map(|(_, v)| v).sum::<f64>() / snap.len() as f64;
+            for (addr, old) in snap {
+                let now = if was == 0.0 { want } else { (old * want / was).round() }.clamp(0.0, 100.0) as i64;
+                if addr == me {
+                    s.insert("Volume".into(), now.to_string());
+                } else {
+                    HOUSE.lock().unwrap()[&addr].lock().unwrap().insert("Volume".into(), now.to_string());
+                }
+            }
+            String::new()
+        }
+    })
+}
+
 /// The fake's brain: (action, request body) -> response inner XML, or a UPnP error code.
 fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<String, u16> {
     let get = |s: &HashMap<String, String>, k: &str| s.get(k).cloned().ok_or(402u16);
@@ -535,6 +584,7 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             list.replace_range(a..b, "");
             put(s, "Alarms", list)
         }
+        "GetGroupVolume" | "SnapshotGroupVolume" | "SetGroupVolume" => group_volume(action, body, s)?,
         "Stop" => put(s, "TransportState", "STOPPED".into()),
         "SetVolume" => put(s, "Volume", arg("DesiredVolume")?),
         "SetBass" => put(s, "Bass", arg("DesiredBass")?),
@@ -3280,4 +3330,142 @@ mod system_check {
         assert_eq!(report.speakers[0].control, Control::NoAnswer);
         assert!(report.text().contains("Takes commands: no. It did not answer."));
     }
+}
+
+// ---------------------------------------------------------------- the volume of a group of rooms
+
+/// Kitchen (the room we talk to), Den (the lead) and Living, three fakes playing as one group, at these volumes.
+fn trio(volumes: [i64; 3]) -> [Fake; 3] {
+    let fakes = [Fake::start(), Fake::start(), Fake::start()];
+    let names = ["Kitchen", "Den", "Living"];
+    let ids = ["RINCON_KITCHEN", "RINCON_DEN", "RINCON_LIVING"];
+    let members: String = (0..3)
+        .map(|i| format!(r#"<ZoneGroupMember UUID="{}" Location="http://{}/xml/device_description.xml" ZoneName="{}"/>"#, ids[i], fakes[i].addr, names[i]))
+        .collect();
+    let layout = format!(r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_DEN" ID="RINCON_DEN:1">{members}</ZoneGroup></ZoneGroups></ZoneGroupState>"#);
+    for (i, f) in fakes.iter().enumerate() {
+        f.set("UDN", ids[i]);
+        f.set("Volume", &volumes[i].to_string());
+        f.set("Layout", &layout);
+    }
+    // only the lead has a group volume
+    fakes[1].set("group", &fakes.iter().map(|f| f.addr.clone()).collect::<Vec<_>>().join(","));
+    fakes
+}
+
+fn room_of(f: &Fake, uuid: &str, name: &str) -> UpnpSpeaker {
+    UpnpSpeaker::new(Player::new(&f.addr, uuid, name))
+}
+
+fn volumes(fakes: &[Fake; 3]) -> Vec<String> {
+    fakes.iter().map(|f| f.get("Volume")).collect()
+}
+
+fn actions_of(f: &Fake) -> Vec<String> {
+    f.events.lock().unwrap().actions.clone()
+}
+
+fn group_calls(f: &Fake) -> Vec<String> {
+    actions_of(f).into_iter().filter(|a| a.ends_with("GroupVolume")).collect()
+}
+
+#[test]
+fn a_group_volume_goes_to_the_lead_only_and_keeps_the_balance() {
+    use sonostune::app::volume::{self, Way};
+    let rooms = trio([10, 20, 30]);
+    let (sp, st) = (room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen"), store("group-volume"));
+    // asked of Kitchen, which is not the lead
+    let said = volume::set(&sp, &*st, 40, Way::Group, true).unwrap();
+    assert!(said.contains("40") && said.contains("Kitchen, Den and Living"), "{said}");
+    assert_eq!(group_calls(&rooms[1]), ["SnapshotGroupVolume", "SetGroupVolume"], "the snapshot comes first, on the lead");
+    assert!(group_calls(&rooms[0]).is_empty() && group_calls(&rooms[2]).is_empty(), "no one but the lead hears of the group");
+    assert_eq!(volumes(&rooms), ["20", "40", "60"], "10, 20 and 30 doubled");
+}
+
+#[test]
+fn a_room_that_does_not_lead_refuses_the_group_volume() {
+    let rooms = trio([10, 20, 30]);
+    let sp = room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen");
+    let me = Player::new(&rooms[0].addr, "RINCON_KITCHEN", "Kitchen");
+    assert!(sp.group_volume(&me).is_err(), "the fake refuses it, so asking the wrong room can't pass by accident");
+    assert!(sp.group_volume(&Player::new(&rooms[1].addr, "RINCON_DEN", "Den")).is_ok());
+}
+
+#[test]
+fn room_only_sets_the_volume_of_that_room_and_nothing_else() {
+    use sonostune::app::volume::{self, Way};
+    let rooms = trio([10, 20, 30]);
+    let (sp, st) = (room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen"), store("room-only"));
+    volume::set(&sp, &*st, 15, Way::RoomOnly, true).unwrap();
+    assert_eq!(volumes(&rooms), ["15", "20", "30"]);
+    assert!(rooms.iter().all(|f| group_calls(f).is_empty()));
+    assert_eq!(actions_of(&rooms[0]).iter().filter(|a| *a == "SetVolume").count(), 1);
+}
+
+#[test]
+fn the_same_level_for_every_room_sets_each_room_on_its_own() {
+    use sonostune::app::volume::{self, Way};
+    let rooms = trio([10, 20, 30]);
+    let (sp, st) = (room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen"), store("level-all"));
+    volume::set(&sp, &*st, 25, Way::LevelAll, true).unwrap();
+    assert_eq!(volumes(&rooms), ["25", "25", "25"]);
+    assert!(rooms.iter().all(|f| group_calls(f).is_empty()));
+    assert!(rooms.iter().all(|f| actions_of(f).iter().filter(|a| *a == "SetVolume").count() == 1), "one SetVolume to each room");
+}
+
+#[test]
+fn a_room_alone_is_asked_nothing_about_groups() {
+    use sonostune::app::volume::{self, Way};
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("alone-volume"));
+    let said = volume::set(&sp, &*st, 30, Way::Group, true).unwrap();
+    assert_eq!(said, control::change(&f.speaker(), &*store("alone-plain"), sonostune::domain::Setting::Volume, sonostune::domain::Value::Level(30), true).unwrap());
+    assert_eq!(f.get("Volume"), "30");
+    assert!(group_calls(&f).is_empty());
+    volume::set(&sp, &*st, 31, Way::LevelAll, true).unwrap();
+    assert_eq!(f.get("Volume"), "31");
+    assert!(group_calls(&f).is_empty());
+    assert!(volume::levels(&sp).is_none());
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!(f.get("Volume"), "30", "undo is the plain one");
+}
+
+#[test]
+fn undo_puts_every_room_of_the_group_back_through_the_settings_folder() {
+    use sonostune::app::volume::{self, Way};
+    let rooms = trio([10, 20, 30]);
+    let (sp, st) = (room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen"), store("group-undo"));
+    volume::set(&sp, &*st, 40, Way::Group, true).unwrap();
+    assert_eq!(volumes(&rooms), ["20", "40", "60"]);
+    // a later run (a new process) reads the step from the folder
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!(volumes(&rooms), ["10", "20", "30"]);
+    volume::set(&sp, &*st, 25, Way::LevelAll, true).unwrap();
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!(volumes(&rooms), ["10", "20", "30"]);
+    // each room was put back with its own SetVolume, not with a group call
+    assert_eq!(group_calls(&rooms[1]).len(), 2, "only the one group change made calls to the group");
+}
+
+#[test]
+fn one_room_that_fails_is_named_and_the_rest_are_still_set() {
+    use sonostune::app::volume::{self, Way};
+    let rooms = trio([10, 20, 30]);
+    let (sp, st) = (room_of(&rooms[0], "RINCON_KITCHEN", "Kitchen"), store("level-all-partly"));
+    rooms[2].set("fail:SetVolume", "1");
+    let e = volume::set(&sp, &*st, 25, Way::LevelAll, true).unwrap_err();
+    let text = e.to_string();
+    assert!(text.contains("Living") && text.contains("undo"), "{text}");
+    assert_eq!(sonostune::app::coded::code_of(&*e), sonostune::app::coded::Code::PartlyDone);
+    assert_eq!(volumes(&rooms), ["25", "25", "30"]);
+}
+
+#[test]
+fn levels_read_the_group_and_each_room_from_the_speakers() {
+    use sonostune::app::volume;
+    let rooms = trio([10, 20, 30]);
+    let sp = room_of(&rooms[2], "RINCON_LIVING", "Living");
+    let l = volume::levels(&sp).unwrap();
+    assert_eq!(l.group, 20);
+    assert_eq!(l.rooms.iter().map(|(p, v)| (p.room.as_str(), *v)).collect::<Vec<_>>(), [("Kitchen", 10), ("Den", 20), ("Living", 30)]);
 }
