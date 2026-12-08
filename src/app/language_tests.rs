@@ -497,7 +497,7 @@ fn a_fade_says_what_it_did_in_the_language() {
         }
     }
     in_language("xx", || {
-        let o = |way| Opts { way, length: Duration::from_secs(300), to: None };
+        let o = |way| Opts { way, length: Duration::from_secs(300), to: None, only_if_playing: false };
         for (way, carry_on) in [(Way::In, true), (Way::Out, true), (Way::Out, false)] {
             let (sp, store) = (FakeSpeaker::new(), MemStore::default());
             if way == Way::In {
@@ -1029,5 +1029,37 @@ fn a_tag_and_an_app_icon_shortcut_say_everything_in_the_language() {
         for w in [Writing::Waiting, Writing::Done, Writing::TooSmall, Writing::Locked, Writing::Failed, Writing::Off, Writing::Occupied] {
             assert!(marked(&w.text("Den", "film").unwrap()), "{w:?}");
         }
+    });
+}
+
+#[test]
+fn the_refusals_before_a_change_say_everything_in_the_language() {
+    use crate::app::fade::{fade, Opts, Pace};
+    use crate::domain::fade::Way;
+    use crate::domain::{NowPlaying, Play};
+    use std::time::Duration;
+    struct Quick;
+    impl Pace for Quick {
+        fn wait(&self, _: Duration) -> bool {
+            true
+        }
+    }
+    in_language("xx", || {
+        let go = |sp: &FakeSpeaker, store: &MemStore, only_if_playing: bool| fade(sp, store, &Opts { way: Way::In, length: Duration::from_secs(60), to: Some(20), only_if_playing }, &Quick, &mut |_| {}).unwrap_err().to_string();
+        // no note
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.fail_note_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let said = go(&sp, &store, false);
+        assert!(marked(&said), "{said}");
+        // music that stopped, for a fade that may only run on music
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        let said = go(&sp, &store, true);
+        assert!(marked(&said), "{said}");
+        // a clock rule's profile that is on
+        let store = MemStore::default();
+        store.hold_by_clock(&sp.player().uuid);
+        let said = crate::app::recover::held_by_clock(&sp, &store).unwrap();
+        assert!(marked(&said), "{said}");
     });
 }

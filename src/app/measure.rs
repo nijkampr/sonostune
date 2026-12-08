@@ -191,6 +191,10 @@ pub fn measure_staged(
 ) -> R<Curve> {
     check_opts(o)?;
     let notes: &dyn Store = store;
+    // a clock rule's profile that is on stays on: this would have to put it back first
+    if let Some(said) = recover::held_by_clock(sp, notes) {
+        return Err(said.into());
+    }
     // a note from a run that died comes first: its speaker is put back before we look at it again
     match recover::recover_locked(sp, notes) {
         Recovery::Nothing | Recovery::Done(None) => {}
@@ -254,13 +258,10 @@ pub fn measure_staged(
             group: layout.clone(),
         })),
     };
-    let kept = match notes.save_note(&note) {
-        Ok(()) => true,
-        Err(e) => {
-            log(&recover::no_note(&e.to_string()));
-            false
-        }
-    };
+    // without the note a kill could leave the speaker changed, so nothing is changed
+    if let Err(e) = notes.save_note(&note) {
+        return Err(recover::refuse_no_note(&e.to_string()).into());
+    }
     // Out of the group first, so the noise plays in this room only. Whatever goes wrong from here on,
     // the group is put back after everything else, so the volume and Trueplay go back on the right player.
     if let Some(l) = &layout {
@@ -281,9 +282,21 @@ pub fn measure_staged(
     }
     let prev = sp.media().ok();
     // the source is read after the room left its group, so it joins the note only now
-    if let (true, Job::Measure(m)) = (kept, &mut note.job) {
+    if let Job::Measure(m) = &mut note.job {
         m.media = prev.clone();
-        let _ = notes.save_note(&note);
+        // without the source in the note a kill could leave the noise on the speaker, so nothing is played: the group
+        // goes back, the note goes, and the run does not start
+        if let Err(e) = notes.save_note(&note) {
+            let back = layout.as_ref().map(|l| put_group_back(sp, l));
+            let mut said = recover::refuse_no_note(&e.to_string());
+            match back {
+                Some(Err(by_hand)) => said = format!("{said} {by_hand}"),
+                _ => {
+                    let _ = notes.clear_note(&uuid);
+                }
+            }
+            return Err(said.into());
+        }
     }
 
     // whatever happens inside, including a bug that panics, we get here and
@@ -1725,14 +1738,41 @@ mod tests {
     }
 
     #[test]
-    fn without_a_place_for_notes_the_run_goes_on_and_says_so() {
+    fn a_clock_rules_profile_that_is_on_is_not_put_back_by_a_measurement() {
+        let (sp, store) = (tuned_off(60), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.hold_by_clock(ME);
+        let mut m = mic;
+        let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("A profile from a clock rule is on Fake Room") && e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no noise, no change");
+        assert_eq!((sp.state().sub, store.note_count()), (0, 1), "the rule's profile and its note stay");
+    }
+
+    #[test]
+    fn a_note_that_cannot_take_the_source_stops_the_run_before_any_noise_and_the_group_comes_back() {
+        for fail_from in [1, 2] {
+            let sp = follower();
+            let store = MemStore::default();
+            store.fail_note_saves_from.store(fail_from, Ordering::SeqCst);
+            let mut m = mic;
+            let e = measure(&sp, &FakeHost::default(), &store, &mut m, &ungrouping(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("nothing was changed") && e.contains("try again"), "{fail_from}: {e}");
+            assert!(sp.actions().is_empty() && sp.writes().is_empty(), "no noise: {:?}", sp.actions());
+            assert_eq!(sp.grouped_with().unwrap(), names(&["Kitchen", "Office"]), "{fail_from}: the group is back");
+            assert_eq!((sp.state().volume, store.note_count()), (60, 0), "{fail_from}");
+        }
+    }
+
+    #[test]
+    fn without_a_place_for_notes_the_run_does_not_start() {
         let (sp, store) = (tuned_off(60), MemStore::default());
         store.fail_note_saves.store(true, Ordering::SeqCst);
-        let mut lines = Vec::new();
         let mut m = mic;
-        measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
-        assert!(lines.iter().any(|l| l.starts_with("Couldn't keep a note of what the speaker had")), "{lines:?}");
-        assert_eq!((sp.state().volume, sp.state().trueplay), (60, Trueplay::Off));
+        let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no noise, no change");
+        assert_eq!((sp.state().volume, sp.state().trueplay, store.note_count()), (60, Trueplay::Off, 0));
     }
 
     #[test]
