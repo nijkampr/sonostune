@@ -851,6 +851,7 @@ pub struct MemStore {
     pub fail_undo_loads: AtomicBool,
     profiles: Mutex<BTreeMap<String, Sound>>,
     remembered: Mutex<Option<Player>>,
+    house: Mutex<Vec<Player>>,
     auto: Mutex<AutoFile>,
     pins: Mutex<Vec<String>>,
     /// The notes as text, by room, the way the real folder keeps them.
@@ -946,6 +947,13 @@ impl Store for MemStore {
     }
     fn remembered(&self) -> Option<Player> {
         self.remembered.lock().unwrap().clone()
+    }
+    fn remember_house(&self, rooms: &[Player]) {
+        *self.house.lock().unwrap() = rooms.to_vec();
+    }
+    fn remembered_house(&self) -> Vec<Player> {
+        let kept = self.house.lock().unwrap().clone();
+        if kept.is_empty() { self.remembered().into_iter().collect() } else { kept }
     }
     fn lock_auto(&self, room: &str) -> R<LockOutcome> {
         if self.fail_locks.load(Ordering::SeqCst) {
@@ -1057,6 +1065,10 @@ impl Network for FakeNet {
             return Err(Box::new(super::upnp_off::UpnpOff));
         }
         self.players.iter().find(|p| p.address == address).cloned().ok_or_else(|| "connection refused".into())
+    }
+    /// Every speaker the fake has is one house: any of their addresses gives all the rooms.
+    fn house(&self, address: &str) -> R<Vec<Player>> {
+        self.resolve(address).map(|_| self.players.clone())
     }
 }
 

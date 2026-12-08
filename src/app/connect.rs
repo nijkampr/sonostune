@@ -54,6 +54,10 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         // found, but its UPnP switch is off: that is its own message, not "no speaker answered"
         let p = net.resolve(w).map_err(|e| if is_off(&*e) { e } else { Coded::boxed(Code::NoSpeaker, no_answer(w, &*e)) })?;
         remember(&p);
+        // one address gives the whole house: keep every room, so the next start can ask them before any search
+        if let Ok(house) = net.house(w) {
+            store.remember_house(&house);
+        }
         return Ok(Connected::Ready(p));
     }
     let last = store.remembered();
@@ -70,7 +74,14 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
             }
         }
     }
-    let found = net.find()?;
+    // the rooms we kept are asked before any search: no multicast, so it works where a search does not
+    let found = match from_remembered(net, store) {
+        Some(house) => house,
+        None => net.find()?,
+    };
+    if !found.is_empty() {
+        store.remember_house(&found);
+    }
     match choose(found, wanted, last.as_ref().map(|p| p.uuid.as_str())) {
         Choice::Use(p) => {
             remember(&p);
@@ -92,6 +103,11 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
         }
         Choice::Duplicate(w, list) => Err(several_called(&w, &list.iter().collect::<Vec<_>>())),
     }
+}
+
+/// The whole house, from the first of the rooms we kept that still answers. At most a few are asked.
+fn from_remembered(net: &dyn Network, store: &dyn Store) -> Option<Vec<Player>> {
+    store.remembered_house().iter().take(3).find_map(|p| net.house(&p.address).ok().filter(|h| !h.is_empty()))
 }
 
 /// What to say when the address someone gave doesn't answer.
@@ -237,6 +253,58 @@ mod tests {
         assert_eq!(store.remembered().unwrap().address, "192.0.2.77");
     }
 
+    /// A network that counts how often it is searched, and has speakers that answer at their addresses.
+    struct Counting {
+        house: Vec<Player>,
+        searches: std::sync::atomic::AtomicUsize,
+    }
+    impl Network for Counting {
+        fn find(&self) -> R<Vec<Player>> {
+            self.searches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(vec![])
+        }
+        fn resolve(&self, a: &str) -> R<Player> {
+            self.house.iter().find(|p| p.address == a).cloned().ok_or_else(|| "connection refused".into())
+        }
+        fn house(&self, a: &str) -> R<Vec<Player>> {
+            self.resolve(a).map(|_| self.house.clone())
+        }
+    }
+
+    #[test]
+    fn every_room_is_kept_when_an_address_is_typed_and_asked_before_any_search() {
+        let house = vec![p("Den", "A", "192.0.2.10"), p("Kitchen", "B", "192.0.2.11")];
+        let net = Counting { house: house.clone(), searches: 0.into() };
+        let store = MemStore::default();
+        // one address, the whole house kept (the chosen room, and the other one too)
+        assert_eq!(connect(&net, &store, Some("192.0.2.10")).unwrap(), Connected::Ready(house[0].clone()));
+        assert_eq!(store.remembered_house(), house);
+        // a later start where the last room is gone but another kept room answers: the house, with no search
+        let later = Counting { house: vec![house[1].clone()], searches: 0.into() };
+        assert_eq!(connect(&later, &store, None).unwrap(), Connected::Ready(house[1].clone()));
+        assert_eq!(later.searches.load(std::sync::atomic::Ordering::SeqCst), 0, "no search was needed");
+    }
+
+    #[test]
+    fn a_search_that_finds_the_house_keeps_every_room() {
+        let net = FakeNet::new(vec![p("Kitchen", "B", "192.0.2.11"), p("Den", "A", "192.0.2.10")]);
+        let store = MemStore::default();
+        let Connected::Pick(_) = connect(&net, &store, None).unwrap() else { panic!("should ask") };
+        assert_eq!(store.remembered_house().len(), 2);
+        // nothing found keeps what was there
+        let _ = connect(&FakeNet::new(vec![]), &store, None);
+        assert_eq!(store.remembered_house().len(), 2, "an empty search does not wipe the list");
+    }
+
+    #[test]
+    fn kept_rooms_that_no_longer_answer_fall_back_to_a_search() {
+        let store = MemStore::default();
+        store.remember_house(&[p("Gone", "Z", "192.0.2.99")]);
+        let net = FakeNet::new(vec![p("Den", "A", "192.0.2.10")]);
+        assert_eq!(connect(&net, &store, None).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.10")));
+        assert_eq!(store.remembered_house()[0].room, "Den", "the list is replaced by the house we found");
+    }
+
     #[test]
     fn a_missing_room_has_its_own_code() {
         let net = FakeNet::new(vec![p("Den", "A", "192.0.2.10")]);
@@ -274,9 +342,12 @@ mod tests {
         store.remember(&p("Den", "A", "192.0.2.10"));
         assert_eq!(connect(&net, &store, Some("den")).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.10")));
         // another room's name, or a different speaker now at that address: no guessing
-        assert!(connect(&net, &store, Some("Kitchen")).unwrap_err().to_string().contains("could not find a Sonos speaker"));
+        // the kept address answers with its house, which has no Kitchen: the message names the rooms there are
+        assert!(connect(&net, &store, Some("Kitchen")).unwrap_err().to_string().contains("no room called 'Kitchen'"));
         let swapped = Hidden(vec![p("Den", "B", "192.0.2.10")]);
-        assert!(connect(&swapped, &store, Some("Den")).is_err());
+        // another speaker now answers there, and its house has a room called Den: that one is used, and kept
+        assert_eq!(connect(&swapped, &store, Some("Den")).unwrap(), Connected::Ready(p("Den", "B", "192.0.2.10")));
+        assert_eq!(store.remembered().unwrap().uuid, "B");
         assert!(connect(&net, &MemStore::default(), Some("Den")).is_err(), "nothing remembered, nothing to try");
     }
 

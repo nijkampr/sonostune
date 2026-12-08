@@ -73,6 +73,16 @@ pub fn from_text(txt: &str) -> Sound {
         .collect()
 }
 
+/// The most rooms kept in the list of the house: a real home has a handful.
+const MAX_HOUSE: usize = 16;
+
+/// One remembered room: "address, id, name" with tabs between. None when the line is not one.
+fn player_line(line: &str) -> Option<Player> {
+    let mut f = line.splitn(3, '\t');
+    let (address, uuid, room) = (f.next()?, f.next()?, f.next().unwrap_or(""));
+    (!address.is_empty() && !uuid.is_empty()).then(|| Player { address: address.into(), uuid: uuid.into(), room: room.into() })
+}
+
 impl FileStore {
     pub fn open() -> FileStore {
         FileStore { dir: config_dir() }
@@ -381,9 +391,21 @@ impl Store for FileStore {
 
     fn remembered(&self) -> Option<Player> {
         let txt = fs::read_to_string(self.file("speaker").ok()?).ok()?;
-        let mut f = txt.trim_end_matches('\n').splitn(3, '\t');
-        let (address, uuid, room) = (f.next()?, f.next()?, f.next().unwrap_or(""));
-        (!address.is_empty() && !uuid.is_empty()).then(|| Player { address: address.into(), uuid: uuid.into(), room: room.into() })
+        player_line(txt.trim_end_matches('\n'))
+    }
+
+    fn remember_house(&self, rooms: &[Player]) {
+        let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+        let text: String = rooms.iter().take(MAX_HOUSE).map(|p| format!("{}\t{}\t{}\n", clean(&p.address), clean(&p.uuid), clean(&p.room))).collect();
+        // an empty list would wipe a good one
+        if !text.is_empty() {
+            let _ = self.file("house").and_then(|p| self.write(p, &text));
+        }
+    }
+
+    fn remembered_house(&self) -> Vec<Player> {
+        let kept: Vec<Player> = self.file("house").ok().and_then(|p| fs::read_to_string(p).ok()).map(|t| t.lines().filter_map(player_line).take(MAX_HOUSE).collect()).unwrap_or_default();
+        if kept.is_empty() { self.remembered().into_iter().collect() } else { kept }
     }
 }
 
@@ -938,6 +960,50 @@ mod tests {
         assert_eq!(second_run.load_pins().unwrap(), ["Den"]);
         assert_eq!(second_run.load_profile("my-late-night").unwrap(), Some(vec![(Setting::Sub, Value::Level(4))]));
         let _ = fs::remove_dir_all(files);
+    }
+
+    fn room(name: &str, id: &str, ip: &str) -> Player {
+        Player { address: ip.into(), uuid: id.into(), room: name.into() }
+    }
+
+    #[test]
+    fn every_room_of_the_house_is_kept_and_read_back_in_order() {
+        let store = temp_store("house");
+        assert!(store.remembered_house().is_empty(), "nothing yet");
+        let house = vec![room("Den", "RINCON_A", "192.168.1.20"), room("Kitchen & Dining", "RINCON_B", "192.168.1.21")];
+        store.remember_house(&house);
+        assert_eq!(FileStore::at(store.dir().unwrap()).remembered_house(), house, "a new process reads the same list");
+        // an empty list would wipe a good one: it is ignored
+        store.remember_house(&[]);
+        assert_eq!(store.remembered_house(), house);
+        // a new house replaces the old
+        store.remember_house(&house[1..]);
+        assert_eq!(store.remembered_house(), house[1..]);
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn without_a_list_the_one_remembered_room_is_the_list() {
+        let store = temp_store("house-fallback");
+        store.remember(&room("Den", "RINCON_A", "192.168.1.20"));
+        assert_eq!(store.remembered_house(), [room("Den", "RINCON_A", "192.168.1.20")]);
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_list_of_the_house_is_short_clean_and_forgiving() {
+        let store = temp_store("house-odd");
+        let many: Vec<Player> = (1..=40).map(|i| room(&format!("Room {i}"), &format!("RINCON_{i}"), &format!("192.168.1.{i}"))).collect();
+        store.remember_house(&many);
+        assert_eq!(store.remembered_house().len(), MAX_HOUSE);
+        store.remember_house(&[room("Bad\tName\n\u{1b}[2J", "RINCON_X", "192.168.1.9")]);
+        let kept = store.remembered_house();
+        assert_eq!(kept.len(), 1);
+        assert!(!kept[0].room.chars().any(|c| c.is_control()), "{:?}", kept[0].room);
+        // a damaged line is skipped, the good ones stay
+        fs::write(store.dir().unwrap().join("house"), "garbage\n192.168.1.5\tRINCON_A\tDen\n\t\t\n").unwrap();
+        assert_eq!(store.remembered_house(), [room("Den", "RINCON_A", "192.168.1.5")]);
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]

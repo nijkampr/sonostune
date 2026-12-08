@@ -356,6 +356,8 @@ struct App {
     phase: Phase,
     /// What someone typed on the problem page.
     address: String,
+    /// The rooms kept from last time, shown while the search runs so one can be used at once.
+    kept: Vec<Player>,
     shot: Shot,
     /// The put-back runs once, however many ways out ask for it.
     put_back_once: Once,
@@ -394,7 +396,7 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
-        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env(), put_back_once: Once::default() }
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), kept: kept_rooms(), shot: Shot::from_env(), put_back_once: Once::default() }
     }
 }
 
@@ -484,7 +486,11 @@ impl eframe::App for App {
         }
         let mut next = None;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
-            Phase::Searching(_) => searching(ui),
+            Phase::Searching(_) => {
+                if let Some(p) = searching(ui, &self.kept) {
+                    next = Some(Phase::Ready(Box::new(Session::start(&ctx, pick(&FileStore::open(), p)))));
+                }
+            }
             Phase::Pick(list, notice) => {
                 if let Some(choice) = pick_screen(ui, list, notice) {
                     next = Some(match choice {
@@ -522,12 +528,32 @@ fn title(ui: &mut egui::Ui) {
     ui.add_space(18.0);
 }
 
-fn searching(ui: &mut egui::Ui) {
+/// The rooms from last time, in the order the person set (pinned first).
+fn kept_rooms() -> Vec<Player> {
+    let store = FileStore::open();
+    rooms::ordered(&store, crate::app::ports::Store::remembered_house(&store))
+}
+
+/// The search is running. The rooms kept from last time are shown at once: tapping one skips the wait.
+fn searching(ui: &mut egui::Ui, kept: &[Player]) -> Option<Player> {
     title(ui);
     ui.horizontal(|ui| {
         ui.spinner();
         ui.label(RichText::new(msg!("window-searching")).color(PAPER));
     });
+    let mut chosen = None;
+    if !kept.is_empty() {
+        ui.add_space(14.0);
+        ui.label(RichText::new(msg!("window-searching-kept")).color(PAPER));
+        ui.add_space(8.0);
+        for p in kept {
+            let b = egui::Button::new(RichText::new(&p.room).size(16.0).color(PAPER)).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
+            if ui.add_sized([ui.available_width().max(120.0), 40.0], b).on_hover_text(&p.address).clicked() {
+                chosen = Some(p.clone());
+            }
+        }
+    }
+    chosen
 }
 
 /// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)

@@ -3131,6 +3131,71 @@ mod on_a_phone {
     }
 }
 
+/// Adding a speaker by its address, and keeping every room (#36).
+mod by_address {
+    use super::*;
+    use sonostune::app::connect::{connect, Connected};
+    use sonostune::app::ports::Store as _;
+
+    fn folder(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sonostune-addr-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn one_typed_address_keeps_every_room_and_a_new_start_asks_them_first() {
+        let f = Fake::start();
+        f.set("Layout", &two_groups(&f.addr));
+        let dir = folder("house");
+        let store = FileStore::at(dir.clone());
+        let Connected::Ready(p) = connect(&UpnpNetwork, &store, Some(&f.addr)).unwrap() else { panic!("one address is one room") };
+        assert_eq!(p.room, "Fake Room");
+        let mut kept: Vec<String> = store.remembered_house().into_iter().map(|p| p.room).collect();
+        kept.sort();
+        assert_eq!(kept, ["Den", "Fake Room", "Kitchen"], "the whole house from one address, not only the chosen room");
+        // a new process: the remembered rooms, read from the folder, are asked before any search. Kitchen and Den are
+        // not on this computer, so the room that answers is the fake one; nothing is searched for.
+        let again = FileStore::at(dir.clone());
+        assert_eq!(again.remembered_house().len(), 3);
+        let house = UpnpNetwork.house(&f.addr).unwrap();
+        assert_eq!(house.len(), 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_wrong_address_says_what_to_try_and_keeps_nothing() {
+        // a port nothing listens on, on this computer: no network is touched
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let dir = folder("wrong");
+        let store = FileStore::at(dir.clone());
+        let e = connect(&UpnpNetwork, &store, Some(&closed)).unwrap_err().to_string();
+        assert!(e.contains(&format!("no Sonos speaker answered at {closed}")), "{e}");
+        assert!(e.contains("About My System") && e.contains("try again"), "it says what to try: {e}");
+        assert!(!e.contains("connection refused"), "no raw socket error: {e}");
+        assert!(store.remembered().is_none() && store.remembered_house().is_empty(), "nothing is kept for an address that did not answer");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_address_that_is_not_a_speaker_is_not_kept() {
+        // something answers on this port, but it is not a speaker
+        let web = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = web.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            for mut c in web.incoming().flatten() {
+                let mut buf = [0u8; 512];
+                let _ = c.read(&mut buf);
+                let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        let store = FileStore::at(folder("notsonos"));
+        let e = connect(&UpnpNetwork, &store, Some(&addr)).unwrap_err().to_string();
+        assert!(e.contains("no Sonos speaker answered") || e.contains("isn't a Sonos speaker"), "{e}");
+        assert!(store.remembered_house().is_empty());
+    }
+}
+
 /// Not a test: the fake speaker as a program, for the Android emulator test in CI (.github/workflows/android-e2e.yml).
 /// It plays a Spotify track, serves until it is killed (or SONOSTUNE_FAKE_SECONDS pass), and prints one line per
 /// request and per state change, so the log shows what the app did. Run: `cargo test --test fake_device
