@@ -111,14 +111,14 @@ impl FileStore {
     pub fn open() -> FileStore {
         let dir = config_dir();
         if let Some(d) = &dir {
-            tighten_root(d);
+            tighten_root(d, std::env::var_os("SONOSTUNE_CONFIG").is_none_or(|v| v.is_empty()));
         }
         FileStore { dir }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> FileStore {
         let dir = dir.into();
-        tighten_root(&dir);
+        tighten_root(&dir, false);
         FileStore { dir: Some(dir) }
     }
 
@@ -207,14 +207,25 @@ pub(super) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     make.create(dir)
 }
 
+/// What we keep in the settings folder: a folder holding one of these is one sonostune made.
+const OWN_NAMES: [&str; 18] = [
+    "auto.txt", "ceilings.txt", "clock.txt", "curves", "history-on", "history.txt", "house", "key_limit.txt", "locks", "notes", "paused.txt",
+    "pinned.txt", "profiles", "soft_alarms.txt", "speaker", "tuning", "undo", "undo-group",
+];
+
 /// A settings folder that is already there, ours and open to others (an older version made it with the system's
-/// default), is closed to everyone but the owner. A link, a folder that is someone else's and a folder that is not
-/// there are left alone. Nothing here may fail the program: when it cannot be done, the folder stays as it was.
-fn tighten_root(dir: &Path) {
+/// default), is closed to everyone but the owner. Only a folder sonostune made: the default settings folder (`is_default`),
+/// or one that holds our own files, so a `SONOSTUNE_CONFIG` that points at a home or shared folder is never changed.
+/// A link, a folder that is someone else's and a folder that is not there are left alone too. Nothing here may fail
+/// the program: when it cannot be done, the folder stays as it was.
+fn tighten_root(dir: &Path, is_default: bool) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let Ok(m) = fs::symlink_metadata(dir) else { return };
+        if !is_default && !OWN_NAMES.iter().any(|n| dir.join(n).exists()) {
+            return;
+        }
         // SAFETY: geteuid has no arguments and cannot fail
         let me = unsafe { libc::geteuid() };
         if m.is_dir() && m.uid() == me && m.mode() & 0o077 != 0 {
@@ -222,7 +233,7 @@ fn tighten_root(dir: &Path) {
         }
     }
     #[cfg(not(unix))]
-    let _ = dir;
+    let _ = (dir, is_default);
 }
 
 /// Make a file that is created only the owner's to read (mode 0600) where the system has modes.
@@ -2419,6 +2430,18 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        // a folder with nothing of ours in it (a home folder, a shared one) is not ours to change
+        let _ = FileStore::at(&d);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o755, "no sign of sonostune, so it is left alone");
+        fs::write(d.join("somebody-elses.txt"), "x").unwrap();
+        tighten_root(&d, false);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o755);
+        // the default folder is ours even when it is empty
+        tighten_root(&d, true);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+        // one that holds a file of ours is closed
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(d.join("history.txt"), "x").unwrap();
         let _ = FileStore::at(&d);
         assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
         // already tighter: left as it is
@@ -2433,7 +2456,9 @@ mod tests {
         let link = std::env::temp_dir().join(format!("sonostune-store-tighten-link-{}", std::process::id()));
         let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&target, &link).unwrap();
+        fs::write(target.join("history.txt"), "x").unwrap();
         let _ = FileStore::at(&link);
+        tighten_root(&link, true);
         assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755, "the folder behind a link is not ours to change");
         // not there: nothing is made by looking
         let nothing = std::env::temp_dir().join(format!("sonostune-store-tighten-none-{}", std::process::id()));
