@@ -14,8 +14,11 @@ use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, section, toggle, MUTED, PAPER};
 use crate::adapters::upnp::UpnpSpeaker;
-use crate::app::alarms::{self, Listing};
+use crate::adapters::web::WebLinks;
+use crate::app::alarms::{self, Listing, Music};
+use crate::app::favourites;
 use crate::app::ports::Speaker;
+use crate::domain::now::clean_text;
 use crate::domain::alarm::{Recurrence, TimeOfDay, DEFAULT_VOLUME};
 use crate::i18n::msg;
 
@@ -24,7 +27,8 @@ const EVERY: Duration = Duration::from_secs(15);
 enum Job {
     Set(String, bool),
     Remove(String),
-    Add(TimeOfDay, Recurrence),
+    /// The favourite to play, by its exact title, or the chime.
+    Add(TimeOfDay, Recurrence, Option<String>),
 }
 
 pub struct Alarms {
@@ -34,6 +38,11 @@ pub struct Alarms {
     list_rx: Receiver<Result<Listing, String>>,
     job_tx: Sender<Job>,
     msg_rx: Receiver<Result<String, String>>,
+    /// The titles of the speaker's favourites, once they are read. The speaker's description of them stays on the worker.
+    fav_rx: Receiver<Vec<String>>,
+    favourites: Vec<String>,
+    /// What the new alarm plays: 0 is the chime, n is the nth favourite.
+    music: usize,
     /// What is typed in the add row.
     time: String,
     /// Which of the menu's choices is picked.
@@ -47,18 +56,29 @@ impl Alarms {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let (msg_tx, msg_rx) = channel();
+        let (fav_tx, fav_rx) = channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
             let me = sp.player().clone();
             let mut job: Option<Job> = None;
+            let mut read_favourites = false;
             loop {
                 if let Some(j) = job.take() {
                     let said = match j {
                         Job::Set(id, on) => alarms::set_enabled(&*sp, &id, on),
                         Job::Remove(id) => alarms::remove(&*sp, &id),
-                        Job::Add(time, days) => alarms::add(&*sp, &me, time, &days, DEFAULT_VOLUME),
+                        Job::Add(time, days, None) => alarms::add(&*sp, &me, time, &days, DEFAULT_VOLUME),
+                        // looked up again now, so a favourite that was removed since is said so
+                        Job::Add(time, days, Some(title)) => alarms::resolve(&*sp, &WebLinks, Music::Favourite(&title)).and_then(|p| alarms::add_playing(&*sp, &me, time, &days, DEFAULT_VOLUME, p.as_ref())),
                     };
                     let _ = msg_tx.send(said.map_err(|e| e.to_string()));
+                }
+                // until they are read once; a speaker with none shows no choice
+                if !read_favourites {
+                    if let Ok(list) = favourites::favourites(&*sp) {
+                        read_favourites = true;
+                        let _ = fav_tx.send(list.into_iter().map(|e| e.title).collect());
+                    }
                 }
                 if list_tx.send(alarms::list(&*sp, &me).map_err(|e| e.to_string())).is_err() {
                     break;
@@ -71,7 +91,7 @@ impl Alarms {
                 }
             }
         });
-        Alarms { listing: None, problem: None, list_rx, job_tx, msg_rx, time: String::new(), days: 0, confirm: None }
+        Alarms { listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, confirm: None }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
@@ -85,6 +105,10 @@ impl Alarms {
                 // what is shown stays as it was
                 Err(e) => self.problem = Some(e),
             }
+        }
+        if let Some(list) = self.fav_rx.try_iter().last() {
+            self.favourites = list;
+            self.music = self.music.min(self.favourites.len());
         }
         self.msg_rx.try_iter().collect()
     }
@@ -145,10 +169,18 @@ impl Alarms {
                     ui.selectable_value(&mut self.days, i, p.words());
                 }
             });
+            if !self.favourites.is_empty() {
+                let shown = |i: usize| if i == 0 { msg!("window-alarm-music-chime") } else { clean_text(&self.favourites[i - 1]) };
+                egui::ComboBox::from_id_salt("alarm_music").width(150.0).selected_text(mono_sized(shown(self.music), 11.0)).show_ui(ui, |ui| {
+                    for i in 0..=self.favourites.len() {
+                        ui.selectable_value(&mut self.music, i, shown(i));
+                    }
+                });
+            }
             if primary(ui, &msg!("window-alarm-add"), false).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
                 match TimeOfDay::parse_typed(&self.time) {
                     Ok(t) => {
-                        job = Some(Job::Add(t, presets[self.days].clone()));
+                        job = Some(Job::Add(t, presets[self.days].clone(), self.music.checked_sub(1).and_then(|i| self.favourites.get(i).cloned())));
                         self.time.clear();
                     }
                     Err(e) => said = Some(Err(e)),
@@ -209,6 +241,6 @@ mod tests {
 
     #[test]
     fn the_footnote_names_the_volume() {
-        assert_eq!(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), format!("times are the speaker's own clock. new alarms play the sonos chime at volume {DEFAULT_VOLUME}."));
+        assert_eq!(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), format!("times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume {DEFAULT_VOLUME}."));
     }
 }

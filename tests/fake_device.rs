@@ -1691,6 +1691,37 @@ fn an_alarm_is_created_with_every_field_and_shows_up_in_the_list() {
 }
 
 #[test]
+fn an_alarm_on_a_favourite_sends_the_speakers_own_address_and_description_and_shows_the_name() {
+    let f = stocked();
+    let sp = f.speaker();
+    let fav = favourites::favourites(&sp).unwrap().remove(1);
+    assert!(fav.meta.contains("SA_RINCON65031_"), "the favourite carries a service descriptor");
+    let time = sonostune::domain::alarm::TimeOfDay::parse_typed("6:45").unwrap();
+    let days = sonostune::domain::alarm::Recurrence::Weekdays;
+    let program = alarms::resolve(&sp, &sonostune::adapters::web::WebLinks, alarms::Music::Favourite("top hits")).unwrap();
+    let said = alarms::add_playing(&sp, sp.player(), time, &days, 15, program.as_ref()).unwrap();
+    assert_eq!(said, "added alarm 40: 06:45, Mon to Fri, Today's Top Hits & more at volume 15, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
+    let body = f.get("body:CreateAlarm");
+    assert_eq!(inner(&body, "ProgramURI").unwrap(), escape(SPOTIFY));
+    assert_eq!(inner(&body, "ProgramMetaData").unwrap().replace("&apos;", "'"), escape(&fav.meta), "as the speaker gave it, escaped once");
+    for (tag, want) in [("StartLocalTime", "06:45:00"), ("Duration", "01:00:00"), ("Recurrence", "WEEKDAYS"), ("Enabled", "1"), ("PlayMode", "NORMAL"), ("Volume", "15"), ("IncludeLinkedZones", "0")] {
+        assert_eq!(inner(&body, tag).as_deref(), Some(want), "{tag}");
+    }
+    // read back, it is the same alarm the Sonos app would show
+    let l = alarms::list(&sp, sp.player()).unwrap();
+    assert_eq!((l.rows[0].alarm.program_uri.as_str(), l.rows[0].alarm.program_meta.as_str()), (SPOTIFY, fav.meta.as_str()));
+    assert_eq!(l.rows[0].summary(), "06:45, Mon to Fri, Today's Top Hits & more at volume 15");
+    for text in [said, l.rows[0].summary(), format!("{:?}", l.rows[0].alarm)] {
+        assert!(!text.contains("SA_RINCON65031_") && !text.contains("cdudn"), "{text}");
+    }
+    // a favourite that was removed says so, and nothing is made
+    f.set("lib:FV:2", "");
+    let e = alarms::resolve(&sp, &sonostune::adapters::web::WebLinks, alarms::Music::Favourite("top hits")).unwrap_err().to_string();
+    assert_eq!(e, "There are no Sonos favourites yet. Add one in the Sonos app, then try again.");
+    assert_eq!(alarms::list(&sp, sp.player()).unwrap().rows.len(), 1);
+}
+
+#[test]
 fn turning_an_alarm_off_sends_everything_else_back_as_it_was() {
     let f = Fake::start();
     f.set("Layout", &grouped_layout(&f.addr));

@@ -447,9 +447,11 @@ window-alarms-unreadable = { $count ->
    *[other] { $count } alarms can't be shown here, see { $command } or the Sonos app.
   }
 window-alarm-add = add alarm
-window-alarm-add-tip = Adds an alarm in this room that plays the Sonos chime at a gentle volume.
+# The first choice in the list of what a new alarm plays. The rest are the names of the speaker's favourites.
+window-alarm-music-chime = Sonos chime
+window-alarm-add-tip = Adds an alarm in this room at a gentle volume. It plays the Sonos chime, or the favourite you picked.
 # { $volume } is a number.
-window-alarm-footnote = times are the speaker's own clock. new alarms play the sonos chime at volume { $volume }.
+window-alarm-footnote = times are the speaker's own clock. new alarms play the sonos chime or the favourite you pick, at volume { $volume }.
 
 # --- measuring the room
 

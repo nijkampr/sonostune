@@ -3,8 +3,10 @@
 //! The speaker's own alarms are used, so the Sonos app shows the same ones.
 //! Times are the speaker's own clock; nothing here reads this computer's.
 
-use super::ports::{AlarmClock, SaidNo};
-use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+use super::ports::{AlarmClock, SaidNo, Speaker, Web};
+use super::{favourites, web};
+use crate::domain::alarm::{Alarm, Program, Recurrence, TimeOfDay};
+use crate::domain::library;
 use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::i18n::msg;
@@ -34,8 +36,13 @@ pub struct Row {
 impl Row {
     /// "07:00, Mon to Fri, the Sonos chime at volume 25", then the room when it isn't this one.
     pub fn summary(&self) -> String {
+        self.summary_plays(self.alarm.plays())
+    }
+
+    /// The same, saying `plays` for what it plays.
+    fn summary_plays(&self, plays: String) -> String {
         let a = &self.alarm;
-        let (time, days, plays) = (a.time_words(), a.days().words(), a.plays());
+        let (time, days) = (a.time_words(), a.days().words());
         match (a.volume_percent(), self.room.as_deref()) {
             (None, None) => msg!("alarm-summary", time = time, days = days, plays = plays),
             (Some(v), None) => msg!("alarm-summary-volume", time = time, days = days, plays = plays, level = (v as i64)),
@@ -72,14 +79,58 @@ pub fn list(ac: &dyn AlarmClock, me: &Player) -> R<Listing> {
     Ok(Listing { rows, unreadable: found.unreadable })
 }
 
+/// What a new alarm plays, as it was typed or picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Music<'a> {
+    /// The Sonos chime.
+    Chime,
+    /// A Sonos favourite, by its number or its name.
+    Favourite(&'a str),
+    /// A Sonos playlist, by its number or its name.
+    Playlist(&'a str),
+    /// A radio link or a link to a song file.
+    Link(&'a str),
+}
+
+/// Find what `music` points at, before anything is made. A favourite or playlist is looked up on the
+/// speaker now, so one that was removed is said so here; a link is checked the way `play` checks it.
+/// The speaker's description of it stays in the returned program, in memory.
+pub fn resolve(sp: &dyn Speaker, web_check: &dyn Web, music: Music) -> R<Option<Program>> {
+    Ok(Some(match music {
+        Music::Chime => return Ok(None),
+        // what was typed is said back in the answer, so it is cleaned of control characters there
+        Music::Favourite(q) => Program::from_entry(library::pick(&favourites::favourites(sp)?, "favourite", q).map_err(|e| clean_text(&e))?),
+        Music::Playlist(q) => Program::from_entry(library::pick(&favourites::playlists(sp)?, "playlist", q).map_err(|e| clean_text(&e))?),
+        Music::Link(l) => {
+            let ready = web::prepare(web_check, l)?;
+            Program::from_link(&ready.uri, &ready.title, ready.live)
+        }
+    }))
+}
+
 /// Make an alarm in this room that plays the Sonos chime, and say what was made.
 pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8) -> R<String> {
+    add_playing(ac, me, time, days, volume, None)
+}
+
+/// Make an alarm in this room that plays `program` (the chime when there is none), and say what was made.
+/// The name of the music is said, never its description.
+pub fn add_playing(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>) -> R<String> {
     let mut alarm = Alarm::new(time, days, &me.uuid, volume);
+    if let Some(p) = program {
+        alarm = alarm.with_program(p);
+    }
     alarm.id = ac.create(&alarm).map_err(|e| next_step(e))?;
     let row = Row { alarm, room: Some(clean_text(&me.room)) };
+    let plays = match program {
+        Some(p) if !p.title.is_empty() => p.title.clone(),
+        Some(_) => msg!("alarm-plays-chosen"),
+        None => row.alarm.plays(),
+    };
+    let summary = row.summary_plays(plays);
     let mut said = vec![match row.alarm.id.as_str() {
-        "" => msg!("alarm-added-no-id", summary = row.summary()),
-        id => msg!("alarm-added", id = id, summary = row.summary()),
+        "" => msg!("alarm-added-no-id", summary = summary),
+        id => msg!("alarm-added", id = id, summary = summary),
     }];
     said.push(msg!("alarm-stop-hint"));
     if *days == Recurrence::Once {
@@ -125,8 +176,9 @@ fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::fakes::FakeSpeaker;
-    use crate::app::ports::Speaker;
+    use crate::app::fakes::{FakeSpeaker, FakeWeb};
+    use crate::app::ports::{Probe, Speaker};
+    use crate::domain::library::{Entry, Kind};
 
     fn at(h: u8, m: u8) -> TimeOfDay {
         TimeOfDay { hour: h, minute: m }
@@ -155,6 +207,111 @@ mod tests {
         assert_eq!(l.rows[0].alarm.room_uuid, "RINCON_FAKE01400");
         assert_eq!(l.rows[0].alarm.recurrence, "WEEKDAYS");
         assert_eq!(l.rows[0].summary(), "07:30, Mon to Fri, the Sonos chime at volume 20");
+    }
+
+    const TOKEN: &str = "SA_RINCON9999_X_#Svc9999-0-Token";
+
+    /// A favourite as the speaker lists it. Its description carries a made-up service descriptor.
+    fn favourite(n: usize, title: &str, kind: Kind) -> Entry {
+        Entry {
+            id: format!("FV:2/{n}"),
+            title: title.into(),
+            uri: format!("x-sonosapi-stream:s{n}?sid=254&flags=8224&sn=0"),
+            meta: format!("<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><item id=\"R:{n}\"><dc:title>{title}</dc:title><desc id=\"cdudn\">{TOKEN}</desc></item></DIDL-Lite>"),
+            kind,
+            ..Default::default()
+        }
+    }
+
+    fn audio() -> Probe {
+        Probe { content_type: Some("audio/mpeg".into()), station: Some("Jazz FM".into()) }
+    }
+
+    #[test]
+    fn an_alarm_with_a_favourite_hands_the_speaker_its_own_address_and_description_untouched() {
+        let sp = FakeSpeaker::new();
+        let fav = favourite(3, "Morning radio", Kind::Radio);
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio), fav.clone()]);
+        let p = resolve(&sp, &FakeWeb::default(), Music::Favourite("morning")).unwrap();
+        let said = add_playing(&sp, sp.player(), at(7, 30), &Recurrence::Weekdays, 20, p.as_ref()).unwrap();
+        assert_eq!(said, "added alarm 1: 07:30, Mon to Fri, Morning radio at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
+        let made = &sp.stored_alarms()[0];
+        assert_eq!((made.program_uri.as_str(), made.program_meta.as_str()), (fav.uri.as_str(), fav.meta.as_str()), "byte for byte");
+        assert_eq!((made.recurrence.as_str(), made.play_mode.as_str(), made.include_linked.as_str()), ("WEEKDAYS", "NORMAL", "0"));
+        // what the list says is the name and nothing else
+        let l = list(&sp, sp.player()).unwrap();
+        assert_eq!(l.rows[0].summary(), "07:30, Mon to Fri, Morning radio at volume 20");
+        for text in [said, l.rows[0].summary(), format!("{made:?}"), format!("{p:?}")] {
+            assert!(!text.contains(TOKEN) && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_favourite_picked_by_number_and_a_playlist_work_the_same_way() {
+        let sp = FakeSpeaker::new();
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio), favourite(2, "Rock", Kind::Radio)]);
+        let mut rise = favourite(7, "Rise & Shine", Kind::Playlist);
+        rise.uri = "file:///jffs/settings/savedqueues.rsq#7".into();
+        sp.put_library(favourites::PLAYLISTS, vec![rise.clone()]);
+        let web = FakeWeb::default();
+        let p = resolve(&sp, &web, Music::Favourite("2")).unwrap().unwrap();
+        assert_eq!(p.uri, favourite(2, "Rock", Kind::Radio).uri);
+        let p = resolve(&sp, &web, Music::Playlist("rise")).unwrap().unwrap();
+        assert_eq!((p.uri.as_str(), p.meta.as_str(), p.title.as_str()), (rise.uri.as_str(), rise.meta.as_str(), "Rise & Shine"));
+        assert_eq!(resolve(&sp, &web, Music::Chime).unwrap(), None);
+    }
+
+    #[test]
+    fn a_favourite_that_is_gone_says_so_and_makes_no_alarm() {
+        let sp = FakeSpeaker::new();
+        let web = FakeWeb::default();
+        let none = resolve(&sp, &web, Music::Favourite("Jazz")).unwrap_err().to_string();
+        assert_eq!(none, "There are no Sonos favourites yet. Add one in the Sonos app, then try again.");
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio), favourite(2, "Jazz Classics", Kind::Radio)]);
+        let gone = resolve(&sp, &web, Music::Favourite("Blues\x1b[2J")).unwrap_err().to_string();
+        assert!(gone.starts_with("No favourite is called ") && gone.ends_with("Run sonostune favourites to see the list."), "{gone}");
+        assert!(!gone.contains('\x1b'));
+        assert!(resolve(&sp, &web, Music::Favourite("ja")).unwrap_err().to_string().contains("More than one favourite matches"), "two match and none is exact");
+        assert!(resolve(&sp, &web, Music::Favourite("9")).unwrap_err().to_string().starts_with("There is no favourite number 9."));
+        assert!(resolve(&sp, &web, Music::Playlist("x")).unwrap_err().to_string().contains("no Sonos playlists yet"));
+        assert!(sp.stored_alarms().is_empty() && sp.alarm_calls().is_empty());
+    }
+
+    #[test]
+    fn a_radio_link_is_checked_and_becomes_a_station_with_its_name() {
+        let sp = FakeSpeaker::new();
+        let web = FakeWeb::default().probing("http://s.example:8000/jazz", audio()).probing("http://s.example/a.mp3", Probe { content_type: None, station: None });
+        let p = resolve(&sp, &web, Music::Link(" http://s.example:8000/jazz ")).unwrap();
+        let said = add_playing(&sp, sp.player(), at(6, 0), &Recurrence::Daily, 15, p.as_ref()).unwrap();
+        assert!(said.starts_with("added alarm 1: 06:00, Every day, Jazz FM at volume 15, in Fake Room."), "{said}");
+        let made = &sp.stored_alarms()[0];
+        assert_eq!(made.program_uri, "x-rincon-mp3radio://s.example:8000/jazz");
+        assert!(made.program_meta.contains("<dc:title>Jazz FM</dc:title>") && made.program_meta.contains("audioBroadcast"), "{}", made.program_meta);
+        assert!(!made.program_meta.contains("cdudn"), "a link has no service description");
+        // a song file is a track, and a title with markup can't add elements
+        let t = Program::from_link("http://s.example/a.mp3", "a</dc:title><x/>", false);
+        assert!(t.meta.contains("musicTrack") && t.meta.contains("a&lt;/dc:title&gt;&lt;x/&gt;") && !t.meta.contains("<x/>"), "{}", t.meta);
+        assert_eq!(resolve(&sp, &web, Music::Link("http://s.example/a.mp3")).unwrap().unwrap().uri, "http://s.example/a.mp3");
+    }
+
+    #[test]
+    fn a_link_that_is_no_good_makes_no_alarm_and_says_what_to_do() {
+        let sp = FakeSpeaker::new();
+        for bad in ["", "not a link", "ftp://s.example/x", "http://s.example/down"] {
+            let e = resolve(&sp, &FakeWeb::default(), Music::Link(bad)).unwrap_err().to_string();
+            assert!(!e.is_empty() && !e.contains('\x1b'), "{bad:?}: {e}");
+        }
+        assert!(sp.stored_alarms().is_empty());
+    }
+
+    #[test]
+    fn a_speaker_that_says_no_to_an_alarm_with_music_keeps_its_alarms() {
+        let sp = FakeSpeaker::new();
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio)]);
+        let p = resolve(&sp, &FakeWeb::default(), Music::Favourite("Jazz")).unwrap();
+        sp.refuse_alarm_changes(true);
+        assert_eq!(add_playing(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20, p.as_ref()).unwrap_err().to_string(), cant_change());
+        assert!(sp.stored_alarms().is_empty());
     }
 
     #[test]

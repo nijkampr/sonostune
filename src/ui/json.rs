@@ -1411,6 +1411,23 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_with_music_shows_its_name_and_nothing_the_speaker_keeps_with_it() {
+        let sp = FakeSpeaker::new();
+        let secret = "SA_RINCON9999_X_#Svc9999-0-Token";
+        let p = crate::domain::alarm::Program {
+            uri: format!("x-sonosapi-stream:s1?sid=254&sn={secret}"),
+            meta: format!("<DIDL-Lite><item><dc:title>Morning radio</dc:title><desc id=\"cdudn\">{secret}</desc></item></DIDL-Lite>"),
+            title: "Morning radio".into(),
+        };
+        let said = alarms::add_playing(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Daily, 20, Some(&p)).unwrap();
+        let out = alarms(&alarms::list(&sp, sp.player()).unwrap(), sp.player());
+        assert!(out.contains(r#""plays":"Morning radio""#), "{out}");
+        for text in [out, said] {
+            assert!(!text.contains(secret) && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
+        }
+    }
+
+    #[test]
     fn auto_rules_say_which_ones_this_speaker_can_never_use() {
         let store = MemStore::default();
         assert_eq!(auto_rules(&store.load_auto().unwrap(), None), r#"{"version":1,"rules":[],"unreadable_lines":[]}"#);
