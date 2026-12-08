@@ -1,6 +1,7 @@
 package nl.itsrene.tune;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -8,6 +9,7 @@ import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
 
@@ -16,6 +18,8 @@ import com.google.androidgamesdk.GameActivity;
 /** The window. All the work happens in the Rust library named in the manifest. */
 public class MainActivity extends GameActivity {
     private static final String PREFS = "player";
+    /** Kept once the person has been asked about notifications, so the question is not asked at every start. */
+    private static final String ASKED_NOTIFICATIONS = "asked_notifications";
     /** Debug builds only: {@code --ez no_multicast_lock true} searches without the multicast lock, to see what it changes. */
     private static final String EXTRA_NO_LOCK = "no_multicast_lock";
 
@@ -32,11 +36,7 @@ public class MainActivity extends GameActivity {
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
         super.onCreate(savedInstanceState);
-        // The notification needs this on Android 13 and newer. The service starts either way: without it
-        // the service still runs, only the notification is hidden.
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
-        }
+        askForNotifications();
         startPlayer();
     }
 
@@ -82,9 +82,34 @@ public class MainActivity extends GameActivity {
         super.onDestroy();
     }
 
+    /**
+     * The lock screen player needs the notification permission on Android 13 and newer. It is asked for once, with the reason
+     * in words, before Android's own question. The service starts either way: without the permission it still runs,
+     * only the notification may be hidden.
+     */
+    private void askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(ASKED_NOTIFICATIONS, false)) {
+            return;
+        }
+        prefs.edit().putBoolean(ASKED_NOTIFICATIONS, true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.notifications_title)
+                .setMessage(R.string.notifications_reason)
+                .setPositiveButton(R.string.notifications_allow, (dialog, which) -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1))
+                .setNegativeButton(R.string.notifications_no, (dialog, which) -> Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show())
+                .show();
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (grantResults.length > 0 && grantResults[0] != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show();
+        }
         // now the notification can show: start again, which only refreshes it
         startPlayer();
     }

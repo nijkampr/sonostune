@@ -97,6 +97,42 @@ wait_for 60 "the fake speaker was paused" fake_said "TransportState=PAUSED_PLAYB
 fake_said "asked Pause" || fail "the fake went to paused without being sent Pause"
 echo "PASSED: the app paused the fake speaker"
 
+# 4b. the media session (#39): the notification's buttons and the phone's media keys, with no window involved. After the
+# Pause above the session says "paused"; Play, Next and the volume keys come in through Android's own media dispatch.
+adb shell cmd media_session help > "$OUT/media-session-help.txt" 2>&1
+media_session_up() { adb shell dumpsys media_session | grep -q "$PKG"; }
+wait_for 30 "the media session is up" media_session_up
+media_notification_up() { adb shell dumpsys notification --noredact | grep -q 'MediaStyle'; }
+wait_for 30 "the notification is a media notification" media_notification_up
+adb shell dumpsys media_session > "$OUT/media-session-paused.txt" 2>&1
+adb shell cmd media_session dispatch play || fail "could not send the play key"
+wait_for 30 "the play key reached the fake speaker" fake_said "asked Play"
+# give the service a moment to read the speaker again, so the session says playing before the next key
+sleep 5
+adb shell cmd media_session dispatch next || fail "could not send the next key"
+wait_for 30 "the next key reached the fake speaker" fake_said "asked Next"
+adb shell dumpsys media_session > "$OUT/media-session-playing.txt" 2>&1
+# the volume keys with the screen off, outside the app: the session's remote volume takes them while it plays
+volume_asked() { fake_said "asked SetRelative"; }
+! volume_asked || fail "the fake was asked for a volume change before any key was pressed"
+adb shell input keyevent KEYCODE_SLEEP || fail "could not switch the screen off"
+sleep 3
+adb shell input keyevent KEYCODE_VOLUME_UP
+wait_for 20 "the volume key with the screen off reached the fake speaker" volume_asked
+# the screen back on and unlocked, so the next step starts as it always did
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard > /dev/null 2>&1
+sleep 2
+adb logcat -d -s sonostune | grep 'volume keys' | tail -n 3
+# what the service costs while the speaker plays and the screen is on: how often it asks the fake
+asked_lines() { grep -c 'fake speaker: asked ' "$FAKE_LOG"; }
+before=$(asked_lines)
+sleep 45
+after=$(asked_lines)
+echo "the fake was asked $((after - before)) things in 45 seconds while it plays (the screen on, nobody pressing anything)"
+adb shell dumpsys batterystats --charged "$PKG" > "$OUT/batterystats.txt" 2>&1
+echo "PASSED: play, next and the volume key worked through the media session"
+
 # 5. leave the app and let the system close the window (#102). "Don't keep activities" makes Android destroy the
 # activity as soon as the person goes home, which is what happens when it needs the memory or the person swipes
 # the app away. The Rust side must then stop calling into it, and the app must open again afterwards.
@@ -176,3 +212,20 @@ cp_logcat logcat-after-return.txt
 grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
 [ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
 echo "PASSED: the app stayed quiet when its window closed and opened again"
+
+# 7. Not a check, a question for Android 13 and newer (#39): is the media notification shown when the notification
+# permission is taken away? The answer decides what the app tells the person. Taking the permission away ends the
+# app's processes, so this comes last. It only writes what it sees; it never fails the run.
+adb shell pm revoke "$PKG" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1
+sleep 3
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.REFRESH --es address "$ADDRESS" > /dev/null 2>&1
+sleep 10
+adb shell dumpsys notification --noredact > "$OUT/notifications-without-permission.txt" 2>&1
+if grep -q 'MediaStyle' "$OUT/notifications-without-permission.txt"; then
+  echo "without the notification permission: the media notification IS listed"
+else
+  echo "without the notification permission: the media notification is NOT listed"
+fi
+adb shell dumpsys activity services "$PKG" > "$OUT/services-without-permission.txt" 2>&1
+adb shell dumpsys media_session > "$OUT/media-session-without-permission.txt" 2>&1
+exit 0

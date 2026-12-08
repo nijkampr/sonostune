@@ -147,6 +147,31 @@ pub fn key_request(level: i64, delta: i64, limit: Option<i64>) -> Option<Want> {
     }
 }
 
+/// The most presses of the phone's volume keys one burst acts on. A held key or a pile of presses (the window
+/// was busy, a stuck key) is folded anyway; this keeps it from becoming a big jump.
+pub const MOST_PRESSES_PER_BURST: i64 = 3;
+
+/// `presses` (up minus down) held to a few.
+pub fn presses_per_burst(presses: i64) -> i64 {
+    presses.clamp(-MOST_PRESSES_PER_BURST, MOST_PRESSES_PER_BURST)
+}
+
+/// A burst of presses of the phone's volume keys that did not come through the window (the lock screen, the
+/// notification, the screen off): `presses` is up minus down, held to a few, and the volume moves that many
+/// steps from where the speaker is now (the group's, with the balance kept, when the room plays in one). One request,
+/// and the caller waits for it, so there is never more than one in flight. The `limit` is the same as for the
+/// window's keys: a step up stops there, and a press up never makes the speaker quieter. No undo step is
+/// kept, because this can run in a process that is not the window's, and the undo file is the window's.
+/// Nothing to do (no net presses) says so with an empty message.
+pub fn keys(sp: &dyn Speaker, store: &dyn Store, presses: i64, limit: Option<i64>) -> R<String> {
+    let delta = presses_per_burst(presses) * STEP;
+    if delta == 0 {
+        return Ok(String::new());
+    }
+    let request = Request::new(Want::Shift(delta), false).up_to(limit);
+    send(sp, store, &Aim::Group, &request).said.map_err(|e| e.into())
+}
+
 /// How loud the speaker says it is, asked after the last change of a run.
 #[derive(Clone, Debug)]
 pub enum Reading {
@@ -883,5 +908,60 @@ mod tests {
             }
         }
         assert!(told <= 1);
+    }
+
+    #[test]
+    fn a_burst_from_outside_the_window_is_held_to_a_few_steps_in_one_request() {
+        assert_eq!((presses_per_burst(50), presses_per_burst(-50), presses_per_burst(2), presses_per_burst(0)), (3, -3, 2, 0));
+        let sp = FakeSpeaker::new();
+        let me = sp.player().uuid.clone();
+        sp.edit(|s| s.volume = 30);
+        let store = MemStore::default();
+        keys(&sp, &store, 50, None).unwrap();
+        assert_eq!(sp.volume_of(&me), 30 + 3 * STEP, "a pile of presses is three steps, not fifty");
+        assert_eq!(sp.step_log().len(), 1, "one request");
+        keys(&sp, &store, -2, None).unwrap();
+        assert_eq!(sp.volume_of(&me), 30 + 3 * STEP - 2 * STEP);
+    }
+
+    #[test]
+    fn no_net_presses_send_nothing() {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        assert_eq!(keys(&sp, &store, 0, Some(40)).unwrap(), "");
+        assert!(sp.writes().is_empty() && sp.step_log().is_empty());
+    }
+
+    #[test]
+    fn a_burst_up_stops_at_the_limit_and_never_lowers() {
+        let sp = FakeSpeaker::new();
+        let me = sp.player().uuid.clone();
+        let store = MemStore::default();
+        sp.edit(|s| s.volume = 39);
+        keys(&sp, &store, 3, Some(40)).unwrap();
+        assert_eq!(sp.volume_of(&me), 40, "up to the limit, not past it");
+        // at the limit: a note, and nothing is written
+        let writes = sp.writes().len();
+        let note = keys(&sp, &store, 1, Some(40)).unwrap_err().to_string();
+        assert!(note.contains("40"), "{note}");
+        assert_eq!((sp.volume_of(&me), sp.writes().len()), (40, writes));
+        // above the limit (someone used the Sonos app): up leaves it, it is not pulled down
+        sp.edit(|s| s.volume = 55);
+        assert!(keys(&sp, &store, 2, Some(40)).is_err());
+        assert_eq!(sp.volume_of(&me), 55);
+        // down always works
+        keys(&sp, &store, -1, Some(40)).unwrap();
+        assert_eq!(sp.volume_of(&me), 55 - STEP);
+    }
+
+    #[test]
+    fn a_burst_in_a_group_moves_the_group_and_keeps_the_balance_and_no_undo_step() {
+        let sp = FakeSpeaker::new();
+        let (me, den) = a_group(&sp);
+        let store = MemStore::default();
+        keys(&sp, &store, 1, None).unwrap();
+        assert_eq!(sp.group_log(), [format!("snapshot {}", me.uuid), format!("step {} +{STEP}", me.uuid)]);
+        assert!(sp.volume_of(&me.uuid) > 20 && sp.volume_of(&den.uuid) > 40);
+        assert_eq!(store.load_undo(&me.uuid).unwrap(), None, "the window's undo step is not touched from here");
     }
 }

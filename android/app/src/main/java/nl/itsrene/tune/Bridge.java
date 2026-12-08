@@ -49,4 +49,21 @@ final class Bridge {
     static native String now(String address);
 
     static native String pause(String address);
+
+    /** Play again after a pause: the JSON of `sonostune resume --json`. */
+    static native String resume(String address);
+
+    /** The next track: the JSON of `sonostune next --json`. */
+    static native String next(String address);
+
+    /** The track before: the JSON of `sonostune previous --json`. */
+    static native String previous(String address);
+
+    /**
+     * The phone's volume keys when the window is not the one taking them (the lock screen, the screen off):
+     * {@code presses} is up minus down since the last call. The Rust side holds it to a few steps and to the limit for the keys it
+     * reads from {@code configDir} (the settings folder, which this process does not get from the environment).
+     * Answers like {@code sonostune volume --json}, or the error object when a step up is held back by the limit.
+     */
+    static native String volumeKeys(String address, int presses, String configDir);
 }

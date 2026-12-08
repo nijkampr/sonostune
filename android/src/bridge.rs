@@ -1,6 +1,7 @@
-//! The two commands the phone side can call without the window: what is playing, and pause.
-//! They are the same use cases the command line runs (`now` and `pause`) and they answer with the same
-//! JSON as `sonostune now --json` and `sonostune pause --json` (src/ui/json.rs). Nothing new is decided here.
+//! The commands the phone side can call without the window: what is playing, pause, play, next, previous, and
+//! the volume keys. They are the same use cases the command line and the window run (`now`, `pause`, `resume`,
+//! `next`, `previous` and the key volume of the window) and they answer with the same JSON as
+//! `sonostune now --json` and the rest (src/ui/json.rs). Nothing new is decided here.
 //!
 //! This file has no Android parts on purpose: the test in tests/fake_device.rs includes it and runs it
 //! against the fake speaker, on any computer. `lib.rs` wraps it for Java.
@@ -8,9 +9,11 @@
 //! The speaker is named by its address (the spike does not search the network, that needs the multicast lock, #35).
 
 use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use sonostune::adapters::store::FileStore;
 use sonostune::app::coded::code_of;
+use sonostune::app::fast_volume;
 use sonostune::app::playback::{self, Action};
-use sonostune::app::ports::{Network, Speaker};
+use sonostune::app::ports::{Network, Speaker, Store};
 use sonostune::ui::json;
 use sonostune::R;
 
@@ -22,6 +25,38 @@ pub fn now(address: &str) -> String {
 /// Pause the speaker at `address` (the person pressed Pause), as the JSON of `sonostune pause --json`.
 pub fn pause(address: &str) -> String {
     on_speaker(address, |sp| Ok(json::ok(&playback::act(sp, None, Action::Pause)?)))
+}
+
+/// Play again, after a pause (the person pressed Play), as the JSON of `sonostune resume --json`.
+pub fn resume(address: &str) -> String {
+    press(address, Action::Resume)
+}
+
+/// The next track (the person pressed Next), as the JSON of `sonostune next --json`.
+pub fn next(address: &str) -> String {
+    press(address, Action::Next)
+}
+
+/// The track before (the person pressed Previous), as the JSON of `sonostune previous --json`.
+pub fn previous(address: &str) -> String {
+    press(address, Action::Previous)
+}
+
+fn press(address: &str, action: Action) -> String {
+    on_speaker(address, |sp| Ok(json::ok(&playback::act(sp, None, action)?)))
+}
+
+/// A burst of the phone's volume keys, with the screen off or outside the app: `presses` is up minus down, held to
+/// a few. `config` is the settings folder (the window's process knows it from the environment, this one does not):
+/// the limit for the keys is read from it each time, since the window can change it while this runs. A press up
+/// at or over the limit answers with the error object that says so, and changes nothing. The same use case as the window's keys.
+pub fn volume_keys(address: &str, presses: i64, config: &str) -> String {
+    let store = if config.trim().is_empty() { FileStore::open() } else { FileStore::at(config.trim()) };
+    on_speaker(address, |sp| {
+        let limit = store.load_key_limit();
+        let said = fast_volume::keys(sp, &store, presses, limit)?;
+        Ok(json::ok(&said))
+    })
 }
 
 /// Find the speaker, run one use case on it, and turn a failure into the JSON error the command line gives.

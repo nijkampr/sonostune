@@ -90,3 +90,28 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_now<'a>(env: EnvUnowned<'a>, 
 pub extern "system" fn Java_nl_itsrene_tune_Bridge_pause<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
     answer(env, address, bridge::pause)
 }
+
+// The calls the media notification makes (nl.itsrene.tune.Bridge): the same, one line of JSON each, off the main thread.
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_resume<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::resume)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_next<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::next)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_previous<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::previous)
+}
+
+/// The phone's volume keys outside the window: `presses` is up minus down since the last call, `config` the settings folder
+/// (the service's process does not get it from the environment). Held to a few steps, and to the key limit, in Rust.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKeys<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>, presses: jni::sys::jint, config: JString<'a>) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::volume_keys(&address.to_string(), i64::from(presses), &config.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
+}

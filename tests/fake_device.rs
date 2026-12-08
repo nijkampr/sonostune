@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 
-// the phone's two bridge calls (what is playing, pause), run here against the fake speaker
+// the phone's bridge calls (what is playing, pause, play, next, previous, the volume keys), run here against the fake speaker
 #[path = "../android/src/bridge.rs"]
 mod bridge;
 
@@ -3142,6 +3142,72 @@ fn the_bridge_gives_a_json_error_for_an_address_nobody_answers() {
         assert!(v["error"]["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
         assert!(v["error"]["code"].as_str().is_some(), "{v}");
     }
+}
+
+#[test]
+fn the_bridge_presses_play_next_and_previous_like_the_command_line() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    json_of(&bridge::pause(&fake.addr));
+    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
+    for (call, said) in [(bridge::resume(&fake.addr), "playing"), (bridge::next(&fake.addr), "next track"), (bridge::previous(&fake.addr), "previous track")] {
+        let v = json_of(&call);
+        assert_eq!(v["ok"], true, "{v}");
+        assert!(v["message"].as_str().unwrap().starts_with(said), "{v}");
+    }
+    assert_eq!(fake.get("TransportState"), "PLAYING", "Play started it again");
+    let asked = fake.events.lock().unwrap().actions.clone();
+    for a in ["Play", "Next", "Previous"] {
+        assert!(asked.iter().any(|x| x == a), "the speaker was asked {a}: {asked:?}");
+    }
+}
+
+#[test]
+fn the_bridge_next_and_previous_are_refused_where_the_speaker_has_no_such_button() {
+    // the TV input has no next, no previous and no play: nothing is sent, and the error says what to do
+    let fake = Fake::start();
+    for line in [bridge::resume(&fake.addr), bridge::next(&fake.addr), bridge::previous(&fake.addr)] {
+        let v = json_of(&line);
+        assert!(v.get("ok").is_none(), "{v}");
+        assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty(), "{v}");
+    }
+    let asked = fake.events.lock().unwrap().actions.clone();
+    assert!(!asked.iter().any(|a| matches!(a.as_str(), "Play" | "Next" | "Previous")), "nothing was pressed on the TV: {asked:?}");
+}
+
+#[test]
+fn the_bridge_volume_keys_move_the_speaker_a_few_steps_and_stop_at_the_limit() {
+    let fake = Fake::start();
+    let dir = std::env::temp_dir().join(format!("sonostune-it-bridge-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let level = || fake.get("Volume").parse::<i64>().unwrap();
+    let start = level();
+    // a pile of presses is three steps, in one request
+    let v = json_of(&bridge::volume_keys(&fake.addr, 50, dir.to_str().unwrap()));
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(level(), start + 3);
+    assert_eq!(fake.events.lock().unwrap().actions.iter().filter(|a| a.contains("Relative")).count(), 1, "one request");
+    // nothing net: nothing sent
+    let sets = || fake.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set") || a.starts_with("Snapshot")).count();
+    let before = sets();
+    assert_eq!(json_of(&bridge::volume_keys(&fake.addr, 0, dir.to_str().unwrap()))["ok"], true);
+    assert_eq!(sets(), before, "no net presses, nothing changed");
+    // the limit the window saved is read each time: up stops there and never lowers, down always works
+    sonostune::app::ports::Store::save_key_limit(&FileStore::at(&dir), Some(start + 4)).unwrap();
+    json_of(&bridge::volume_keys(&fake.addr, 3, dir.to_str().unwrap()));
+    assert_eq!(level(), start + 4, "up to the limit, not past it");
+    let v = json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap()));
+    assert!(v["error"]["message"].as_str().unwrap().contains(&(start + 4).to_string()), "{v}");
+    assert_eq!(level(), start + 4);
+    sonostune::app::ports::Store::save_key_limit(&FileStore::at(&dir), Some(start)).unwrap();
+    json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap()));
+    assert_eq!(level(), start + 4, "above the limit a press up leaves it where it is");
+    json_of(&bridge::volume_keys(&fake.addr, -2, dir.to_str().unwrap()));
+    assert_eq!(level(), start + 2);
+    // a speaker nobody answers for gives the error object
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    assert!(json_of(&bridge::volume_keys(&closed, 1, dir.to_str().unwrap()))["error"]["message"].as_str().is_some());
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// Finding speakers on a phone (#35): the speakers' own announcements as a second way, and the multicast lock.
