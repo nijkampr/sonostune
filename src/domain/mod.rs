@@ -5,6 +5,7 @@
 pub mod atmos;
 pub mod backup;
 pub mod auto;
+pub mod blind;
 pub mod ceiling;
 pub mod change;
 pub mod check;
@@ -18,6 +19,7 @@ pub mod musicserver;
 pub mod note;
 pub mod link;
 pub mod history;
+pub mod hold;
 pub mod now;
 pub mod paused;
 pub mod player;

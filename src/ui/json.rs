@@ -190,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "spectrum", "auto", "window", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -968,6 +968,81 @@ struct Sleep {
 /// `sleep` without a time: whether a timer is set and how long is left.
 pub fn sleep(left: Option<Duration>) -> String {
     line(Sleep { active: left.is_some(), seconds_left: left.map(|d| d.as_secs()) })
+}
+
+// ------------------------------------------------------------------ blind
+
+/// A value as a script reads it: on or off is true or false, a level is its number. A test only holds switches and
+/// levels (`Change::problem` refuses the rest), so anything else is null, never a translated word.
+fn plain(v: Value) -> serde_json::Value {
+    match v {
+        Value::On(b) => serde_json::Value::Bool(b),
+        Value::Level(n) => n.into(),
+        _ => serde_json::Value::Null,
+    }
+}
+
+#[derive(Serialize)]
+struct BlindRound {
+    round: usize,
+    a: serde_json::Value,
+    b: serde_json::Value,
+    /// "a", "b" or "same"
+    answer: &'static str,
+    /// The value behind the answer; null for "same"
+    preferred: Option<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct BlindTally {
+    first: usize,
+    second: usize,
+    same: usize,
+}
+
+#[derive(Serialize)]
+struct Blind {
+    setting: &'static str,
+    first: serde_json::Value,
+    second: serde_json::Value,
+    was: serde_json::Value,
+    rounds: Vec<BlindRound>,
+    tally: BlindTally,
+    winner: Option<serde_json::Value>,
+    stopped: bool,
+    kept: bool,
+}
+
+/// `blind`: what every round was, the votes and whether the winner was kept. The values are named only here, at the end.
+pub fn blind(out: &crate::app::blind::Outcome) -> String {
+    use crate::domain::blind::{Answer, Label};
+    let rounds = out
+        .rounds
+        .iter()
+        .enumerate()
+        .map(|(i, r)| BlindRound {
+            round: i + 1,
+            a: plain(r.a),
+            b: plain(r.b),
+            answer: match r.answer {
+                Answer::Prefer(Label::A) => "a",
+                Answer::Prefer(Label::B) => "b",
+                Answer::Same => "same",
+            },
+            preferred: r.preferred().map(plain),
+        })
+        .collect();
+    line(Blind {
+        setting: out.change.setting.key(),
+        first: plain(out.change.first),
+        second: plain(out.change.second),
+        was: plain(out.was),
+        rounds,
+        tally: BlindTally { first: out.tally.first, second: out.tally.second, same: out.tally.same },
+        winner: out.winner.map(plain),
+        stopped: out.stopped,
+        kept: out.kept,
+    })
 }
 
 // ------------------------------------------------------------------ compare

@@ -324,6 +324,33 @@ fn measuring_and_comparing_speak_the_language() {
 }
 
 #[test]
+fn the_blind_test_speaks_the_language() {
+    use crate::app::blind::{closing, parse, preflight, reveal, Outcome};
+    use crate::domain::blind::{Answer, Label, Round, Tally};
+    use crate::domain::{Change, Setting, Value};
+    in_language("xx", || {
+        let sp = FakeSpeaker::new().stopped();
+        let loud = Change::parse(Setting::Loudness, None).unwrap();
+        assert!(marked(&preflight(&sp.state(), "Den", &loud).unwrap_err().to_string()), "nothing playing");
+        for e in [parse(Setting::Volume, &[]), parse(Setting::Sub, &[]), parse(Setting::Sub, &["a".into(), "b".into()]), parse(Setting::Loudness, &["1".into()])] {
+            assert!(marked(&e.unwrap_err()));
+        }
+        let rounds = vec![
+            Round { a: Value::On(true), b: Value::On(false), answer: Answer::Prefer(Label::A) },
+            Round { a: Value::On(true), b: Value::On(false), answer: Answer::Prefer(Label::B) },
+            Round { a: Value::On(false), b: Value::On(true), answer: Answer::Same },
+        ];
+        let tally = Tally::of(&rounds, loud.first);
+        let out = Outcome { change: loud, was: Value::On(true), rounds, tally, winner: None, stopped: false, kept: false };
+        for line in reveal(&out) {
+            assert!(marked(&line), "{line}");
+        }
+        assert!(marked(&closing(&out)));
+        assert!(marked(&closing(&Outcome { kept: true, winner: Some(Value::On(false)), ..out })));
+    });
+}
+
+#[test]
 fn a_fade_says_what_it_did_in_the_language() {
     use crate::app::fade::{fade, Opts, Pace};
     use crate::app::fakes::{FakeSpeaker, MemStore};
@@ -772,6 +799,28 @@ fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
         for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: 6.0 }, Verdict::NoSetting { hz: 800.0, db: -6.0 }, Verdict::AtLimit { setting: Setting::Sub, value: -15 }, Verdict::Changed(Setting::Sub), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }] {
             assert!(marked(&v.say()), "{v:?}");
         }
+    });
+}
+
+#[test]
+fn a_profile_for_a_while_says_everything_in_the_language() {
+    use crate::app::fakes::{FakeClock, FakeWake};
+    use crate::app::hold::{run, Env};
+    use crate::app::recover::Told;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+    in_language("xx", || {
+        let (sp, store, clock, stop) = (FakeSpeaker::new(), MemStore::default(), FakeClock::default(), AtomicBool::new(false));
+        let env = Env { sp: &sp, store: &store, clock: &clock, stop: &stop, tick: Duration::from_millis(250), switched: None };
+        let mut said = Vec::new();
+        run(&env, "late", Duration::from_secs(600), &mut FakeWake::advancing(&clock, Duration::from_secs(60)), &mut |t: Told| said.push(t)).unwrap();
+        assert_eq!(said.len(), 2);
+        for t in &said {
+            assert!(marked(t.text()), "not in the language: {}", t.text());
+        }
+        assert!(marked(&crate::domain::hold::parse("soon").unwrap_err()));
+        assert!(marked(&crate::domain::hold::parse("0").unwrap_err()));
+        assert!(marked(&crate::domain::hold::parse("13h").unwrap_err()));
     });
 }
 
