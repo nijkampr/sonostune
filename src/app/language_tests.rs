@@ -29,7 +29,7 @@ fn the_watch_for_drop_offs_says_everything_in_the_language() {
             round < 7
         }, &mut |t| match t {
             Told::Change(c) => said.push(change_text(c, 0)),
-            Told::Started(_) => {}
+            Told::Started { .. } => {}
         }).unwrap();
         for line in said.iter().cloned().chain(summary.text(0).lines().filter(|l| !l.trim().is_empty() && !l.contains("Kitchen,")).map(String::from)) {
             assert!(line.trim().starts_with("xx: ") || line.trim() == "Kitchen", "not in the language: {line}");

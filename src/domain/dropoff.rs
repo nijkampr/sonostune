@@ -12,6 +12,17 @@ pub const DOWN_AFTER: u32 = 2;
 /// Seconds between rounds when nothing else is said, and the least allowed: a speaker is not a thing to hammer.
 pub const DEFAULT_EVERY: u64 = 30;
 pub const MIN_EVERY: u64 = 5;
+/// The most seconds between looks: a day-long watch asked once an hour is still a watch.
+pub const MAX_EVERY: u64 = 3600;
+/// After this computer wakes, answers missed for this many rounds (or this many seconds, whichever is longer) say
+/// nothing about the speakers: the Wi-Fi may take a minute to come back.
+pub const GRACE_ROUNDS: u64 = 2;
+pub const GRACE_SECS: u64 = 90;
+
+/// Seconds between looks, kept between the least and the most allowed. Less than 5 becomes 5, more than 3600 becomes 3600.
+pub fn clamp_every(secs: u64) -> u64 {
+    secs.clamp(MIN_EVERY, MAX_EVERY)
+}
 
 /// How a speaker is connected, when it can be told.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +51,8 @@ pub struct Gap {
     pub from: u64,
     /// None while it is still gone.
     pub to: Option<u64>,
+    /// This computer went to sleep during the gap, so it ends where we last looked, not where the speaker came back.
+    pub slept: bool,
 }
 
 /// What a round changed.
@@ -64,6 +77,8 @@ pub struct Tracker {
     gaps: Vec<Gap>,
     /// Stretches when this computer was asleep or paused, so nothing was watched.
     pauses: Vec<(u64, u64)>,
+    /// Until this time a missed answer is not counted: this computer has only just woken.
+    grace_until: u64,
 }
 
 /// The name a speaker goes by in the report: scrubbed, and numbered when two share one.
@@ -87,7 +102,7 @@ impl Tracker {
             let l = label(r, &names);
             names.push(l);
         }
-        Tracker { started, entries: names.into_iter().map(|room| Entry { room, link: Link::Unknown, misses: 0, first_miss: 0, open: None }).collect(), gaps: Vec::new(), pauses: Vec::new() }
+        Tracker { started, entries: names.into_iter().map(|room| Entry { room, link: Link::Unknown, misses: 0, first_miss: 0, open: None }).collect(), gaps: Vec::new(), pauses: Vec::new(), grace_until: 0 }
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -114,24 +129,35 @@ impl Tracker {
             self.gaps[i].to = Some(now);
             return Some(Change::Back { room: e.room.clone(), link: e.link, from: self.gaps[i].from, to: now });
         }
+        if now < self.grace_until {
+            e.misses = 0;
+            return None;
+        }
         if e.misses == 0 {
             e.first_miss = now;
         }
         e.misses += 1;
         if e.misses >= DOWN_AFTER && e.open.is_none() {
             e.open = Some(self.gaps.len());
-            self.gaps.push(Gap { room: e.room.clone(), link: e.link, from: e.first_miss, to: None });
+            self.gaps.push(Gap { room: e.room.clone(), link: e.link, from: e.first_miss, to: None, slept: false });
             return Some(Change::Gone { room: e.room.clone(), link: e.link, at: e.first_miss });
         }
         None
     }
 
-    /// This computer was away from `from` to `to`: nothing was watched, and answers missed just after waking say nothing
-    /// about the speakers (the network may not be back yet), so the count of misses starts again.
-    pub fn paused(&mut self, from: u64, to: u64) {
+    /// This computer was away from `from` to `to`: nothing was watched. A gap that was open is cut at `from`, where we
+    /// last looked, because we can't say what the speaker did while we slept. Answers missed just after waking say
+    /// nothing about the speakers (the network may not be back yet), so for a while they are not counted, and the
+    /// count of misses starts again.
+    pub fn paused(&mut self, from: u64, to: u64, every: u64) {
         self.pauses.push((from, to));
-        for e in self.entries.iter_mut().filter(|e| e.open.is_none()) {
+        self.grace_until = to.saturating_add((GRACE_ROUNDS * every).max(GRACE_SECS));
+        for e in &mut self.entries {
             e.misses = 0;
+            if let Some(i) = e.open.take() {
+                self.gaps[i].to = Some(from);
+                self.gaps[i].slept = true;
+            }
         }
     }
 
@@ -181,6 +207,17 @@ pub fn change_text(c: &Change, offset: i64) -> String {
 
 impl Summary {
     /// The summary as plain text, for the screen and for pasting.
+    /// Two different speakers were gone at the same time at some point.
+    fn together(&self) -> bool {
+        let span = |g: &Gap| (g.from, g.to.unwrap_or(self.ended));
+        self.gaps.iter().enumerate().any(|(i, a)| {
+            self.gaps[i + 1..].iter().any(|b| {
+                let ((a0, a1), (b0, b1)) = (span(a), span(b));
+                a.room != b.room && a0 <= b1 && b0 <= a1
+            })
+        })
+    }
+
     pub fn text(&self, offset: i64) -> String {
         let n = self.speakers.len() as i64;
         let mut out = vec![
@@ -195,10 +232,15 @@ impl Summary {
         } else {
             out.push(msg!("dropoff-gaps", count = (self.gaps.len() as i64)));
             for g in &self.gaps {
-                out.push(format!("  {}", match g.to {
+                let line = match g.to {
                     Some(to) => msg!("dropoff-gap", room = g.room.as_str(), from = stamp(g.from, offset), to = stamp(to, offset), length = length(to.saturating_sub(g.from)), link = g.link.key()),
                     None => msg!("dropoff-gap-open", room = g.room.as_str(), from = stamp(g.from, offset), length = length(self.ended.saturating_sub(g.from)), link = g.link.key()),
-                }));
+                };
+                out.push(format!("  {line}{}", if g.slept { format!(" {}", msg!("dropoff-gap-slept")) } else { String::new() }));
+            }
+            if self.together() {
+                out.push(String::new());
+                out.push(msg!("dropoff-together"));
             }
         }
         for (from, to) in &self.pauses {
@@ -231,7 +273,7 @@ mod tests {
         assert_eq!(t.record(0, true, 1120), Some(Change::Back { room: "Kitchen".into(), link: Link::Wifi, from: 1030, to: 1120 }));
         assert_eq!(t.record(0, true, 1150), None);
         let s = t.finish(1200, 30);
-        assert_eq!(s.gaps, vec![Gap { room: "Kitchen".into(), link: Link::Wifi, from: 1030, to: Some(1120) }]);
+        assert_eq!(s.gaps, vec![Gap { room: "Kitchen".into(), link: Link::Wifi, from: 1030, to: Some(1120), slept: false }]);
     }
 
     #[test]
@@ -264,11 +306,67 @@ mod tests {
     fn a_pause_forgets_the_misses_so_a_slow_network_after_waking_is_no_drop() {
         let mut t = tracker();
         t.record(0, false, 1030);
-        t.paused(1030, 9000);
+        t.paused(1030, 9000, 30);
         assert_eq!(t.record(0, false, 9000), None, "the count starts again");
         let s = t.finish(9100, 30);
         assert!(s.gaps.is_empty());
         assert!(s.text(0).contains("asleep or switched off"), "{}", s.text(0));
+    }
+
+    #[test]
+    fn after_waking_misses_are_not_counted_for_two_rounds_or_ninety_seconds_whichever_is_longer() {
+        // 30 seconds between looks: 90 seconds of grace
+        let mut t = tracker();
+        t.paused(1000, 5000, 30);
+        for at in [5000, 5030, 5060, 5089] {
+            assert_eq!(t.record(0, false, at), None, "{at}");
+        }
+        assert_eq!(t.record(0, false, 5090), None, "the first miss that counts");
+        assert!(matches!(t.record(0, false, 5120), Some(Change::Gone { at: 5090, .. })));
+        // 120 seconds between looks: two rounds is longer than 90 seconds
+        let mut t = tracker();
+        t.paused(1000, 5000, 120);
+        assert_eq!(t.record(0, false, 5000), None);
+        assert_eq!(t.record(0, false, 5120), None);
+        assert_eq!(t.record(0, false, 5239), None);
+        assert_eq!(t.record(0, false, 5240), None, "counts from here");
+        assert!(matches!(t.record(0, false, 5360), Some(Change::Gone { at: 5240, .. })));
+    }
+
+    #[test]
+    fn a_gap_open_when_the_computer_sleeps_is_cut_where_we_last_looked_and_says_so() {
+        let mut t = tracker();
+        t.record(0, false, 1030);
+        t.record(0, false, 1060);
+        assert!(t.is_gone(0));
+        t.paused(1090, 9000, 30);
+        assert!(!t.is_gone(0), "the gap is closed");
+        assert_eq!(t.record(0, true, 9000), None, "no Back for a gap we slept through");
+        let s = t.finish(9100, 30);
+        assert_eq!(s.gaps, vec![Gap { room: "Kitchen".into(), link: Link::Unknown, from: 1030, to: Some(1090), slept: true }]);
+        assert!(s.text(0).contains("(this computer slept during this gap)"), "{}", s.text(0));
+    }
+
+    #[test]
+    fn the_least_and_the_most_seconds_between_looks_are_kept() {
+        assert_eq!([0, 1, 5, 30, 3600, 3601, u64::MAX].map(clamp_every), [5, 5, 5, 30, 3600, 3600, 3600]);
+    }
+
+    #[test]
+    fn speakers_that_drop_at_the_same_time_point_to_this_computer_or_the_router() {
+        let mut t = tracker();
+        for (s, at) in [(0, 1030), (0, 1060), (1, 1060), (1, 1090), (0, 1120), (1, 1150)] {
+            t.record(s, at >= 1120, at);
+        }
+        let text = t.finish(1200, 30).text(0);
+        assert!(text.contains("this computer or the router"), "{text}");
+        // one after the other: no such hint
+        let mut t = tracker();
+        for (s, up, at) in [(0, false, 1030), (0, false, 1060), (0, true, 1090), (1, false, 1200), (1, false, 1230), (1, true, 1260)] {
+            t.record(s, up, at);
+        }
+        let text = t.finish(1300, 30).text(0);
+        assert!(!text.contains("the router"), "{text}");
     }
 
     #[test]
@@ -304,7 +402,7 @@ mod tests {
         let mut t = tracker();
         t.record(0, false, 1);
         t.record(0, false, 2);
-        t.paused(3, 4);
+        t.paused(3, 4, 30);
         let busy = t.finish(100, 30).text(3600);
         for shown in [text, busy] {
             assert!(!shown.contains(['\u{2014}', '\u{2013}']), "no em or en dashes:\n{shown}");

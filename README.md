@@ -134,9 +134,11 @@ Kitchen stopped answering at 2026-12-08 14:02:10.
 Kitchen is back at 2026-12-08 14:05:40. It was gone from 2026-12-08 14:02:10, for 3 minutes 30 seconds.
 ```
 
-A speaker counts as gone after it misses two answers in a row, so one lost answer is not a drop. When you press Ctrl-C you get a summary with every gap, which you can copy like the check report. It has no network addresses, serial numbers or account details in it, and the times are the clock on this computer. To keep the lines in a file, run `sonostune check --watch > drops.txt`.
+A speaker counts as gone after it misses two answers in a row, so one lost answer is not a drop. When you press Ctrl-C you get a summary with every gap, which you can copy like the check report. Press Ctrl-C a second time to quit at once, without the summary. It has no network addresses, serial numbers or account details in it, and the times are the clock on this computer. To keep the lines in a file, run `sonostune check --watch > drops.txt`.
 
-It only reads, so nothing changes and nothing plays. A sub or a surround speaker is watched too, under its room name and model. If this computer sleeps, the summary says so, and the answers missed right after waking are not counted. Two limits for now. We don't yet know whether a speaker is on Wi-Fi or a cable, so the lines don't say. And a speaker that the router gives a new address shows as gone until you start the watch again.
+It only reads, so nothing changes and nothing plays. A sub or a surround speaker is watched too, under its room name and model. If this computer sleeps, the summary says so. A gap that was open when it went to sleep ends where we last looked and is marked, and answers missed in the minute or two after waking are not counted, because the Wi-Fi may need that long to come back. Speakers that did not answer when the watch started are named in the first lines (with the last part of their address hidden), and are not watched.
+
+**Reading the result.** One speaker dropping alone points at that speaker or its Wi-Fi spot. All your speakers dropping at the same time points at this computer or the router, not at the speakers, and the summary says so when it sees it. `--interval` is 5 to 3600 seconds: less than 5 becomes 5 and more than 3600 becomes 3600. Two limits for now. We don't yet know whether a speaker is on Wi-Fi or a cable, so the lines don't say. And a speaker that the router gives a new address shows as gone until you start the watch again.
 
 ### If sonostune can't find your speaker
 

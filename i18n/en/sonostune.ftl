@@ -2715,8 +2715,8 @@ window-clock-dismiss = Got it
 # Watch for speakers that drop off (sonostune check --watch).
 # { $count } is how many speakers. { $every } is how many seconds between looks.
 dropoff-start = { $count ->
-    [one] Watching one speaker. It is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary.
-   *[other] Watching { $count } speakers. Each is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary.
+    [one] Watching one speaker. It is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary.
+   *[other] Watching { $count } speakers. Each is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary.
   }
 # { $command } is a command to type. Keep it exactly as it is.
 dropoff-none = No speaker answered, so there is nothing to watch. Make sure the speakers are on and on the same network as this computer, then try again. To see what we tried, run { $command }.
@@ -2774,3 +2774,12 @@ dropoff-gap-open = { $link ->
 dropoff-pause = This computer was asleep or switched off from { $from } to { $to } ({ $length }). Nothing was watched then.
 # { $count } is how many missed answers in a row. { $every } is how many seconds between looks.
 dropoff-note = A speaker only counts as gone after it misses { $count } answers in a row, and the times are good to about { $every } seconds. Times are the clock on this computer.
+# { $count } is how many speakers. { $list } is their addresses with the last part hidden, for example 192.168.1.x.
+dropoff-not-watched = { $count ->
+    [one] One speaker answered the search but not our question, so it is not watched: { $list }. Run the watch again when it is back.
+   *[other] { $count } speakers answered the search but not our question, so they are not watched: { $list }. Run the watch again when they are back.
+  }
+# Added to a gap when this computer went to sleep in the middle of it.
+dropoff-gap-slept = (this computer slept during this gap)
+# Added when two different speakers were gone at the same time.
+dropoff-together = Speakers that drop off at the same time point to this computer or the router, not to the speakers.

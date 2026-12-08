@@ -104,7 +104,7 @@ enum Cmd {
         /// Keep watching and write down when a speaker stops answering and when it is back. Ctrl-C stops it and shows the summary
         #[arg(long)]
         watch: bool,
-        /// With --watch: seconds between looks (at least 5)
+        /// With --watch: seconds between looks, 5 to 3600. Less than 5 becomes 5 and more than 3600 becomes 3600
         #[arg(long, default_value_t = crate::domain::dropoff::DEFAULT_EVERY, requires = "watch")]
         interval: u64,
     },
@@ -508,8 +508,7 @@ fn check_watch(interval: u64) -> R<()> {
     }) {
         return Err(msg!("dropoff-no-ctrlc", why = e.to_string()).into());
     }
-    let every = Duration::from_secs(interval.max(crate::domain::dropoff::MIN_EVERY));
-    let offset = crate::adapters::clock::local_offset();
+    let every = Duration::from_secs(crate::domain::dropoff::clamp_every(interval));
     eprintln!("{}", msg!("cli-check-working"));
     use crate::app::dropoff::Told;
     let summary = crate::app::dropoff::watch(
@@ -523,17 +522,21 @@ fn check_watch(interval: u64) -> R<()> {
             }
             !stop.load(Ordering::SeqCst)
         },
-        // a closed pipe must not end the watch
+        // a closed pipe must not end the watch. The offset from UTC is read again for every line: summer time can start in a long run
         &mut |told| {
             let line = match told {
-                Told::Started(count) => msg!("dropoff-start", count = (*count as i64), every = (every.as_secs() as i64)),
-                Told::Change(change) => crate::domain::dropoff::change_text(change, offset),
+                Told::Started { count, missed } => {
+                    let start = msg!("dropoff-start", count = (*count as i64), every = (every.as_secs() as i64));
+                    if missed.is_empty() { start } else { format!("{start}\n{}", msg!("dropoff-not-watched", count = (missed.len() as i64), list = list_comma(missed))) }
+                }
+                Told::Change(change) => crate::domain::dropoff::change_text(change, crate::adapters::clock::local_offset()),
             };
             let _ = writeln!(std::io::stdout(), "{line}");
             let _ = std::io::stdout().flush();
         },
     )?;
-    println!("\n{}", summary.text(offset));
+    // a closed pipe is not worth an error: the summary was asked for and the person is gone
+    let _ = writeln!(std::io::stdout(), "\n{}", summary.text(crate::adapters::clock::local_offset()));
     Ok(())
 }
 
