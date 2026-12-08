@@ -2337,6 +2337,7 @@ impl Scratch {
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
             let dir = base.join(format!("sonostune-{}-{nanos:x}-{n}", std::process::id()));
             // create_dir fails if anything, including a planted link, is already there
+            #[allow(unused_mut)] // only changed where there are file modes
             let mut make = std::fs::DirBuilder::new();
             // only this person may look in it
             #[cfg(unix)]
