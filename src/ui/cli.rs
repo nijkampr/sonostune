@@ -2279,6 +2279,8 @@ fn alarm_soft_run(room: Option<&str>, store: &FileStore) -> R<()> {
     use crate::app::soft;
     let sp = speaker(room)?;
     let room_name = clean_text(&sp.player().room);
+    // alarms that were removed in the Sonos app are forgotten first; a failure here costs nothing
+    let _ = soft::prune(&sp, store, &sp.player().uuid);
     if !store.load_soft()?.iter().any(|s| s.room == sp.player().uuid) {
         return Err(msg!("cli-soft-none", room = room_name.as_str(), command = "sonostune alarm add 07:00 --volume 30 --soft 10m").into());
     }

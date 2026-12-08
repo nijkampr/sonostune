@@ -47,6 +47,30 @@ pub fn parse_volume(text: &str) -> Result<u8, String> {
     }
 }
 
+/// What the speaker's own clock says: the day of the week (0 is Sunday, as for an alarm) and the time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeakerTime {
+    pub weekday: u8,
+    pub time: TimeOfDay,
+}
+
+impl SpeakerTime {
+    /// The speaker's "2026-12-08 07:01:12". None when it does not read as a date and a time.
+    pub fn parse(text: &str) -> Option<SpeakerTime> {
+        let (date, time) = text.trim().split_once(' ')?;
+        let mut d = date.split('-');
+        let (y, m, day): (i64, usize, i64) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
+        if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) || !(1900..=2999).contains(&y) {
+            return None;
+        }
+        // the day of the week from the date (Sakamoto), 0 for Sunday
+        let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+        let y = if m < 3 { y - 1 } else { y };
+        let weekday = ((y + y / 4 - y / 100 + y / 400 + t[m - 1] + day) % 7) as u8;
+        Some(SpeakerTime { weekday, time: TimeOfDay::parse(time)? })
+    }
+}
+
 /// A time on the clock, to the minute. It is the speaker's own clock, never this computer's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimeOfDay {
@@ -129,6 +153,16 @@ impl Recurrence {
             Recurrence::Weekends => "WEEKENDS".into(),
             Recurrence::Days(mask) => format!("ON_{}", (0..7u8).filter(|d| mask & (1 << d) != 0).map(|d| d.to_string()).collect::<String>()),
             Recurrence::Other(t) => t.clone(),
+        }
+    }
+
+    /// Does it ring on this day (0 is Sunday)? A schedule we don't know counts as yes.
+    pub fn rings_on(&self, weekday: u8) -> bool {
+        match self {
+            Recurrence::Weekdays => (1..=5).contains(&weekday),
+            Recurrence::Weekends => weekday == 0 || weekday == 6,
+            Recurrence::Days(mask) => mask & (1 << (weekday % 7)) != 0,
+            _ => true,
         }
     }
 

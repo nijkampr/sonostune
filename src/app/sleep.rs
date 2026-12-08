@@ -47,6 +47,9 @@ pub fn set(sp: &dyn Speaker, after: Option<Duration>) -> R<String> {
 /// wait is not exact) before it is taken for one that somebody changed.
 const TIMER_SLACK: Duration = Duration::from_secs(90);
 
+/// How much longer than asked a wait may take by the wall clock before the computer is taken to have slept meanwhile.
+const SLEPT_SLACK: Duration = Duration::from_secs(120);
+
 /// How a sleep timer with a fade ended, in words for the person.
 #[derive(Debug)]
 pub struct Faded {
@@ -72,14 +75,21 @@ pub fn set_fading(sp: &dyn Speaker, store: &dyn Store, after: Duration, length: 
     log(&set(sp, Some(after))?);
     log(&msg!("sleep-fade-plan", room = room.as_str(), length = sleep::left(length), start = sleep::left(after - length)));
     let said = |s: String| Ok(Faded { said: s, trouble: false });
+    let began = std::time::SystemTime::now();
     if !pace.wait(after - length) {
         return said(msg!("sleep-fade-stopped-waiting", room = room.as_str(), command = format!("sonostune sleep off --room {}", super::regroup::shell_word(&room))));
     }
-    // a timer that was cancelled or changed in the Sonos app is theirs: no fade under it (a question that fails is asked of the fade itself)
-    match sp.sleep_timer() {
-        Ok(None) => return said(msg!("sleep-fade-timer-gone", room = room.as_str())),
-        Ok(Some(left)) if left.abs_diff(length) > TIMER_SLACK => return said(msg!("sleep-fade-timer-changed", room = room.as_str())),
-        _ => {}
+    // a timer that no longer matches: either this computer slept while it waited (the wait is timed by a clock that stops
+    // then, so it took much longer by the wall clock), or the timer was cancelled or changed in the Sonos app and is theirs.
+    // No fade under it either way (a question that fails is asked of the fade itself)
+    let mismatch = match sp.sleep_timer() {
+        Ok(None) => Some(msg!("sleep-fade-timer-gone", room = room.as_str())),
+        Ok(Some(left)) if left.abs_diff(length) > TIMER_SLACK => Some(msg!("sleep-fade-timer-changed", room = room.as_str())),
+        _ => None,
+    };
+    if let Some(why) = mismatch {
+        let overslept = pace.wall_since(began) > (after - length) + SLEPT_SLACK;
+        return said(if overslept { msg!("sleep-fade-computer-slept", room = room.as_str()) } else { why });
     }
     // a speaker that is switching track says "busy": ask again before deciding nothing plays
     for _ in 0..5 {
@@ -211,6 +221,8 @@ mod tests {
         calls: Cell<usize>,
         settles: Cell<usize>,
         waits: RefCell<Vec<Duration>>,
+        /// How long the wait took by the wall clock.
+        wall: Cell<Duration>,
     }
 
     impl FadePace for Script<'_> {
@@ -219,6 +231,9 @@ mod tests {
             self.calls.set(self.calls.get() + 1);
             (self.hook)(self.calls.get())
         }
+        fn wall_since(&self, _: std::time::SystemTime) -> Duration {
+            self.wall.get()
+        }
         fn settle(&self) {
             self.settles.set(self.settles.get() + 1);
             (self.settle_hook)(self.settles.get());
@@ -226,7 +241,7 @@ mod tests {
     }
 
     fn script<'a>(hook: &'a dyn Fn(usize) -> bool, settle_hook: &'a dyn Fn(usize)) -> Script<'a> {
-        Script { hook, settle_hook, calls: Cell::new(0), settles: Cell::new(0), waits: RefCell::new(Vec::new()) }
+        Script { hook, settle_hook, calls: Cell::new(0), settles: Cell::new(0), waits: RefCell::new(Vec::new()), wall: Cell::new(Duration::ZERO) }
     }
 
     fn quiet(_: usize) {}
@@ -364,6 +379,36 @@ mod tests {
         assert!(f.said.contains("was changed") && !f.trouble, "{}", f.said);
         assert!(sp.volumes_written().is_empty());
         assert_eq!(sp.sleep_timer().unwrap(), Some(mins_d(60)), "their timer is left as they made it");
+    }
+
+    #[test]
+    fn a_computer_that_slept_while_it_waited_says_so_and_does_not_blame_the_sonos_app() {
+        for timer in [None, Some(mins_d(1))] {
+            let (sp, store) = room(30, Play::Playing);
+            let hook = |n: usize| {
+                if n == 1 {
+                    sp.set_sleep_timer(timer).unwrap();
+                }
+                true
+            };
+            let pace = script(&hook, &quiet);
+            // the wait of 7 minutes took 3 hours by the wall clock
+            pace.wall.set(Duration::from_secs(3 * 3600));
+            let f = run(&sp, &store, &pace);
+            assert!(f.said.contains("went to sleep") && !f.said.contains("Sonos app"), "{}", f.said);
+            assert!(!f.trouble && sp.volumes_written().is_empty());
+        }
+        // a wait that took about as long as asked is not that: the timer really was changed
+        let (sp, store) = room(30, Play::Playing);
+        let hook = |n: usize| {
+            if n == 1 {
+                sp.set_sleep_timer(None).unwrap();
+            }
+            true
+        };
+        let pace = script(&hook, &quiet);
+        pace.wall.set(mins_d(7) + Duration::from_secs(30));
+        assert!(run(&sp, &store, &pace).said.contains("was cancelled"));
     }
 
     #[test]

@@ -136,6 +136,11 @@ impl AlarmClock for UpnpSpeaker {
         soap(&self.player().address, ALARM, "UpdateAlarm", &args(alarm)).map(|_| ()).map_err(|e| said_no(e, &cant_change()))
     }
 
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
+        let reply = soap(&self.player().address, ALARM, "GetTimeNow", "")?;
+        Ok(tag(&reply, "CurrentLocalTime").and_then(|t| crate::domain::alarm::SpeakerTime::parse(&t)))
+    }
+
     fn destroy(&self, id: &str) -> R<()> {
         soap(&self.player().address, ALARM, "DestroyAlarm", &format!("<ID>{}</ID>", escape(id))).map(|_| ()).map_err(|e| said_no(e, &cant_change()))
     }

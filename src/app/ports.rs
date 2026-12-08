@@ -220,6 +220,10 @@ pub trait AlarmClock: Send + Sync {
     /// Replace the alarm with the same `id`, field for field.
     fn update(&self, alarm: &Alarm) -> R<()>;
     fn destroy(&self, id: &str) -> R<()>;
+    /// What the speaker's own clock says now. None when it can't say (a speaker or a store that has no clock).
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
+        Ok(None)
+    }
 }
 
 /// A note that is there but can't be used: too big, not text, garbled, for another room or with values that make

@@ -116,6 +116,7 @@ pub struct FakeSpeaker {
     alarm_rooms: Mutex<Vec<Player>>,
     alarm_unreadable: Mutex<usize>,
     alarm_calls: Mutex<Vec<String>>,
+    clock: Mutex<Option<crate::domain::alarm::SpeakerTime>>,
     next_alarm: Mutex<u64>,
     refuse_alarms: AtomicBool,
     refuse_alarm_changes: AtomicBool,
@@ -299,6 +300,7 @@ impl FakeSpeaker {
             alarm_rooms: Mutex::new(Vec::new()),
             alarm_unreadable: Mutex::new(0),
             alarm_calls: Mutex::new(Vec::new()),
+            clock: Mutex::new(None),
             next_alarm: Mutex::new(1),
             refuse_alarms: AtomicBool::new(false),
             refuse_alarm_changes: AtomicBool::new(false),
@@ -643,6 +645,10 @@ impl FakeSpeaker {
     /// The alarm changes that were sent, in order ("create", "update 14", "destroy 14").
     pub fn alarm_calls(&self) -> Vec<String> {
         self.alarm_calls.lock().unwrap().clone()
+    }
+    /// What the speaker's own clock says. It says nothing until this is called.
+    pub fn set_clock(&self, now: Option<crate::domain::alarm::SpeakerTime>) {
+        *self.clock.lock().unwrap() = now;
     }
     /// The other rooms the speaker knows by (uuid, name).
     pub fn set_rooms(&self, rooms: &[(&str, &str)]) {
@@ -1350,6 +1356,10 @@ impl AlarmClock for FakeSpeaker {
         *slot = alarm.clone();
         self.alarm_calls.lock().unwrap().push(format!("update {}", alarm.id));
         Ok(())
+    }
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
+        self.alarms_reachable()?;
+        Ok(*self.clock.lock().unwrap())
     }
     fn destroy(&self, id: &str) -> R<()> {
         self.alarm_change_allowed()?;

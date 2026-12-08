@@ -1,13 +1,15 @@
-//! Soft alarms: an alarm that starts quiet and climbs to the volume the person wants.
+//! Soft alarms: an alarm that starts at a volume you can hear and climbs to the volume the person wants.
 //!
 //! The speaker's alarm has no fade of its own (the alarm it stores has a time, days, what to play and a volume, and
 //! nothing about ramping), so the climb is done by sonostune, and only while it runs. To make that safe, a soft alarm
-//! is kept on the speaker at the quietest volume (`soft::START`): with sonostune closed it rings quietly, never loud,
-//! and the person is told so when it is made. While `alarm soft` runs, it sees the music start in the room, and when
-//! the room is at the quiet volume and a soft alarm of this room is on, it runs a fade in (see `fade`) to the volume
-//! the person asked for. So the ways out are the ones of a fade: finished (at the volume asked for), stopped (it stays
-//! where it got to), the volume turned by hand (left alone), failed, killed (the note of the fade is recovered) and a
-//! room ceiling (never passed).
+//! is kept on the speaker at a start volume (`soft::start_for`: a third of the target, at least 5): with sonostune closed
+//! it still rings and wakes the person, only softer, and the person is told so when it is made. While `alarm soft` runs
+//! it sees the music start in the room. If an alarm of this room rang within the last few minutes by the speaker's own
+//! clock and the room is at that alarm's start volume, it runs a fade in (see `fade`) to the volume the person asked for.
+//! A speaker applies an alarm's volume a moment after the music starts, so it keeps looking for a few looks after the
+//! start. Music that starts at any other time, even at the start volume, is never taken for an alarm. The ways out are
+//! the ones of a fade: finished (at the volume asked for), stopped (it stays where it got to), the volume turned by
+//! hand (left alone), failed, killed (the note of the fade is recovered) and a room ceiling (never passed).
 //!
 //! What is kept is the alarm's number, the room, the volume and the length. Never what the alarm plays.
 
@@ -27,9 +29,13 @@ use crate::R;
 /// The command that watches for soft alarms.
 pub const COMMAND: &str = "sonostune alarm soft";
 
-/// Make an alarm in this room that starts quiet and climbs to `volume` over `length`, and say what was made and what
-/// has to keep running. Nothing is made when the soft alarms can't be kept; an alarm that was made and could not be
-/// kept is taken away again.
+/// How many looks (the caller looks every few seconds) are spent after the music starts, waiting for the speaker to apply the
+/// alarm's volume.
+const LOOKS: u8 = 4;
+
+/// Make an alarm in this room that starts at a volume you can hear and climbs to `volume` over `length`, and say what was
+/// made and what has to keep running. Nothing is made when the soft alarms can't be kept; an alarm that was made and could
+/// not be kept is taken away again.
 #[allow(clippy::too_many_arguments)]
 pub fn add(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>, length: Duration) -> R<String> {
     let room = clean_text(&me.room);
@@ -38,20 +44,20 @@ pub fn add(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay,
         Some(c) => volume.min(c.clamp(0, 100) as u8),
         None => volume,
     };
-    if to <= soft::START {
-        let least = i64::from(soft::START) + 1;
-        return Err(msg!("soft-volume-low", least = least, room = room.as_str()).into());
+    if to < 2 {
+        return Err(msg!("soft-volume-low", least = 2_i64, room = room.as_str()).into());
     }
-    // looked at before anything is made: a list that can't be read must not leave a quiet alarm that nothing watches
+    let start = soft::start_for(to);
+    // looked at before anything is made: a list that can't be read must not leave an alarm that nothing watches
     let list = store.load_soft()?;
-    let (mut said, id) = alarms::make(ac, me, time, days, soft::START, program)?;
+    let (mut said, id) = alarms::make(ac, me, time, days, start, program)?;
     if id.is_empty() {
-        said.push(msg!("soft-no-number", start = i64::from(soft::START)));
+        said.push(msg!("soft-no-number", start = i64::from(start)));
         return Ok(said.join(" "));
     }
     let kept = soft::with(&list, Soft { id: id.clone(), room: me.uuid.clone(), to, length });
     if let Err(e) = store.save_soft(&kept) {
-        // the alarm would ring quietly with nothing to bring it up: take it away again
+        // the alarm would ring below the volume asked for with nothing to bring it up: take it away again
         return Err(match ac.destroy(&id) {
             Ok(()) => msg!("soft-not-kept", why = e.to_string()),
             Err(_) => msg!("soft-not-kept-alarm-stays", why = e.to_string(), id = id.as_str(), command = format!("sonostune alarm remove {id}")),
@@ -61,7 +67,7 @@ pub fn add(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOfDay,
     if to < volume {
         said.push(msg!("soft-capped", asked = i64::from(volume), level = i64::from(to), room = room.as_str()));
     }
-    said.push(msg!("soft-added", to = i64::from(to), length = crate::domain::sleep::left(length), command = COMMAND, start = i64::from(soft::START)));
+    said.push(msg!("soft-added", to = i64::from(to), length = crate::domain::sleep::left(length), command = COMMAND, start = i64::from(start)));
     Ok(said.join(" "))
 }
 
@@ -78,15 +84,43 @@ pub fn remove(ac: &dyn AlarmClock, store: &dyn Store, id: &str) -> R<String> {
     Ok(said)
 }
 
+/// Forget the soft alarms of this room whose alarm is gone from the speaker (removed in the Sonos app). A list of alarms
+/// with some that couldn't be read is not trusted for this: one of them may be ours.
+pub fn prune(ac: &dyn AlarmClock, store: &dyn Store, room: &str) -> R<()> {
+    let list = store.load_soft()?;
+    let found = ac.alarms()?;
+    if found.unreadable > 0 {
+        return Ok(());
+    }
+    let kept: Vec<Soft> = list.iter().filter(|s| s.room != room || found.alarms.iter().any(|a| a.id == s.id)).cloned().collect();
+    if kept.len() != list.len() {
+        store.save_soft(&kept)?;
+    }
+    Ok(())
+}
+
 /// What the watch remembers between two looks.
 #[derive(Debug, Default)]
 pub struct Watch {
     /// Was music playing at the last look? None before the first look: music that already plays is never taken for an alarm.
     playing: Option<bool>,
+    /// How many looks are left to see whether an alarm started.
+    looking: u8,
 }
 
-/// One look at the room. When the music has just started, the room is at the quiet volume and a soft alarm of this room
-/// is still on, the climb runs and its `Done` is returned. `log` gets the progress lines and what was not done.
+/// What a look at the alarms came to.
+enum Found {
+    /// An alarm is ringing and the room is at its start volume.
+    Ready(Soft),
+    /// An alarm is ringing but the room is not at its start volume yet: the speaker may apply it a moment later.
+    NotYet,
+    /// Nothing to bring up, or no way to tell.
+    No,
+}
+
+/// One look at the room. When the music has just started, an alarm of this room is ringing by the speaker's clock and the
+/// room is at its start volume, the climb runs and its `Done` is returned. `log` gets the progress lines and what was not
+/// done, and why.
 pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mut Watch, pace: &dyn Pace, log: &mut dyn FnMut(&str)) -> Option<Done> {
     let now = sp.now_playing().ok()?;
     // a speaker that is still starting up says nothing yet: the next look decides
@@ -95,25 +129,27 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
     }
     let playing = now.state == Play::Playing;
     let before = watch.playing.replace(playing);
-    if !playing || before != Some(false) {
+    if !playing {
+        watch.looking = 0;
         return None;
     }
-    let uuid = &sp.player().uuid;
+    if before == Some(false) {
+        watch.looking = LOOKS;
+    }
+    if watch.looking == 0 {
+        return None;
+    }
+    watch.looking -= 1;
     let room = clean_text(&sp.player().room);
-    let list = match store.load_soft() {
-        Ok(l) => l,
-        Err(e) => {
-            log(&msg!("soft-log-cant-read", why = e.to_string()));
+    let mine = match find(sp, ac, store, log) {
+        Found::Ready(s) => s,
+        Found::NotYet => return None,
+        Found::No => {
+            watch.looking = 0;
             return None;
         }
     };
-    let alarms = ac.alarms().ok()?;
-    // the alarm is read again now: one that was removed, turned off or given another volume is the person's
-    let mine = list.iter().filter(|s| s.room == *uuid).find(|s| alarms.alarms.iter().any(|a| a.id == s.id && a.room_uuid == *uuid && soft::is_ours(a)))?;
-    // a volume that is not the quiet one was put there by someone: it is left alone
-    if sp.room_volume(sp.player()).ok()? != i64::from(soft::START) {
-        return None;
-    }
+    watch.looking = 0;
     let o = Opts { way: Way::In, length: mine.length, to: Some(i64::from(mine.to)) };
     match fade::fade(sp, store, &o, pace, log) {
         Ok(done) => {
@@ -127,12 +163,67 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
     }
 }
 
+/// Which soft alarm of this room is ringing now, and is the room at its start volume. Says why when it can't tell.
+fn find(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, log: &mut dyn FnMut(&str)) -> Found {
+    let uuid = &sp.player().uuid;
+    let list = match store.load_soft() {
+        Ok(l) => l,
+        Err(e) => {
+            log(&msg!("soft-log-cant-read", why = e.to_string()));
+            return Found::No;
+        }
+    };
+    if !list.iter().any(|s| s.room == *uuid) {
+        return Found::No;
+    }
+    // the alarms are read again now: one that was removed, or given another volume in the Sonos app, is the person's
+    let alarms = match ac.alarms() {
+        Ok(a) => a,
+        Err(e) => {
+            log(&msg!("soft-log-cant-ask", why = e.to_string()));
+            return Found::No;
+        }
+    };
+    // an alarm that was removed in the Sonos app is forgotten (a failure here costs nothing: the entry is ignored anyway)
+    let _ = prune(ac, store, uuid);
+    let clock = match ac.time_now() {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            log(&msg!("soft-log-no-clock"));
+            return Found::No;
+        }
+        Err(e) => {
+            log(&msg!("soft-log-cant-ask", why = e.to_string()));
+            return Found::No;
+        }
+    };
+    // of the alarms that are ringing, the one that started most recently
+    let ringing = list
+        .iter()
+        .filter(|s| s.room == *uuid)
+        .filter_map(|s| {
+            let a = alarms.alarms.iter().find(|a| a.id == s.id && a.room_uuid == *uuid && soft::is_ours(a, s.to))?;
+            Some((soft::ringing(a, &clock)?, s))
+        })
+        .min_by_key(|(since, _)| *since);
+    let Some((_, mine)) = ringing else { return Found::No };
+    match sp.room_volume(sp.player()) {
+        Ok(v) if v == i64::from(soft::start_for(mine.to)) => Found::Ready(mine.clone()),
+        // not at the start volume: it may not be applied yet, or somebody turned it
+        Ok(_) => Found::NotYet,
+        Err(e) => {
+            log(&msg!("soft-log-cant-ask", why = e.to_string()));
+            Found::No
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::fakes::{FakeSpeaker, MemStore};
     use crate::app::recover::{self, Recovery};
-    use crate::domain::alarm::Alarm;
+    use crate::domain::alarm::{Alarm, SpeakerTime};
     use crate::domain::NowPlaying;
     use std::cell::Cell;
 
@@ -154,44 +245,68 @@ mod tests {
         Duration::from_secs(m * 60)
     }
 
-    fn seven() -> TimeOfDay {
-        TimeOfDay { hour: 7, minute: 0 }
+    fn at(hour: u8, minute: u8) -> TimeOfDay {
+        TimeOfDay { hour, minute }
+    }
+
+    /// The speaker's clock, on a Tuesday.
+    fn clock(sp: &FakeSpeaker, hour: u8, minute: u8) {
+        sp.set_clock(Some(SpeakerTime { weekday: 2, time: at(hour, minute) }));
     }
 
     fn set_state(sp: &FakeSpeaker, state: Play) {
         sp.set_now(NowPlaying { state, ..Default::default() });
     }
 
-    /// A room at the quiet volume with a soft alarm that climbs to 30 over ten minutes, and nothing playing.
+    /// The start volume of the alarm that climbs to 30.
+    const START: i64 = 10;
+
+    /// A room at the start volume with a soft alarm at 07:00 that climbs to 30 over ten minutes, the clock at 07:01 and
+    /// nothing playing.
     fn room() -> (FakeSpeaker, MemStore) {
         let sp = FakeSpeaker::new();
-        sp.edit(|s| s.volume = 1);
+        sp.edit(|s| s.volume = START);
         set_state(&sp, Play::Stopped);
+        clock(&sp, 7, 1);
         let store = MemStore::default();
-        add(&sp, &store, &sp.player().clone(), seven(), &Recurrence::Daily, 30, None, mins(10)).unwrap();
+        add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(10)).unwrap();
         (sp, store)
+    }
+
+    fn look(sp: &FakeSpeaker, store: &MemStore, watch: &mut Watch, hook: &dyn Fn(usize) -> bool, lines: &mut Vec<String>) -> Option<Done> {
+        step(sp, sp, store, watch, &Quick(hook, Cell::new(0)), &mut |l| lines.push(l.to_string()))
     }
 
     /// Look at the room while nothing plays, then start the music and look again. What the second look did.
     fn rings(sp: &FakeSpeaker, store: &MemStore, hook: &dyn Fn(usize) -> bool) -> (Option<Done>, Vec<String>) {
         let mut watch = Watch::default();
         let mut lines = Vec::new();
-        assert!(step(sp, sp, store, &mut watch, &Quick(&on, Cell::new(0)), &mut |l| lines.push(l.to_string())).is_none());
+        assert!(look(sp, store, &mut watch, &on, &mut lines).is_none());
         set_state(sp, Play::Playing);
-        let done = step(sp, sp, store, &mut watch, &Quick(hook, Cell::new(0)), &mut |l| lines.push(l.to_string()));
+        let done = look(sp, store, &mut watch, hook, &mut lines);
         (done, lines)
     }
 
     #[test]
-    fn a_soft_alarm_is_kept_quiet_and_says_what_has_to_keep_running() {
+    fn a_soft_alarm_is_kept_audible_and_says_what_has_to_keep_running() {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
-        let said = add(&sp, &store, &sp.player().clone(), seven(), &Recurrence::Weekdays, 30, None, mins(10)).unwrap();
+        let said = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Weekdays, 30, None, mins(10)).unwrap();
         let alarm = &sp.stored_alarms()[0];
-        assert_eq!(alarm.volume_percent(), Some(soft::START), "on the speaker it is the quiet volume");
+        assert_eq!(alarm.volume_percent(), Some(10), "on the speaker it is a third of the target");
         assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while sonostune is running"), "{said}");
-        assert!(said.contains(COMMAND) && said.contains("may not wake you"), "{said}");
+        assert!(said.contains(COMMAND) && said.contains("only at volume 10, softer than you asked for"), "{said}");
         assert_eq!(store.load_soft().unwrap(), vec![Soft { id: alarm.id.clone(), room: sp.player().uuid.clone(), to: 30, length: mins(10) }]);
+    }
+
+    #[test]
+    fn the_start_volume_is_never_below_five_or_above_the_target() {
+        for (to, start) in [(100, 33), (12, 5), (5, 4), (2, 1)] {
+            let sp = FakeSpeaker::new();
+            let store = MemStore::default();
+            add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, to, None, mins(5)).unwrap();
+            assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(start), "to {to}");
+        }
     }
 
     #[test]
@@ -201,7 +316,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
         let p = Program::from_entry(&Entry { title: "Radio".into(), uri: format!("x-sonosapi-stream:s1?sid=254&sn={secret}"), meta: format!("<desc>{secret}</desc>"), ..Default::default() });
-        let said = add(&sp, &store, &sp.player().clone(), seven(), &Recurrence::Daily, 30, Some(&p), mins(5)).unwrap();
+        let said = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, Some(&p), mins(5)).unwrap();
         assert!(!said.contains(secret));
         let kept = crate::domain::soft::to_text(&store.load_soft().unwrap());
         assert!(!kept.contains(secret) && !kept.contains("Radio") && !kept.contains("x-sonosapi"), "{kept}");
@@ -213,10 +328,10 @@ mod tests {
             let sp = FakeSpeaker::new();
             let store = MemStore::default();
             if volume == 2 {
-                // a ceiling of 1 leaves nothing above the quiet volume
+                // a ceiling of 1 leaves nothing to climb
                 store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(1))).unwrap();
             }
-            let e = add(&sp, &store, &sp.player().clone(), seven(), &Recurrence::Daily, volume, None, mins(5)).unwrap_err().to_string();
+            let e = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, volume, None, mins(5)).unwrap_err().to_string();
             assert!(e.contains("volume of 2 or more") && e.contains("--volume"), "{e}");
             assert!(sp.alarm_calls().is_empty() && store.load_soft().unwrap().is_empty());
         }
@@ -226,10 +341,11 @@ mod tests {
     fn a_ceiling_lowers_where_the_alarm_climbs_to_and_says_so() {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
-        store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(25))).unwrap();
-        let said = add(&sp, &store, &sp.player().clone(), seven(), &Recurrence::Daily, 60, None, mins(5)).unwrap();
-        assert_eq!(store.load_soft().unwrap()[0].to, 25);
-        assert!(said.contains("ceiling of 25") && said.contains("climbs to 25 and not to 60"), "{said}");
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(24))).unwrap();
+        let said = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 60, None, mins(5)).unwrap();
+        assert_eq!(store.load_soft().unwrap()[0].to, 24);
+        assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(8), "the start follows the lowered target");
+        assert!(said.contains("ceiling of 24") && said.contains("climbs to 24 and not to 60"), "{said}");
     }
 
     #[test]
@@ -237,28 +353,25 @@ mod tests {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
         store.fail_soft_loads.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(add(&sp, &store, &sp.player().clone(), seven(), &Recurrence::Daily, 30, None, mins(5)).is_err());
+        assert!(add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).is_err());
         assert!(sp.alarm_calls().is_empty(), "nothing made");
         store.fail_soft_loads.store(false, std::sync::atomic::Ordering::SeqCst);
         store.fail_soft_saves.store(true, std::sync::atomic::Ordering::SeqCst);
-        let e = add(&sp, &store, &sp.player().clone(), seven(), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
+        let e = add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
         assert!(e.contains("was not made") && e.contains("try again"), "{e}");
         assert_eq!(sp.alarm_calls(), ["create", "destroy 1"], "made and taken away again");
         assert!(sp.stored_alarms().is_empty());
         // and when it can't be taken away either, the person is told how
-        sp.refuse_alarm_changes(false);
         let sp2 = FakeSpeaker::new();
-        let e = {
-            struct Stubborn<'a>(&'a FakeSpeaker);
-            impl AlarmClock for Stubborn<'_> {
-                fn alarms(&self) -> R<crate::domain::alarm::AlarmList> { self.0.alarms() }
-                fn rooms(&self) -> R<Vec<Player>> { self.0.rooms() }
-                fn create(&self, a: &Alarm) -> R<String> { self.0.create(a) }
-                fn update(&self, a: &Alarm) -> R<()> { self.0.update(a) }
-                fn destroy(&self, _: &str) -> R<()> { Err("no".into()) }
-            }
-            add(&Stubborn(&sp2), &store, &sp2.player().clone(), seven(), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string()
-        };
+        struct Stubborn<'a>(&'a FakeSpeaker);
+        impl AlarmClock for Stubborn<'_> {
+            fn alarms(&self) -> R<crate::domain::alarm::AlarmList> { self.0.alarms() }
+            fn rooms(&self) -> R<Vec<Player>> { self.0.rooms() }
+            fn create(&self, a: &Alarm) -> R<String> { self.0.create(a) }
+            fn update(&self, a: &Alarm) -> R<()> { self.0.update(a) }
+            fn destroy(&self, _: &str) -> R<()> { Err("no".into()) }
+        }
+        let e = add(&Stubborn(&sp2), &store, &sp2.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
         assert!(e.contains("could not be taken away") && e.contains("sonostune alarm remove 1"), "{e}");
     }
 
@@ -275,31 +388,164 @@ mod tests {
     }
 
     #[test]
-    fn the_music_starting_brings_the_alarm_up_to_the_volume_it_was_made_for() {
+    fn soft_alarms_whose_alarm_is_gone_are_forgotten_but_not_on_a_list_that_was_partly_unreadable() {
+        let (sp, store) = room();
+        let uuid = sp.player().uuid.clone();
+        add(&sp, &store, &sp.player().clone(), at(18, 0), &Recurrence::Daily, 30, None, mins(10)).unwrap();
+        assert_eq!(store.load_soft().unwrap().len(), 2);
+        sp.set_unreadable(1);
+        sp.destroy("2").unwrap();
+        prune(&sp, &store, &uuid).unwrap();
+        assert_eq!(store.load_soft().unwrap().len(), 2, "one alarm the list could not read may be ours");
+        sp.set_unreadable(0);
+        prune(&sp, &store, &uuid).unwrap();
+        let left = store.load_soft().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "1");
+        // another room's entries are not this room's to judge
+        store.save_soft(&soft::with(&left, Soft { id: "77".into(), room: "RINCON_OTHER".into(), to: 30, length: mins(5) })).unwrap();
+        prune(&sp, &store, &uuid).unwrap();
+        assert_eq!(store.load_soft().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_music_starting_while_an_alarm_rings_brings_it_up_to_the_volume_it_was_made_for() {
         let (sp, store) = room();
         let (done, lines) = rings(&sp, &store, &on);
         let done = done.expect("it climbed");
         assert_eq!(done.ended, fade::Ended::Finished, "{}", done.said);
         assert!(!done.trouble);
         assert_eq!(sp.state().volume, 30);
-        assert!(sp.volumes_written().iter().all(|v| *v <= 30));
+        assert!(sp.volumes_written().iter().all(|v| (START..=30).contains(v)), "{:?}", sp.volumes_written());
         assert_eq!(sp.now_playing().unwrap().state, Play::Playing, "the alarm keeps playing");
         assert_eq!(store.note_count(), 0);
         assert!(lines.iter().any(|l| l.contains("Fading the volume")), "{lines:?}");
     }
 
     #[test]
+    fn a_volume_that_the_speaker_applies_a_moment_late_still_counts() {
+        let (sp, store) = room();
+        sp.edit(|s| s.volume = 14);
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        set_state(&sp, Play::Playing);
+        // the music is on but the alarm's volume is not applied yet
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        assert!(sp.volumes_written().is_empty());
+        sp.edit(|s| s.volume = START);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_some(), "{lines:?}");
+        assert_eq!(sp.state().volume, 30);
+    }
+
+    #[test]
+    fn a_volume_that_never_comes_is_left_alone_after_a_few_looks() {
+        let (sp, store) = room();
+        sp.edit(|s| s.volume = 14);
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        set_state(&sp, Play::Playing);
+        for _ in 0..LOOKS {
+            assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        }
+        sp.edit(|s| s.volume = START);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none(), "too late: the person turned it down to this on purpose");
+        assert!(sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn an_alarm_that_sonos_turned_off_as_it_rang_still_climbs_when_it_was_a_once_alarm() {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.volume = START);
+        set_state(&sp, Play::Stopped);
+        clock(&sp, 7, 0);
+        let store = MemStore::default();
+        add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Once, 30, None, mins(10)).unwrap();
+        sp.update(&sp.stored_alarms()[0].with_enabled(false)).unwrap();
+        assert!(rings(&sp, &store, &on).0.is_some());
+        assert_eq!(sp.state().volume, 30);
+        // a repeating alarm that is off is the person's
+        let (sp, store) = room();
+        sp.update(&sp.stored_alarms()[0].with_enabled(false)).unwrap();
+        assert!(rings(&sp, &store, &on).0.is_none());
+        assert!(sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn music_resumed_at_night_is_never_taken_for_an_alarm_even_at_the_start_volume() {
+        for (h, m) in [(23, 30), (7, 6), (6, 59)] {
+            let (sp, store) = room();
+            clock(&sp, h, m);
+            let (done, lines) = rings(&sp, &store, &on);
+            assert!(done.is_none(), "{h}:{m}");
+            assert!(lines.is_empty(), "outside the window is not worth a line: {lines:?}");
+            assert!(sp.volumes_written().is_empty());
+        }
+        // the last minute of the window still counts
+        let (sp, store) = room();
+        clock(&sp, 7, 5);
+        assert!(rings(&sp, &store, &on).0.is_some());
+        // and the day counts: a weekday alarm does not ring on a Saturday
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.volume = START);
+        set_state(&sp, Play::Stopped);
+        sp.set_clock(Some(SpeakerTime { weekday: 6, time: at(7, 1) }));
+        let store = MemStore::default();
+        add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Weekdays, 30, None, mins(10)).unwrap();
+        assert!(rings(&sp, &store, &on).0.is_none());
+    }
+
+    #[test]
+    fn with_two_soft_alarms_the_one_that_is_ringing_is_brought_up() {
+        let sp = FakeSpeaker::new();
+        set_state(&sp, Play::Stopped);
+        let store = MemStore::default();
+        // a morning alarm that climbs to 30 (starts at 10) and an evening one that climbs to 60 (starts at 20)
+        add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(10)).unwrap();
+        add(&sp, &store, &sp.player().clone(), at(18, 0), &Recurrence::Daily, 60, None, mins(10)).unwrap();
+        sp.edit(|s| s.volume = 20);
+        clock(&sp, 18, 2);
+        assert!(rings(&sp, &store, &on).0.is_some());
+        assert_eq!(sp.state().volume, 60, "the evening alarm's target");
+        // in the morning, at the morning alarm's start volume
+        sp.edit(|s| s.volume = 10);
+        set_state(&sp, Play::Stopped);
+        clock(&sp, 7, 2);
+        assert!(rings(&sp, &store, &on).0.is_some());
+        assert_eq!(sp.state().volume, 30, "the morning alarm's target");
+        // the evening alarm's volume at the morning time is no match
+        sp.edit(|s| s.volume = 20);
+        set_state(&sp, Play::Stopped);
+        let (done, _) = rings(&sp, &store, &on);
+        assert!(done.is_none());
+        assert_eq!(sp.state().volume, 20);
+    }
+
+    #[test]
+    fn two_alarms_ringing_together_bring_up_the_one_that_started_last() {
+        let sp = FakeSpeaker::new();
+        set_state(&sp, Play::Stopped);
+        let store = MemStore::default();
+        add(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(10)).unwrap();
+        add(&sp, &store, &sp.player().clone(), at(7, 2), &Recurrence::Daily, 30, None, mins(20)).unwrap();
+        sp.edit(|s| s.volume = START);
+        clock(&sp, 7, 3);
+        let (done, lines) = rings(&sp, &store, &on);
+        assert!(done.is_some());
+        assert!(lines.iter().any(|l| l.contains("over 20 min")), "the later alarm's length: {lines:?}");
+    }
+
+    #[test]
     fn it_climbs_once_for_one_alarm_not_again_while_the_music_goes_on() {
         let (sp, store) = room();
-        let mut watch = Watch::default();
-        let pace = Quick(&on, Cell::new(0));
-        step(&sp, &sp, &store, &mut watch, &pace, &mut |_| {});
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
         set_state(&sp, Play::Playing);
-        assert!(step(&sp, &sp, &store, &mut watch, &pace, &mut |_| {}).is_some());
-        // the person turns it down to the quiet volume again, and the music is still going: no second climb
-        sp.edit(|s| s.volume = 1);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_some());
+        // the person turns it down to the start volume again, and the music is still going: no second climb
+        sp.edit(|s| s.volume = START);
         let before = sp.volumes_written().len();
-        assert!(step(&sp, &sp, &store, &mut watch, &pace, &mut |_| {}).is_none());
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
         assert_eq!(sp.volumes_written().len(), before);
     }
 
@@ -307,23 +553,22 @@ mod tests {
     fn music_that_already_plays_when_the_watch_starts_is_not_taken_for_an_alarm() {
         let (sp, store) = room();
         set_state(&sp, Play::Playing);
-        let mut watch = Watch::default();
-        assert!(step(&sp, &sp, &store, &mut watch, &Quick(&on, Cell::new(0)), &mut |_| {}).is_none());
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
         assert!(sp.volumes_written().is_empty());
     }
 
     #[test]
     fn a_busy_speaker_is_not_a_start_and_is_not_started_by_us() {
         let (sp, store) = room();
-        let mut watch = Watch::default();
-        let pace = Quick(&on, Cell::new(0));
-        step(&sp, &sp, &store, &mut watch, &pace, &mut |_| {});
+        let (mut watch, mut lines) = (Watch::default(), Vec::new());
+        look(&sp, &store, &mut watch, &on, &mut lines);
         set_state(&sp, Play::Busy);
-        assert!(step(&sp, &sp, &store, &mut watch, &pace, &mut |_| {}).is_none());
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
         assert!(sp.volumes_written().is_empty() && !sp.actions().iter().any(|a| a == "play"));
         // it says playing a moment later: that is the start
         set_state(&sp, Play::Playing);
-        assert!(step(&sp, &sp, &store, &mut watch, &pace, &mut |_| {}).is_some());
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_some());
         assert_eq!(sp.state().volume, 30);
     }
 
@@ -334,7 +579,7 @@ mod tests {
         let done = done.unwrap();
         assert_eq!(done.ended, fade::Ended::Stopped);
         let v = sp.state().volume;
-        assert!((2..30).contains(&v), "{v}");
+        assert!((START + 1..30).contains(&v), "{v}");
         assert_eq!(sp.now_playing().unwrap().state, Play::Playing, "the music is not paused");
         assert_eq!(store.note_count(), 0);
     }
@@ -391,7 +636,7 @@ mod tests {
         sp.edit(|s| s.volume = 12);
         assert!(matches!(recover::recover_locked(&sp, &store), Recovery::Done(_)));
         assert_eq!(store.note_count(), 0);
-        assert_eq!(sp.state().volume, 12, "a climb that was killed is never put back down to the quiet volume");
+        assert_eq!(sp.state().volume, 12, "a climb that was killed is never put back down to the start volume");
     }
 
     #[test]
@@ -406,13 +651,7 @@ mod tests {
     }
 
     #[test]
-    fn an_alarm_that_is_off_changed_or_gone_is_left_alone() {
-        let id = |sp: &FakeSpeaker| sp.stored_alarms()[0].id.clone();
-        // turned off in the Sonos app
-        let (sp, store) = room();
-        let a = sp.stored_alarms()[0].with_enabled(false);
-        sp.update(&a).unwrap();
-        assert!(rings(&sp, &store, &on).0.is_none());
+    fn an_alarm_given_another_volume_or_removed_or_in_another_room_is_left_alone() {
         // given another volume in the Sonos app
         let (sp, store) = room();
         let a = Alarm { volume: "25".into(), ..sp.stored_alarms()[0].clone() };
@@ -420,19 +659,18 @@ mod tests {
         assert!(rings(&sp, &store, &on).0.is_none());
         // removed
         let (sp, store) = room();
-        sp.destroy(&id(&sp)).unwrap();
+        sp.destroy(&sp.stored_alarms()[0].id).unwrap();
         assert!(rings(&sp, &store, &on).0.is_none());
-        // the room is not at the quiet volume: somebody turned it up
+        assert!(store.load_soft().unwrap().is_empty(), "and forgotten");
+        // the room is at another volume than the start one: somebody turned it
         let (sp, store) = room();
-        sp.edit(|s| s.volume = 20);
+        sp.edit(|s| s.volume = 40);
         assert!(rings(&sp, &store, &on).0.is_none());
         // the alarm is another room's
         let (sp, store) = room();
         let a = Alarm { room_uuid: "RINCON_OTHER".into(), ..sp.stored_alarms()[0].clone() };
         sp.update(&a).unwrap();
         assert!(rings(&sp, &store, &on).0.is_none());
-        // none of them wrote a volume
-        assert!(sp.volumes_written().is_empty());
     }
 
     #[test]
@@ -454,5 +692,32 @@ mod tests {
         assert!(done.is_none());
         assert!(lines.iter().any(|l| l.contains("Couldn't read the soft alarms")), "{lines:?}");
         assert!(sp.volumes_written().is_empty());
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_answer_about_its_alarms_or_its_clock_is_said_not_silent() {
+        // the alarms can't be asked
+        let (sp, store) = room();
+        sp.refuse_alarms(true);
+        let (done, lines) = rings(&sp, &store, &on);
+        assert!(done.is_none());
+        assert!(lines.iter().any(|l| l.contains("Couldn't ask the speaker")), "{lines:?}");
+        assert!(sp.volumes_written().is_empty());
+        // it gives no clock
+        let (sp, store) = room();
+        sp.set_clock(None);
+        let (done, lines) = rings(&sp, &store, &on);
+        assert!(done.is_none());
+        assert!(lines.iter().any(|l| l.contains("did not say what time it is")), "{lines:?}");
+        assert!(sp.volumes_written().is_empty());
+        // the room's volume can't be read
+        let (sp, store) = room();
+        let mut watch = Watch::default();
+        let mut lines = Vec::new();
+        look(&sp, &store, &mut watch, &on, &mut lines);
+        set_state(&sp, Play::Playing);
+        sp.fail_next_volume_reads(1);
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        assert!(lines.iter().any(|l| l.contains("Couldn't ask the speaker")), "{lines:?}");
     }
 }

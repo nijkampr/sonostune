@@ -268,6 +268,18 @@ fn a_sleep_timer_with_a_fade_speaks_the_language() {
         // a timer that was changed, a timer that was cancelled, nothing playing, a room that is busy
         let f = crate::app::sleep::set_fading(&sp, &store, secs(600), secs(150), &Quick, &mut |_| {}).unwrap();
         assert!(marked(&f.said), "changed: {}", f.said);
+        // the computer slept while it waited
+        struct Slept;
+        impl Pace for Slept {
+            fn wait(&self, _: Duration) -> bool {
+                true
+            }
+            fn wall_since(&self, _: std::time::SystemTime) -> Duration {
+                Duration::from_secs(3 * 3600)
+            }
+        }
+        let f = crate::app::sleep::set_fading(&sp, &store, secs(600), secs(150), &Slept, &mut |_| {}).unwrap();
+        assert!(marked(&f.said) && f.said.contains("went to sleep"), "slept: {}", f.said);
         sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Paused, ..Default::default() });
         let f = crate::app::sleep::set_fading(&sp, &store, secs(200), secs(150), &Quick, &mut |_| {}).unwrap();
         assert!(marked(&f.said), "paused: {}", f.said);
@@ -295,7 +307,8 @@ fn soft_alarms_speak_the_language() {
     }
     in_language("xx", || {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        sp.edit(|s| s.volume = 1);
+        sp.edit(|s| s.volume = 10);
+        sp.set_clock(Some(crate::domain::alarm::SpeakerTime { weekday: 2, time: TimeOfDay { hour: 7, minute: 1 } }));
         sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
         let at = TimeOfDay { hour: 7, minute: 0 };
         let said = soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
@@ -309,7 +322,8 @@ fn soft_alarms_speak_the_language() {
         assert!(!lines.is_empty() && lines.iter().all(|l| marked(l)), "{lines:?}");
         // another sonostune holds the room: the line that says why
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        sp.edit(|s| s.volume = 1);
+        sp.edit(|s| s.volume = 10);
+        sp.set_clock(Some(crate::domain::alarm::SpeakerTime { weekday: 2, time: TimeOfDay { hour: 7, minute: 1 } }));
         sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
         soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
         let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
@@ -329,6 +343,24 @@ fn soft_alarms_speak_the_language() {
         soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
         assert!(lines.len() == 1 && marked(&lines[0]), "{lines:?}");
         store.fail_soft_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        // the speaker gives no clock, and no alarms
+        let mut lines = Vec::new();
+        let mut watch = soft::Watch::default();
+        sp.set_clock(None);
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |_| {});
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        assert!(lines.len() == 1 && marked(&lines[0]), "no clock: {lines:?}");
+        sp.refuse_alarms(true);
+        let mut lines = Vec::new();
+        let mut watch = soft::Watch::default();
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |_| {});
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        soft::step(&sp, &sp, &store, &mut watch, &Quick, &mut |l| lines.push(l.to_string()));
+        assert!(lines.len() == 1 && marked(&lines[0]), "no alarms: {lines:?}");
+        sp.refuse_alarms(false);
         store.fail_soft_saves.store(true, std::sync::atomic::Ordering::SeqCst);
         let e = soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap_err().to_string();
         assert!(marked(&e), "{e}");

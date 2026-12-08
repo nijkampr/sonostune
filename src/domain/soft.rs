@@ -1,14 +1,23 @@
-//! Soft alarms: an alarm made with `alarm add --soft` is kept on the speaker at the quietest volume (`START`), and
-//! sonostune, while it runs, brings the volume up when the alarm starts to ring. What is kept here is only what the
+//! Soft alarms: an alarm made with `alarm add --soft` is kept on the speaker at a start volume you can hear (`start_for`),
+//! and sonostune, while it runs, brings the volume up from there when the alarm rings. What is kept here is only what the
 //! climb needs: which alarm, which room, how loud it gets to and how long it takes. Never what the alarm plays.
 //! Pure: nothing here talks to a speaker or a disk.
 
 use std::time::Duration;
 
-use super::alarm::Alarm;
+use super::alarm::{Alarm, Recurrence, SpeakerTime};
 
-/// The volume a soft alarm is kept at on the speaker. The climb starts here.
-pub const START: u8 = 1;
+/// The quietest start volume: soft, but still heard.
+const MIN_START: u8 = 5;
+
+/// How many minutes after its start time an alarm still counts as ringing.
+pub const WINDOW_MINUTES: u16 = 5;
+
+/// The volume a soft alarm that climbs to `to` is kept at on the speaker: a third of it, at least 5 and always below `to`
+/// (so there is something to climb). `to` is 2 or more.
+pub fn start_for(to: u8) -> u8 {
+    (to / 3).max(MIN_START).min(to.saturating_sub(1))
+}
 
 /// One soft alarm.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,16 +26,36 @@ pub struct Soft {
     pub id: String,
     /// The room it rings in (its Sonos unit id).
     pub room: String,
-    /// How loud it gets to, above `START` and up to 100.
+    /// How loud it gets to, above its start volume and up to 100.
     pub to: u8,
     /// How long the climb takes.
     pub length: Duration,
 }
 
-/// Is this alarm still the one we made: on, and at the quiet volume? An alarm that was turned off, or given another
-/// volume in the Sonos app, is the person's now and is left alone.
-pub fn is_ours(alarm: &Alarm) -> bool {
-    alarm.enabled && alarm.volume_percent() == Some(START)
+/// Is this alarm still the one we made: at the start volume of a climb to `to`? An alarm given another volume in the Sonos
+/// app is the person's now and is left alone.
+pub fn is_ours(alarm: &Alarm, to: u8) -> bool {
+    alarm.volume_percent() == Some(start_for(to))
+}
+
+/// How many minutes ago the alarm started, when it is ringing now by the speaker's clock: its time was within the last
+/// `WINDOW_MINUTES`, today is one of its days, and it is on (a Once alarm that the Sonos app turned off as it rang counts).
+/// None for an alarm that is not ringing now. Music started by hand at any other time is never taken for an alarm.
+pub fn ringing(alarm: &Alarm, now: &SpeakerTime) -> Option<u16> {
+    let start = alarm.time()?;
+    let (n, s) = (u16::from(now.time.hour) * 60 + u16::from(now.time.minute), u16::from(start.hour) * 60 + u16::from(start.minute));
+    let since = (n + 1440 - s) % 1440;
+    if since > WINDOW_MINUTES {
+        return None;
+    }
+    // just after midnight the day it started on is yesterday
+    let day = if n < s { (now.weekday + 6) % 7 } else { now.weekday };
+    let days = alarm.days();
+    if !days.rings_on(day) {
+        return None;
+    }
+    let once = days == Recurrence::Once || alarm.recurrence.trim() == "ON_";
+    (alarm.enabled || once).then_some(since)
 }
 
 /// The text kept in the settings folder: one soft alarm per line, "id room to seconds".
@@ -48,7 +77,7 @@ pub fn from_text(text: &str) -> Vec<Soft> {
         let p: Vec<&str> = line.split_whitespace().collect();
         let [id, room, to, secs] = p[..] else { continue };
         let (Ok(to), Ok(secs)) = (to.parse::<u8>(), secs.parse::<u64>()) else { continue };
-        if !(START + 1..=100).contains(&to) || secs == 0 || secs > super::fade::MAX.as_secs() {
+        if !(2..=100).contains(&to) || secs == 0 || secs > super::fade::MAX.as_secs() {
             continue;
         }
         if out.iter().any(|s| s.id == id && s.room == room) {
@@ -74,7 +103,7 @@ pub fn without(list: &[Soft], id: &str) -> Vec<Soft> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::alarm::{Recurrence, TimeOfDay};
+    use crate::domain::alarm::TimeOfDay;
 
     fn soft(id: &str, to: u8, mins: u64) -> Soft {
         Soft { id: id.into(), room: "RINCON_A".into(), to, length: Duration::from_secs(mins * 60) }
@@ -106,12 +135,73 @@ mod tests {
         assert_eq!(without(&list, "15"), list);
     }
 
+    fn at(weekday: u8, hour: u8, minute: u8) -> SpeakerTime {
+        SpeakerTime { weekday, time: TimeOfDay { hour, minute } }
+    }
+
+    fn alarm(days: &Recurrence, volume: u8) -> Alarm {
+        Alarm::new(TimeOfDay { hour: 7, minute: 0 }, days, "RINCON_A", volume)
+    }
+
     #[test]
-    fn an_alarm_is_ours_only_when_on_and_at_the_quiet_volume() {
-        let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, "RINCON_A", START);
-        assert!(is_ours(&a));
-        assert!(!is_ours(&a.with_enabled(false)));
-        assert!(!is_ours(&Alarm { volume: "20".into(), ..a.clone() }));
-        assert!(!is_ours(&Alarm { volume: "x".into(), ..a }));
+    fn the_start_volume_is_a_third_at_least_five_and_below_the_target() {
+        for (to, start) in [(100, 33), (30, 10), (15, 5), (12, 5), (6, 5), (5, 4), (3, 2), (2, 1)] {
+            assert_eq!(start_for(to), start, "to {to}");
+            assert!(start_for(to) < to);
+        }
+    }
+
+    #[test]
+    fn an_alarm_is_ours_only_at_the_start_volume_of_its_climb() {
+        assert!(is_ours(&alarm(&Recurrence::Daily, 10), 30));
+        assert!(!is_ours(&alarm(&Recurrence::Daily, 11), 30), "given another volume in the Sonos app");
+        assert!(!is_ours(&Alarm { volume: "x".into(), ..alarm(&Recurrence::Daily, 10) }, 30));
+    }
+
+    #[test]
+    fn an_alarm_rings_for_a_few_minutes_after_its_time() {
+        let a = alarm(&Recurrence::Daily, 10);
+        assert_eq!(ringing(&a, &at(1, 7, 0)), Some(0));
+        assert_eq!(ringing(&a, &at(1, 7, 5)), Some(5));
+        assert_eq!(ringing(&a, &at(1, 7, 6)), None, "the window is over");
+        assert_eq!(ringing(&a, &at(1, 6, 59)), None, "not yet");
+        assert_eq!(ringing(&a, &at(1, 23, 30)), None, "music resumed at night");
+    }
+
+    #[test]
+    fn the_window_goes_over_midnight_and_the_day_is_the_one_it_started_on() {
+        let late = Alarm::new(TimeOfDay { hour: 23, minute: 58 }, &Recurrence::Weekdays, "RINCON_A", 10);
+        // Monday 00:01 is three minutes after a Sunday 23:58 alarm, which weekdays do not include
+        assert_eq!(ringing(&late, &at(1, 0, 1)), None);
+        // Tuesday 00:01 follows Monday 23:58
+        assert_eq!(ringing(&late, &at(2, 0, 1)), Some(3));
+    }
+
+    #[test]
+    fn the_days_of_an_alarm_count() {
+        let weekdays = alarm(&Recurrence::Weekdays, 10);
+        assert_eq!(ringing(&weekdays, &at(6, 7, 1)), None, "Saturday");
+        assert_eq!(ringing(&weekdays, &at(5, 7, 1)), Some(1));
+        let mon_wed = alarm(&Recurrence::parse_typed("mon,wed").unwrap(), 10);
+        assert_eq!(ringing(&mon_wed, &at(2, 7, 1)), None);
+        assert_eq!(ringing(&mon_wed, &at(3, 7, 1)), Some(1));
+    }
+
+    #[test]
+    fn an_alarm_that_is_off_does_not_ring_unless_it_was_a_once_alarm_that_sonos_turned_off() {
+        assert_eq!(ringing(&alarm(&Recurrence::Daily, 10).with_enabled(false), &at(1, 7, 1)), None);
+        assert_eq!(ringing(&alarm(&Recurrence::Once, 10).with_enabled(false), &at(1, 7, 1)), Some(1));
+        assert_eq!(ringing(&Alarm { recurrence: "ON_".into(), enabled: false, ..alarm(&Recurrence::Once, 10) }, &at(1, 7, 1)), Some(1));
+    }
+
+    #[test]
+    fn the_speakers_date_and_time_read_with_the_day_of_the_week() {
+        // 2026-12-08 is a Tuesday, 2024-02-29 a Thursday, 2000-01-01 a Saturday
+        assert_eq!(SpeakerTime::parse("2026-12-08 07:01:12"), Some(at(2, 7, 1)));
+        assert_eq!(SpeakerTime::parse("2024-02-29 23:59:59"), Some(at(4, 23, 59)));
+        assert_eq!(SpeakerTime::parse(" 2000-01-01 00:00:00 "), Some(at(6, 0, 0)));
+        for bad in ["", "07:01:12", "2026-13-08 07:01:12", "2026-12 07:01:12", "2026-12-08", "2026-12-08 25:00:00", "x-y-z 07:00:00"] {
+            assert_eq!(SpeakerTime::parse(bad), None, "{bad:?}");
+        }
     }
 }
