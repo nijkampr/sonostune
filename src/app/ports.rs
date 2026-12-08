@@ -147,6 +147,20 @@ pub trait AlarmClock: Send + Sync {
     fn destroy(&self, id: &str) -> R<()>;
 }
 
+/// A note that is there but can't be used: too big, not text, garbled, for another room or with values that make
+/// no sense. It says why. Any other error from reading a note (a disk that won't answer) is not this: the note may
+/// still be good, so it is kept.
+#[derive(Debug)]
+pub struct BrokenNote(pub String);
+
+impl std::fmt::Display for BrokenNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BrokenNote {}
+
 /// The speaker answered, and the answer was no (a button its source doesn't
 /// have right now). The text is for a person. A speaker that could not be
 /// reached at all is any other error.
@@ -329,9 +343,14 @@ pub trait Store: Send + Sync {
     /// what it set it to, so the next start can put it back if this run is killed. Fails when there is
     /// nowhere to keep it, with a sentence that says what to do.
     fn save_note(&self, note: &Note) -> R<()>;
-    /// The note for a room, None when there is none. A note that is there but can't be used (too big,
-    /// unreadable, garbled, for another room) is an error that says why; the caller reports it and clears it.
+    /// The note for a room, None when there is none. A note that is there but has bad content (too big,
+    /// not text, garbled, for another room, values that make no sense) is a `BrokenNote` error: the caller
+    /// reports it and clears it. Any other error (the file can't be read right now) keeps the note.
     fn load_note(&self, room: &str) -> R<Option<Note>>;
+    /// Where the note for a room is kept, in words for a person, when it is a file.
+    fn note_file(&self, _room: &str) -> Option<String> {
+        None
+    }
     /// Take the note away. Safe when there is none.
     fn clear_note(&self, room: &str);
     /// Changes whenever the rules file does, so it is read again only then.

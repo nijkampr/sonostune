@@ -128,6 +128,10 @@ pub struct Auto {
     leftover: Option<(Sound, Sound)>,
     /// The person was told once that no note can be kept.
     note_warned: bool,
+    /// Every value the switches have left in a setting since the note was started, newest last.
+    wrote_all: Sound,
+    /// When the note was started (seconds since 1970).
+    note_since: Option<u64>,
     retry_at: Option<Duration>,
 }
 
@@ -255,33 +259,64 @@ impl Auto {
     /// Says once if it can't be kept.
     fn sync_note(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
         let uuid = sp.player().uuid.clone();
-        let job = match (&self.leftover.take(), &self.before) {
-            (Some((before, wrote)), _) => Job::Auto { before: before.clone(), wrote: wrote.clone() },
-            (None, Some(b)) => Job::Auto { before: b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), wrote: b.wrote.clone() },
+        let leftover = self.leftover.take();
+        let (before, mut wrote): (Sound, Sound) = match (&leftover, &self.before) {
+            (Some((before, wrote)), _) => (before.clone(), wrote.clone()),
+            (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
             (None, None) => {
+                self.wrote_all.clear();
+                self.note_since = None;
                 store.clear_note(&uuid);
                 return None;
             }
         };
-        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), job })
+        // every value we ever left in a setting stays in the note: a kill between two switches may find any of them
+        for w in wrote.drain(..) {
+            if !self.wrote_all.contains(&w) {
+                self.wrote_all.push(w);
+            }
+        }
+        let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| before.iter().any(|(b, _)| b == s)).copied().collect();
+        let since = self.note_since();
+        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote } })
+    }
+
+    /// When the note for this run was first written; it is not refreshed by later switches, so it stays a true age.
+    fn note_since(&mut self) -> u64 {
+        *self.note_since.get_or_insert_with(recover::unix_now)
     }
 
     /// The note as it must be before a switch writes: the settings it is about to write join the ones
-    /// already touched, with the value we plan to leave in each.
+    /// already touched, and the value we plan to leave in each joins the values left before (a kill between the
+    /// note and the write finds the speaker with the older one).
     fn note_before_switch(&mut self, sp: &dyn Speaker, store: &dyn Store, snapshot: &Sound, profile: &Sound) -> Option<String> {
-        let (base, mut touched, mut wrote) = match &self.before {
-            Some(b) => (&b.sound, b.touched.clone(), b.wrote.clone()),
-            None => (snapshot, Vec::new(), Vec::new()),
+        if self.before.is_none() {
+            self.wrote_all.clear();
+            self.note_since = None;
+        }
+        let (base, mut touched) = match &self.before {
+            Some(b) => (&b.sound, b.touched.clone()),
+            None => (snapshot, Vec::new()),
         };
         for &(s, v) in profile {
             if !touched.contains(&s) {
                 touched.push(s);
             }
-            wrote.retain(|(w, _)| *w != s);
-            wrote.push((s, v));
+            if !self.wrote_all.contains(&(s, v)) {
+                self.wrote_all.push((s, v));
+            }
+        }
+        if let Some(b) = &self.before {
+            for w in &b.wrote {
+                if !self.wrote_all.contains(w) {
+                    self.wrote_all.push(*w);
+                }
+            }
         }
         let before: Sound = base.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
-        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), job: Job::Auto { before, wrote } })
+        let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
+        let since = self.note_since();
+        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote } })
     }
 
     fn keep(&mut self, store: &dyn Store, note: Note) -> Option<String> {
@@ -1961,6 +1996,32 @@ mod tests {
         assert!(recover::recover(&sp, &store).unwrap().contains("Put back"));
         assert_eq!(sp.state().sub, 4);
         assert!(store.lock_auto(ME).unwrap().got().is_some(), "the lock was let go again");
+    }
+
+
+    #[test]
+    fn a_kill_between_the_note_and_the_write_still_finds_the_earlier_value_ours() {
+        let (sp, store) = rig();
+        let start = sound_of(&sp);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap(); // film: sub 5, the note says so
+        // the next switch (late: sub 0) saves its note first, and the process dies before it writes
+        let late = crate::domain::profile::built_in("late").unwrap();
+        let snapshot = sp.state().sound();
+        auto.note_before_switch(&sp, &store, &snapshot, &late);
+        drop(auto);
+        assert_eq!(sp.state().sub, 5, "the speaker still has film's value");
+        match store.load_note(ME).unwrap().unwrap().job {
+            Job::Auto { wrote, .. } => {
+                let subs: Vec<_> = wrote.iter().filter(|(s, _)| *s == Setting::Sub).map(|(_, v)| *v).collect();
+                assert_eq!(subs, vec![crate::domain::Value::Level(5), crate::domain::Value::Level(0)], "both values are ours");
+            }
+            other => panic!("{other:?}"),
+        }
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(!m.contains("Left alone"), "{m}");
+        assert_eq!(sound_of(&sp), start);
+        assert_eq!(store.note_count(), 0);
     }
 
 }

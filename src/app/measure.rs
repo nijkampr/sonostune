@@ -176,6 +176,7 @@ pub fn measure(
     let mut note = Note {
         room: uuid.clone(),
         name: clean_text(room),
+        since: recover::unix_now(),
         job: Job::Measure(Box::new(Measure {
             volume: before.volume,
             set_volume: measurement_volume(o.vol, before.volume),
@@ -1380,6 +1381,42 @@ mod tests {
         sp.fail_group_change(true);
         let (r, _, store) = run_grouped(&sp, &host, &mut mic, false);
         assert!(r.is_err());
+        assert_eq!(store.note_count(), 0);
+    }
+
+
+    /// The note a run left, written some time ago.
+    fn note_from(secs_ago: u64, text: &str) -> String {
+        let n = crate::domain::note::Note::from_text(text).unwrap();
+        crate::domain::note::Note { since: recover::unix_now() - secs_ago, ..n }.to_text()
+    }
+
+    #[test]
+    fn a_group_is_only_put_back_from_a_note_less_than_an_hour_old() {
+        let d = die_in_first_pass(&follower(), &ungrouping());
+        for (ago, back) in [(0, true), (crate::domain::note::GROUP_FRESH - 60, true), (crate::domain::note::GROUP_FRESH + 60, false)] {
+            let base = follower();
+            base.leave().unwrap();
+            let (dead, store) = left_behind(&d, base);
+            store.put_note_text(ME, &note_from(ago, &d.note));
+            let m = said(recover::recover_locked(&dead, &store));
+            assert_eq!(dead.changes() == ["leave", "join RINCON_K"], back, "{ago} s old: {m}");
+            // the volume and the rest still go back from an old enough note: only the group waits for a person
+            assert_eq!(dead.state().volume, 60, "{ago}: {m}");
+            assert_eq!(m.contains("too old to rejoin"), !back, "{m}");
+            assert_eq!(store.note_count(), 0);
+        }
+    }
+
+    #[test]
+    fn a_measurement_note_older_than_a_day_changes_nothing() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        store.put_note_text(ME, &note_from(crate::domain::note::STALE_AFTER + 60, &d.note));
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("too long ago") && m.contains("the volume was 60"), "{m}");
+        assert!(dead.writes().is_empty() && dead.changes().is_empty());
+        assert_ne!(dead.media().unwrap().uri, dead.player().tv_uri(), "still where it was left");
         assert_eq!(store.note_count(), 0);
     }
 

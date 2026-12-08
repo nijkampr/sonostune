@@ -13,9 +13,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::app::coded::{Code, Coded};
-use crate::app::ports::{LockOutcome, Store, TuningStore};
+use crate::adapters::upnp::http::is_local_address;
+use crate::app::ports::{BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
-use crate::domain::note::{Note, MAX_NOTE};
+use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
 use crate::domain::tuning::{self, Tuning};
 use crate::domain::{profile, rooms, Player, Setting, Sound};
 use crate::R;
@@ -142,6 +143,20 @@ impl FileStore {
 
     pub fn tuning_dir(&self) -> Option<PathBuf> {
         self.file("tuning").ok()
+    }
+}
+
+/// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
+/// be another sonostune writing right now.
+fn sweep_tmp(dir: Option<&Path>) {
+    let Some(dir) = dir else { return };
+    let old = std::time::Duration::from_secs(60);
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let aged = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= old);
+        if p.extension().is_some_and(|x| x == "tmp") && aged {
+            let _ = fs::remove_file(p);
+        }
     }
 }
 
@@ -296,33 +311,52 @@ impl Store for FileStore {
         if text.len() as u64 > MAX_NOTE {
             return Err("the note about what was changed is too big to keep".into());
         }
-        self.write(self.note_path(&note.room)?, &text)
+        let path = self.note_path(&note.room)?;
+        sweep_tmp(path.parent());
+        self.write(path, &text)
     }
 
     fn load_note(&self, room: &str) -> R<Option<Note>> {
         // no settings folder: no note was ever kept
         let Ok(path) = self.note_path(room) else { return Ok(None) };
-        let cant = |why: &str| format!("the note in {} can't be used: {why}", path.display());
+        let said = |why: &str| format!("the note in {} can't be used: {why}", path.display());
+        // content problems are a BrokenNote (the note goes); a file that can't be read now is any other error (it stays)
+        let broken = |why: &str| -> Box<dyn std::error::Error + Send + Sync> { Box::new(BrokenNote(said(why))) };
         let size = match fs::metadata(&path) {
             Ok(m) => m.len(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(cant(&e.to_string()).into()),
+            Err(e) => return Err(said(&e.to_string()).into()),
         };
         // the size first, and a cap on the read, so a huge file is never held in memory
         if size > MAX_NOTE {
-            return Err(cant(&format!("it is too big ({size} bytes)")).into());
+            return Err(broken(&format!("it is too big ({size} bytes)")));
         }
         let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(fs::File::open(&path).map_err(|e| cant(&e.to_string()))?, MAX_NOTE + 1), &mut bytes).map_err(|e| cant(&e.to_string()))?;
+        std::io::Read::read_to_end(&mut std::io::Read::take(fs::File::open(&path).map_err(|e| said(&e.to_string()))?, MAX_NOTE + 1), &mut bytes).map_err(|e| said(&e.to_string()))?;
         if bytes.len() as u64 > MAX_NOTE {
-            return Err(cant("it is too big").into());
+            return Err(broken("it is too big"));
         }
-        let text = String::from_utf8(bytes).map_err(|_| cant("it is not text"))?;
-        let note = Note::from_text(&text).map_err(|why| cant(&why))?;
+        let text = String::from_utf8(bytes).map_err(|_| broken("it is not text"))?;
+        let note = Note::from_text(&text).map_err(|why| broken(&why))?;
         if note.room != room {
-            return Err(cant("it is for another room").into());
+            return Err(broken("it is for another room"));
+        }
+        // the rooms to join again are only trusted when they are on this network, like any room a speaker tells us about
+        if let Job::Measure(m) = &note.job {
+            let players: Vec<&Player> = match &m.group {
+                Some(Layout::Follows(p)) => vec![p],
+                Some(Layout::Leads(ms)) => ms.iter().collect(),
+                None => Vec::new(),
+            };
+            if let Some(p) = players.iter().find(|p| !is_local_address(&p.address) || p.uuid.is_empty()) {
+                return Err(broken(&format!("it names a room ({}) at an address that isn't on this network", p.room)));
+            }
         }
         Ok(Some(note))
+    }
+
+    fn note_file(&self, room: &str) -> Option<String> {
+        self.note_path(room).ok().map(|p| p.display().to_string())
     }
 
     fn clear_note(&self, room: &str) {
@@ -998,7 +1032,7 @@ mod tests {
     }
 
     fn a_note(room: &str) -> Note {
-        Note { room: room.into(), name: "Den".into(), job: crate::domain::note::Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }
+        Note { room: room.into(), name: "Den".into(), since: 1_700_000_000, job: crate::domain::note::Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }
     }
 
     #[test]
@@ -1027,13 +1061,67 @@ mod tests {
             ("another room", a_note("RINCON_B").to_text().into_bytes()),
         ] {
             fs::write(&path, bytes).unwrap();
-            let e = store.load_note("RINCON_A").unwrap_err().to_string();
+            let e = store.load_note("RINCON_A").unwrap_err();
+            assert!(e.downcast_ref::<BrokenNote>().is_some(), "{what}: bad content is a broken note");
+            let e = e.to_string();
             assert!(e.contains(&path.display().to_string()) && e.contains("can't be used"), "{what}: {e}");
         }
-        // a folder where the file should be is not read as "no note"
+        // a file that can't be read right now (here: a folder where it should be) is not bad content: the note may be fine
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        assert!(store.load_note("RINCON_A").is_err());
+        let e = store.load_note("RINCON_A").unwrap_err();
+        assert!(e.downcast_ref::<BrokenNote>().is_none(), "{e}");
+    }
+
+    fn measure_note(group_address: &str) -> Note {
+        use crate::domain::note::{Job, Layout, Measure};
+        let kitchen = Player { address: group_address.into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
+        let m = Measure { volume: 33, set_volume: 20, trueplay: true, media: None, fallback: "x-rincon-queue:A#0".into(), ours: None, group: Some(Layout::Follows(kitchen)) };
+        Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Measure(Box::new(m)) }
+    }
+
+    #[test]
+    fn a_hand_edited_note_is_refused_when_it_names_a_room_off_this_network_or_a_wild_volume() {
+        let store = temp_store("notes-edited");
+        store.save_note(&measure_note("192.168.1.9")).unwrap();
+        assert!(store.load_note("RINCON_A").unwrap().is_some(), "a room on this network is fine");
+        for bad in ["8.8.8.8", "evil.example.com", "192.168.1.9.evil.com", ""] {
+            store.save_note(&measure_note(bad)).unwrap();
+            let e = store.load_note("RINCON_A").unwrap_err();
+            assert!(e.downcast_ref::<BrokenNote>().is_some() && e.to_string().contains("isn't on this network"), "{bad}: {e}");
+        }
+        // the volume, edited in the file itself
+        store.save_note(&measure_note("192.168.1.9")).unwrap();
+        let path = store.note_path("RINCON_A").unwrap();
+        let text = fs::read_to_string(&path).unwrap().replace("\"volume\": 33", "\"volume\": 400");
+        fs::write(&path, text).unwrap();
+        let e = store.load_note("RINCON_A").unwrap_err();
+        assert!(e.downcast_ref::<BrokenNote>().is_some() && e.to_string().contains("outside 0 to 100"), "{e}");
+    }
+
+    #[test]
+    fn half_written_copies_from_a_killed_run_are_swept_when_a_note_is_saved() {
+        let store = temp_store("notes-sweep");
+        store.save_note(&a_note("RINCON_A")).unwrap();
+        let notes = store.dir().unwrap().join("notes");
+        let (old, young) = (notes.join("RINCON_A.json.111.tmp"), notes.join("RINCON_A.json.222.tmp"));
+        for p in [&old, &young] {
+            fs::write(p, "half").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        store.save_note(&a_note("RINCON_B")).unwrap();
+        assert!(!old.exists(), "a copy from an hour ago is a dead run's");
+        assert!(young.exists(), "a copy from a moment ago may be another sonostune writing right now");
+        assert!(store.load_note("RINCON_A").unwrap().is_some(), "and the notes are untouched");
+    }
+
+    #[test]
+    fn the_note_file_is_named_for_the_message_that_asks_to_delete_it() {
+        let store = temp_store("notes-file");
+        let said = store.note_file("RINCON_A").unwrap();
+        assert!(said.ends_with("RINCON_A.json") && said.contains("notes"), "{said}");
+        assert_eq!(FileStore { dir: None }.note_file("RINCON_A"), None);
     }
 
     #[test]

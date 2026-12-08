@@ -840,6 +840,8 @@ pub struct MemStore {
     pins: Mutex<Vec<String>>,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
+    /// Reading a note fails (not as a bad note: the disk won't answer) while this is set.
+    pub fail_note_reads: AtomicBool,
     /// Keeping a note fails while this is set (no settings folder).
     pub fail_note_saves: AtomicBool,
     /// Reading the pinned rooms fails while this is set.
@@ -866,7 +868,6 @@ impl MemStore {
         self.notes.lock().unwrap().get(room).cloned()
     }
     /// Put a note in as text, as a dead run (or a bad disk) would have left it.
-    #[cfg(feature = "measure")]
     pub fn put_note_text(&self, room: &str, text: &str) {
         self.notes.lock().unwrap().insert(room.into(), text.into());
     }
@@ -952,15 +953,22 @@ impl Store for MemStore {
         Ok(())
     }
     fn load_note(&self, room: &str) -> R<Option<Note>> {
-        let Some(text) = self.notes.lock().unwrap().get(room).cloned() else { return Ok(None) };
-        if text.len() as u64 > crate::domain::note::MAX_NOTE {
-            return Err("the note is too big".into());
+        if self.fail_note_reads.load(Ordering::SeqCst) {
+            return Err("the note can't be read right now".into());
         }
-        let note = Note::from_text(&text)?;
+        let Some(text) = self.notes.lock().unwrap().get(room).cloned() else { return Ok(None) };
+        let broken = |why: String| -> Box<dyn std::error::Error + Send + Sync> { Box::new(crate::app::ports::BrokenNote(why)) };
+        if text.len() as u64 > crate::domain::note::MAX_NOTE {
+            return Err(broken("the note is too big".into()));
+        }
+        let note = Note::from_text(&text).map_err(broken)?;
         if note.room != room {
-            return Err("the note is for another room".into());
+            return Err(broken("the note is for another room".into()));
         }
         Ok(Some(note))
+    }
+    fn note_file(&self, room: &str) -> Option<String> {
+        Some(format!("memory/notes/{room}.json"))
     }
     fn clear_note(&self, room: &str) {
         self.notes.lock().unwrap().remove(room);

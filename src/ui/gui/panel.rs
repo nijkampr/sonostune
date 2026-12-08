@@ -298,7 +298,8 @@ impl Session {
             let (sp, say, ctx) = (sp.clone(), status_tx.clone(), ctx.clone());
             thread::spawn(move || {
                 if let Some(m) = crate::app::recover::recover(&*sp, &FileStore::open()) {
-                    let _ = say.send(Ok(m));
+                    // a speaker that is not back is a problem, not news
+                    let _ = say.send(if crate::app::recover::is_stuck(&m) { Err(m) } else { Ok(m) });
                     ctx.request_repaint();
                 }
             });
@@ -1363,7 +1364,8 @@ fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<Stri
         Box::new(Channel::new(wake_rx, live.pace())),
         Arc::new(LocalWall::new()),
         Box::new(move |m| {
-            let _ = say.send(Ok(m));
+            // a speaker that is not back (a note from a killed loop that can't be dealt with yet) is a problem, not news
+            let _ = say.send(if crate::app::recover::is_stuck(&m) { Err(m) } else { Ok(m) });
             ctx.request_repaint();
         }),
         after,
