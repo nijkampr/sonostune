@@ -89,6 +89,7 @@ public class MainActivity extends GameActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        Bridge.windowShown();
         startPlayer();
     }
 
