@@ -94,6 +94,8 @@ struct UpdateState {
     failed: Option<String>,
     checked: Option<Instant>,
     rx: Option<Receiver<(String, Option<crate::app::update_notice::Update>)>>,
+    /// A measurement was running at the last look.
+    was_running: bool,
 }
 
 impl UpdateState {
@@ -113,6 +115,15 @@ impl UpdateState {
             }
             self.update = found;
         }
+    }
+
+    /// Told on every draw whether a measurement is running. When one has just ended the line is stale (it may have
+    /// saved a measurement that ends the update): drop it and look again at once, not at the next minute.
+    fn running(&mut self, now: bool) {
+        if self.was_running && !now {
+            *self = UpdateState { room: std::mem::take(&mut self.room), ..Default::default() };
+        }
+        self.was_running = now;
     }
 
     fn poll(&mut self) {
@@ -474,6 +485,7 @@ impl Room {
         // the state belongs to the room it was made for: another room starts from nothing
         let room = sp.player().uuid.clone();
         self.updates.for_room(&room);
+        self.updates.running(self.running.is_some());
         self.updates.poll();
         let due = self.updates.checked.is_none_or(|at| at.elapsed() >= AGAIN);
         // the demo has no software, and a room without Trueplay has nothing to measure again
@@ -509,7 +521,7 @@ impl Room {
                 self.pick = Some(Setting::Trueplay);
                 self.seeded = None;
             }
-            if toggle(ui, &msg!("window-update-dismiss"), false).clicked() {
+            if ui.button(mono_sized(msg!("window-update-dismiss"), 11.5).color(PAPER)).clicked() {
                 let said = crate::app::update_notice::dismiss_said(&store_with_curves(), &self.updates.room, &update);
                 self.updates.dismissed(said);
             }
@@ -666,6 +678,23 @@ mod tests {
         u.found("RINCON_A", Some(update("99.9")));
         assert!(u.update.is_none(), "so \"ignore\" can never be kept under the wrong room");
         assert_eq!(u.room, "RINCON_B");
+    }
+
+    #[test]
+    fn when_a_measurement_ends_the_line_is_dropped_and_looked_at_again_at_once() {
+        let mut u = UpdateState::default();
+        u.for_room("RINCON_A");
+        u.running(false);
+        u.found("RINCON_A", Some(update("99.9")));
+        u.dismissed(Some("could not keep it".into()));
+        u.checked = Some(Instant::now());
+        u.running(true);
+        assert!(u.update.is_some(), "kept while it runs");
+        u.running(true);
+        u.running(false);
+        assert!(u.update.is_none() && u.failed.is_none(), "the stale line is gone");
+        assert!(u.checked.is_none() && u.rx.is_none(), "so the next draw looks again");
+        assert_eq!(u.room, "RINCON_A", "it is still that room's");
     }
 
     #[test]
