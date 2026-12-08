@@ -1,0 +1,291 @@
+//! `--json`: which commands have a one-line answer, and the answers.
+
+use super::*;
+
+/// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
+/// A new command goes on one side here or in `json_answer` below (both name every command), and in the
+/// test `every_command_is_answered_in_json_or_refused_by_name`.
+pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
+    match cmd {
+        Cmd::Room(RoomCmd::Watch { .. }) => Some("watch"),
+        // without --yes it asks a question; with it the one answer is the result
+        Cmd::Profile(ProfileCmd::Restore { yes: false, .. }) => Some("restore"),
+        Cmd::Room(RoomCmd::Check { watch: true, .. }) => Some("check --watch"),
+        Cmd::Room(RoomCmd::Paths) => Some("paths"),
+        Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => Some("alarm soft"),
+        Cmd::Playback(PlaybackCmd::Recover { .. }) => Some("recover"),
+        Cmd::More(MoreCmd::Play { .. }) => Some("play"),
+        Cmd::More(MoreCmd::Serve { .. }) => Some("serve"),
+        Cmd::More(MoreCmd::Tuning { .. }) => Some("tuning"),
+        Cmd::More(MoreCmd::Auto { cmd: None }) => Some("auto"),
+        Cmd::Playback(PlaybackCmd::Ceiling { level: Some(w) }) if w.trim().eq_ignore_ascii_case("watch") => Some("ceiling watch"),
+        Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Record), .. }) => Some("history record"),
+        Cmd::More(MoreCmd::Window) => Some("window"),
+        // a profile for a while keeps running until the time is up
+        Cmd::Profile(ProfileCmd::Film(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Music(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Late(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Party(Hold { for_a_while: Some(_) })) => Some("--for"),
+        Cmd::Profile(ProfileCmd::Profile { hold: Hold { for_a_while: Some(_) }, .. }) => Some("--for"),
+        // looking around a music server has a JSON answer; putting something on the speaker doesn't
+        Cmd::More(MoreCmd::Library { play: true, .. }) => Some("library play"),
+        Cmd::More(MoreCmd::Library { add: true, .. }) => Some("library add"),
+        // only looking at the queue has a JSON answer; changes to it stay plain text
+        Cmd::More(MoreCmd::Queue { action: Some(a) }) => match a {
+            QueueCmd::List => None,
+            QueueCmd::Play { .. } => Some("queue play"),
+            QueueCmd::Remove { .. } => Some("queue remove"),
+            QueueCmd::Move { .. } => Some("queue move"),
+            QueueCmd::Clear { .. } => Some("queue clear"),
+            QueueCmd::Save { .. } => Some("queue save"),
+        },
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Measure { .. }) => Some("measure"),
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::SubHelper { .. }) => Some("sub-helper"),
+        #[cfg(feature = "spectrum")]
+        Cmd::More(MoreCmd::Spectrum { .. }) => Some("spectrum"),
+        _ => None,
+    }
+}
+
+/// A bug must not leave a script with a Rust backtrace: it gets the error object like any other failure.
+pub(super) fn json_panic_hook() {
+    std::panic::set_hook(Box::new(|_| {
+        say_line(&json::error(
+            Code::Bug,
+            &msg!("cli-bug"),
+            &msg!("cli-bug-advice", url = "https://github.com/nijkampr/sonostune/issues"),
+        ));
+        std::process::exit(1);
+    }));
+}
+
+/// `events --json`: a line of JSON for each change; a failure is the error object, as for every other command.
+pub(super) fn events_json(room: Option<&str>, initial: bool) {
+    json_panic_hook();
+    if let Err(e) = events_cmd(room, true, initial) {
+        say_line(&json::error_from(code_of(&*e), &e.to_string()));
+        std::process::exit(1);
+    }
+}
+
+/// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
+pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
+    json_panic_hook();
+    let out = match cmd {
+        None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
+        Some(cmd) => match not_for_json(&cmd) {
+            Some(name) => Err(json::not_for_json(name)),
+            None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
+                // already an answer of its own, with the fields of what happened
+                Some(s) => s.0.clone(),
+                None => json::error_from(code_of(&*e), &with_guard(&*e, e.to_string())),
+            }),
+        },
+    };
+    match out {
+        Ok(line) => say_line(&line),
+        Err(line) => {
+            say_line(&line);
+            std::process::exit(1);
+        }
+    }
+}
+
+/// A failure to reach a speaker with, when the switch for no network is on, the reason why nothing reached it.
+pub(super) fn with_guard(e: &(dyn std::error::Error + Send + Sync + 'static), text: String) -> String {
+    if matches!(code_of(e), Code::NoSpeaker) && crate::adapters::demo::network_off() {
+        format!("{text} {}", msg!("net-guard", var = crate::adapters::demo::NO_NETWORK))
+    } else {
+        text
+    }
+}
+
+/// One line on stdout, flushed. False when nobody reads it any more (a closed pipe).
+pub(super) fn try_say_line(line: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|_| out.flush()).is_ok()
+}
+
+/// One line on stdout. A reader that went away (a closed pipe, `| head -0`) is its own business: no panic, no second message.
+pub(super) fn say_line(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}").and_then(|_| out.flush());
+}
+
+/// Show one setting, or change it, as JSON.
+pub(super) fn json_setting(room: Option<&str>, store: &FileStore, s: Setting, value: Option<String>) -> R<String> {
+    let sp = speaker(room)?;
+    Ok(match value {
+        None => json::setting(s, &sp.read()?),
+        Some(raw) => json::ok(&control::change(&sp, store, s, s.parse(&raw)?, true)?),
+    })
+}
+
+/// The same commands as `run`, answered as JSON. The answer comes from the same use case; only the printing differs.
+pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
+    let store = FileStore::open();
+    Ok(match cmd {
+        Cmd::Room(RoomCmd::Rooms) => {
+            let found = UpnpNetwork.find()?;
+            if found.is_empty() {
+                return Err(not_found());
+            }
+            // a pin file that can't be read only costs the order, so the warning stays out of the JSON
+            let (listed, _) = rooms::list(&store, found);
+            json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
+        }
+        Cmd::Room(RoomCmd::Check { .. }) => json::check(&run_check()),
+        Cmd::Room(RoomCmd::Pin { room }) => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
+        Cmd::Room(RoomCmd::Unpin { room }) => json::ok(&rooms::unpin(&store, &room)?),
+        Cmd::Room(RoomCmd::Use { room }) => match connect(&UpnpNetwork, &store, Some(&room))? {
+            Connected::Ready(p) => json::ok(&msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
+            Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
+        },
+        Cmd::Room(RoomCmd::Status { .. }) => {
+            let sp = speaker(room)?;
+            json::status(sp.player(), &sp.read()?)
+        }
+
+        Cmd::Sound(SoundCmd::Volume { value, room_only, level_all }) => json_volume(room, &store, value, volume_way(room_only, level_all))?,
+        Cmd::Sound(SoundCmd::Bass { value }) => json_setting(room, &store, Setting::Bass, value)?,
+        Cmd::Sound(SoundCmd::Treble { value }) => json_setting(room, &store, Setting::Treble, value)?,
+        Cmd::Sound(SoundCmd::Sub { value }) => json_setting(room, &store, Setting::Sub, value)?,
+        Cmd::Sound(SoundCmd::Surround { value }) => json_setting(room, &store, Setting::Surround, value)?,
+        Cmd::Sound(SoundCmd::Height { value }) => json_setting(room, &store, Setting::Height, value)?,
+        Cmd::Sound(SoundCmd::Surrounds { value }) => json_setting(room, &store, Setting::SurroundsOn, value)?,
+        Cmd::Sound(SoundCmd::MusicMode { value }) => json_setting(room, &store, Setting::MusicMode, value)?,
+        Cmd::Sound(SoundCmd::MusicSurround { value }) => json_setting(room, &store, Setting::MusicSurround, value)?,
+        Cmd::Sound(SoundCmd::Delay { value }) => json_setting(room, &store, Setting::AudioDelay, value)?,
+        Cmd::Sound(SoundCmd::Crossover { value }) => json_setting(room, &store, Setting::Crossover, value)?,
+        Cmd::Sound(SoundCmd::Loudness { value }) => json_setting(room, &store, Setting::Loudness, value)?,
+        Cmd::Sound(SoundCmd::Night { value }) => json_setting(room, &store, Setting::Night, value)?,
+        Cmd::Sound(SoundCmd::Speech { value }) => json_setting(room, &store, Setting::Speech, value)?,
+        Cmd::Sound(SoundCmd::Light { value }) => json_setting(room, &store, Setting::Light, value)?,
+        Cmd::Sound(SoundCmd::Lock { value }) => json_setting(room, &store, Setting::Lock, value)?,
+        Cmd::Sound(SoundCmd::Trueplay { value }) => json_setting(room, &store, Setting::Trueplay, value)?,
+        Cmd::Sound(SoundCmd::TvVolume { value }) => json_setting(room, &store, Setting::TvVolume, Some(value))?,
+        Cmd::Sound(SoundCmd::Tv) => json::ok(&control::select_tv(&speaker(room)?)?),
+        Cmd::Sound(SoundCmd::LineIn { from }) => json::ok(&select_line_in(room, from.as_deref())?),
+
+        // a profile for a while is refused by not_for_json before this runs
+        Cmd::Profile(ProfileCmd::Film(_)) => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
+        Cmd::Profile(ProfileCmd::Music(_)) => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
+        Cmd::Profile(ProfileCmd::Late(_)) => json::ok(&control::apply_profile(&speaker(room)?, &store, "late")?),
+        Cmd::Profile(ProfileCmd::Party(_)) => json::ok(&control::apply_profile(&speaker(room)?, &store, "party")?),
+        Cmd::Profile(ProfileCmd::Profile { name, .. }) => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Profile(ProfileCmd::Save { name }) => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Profile(ProfileCmd::Profiles) => json::profiles(&control::profiles(&store)),
+        Cmd::Profile(ProfileCmd::Export { name }) => json::ok(&share::export(&store, &name)?),
+        Cmd::Profile(ProfileCmd::Import { text, name }) => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
+        Cmd::Profile(ProfileCmd::Undo) => json::ok(&control::undo(&speaker(room)?, &store)?),
+        // asks its questions on stderr and reads the answers from stdin, so the one line on stdout is the result
+        Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }) => json::blind(&blind_cmd(room, &store, &setting, &values, rounds, keep, true)?),
+        Cmd::Profile(ProfileCmd::Backup { file }) => json::ok(&back_up(room, file)?),
+        Cmd::Profile(ProfileCmd::Restore { file, yes }) => json::ok(&restore(room, file, yes, true)?),
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Compare { before, after, room_only, .. }) => {
+            use crate::app::compare::compare_saved;
+            use crate::domain::compare::Which;
+            let files = compare_files(before, after)?;
+            let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
+            json::compare(&compare_saved(&store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?)
+        }
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Suggest { try_it }) => json::suggest(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?),
+
+        Cmd::Playback(PlaybackCmd::Now) => {
+            let sp = speaker(room)?;
+            json::now(sp.player(), &playback::now(&sp, ours(&sp).as_deref())?)
+        }
+        Cmd::Playback(PlaybackCmd::Pause { all: true }) => json_everywhere(room, pause_all::Which::Pause)?,
+        Cmd::Playback(PlaybackCmd::Resume { all: true }) => json_everywhere(room, pause_all::Which::Resume)?,
+        Cmd::Playback(PlaybackCmd::Pause { .. }) => json::ok(&act(room, Action::Pause)?),
+        Cmd::Playback(PlaybackCmd::Resume { .. }) => json::ok(&act(room, Action::Resume)?),
+        Cmd::Playback(PlaybackCmd::Next) => json::ok(&act(room, Action::Next)?),
+        Cmd::Playback(PlaybackCmd::Previous) => json::ok(&act(room, Action::Previous)?),
+        Cmd::Playback(PlaybackCmd::Seek { time }) => json::ok(&act(room, Action::Seek(seek_time(&time)?))?),
+
+        Cmd::Playback(PlaybackCmd::Group { other_room }) => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| msg!("cli-cant-see-rooms"))?;
+            json::ok(&grouping::group(&sp, &rooms, &other_room)?)
+        }
+        Cmd::Playback(PlaybackCmd::Ungroup) => json::ok(&grouping::ungroup(&speaker(room)?)?),
+        Cmd::Playback(PlaybackCmd::Move { to_room }) => json::ok(&move_music_to(room, &to_room)?),
+        Cmd::Playback(PlaybackCmd::Fade { way, time, to }) => json::ok(&fade_cmd(room, way, &time, to, &store, true)?),
+        Cmd::Playback(PlaybackCmd::Ceiling { level }) => match level.as_deref().map(str::trim) {
+            Some(w) if w.eq_ignore_ascii_case("watch") => return Err(msg!("cli-json-not-that").into()),
+            Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
+            None => json::ceilings(&ceiling::all(&store)?),
+        },
+        Cmd::Playback(PlaybackCmd::Sleep { time, fade: Some(fade) }) => json::ok(&sleep_fading(room, time.as_deref(), &fade, &store, true)?),
+        Cmd::Playback(PlaybackCmd::Sleep { time, fade: None }) => {
+            let sp = speaker(room)?;
+            match time {
+                Some(t) => json::ok(&sleep::set(&sp, crate::domain::sleep::parse(&t)?)?),
+                None => json::sleep(sleep::remaining(&sp)?),
+            }
+        }
+
+        Cmd::More(MoreCmd::History { cmd, words, limit }) => match cmd.unwrap_or(HistoryCmd::Show { words, limit }) {
+            HistoryCmd::Show { words, limit } => json::history(&crate::app::history::find(&store, &words.join(" "), limit)?),
+            HistoryCmd::On => json::ok(&crate::app::history::switch(&store, true)?),
+            HistoryCmd::Off => json::ok(&crate::app::history::switch(&store, false)?),
+            HistoryCmd::Clear => json::ok(&crate::app::history::clear(&store)?),
+            HistoryCmd::Export { file } => json::ok(&history_export(&store, &file)?),
+            // refused by not_for_json before this runs
+            HistoryCmd::Record => return Err(msg!("cli-json-not-that").into()),
+        },
+        Cmd::More(MoreCmd::Auto { cmd }) => match cmd {
+            Some(AutoCmd::Add { rule }) => json::ok(&auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
+            Some(AutoCmd::Remove { number }) => json::ok(&auto::remove(&store, &number)?),
+            Some(AutoCmd::List) => {
+                let file = store.load_auto()?;
+                let caps = list_caps(room, &store);
+                json::auto_rules(&file, caps.as_ref())
+            }
+            None => return Err(msg!("cli-json-not-auto").into()),
+        },
+        Cmd::More(MoreCmd::Alarm { action }) => {
+            let sp = speaker(room)?;
+            match action.unwrap_or(AlarmCmd::List) {
+                AlarmCmd::List => json::alarms(&alarms::list(&sp, sp.player())?, sp.player()),
+                AlarmCmd::Add { time, days, volume, play, soft } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref())?),
+                AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
+                AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::Remove { id } => json::ok(&crate::app::soft::remove(&sp, &store, &id)?),
+                AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
+            }
+        }
+
+        Cmd::More(MoreCmd::Queue { action: None | Some(QueueCmd::List) }) => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
+        Cmd::More(MoreCmd::Queue { .. }) => return Err(msg!("cli-json-not-that").into()),
+        Cmd::More(MoreCmd::Library { play: true, .. }) | Cmd::More(MoreCmd::Library { add: true, .. }) => return Err(msg!("cli-json-not-that").into()),
+        Cmd::More(MoreCmd::Library { server: None, .. }) => json::music_servers(&music::servers(&UpnpServers)?),
+        Cmd::More(MoreCmd::Library { server: Some(q), path, id, .. }) => {
+            let list = music::servers(&UpnpServers)?;
+            let server = music::pick_server(&list, &q)?;
+            let view = music::look(&*UpnpServers.open(server), path.as_deref(), id.as_deref())?;
+            json::music_listing(server, &view)
+        }
+        Cmd::More(MoreCmd::Say { text, all, volume }) => {
+            let words = text.join(" ");
+            if words.trim().is_empty() {
+                return Err(msg!("cli-say-what", command = "sonostune say dinner is ready").into());
+            }
+            json_announced(room, all, volume, Heard::Words(words))?
+        }
+        Cmd::More(MoreCmd::Announce { file, all, volume }) => json_announced(room, all, volume, Heard::File(file))?,
+        Cmd::More(MoreCmd::Favourites) => json::favourites(&favourites::favourites(&speaker(room)?)?),
+        Cmd::More(MoreCmd::Playlists) => json::playlists(&favourites::playlists(&speaker(room)?)?),
+
+        // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
+        Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) => return Err(msg!("cli-json-not-that").into()),
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Measure { .. }) | Cmd::Measure(MeasureCmd::SubHelper { .. }) | Cmd::Measure(MeasureCmd::Seats { .. }) => return Err(msg!("cli-json-not-that").into()),
+        #[cfg(feature = "spectrum")]
+        Cmd::More(MoreCmd::Spectrum { .. }) => return Err(msg!("cli-json-not-that").into()),
+    })
+}

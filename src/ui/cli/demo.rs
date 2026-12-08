@@ -33,23 +33,23 @@ fn not_here() -> Box<dyn std::error::Error + Send + Sync> {
 /// The setting a command is about, and the value it was given, for the commands that show or change one setting.
 fn setting_of(cmd: &Cmd) -> Option<(Setting, Option<String>)> {
     Some(match cmd {
-        Cmd::Bass { value } => (Setting::Bass, value.clone()),
-        Cmd::Treble { value } => (Setting::Treble, value.clone()),
-        Cmd::Sub { value } => (Setting::Sub, value.clone()),
-        Cmd::Surround { value } => (Setting::Surround, value.clone()),
-        Cmd::Height { value } => (Setting::Height, value.clone()),
-        Cmd::Surrounds { value } => (Setting::SurroundsOn, value.clone()),
-        Cmd::MusicMode { value } => (Setting::MusicMode, value.clone()),
-        Cmd::MusicSurround { value } => (Setting::MusicSurround, value.clone()),
-        Cmd::Delay { value } => (Setting::AudioDelay, value.clone()),
-        Cmd::Crossover { value } => (Setting::Crossover, value.clone()),
-        Cmd::Loudness { value } => (Setting::Loudness, value.clone()),
-        Cmd::Night { value } => (Setting::Night, value.clone()),
-        Cmd::Speech { value } => (Setting::Speech, value.clone()),
-        Cmd::Light { value } => (Setting::Light, value.clone()),
-        Cmd::Lock { value } => (Setting::Lock, value.clone()),
-        Cmd::Trueplay { value } => (Setting::Trueplay, value.clone()),
-        Cmd::TvVolume { value } => (Setting::TvVolume, Some(value.clone())),
+        Cmd::Sound(SoundCmd::Bass { value }) => (Setting::Bass, value.clone()),
+        Cmd::Sound(SoundCmd::Treble { value }) => (Setting::Treble, value.clone()),
+        Cmd::Sound(SoundCmd::Sub { value }) => (Setting::Sub, value.clone()),
+        Cmd::Sound(SoundCmd::Surround { value }) => (Setting::Surround, value.clone()),
+        Cmd::Sound(SoundCmd::Height { value }) => (Setting::Height, value.clone()),
+        Cmd::Sound(SoundCmd::Surrounds { value }) => (Setting::SurroundsOn, value.clone()),
+        Cmd::Sound(SoundCmd::MusicMode { value }) => (Setting::MusicMode, value.clone()),
+        Cmd::Sound(SoundCmd::MusicSurround { value }) => (Setting::MusicSurround, value.clone()),
+        Cmd::Sound(SoundCmd::Delay { value }) => (Setting::AudioDelay, value.clone()),
+        Cmd::Sound(SoundCmd::Crossover { value }) => (Setting::Crossover, value.clone()),
+        Cmd::Sound(SoundCmd::Loudness { value }) => (Setting::Loudness, value.clone()),
+        Cmd::Sound(SoundCmd::Night { value }) => (Setting::Night, value.clone()),
+        Cmd::Sound(SoundCmd::Speech { value }) => (Setting::Speech, value.clone()),
+        Cmd::Sound(SoundCmd::Light { value }) => (Setting::Light, value.clone()),
+        Cmd::Sound(SoundCmd::Lock { value }) => (Setting::Lock, value.clone()),
+        Cmd::Sound(SoundCmd::Trueplay { value }) => (Setting::Trueplay, value.clone()),
+        Cmd::Sound(SoundCmd::TvVolume { value }) => (Setting::TvVolume, Some(value.clone())),
         _ => return None,
     })
 }
@@ -91,7 +91,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
         return Ok(());
     }
     match cmd {
-        Cmd::Status { why } => {
+        Cmd::Room(RoomCmd::Status { why }) => {
             let st = sp.read()?;
             if json {
                 say_line(&mark_json(&json::status(sp.player(), &st)));
@@ -105,7 +105,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 }
             }
         }
-        Cmd::Rooms => {
+        Cmd::Room(RoomCmd::Rooms) => {
             let found = DemoNetwork.find()?;
             let (listed, _) = rooms::list(store, found);
             if json {
@@ -115,7 +115,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("  {}  {}  ({})", p.room, paint.dim(&p.address), msg!("cli-room-in-use"));
             }
         }
-        Cmd::Use { .. } => {
+        Cmd::Room(RoomCmd::Use { .. }) => {
             let p = sp.player();
             let said = msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str());
             if json {
@@ -124,7 +124,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("{said}");
             }
         }
-        Cmd::Volume { value, room_only, level_all } => {
+        Cmd::Sound(SoundCmd::Volume { value, room_only, level_all }) => {
             let Some(raw) = value else {
                 let st = sp.read()?;
                 if json {
@@ -137,7 +137,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             let said = volume::set(sp, store, volume::parse(&raw)?, volume_way(room_only, level_all), true)?;
             changed(json, &said);
         }
-        Cmd::Tv => {
+        Cmd::Sound(SoundCmd::Tv) => {
             let said = control::select_tv(sp)?;
             if json {
                 say_line(&mark_json(&json::ok(&said)));
@@ -145,12 +145,12 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("{said}");
             }
         }
-        Cmd::Film(h) => profile_now(json, sp, store, "film", &h)?,
-        Cmd::Music(h) => profile_now(json, sp, store, "music", &h)?,
-        Cmd::Late(h) => profile_now(json, sp, store, "late", &h)?,
-        Cmd::Party(h) => profile_now(json, sp, store, "party", &h)?,
-        Cmd::Profile { name, hold } => profile_now(json, sp, store, &name, &hold)?,
-        Cmd::Save { name } => {
+        Cmd::Profile(ProfileCmd::Film(h)) => profile_now(json, sp, store, "film", &h)?,
+        Cmd::Profile(ProfileCmd::Music(h)) => profile_now(json, sp, store, "music", &h)?,
+        Cmd::Profile(ProfileCmd::Late(h)) => profile_now(json, sp, store, "late", &h)?,
+        Cmd::Profile(ProfileCmd::Party(h)) => profile_now(json, sp, store, "party", &h)?,
+        Cmd::Profile(ProfileCmd::Profile { name, hold }) => profile_now(json, sp, store, &name, &hold)?,
+        Cmd::Profile(ProfileCmd::Save { name }) => {
             let said = control::save_profile(sp, store, &name)?;
             if json {
                 say_line(&mark_json(&json::ok(&said)));
@@ -158,7 +158,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("{said}");
             }
         }
-        Cmd::Profiles => {
+        Cmd::Profile(ProfileCmd::Profiles) => {
             let list = control::profiles(store);
             if json {
                 say_line(&mark_json(&json::profiles(&list)));
@@ -170,7 +170,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
             }
         }
-        Cmd::Undo => {
+        Cmd::Profile(ProfileCmd::Undo) => {
             let said = control::undo(sp, store)?;
             if json {
                 say_line(&mark_json(&json::ok(&said)));
@@ -178,7 +178,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("{said}");
             }
         }
-        Cmd::Now => {
+        Cmd::Playback(PlaybackCmd::Now) => {
             let n = playback::now(sp, None)?;
             if json {
                 say_line(&mark_json(&json::now(sp.player(), &n)));
@@ -191,12 +191,12 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!();
             }
         }
-        Cmd::Pause { all: false } | Cmd::Resume { all: false } | Cmd::Next | Cmd::Previous | Cmd::Seek { .. } => {
+        Cmd::Playback(PlaybackCmd::Pause { all: false }) | Cmd::Playback(PlaybackCmd::Resume { all: false }) | Cmd::Playback(PlaybackCmd::Next) | Cmd::Playback(PlaybackCmd::Previous) | Cmd::Playback(PlaybackCmd::Seek { .. }) => {
             let action = match &cmd {
-                Cmd::Pause { .. } => Action::Pause,
-                Cmd::Next => Action::Next,
-                Cmd::Previous => Action::Previous,
-                Cmd::Seek { time } => Action::Seek(seek_time(time)?),
+                Cmd::Playback(PlaybackCmd::Pause { .. }) => Action::Pause,
+                Cmd::Playback(PlaybackCmd::Next) => Action::Next,
+                Cmd::Playback(PlaybackCmd::Previous) => Action::Previous,
+                Cmd::Playback(PlaybackCmd::Seek { time }) => Action::Seek(seek_time(time)?),
                 _ => Action::Resume,
             };
             let said = playback::act(sp, None, action)?;
@@ -207,7 +207,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             }
         }
         #[cfg(feature = "measure")]
-        Cmd::Measure { setting, values, .. } => {
+        Cmd::Measure(MeasureCmd::Measure { setting, values, .. }) => {
             use crate::domain::Change;
             let change = match setting {
                 None => Change::trueplay(),
@@ -233,8 +233,8 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
 pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
     let w = World::new();
     let result = match cmd {
-        None | Some(Cmd::Window) if json => Err(Box::new(crate::app::ports::SaidNo(msg!("cli-json-needs-command"))) as Box<dyn std::error::Error + Send + Sync>),
-        None | Some(Cmd::Window) => return open_window_demo(),
+        None | Some(Cmd::More(MoreCmd::Window)) if json => Err(Box::new(crate::app::ports::SaidNo(msg!("cli-json-needs-command"))) as Box<dyn std::error::Error + Send + Sync>),
+        None | Some(Cmd::More(MoreCmd::Window)) => return open_window_demo(),
         Some(cmd) => {
             if !json {
                 println!("{}", msg!("demo-banner"));
