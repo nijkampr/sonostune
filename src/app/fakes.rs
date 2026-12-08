@@ -114,6 +114,8 @@ pub struct FakeSpeaker {
     fail_to_track: AtomicBool,
     /// Play panics.
     panic_plays: AtomicBool,
+    /// The next press of play panics, once.
+    panic_play_once: AtomicBool,
     alarms: Mutex<Vec<crate::domain::alarm::Alarm>>,
     alarm_rooms: Mutex<Vec<Player>>,
     alarm_unreadable: Mutex<usize>,
@@ -299,6 +301,7 @@ impl FakeSpeaker {
             fail_transport: AtomicBool::new(false),
             fail_to_track: AtomicBool::new(false),
             panic_plays: AtomicBool::new(false),
+            panic_play_once: AtomicBool::new(false),
             alarms: Mutex::new(Vec::new()),
             alarm_rooms: Mutex::new(Vec::new()),
             alarm_unreadable: Mutex::new(0),
@@ -370,6 +373,10 @@ impl FakeSpeaker {
     }
     pub fn fail_to_track(&self, on: bool) {
         self.fail_to_track.store(on, Ordering::SeqCst)
+    }
+    /// The next press of play panics, and the ones after it work again.
+    pub fn panic_on_next_play(&self) {
+        self.panic_play_once.store(true, Ordering::SeqCst)
     }
     pub fn panic_on_play(&self, on: bool) {
         self.panic_plays.store(on, Ordering::SeqCst)
@@ -916,7 +923,7 @@ impl Speaker for FakeSpeaker {
     }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
-        if self.panic_plays.load(Ordering::SeqCst) {
+        if self.panic_plays.load(Ordering::SeqCst) || self.panic_play_once.swap(false, Ordering::SeqCst) {
             panic!("the speaker's play call blew up");
         }
         if self.fail_plays.load(Ordering::SeqCst) > 0 {
@@ -1469,6 +1476,9 @@ pub struct MemStore {
     pub fail_note_reads: AtomicBool,
     /// Keeping a note fails while this is set (no settings folder).
     pub fail_note_saves: AtomicBool,
+    /// From this save of a note on (counted from 1) it fails; 0 means never.
+    pub fail_note_saves_from: AtomicUsize,
+    note_saves: AtomicUsize,
     /// Reading the pinned rooms fails while this is set.
     pub fail_pin_loads: AtomicBool,
     /// Saving the pinned rooms fails while this is set.
@@ -1640,7 +1650,9 @@ impl Store for MemStore {
         Ok(LockOutcome::Got(Box::new(Guard(self.locks.clone(), room.to_string()))))
     }
     fn save_note(&self, note: &Note) -> R<()> {
-        if self.fail_note_saves.load(Ordering::SeqCst) {
+        let nth = self.note_saves.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = self.fail_note_saves_from.load(Ordering::SeqCst);
+        if self.fail_note_saves.load(Ordering::SeqCst) || (from > 0 && nth >= from) {
             return Err(crate::adapters::store::no_folder().into());
         }
         self.notes.lock().unwrap().insert(note.room.clone(), note.to_text());

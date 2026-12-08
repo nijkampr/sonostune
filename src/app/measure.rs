@@ -255,7 +255,19 @@ pub fn measure(
     // the source is read after the room left its group, so it joins the note only now
     if let Job::Measure(m) = &mut note.job {
         m.media = prev.clone();
-        let _ = notes.save_note(&note);
+        // without the source in the note a kill could leave the noise on the speaker, so nothing is played: the group
+        // goes back, the note goes, and the run does not start
+        if let Err(e) = notes.save_note(&note) {
+            let back = layout.as_ref().map(|l| put_group_back(sp, l));
+            let mut said = recover::refuse_no_note(&e.to_string());
+            match back {
+                Some(Err(by_hand)) => said = format!("{said} {by_hand}"),
+                _ => {
+                    let _ = notes.clear_note(&uuid);
+                }
+            }
+            return Err(said.into());
+        }
     }
 
     // whatever happens inside, including a bug that panics, we get here and
@@ -1682,6 +1694,21 @@ mod tests {
         assert!(e.contains("A profile from a clock rule is on Fake Room") && e.contains("nothing was changed"), "{e}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no noise, no change");
         assert_eq!((sp.state().sub, store.note_count()), (0, 1), "the rule's profile and its note stay");
+    }
+
+    #[test]
+    fn a_note_that_cannot_take_the_source_stops_the_run_before_any_noise_and_the_group_comes_back() {
+        for fail_from in [1, 2] {
+            let sp = follower();
+            let store = MemStore::default();
+            store.fail_note_saves_from.store(fail_from, Ordering::SeqCst);
+            let mut m = mic;
+            let e = measure(&sp, &FakeHost::default(), &store, &mut m, &ungrouping(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("nothing was changed") && e.contains("try again"), "{fail_from}: {e}");
+            assert!(sp.actions().is_empty() && sp.writes().is_empty(), "no noise: {:?}", sp.actions());
+            assert_eq!(sp.grouped_with().unwrap(), names(&["Kitchen", "Office"]), "{fail_from}: the group is back");
+            assert_eq!((sp.state().volume, store.note_count()), (60, 0), "{fail_from}");
+        }
     }
 
     #[test]

@@ -16,11 +16,14 @@ recover-stuck = xx: The speaker is not back yet.
 # { $why } is the reason from the computer, for example "disk full".
 recover-no-note = xx: Couldn't keep a note of what the speaker had ({ $why }), so if sonostune is closed halfway it can't put things back by itself. It still puts them back when it finishes.
 
-# { $room } is a room name. { $age } is how long ago, for example "7 hours".
-recover-fade-old = xx: A fade on { $room } was cut short { $age } ago. That is too long ago to know what is yours now, so the music and the volume were left as they are. Check them in the Sonos app.
+# { $room } is a room name. { $age } is how long ago, for example "7 hours". { $before } is the volume the room had before the fade.
+recover-fade-old = xx: A fade on { $room } was cut short { $age } ago. That is too long ago to know what is yours now, so the music and the volume were left as they are. The volume before the fade was { $before }. Set it by hand in the Sonos app if you want it back.
 
 # { $room } is a room name. Said when a clock rule has switched a profile on in the room, and a measurement, a fade, an announcement or a blind test would have to undo it.
 recover-clock-holds = xx: A profile from a clock rule is on { $room } right now, so nothing was started and nothing was changed. Wait until the rule's time is over, then try again.
+
+# { $room } is a room name. { $why } is the reason from the computer, for example "can't read clock.txt".
+recover-clock-unreadable = xx: Couldn't check whether a clock rule has a profile on { $room } ({ $why }), so nothing was started and nothing was changed. Check that the settings folder can be read, then try again.
 
 # { $why } is the reason from the computer, for example "disk full".
 recover-refuse-no-note = xx: We couldn't save the note that lets sonostune put your speaker back after a crash ({ $why }). So we didn't start, and nothing was changed. Check that the settings folder can be written to, then try again.
@@ -1256,7 +1259,9 @@ move-cant-check = xx: Couldn't check how { $room } is set up, so nothing was mov
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
 move-room-busy = xx: { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So the music was not moved. Wait until that is finished, or turn automatic profiles off, then try again.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
-move-room-cant-lock = xx: We couldn't claim { $room } for the move ({ $why }), so the music was not moved. Check that the settings folder can be used, then try again.
+move-room-cant-lock = xx: We couldn't get { $room } ready for the move ({ $why }), so the music was not moved. Check that the settings folder can be used, then try again.
+# { $room } is a room that something cut short and left changed. { $command } is a command to type. Keep it exactly as it is.
+move-note-pending = xx: Something that was cut short has left { $room } changed, so the music was not moved. Put the room back first, then move the music. To put the room back, type: { $command }
 move-target-cant-check = xx: Couldn't check { $other }, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
 # { $lead } is the room that leads the group. { $command } is a command to type: keep it exactly as it is.
 move-follows = xx: { $room } plays together with { $lead }, so the music is { $lead }'s. Nothing was moved. Move it from there instead. Run: { $command }
@@ -3507,7 +3512,7 @@ backup-rules-running = xx: Automatic profiles have changed the sound of { $room 
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
 backup-room-busy = xx: { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So nothing was put back. Wait until that is finished, or turn automatic profiles off, then put the backup back.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
-backup-room-cant-lock = xx: We couldn't claim { $room } for the restore ({ $why }), so nothing was put back. Check that the settings folder can be used, then try again.
+backup-room-cant-lock = xx: We couldn't get { $room } ready for the restore ({ $why }), so nothing was put back. Check that the settings folder can be used, then try again.
 # { $room } is a room that something changed and did not put back. { $command } is a command to type. Keep it exactly as it is.
 backup-note-pending = xx: Something that was cut short has left { $room } changed. Put the room back first, then put the backup back. To put the room back, type: { $command }
 # { $command } is a command to type. Keep it exactly as it is.

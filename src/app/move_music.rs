@@ -112,6 +112,17 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         }
         held
     };
+    // Either room may be held by a clock rule's profile, or have a note from something that was cut short: a move would
+    // write over it, and its put-back would then write over the move.
+    for (uuid, room) in [(me.uuid.as_str(), mine.as_str()), (to.uuid.as_str(), theirs.as_str())] {
+        if let Some(said) = super::recover::held_by_clock_room(store, uuid, room) {
+            return Err(said.into());
+        }
+        if !matches!(store.load_note(uuid), Ok(None)) {
+            let command = format!("sonostune recover --room {}", super::regroup::shell_word(room));
+            return Err(msg!("move-note-pending", room = room, command = command).into());
+        }
+    }
     let cant = || -> Box<dyn std::error::Error + Send + Sync> { msg!("move-cant-check", room = mine.as_str()).into() };
     let cant_theirs = || -> Box<dyn std::error::Error + Send + Sync> { msg!("move-target-cant-check", other = theirs.as_str()).into() };
 
@@ -432,6 +443,34 @@ mod tests {
             // both are free again once the move is over
             assert!(store.lock_auto(ME).unwrap().got().is_some() && store.lock_auto("RINCON_K").unwrap().got().is_some());
         }
+    }
+
+    #[test]
+    fn a_note_or_a_clock_rule_in_either_room_stops_the_move_before_anything_changes() {
+        use crate::domain::note::{Fade, Job, Note};
+        for room in [ME, "RINCON_K"] {
+            let (sp, store) = (house(Source::Queue), MemStore::default());
+            store.save_note(&Note { room: room.into(), name: "x".into(), since: crate::app::recover::unix_now(), job: Job::Fade(Fade { before: 20, low: 0, high: 20, started: false, restore: true }) }).unwrap();
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
+            assert!(e.contains("cut short") && e.contains("sonostune recover --room"), "{room}: {e}");
+            assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{room}");
+            assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME)), (10, 30));
+            // the locks were let go
+            assert!(store.lock_auto(ME).unwrap().got().is_some() && store.lock_auto("RINCON_K").unwrap().got().is_some());
+        }
+        for room in [ME, "RINCON_K"] {
+            let (sp, store) = (house(Source::Queue), MemStore::default());
+            store.hold_by_clock(room);
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
+            assert!(e.contains("A profile from a clock rule is on"), "{room}: {e}");
+            assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{room}");
+        }
+        // a clock file that can't be read stops it too
+        let (sp, store) = (house(Source::Queue), MemStore::default());
+        store.fail_clock.store(true, std::sync::atomic::Ordering::SeqCst);
+        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
+        assert!(e.contains("Couldn't check whether a clock rule"), "{e}");
+        assert!(sp.changes().is_empty());
     }
 
     #[test]

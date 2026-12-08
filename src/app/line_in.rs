@@ -311,6 +311,26 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_after_the_switch_puts_a_tv_input_back_and_plays_it_again() {
+        let sp = FakeSpeaker::with_room("Den");
+        let before = sp.media().unwrap();
+        assert_eq!(before.uri, sp.player().tv_uri());
+        sp.edit(|s| s.transport = "STOPPED".into());
+        // the first play (the line-in's) panics; the put-back's own play works
+        sp.panic_on_next_play();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| select_line_in(&sp, &[], &|_| unreachable!(), None)));
+        assert!(r.is_err(), "the panic went on");
+        assert_eq!(sp.media().unwrap(), before, "back on the TV input");
+        assert_eq!(sp.transport().unwrap(), "PLAYING", "and played again, which a TV input needs");
+        // a put-back whose own play panics too is let go, not an abort
+        let sp = FakeSpeaker::with_room("Den");
+        sp.panic_on_play(true);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| select_line_in(&sp, &[], &|_| unreachable!(), None)));
+        assert!(r.is_err());
+        assert_eq!(sp.media().unwrap(), before);
+    }
+
+    #[test]
     fn a_room_that_played_its_queue_goes_back_to_the_same_track() {
         let sp = FakeSpeaker::with_room("Den");
         sp.fill_queue(5);

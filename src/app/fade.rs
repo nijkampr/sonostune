@@ -469,6 +469,16 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_file_that_cannot_be_read_stops_a_fade_instead_of_starting_it() {
+        let (sp, store) = room(30, true);
+        store.fail_clock.store(true, Ordering::SeqCst);
+        let e = fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("Couldn't check whether a clock rule") && e.contains("nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
+        assert_eq!(sp.state().volume, 30);
+    }
+
+    #[test]
     fn a_fade_in_that_may_only_run_on_music_does_not_start_it() {
         let (sp, store) = room(20, false);
         let o = Opts { only_if_playing: true, ..opts(Way::In, 5, Some(20)) };

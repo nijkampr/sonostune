@@ -100,12 +100,22 @@ pub fn refuse_no_note(why: &str) -> String {
 /// have to put the rule's profile back first, and the speaker would be left without it. Says so; nothing is changed.
 /// A note older than `STALE_AFTER`, or a rule whose time is over (the phone has not put it back yet), is not held any
 /// more: `recover_locked` deals with it.
+/// A clock file that can't be read counts as held: we can't tell, and nothing is started on a guess.
 pub fn held_by_clock(sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
-    let uuid = &sp.player().uuid;
+    held_by_clock_room(store, &sp.player().uuid, &sp.player().room)
+}
+
+/// [held_by_clock] for a room that is only known by its id and name (the other room of a move).
+pub fn held_by_clock_room(store: &dyn Store, uuid: &str, room: &str) -> Option<String> {
+    let room = clean_text(room);
+    let file = match store.load_clock() {
+        Ok(f) => f,
+        Err(e) => return Some(msg!("recover-clock-unreadable", room = room.as_str(), why = e.to_string())),
+    };
     // a rule whose time is over and that the phone did not put back is put back by `recover_locked`, like a dead run's
-    store.load_clock().ok()?.holding.filter(|h| h.room == *uuid && h.until > unix_now())?;
+    file.holding.filter(|h| h.room == uuid && h.until > unix_now())?;
     match store.load_note(uuid) {
-        Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) && note.age(unix_now()).is_ok_and(|a| a <= STALE_AFTER) => Some(msg!("recover-clock-holds", room = clean_text(&sp.player().room))),
+        Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) && note.age(unix_now()).is_ok_and(|a| a <= STALE_AFTER) => Some(msg!("recover-clock-holds", room = room.as_str())),
         _ => None,
     }
 }
@@ -360,7 +370,7 @@ fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &c
     let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new(), info: Vec::new() };
     // a note from hours ago: the room has been used since, so no one's music is paused and no volume is written
     if age > FADE_FRESH {
-        o.info.push(msg!("recover-fade-old", room = room, age = ago(age)));
+        o.info.push(msg!("recover-fade-old", room = room, age = ago(age), before = f.before));
         return o;
     }
     // Music the fade started goes first, so the volume does not come back loud under it. Music that would not pause
@@ -747,7 +757,7 @@ mod tests {
         // yesterday's fade: the volume is inside its range and the music plays, and neither is touched
         store.save_note(&aged(fade_note(true), FADE_FRESH + 60)).unwrap();
         let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!("should be said") };
-        assert!(m.contains("cut short 6 hours ago") && m.contains("left as they are") && m.contains("Sonos app"), "{m}");
+        assert!(m.contains("cut short 6 hours ago") && m.contains("left as they are") && m.contains("before the fade was 30") && m.contains("Sonos app"), "{m}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty(), "{:?} {:?}", sp.writes(), sp.actions());
         assert_eq!((sp.state().volume, store.note_count()), (12, 0));
         // a fade from minutes ago is put back as before: the music is paused first, then the volume
