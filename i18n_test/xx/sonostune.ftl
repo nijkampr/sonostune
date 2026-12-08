@@ -2804,6 +2804,57 @@ window-clock-skip = xx: Skip
 window-clock-over = xx: Its time is over.
 window-clock-dismiss = xx: Got it
 
+## Pausing every room, and starting them again
+
+# { $rooms } is a list of room names, for example "Kitchen and Den".
+everywhere-paused = xx: Paused { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-tv-left = xx: Left alone, because a TV can't be paused: { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-no-pause-left = xx: Left alone, because what plays there can't be paused: { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-resumed = xx: Playing again on { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-changed = xx: Left alone because someone started or changed it since: { $rooms }.
+
+everywhere-nothing = xx: Nothing is playing, so there is nothing to pause.
+
+# { $command } is a command to type.
+everywhere-resume-nothing = xx: I haven't paused anything, so there is nothing to resume. Run { $command } first.
+
+# { $room } is a room name.
+everywhere-cant-reach = xx: Couldn't reach { $room }, so it may still be playing. Check that it is on and on the same network, then try again.
+
+# { $room } is a room name.
+everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. Check that it is on and on the same network, then run the same command again.
+
+# { $room } is a room name. { $why } is what the speaker said, in words.
+everywhere-room-failed = xx: { $room }: { $why }
+
+# { $why } is a short reason from the computer.
+everywhere-cant-remember = xx: Paused, but couldn't keep a note of which rooms, so resume won't know them ({ $why }). Start those rooms again from the Sonos app or the window.
+
+# { $why } is a short reason from the computer.
+everywhere-cant-forget = xx: Started again, but couldn't update the note of paused rooms ({ $why }). Running resume again is safe: rooms that already play are left alone.
+
+everywhere-some-failed = xx: Not every room was paused. Check the rooms named above, then run it again.
+
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-paused-cant-read = xx: can't read { $file } ({ $why }). Resume can't tell which rooms were paused. Delete that file, then start those rooms from the Sonos app or the window.
+
+window-pause-everywhere = xx: Pause everywhere
+window-pause-everywhere-tip = xx: Pauses every room that is playing. Rooms that play the TV are left alone.
+window-resume-everywhere = xx: Resume what I paused
+window-resume-everywhere-tip = xx: Starts again the rooms that Pause everywhere paused. A room you started or changed since is left alone.
+
+everywhere-some-failed-resume = xx: Not every room was started again. Check the rooms named above, then run it again.
+
+cli-all-and-room = xx: --all means every room, so it can't be used with --room. Leave one of them out.
+
 ## Why a speaker that plays Atmos is not getting it (src/app/atmos.rs)
 ## Each line is one sentence. The causes are things to check, in the order people usually find them.
 

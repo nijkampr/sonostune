@@ -18,6 +18,7 @@ use crate::app::ports::{GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::clock::ClockFile;
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
+use crate::domain::paused::{self, Paused};
 use crate::domain::tuning::{self, Tuning};
 use crate::domain::{profile, rooms, Player, Setting, Sound};
 use crate::i18n::msg;
@@ -228,6 +229,8 @@ fn unreadable_undo(path: &Path, why: &str) -> Box<dyn std::error::Error + Send +
 
 /// A list of pinned rooms is a few lines. Anything much bigger is not one.
 const MAX_PINS_FILE: u64 = 1024 * 1024;
+/// Room, id, time and fingerprint for at most 64 rooms is a few kilobytes.
+const MAX_PAUSED_FILE: u64 = 64 * 1024;
 /// The most the clock rules' file may hold (bytes): twenty misses are a few kilobytes.
 const MAX_CLOCK_FILE: u64 = 64 * 1024;
 
@@ -438,6 +441,32 @@ impl Store for FileStore {
                 Err(e) => Err(e.into()),
             },
         }
+    }
+
+    fn load_paused(&self) -> R<Vec<Paused>> {
+        let Ok(path) = self.file("paused.txt") else { return Ok(Vec::new()) };
+        let cant = |why: &str| msg!("store-paused-cant-read", file = path.display().to_string(), why = why);
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PAUSED_FILE) {
+            return Err(cant(&msg!("store-reason-too-big")).into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(t) => Ok(paused::from_text(&t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn save_paused(&self, list: &[Paused]) -> R<()> {
+        if list.is_empty() {
+            // nothing to keep: take the file away, and there is nothing to do when there is no folder
+            let Ok(path) = self.file("paused.txt") else { return Ok(()) };
+            return match fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            };
+        }
+        self.write(self.file("paused.txt")?, &paused::to_text(list))
     }
 
     fn save_note(&self, note: &Note) -> R<()> {
@@ -961,6 +990,27 @@ mod tests {
         store.save_pins(&[]).unwrap();
         assert_eq!(store.load_pins().unwrap(), Vec::<String>::new());
         assert!(tmp_files(store.dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn paused_rooms_are_kept_read_back_and_forgotten_and_a_bad_file_says_what_to_do() {
+        let store = temp_store("paused");
+        assert!(store.load_paused().unwrap().is_empty(), "nothing saved yet is an empty list, not an error");
+        let list = vec![Paused { uuid: "RINCON_1".into(), room: "Den".into(), at: 5, seen: 0xabc }];
+        store.save_paused(&list).unwrap();
+        assert_eq!(store.load_paused().unwrap(), list);
+        let text = fs::read_to_string(store.dir().unwrap().join("paused.txt")).unwrap();
+        assert_eq!(text, "RINCON_1\t5\tabc\tDen\n", "the room, the time and a number: no words of the music");
+        store.save_paused(&[]).unwrap();
+        assert!(!store.dir().unwrap().join("paused.txt").exists());
+        store.save_paused(&[]).unwrap();
+        assert!(tmp_files(store.dir().unwrap()).is_empty());
+        fs::write(store.dir().unwrap().join("paused.txt"), vec![b'x'; 70 * 1024]).unwrap();
+        let e = store.load_paused().unwrap_err().to_string();
+        assert!(e.contains("paused.txt") && e.contains("too big") && e.contains("Delete that file"), "{e}");
+        fs::write(store.dir().unwrap().join("paused.txt"), "garbage\n").unwrap();
+        assert!(store.load_paused().unwrap().is_empty(), "a line that makes no sense reads as no room");
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
