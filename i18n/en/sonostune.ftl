@@ -280,7 +280,15 @@ window-auto-lead = lead a group with
 window-auto-room-hint = Kitchen, Office
 window-auto-regroup = put the room back in the group it was in
 window-auto-regroup-tip = Sonos takes a soundbar out of its group when the TV starts. When the TV is off, the room goes back into the group it was in, at the volume from before.
-window-auto-keep = only put the room back
+window-auto-keep = no profile
+# The status light and the button lock a rule can set. The choices are leave it, or set it.
+window-auto-light = status light
+window-auto-lock = button lock
+window-auto-leave = leave
+window-auto-light-on = on
+window-auto-light-off = off
+window-auto-lock-on = locked
+window-auto-lock-off = unlocked
 window-auto-add = add rule
 window-auto-add-tip = Rules are tried from the top. The first that fits wins.
 
@@ -596,6 +604,11 @@ rule-needs-rooms = This rule has no rooms to group. Add the names, separated by 
 # +regroup is what to type. It goes with tv rules only.
 rule-regroup-tv-only = +regroup only goes with a tv rule, because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
 rule-regroup-last = Put +regroup at the end of the rule, like: tv Film +regroup
+# +light and +lock are what to type, and so are on and off. { $word } is +light or +lock.
+rule-switch-value = { $word } needs on or off after it, like: any 22:00-07:00 +light off
+rule-extras-twice = { $word } is in this rule twice. Use each one once.
+rule-extras-last = Put +light and +lock at the end of the rule, after the profile, like: tv Film +light off +lock on
+rule-extras-no-group = +light and +lock can't go in the same rule as +join or +lead. Make a second rule for them, like: any 22:00-07:00 +light off
 rule-join-tv = A tv rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
 rule-no-tv = this speaker has no TV input
 rule-no-line-in = this speaker has no line-in
@@ -633,6 +646,16 @@ rule-action-lead = lead a group with { $rooms }
 # { $action } is one of the messages above.
 rule-action-and-regroup = { $action }, and put the room back in its group when it ends
 rule-action-regroup = put the room back in its group when it ends
+# What a rule does with the status light and the button lock, after "when the TV is on, ...".
+rule-action-light-on = turn the status light on
+rule-action-light-off = turn the status light off
+rule-action-lock-on = lock the buttons
+rule-action-lock-off = unlock the buttons
+# What a rule did, after the rule came into charge. Lower case: they are joined into one sentence, and the first letter is made a capital.
+rule-did-light-on = turned the status light on
+rule-did-light-off = turned the status light off
+rule-did-lock-on = locked the buttons
+rule-did-lock-off = unlocked the buttons
 
 # Picking a favourite, playlist, server or item by number or name (src/domain/library.rs). { $noun } is a key the program picks: favourite, playlist, server or item. Keep the keys and translate only the text after them.
 # { $command } is a command to type, for example sonostune playlists.
@@ -816,8 +839,12 @@ auto-off-now = Automatic profiles are off.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = Can't switch to '{ $profile }': { $why } Remove that rule, or save a profile with that name.
 auto-switch-failed = Couldn't switch to '{ $profile }': the speaker didn't take it. Check that it is on and on the same Wi-Fi.
+auto-set-failed = Couldn't change the status light or the buttons: the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
 auto-switched = Switched to '{ $profile }' by itself: { $because }. Undo puts the sound back.
+# { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
+auto-set-switches = { $list } by itself: { $because }. Undo puts it back.
+auto-nothing-to-set = This speaker has no status light or button lock the rule can set, so it changed nothing.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = Couldn't set { $list }.
 # { $why } is the reason from the computer.
@@ -870,10 +897,10 @@ auto-rule-exists = That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Added rule { $number }: { $rule }. Rules are tried in this order, and the first that fits wins.
 auto-times-both = Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
-auto-pick-profile = Pick a profile for the rule first.
+auto-pick-profile = Pick a profile for the rule first, or choose 'no profile' to set only the status light or the button lock.
 auto-pick-room = Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
 # { $checkbox } is the label of the box in the window.
-auto-keep-needs-regroup = A rule that switches nothing is for putting the room back in its group. Tick '{ $checkbox }', or pick a profile.
+auto-keep-needs-regroup = A rule with no profile has to do something else. Set the status light or the buttons, tick '{ $checkbox }' for a TV rule, or pick a profile.
 auto-switch-on = Automatic profiles are on. The rules switch the sound while sonostune is open.
 auto-switch-off = Automatic profiles are off. If a rule had switched the sound, it is put back.
 auto-no-rules = There are no rules to remove.
@@ -2802,6 +2829,78 @@ window-clock-apply-now = Apply now
 window-clock-skip = Skip
 window-clock-over = Its time is over.
 window-clock-dismiss = Got it
+
+# Watch for speakers that drop off (sonostune check --watch).
+# { $count } is how many speakers. { $every } is how many seconds between looks. { $zone } is the time zone as an offset from UTC, for example UTC+01:00.
+dropoff-start = { $count ->
+    [one] Watching one speaker. It is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary. Times are local, { $zone }.
+   *[other] Watching { $count } speakers. Each is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary. Times are local, { $zone }.
+  }
+# { $command } is a command to type. Keep it exactly as it is.
+dropoff-none = No speaker answered, so there is nothing to watch. Make sure the speakers are on and on the same network as this computer, then try again. To see what we tried, run { $command }.
+# Said when Ctrl-C can't be caught. { $why } is the reason.
+dropoff-no-ctrlc = Could not set up Ctrl-C to stop the watch ({ $why }). Nothing was started. Try again from a new terminal window.
+# The name of a speaker that did not give one.
+dropoff-unnamed = A speaker
+# { $count } is a whole number.
+dropoff-hours = { $count ->
+    [one] { $count } hour
+   *[other] { $count } hours
+  }
+dropoff-minutes = { $count ->
+    [one] { $count } minute
+   *[other] { $count } minutes
+  }
+dropoff-seconds = { $count ->
+    [one] { $count } second
+   *[other] { $count } seconds
+  }
+# { $room } is a room name. { $time } is a date and time. { $link } is a key the program picks: wifi, cable or unknown. Keep the keys.
+dropoff-gone = { $link ->
+    [wifi] { $room } stopped answering at { $time }. It is on Wi-Fi.
+    [cable] { $room } stopped answering at { $time }. It is on a cable.
+   *[unknown] { $room } stopped answering at { $time }.
+  }
+# { $from } and { $to } are dates and times. { $length } is how long, for example 3 minutes 30 seconds.
+dropoff-back = { $link ->
+    [wifi] { $room } is back at { $to }. It was gone from { $from }, for { $length }. It is on Wi-Fi.
+    [cable] { $room } is back at { $to }. It was gone from { $from }, for { $length }. It is on a cable.
+   *[unknown] { $room } is back at { $to }. It was gone from { $from }, for { $length }.
+  }
+# { $version } is the sonostune version and { $system } the operating system.
+dropoff-intro = This summary was made by sonostune { $version } on { $system }. It has no account details, serial numbers, hardware ids or network addresses in it.
+dropoff-span = { $count ->
+    [one] Watched one speaker from { $from } to { $to } ({ $length }), asking every { $every } seconds:
+   *[other] Watched { $count } speakers from { $from } to { $to } ({ $length }), asking every { $every } seconds:
+  }
+dropoff-quiet = Every speaker answered the whole time.
+dropoff-gaps = { $count ->
+    [one] One speaker stopped answering once:
+   *[other] A speaker stopped answering { $count } times:
+  }
+dropoff-gap = { $link ->
+    [wifi] { $room }: gone from { $from } to { $to } ({ $length }), on Wi-Fi.
+    [cable] { $room }: gone from { $from } to { $to } ({ $length }), on a cable.
+   *[unknown] { $room }: gone from { $from } to { $to } ({ $length }).
+  }
+dropoff-gap-open = { $link ->
+    [wifi] { $room }: gone since { $from } and still not answering when the watch ended ({ $length }), on Wi-Fi.
+    [cable] { $room }: gone since { $from } and still not answering when the watch ended ({ $length }), on a cable.
+   *[unknown] { $room }: gone since { $from } and still not answering when the watch ended ({ $length }).
+  }
+# This computer went to sleep or was switched off for a while. { $from } and { $to } are dates and times.
+dropoff-pause = This computer was asleep or switched off from { $from } to { $to } ({ $length }). Nothing was watched then.
+# { $count } is how many missed answers in a row. { $every } is how many seconds between looks.
+dropoff-note = A speaker only counts as gone after it misses { $count } answers in a row, and the times are good to about { $every } seconds. Times are the clock on this computer.
+# { $count } is how many speakers. { $list } is their addresses with the last part hidden, for example 192.168.1.x.
+dropoff-not-watched = { $count ->
+    [one] One speaker answered the search but not our question, so it is not watched: { $list }. Run the watch again when it is back.
+   *[other] { $count } speakers answered the search but not our question, so they are not watched: { $list }. Run the watch again when they are back.
+  }
+# Added to a gap when this computer went to sleep in the middle of it.
+dropoff-gap-slept = (this computer slept during this gap)
+# Added when every watched speaker was gone at the same time.
+dropoff-together = Every speaker was gone at the same time. That points to this computer or the router, not to the speakers.
 
 ## Sharing a profile as a text (src/domain/share.rs, src/app/share.rs)
 

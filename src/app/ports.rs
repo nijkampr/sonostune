@@ -433,6 +433,10 @@ pub trait Survey: Send + Sync {
     /// How the speaker with id `unit` is set up with others, asked of the speaker at `address` (a control call).
     /// A speaker with UPnP switched off fails with `UpnpOff`.
     fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing>;
+    /// How the speaker at `address` is connected, when that can be told. Most of the time it can't be.
+    fn link(&self, _address: &str) -> crate::domain::dropoff::Link {
+        crate::domain::dropoff::Link::Unknown
+    }
 }
 
 /// Finding music servers on the network (a NAS, a media server app).
