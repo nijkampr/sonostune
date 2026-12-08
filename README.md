@@ -96,7 +96,7 @@ If nothing is found, check these:
 
 ### Try it without a speaker
 
-No speaker yet, or you want a screenshot? **Try it without a speaker** on the "nothing found" screen opens the window on a made-up one, and `sonostune --demo` does the same from the command line.
+No speaker yet, or you want a screenshot? **try it without a speaker** on the "nothing found" screen opens the window on a made-up one, and `sonostune --demo` does the same from the command line.
 
 - **Nothing leaves your computer.** The demo never searches the network and never sends anything. A real speaker is never touched.
 - **Nothing is saved.** Changes live in memory and are gone when you close the window or the command ends. Your settings folder stays as it is.
@@ -127,7 +127,7 @@ To leave the demo, close the window. Start sonostune again without `--demo` for 
 
 ### Check my system, and copy a report
 
-Not sure what is wrong? Run `sonostune check`, or choose **Check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
+Not sure what is wrong? Run `sonostune check`, or choose **check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
 
 - the room name, model and software version
 - how it is set up: a stereo pair, a sub, surround speakers, the rooms it plays together with (only what applies is shown)
@@ -140,7 +140,7 @@ When nothing is found, the report says what we tried: how many network connectio
 
 **Nothing changes and nothing plays.** The check only reads. It does not try playing a file from this computer, because that makes a sound on the speaker. The report says so.
 
-**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **Copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
+**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
 
 `sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
 
@@ -421,7 +421,7 @@ sonostune restore house.txt --yes   for scripts: no question
 - **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
 - **Anything from your account:** no tokens, no service details.
 
-**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **Back up** asks for a folder and **Put back** asks for the file, then shows the same list with **Put back** and **Cancel**.
+**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **back up** asks for a folder and **restore a backup** asks for the file, then shows the same list with **put back** and **cancel**.
 
 - **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
 - **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
@@ -621,7 +621,7 @@ sonostune resume --all           start again only what pause --all paused
 
 A group is paused once, through the room that leads it. Rooms playing the TV are left alone, because a TV can't be paused. The same goes for a room that plays a line-in. They are said in the answer, and that is not a failure. `pause --all` remembers which rooms it paused, together with a number made from the source, title, artist and album, in `paused.txt` in your settings folder. That is how a later run, even from another terminal or after a restart, knows what to start. `resume --all` starts a room only when it is still paused with the same music. A room you started, changed or grouped since is left alone and forgotten, so nothing starts that you did not mean to. A room that could not be reached is kept for the next try. A pause older than a day is not resumed. If a room could not be reached or refused, the command says which and ends with a failing exit code, so a script notices. `--all` looks at every room of the house, so it can't be combined with `--room`. `--json` has fields for what happened to each room (see [For scripts](#for-scripts-and-home-automation)).
 
-The window has **Pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **Resume what I paused** shows beside it, also when the rooms were paused from the command line.
+The window has **pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **resume what I paused** shows beside it, also when the rooms were paused from the command line.
 
 ### Announce something, and put the music back
 
@@ -722,18 +722,18 @@ sonostune fade in 10m --to 25    the same, up to volume 25
 
 The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in is for starting quietly: it sets the volume to 0, starts the music if it is stopped, and climbs to the volume you asked for, never past it. If music is already playing, a fade in climbs from the volume it has now, and only when you ask for a louder one with `--to`. Music that plays at that volume or louder is refused, with what to do. A fade never goes above the room's volume ceiling (see `sonostune ceiling`), also when it puts the volume back. A speaker that holds the volume below the one you asked for (a volume limit) ends the fade where it can.
 
-The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **Fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
+The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
 
 The volume ends up where you expect, however the fade ends:
 
 - **Nothing plays.** A fade out on paused or stopped music says so and changes nothing.
 - **Done.** A fade in stays at the volume you asked for. A fade out pauses the music and puts the volume back to what it was, so the next song is not silent. If the music will not pause, the volume stays at 0 and we say so, so a loud volume never meets music that is still playing.
-- **Stopped** (Ctrl-C, or **Stop the fade** in the window). The volume goes back to what it was before the fade. Stopping a fade out leaves the music playing, at the volume it had. Music that a fade in started is paused. A fade in on music that was already playing has nothing to go back to: the volume stays where the fade got to, and we say so.
+- **Stopped** (Ctrl-C, or **stop the fade** in the window). The volume goes back to what it was before the fade. Stopping a fade out leaves the music playing, at the volume it had. Music that a fade in started is paused. A fade in on music that was already playing has nothing to go back to: the volume stays where the fade got to, and we say so.
 - **Failed, or a bug.** Same as stopped. If the speaker does not answer, we say what the volume is and what to do.
 - **You turned the volume yourself.** Before it puts anything back, the fade checks the volume is the one it left. If you changed it, the fade stops, also when you press Ctrl-C after, and leaves it where you put it.
 - **Killed or a power cut.** The next start pauses music that the fade started, then puts the volume back, but only while it is still a volume the fade could have set. One you set since is left alone, and we say so. If the music will not pause, the volume stays where it is.
 
-In the window, the **Fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While music plays, the fade in choices are greyed out, with the reason on hover, because a fade in is for starting quietly. While a fade runs, the button changes to the time left and **Stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
+In the window, the **fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While music plays, the fade in choices are greyed out, with the reason on hover, because a fade in is for starting quietly. While a fade runs, the button changes to the time left and **stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
 
 ### Alarms
 
@@ -1019,7 +1019,7 @@ A rule with a time and no source (`any 21:00-23:00 Late`, or `any 22:00-07:00 +l
 - **Only the speaker you used last.** The rules go to the room the app remembers.
 - **Alarms & reminders.** The first clock rule asks for this access, and says why first. Without it the rules still run, but up to an hour late, and the screen says so.
 - **A profile that could not be put back** (the speaker was out of reach when the rule ended) is tried again every quarter of an hour for four hours, and the window puts it back when you open it. Taking a rule out while its profile is on puts the sound back at once.
-- **A rule that was missed is never applied late by itself.** If the speaker could not be reached at 21:00, or another sonostune had the room, the app keeps a note. The next time you open it, it lists what was missed, and you choose **Apply now** (only while that rule is still in charge) or **Skip**.
+- **A rule that was missed is never applied late by itself.** If the speaker could not be reached at 21:00, or another sonostune had the room, the app keeps a note. The next time you open it, it lists what was missed, and you choose **apply now** (only while that rule is still in charge) or **skip**.
 - **Rules for the TV or for music** need the app open, or a computer.
 
 ## Room tuning (experimental)

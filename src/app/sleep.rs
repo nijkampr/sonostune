@@ -101,7 +101,7 @@ pub fn set_fading(sp: &dyn Speaker, store: &dyn Store, after: Duration, length: 
     if sp.now_playing().is_ok_and(|n| n.state != Play::Playing) {
         return said(msg!("sleep-fade-nothing-playing", room = room.as_str()));
     }
-    let o = Opts { way: Way::Out, length, to: None };
+    let o = Opts { way: Way::Out, length, to: None, only_if_playing: false };
     match fade::fade(sp, store, &o, pace, log) {
         Ok(done) => {
             let mut said = done.said;

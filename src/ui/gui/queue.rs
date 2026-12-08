@@ -16,7 +16,7 @@ use std::thread;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
+use super::theme::{mono, mono_sized, primary, folded, toggle, ACCENT, MUTED, PAPER};
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
@@ -176,7 +176,9 @@ impl QueuePanel {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room)));
+        if !folded(ui, "queue", &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room))) {
+            return;
+        }
         if let Some(p) = &self.problem {
             ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
             if toggle(ui, &msg!("window-try-again"), false).clicked() {
