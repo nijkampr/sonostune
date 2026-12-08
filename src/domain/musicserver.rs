@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use crate::i18n::msg;
+
 /// A music server found on the network.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Server {
@@ -122,14 +124,7 @@ impl Server {
 
 /// What to tell when songs were left out because the server gave their addresses on another machine.
 pub fn elsewhere_note(n: usize, server: &Server) -> String {
-    format!(
-        "{n} {} left out: {} gave {} addresses on another machine, and we don't send those to the speaker. Check {}'s network or base address setting so it uses this address: {}.",
-        if n == 1 { "song was" } else { "songs were" },
-        server.name,
-        if n == 1 { "its song" } else { "song" },
-        server.name,
-        server.host()
-    )
+    msg!("musicserver-elsewhere", count = (n as i64), server = server.name.as_str(), host = server.host())
 }
 
 /// The shortest text for a time: 3:21, or 1:02:03.
@@ -165,7 +160,7 @@ pub fn step<'a>(children: &[Node], rest: &'a str) -> Result<(usize, &'a str), St
         return Ok((i, rest[cut..].trim_start_matches('/')));
     }
     let (first, after) = rest.split_once('/').unwrap_or((rest, ""));
-    let i = super::library::pick_index(children, Node::title, "item", first, "There is nothing here yet.".into(), "Run the same command without that last part to see what is here.".into())?;
+    let i = super::library::pick_index(children, Node::title, "item", first, msg!("pick-empty-here"), msg!("pick-see-back"))?;
     Ok((i, after))
 }
 

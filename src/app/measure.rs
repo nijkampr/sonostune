@@ -18,6 +18,7 @@ use crate::domain::note::{Job, Layout, Measure, Note};
 use crate::domain::now::clean_text;
 use crate::domain::player::source_label;
 use crate::domain::{Family, Setting, State, Trueplay, Value};
+use crate::i18n::{list_and, msg};
 use crate::R;
 
 pub const MIC_BLOCKED: &str = "We heard only silence from the microphone, so it is probably blocked. \
@@ -62,19 +63,21 @@ impl std::fmt::Display for NotPutBack {
 impl std::error::Error for NotPutBack {}
 
 /// The error when a measurement is stopped on purpose.
-pub const STOPPED: &str = "Stopped before the end, so nothing was saved. Measure again whenever you like.";
+pub fn stopped_text() -> String {
+    msg!("measure-stopped")
+}
 
 /// Odd values are refused here, before the speaker is touched: a number that isn't one would
 /// otherwise get through the comparisons below and panic later, with the volume already changed.
 fn check_opts(o: &Opts) -> Result<(), String> {
     if !(MIN_PAIRS..=MAX_PAIRS).contains(&o.pairs) {
-        return Err(format!("Measure {MIN_PAIRS} to {MAX_PAIRS} rounds of Trueplay on and off. The result compares the rounds with each other to know how far to trust it. Pick a number in that range, then try again."));
+        return Err(msg!("measure-bad-pairs", min = (MIN_PAIRS as i64), max = (MAX_PAIRS as i64)));
     }
     if !(MIN_SECS..=MAX_SECS).contains(&o.secs) {
-        return Err(format!("Each pass has to last {MIN_SECS:.0} to {MAX_SECS:.0} seconds to be measured reliably. Pick a time in that range, then try again."));
+        return Err(msg!("measure-bad-secs", min = format!("{MIN_SECS:.0}"), max = format!("{MAX_SECS:.0}")));
     }
     if !(0.0..=MAX_SECS).contains(&o.settle) || !(0.0..=MAX_SECS).contains(&o.lead) {
-        return Err(format!("The waiting times have to be numbers from 0 to {MAX_SECS:.0} seconds. Pick values in that range, then try again."));
+        return Err(msg!("measure-bad-waits", max = format!("{MAX_SECS:.0}")));
     }
     Ok(())
 }
@@ -91,12 +94,7 @@ pub struct Blocked {
 
 /// The noise would play in every room of the group, so we don't start.
 fn grouped_why(room: &str, mates: &[String]) -> String {
-    let names = match mates {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    };
-    format!("{room} is grouped with {names}. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.")
+    msg!("measure-grouped", room = room, names = list_and(mates))
 }
 
 /// Don't play noise over something someone is listening to, or measure
@@ -109,24 +107,21 @@ pub fn preflight(st: &State, room: &str, force: bool, ungroup: bool) -> Result<(
         return Err(Blocked { why: grouped_why(room, &st.grouped_with), can_force: false, can_ungroup: true });
     }
     if st.trueplay == Trueplay::NotTuned {
-        return hard(crate::domain::setting::NOT_TUNED);
+        return hard(&crate::domain::setting::not_tuned());
     }
     if st.mute {
-        return hard("The speaker is muted. Unmute it, then try again.");
+        return hard(&msg!("measure-muted"));
     }
     if force {
         return Ok(());
     }
     if st.caps.tv && !matches!(st.format.family(), Family::Silent) {
-        let why = format!(
-            "The TV is sending sound ({}). Turn the TV off or pause it, so we only measure our test noise.",
-            st.format.name()
-        );
+        let why = msg!("measure-tv-sending", format = st.format.name());
         return Err(Blocked { why, can_force: true, can_ungroup: false });
     }
-    let tv_idle = st.now == "TV" || st.now.is_empty();
+    let tv_idle = st.now_is_tv || st.now.is_empty();
     if st.transport == "PLAYING" && !tv_idle {
-        return Err(Blocked { why: format!("Something is playing ({}). Pause it, then try again.", st.now), can_force: true, can_ungroup: false });
+        return Err(Blocked { why: msg!("measure-playing", now = st.now.as_str()), can_force: true, can_ungroup: false });
     }
     Ok(())
 }
@@ -152,7 +147,7 @@ pub fn measure(
     match recover::recover_locked(sp, notes) {
         Recovery::Nothing | Recovery::Done(None) => {}
         Recovery::Done(Some(said)) => log(&said),
-        Recovery::Pending(said) => return Err(format!("{said} Sort that out first, then measure again.").into()),
+        Recovery::Pending(said) => return Err(msg!("measure-pending", said = said).into()),
     }
     let before = sp.read()?;
     let room = &sp.player().room;
@@ -165,7 +160,7 @@ pub fn measure(
         Err(e) => {
             // the sentence for the person stays plain; the cause goes to the log
             log(&format!("couldn't ask which rooms {room} is grouped with: {e}"));
-            return Err(format!("Couldn't check whether {room} is grouped with other rooms. Check the network, then try again.").into());
+            return Err(msg!("measure-cant-check-group", room = room.as_str()).into());
         }
     };
     // Written before the first change, taken away once everything is back. If this process is killed in
@@ -199,13 +194,13 @@ pub fn measure(
     if let Some(l) = &layout {
         log(&format!("taking {room} out of its group for the measurement"));
         let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| regroup::take_out(sp)))
-            .unwrap_or_else(|_| Err("sonostune hit an internal error while taking the room out of its group".into()));
+            .unwrap_or_else(|_| Err(msg!("measure-internal-group").into()));
         if let Err(e) = left {
             // it may have left after all: look, and put it back if so. Nothing else was touched.
             let now = match put_group_back(sp, l) {
                 Ok(_) => {
                     let _ = notes.clear_note(&uuid);
-                    format!("{room} is in its group.")
+                    msg!("measure-in-group", room = room.as_str())
                 }
                 Err(by_hand) => by_hand,
             };
@@ -224,7 +219,7 @@ pub fn measure(
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run(sp, host, open_mic, &before, o, cancel, log)
     }))
-    .unwrap_or_else(|_| Err("sonostune hit an internal error during the measurement".into()));
+    .unwrap_or_else(|_| Err(msg!("measure-internal").into()));
 
     // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
@@ -244,10 +239,10 @@ pub fn measure(
     let mut problems: Vec<String> = Vec::new();
     let source = if let Err(e) = set {
         // the cause is for the log; the person gets plain words
-        problems.push(format!("The speaker is not back on {label}. Switch it back in the Sonos app."));
+        problems.push(msg!("measure-not-back-source", label = label.as_str()));
         format!("NOT restored ({e}): {fix}")
     } else if stuck {
-        problems.push(format!("The speaker is still on the test noise. Switch it back to {label} in the Sonos app."));
+        problems.push(msg!("measure-still-noise", label = label.as_str()));
         format!("NOT restored (still on {}): {fix}", clean_text(&source_label(&now)))
     } else if now.is_empty() {
         format!("{label} (unverified: couldn't read it back)")
@@ -255,18 +250,18 @@ pub fn measure(
         label.clone()
     };
     let after = sp.read().ok();
-    let mut check = |name: &str, want: String, got: Option<String>, what: &str| match got {
+    let mut check = |name: &str, want: String, got: Option<String>, differs: &dyn Fn(&str, &str) -> String| match got {
         Some(g) if g == want => format!("{name} {want}"),
         Some(g) => {
-            problems.push(format!("{what} is {g}, and it was {want}. Set it back to {want}."));
+            problems.push(differs(&g, &want));
             format!("{name} NOT restored (is {g}, was {want})")
         }
         None => format!("{name} unverified (couldn't read the speaker)"),
     };
-    let tp = check("trueplay", before.trueplay.word().into(), after.as_ref().map(|a| a.trueplay.word().into()), "Trueplay");
-    let vol = check("volume", before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()), "The volume");
+    let tp = check("trueplay", before.trueplay.word().into(), after.as_ref().map(|a| a.trueplay.word().into()), &|got, want| msg!("measure-trueplay-differs", got = got, want = want));
+    let vol = check("volume", before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()), &|got, want| msg!("measure-volume-differs", got = got, want = want));
     if after.is_none() {
-        problems.push("We couldn't read the speaker afterwards, so we can't tell if the volume and Trueplay are back. Check them in the Sonos app.".into());
+        problems.push(msg!("measure-cant-read-after"));
     }
     // the group last: joining takes on what the other room plays, so nothing after it may touch this room
     let group = layout.as_ref().map(|l| put_group_back(sp, l));
@@ -293,17 +288,25 @@ pub fn measure(
     }
     // something is not back: say what, with the way to fix it, and keep the result
     let problems_empty = problems.is_empty();
-    let head = if problems_empty { "the group is not back" } else { "the speaker is not back the way it was" };
     let fixes = problems.into_iter().chain(by_hand).collect::<Vec<_>>().join(" ");
     Err(Box::new(match res {
         Ok(mut c) => {
             c.file = store.save_curve(&c).ok();
-            let done = if c.file.is_some() { "The measurement is saved" } else { "The measurement is done" };
-            NotPutBack { said: format!("{done}, but {head}. {fixes}"), curve: Some(c) }
+            let said = match (c.file.is_some(), problems_empty) {
+                (true, true) => msg!("measure-saved-group", fixes = fixes),
+                (true, false) => msg!("measure-saved-speaker", fixes = fixes),
+                (false, true) => msg!("measure-done-group", fixes = fixes),
+                (false, false) => msg!("measure-done-speaker", fixes = fixes),
+            };
+            NotPutBack { said, curve: Some(c) }
         }
         // only the group: the sentence stays as it was (what failed, then how to join again)
-        Err(e) if problems_empty => NotPutBack { said: format!("{}. {fixes}", e.to_string().trim_end_matches('.')), curve: None },
-        Err(e) => NotPutBack { said: format!("{}. Also, {head}. {fixes}", e.to_string().trim_end_matches('.')), curve: None },
+        Err(e) => {
+            let why = e.to_string();
+            let why = why.trim_end_matches('.');
+            let said = if problems_empty { msg!("measure-only-group", why = why, fixes = fixes) } else { msg!("measure-also-speaker", why = why, fixes = fixes) };
+            NotPutBack { said, curve: None }
+        }
     }))
 }
 
@@ -341,7 +344,7 @@ fn run(
 ) -> R<Curve> {
     let stopped = || -> R<()> {
         if cancel.load(Ordering::SeqCst) {
-            Err(STOPPED.into())
+            Err(stopped_text().into())
         } else {
             Ok(())
         }
@@ -369,7 +372,7 @@ fn run(
     let served = host.serve_bytes("pink.wav", wav, &sp.player().address)?;
     sp.play_url(served.url(), "sonostune test noise")?;
     if !wait_playing(sp, Duration::from_secs(8)) {
-        return Err("The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.".into());
+        return Err(msg!("measure-no-start").into());
     }
     nap(o.lead, cancel);
 
@@ -460,7 +463,7 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert_eq!(e.to_string(), STOPPED);
+        assert_eq!(e.to_string(), stopped_text());
         let st = sp.state();
         assert_eq!((st.volume, st.trueplay), (30, Trueplay::On));
         assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri(), "back on the TV input");
@@ -560,7 +563,7 @@ mod tests {
         assert!(preflight(&tv_on, room, true, false).is_ok());
         let music = State { transport: "PLAYING".into(), now: "Some Artist · Some Song".into(), ..ok.clone() };
         assert!(preflight(&music, room, false, false).unwrap_err().why.contains("Some Song"));
-        let tv_idle = State { transport: "PLAYING".into(), now: "TV".into(), ..ok };
+        let tv_idle = State { transport: "PLAYING".into(), now: "TV".into(), now_is_tv: true, ..ok };
         assert!(preflight(&tv_idle, room, false, false).is_ok());
     }
 
@@ -798,7 +801,7 @@ mod tests {
     fn the_group_comes_back_when_the_measurement_is_stopped() {
         let (sp, host) = (follower(), FakeHost::default());
         let (r, _, store) = run_grouped(&sp, &host, &mut mic, true);
-        assert_eq!(r.unwrap_err().to_string(), STOPPED);
+        assert_eq!(r.unwrap_err().to_string(), stopped_text());
         assert_follower_back(&sp);
         assert_eq!(store.curve_count(), 0);
     }
@@ -1129,7 +1132,7 @@ mod tests {
 
     #[test]
     fn the_messages_for_a_failed_start_say_what_to_do() {
-        for text in [STOPPED, SHORT_QUIET, TOO_QUIET, MIC_BLOCKED] {
+        for text in [stopped_text().as_str(), SHORT_QUIET, TOO_QUIET, MIC_BLOCKED] {
             assert!(text.to_lowercase().contains("again") || text.contains("Measure again"), "{text}");
         }
     }

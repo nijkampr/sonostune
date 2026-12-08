@@ -983,7 +983,7 @@ impl Session {
             let tuned = self.mirror.trueplay != Trueplay::NotTuned;
             let on = self.mirror.trueplay == Trueplay::On;
             let r = ui.add_enabled_ui(tuned, |ui| toggle(ui, &msg!("window-mode-trueplay"), on)).inner;
-            let r = r.on_hover_text(if tuned { msg!("window-mode-trueplay-tip") } else { crate::domain::setting::NOT_TUNED.to_string() });
+            let r = r.on_hover_text(if tuned { msg!("window-mode-trueplay-tip") } else { crate::domain::setting::not_tuned() });
             if r.clicked() {
                 self.mirror.trueplay = if on { Trueplay::Off } else { Trueplay::On };
                 self.edit(Setting::Trueplay, Value::On(!on));
@@ -1009,7 +1009,7 @@ impl Session {
         let mut apply = None;
         ui.horizontal_wrapped(|ui| {
             for name in profile::BUILT_IN {
-                if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or("")).clicked() {
+                if toggle(ui, name, false).on_hover_text(profile::about(name).unwrap_or_default()).clicked() {
                     apply = Some(name.to_string());
                 }
             }

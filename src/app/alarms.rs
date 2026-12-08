@@ -7,15 +7,21 @@ use super::ports::{AlarmClock, SaidNo};
 use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
+use crate::i18n::msg;
 use crate::R;
 
 /// What a person is told when the speaker answers no to the list.
-pub const CANT_LIST: &str = "The speaker couldn't say what alarms it has. Check the Sonos app, then try again.";
+pub fn cant_list() -> String {
+    msg!("alarm-cant-list")
+}
 /// What a person is told when the speaker answers no to a change.
-pub const CANT_CHANGE: &str = "The speaker said no to that alarm change. Check the Sonos app, then try again.";
-const WIFI: &str = "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.";
+pub fn cant_change() -> String {
+    msg!("alarm-cant-change")
+}
 /// Said for an alarm in a room we can't name (switched off, or not on the network right now).
-pub const OTHER_ROOM: &str = "another room";
+pub fn other_room() -> String {
+    msg!("alarm-other-room")
+}
 
 /// One alarm, and where it rings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,9 +35,13 @@ impl Row {
     /// "07:00, Mon to Fri, the Sonos chime at volume 25", then the room when it isn't this one.
     pub fn summary(&self) -> String {
         let a = &self.alarm;
-        let volume = a.volume_percent().map(|v| format!(" at volume {v}")).unwrap_or_default();
-        let room = self.room.as_ref().map(|r| format!(", in {r}")).unwrap_or_default();
-        format!("{}, {}, {}{volume}{room}", a.time_words(), a.days().words(), a.plays())
+        let (time, days, plays) = (a.time_words(), a.days().words(), a.plays());
+        match (a.volume_percent(), self.room.as_deref()) {
+            (None, None) => msg!("alarm-summary", time = time, days = days, plays = plays),
+            (Some(v), None) => msg!("alarm-summary-volume", time = time, days = days, plays = plays, level = (v as i64)),
+            (None, Some(room)) => msg!("alarm-summary-room", time = time, days = days, plays = plays, room = room),
+            (Some(v), Some(room)) => msg!("alarm-summary-volume-room", time = time, days = days, plays = plays, level = (v as i64), room = room),
+        }
     }
 }
 
@@ -53,7 +63,7 @@ pub fn list(ac: &dyn AlarmClock, me: &Player) -> R<Listing> {
         .map(|alarm| {
             let room = (alarm.room_uuid != me.uuid).then(|| match rooms.iter().find(|p| p.uuid == alarm.room_uuid) {
                 Some(p) if !clean_text(&p.room).is_empty() => clean_text(&p.room),
-                _ => OTHER_ROOM.into(),
+                _ => other_room(),
             });
             Row { alarm, room }
         })
@@ -67,30 +77,32 @@ pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence,
     let mut alarm = Alarm::new(time, days, &me.uuid, volume);
     alarm.id = ac.create(&alarm).map_err(|e| next_step(e))?;
     let row = Row { alarm, room: Some(clean_text(&me.room)) };
-    let once = if *days == Recurrence::Once { " It rings once. Add --days daily or --days mon,wed to repeat it." } else { "" };
-    let stop = " It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.";
-    Ok(match row.alarm.id.as_str() {
-        "" => format!("added an alarm: {}. It is on.{stop}{once}", row.summary()),
-        id => format!("added alarm {id}: {}. It is on.{stop}{once}", row.summary()),
-    })
+    let mut said = vec![match row.alarm.id.as_str() {
+        "" => msg!("alarm-added-no-id", summary = row.summary()),
+        id => msg!("alarm-added", id = id, summary = row.summary()),
+    }];
+    said.push(msg!("alarm-stop-hint"));
+    if *days == Recurrence::Once {
+        said.push(msg!("alarm-once-hint"));
+    }
+    Ok(said.join(" "))
 }
 
 /// Turn an alarm on or off and leave everything else about it as it was.
 pub fn set_enabled(ac: &dyn AlarmClock, id: &str, on: bool) -> R<String> {
     let a = find(ac, id)?;
-    let word = if on { "on" } else { "off" };
-    let name = format!("alarm {} ({}, {})", a.id, a.time_words(), a.days().words());
+    let key = if on { "is-on" } else { "is-off" };
     if a.enabled == on {
-        return Ok(format!("{name} is already {word}."));
+        return Ok(msg!("alarm-already", on = key, id = a.id.as_str(), time = a.time_words(), days = a.days().words()));
     }
     ac.update(&a.with_enabled(on)).map_err(|e| next_step(e))?;
-    Ok(format!("{name} is now {word}."))
+    Ok(msg!("alarm-now", on = key, id = a.id.as_str(), time = a.time_words(), days = a.days().words()))
 }
 
 pub fn remove(ac: &dyn AlarmClock, id: &str) -> R<String> {
     let a = find(ac, id)?;
     ac.destroy(&a.id).map_err(|e| next_step(e))?;
-    Ok(format!("removed alarm {} ({}, {})", a.id, a.time_words(), a.days().words()))
+    Ok(msg!("alarm-removed", id = a.id.as_str(), time = a.time_words(), days = a.days().words()))
 }
 
 /// The alarm with this number, as the speaker has it now.
@@ -98,7 +110,7 @@ fn find(ac: &dyn AlarmClock, id: &str) -> R<Alarm> {
     let id = id.trim();
     let found = ac.alarms().map_err(|e| next_step(e))?;
     found.alarms.into_iter().find(|a| !id.is_empty() && a.id == id).ok_or_else(|| {
-        format!("There is no alarm {}. Run sonostune alarm list to see the alarms.", clean_text(id)).into()
+        msg!("alarm-none", id = clean_text(id)).into()
     })
 }
 
@@ -107,7 +119,7 @@ fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
     if e.downcast_ref::<SaidNo>().is_some() {
         return e;
     }
-    WIFI.into()
+    msg!("speaker-no-wifi").into()
 }
 
 #[cfg(test)]
@@ -242,14 +254,14 @@ mod tests {
         let sp = FakeSpeaker::new();
         sp.put_alarm(other("14", "07:00:00", "RINCON_FAKE01400"));
         sp.refuse_alarm_changes(true);
-        assert_eq!(add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20).unwrap_err().to_string(), CANT_CHANGE);
-        assert_eq!(set_enabled(&sp, "14", false).unwrap_err().to_string(), CANT_CHANGE);
-        assert_eq!(remove(&sp, "14").unwrap_err().to_string(), CANT_CHANGE);
+        assert_eq!(add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20).unwrap_err().to_string(), cant_change());
+        assert_eq!(set_enabled(&sp, "14", false).unwrap_err().to_string(), cant_change());
+        assert_eq!(remove(&sp, "14").unwrap_err().to_string(), cant_change());
         sp.refuse_alarm_changes(false);
         sp.refuse_alarms(true);
-        assert_eq!(list(&sp, sp.player()).unwrap_err().to_string(), CANT_LIST);
-        assert_eq!(set_enabled(&sp, "14", false).unwrap_err().to_string(), CANT_LIST, "it can't even be looked up");
-        assert!(CANT_CHANGE.contains("Sonos app") && CANT_LIST.contains("Sonos app"));
+        assert_eq!(list(&sp, sp.player()).unwrap_err().to_string(), cant_list());
+        assert_eq!(set_enabled(&sp, "14", false).unwrap_err().to_string(), cant_list(), "it can't even be looked up");
+        assert!(cant_change().contains("Sonos app") && cant_list().contains("Sonos app"));
         sp.refuse_alarms(false);
         assert_eq!(sp.stored_alarms().len(), 1);
         assert!(sp.stored_alarms()[0].enabled);
@@ -266,7 +278,7 @@ mod tests {
             set_enabled(&sp, "14", false).unwrap_err(),
             remove(&sp, "14").unwrap_err(),
         ] {
-            assert_eq!(e.to_string(), WIFI);
+            assert_eq!(e.to_string(), msg!("speaker-no-wifi"));
         }
         assert_eq!(sp.stored_alarms().len(), 1);
     }

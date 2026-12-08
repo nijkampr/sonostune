@@ -33,15 +33,7 @@ pub fn headline(n: &NowPlaying) -> String {
     if !n.title.is_empty() {
         return n.title.clone();
     }
-    match &n.source {
-        Source::Tv => "TV".into(),
-        Source::LineIn => "Line-in".into(),
-        other => {
-            let w = other.word();
-            let mut cs = w.chars();
-            cs.next().map(|f| f.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default()
-        }
-    }
+    crate::i18n::msg!("source-headline", source = n.source.key())
 }
 
 /// The second line: artist and album, whichever the speaker gave.

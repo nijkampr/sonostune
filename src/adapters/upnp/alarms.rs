@@ -5,7 +5,7 @@ use super::discovery::rooms;
 use super::http::{soap, SoapError, ALARM};
 use super::speaker::UpnpSpeaker;
 use super::xml::{attr, escape, tag};
-use crate::app::alarms::{CANT_CHANGE, CANT_LIST};
+use crate::app::alarms::{cant_change, cant_list};
 use crate::app::ports::{AlarmClock, SaidNo, Speaker};
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::Player;
@@ -118,7 +118,7 @@ fn said_no(e: Box<dyn std::error::Error + Send + Sync>, words: &str) -> Box<dyn 
 
 impl AlarmClock for UpnpSpeaker {
     fn alarms(&self) -> R<AlarmList> {
-        let reply = soap(&self.player().address, ALARM, "ListAlarms", "").map_err(|e| said_no(e, CANT_LIST))?;
+        let reply = soap(&self.player().address, ALARM, "ListAlarms", "").map_err(|e| said_no(e, &cant_list()))?;
         parse_list(&reply)
     }
 
@@ -127,16 +127,16 @@ impl AlarmClock for UpnpSpeaker {
     }
 
     fn create(&self, alarm: &Alarm) -> R<String> {
-        let reply = soap(&self.player().address, ALARM, "CreateAlarm", &args(&Alarm { id: String::new(), ..alarm.clone() })).map_err(|e| said_no(e, CANT_CHANGE))?;
+        let reply = soap(&self.player().address, ALARM, "CreateAlarm", &args(&Alarm { id: String::new(), ..alarm.clone() })).map_err(|e| said_no(e, &cant_change()))?;
         Ok(tag(&reply, "AssignedID").map(|i| i.trim().to_string()).unwrap_or_default())
     }
 
     fn update(&self, alarm: &Alarm) -> R<()> {
-        soap(&self.player().address, ALARM, "UpdateAlarm", &args(alarm)).map(|_| ()).map_err(|e| said_no(e, CANT_CHANGE))
+        soap(&self.player().address, ALARM, "UpdateAlarm", &args(alarm)).map(|_| ()).map_err(|e| said_no(e, &cant_change()))
     }
 
     fn destroy(&self, id: &str) -> R<()> {
-        soap(&self.player().address, ALARM, "DestroyAlarm", &format!("<ID>{}</ID>", escape(id))).map(|_| ()).map_err(|e| said_no(e, CANT_CHANGE))
+        soap(&self.player().address, ALARM, "DestroyAlarm", &format!("<ID>{}</ID>", escape(id))).map(|_| ()).map_err(|e| said_no(e, &cant_change()))
     }
 }
 

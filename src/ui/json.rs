@@ -525,7 +525,7 @@ pub fn queue(s: &Snapshot) -> String {
 struct Profile {
     name: String,
     saved: bool,
-    about: Option<&'static str>,
+    about: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -586,7 +586,7 @@ struct RuleItem {
     between: Option<String>,
     profile: String,
     description: String,
-    never_fires: Option<&'static str>,
+    never_fires: Option<String>,
 }
 
 #[derive(Serialize)]

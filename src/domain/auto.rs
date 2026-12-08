@@ -3,6 +3,7 @@
 //! choice of which rule fits. What to do about it lives in app/auto.rs.
 
 use super::now::Source;
+use crate::i18n::msg;
 use super::profile::{check_name, BUILT_IN};
 use super::state::Capabilities;
 
@@ -36,7 +37,7 @@ impl Trigger {
             "music" => Ok(Trigger::Music),
             "line-in" | "linein" => Ok(Trigger::LineIn),
             "any" => Ok(Trigger::Any),
-            _ => Err(format!("'{s}' isn't something a rule can listen to. Use tv, music, line-in or any.")),
+            _ => Err(msg!("rule-trigger-unknown", text = s)),
         }
     }
 }
@@ -51,11 +52,11 @@ pub struct Window {
 
 impl Window {
     pub fn parse(s: &str) -> Result<Window, String> {
-        let bad = || format!("Couldn't read the times '{s}'. Write the start and the end in 24-hour time, like 22:00-07:00.");
+        let bad = || msg!("rule-times-unreadable", text = s);
         let (a, b) = s.trim().split_once('-').ok_or_else(bad)?;
         let (from, to) = (clock(a).ok_or_else(bad)?, clock(b).ok_or_else(bad)?);
         if from == to {
-            return Err(format!("The start and the end of '{s}' are the same time, so the rule would never or always apply. Pick two different times."));
+            return Err(msg!("rule-times-same", text = s));
         }
         Ok(Window { from, to })
     }
@@ -72,9 +73,10 @@ impl Window {
         format!("{:02}:{:02}-{:02}:{:02}", self.from / 60, self.from % 60, self.to / 60, self.to % 60)
     }
 
-    fn words(self) -> String {
+    /// The two times, as the window text writes them.
+    fn ends(self) -> (String, String) {
         let t = self.text();
-        format!("between {} and {}", &t[..5], &t[6..])
+        (t[..5].to_string(), t[6..].to_string())
     }
 }
 
@@ -117,7 +119,7 @@ pub struct Input<'a> {
 impl Rule {
     /// "tv 22:00-07:00 Late", or "any Film": what the rules file and the command line both use.
     pub fn parse(words: &[&str]) -> Result<Rule, String> {
-        let (first, rest) = words.split_first().ok_or("A rule needs a source and a profile, like: tv 22:00-07:00 Late")?;
+        let (first, rest) = words.split_first().ok_or_else(|| msg!("rule-needs-source"))?;
         let trigger = Trigger::parse(first)?;
         let (window, name) = match rest.split_first() {
             // a profile name never holds a colon, so a word with one is the time window
@@ -126,7 +128,7 @@ impl Rule {
         };
         let profile = name.join(" ");
         if profile.is_empty() {
-            return Err("This rule has no profile. Add the name of one, like: tv 22:00-07:00 Late (sonostune profiles lists them).".into());
+            return Err(msg!("rule-needs-profile"));
         }
         if !BUILT_IN.contains(&profile.to_lowercase().as_str()) {
             check_name(&profile)?;
@@ -155,13 +157,13 @@ impl Rule {
     }
 
     /// Why the rule can't fire on this speaker, in words.
-    pub fn not_applicable(&self, caps: &Capabilities) -> Option<&'static str> {
+    pub fn not_applicable(&self, caps: &Capabilities) -> Option<String> {
         if self.applies(caps) {
             None
         } else if self.trigger == Trigger::Tv {
-            Some("this speaker has no TV input")
+            Some(msg!("rule-no-tv"))
         } else {
-            Some("this speaker has no line-in")
+            Some(msg!("rule-no-line-in"))
         }
     }
 
@@ -177,34 +179,19 @@ impl Rule {
 
     /// The rule in a sentence.
     pub fn says(&self) -> String {
-        let what = match self.trigger {
-            Trigger::Tv => Some("the TV is on"),
-            Trigger::Music => Some("music is playing"),
-            Trigger::LineIn => Some("the line-in is playing"),
-            Trigger::Any => None,
-        };
-        let when = match (what, self.window) {
-            (Some(w), Some(t)) => format!("when {w}, {}", t.words()),
-            (Some(w), None) => format!("when {w}"),
-            (None, Some(t)) => t.words(),
-            (None, None) => "always".into(),
-        };
-        format!("{when}, use {}", self.profile)
+        let trigger = self.trigger.word();
+        match self.window.map(Window::ends) {
+            Some((from, to)) => msg!("rule-says-window", trigger = trigger, from = from, to = to, profile = self.profile.as_str()),
+            None => msg!("rule-says", trigger = trigger, profile = self.profile.as_str()),
+        }
     }
 
     /// Why this rule is in charge now, for "switched to ... because ...".
     pub fn because(&self) -> String {
-        let what = match self.trigger {
-            Trigger::Tv => "the TV is on",
-            Trigger::Music => "music is playing",
-            Trigger::LineIn => "the line-in is playing",
-            Trigger::Any => "",
-        };
-        match (what, self.window) {
-            ("", None) => "a rule for any time says so".into(),
-            ("", Some(t)) => format!("it is {}", t.words()),
-            (w, None) => w.into(),
-            (w, Some(t)) => format!("{w}, {}", t.words()),
+        let trigger = self.trigger.word();
+        match self.window.map(Window::ends) {
+            Some((from, to)) => msg!("rule-because-window", trigger = trigger, from = from, to = to),
+            None => msg!("rule-because", trigger = trigger),
         }
     }
 }
@@ -379,8 +366,8 @@ mod tests {
         let no_tv = Capabilities { tv: false, ..Capabilities::default() };
         let no_line = Capabilities { line_in: false, ..Capabilities::default() };
         let (tv, line, any) = (rule("tv late"), rule("line-in late"), rule("any film"));
-        assert_eq!(tv.not_applicable(&no_tv), Some("this speaker has no TV input"));
-        assert_eq!(line.not_applicable(&no_line), Some("this speaker has no line-in"));
+        assert_eq!(tv.not_applicable(&no_tv), Some("this speaker has no TV input".to_string()));
+        assert_eq!(line.not_applicable(&no_line), Some("this speaker has no line-in".to_string()));
         assert_eq!(tv.not_applicable(&no_line), None);
         assert_eq!(any.not_applicable(&no_tv), None);
         // the TV rule is skipped, so the one after it still gets its turn

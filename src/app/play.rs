@@ -4,20 +4,23 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::ports::{MediaHost, Served, Speaker};
+use crate::i18n::msg;
 use crate::R;
 
 /// What to say when the speaker doesn't fetch the file we serve: most often a firewall on this computer.
-pub const FIREWALL_HINT: &str = "The speaker hasn't asked for the file. A firewall on this computer may be blocking it. On a Mac, allow sonostune in System Settings > Network > Firewall. On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall. Then try again.";
+pub fn firewall_text() -> String {
+    msg!("play-firewall")
+}
 
 /// How long to wait for the speaker's first request before we say something.
 pub const FETCH_WAIT: Duration = Duration::from_secs(6);
 
 /// Wait up to `wait` for the speaker to ask for what we serve. None once it has; the firewall hint when it hasn't.
-pub fn firewall_hint(served: &dyn Served, wait: Duration) -> Option<&'static str> {
+pub fn firewall_hint(served: &dyn Served, wait: Duration) -> Option<String> {
     let end = Instant::now() + wait;
     while served.first_fetch_ms() == 0 {
         if Instant::now() >= end {
-            return Some(FIREWALL_HINT);
+            return Some(firewall_text());
         }
         std::thread::sleep(Duration::from_millis(40));
     }
@@ -39,7 +42,7 @@ pub type Refused = (Option<String>, Box<dyn std::error::Error + Send + Sync>);
 /// reached the speaker.
 pub fn play_file_keeping_url(sp: &dyn Speaker, host: &dyn MediaHost, file: &Path) -> Result<Box<dyn Served>, Refused> {
     if !file.is_file() {
-        return Err((None, format!("can't find the file {}. Check the spelling, or drag the file into the terminal window to paste its full path.", file.display()).into()));
+        return Err((None, msg!("play-no-file", file = file.display().to_string()).into()));
     }
     let served = host.serve_file(file, &sp.player().address).map_err(|e| (None, e))?;
     let title = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());

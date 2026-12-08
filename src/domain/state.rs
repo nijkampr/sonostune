@@ -62,6 +62,8 @@ pub struct State {
     pub transport: String,
     /// What's playing, as a person would say it.
     pub now: String,
+    /// What plays is the TV input and nothing named it: the program reads this, never the words of `now`.
+    pub now_is_tv: bool,
     pub caps: Capabilities,
     /// The names of the other rooms in this room's Sonos group. Empty when
     /// the room is on its own, or when the layout didn't say.

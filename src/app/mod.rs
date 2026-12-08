@@ -34,3 +34,5 @@ pub mod regroup;
 
 #[cfg(test)]
 pub(crate) mod fakes;
+#[cfg(test)]
+mod language_tests;

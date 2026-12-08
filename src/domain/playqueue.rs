@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use super::now::clock;
+use crate::i18n::msg;
 use super::tracklist::TrackInfo;
 
 /// A block of tracks, first to last, both counted from 1.
@@ -21,9 +22,9 @@ impl Block {
 }
 
 fn number(text: &str) -> Result<usize, String> {
-    let n: usize = text.trim().parse().map_err(|_| format!("Couldn't read \"{}\" as a track number. Use a number like 3. Run sonostune queue to see the numbers.", text.trim()))?;
+    let n: usize = text.trim().parse().map_err(|_| msg!("track-unreadable", text = text.trim()))?;
     if n == 0 {
-        return Err("Track numbers start at 1. Run sonostune queue to see the numbers.".into());
+        return Err(msg!("track-zero"));
     }
     Ok(n)
 }
@@ -41,7 +42,7 @@ pub fn parse_block(text: &str) -> Result<Block, String> {
     };
     let (first, last) = (number(a)?, number(b)?);
     if last < first {
-        return Err(format!("Write the range from the smaller number to the larger one, like {last}-{first}."));
+        return Err(msg!("track-range-order", last = (last as i64), first = (first as i64)));
     }
     Ok(Block { first, last })
 }
@@ -51,7 +52,7 @@ pub fn parse_move(words: &[String]) -> Result<(usize, usize), String> {
     let (from, to) = match words {
         [a, b] => (a, b),
         [a, w, b] if w.eq_ignore_ascii_case("to") => (a, b),
-        _ => return Err("Say which track goes where, like: sonostune queue move 5 to 2".into()),
+        _ => return Err(msg!("track-move-how")),
     };
     Ok((number(from)?, number(to)?))
 }
@@ -71,7 +72,7 @@ pub fn insert_before(from: usize, to: usize) -> Option<usize> {
 /// How a track shows in a list: "Artist - Title", or the title alone.
 pub fn label(t: &TrackInfo) -> String {
     match (t.artist.is_empty(), t.title.is_empty()) {
-        (_, true) => "(no title)".into(),
+        (_, true) => msg!("track-no-title"),
         (true, false) => t.title.clone(),
         (false, false) => format!("{} - {}", t.artist, t.title),
     }
@@ -84,7 +85,7 @@ pub fn length(t: &TrackInfo) -> String {
 
 /// "3 tracks", "1 track".
 pub fn tracks(n: usize) -> String {
-    format!("{n} {}", if n == 1 { "track" } else { "tracks" })
+    msg!("track-count", count = (n as i64))
 }
 
 #[cfg(test)]

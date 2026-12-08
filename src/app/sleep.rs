@@ -5,10 +5,13 @@ use std::time::Duration;
 use super::ports::{SaidNo, Speaker};
 use crate::domain::now::clean_text;
 use crate::domain::sleep;
+use crate::i18n::msg;
 use crate::R;
 
 /// What a person is told when the speaker answers no to the timer.
-pub const REFUSED: &str = "The speaker can't set a sleep timer for what is playing now. Use the Sonos app instead.";
+pub fn refused() -> String {
+    msg!("sleep-refused")
+}
 /// The speaker answered no to a sleep timer. Its own type, so callers tell it
 /// from other refusals without comparing text.
 #[derive(Debug)]
@@ -16,22 +19,24 @@ pub struct SleepRefused;
 
 impl std::fmt::Display for SleepRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(REFUSED)
+        f.write_str(&refused())
     }
 }
 
 impl std::error::Error for SleepRefused {}
 
 /// What a person is told when the speaker answers no to the question.
-pub const CANT_SAY: &str = "The speaker couldn't say if a sleep timer is set. Check the Sonos app, then try again.";
+pub fn cant_say() -> String {
+    msg!("sleep-cant-say")
+}
 
 /// Start the timer (Some) or cancel it (None), and say what happened.
 pub fn set(sp: &dyn Speaker, after: Option<Duration>) -> R<String> {
     sp.set_sleep_timer(after).map_err(next_step)?;
     let room = clean_text(&sp.player().room);
     Ok(match after {
-        Some(d) => format!("sleep timer set: {room} stops in {}", sleep::left(d)),
-        None => format!("sleep timer off on {room}"),
+        Some(d) => msg!("sleep-set", room = room, left = sleep::left(d)),
+        None => msg!("sleep-off", room = room),
     })
 }
 
@@ -43,8 +48,8 @@ pub fn remaining(sp: &dyn Speaker) -> R<Option<Duration>> {
 /// What `sonostune sleep` says when it is asked.
 pub fn status(sp: &dyn Speaker) -> R<String> {
     Ok(match remaining(sp)? {
-        Some(d) => format!("{} left on the sleep timer on {}.", sleep::left(d), clean_text(&sp.player().room)),
-        None => "No sleep timer is set.".into(),
+        Some(d) => msg!("sleep-status", left = sleep::left(d), room = clean_text(&sp.player().room)),
+        None => msg!("sleep-none"),
     })
 }
 
@@ -53,7 +58,7 @@ fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
     if e.downcast_ref::<SaidNo>().is_some() || e.downcast_ref::<SleepRefused>().is_some() {
         return e;
     }
-    "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
+    msg!("speaker-no-wifi").into()
 }
 
 #[cfg(test)]
@@ -61,7 +66,9 @@ mod tests {
     use super::*;
     use crate::app::fakes::FakeSpeaker;
 
-    const WIFI: &str = "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.";
+    fn wifi() -> String {
+        msg!("speaker-no-wifi")
+    }
     fn mins(m: u64) -> Option<Duration> {
         Some(Duration::from_secs(m * 60))
     }
@@ -93,7 +100,7 @@ mod tests {
         sp.refuse_sleep(true);
         for after in [mins(10), None] {
             let e = set(&sp, after).unwrap_err().to_string();
-            assert_eq!(e, REFUSED);
+            assert_eq!(e, refused());
             assert!(e.contains("Sonos app"));
             assert!(set(&sp, after).unwrap_err().downcast_ref::<SleepRefused>().is_some(), "a refusal is its own type");
         }
@@ -105,18 +112,18 @@ mod tests {
     fn a_refused_question_has_its_own_sentence() {
         let sp = FakeSpeaker::new();
         sp.refuse_sleep(true);
-        assert_eq!(remaining(&sp).unwrap_err().to_string(), CANT_SAY);
-        assert_eq!(status(&sp).unwrap_err().to_string(), CANT_SAY);
+        assert_eq!(remaining(&sp).unwrap_err().to_string(), cant_say());
+        assert_eq!(status(&sp).unwrap_err().to_string(), cant_say());
     }
 
     #[test]
     fn a_speaker_that_cannot_be_reached_says_to_check_the_wifi() {
         let sp = FakeSpeaker::new();
         sp.cut_buttons(true);
-        assert_eq!(set(&sp, mins(5)).unwrap_err().to_string(), WIFI);
+        assert_eq!(set(&sp, mins(5)).unwrap_err().to_string(), wifi());
         sp.fail_reads(true);
-        assert_eq!(remaining(&sp).unwrap_err().to_string(), WIFI);
-        assert_eq!(status(&sp).unwrap_err().to_string(), WIFI);
+        assert_eq!(remaining(&sp).unwrap_err().to_string(), wifi());
+        assert_eq!(status(&sp).unwrap_err().to_string(), wifi());
     }
 
     #[test]

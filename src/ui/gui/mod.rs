@@ -652,12 +652,11 @@ mod tests {
 
     #[test]
     fn a_speaker_with_upnp_off_is_not_called_unreachable_or_missing() {
-        use crate::app::upnp_off::UPNP_OFF;
-        // the kind of error decides, not what it says
+                // the kind of error decides, not what it says
         let off: Box<dyn std::error::Error + Send + Sync> = Box::new(crate::app::upnp_off::UpnpOff);
         let off = Trouble::of(&*off);
         assert!(off.upnp_off);
-        assert_eq!(off.lost_text(), UPNP_OFF);
+        assert_eq!(off.lost_text(), crate::app::upnp_off::text());
         assert_eq!(off.heading(), "speaker found, UPnP is off");
         let other: Box<dyn std::error::Error + Send + Sync> = "GetVolume failed (HTTP 500)".into();
         let other = Trouble::of(&*other);
@@ -665,14 +664,15 @@ mod tests {
         assert!(other.lost_text().contains("can't reach"));
         assert_eq!(other.heading(), "no speaker yet");
         // words that look like the UPnP text do not make it so
-        let lookalike: Box<dyn std::error::Error + Send + Sync> = UPNP_OFF.into();
+        let lookalike: Box<dyn std::error::Error + Send + Sync> = crate::app::upnp_off::text().into();
         assert!(!Trouble::of(&*lookalike).upnp_off);
         // and the same texts come out in another language
         in_language("xx", || {
             assert_eq!(off.heading(), "xx: speaker found, UPnP is off");
             assert_eq!(other.heading(), "xx: no speaker yet");
             assert!(other.lost_text().starts_with("xx: We can't reach"));
-            assert_eq!(off.lost_text(), UPNP_OFF, "the UPnP sentence is still the one from the app (#97)");
+            let again: Box<dyn std::error::Error + Send + Sync> = Box::new(crate::app::upnp_off::UpnpOff);
+            assert!(Trouble::of(&*again).lost_text().starts_with("xx: The speaker was found, but its UPnP setting"), "the UPnP sentence comes from the language file");
             assert_eq!(worker_gone(), "xx: Part of sonostune stopped working. Close this window and open it again.");
             assert_eq!(msg!("window-signal-closing"), "xx: closing sonostune and putting the speaker back, one moment");
         });

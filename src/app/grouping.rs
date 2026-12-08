@@ -6,6 +6,7 @@ use super::ports::Speaker;
 use crate::domain::now::clean_text;
 use crate::domain::player::{find_room, is_tv, Found};
 use crate::domain::Player;
+use crate::i18n::{list_and, list_comma, msg};
 use crate::R;
 
 /// Make the room of `sp` play together with the room called `target`. `rooms`
@@ -16,12 +17,12 @@ pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
     let mine = clean_text(&me.room);
     let others: Vec<&Player> = rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).collect();
     let wanted = target.trim();
-    let list = || others.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>().join(", ");
+    let list = || list_comma(&others.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>());
     if wanted.is_empty() {
-        return Err(format!("say which room {mine} should join. Rooms: {}", list()).into());
+        return Err(msg!("group-say-which", room = mine.as_str(), rooms = list()).into());
     }
     if wanted.eq_ignore_ascii_case(me.room.trim()) {
-        return Err(format!("{mine} can't join itself. Pick another room, for example one of: {}", list()).into());
+        return Err(msg!("group-join-itself", room = mine.as_str(), rooms = list()).into());
     }
     let pool: Vec<Player> = others.iter().map(|p| (*p).clone()).collect();
     let other = match find_room(&pool, wanted) {
@@ -30,78 +31,73 @@ pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
         Found::Several(same) => return Err(several_called(wanted, &same)),
         Found::Nobody => {
         return Err(if others.is_empty() {
-            format!("there's no room called '{wanted}' here, and no other room to group {mine} with. Check that the other speakers are on and on the same Wi-Fi.")
+            msg!("group-no-other-room", wanted = wanted, room = mine.as_str())
         } else {
-            format!("there's no room called '{wanted}' here. Rooms: {}", list())
+            msg!("rooms-no-room", wanted = wanted, rooms = list())
         }
         .into());
         }
     };
     let theirs = clean_text(&other.room);
     let cant_check = |_| -> Box<dyn std::error::Error + Send + Sync> {
-        format!("Couldn't check how {mine} is grouped. Check that it is on and on the same Wi-Fi, then try again.").into()
+        msg!("group-cant-check", room = mine.as_str()).into()
     };
     if sp.grouped_with().map_err(cant_check)?.iter().any(|n| n.eq_ignore_ascii_case(other.room.trim())) {
-        return Err(format!("{mine} already plays together with {theirs}. Nothing changed.").into());
+        return Err(msg!("group-already", room = mine.as_str(), other = theirs.as_str()).into());
     }
     let lead = sp
         .coordinator_of(&other.uuid)
-        .map_err(|_| format!("Couldn't find {theirs} in the room layout. Check that it is on and on the same Wi-Fi, then try again."))?;
+        .map_err(|_| msg!("group-no-layout", other = theirs.as_str()))?;
     // joining plays what the other room plays: a soundbar on the TV loses the TV sound
     let was_tv = sp.media().is_ok_and(|m| is_tv(&m.uri));
     if let Err(e) = sp.join(&lead) {
         let (stands, grouped) = where_it_stands(sp, &mine);
         // it may have joined after all: then the TV sound is gone too
         let tv = if was_tv && grouped { format!(" {}", tv_gone(&mine)) } else { String::new() };
-        return Err(format!("Couldn't be sure that {mine} joined {theirs} ({e}). {stands}{tv}").into());
+        return Err(format!("{} {stands}{tv}", msg!("group-join-unsure", room = mine.as_str(), other = theirs.as_str(), why = e.to_string())).into());
     }
     let said = match sp.grouped_with() {
-        Ok(mates) if !mates.is_empty() => format!("{mine} now plays together with {}.", names(&mates)),
-        _ => format!("{mine} joined {theirs}."),
+        Ok(mates) if !mates.is_empty() => msg!("group-now-with", room = mine.as_str(), rooms = names(&mates)),
+        _ => msg!("group-joined", room = mine.as_str(), other = theirs.as_str()),
     };
     Ok(if was_tv { format!("{said} {}", tv_gone(&mine)) } else { said })
 }
 
 /// Said after a join that took the TV sound away.
 pub fn tv_gone(room: &str) -> String {
-    format!("{room}'s TV sound is off while it is grouped. To get it back, run sonostune ungroup, then sonostune tv.")
+    msg!("group-tv-gone", room = room)
 }
 
 /// What the layout says now, after a change we aren't sure about.
 fn where_it_stands(sp: &dyn Speaker, mine: &str) -> (String, bool) {
     match sp.grouped_with() {
-        Ok(mates) if mates.is_empty() => (format!("{mine} plays on its own."), false),
-        Ok(mates) => (format!("{mine} is now in a group with {}.", names(&mates)), true),
-        Err(_) => ("Check the Sonos app, or run sonostune ungroup.".into(), false),
+        Ok(mates) if mates.is_empty() => (msg!("group-alone", room = mine), false),
+        Ok(mates) => (msg!("group-is-with", room = mine, rooms = names(&mates)), true),
+        Err(_) => (msg!("group-check-app"), false),
     }
 }
 
 /// Take the room of `sp` out of its group.
 pub fn ungroup(sp: &dyn Speaker) -> R<String> {
     let mine = clean_text(&sp.player().room);
-    let mates = sp.grouped_with().map_err(|_| format!("Couldn't check how {mine} is grouped. Check that it is on and on the same Wi-Fi, then try again."))?;
+    let mates = sp.grouped_with().map_err(|_| msg!("group-cant-check", room = mine.as_str()))?;
     if mates.is_empty() {
-        return Ok(format!("{mine} isn't grouped with any other room. Nothing changed."));
+        return Ok(msg!("group-not-grouped", room = mine.as_str()));
     }
     if let Err(e) = sp.leave() {
-        return Err(format!("Couldn't be sure that {mine} left its group ({e}). {}", where_it_stands(sp, &mine).0).into());
+        return Err(format!("{} {}", msg!("group-leave-unsure", room = mine.as_str(), why = e.to_string()), where_it_stands(sp, &mine).0).into());
     }
     Ok(match sp.grouped_with() {
-        Ok(mates) if mates.is_empty() => format!("{mine} now plays on its own."),
-        Ok(mates) => Err(format!("{mine} still plays together with {}. Check the Sonos app, or run sonostune ungroup again.", names(&mates)))?,
-        Err(_) => Err(format!("Asked {mine} to leave its group, but couldn't check the result. Check the Sonos app to be sure."))?,
+        Ok(mates) if mates.is_empty() => msg!("group-now-alone", room = mine.as_str()),
+        Ok(mates) => Err(msg!("group-still", room = mine.as_str(), rooms = names(&mates)))?,
+        Err(_) => Err(msg!("group-leave-unchecked", room = mine.as_str()))?,
     })
 }
 
 /// "A", "A and B", "A, B and C".
 /// "Kitchen", "Kitchen and Den", "Kitchen, Den and Bath".
 pub fn names(list: &[String]) -> String {
-    let list: Vec<String> = list.iter().map(|n| clean_text(n)).collect();
-    match list.split_last() {
-        None => String::new(),
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-    }
+    list_and(&list.iter().map(|n| clean_text(n)).collect::<Vec<_>>())
 }
 
 #[cfg(test)]

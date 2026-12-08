@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use super::coded::{Code, Coded};
 use super::ports::{Speaker, Store};
+use crate::i18n::msg;
 use crate::domain::{profile, AudioFormat, Media, Setting, Sound, Value};
 use crate::R;
 
@@ -32,7 +33,7 @@ pub fn change(sp: &dyn Speaker, store: &dyn Store, setting: Setting, value: Valu
 
 /// The same, from words a person typed: `sub 4`, `night on`.
 pub fn change_text(sp: &dyn Speaker, store: &dyn Store, key: &str, raw: &str, undoable: bool) -> R<String> {
-    let setting = Setting::from_key(key).ok_or_else(|| format!("there's no setting called '{key}'"))?;
+    let setting = Setting::from_key(key).ok_or_else(|| msg!("control-no-setting", key = key))?;
     let value = setting.parse(raw)?;
     change(sp, store, setting, value, undoable)
 }
@@ -40,10 +41,10 @@ pub fn change_text(sp: &dyn Speaker, store: &dyn Store, key: &str, raw: &str, un
 /// Put back the sound from before the last change.
 pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
     let sound = store.load_undo(&sp.player().uuid)?.ok_or_else(|| {
-        Coded::boxed(Code::NothingToUndo, format!("There is nothing to undo yet for {}. Undo puts back the sound from before your last change, so change something first.", sp.player().room))
+        Coded::boxed(Code::NothingToUndo, msg!("control-nothing-to-undo", room = sp.player().room.as_str()))
     })?;
     let failed = write_all(sp, &sound);
-    finish("put back the sound from before the last change".into(), "Undo only partly worked", "Run sonostune undo again to try once more.", &failed)
+    finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)
 }
 
 /// Apply a built-in or saved profile. Undoable; settings for hardware the
@@ -63,9 +64,9 @@ pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Strin
     };
     let failed = write_all(sp, &sound);
     finish(
-        format!("profile '{name}' applied ({} settings)", sound.len() - failed.len()),
-        &format!("Profile '{name}' was only partly applied"),
-        "Run it again, or run sonostune undo to put the sound back.",
+        msg!("control-profile-applied", name = name, count = ((sound.len() - failed.len()) as i64)),
+        msg!("control-profile-partly", name = name),
+        msg!("control-profile-then"),
         &failed,
     )
 }
@@ -76,7 +77,7 @@ pub fn profile_sound(store: &dyn Store, name: &str) -> R<Sound> {
         Some(s) => Ok(s),
         None => Ok(store
             .load_profile(name)?
-            .ok_or_else(|| format!("there's no profile called '{name}' (`sonostune profiles` lists them)"))?),
+            .ok_or_else(|| msg!("control-no-profile", name = name))?),
     }
 }
 
@@ -85,7 +86,7 @@ pub fn save_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String
     profile::check_name(name)?;
     let st = sp.read()?;
     store.save_profile(name, &st.sound())?;
-    Ok(format!("saved the current sound as '{name}'"))
+    Ok(msg!("control-saved", name = name))
 }
 
 /// Every profile: (name, saved by the user?). Built-ins first.
@@ -99,11 +100,11 @@ pub fn profiles(store: &dyn Store) -> Vec<(String, bool)> {
 pub fn select_tv(sp: &dyn Speaker) -> R<String> {
     let st = sp.read()?;
     if !st.caps.tv {
-        return Err("This speaker has no TV input, so there is nothing to switch back to. Pick a soundbar (an Arc, Beam or Ray, for example) with --room, or choose the source in the Sonos app.".into());
+        return Err(msg!("control-no-tv-input").into());
     }
     sp.set_media(&Media { uri: sp.player().tv_uri(), meta: String::new() })?;
     sp.play()?;
-    Ok("source -> TV".into())
+    Ok(msg!("control-source-tv"))
 }
 
 /// Call `on_change` whenever the TV audio format changes. Runs until stopped.
@@ -121,15 +122,15 @@ pub fn watch(sp: &dyn Speaker, every: Duration, mut on_change: impl FnMut(AudioF
 }
 
 fn write_all(sp: &dyn Speaker, sound: &Sound) -> Vec<String> {
-    sound.iter().filter_map(|&(s, v)| sp.write(s, v).err().map(|e| format!("{}: {e}", s.name()))).collect()
+    sound.iter().filter_map(|&(s, v)| sp.write(s, v).err().map(|e| msg!("control-write-failed", name = s.name(), why = e.to_string()))).collect()
 }
 
 /// Everything went through, or an error that lists what didn't. A script must not read half a change as a success.
-fn finish(done: String, partly: &str, then: &str, failed: &[String]) -> R<String> {
+fn finish(done: String, partly: String, then: String, failed: &[String]) -> R<String> {
     if failed.is_empty() {
         Ok(done)
     } else {
-        Err(Coded::boxed(Code::PartlyDone, format!("{partly}: {}. {then}", failed.join("; "))))
+        Err(Coded::boxed(Code::PartlyDone, msg!("control-partly", partly = partly, failed = failed.join("; "), then = then)))
     }
 }
 

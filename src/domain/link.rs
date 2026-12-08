@@ -3,6 +3,7 @@
 //! title the speaker is given. Pure text work: nothing here touches the network.
 
 use super::now::clean_text;
+use crate::i18n::msg;
 
 /// A web address we may hand to a speaker.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,22 +47,22 @@ pub fn looks_like_link(text: &str) -> bool {
 pub fn parse(input: &str) -> Result<Link, String> {
     let text = input.trim();
     if text.is_empty() {
-        return Err("Paste a link first. It starts with http:// or https://, for example the stream link of a radio station.".into());
+        return Err(msg!("link-empty"));
     }
     let (https, rest) = match text.split_once("://") {
         Some((s, r)) if s.eq_ignore_ascii_case("http") => (false, r),
         Some((s, r)) if s.eq_ignore_ascii_case("https") => (true, r),
-        Some(_) => return Err("Only web links work here, ones that start with http:// or https://. Copy the link of the stream from the station's website and try again.".into()),
-        None => return Err("That doesn't look like a web link. A link starts with http:// or https://. Copy it from the station's website and try again.".into()),
+        Some(_) => return Err(msg!("link-other-scheme")),
+        None => return Err(msg!("link-not-a-link")),
     };
-    let bad = || format!("That link isn't complete: {text}. Copy the whole link from the station's website, from http:// or https:// to the end, and try again.");
+    let bad = || msg!("link-incomplete", text = text);
     if rest.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(bad());
     }
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
     if authority.contains('@') {
-        return Err("Links with a user name and password in them aren't supported. Look for the stream link without the login part, and try again.".into());
+        return Err(msg!("link-login"));
     }
     let (host, port) = match authority.strip_prefix('[').and_then(|a| a.split_once(']')) {
         Some((h, after)) => (h, after.strip_prefix(':').or(after.is_empty().then_some("")).ok_or_else(bad)?),
@@ -153,9 +154,9 @@ impl Link {
 /// A playlist that holds only more lists, an HLS stream (which Sonos can't play from a link) or nothing is refused.
 pub fn first_stream(playlist: &Link, text: &str) -> Result<Link, String> {
     let text = text.trim_start_matches('\u{feff}');
-    let empty = || "Couldn't find a stream link inside that playlist. Open the playlist in a text editor, copy the first link in it that starts with http:// or https:// and play that.".to_string();
+    let empty = || msg!("link-playlist-empty");
     if text.lines().any(|l| l.trim_start().starts_with("#EXT-X-")) {
-        return Err("That link is an HLS stream, which the speaker can't play from a link. Look for the station's MP3 or AAC stream link instead, and try again.".into());
+        return Err(msg!("link-hls"));
     }
     let found = text.lines().map(str::trim).filter_map(|line| {
         let candidate = match line.split_once('=') {
@@ -170,7 +171,7 @@ pub fn first_stream(playlist: &Link, text: &str) -> Result<Link, String> {
     });
     let link = found.into_iter().next().ok_or_else(empty)?;
     if link.shape() == Shape::Playlist {
-        return Err("That playlist points to another playlist. Open it and look for a link that ends in .mp3 or .aac, or the station's stream link.".into());
+        return Err(msg!("link-playlist-of-playlists"));
     }
     Ok(link)
 }
@@ -179,9 +180,9 @@ pub fn first_stream(playlist: &Link, text: &str) -> Result<Link, String> {
 pub fn content_of(content_type: &str) -> Result<Content, String> {
     let kind = content_type.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     match kind.as_str() {
-        "text/html" | "application/xhtml+xml" => Err("That link opens a web page, not a sound stream. Look for a link that ends in .mp3, .aac or .m3u, or the station's stream link.".into()),
+        "text/html" | "application/xhtml+xml" => Err(msg!("link-web-page")),
         "audio/x-mpegurl" | "audio/mpegurl" | "application/x-mpegurl" | "application/vnd.apple.mpegurl" | "audio/x-scpls" | "application/pls+xml" => Ok(Content::Playlist),
-        k if k.starts_with("image/") || k.starts_with("video/") => Err(format!("That link is a {}, not a sound stream. Look for a link that ends in .mp3, .aac or .m3u, or the station's stream link.", if k.starts_with("image/") { "picture" } else { "video" })),
+        k if k.starts_with("image/") || k.starts_with("video/") => Err(msg!("link-not-sound", kind = if k.starts_with("image/") { "picture" } else { "video" })),
         _ => Ok(Content::Audio),
     }
 }

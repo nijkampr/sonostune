@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::ports::{EventService, Events, Subscription};
-use super::upnp_off::{is_off, UPNP_OFF};
+use super::upnp_off::{self, is_off};
 
 /// How often to read while notices come in: only a safety net.
 pub const SAFETY: Duration = Duration::from_secs(10);
@@ -29,10 +29,13 @@ const SERVICES: [EventService; 2] = [EventService::Transport, EventService::Rend
 /// Said once in the window when live updates don't work. Not a problem: the
 /// window works the same, only a little later.
 #[cfg(target_os = "macos")]
-pub const NO_LIVE: &str =
-    "Updates every 2 seconds. To see changes at once, allow incoming connections for sonostune in System Settings, Network, Firewall.";
+pub fn no_live() -> String {
+    crate::i18n::msg!("live-no-updates-mac")
+}
 #[cfg(not(target_os = "macos"))]
-pub const NO_LIVE: &str = "Updates every 2 seconds. A firewall may be blocking updates from the speaker.";
+pub fn no_live() -> String {
+    crate::i18n::msg!("live-no-updates")
+}
 
 /// Time, as the use case sees it. A test moves it by hand.
 pub trait Clock: Send {
@@ -141,7 +144,7 @@ impl<C: Clock> Watcher<C> {
         self.retry_at = Some(self.clock.now() + RETRY);
         let off = std::mem::take(&mut self.off);
         if !self.cancel.load(Ordering::SeqCst) && self.told.replace(off) != Some(off) {
-            self.note = Some(if off { UPNP_OFF.to_string() } else { NO_LIVE.to_string() });
+            self.note = Some(if off { upnp_off::text() } else { no_live() });
         }
     }
 
@@ -366,7 +369,7 @@ mod tests {
         clock.advance(secs(1));
         assert!(!w.wait(NOW));
         assert_eq!(w.interval(FAST), FAST);
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         assert_eq!(w.take_note(), None, "said once");
         assert_eq!(events.shutdowns(), 1, "it hangs up on a speaker that says nothing");
         // and it stays that way, however late a notice would come
@@ -392,7 +395,7 @@ mod tests {
         let events = FakeEvents::new(secs(600));
         events.refuse_subscribes(1);
         let mut w = Watcher::start(Arc::new(events.clone()), FakeClock::default());
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         assert_eq!(w.interval(FAST), FAST);
         assert!(!w.wait(NOW));
         assert_eq!(events.renews(), 0);
@@ -404,7 +407,7 @@ mod tests {
         events.upnp_off();
         let clock = FakeClock::default();
         let mut watcher = Watcher::start(Arc::new(events.clone()), clock.clone());
-        assert_eq!(watcher.take_note().as_deref(), Some(UPNP_OFF), "the real cause, not the firewall line");
+        assert_eq!(watcher.take_note(), Some(crate::app::upnp_off::text()), "the real cause, not the firewall line");
         assert_eq!(watcher.take_note(), None, "said once");
         assert_eq!(watcher.interval(FAST), FAST, "back to asking every couple of seconds");
         assert_eq!(events.subscribes().len(), 1);
@@ -425,11 +428,11 @@ mod tests {
         events.refuse_subscribes(1);
         let clock = FakeClock::default();
         let mut w = Watcher::start(Arc::new(events.clone()), clock.clone());
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         events.upnp_off();
         clock.advance(RETRY);
         w.wait(NOW);
-        assert_eq!(w.take_note().as_deref(), Some(UPNP_OFF), "a different cause is said");
+        assert_eq!(w.take_note(), Some(crate::app::upnp_off::text()), "a different cause is said");
     }
 
     #[test]
@@ -481,7 +484,7 @@ mod tests {
         w.wait(NOW);
         clock.advance(secs(5));
         w.wait(NOW);
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         assert_eq!(events.shutdowns(), 2);
     }
 
@@ -495,7 +498,7 @@ mod tests {
         clock.advance(secs(300));
         w.wait(NOW);
         assert_eq!(events.subscribes().len(), 2, "one fresh try, not more");
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         assert_eq!(w.interval(FAST), FAST);
         clock.advance(secs(3000));
         w.wait(NOW);
@@ -507,7 +510,7 @@ mod tests {
         let (events, clock) = (FakeEvents::new(secs(600)), FakeClock::default());
         events.refuse_subscribes(1);
         let mut w = Watcher::start(Arc::new(events.clone()), clock.clone());
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
         (w, events, clock)
     }
 
@@ -551,7 +554,7 @@ mod tests {
         assert!(w.wait(NOW), "heard something: live updates worked");
         events.hang_up();
         w.wait(NOW);
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE), "told again after it had worked");
+        assert_eq!(w.take_note(), Some(no_live()), "told again after it had worked");
     }
 
     #[test]
@@ -593,7 +596,7 @@ mod tests {
         events.hang_up();
         assert!(!w.wait(NOW));
         assert_eq!(w.interval(FAST), FAST);
-        assert_eq!(w.take_note().as_deref(), Some(NO_LIVE));
+        assert_eq!(w.take_note(), Some(no_live()));
     }
 
     #[test]
@@ -674,7 +677,7 @@ mod tests {
             assert!(started.elapsed() < secs(5), "no line came");
             thread::sleep(Duration::from_millis(10));
         };
-        assert_eq!(note, NO_LIVE);
+        assert_eq!(note, no_live());
         assert_eq!(live.pace().every(FAST), FAST);
     }
 }
