@@ -348,6 +348,8 @@ mod tests {
             when: 1_796_632_800,
             change: Change::trueplay(),
             file: Some("/home/rene/measurements/room.csv".into()),
+            software: String::new(),
+            room: String::new(),
         }
     }
 
@@ -452,10 +454,10 @@ mod tests {
     fn nothing_that_names_a_person_or_a_place_is_in_the_picture() {
         let plain = png(&curve(), 0).unwrap();
         // the microphone's name and where the file lies are left out
-        let other = Curve { mic: "Somebody Else's Headset".into(), file: None, ..curve() };
+        let other = Curve { mic: "Somebody Else's Headset".into(), file: None, room: String::new(), software: String::new(), ..curve() };
         assert_eq!(plain, png(&other, 0).unwrap());
         // and neither is in the bytes of the file, not even as a text chunk
-        for needle in ["Rene", "MacBook", "rene", "measurements"] {
+        for needle in ["Rene", "MacBook", "rene", "measurements", "RINCON", "Sonos 17"] {
             assert!(!plain.windows(needle.len()).any(|w| w == needle.as_bytes()), "{needle} is in the picture file");
         }
     }

@@ -36,6 +36,8 @@ mod tests {
             when,
             change: crate::domain::Change::trueplay(),
             file: None,
+            software: String::new(),
+            room: String::new(),
         }
     }
 
