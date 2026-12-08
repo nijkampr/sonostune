@@ -51,8 +51,37 @@ enum SleepAnswer {
     Failed,
 }
 
-/// A fade that is running: the way to stop it, and where it says how it ended.
-type RunningFade = (Arc<AtomicBool>, Receiver<Result<String, String>>);
+/// What a fade says while it runs and when it ends.
+enum FadeNote {
+    Said(String),
+    Ended(Result<String, String>),
+}
+
+/// A fade that is running: the way to stop it, where it says how it goes, when it should end and its thread.
+struct RunningFade {
+    stop: Arc<AtomicBool>,
+    rx: Receiver<FadeNote>,
+    ends: Instant,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl RunningFade {
+    /// Stop it and wait until the volume is back: closing the window must not leave it half way.
+    fn end(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Strip {
+    fn drop(&mut self) {
+        if let Some(f) = self.fade.take() {
+            f.end();
+        }
+    }
+}
 
 pub struct Strip {
     /// The reading worker crashed and this was said.
@@ -217,8 +246,17 @@ impl Strip {
         }
         self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
         let mut said: Vec<_> = self.msg_rx.try_iter().collect();
-        if let Some(r) = self.fade.as_ref().and_then(|(_, rx)| rx.try_recv().ok()) {
-            said.push(r);
+        let mut ended = false;
+        for note in self.fade.iter().flat_map(|f| f.rx.try_iter()) {
+            match note {
+                FadeNote::Said(s) => said.push(Ok(s)),
+                FadeNote::Ended(r) => {
+                    said.push(r);
+                    ended = true;
+                }
+            }
+        }
+        if ended {
             self.fade = None;
         }
         if crashed {
@@ -303,8 +341,8 @@ impl Strip {
         match fade_pick {
             Some(Some((way, minutes))) => self.start_fade(ui.ctx(), way, Duration::from_secs(minutes * 60)),
             Some(None) => {
-                if let Some((stop, _)) = &self.fade {
-                    stop.store(true, Ordering::SeqCst);
+                if let Some(f) = &self.fade {
+                    f.stop.store(true, Ordering::SeqCst);
                 }
             }
             None => {}
@@ -348,14 +386,18 @@ impl Strip {
         chosen
     }
 
-    /// The fade button: a menu of lengths to fade the volume out over, or a way to stop the fade that runs.
-    /// Returns what was chosen (Some(None) is stop).
+    /// The fade button: a menu of lengths to fade the volume out or in over, or the time left and a way to stop the fade
+    /// that runs. Returns what was chosen (Some(None) is stop).
     fn fade_menu(&self, ui: &mut egui::Ui) -> Option<Option<(fading::Way, u64)>> {
         let mut chosen = None;
-        if self.fade.is_some() {
+        if let Some(f) = &self.fade {
+            let left = f.ends.saturating_duration_since(Instant::now());
+            ui.label(mono_sized(msg!("window-fade-left", time = when::left(left)), 11.5));
             if ui.button(mono_sized(msg!("window-fade-stop"), 11.5).color(ACCENT)).clicked() {
                 chosen = Some(None);
             }
+            // the time left counts down
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
             return chosen;
         }
         ui.menu_button(mono_sized(msg!("window-fade-menu"), 11.5).color(PAPER), |ui| {
@@ -376,22 +418,36 @@ impl Strip {
         chosen
     }
 
-    /// Fade the volume out and pause (or up to the volume it has now), on a thread of its own: the window stays usable, and the fade puts the volume back
-    /// on every way out (the same use case as the command line).
+    /// Fade the volume out and pause, or in up to the volume it has now, on a thread of its own: the window stays
+    /// usable, and the fade puts the volume back on every way out (the same use case as the command line).
     fn start_fade(&mut self, ctx: &egui::Context, way: fading::Way, length: Duration) {
         if self.fade.is_some() {
             return;
         }
-        let (stop, (tx, rx)) = (Arc::new(AtomicBool::new(false)), channel());
+        let (tx, rx) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let ends = Instant::now() + length;
+        // the demo has no speaker to fade and must not wait or keep a note
+        if crate::adapters::demo::active() {
+            let _ = tx.send(FadeNote::Ended(Err(msg!("window-fade-demo"))));
+            self.fade = Some(RunningFade { stop, rx, ends, thread: None });
+            return;
+        }
         let (sp, ctx, flag) = (self.sp.clone(), ctx.clone(), stop.clone());
-        thread::spawn(move || {
+        let thread = thread::spawn(move || {
             let store = super::store();
             let o = fade::Opts { way, length, to: None };
-            let res = fade::fade(&*sp, &*store, &o, &fade::Waiting(&flag), &mut |_| {}).map_err(|e| e.to_string()).and_then(|d| if d.trouble { Err(d.said) } else { Ok(d.said) });
-            let _ = tx.send(res);
+            let said = tx.clone();
+            let res = fade::fade(&*sp, &*store, &o, &fade::Waiting(&flag), &mut |m| {
+                let _ = said.send(FadeNote::Said(m.to_string()));
+                ctx.request_repaint();
+            })
+            .map_err(|e| e.to_string())
+            .and_then(|d| if d.trouble { Err(d.said) } else { Ok(d.said) });
+            let _ = tx.send(FadeNote::Ended(res));
             ctx.request_repaint();
         });
-        self.fade = Some((stop, rx));
+        self.fade = Some(RunningFade { stop, rx, ends, thread: Some(thread) });
     }
 
     fn picture(&self, ui: &mut egui::Ui) {

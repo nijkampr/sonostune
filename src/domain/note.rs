@@ -79,6 +79,10 @@ pub struct Fade {
     /// The quietest and the loudest the fade sets. A volume inside this range may be the fade's own.
     pub low: i64,
     pub high: i64,
+    /// The fade started the music (a fade in on a speaker that was stopped), so a fade that is killed pauses it again.
+    pub started: bool,
+    /// The volume goes back to `before` when the fade does not get to the end. Not for a fade in on music that was playing.
+    pub restore: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +168,10 @@ enum WireJob {
         before: i64,
         low: i64,
         high: i64,
+        #[serde(default)]
+        started: bool,
+        #[serde(default = "yes")]
+        restore: bool,
     },
     Auto {
         before: Vec<(String, String)>,
@@ -175,6 +183,10 @@ enum WireJob {
 }
 
 // no flatten here: it would silently switch off deny_unknown_fields
+fn yes() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Wire {
@@ -257,7 +269,7 @@ impl Note {
                 ours: m.ours.clone(),
                 group: m.group.as_ref().map(wire_layout),
             },
-            Job::Fade(f) => WireJob::Fade { before: f.before, low: f.low, high: f.high },
+            Job::Fade(f) => WireJob::Fade { before: f.before, low: f.low, high: f.high, started: f.started, restore: f.restore },
             Job::Auto { before, wrote, group } => WireJob::Auto {
                 before: wire_sound(before),
                 wrote: wire_sound(wrote),
@@ -299,12 +311,12 @@ impl Note {
                 group: group.map(layout),
             }))
             }
-            WireJob::Fade { before, low, high } => {
+            WireJob::Fade { before, low, high, started, restore } => {
                 // a hand-edited number is never clamped into something we would then write to the speaker
                 if ![before, low, high].iter().all(|v| (0..=100).contains(v)) || low > high {
                     return Err(msg!("note-bad-fade", before = before, low = low, high = high));
                 }
-                Job::Fade(Fade { before, low, high })
+                Job::Fade(Fade { before, low, high, started, restore })
             }
             WireJob::Auto { before, wrote, group } => Job::Auto {
                 before: sound(before)?,
@@ -405,7 +417,7 @@ pub enum FadePlan {
 
 /// Only a volume inside the range the fade moved in can be the fade's own; any other was set by someone since.
 pub fn plan_fade(f: &Fade, now: i64) -> FadePlan {
-    if now == f.before {
+    if now == f.before || !f.restore {
         FadePlan::Fine
     } else if (f.low..=f.high).contains(&now) {
         FadePlan::Write(f.before)
@@ -545,7 +557,7 @@ mod tests {
 
     #[test]
     fn a_fade_note_survives_its_text_and_refuses_numbers_that_make_no_sense() {
-        let fade = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Fade(Fade { before: 33, low: 0, high: 33 }) };
+        let fade = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Fade(Fade { before: 33, low: 0, high: 33, started: true, restore: true }) };
         assert_eq!(Note::from_text(&fade.to_text()), Ok(fade.clone()));
         assert_eq!(fade.held(), "the volume was 33");
         let text = fade.to_text();
@@ -557,16 +569,19 @@ mod tests {
 
     #[test]
     fn only_a_volume_the_fade_could_have_set_is_put_back() {
-        let f = Fade { before: 30, low: 0, high: 30 };
+        let f = Fade { before: 30, low: 0, high: 30, started: false, restore: true };
         assert_eq!(plan_fade(&f, 30), FadePlan::Fine);
         assert_eq!(plan_fade(&f, 12), FadePlan::Write(30));
         assert_eq!(plan_fade(&f, 0), FadePlan::Write(30));
         assert_eq!(plan_fade(&f, 31), FadePlan::Theirs(31));
         // a fade in to a quieter volume than the one before: the volume before is outside the range and is already right
-        let up = Fade { before: 40, low: 0, high: 20 };
+        let up = Fade { before: 40, low: 0, high: 20, started: false, restore: true };
         assert_eq!(plan_fade(&up, 40), FadePlan::Fine);
         assert_eq!(plan_fade(&up, 15), FadePlan::Write(40));
         assert_eq!(plan_fade(&up, 25), FadePlan::Theirs(25));
+        // a fade in on music that was playing has nothing to go back to
+        let climbed = Fade { before: 10, low: 10, high: 30, started: false, restore: false };
+        assert_eq!(plan_fade(&climbed, 20), FadePlan::Fine);
     }
 
     #[test]

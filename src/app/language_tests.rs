@@ -304,11 +304,17 @@ fn a_fade_says_what_it_did_in_the_language() {
         let o = |way| Opts { way, length: Duration::from_secs(300), to: None };
         for (way, carry_on) in [(Way::In, true), (Way::Out, true), (Way::Out, false)] {
             let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+            if way == Way::In {
+                sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+            }
             let mut lines = Vec::new();
             let done = fade(&sp, &store, &o(way), &Quick(carry_on), &mut |l| lines.push(l.to_string())).unwrap();
             assert!(marked(&done.said), "{}", done.said);
             assert!(lines.iter().all(|l| marked(l)), "{lines:?}");
         }
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        assert!(marked(&fade(&sp, &store, &o(Way::In), &Quick(true), &mut |_| {}).unwrap_err().to_string()), "fade in on music");
         assert!(marked(&crate::domain::fade::parse("soon").unwrap_err()));
         assert!(marked(&crate::domain::fade::parse("0").unwrap_err()));
         assert!(marked(&crate::domain::fade::parse("9h").unwrap_err()));

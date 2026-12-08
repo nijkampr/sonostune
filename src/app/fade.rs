@@ -6,7 +6,7 @@
 //! - finished: a fade in stays at the volume asked for; a fade out has paused the music and puts the
 //!   volume back, ready for next time (unless the music would not pause: then the volume stays at 0);
 //! - stopped, failed or a bug that panics: the volume goes back to what it was, and music that the fade
-//!   itself started is paused;
+//!   itself started is paused. A fade in on music that already plays has nothing to go back to: it stays where it got to;
 //! - the volume was changed by hand: the fade stops and leaves the volume where the person put it;
 //! - killed: the note kept while the fade runs lets the next start put the volume back (see `recover`).
 //!
@@ -62,6 +62,8 @@ pub struct Done {
 pub trait Pace {
     /// Wait this long. False when the person asked to stop, and the fade should end now.
     fn wait(&self, d: Duration) -> bool;
+    /// Give the speaker a moment to catch up (it says "paused" a little after it paused). Tests don't wait.
+    fn settle(&self) {}
 }
 
 /// Sleeps, but wakes up early when the person presses stop.
@@ -74,6 +76,10 @@ impl Pace for Waiting<'_> {
             std::thread::sleep(Duration::from_millis(50).min(end.saturating_duration_since(Instant::now())));
         }
         !self.0.load(Ordering::SeqCst)
+    }
+
+    fn settle(&self) {
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -112,29 +118,39 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         Recovery::Pending(said) => return Err(said.into()),
     }
     let was = volume(sp).map_err(|_| wifi())?;
-    let (from, to) = match o.way {
+    let music = playing(sp);
+    // `restore`: the volume goes back to `was` when the fade does not get to the end. A fade in on music that already
+    // plays climbs from where it is, and a stop leaves it where the fade got to.
+    let (from, to, restore) = match o.way {
         Way::Out if was == 0 => return Err(msg!("fade-already-quiet", room = room.as_str()).into()),
-        Way::Out => (was, 0),
+        Way::Out => (was, 0, true),
         Way::In => {
             let to = o.to.unwrap_or(was);
             if !(1..=100).contains(&to) {
                 return Err(msg!("fade-bad-target", room = room.as_str()).into());
             }
-            (0, to)
+            match (music, was < to) {
+                (false, _) => (0, to, true),
+                (true, true) => (was, to, false),
+                (true, false) => return Err(msg!("fade-in-playing", room = room.as_str(), was = was, to = to).into()),
+            }
         }
     };
     let (low, high) = (from.min(to), from.max(to));
-    // the loudest the volume may be while this runs: also the volume the person had, when that is louder
+    // the loudest the volume may be while this runs
     let ceiling = high;
+    // a fade in starts the music when it is stopped, and pauses it again when it does not get to the end
+    let start_music = o.way == Way::In && !music;
     let plan = steps(from, to, o.length);
     log(&match o.way {
-        Way::In => msg!("fade-start-in", room = room.as_str(), to = to, length = crate::domain::sleep::left(o.length), was = was),
+        Way::In if restore => msg!("fade-start-in", room = room.as_str(), to = to, length = crate::domain::sleep::left(o.length), was = was),
+        Way::In => msg!("fade-start-in-playing", room = room.as_str(), from = from, to = to, length = crate::domain::sleep::left(o.length)),
         Way::Out => msg!("fade-start-out", room = room.as_str(), length = crate::domain::sleep::left(o.length), was = was),
     });
 
     // Written before the first change, taken away once the volume is back. If this process is killed in
     // between, the next start puts back what it finds still ours.
-    let note = Note { room: uuid.clone(), name: room.clone(), since: recover::unix_now(), job: Job::Fade(Fade { before: was, low, high }) };
+    let note = Note { room: uuid.clone(), name: room.clone(), since: recover::unix_now(), job: Job::Fade(Fade { before: was, low, high, started: start_music, restore }) };
     let kept = match store.save_note(&note) {
         Ok(()) => true,
         Err(e) => {
@@ -144,11 +160,14 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     };
 
     let mut started = false;
+    // what the speaker said the volume was after our last write (it may clamp), and the write that may be in flight
     let mut last = from;
+    let mut inflight = None;
     // whatever happens inside, including a bug that panics, we get here and put the volume back
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<Ended> {
         put(sp, from, ceiling)?;
-        if o.way == Way::In && !playing(sp) {
+        last = volume(sp)?;
+        if start_music {
             sp.play()?;
             started = true;
         }
@@ -158,16 +177,18 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
                 return Ok(Ended::Stopped);
             }
             at = when;
-            // the volume somewhere else than where we left it: the person turned it
+            // the volume somewhere else than where the speaker left it: the person turned it
             if volume(sp)? != last {
                 return Ok(Ended::ByHand);
             }
+            inflight = Some(v);
             put(sp, v, ceiling)?;
-            last = v;
+            last = volume(sp)?;
+            inflight = None;
         }
         Ok(Ended::Finished)
     }));
-    let (ended, why) = match ran {
+    let (mut ended, why) = match ran {
         Ok(Ok(e)) => (e, None),
         Ok(Err(e)) => (Ended::Failed, Some(e.to_string())),
         Err(_) => (Ended::Crashed, None),
@@ -175,6 +196,14 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     if let Some(why) = &why {
         // the cause is for the log; the person gets plain words
         log(&msg!("fade-log-failed", why = why.as_str()));
+    }
+    // A volume that is not the one we left is the person's, whatever ended the fade: it is left alone.
+    if matches!(ended, Ended::Stopped | Ended::Failed | Ended::Crashed) {
+        if let Ok(now) = volume(sp) {
+            if now != last && Some(now) != inflight {
+                ended = Ended::ByHand;
+            }
+        }
     }
 
     // Music that the fade started is not left playing when the fade did not get to the end. It goes before the
@@ -187,16 +216,25 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         if sp.pause().is_err() {
             let _ = sp.stop();
         }
+        // the speaker takes a moment to say it paused: ask a few times before deciding the music is still going
+        for _ in 0..5 {
+            if !playing(sp) {
+                break;
+            }
+            pace.settle();
+        }
         // read it back rather than trust the answer: a loud volume must not meet music that is still going
         still_playing = playing(sp);
     }
     // where the volume should be now; None leaves it alone
     let want = match (&ended, o.way) {
         (Ended::ByHand, _) => None,
-        (Ended::Finished, Way::In) => Some(to),
+        // the speaker may hold the volume below the one asked for (a limit): where it is then is where the fade got to
+        (Ended::Finished, Way::In) => Some(last),
         // music that would not pause must not meet the volume we had
         (Ended::Finished, Way::Out) if still_playing => Some(0),
-        _ => Some(was),
+        _ if restore => Some(was),
+        _ => None,
     };
     let (mut settled, mut now) = (true, None);
     if let Some(v) = want {
@@ -222,14 +260,19 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         }
         said.push(msg!("fade-not-back", room = room_s, now = shown(now), was = want.unwrap_or(was), command = format!("sonostune recover --room {}", super::regroup::shell_word(room_s))));
     } else {
+        let left = shown(volume(sp).ok());
+        let back = want.is_some();
         said.push(match (&ended, o.way) {
-            (Ended::Finished, Way::In) => msg!("fade-done-in", room = room_s, to = to),
+            (Ended::Finished, Way::In) => msg!("fade-done-in", room = room_s, to = left),
             (Ended::Finished, Way::Out) if still_playing => msg!("fade-done-out-playing", room = room_s),
             (Ended::Finished, Way::Out) => msg!("fade-done-out", room = room_s, was = was),
-            (Ended::Stopped, _) => msg!("fade-stopped", room = room_s, was = was),
-            (Ended::ByHand, _) => msg!("fade-by-hand", room = room_s, now = shown(volume(sp).ok())),
-            (Ended::Failed, _) => msg!("fade-failed-back", room = room_s, was = was),
-            (Ended::Crashed, _) => msg!("fade-internal-back", room = room_s, was = was),
+            (Ended::Stopped, _) if back => msg!("fade-stopped", room = room_s, was = was),
+            (Ended::Stopped, _) => msg!("fade-stopped-left", room = room_s, now = left),
+            (Ended::ByHand, _) => msg!("fade-by-hand", room = room_s, now = left),
+            (Ended::Failed, _) if back => msg!("fade-failed-back", room = room_s, was = was),
+            (Ended::Failed, _) => msg!("fade-failed-left", room = room_s, now = left),
+            (Ended::Crashed, _) if back => msg!("fade-internal-back", room = room_s, was = was),
+            (Ended::Crashed, _) => msg!("fade-internal-left", room = room_s, now = left),
         });
     }
     Ok(Done { ended, said: said.join(" "), trouble: still_playing || !settled })
@@ -245,7 +288,10 @@ mod tests {
     /// A pace that waits for nothing: it counts the calls and lets a test act in between (the number is the step, from 1).
     struct Script<'a> {
         hook: &'a dyn Fn(usize) -> bool,
+        /// Called each time the fade gives the speaker a moment to catch up (the number is the call, from 1).
+        settle_hook: &'a dyn Fn(usize),
         calls: Cell<usize>,
+        settles: Cell<usize>,
         waited: RefCell<Duration>,
     }
 
@@ -255,10 +301,14 @@ mod tests {
             self.calls.set(self.calls.get() + 1);
             (self.hook)(self.calls.get())
         }
+        fn settle(&self) {
+            self.settles.set(self.settles.get() + 1);
+            (self.settle_hook)(self.settles.get());
+        }
     }
 
     fn script(hook: &dyn Fn(usize) -> bool) -> Script<'_> {
-        Script { hook, calls: Cell::new(0), waited: RefCell::new(Duration::ZERO) }
+        Script { hook, settle_hook: &|_| {}, calls: Cell::new(0), settles: Cell::new(0), waited: RefCell::new(Duration::ZERO) }
     }
 
     fn on(_: usize) -> bool {
@@ -290,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_fade_in_climbs_to_the_volume_and_stays_there() {
-        let (sp, store) = room(20, true);
+        let (sp, store) = room(20, false);
         let seen = Cell::new(false);
         let d = run(&sp, &store, opts(Way::In, 10, None), &|_| {
             seen.set(seen.get() || store.note_count() == 1);
@@ -305,12 +355,12 @@ mod tests {
         assert!(loudest(&sp) <= 20, "never above the volume asked for");
         assert!(seen.get(), "the note was there while it ran");
         assert_eq!(store.note_count(), 0, "and is gone at the end");
-        assert!(!sp.actions().contains(&"play".to_string()), "music that was playing is left alone");
+        assert_eq!(sp.actions(), ["play"], "the music starts once the volume is low");
     }
 
     #[test]
     fn a_fade_in_goes_to_the_volume_asked_for_never_past_it() {
-        let (sp, store) = room(33, true);
+        let (sp, store) = room(33, false);
         let d = run(&sp, &store, opts(Way::In, 10, Some(12)), &on);
         assert_eq!((d.ended, sp.state().volume), (Ended::Finished, 12));
         assert_eq!(loudest(&sp), 12, "the 33 it had is never written while fading");
@@ -462,7 +512,7 @@ mod tests {
         });
         let note = kept.borrow().clone().expect("a note was there while the fade ran");
         assert!(mid.borrow().is_some());
-        assert!(matches!(note.job, Job::Fade(f) if f.before == 30 && f.low == 0 && f.high == 30));
+        assert!(matches!(note.job, Job::Fade(f) if f.before == 30 && f.low == 0 && f.high == 30 && !f.started && f.restore));
         // a fresh speaker and store: the volume the dead run left, and its note
         let (sp, store) = room(mid_volume.get(), true);
         assert!(mid_volume.get() < 30);
@@ -473,8 +523,112 @@ mod tests {
     }
 
     #[test]
+    fn a_killed_fade_in_pauses_the_music_it_started_before_the_volume_comes_back() {
+        let (sp, store) = room(20, false);
+        let (kept, mid) = (RefCell::new(None), Cell::new(0));
+        let _ = run(&sp, &store, opts(Way::In, 10, None), &|n| {
+            if n == 3 {
+                *kept.borrow_mut() = store.load_note(&sp.player().uuid).unwrap();
+                mid.set(sp.state().volume);
+            }
+            true
+        });
+        let note = kept.borrow().clone().expect("a note was there while the fade ran");
+        assert!(matches!(note.job, Job::Fade(f) if f.started && f.restore), "the note says the fade started the music");
+        // the dead run left the music playing quietly: the music is paused, then the volume goes back
+        let (sp2, store2) = room(mid.get(), true);
+        store2.save_note(&note).unwrap();
+        let Recovery::Done(Some(said)) = recover::recover_locked(&sp2, &store2) else { panic!("should be done") };
+        assert!(said.contains("pausing the music") && said.contains("volume to 20"), "{said}");
+        assert_eq!((sp2.actions(), sp2.state().volume, store2.note_count()), (vec!["pause".to_string()], 20, 0));
+        // music that will not pause keeps the volume where it is, and the note stays
+        let (sp3, store3) = room(mid.get(), true);
+        sp3.fail_buttons(true);
+        store3.save_note(&note).unwrap();
+        let Recovery::Pending(said) = recover::recover_locked(&sp3, &store3) else { panic!("should be pending") };
+        assert!(said.contains("pausing the music"), "{said}");
+        assert_eq!((sp3.state().volume, store3.note_count()), (mid.get(), 1));
+    }
+
+    #[test]
+    fn a_volume_changed_by_hand_is_left_alone_even_when_the_fade_is_stopped_after() {
+        let (sp, store) = room(20, false);
+        let d = run(&sp, &store, opts(Way::In, 10, None), &|n| {
+            if n == 3 {
+                sp.edit(|s| s.volume = 11);
+                return false;
+            }
+            true
+        });
+        assert_eq!(d.ended, Ended::ByHand);
+        assert!(!d.trouble);
+        assert_eq!(sp.state().volume, 11, "not put back to 20");
+        assert!(!sp.actions().contains(&"pause".to_string()), "their music is not paused either");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_fade_in_on_music_that_plays_climbs_from_where_it_is_and_stays_where_it_got_to() {
+        let (sp, store) = room(10, true);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(25)), &|n| n < 4);
+        assert_eq!(d.ended, Ended::Stopped);
+        assert!(!d.trouble);
+        let v = sp.volumes_written();
+        assert_eq!(v[0], 10, "no drop to 0");
+        assert!(v.iter().all(|&x| (10..=25).contains(&x)), "{v:?}");
+        assert_eq!(sp.state().volume, *v.last().unwrap(), "nothing is put back");
+        assert!(d.said.contains("is left at") && d.said.contains("where the fade got to"), "{}", d.said);
+        assert!(sp.actions().is_empty());
+        assert_eq!(store.note_count(), 0);
+        // a full run ends at the volume asked for
+        let (sp, store) = room(10, true);
+        assert_eq!(run(&sp, &store, opts(Way::In, 10, Some(25)), &on).ended, Ended::Finished);
+        assert_eq!(sp.state().volume, 25);
+    }
+
+    #[test]
+    fn a_fade_in_is_refused_on_music_that_is_not_quieter_than_the_target() {
+        let (sp, store) = room(30, true);
+        for to in [None, Some(30), Some(20)] {
+            let e = fade(&sp, &store, &opts(Way::In, 5, to), &script(&on), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("A fade in is for starting quietly") && e.contains("--to"), "{e}");
+        }
+        assert!(sp.volumes_written().is_empty() && store.note_count() == 0);
+    }
+
+    #[test]
+    fn a_speaker_limit_does_not_end_the_fade_early() {
+        let (sp, store) = room(20, false);
+        sp.volume_ceiling(10);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(20)), &on);
+        assert_eq!(d.ended, Ended::Finished, "{}", d.said);
+        assert!(!d.trouble);
+        assert_eq!(sp.state().volume, 10);
+        assert_eq!(d.said, "The volume on Fake Room is now 10. The fade is done.");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_speaker_that_says_paused_a_moment_late_is_asked_again() {
+        let (sp, store) = room(30, true);
+        // the pause is refused and the music keeps playing, until the speaker catches up on its own
+        sp.fail_buttons(true);
+        sp.ignore_stop(true);
+        let hook = |_: usize| true;
+        let catch_up = |n: usize| {
+            if n == 3 {
+                sp.set_now(NowPlaying { state: Play::Paused, ..Default::default() });
+            }
+        };
+        let pace = Script { settle_hook: &catch_up, ..script(&hook) };
+        let d = fade(&sp, &store, &opts(Way::Out, 5, None), &pace, &mut |_| {}).unwrap();
+        assert!(!d.trouble, "{}", d.said);
+        assert_eq!((pace.settles.get(), sp.state().volume), (3, 30));
+    }
+
+    #[test]
     fn a_killed_fade_leaves_a_volume_someone_set_since() {
-        let note = Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30 }) };
+        let note = Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30, started: false, restore: true }) };
         // the speaker is louder than the fade ever went, the volume that was there is already back, and a volume in range
         for (now, back, said) in [(55, 55, true), (30, 30, false), (12, 30, true)] {
             let (sp, store) = room(now, true);
@@ -489,7 +643,7 @@ mod tests {
     #[test]
     fn a_note_from_a_dead_fade_is_dealt_with_before_a_new_fade_starts() {
         let (sp, store) = room(10, true);
-        store.save_note(&Note { room: sp.player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30 }) }).unwrap();
+        store.save_note(&Note { room: sp.player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30, started: false, restore: true }) }).unwrap();
         let mut said = Vec::new();
         let d = fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |m| said.push(m.to_string())).unwrap();
         assert!(said[0].contains("Last time a fade"), "{said:?}");

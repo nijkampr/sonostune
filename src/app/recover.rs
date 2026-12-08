@@ -318,6 +318,17 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
 fn fade_back(sp: &dyn Speaker, f: &crate::domain::note::Fade, st: &crate::domain::State) -> Outcome {
     use crate::domain::note::{plan_fade, FadePlan};
     let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new() };
+    // Music the fade started goes first, so the volume does not come back loud under it. Music that would not pause
+    // keeps the volume where it is.
+    if f.started && sp.now_playing().is_ok_and(|n| n.state == crate::domain::Play::Playing) {
+        let paused = sp.pause().is_ok() && !sp.now_playing().is_ok_and(|n| n.state == crate::domain::Play::Playing);
+        if paused {
+            o.restored.push(msg!("recover-item-pause"));
+        } else {
+            o.failed.push(msg!("recover-item-pause"));
+            return o;
+        }
+    }
     match plan_fade(f, st.volume) {
         FadePlan::Fine => {}
         FadePlan::Write(v) => match retry(|| sp.write(Setting::Volume, Value::Level(v))) {

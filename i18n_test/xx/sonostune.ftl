@@ -62,6 +62,8 @@ recover-failed = xx: Couldn't put back: { $list }. Set that by hand in the Sonos
 
 # { $setting } is the name of a setting, for example "sub". { $value } is its value, for example "+4".
 recover-now = xx: { $setting } is { $value } now
+# Said in the list of what was put back or couldn't be: the fade started the music, so it is paused again.
+recover-item-pause = xx: pausing the music
 # { $level } is a number.
 recover-item-volume = xx: volume { $level }
 
@@ -3177,8 +3179,12 @@ fade-too-long = xx: The longest fade is 3 hours. Use something like 10m, 1h, 1h3
 fade-busy = xx: Another sonostune is already working with { $room }. Wait until it is done, then try again.
 fade-already-quiet = xx: The volume on { $room } is 0, so there is nothing to fade out. Turn the volume up, then try again.
 fade-bad-target = xx: The volume to fade up to must be between 1 and 100. When the volume on { $room } is 0, say how loud it should get, for example with --to 25.
+# { $was } and { $to } are volumes (numbers).
+fade-in-playing = xx: Music is already playing on { $room } at volume { $was }, which is not quieter than { $to }. A fade in is for starting quietly. Pause the music first, or give a louder volume with --to.
 # { $room } is a room name. { $to } and { $was } are volumes (numbers). { $length } is a time, made by the sleep-left messages.
 fade-start-in = xx: Fading the volume on { $room } up to { $to } over { $length }. Keep sonostune open until it is done. The volume was { $was }; it goes back to that if the fade is stopped.
+# { $from } and { $to } are volumes (numbers).
+fade-start-in-playing = xx: Fading the volume on { $room } up from { $from } to { $to } over { $length }. Keep sonostune open until it is done. If the fade is stopped, the volume stays where it got to.
 fade-start-out = xx: Fading the volume on { $room } down over { $length }, then pausing. Keep sonostune open until it is done. The volume was { $was }; it goes back to that when the fade ends.
 # { $why } is the reason from the computer.
 fade-log-failed = xx: The fade stopped on an error ({ $why }).
@@ -3189,12 +3195,15 @@ fade-done-in = xx: The volume on { $room } is now { $to }. The fade is done.
 fade-done-out = xx: { $room } faded out and paused. The volume is back at { $was }, ready for next time.
 fade-done-out-playing = xx: { $room } faded out, but the music is still playing, so the volume stays at 0. Pause the music in the Sonos app, then turn the volume up again.
 fade-stopped = xx: The fade on { $room } was stopped. The volume is back at { $was }.
+fade-stopped-left = xx: The fade on { $room } was stopped. The volume is left at { $now }, where the fade got to.
 # { $now } is a volume (a number), or fade-volume-unknown.
 fade-by-hand = xx: The volume on { $room } was changed while it faded, so the fade stopped and left it at { $now }.
 fade-failed = xx: The fade on { $room } stopped because the speaker didn't answer.
 fade-failed-back = xx: The fade on { $room } stopped because the speaker didn't answer. The volume is back at { $was }.
+fade-failed-left = xx: The fade on { $room } stopped because the speaker didn't answer. The volume is left at { $now }, where the fade got to.
 fade-internal = xx: Something went wrong inside sonostune, so the fade on { $room } stopped.
 fade-internal-back = xx: Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is back at { $was }.
+fade-internal-left = xx: Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is left at { $now }, where the fade got to.
 # { $now } is the volume now (a number) or fade-volume-unknown. { $was } is the volume it should be. { $command } is a command, shown as it is.
 fade-not-back = xx: The volume on { $room } is { $now }, not { $was }. Check that the speaker is on and on the same Wi-Fi, then run: { $command }
 fade-volume-unknown = xx: unknown
@@ -3214,6 +3223,10 @@ cli-fade-no-ctrlc = xx: Couldn't set up Ctrl-C, so the fade couldn't promise to 
 # The window's menu. { $time } is a time, made by the sleep-left messages.
 window-fade-out = xx: Fade out over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
-window-fade-in = xx: Fade in over { $time }
+window-fade-in = xx: Fade in to the volume it has now, over { $time }
 window-fade-stop = xx: Stop the fade
-window-fade-menu = xx: fade
+# { $time } is a time, made by the sleep-left messages. Shown while a fade runs.
+window-fade-left = xx: fading, { $time } left. Closing the window stops the fade.
+# Said when the window or a command can't run a fade in the demo.
+window-fade-demo = xx: Fades are not in the demo. Start sonostune without --demo to try one.
+window-fade-menu = xx: Fade...
