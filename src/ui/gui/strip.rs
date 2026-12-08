@@ -7,6 +7,7 @@
 //! which buttons there are and how far along the bar is all come from
 //! `domain::strip`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -19,14 +20,13 @@ use crate::i18n::msg;
 use super::theme::{mono, mono_sized, toggle, ACCENT, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
-use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::live::Live;
-use crate::adapters::store::FileStore;
 use crate::app::history::Recorder;
 use crate::app::playback::{self, Action};
+use crate::app::ports::{MediaHost, Speaker};
 use crate::app::recover::unix_now;
 use crate::domain::history::Heard;
-use crate::app::ports::{MediaHost, Network, Speaker};
 use crate::app::sleep;
 use crate::domain::sleep as when;
 use crate::domain::strip;
@@ -99,7 +99,7 @@ fn open(p: Player) -> Box<dyn Speaker> {
 }
 
 impl Strip {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>, live: &Live) -> Strip {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>, live: &Live) -> Strip {
         let speaker_address = sp.player().address.clone();
         let (now_tx, now_rx) = channel();
         let (act_tx, act_rx) = channel::<Job>();
@@ -113,9 +113,9 @@ impl Strip {
         {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             thread::spawn(move || {
-                let rooms = || UpnpNetwork.find().unwrap_or_default();
+                let rooms = || super::network().find().unwrap_or_default();
                 // keeps what plays in the history while it is switched on: only the words of the track, never its address
-                let (store, mut recorder, room) = (FileStore::open(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
+                let (store, mut recorder, room) = (super::store(), Recorder::new(), crate::domain::now::clean_text(&sp.player().room));
                 loop {
                     let read = playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string());
                     let heard = read.as_ref().ok().map(Heard::of);
@@ -125,8 +125,8 @@ impl Strip {
                     }
                     ctx.request_repaint();
                     if let Some(h) = heard {
-                        // a history that can't be kept is said by its own part of the window, which reads the same file
-                        let _ = recorder.observe(&store, &room, &h, unix_now());
+                        // a history that can't be kept is said by the window's history part
+                        super::history::keeping(recorder.observe(&*store, &room, &h, unix_now()).err().map(|e| e.to_string()));
                     }
                     // a failed read leaves what is shown as it was
                     if let Ok(left) = sleep::remaining(&*sp) {
@@ -145,7 +145,7 @@ impl Strip {
         {
             let ctx = ctx.clone();
             thread::spawn(move || {
-                let rooms = || UpnpNetwork.find().unwrap_or_default();
+                let rooms = || super::network().find().unwrap_or_default();
                 while let Ok(job) = act_rx.recv() {
                     let res = match job {
                         Job::Press(action) => playback::act_following(&*sp, &ours_of, &rooms, &open, action),

@@ -58,7 +58,7 @@ impl Recorder {
 }
 
 impl Recorder {
-    /// Read what the room plays now, whole, and say it to ¤observe¤. A change event tells that one thing changed; the
+    /// Read what the room plays now, whole, and say it to `observe`. A change event tells that one thing changed; the
     /// source, the state and the track of a station change one after the other, so the words of one change must not
     /// be put together with the old others. Reading all of it together can't mix them.
     pub fn observe_speaker(&mut self, store: &dyn Store, sp: &dyn Speaker, ours: Option<&str>, at: u64) -> R<bool> {

@@ -5,6 +5,7 @@
 //! about it, comes from `domain::history` and `app::history`; this file only draws. Keeping it is done by the strip's
 //! reader, not here.
 
+use std::sync::Mutex;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
@@ -12,11 +13,19 @@ use std::time::Duration;
 use eframe::egui;
 
 use super::theme::{mono, mono_sized, section, toggle, ACCENT, MUTED, PAPER};
-use crate::adapters::store::FileStore;
 use crate::app::history as hist;
-use crate::app::ports::Store;
 use crate::domain::history::{self, Entry};
 use crate::i18n::msg;
+
+/// Why the last try to keep a song failed, until one works. The strip's reader sets it, the history part shows it.
+static KEEPING: Mutex<Option<String>> = Mutex::new(None);
+
+/// Say how the last try to keep a song went: the problem, or nothing when it worked.
+pub fn keeping(problem: Option<String>) {
+    if let Ok(mut p) = KEEPING.lock() {
+        *p = problem;
+    }
+}
 
 const EVERY: Duration = Duration::from_secs(10);
 /// How many show at most. A search narrows it down.
@@ -56,7 +65,8 @@ impl History {
         let (job_tx, job_rx) = channel::<Job>();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let store = FileStore::open();
+            // the settings folder, or in the demo a memory that is gone when the window closes
+            let store = super::store();
             // what was last sent, so the same thing is not sent twice
             let mut sent: Option<Kept> = None;
             loop {
@@ -70,8 +80,8 @@ impl History {
                 };
                 let done = match job {
                     Job::Reload => Ok(String::new()),
-                    Job::On(on) => hist::switch(&store, on),
-                    Job::Clear => hist::clear(&store),
+                    Job::On(on) => hist::switch(&*store, on),
+                    Job::Clear => hist::clear(&*store),
                 };
                 match done {
                     Ok(said) if said.is_empty() => {}
@@ -122,6 +132,10 @@ impl History {
             return;
         };
         let enabled = kept.enabled;
+        // a song that could not be kept: say so, with what to do (the message comes with it)
+        if let Some(why) = KEEPING.lock().ok().and_then(|p| p.clone()).filter(|_| enabled) {
+            ui.label(mono_sized(why, 10.5).color(ACCENT));
+        }
         if toggle(ui, &msg!("window-history-on"), enabled).on_hover_text(msg!("window-history-on-tip")).clicked() {
             let _ = self.job_tx.send(Job::On(!enabled));
         }

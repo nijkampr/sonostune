@@ -249,6 +249,8 @@ pub fn save_new_file(path: &Path, text: &str) -> R<()> {
     }
 }
 
+/// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
+/// be another sonostune writing right now.
 fn sweep_tmp(dir: Option<&Path>) {
     let Some(dir) = dir else { return };
     let old = std::time::Duration::from_secs(60);
