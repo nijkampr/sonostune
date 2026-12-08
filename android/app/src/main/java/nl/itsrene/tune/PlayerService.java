@@ -63,6 +63,10 @@ public class PlayerService extends Service {
     private boolean destroyed;
     private NowStatus current = new NowStatus("", "sonostune", "Asking the speaker...", false, false);
     private ScheduledFuture<?> next;
+    /** Names this service as the media button receiver. */
+    private PendingIntent mediaButton;
+    /** Has the receiver been named while the session was playing? Android only remembers it from the session that is playing. */
+    private boolean receiverAnnounced;
     /** Net presses of the volume keys not sent yet (up positive). The worker sends them as one change. */
     private final AtomicInteger presses = new AtomicInteger();
     /**
@@ -132,7 +136,8 @@ public class PlayerService extends Service {
         // MediaButtonReceiver). The flags are deprecated and ignored on new systems, and cost nothing on old ones.
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         // mutable: the system fills the key into the intent when it sends it
-        session.setMediaButtonReceiver(PendingIntent.getForegroundService(this, 0, new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, PlayerService.class), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+        mediaButton = PendingIntent.getForegroundService(this, 0, new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, PlayerService.class), PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        session.setMediaButtonReceiver(mediaButton);
         session.setActive(true);
         ContextCompat.registerReceiver(this, screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON), ContextCompat.RECEIVER_NOT_EXPORTED);
     }
@@ -289,6 +294,16 @@ public class PlayerService extends Service {
                 state.setErrorMessage(status.title);
             }
             session.setPlaybackState(state.build());
+            // While paused, Android sends a play key to the receiver it remembered from the last time the session played.
+            // It only remembers one named while the session is the one playing, so name it again then, once per play.
+            if (status.playing()) {
+                if (!receiverAnnounced) {
+                    session.setMediaButtonReceiver(mediaButton);
+                    receiverAnnounced = true;
+                }
+            } else {
+                receiverAnnounced = false;
+            }
             notifications.notify(NOTIFICATION, build(status));
         }
     }
