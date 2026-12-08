@@ -1223,20 +1223,24 @@ impl Session {
             if toggle(ui, "undo", false).on_hover_text("Put back the sound from before the last change.").clicked() {
                 self.send(Cmd::Undo);
             }
-            if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("audio", crate::domain::tracklist::AUDIO_EXTENSIONS)
-                    .pick_file()
-                {
-                    self.send(Cmd::Play(path));
+            // no file picker on a phone (picking files comes later)
+            #[cfg(not(target_os = "android"))]
+            {
+                if toggle(ui, "play a file", false).on_hover_text("Play an audio file from this computer.").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("audio", crate::domain::tracklist::AUDIO_EXTENSIONS)
+                        .pick_file()
+                    {
+                        self.send(Cmd::Play(path));
+                    }
                 }
-            }
-            if toggle(ui, "play a folder", false).on_hover_text("Play every song in a folder, one after another.").clicked() {
-                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                    self.send(Cmd::PlayList(path));
+                if toggle(ui, "play a folder", false).on_hover_text("Play every song in a folder, one after another.").clicked() {
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.send(Cmd::PlayList(path));
+                    }
                 }
+                ui.label(mono("or drop a file, folder or playlist"));
             }
-            ui.label(mono("or drop a file, folder or playlist"));
         });
         ui.horizontal(|ui| {
             let field = ui.add(
@@ -1255,6 +1259,8 @@ impl Session {
                 }
             }
         });
+        // folders are picked with the file picker, which a phone does not have yet
+        #[cfg(not(target_os = "android"))]
         ui.horizontal(|ui| {
             if toggle(ui, "queue a folder", false).on_hover_text("Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.").clicked() {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {

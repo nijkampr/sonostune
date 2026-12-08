@@ -16,6 +16,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **`tuning save` no longer keeps the whole notice from the speaker.** It keeps the tuning values and the names of what else the notice held, not the other values. Files from earlier versions still open, and the old notice text in them is ignored, but it is still in the file: delete those files (`sonostune paths` shows the folder) or save them again.
 
+### Behind the scenes
+
+- **An Android test build exists.** It only opens the window on a phone for now, and is not an app you can use. Nothing changes on the computer.
+
 ## 0.3.0 (2026-12-08)
 
 ### Before you upgrade

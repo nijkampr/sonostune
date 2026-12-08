@@ -1,0 +1,48 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    // the id is permanent once people install the app
+    namespace = "nl.itsrene.tune"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "nl.itsrene.tune"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.0.0-spike"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        // debug builds install next to a release build
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+    }
+
+    // The Rust library comes from cargo-ndk, which writes it to src/main/jniLibs.
+    // The debug build is signed with Android's debug key by default.
+}
+
+// Kotlin 1.8 folded the jdk7 and jdk8 add-ons into the main library, and one
+// of the androidx libraries still asks for the old ones: they would clash.
+configurations.all {
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk7")
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
+}
+
+dependencies {
+    // GameActivity 4.4.0 is the version android-activity 0.6 supports.
+    // Do not turn on prefab: android-activity builds the C glue itself.
+    implementation("androidx.games:games-activity:4.4.0")
+    // GameActivity builds on these, and the Java compiler needs to see them
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.core:core:1.16.0")
+}
