@@ -9,7 +9,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **`sonostune get` prints the setting's fixed name.** It said "volume is 20" and now says "vol is 20", the same word you type in `sonostune set`. It never changes with the language, so scripts can read it.
 - **A settings file that is far bigger than anything sonostune wrote is not read.** That covers a profile, the rules, an undo step, a backup and a playlist. The message names the file and says to move it or delete it.
 - **Measurements from before this version have no room and no software version.** The update notice and `suggest` skip them. Measure once more to start.
-- **Not tried on a real speaker yet:** `suggest`, `sub-helper`, `--for`, the volume ceiling, `line-in`, `move`, and `say` on Windows and Linux. The NFC tags of the Android test build have not been tried on a real tag either.
+- **Not tried on a real speaker yet:** everything new since 0.3.0 that changes or plays something on a speaker. That is the fades (`fade`, `sleep --fade`, soft alarms), `say` and `announce` (also `say` on Windows and Linux), `blind`, `backup` and `restore`, `suggest`, `sub-helper`, `--for`, the volume ceiling (also the window's), `line-in`, `move`, the update notice, and on the Android test build the share, the app icon shortcuts and the NFC tags (not tried on a real tag either).
 
 ### New
 

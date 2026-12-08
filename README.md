@@ -1265,24 +1265,24 @@ $ sonostune --json compare
 - **Say so when UPnP is switched off.** A speaker that is found but has the UPnP switch off gets its own message in the window and on the command line, with its own `upnp_off` code in `--json`. The README explains the switch and what Sonos advises ([#81](https://github.com/nijkampr/sonostune/issues/81)).
 - **Volume ceiling.** `ceiling 40` sets the highest volume of a room, and sonostune turns the volume down to it while it runs ([#124](https://github.com/nijkampr/sonostune/issues/124)).
 - **A history of what played.** A list you can search, export and clear, off until you turn it on ([#138](https://github.com/nijkampr/sonostune/issues/138)).
-- **Say and announce.** Speak or play a sound through the speaker, then put the music back ([#166](https://github.com/nijkampr/sonostune/issues/166)).
-- **Line-in.** Play a room's line-in, or another room's ([#164](https://github.com/nijkampr/sonostune/issues/164)).
-- **Fades.** `fade in` and `fade out` to wake up and wind down ([#132](https://github.com/nijkampr/sonostune/issues/132)), and fades for the sleep timer and for alarms ([#178](https://github.com/nijkampr/sonostune/issues/178)).
+- **Say and announce.** Speak or play a sound through the speaker, then put the music back ([#126](https://github.com/nijkampr/sonostune/issues/126)).
+- **Line-in.** Play a room's line-in, or another room's ([#84](https://github.com/nijkampr/sonostune/issues/84)).
+- **Fades.** `fade in` and `fade out` to wake up and wind down ([#132](https://github.com/nijkampr/sonostune/issues/132)), and fades for the sleep timer and for alarms ([#169](https://github.com/nijkampr/sonostune/issues/169)).
 - **A profile for a while.** `--for 2h` puts the sound back when the time is up ([#134](https://github.com/nijkampr/sonostune/issues/134)).
 - **A blind listening test.** Switch a setting at random and pick the better one ([#130](https://github.com/nijkampr/sonostune/issues/130)).
 - **A sub helper.** Tries the sub at a few levels and says which is flattest ([#127](https://github.com/nijkampr/sonostune/issues/127)).
 - **A suggestion from a measurement.** One small thing to try, and `undo` takes it back ([#129](https://github.com/nijkampr/sonostune/issues/129)).
-- **A seat map.** Measure more than one seat and compare them ([#174](https://github.com/nijkampr/sonostune/issues/174)).
+- **A seat map.** Measure more than one seat and compare them ([#128](https://github.com/nijkampr/sonostune/issues/128)).
 - **A measurement as a picture.** Save the chart to share ([#131](https://github.com/nijkampr/sonostune/issues/131)).
 - **Tell me when an update changed the sound.** The speaker's software version is kept with each measurement ([#125](https://github.com/nijkampr/sonostune/issues/125)).
 - **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)).
-- **Share a profile.** `export` and `import` turn a profile into a short text ([#148](https://github.com/nijkampr/sonostune/issues/148)).
-- **Rules.** Rules can group rooms ([#151](https://github.com/nijkampr/sonostune/issues/151)), follow the sound format of the TV ([#123](https://github.com/nijkampr/sonostune/issues/123)) and switch the status light and the button lock ([#137](https://github.com/nijkampr/sonostune/issues/137)).
+- **Share a profile.** `export` and `import` turn a profile into a short text ([#146](https://github.com/nijkampr/sonostune/issues/146)).
+- **Rules.** Rules can group rooms ([#91](https://github.com/nijkampr/sonostune/issues/91)), follow the sound format of the TV ([#123](https://github.com/nijkampr/sonostune/issues/123)) and switch the status light and the button lock ([#137](https://github.com/nijkampr/sonostune/issues/137)).
 - **Move the music to another room.** `move Kitchen` ([#135](https://github.com/nijkampr/sonostune/issues/135)).
-- **Check my system.** A report you can copy, and `check --watch` for speakers that drop off ([#107](https://github.com/nijkampr/sonostune/issues/107), [#149](https://github.com/nijkampr/sonostune/issues/149)).
-- **Try it without a speaker.** `--demo` and a button in the window ([#154](https://github.com/nijkampr/sonostune/issues/154)).
+- **Check my system.** A report you can copy, and `check --watch` for speakers that drop off ([#86](https://github.com/nijkampr/sonostune/issues/86), [#140](https://github.com/nijkampr/sonostune/issues/140)).
+- **Try it without a speaker.** `--demo` and a button in the window ([#142](https://github.com/nijkampr/sonostune/issues/142)).
 - **More home theatre settings.** Surround speakers, music at the back, delay and crossover ([#87](https://github.com/nijkampr/sonostune/issues/87)).
-- **Why is there no Atmos?** The window and `status --why` say what to check ([#147](https://github.com/nijkampr/sonostune/issues/147)).
+- **Why is there no Atmos?** The window and `status --why` say what to check ([#141](https://github.com/nijkampr/sonostune/issues/141)).
 - **Group rooms and fast volume.** The window remembers every room ([#36](https://github.com/nijkampr/sonostune/issues/36)), keeps up with a fast drag ([#37](https://github.com/nijkampr/sonostune/issues/37)) and has a layout for a phone ([#34](https://github.com/nijkampr/sonostune/issues/34)).
 - **Messages that can be translated.** Every text comes from one language file; only English exists so far ([#96](https://github.com/nijkampr/sonostune/issues/96)).
 - **Safer files and links.** Files are private and capped, and a web link can't lead to your own network ([#74](https://github.com/nijkampr/sonostune/issues/74)).
