@@ -109,11 +109,17 @@ fn house_of(text: &str) -> Vec<Player> {
 
 impl FileStore {
     pub fn open() -> FileStore {
-        FileStore { dir: config_dir() }
+        let dir = config_dir();
+        if let Some(d) = &dir {
+            tighten_root(d);
+        }
+        FileStore { dir }
     }
 
     pub fn at(dir: impl Into<PathBuf>) -> FileStore {
-        FileStore { dir: Some(dir.into()) }
+        let dir = dir.into();
+        tighten_root(&dir);
+        FileStore { dir: Some(dir) }
     }
 
     /// The settings folder, `None` when there is no home folder.
@@ -146,7 +152,7 @@ impl FileStore {
     #[cfg(feature = "measure")]
     fn sub(&self, name: &str) -> R<PathBuf> {
         let d = self.file(name)?;
-        fs::create_dir_all(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = e.to_string()))?;
+        make_private_dir(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = e.to_string()))?;
         Ok(d)
     }
 
@@ -154,6 +160,7 @@ impl FileStore {
     /// a saved profile empty or cut short. The copy has a name no other thread or running copy shares, is created
     /// new (never into a file that is there) and is the owner's alone to read, like the history and the curves.
     fn write(&self, path: PathBuf, text: &str) -> R<()> {
+        sweep_tmp(path.parent());
         write_swapped(&path, text, || unique_tmp(&path)).map_err(|e| {
             let folder = path.parent().unwrap_or(&path).display();
             msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
@@ -188,6 +195,34 @@ impl FileStore {
     pub fn tuning_dir(&self) -> Option<PathBuf> {
         self.file("tuning").ok()
     }
+}
+
+/// Make a folder and the ones above it that are missing. Where the system has modes, each folder made is the owner's
+/// alone (0700): the settings hold what played and which rooms are in the house.
+pub(super) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut make = fs::DirBuilder::new();
+    make.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(dir)
+}
+
+/// A settings folder that is already there, ours and open to others (an older version made it with the system's
+/// default), is closed to everyone but the owner. A link, a folder that is someone else's and a folder that is not
+/// there are left alone. Nothing here may fail the program: when it cannot be done, the folder stays as it was.
+fn tighten_root(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let Ok(m) = fs::symlink_metadata(dir) else { return };
+        // SAFETY: geteuid has no arguments and cannot fail
+        let me = unsafe { libc::geteuid() };
+        if m.is_dir() && m.uid() == me && m.mode() & 0o077 != 0 {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// Make a file that is created only the owner's to read (mode 0600) where the system has modes.
@@ -228,7 +263,7 @@ const TMP_TRIES: usize = 5;
 /// A copy that is not ours (it was already there) is never touched; one that we made and could not finish is taken away.
 fn write_swapped(path: &Path, text: &str, mut name: impl FnMut() -> PathBuf) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        make_private_dir(parent)?;
     }
     let mut taken = None;
     for _ in 0..TMP_TRIES {
@@ -305,15 +340,29 @@ fn read_capped(path: &Path, max: u64) -> Result<Option<String>, Unread> {
     read_capped_bytes(path, max)?.map(|b| String::from_utf8(b).map_err(|_| Unread::Other(msg!("store-reason-not-text")))).transpose()
 }
 
-/// Half-written copies (`*.tmp`) that a killed run left behind, once they are a minute old. A younger one may
-/// be another sonostune writing right now.
+/// Whether a file name is one of our half-written copies: `name.<process id>.tmp` or `name.<process id>.<count>.tmp`
+/// (see `unique_tmp`). Someone's own `notes.tmp` is not.
+fn is_our_tmp(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".tmp") else { return false };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match stem.rsplit_once('.') {
+        Some((rest, n)) if digits(n) => match rest.rsplit_once('.') {
+            Some((base, pid)) if digits(pid) => !base.is_empty() && !base.ends_with('.'),
+            _ => !rest.is_empty() && !rest.ends_with('.'),
+        },
+        _ => false,
+    }
+}
+
+/// Half-written copies (`name.<pid>.<count>.tmp`) that a killed run left behind, once they are a minute old. A younger
+/// one may be another sonostune writing right now. Runs before each save, in the folder the save goes to.
 fn sweep_tmp(dir: Option<&Path>) {
     let Some(dir) = dir else { return };
     let old = std::time::Duration::from_secs(60);
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
         let aged = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= old);
-        if p.extension().is_some_and(|x| x == "tmp") && aged {
+        if is_our_tmp(&e.file_name().to_string_lossy()) && aged {
             let _ = fs::remove_file(p);
         }
     }
@@ -738,7 +787,6 @@ impl Store for FileStore {
             return Err(msg!("store-note-too-big").into());
         }
         let path = self.note_path(&note.room)?;
-        sweep_tmp(path.parent());
         self.write(path, &text)
     }
 
@@ -2279,6 +2327,91 @@ mod tests {
         fs::write(&path, text).unwrap();
         let e = store.load_note("RINCON_A").unwrap_err();
         assert!(e.downcast_ref::<BrokenNote>().is_some() && e.to_string().contains("outside 0 to 100"), "{e}");
+    }
+
+    #[test]
+    fn only_our_own_copy_names_are_swept() {
+        for ours in ["x.txt.1.2.tmp", "x.txt.111.tmp", "RINCON_A.json.222.tmp", "a.kv.4242.17.tmp"] {
+            assert!(is_our_tmp(ours), "{ours}");
+        }
+        for not in ["notes.tmp", "x.txt", "x.tmp", ".tmp", "x.txt.12.tmp.bak", "x.txt..1.tmp", "my.draft.tmp", ".1.2.tmp"] {
+            assert!(!is_our_tmp(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn old_copies_are_swept_on_any_save_and_other_tmp_files_are_left() {
+        let store = temp_store("sweep-any");
+        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        let dir = store.dir().unwrap().join("profiles");
+        let (old, young, theirs) = (dir.join("a.kv.111.0.tmp"), dir.join("a.kv.222.0.tmp"), dir.join("draft.tmp"));
+        for p in [&old, &young, &theirs] {
+            fs::write(p, "half").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for p in [&old, &theirs] {
+            fs::File::options().write(true).open(p).unwrap().set_modified(long_ago).unwrap();
+        }
+        store.save_profile("b", &vec![(Setting::Sub, Value::Level(2))]).unwrap();
+        assert!(!old.exists(), "an old copy of ours goes");
+        assert!(young.exists(), "a young one may be live");
+        assert!(theirs.exists(), "a file that is not our pattern is never touched");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_folder_and_what_is_made_in_it_is_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let store = temp_store("private-dirs");
+        let root = store.dir().unwrap().to_path_buf();
+        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        store.save_undo("RINCON_K", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert_eq!(mode(&root), 0o700, "a root made by a save");
+        for sub in ["profiles", "undo"] {
+            assert_eq!(mode(&root.join(sub)), 0o700, "{sub}");
+        }
+        #[cfg(feature = "measure")]
+        {
+            let d = store.sub("curves").unwrap();
+            assert_eq!(mode(&d), 0o700);
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_open_settings_folder_of_ours_is_closed_at_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("sonostune-store-tighten-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = FileStore::at(&d);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
+        // already tighter: left as it is
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o500)).unwrap();
+        let _ = FileStore::at(&d);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o500);
+        // a link to a folder is not followed
+        let target = std::env::temp_dir().join(format!("sonostune-store-tighten-target-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&target);
+        fs::create_dir_all(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = std::env::temp_dir().join(format!("sonostune-store-tighten-link-{}", std::process::id()));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let _ = FileStore::at(&link);
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755, "the folder behind a link is not ours to change");
+        // not there: nothing is made by looking
+        let nothing = std::env::temp_dir().join(format!("sonostune-store-tighten-none-{}", std::process::id()));
+        let _ = FileStore::at(&nothing);
+        assert!(!nothing.exists());
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o700)).unwrap();
+        let _ = fs::remove_dir_all(&d);
+        let _ = fs::remove_dir_all(&target);
+        let _ = fs::remove_file(&link);
     }
 
     #[test]

@@ -80,17 +80,39 @@ pub fn endpoint(address: &str) -> (&str, u16) {
     }
 }
 
-/// Is this an address on a home or office network (private, loopback, link-local, this-network 0.x.x.x or the
-/// shared 100.64.0.0/10 range that carrier-grade NAT and Tailscale use), not the internet?
+/// Is this an address that is not on the public internet: a home or office network (private, loopback, link-local,
+/// this-network 0.x.x.x, the shared 100.64.0.0/10 range that carrier-grade NAT and Tailscale use), or one set aside
+/// for something else (multicast, 192.0.0.0/24, the benchmark range 198.18.0.0/15, the reserved 240.0.0.0/4 with the
+/// broadcast address, the old site-local fec0::/10, the local NAT64 range 64:ff9b:1::/48, and a 6to4 address
+/// 2002::/16 with a non-public IPv4 address inside)? A web link to any of these is not one to follow.
 pub fn is_local_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
             let o = v.octets();
-            v.is_private() || v.is_loopback() || v.is_link_local() || o[0] == 0 || (o[0] == 100 && (o[1] & 0xc0) == 64)
+            v.is_private()
+                || v.is_loopback()
+                || v.is_link_local()
+                || v.is_multicast()
+                || v.is_broadcast()
+                || o[0] == 0
+                || o[0] >= 240
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)
         }
         IpAddr::V6(v) => match v.to_ipv4_mapped() {
             Some(m) => is_local_ip(IpAddr::V4(m)),
-            None => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+            None => {
+                let s = v.segments();
+                let inside = std::net::Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+                v.is_loopback()
+                    || v.is_multicast()
+                    || (s[0] & 0xfe00) == 0xfc00
+                    || (s[0] & 0xffc0) == 0xfe80
+                    || (s[0] & 0xffc0) == 0xfec0
+                    || (s[..3] == [0x64, 0xff9b, 1])
+                    || (s[0] == 0x2002 && is_local_ip(IpAddr::V4(inside)))
+            }
         },
     }
 }
@@ -462,12 +484,25 @@ mod tests {
         for a in ["192.168.1.20", "10.0.0.5", "172.16.3.4", "127.0.0.1:5555", "169.254.1.1", "fe80::1", "[::1]:1400", "fd00::2"] {
             assert!(is_local_address(a), "{a}");
         }
-        for a in ["8.8.8.8", "1.1.1.1:1400", "evil.example.com", "localhost", "", "192.168.1.20.example.com", "2001:db8::1", "224.0.0.1", "100.128.0.1", "1.0.0.1", "127.1", "2130706433", "0x7f.1"] {
+        for a in ["8.8.8.8", "1.1.1.1:1400", "evil.example.com", "localhost", "", "192.168.1.20.example.com", "2001:db8::1", "100.128.0.1", "192.0.1.1", "198.20.0.1", "223.255.255.255", "2002:0808:0808::1", "64:ff9b:2::1", "2606:4700::1111", "1.0.0.1", "127.1", "2130706433", "0x7f.1"] {
             assert!(!is_local_address(a), "{a}");
         }
         for a in ["100.64.0.1", "100.127.255.255", "0.0.0.0", "0.1.2.3"] {
             assert!(is_local_address(a), "{a}");
         }
+    }
+
+    #[test]
+    fn addresses_set_aside_for_other_uses_are_not_public_either() {
+        for a in [
+            "224.0.0.1", "239.255.255.250", "192.0.0.1", "192.0.0.255", "198.18.0.1", "198.19.255.255", "240.0.0.1", "255.255.255.255", "255.255.255.254",
+            "ff02::1", "ff00::", "[ff0e::1]:1400", "fec0::1", "febf::1", "64:ff9b:1::1", "64:ff9b:1:ffff::1",
+            "2002:c0a8:0114::1", "2002:0a00:0001::", "2002:7f00:0001::1", "2002:a9fe:0101::", "::ffff:224.0.0.1",
+        ] {
+            assert!(is_local_address(a), "{a}");
+        }
+        // a 6to4 address with a public address inside is public
+        assert!(!is_local_address("2002:0808:0808::1"));
     }
 
     #[test]

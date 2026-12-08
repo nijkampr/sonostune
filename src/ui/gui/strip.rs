@@ -215,7 +215,7 @@ impl Strip {
                 }
             });
         }
-        let art = ArtCache::start(ctx, art::literal_ip(&speaker_address));
+        let art = ArtCache::start(ctx, art::literal_addr(&speaker_address));
         Strip {
             ended: false,
             now: None,
@@ -537,8 +537,8 @@ impl Strip {
 }
 
 impl ArtCache {
-    /// `speaker`: the speaker's IP number. Pictures come from there and nowhere else.
-    fn start(ctx: &egui::Context, speaker: Option<std::net::IpAddr>) -> ArtCache {
+    /// `speaker`: the speaker's IP number and port. Pictures come from there and nowhere else.
+    fn start(ctx: &egui::Context, speaker: Option<std::net::SocketAddr>) -> ArtCache {
         let (ask, asked) = channel::<String>();
         let (tx, rx) = channel();
         let ctx = ctx.clone();

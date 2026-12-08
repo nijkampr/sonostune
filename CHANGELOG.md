@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Safer
+
+- **A tighter settings folder and address checks.** The settings folder and the folders in it are now made for you alone to open (on Mac and Linux), and an older, more open settings folder of yours is closed the next time sonostune starts. Half-written copies that a crashed run left behind are cleaned up when sonostune next saves. Web links to more kinds of addresses that are not on the internet (multicast, reserved and test ranges, and the old site-local range) are now refused like addresses on your own network. Album art is only fetched from the speaker's own port.
+
 ### New
 
 - **Profiles from the app icon and from an NFC tag (Android test build).** Long-press the sonostune icon and pick **Film**, **Music**, **Late**, **Party** or a profile you saved: it is applied to the room you used last, with the app closed. You can also write a profile to an NFC tag: in the app, open the profiles part, choose **Write a profile to an NFC tag**, pick the profile and hold the phone against a tag. Tap that tag later, by the sofa for example, and the room switches to the profile. The tag holds only the room's name and the profile's name, no address. A tag that is not ours, a profile that is gone, a room the app does not know and a room that does not answer each give a short message that says what to do, and change nothing. It changes settings and never plays anything. The shortcuts show up after you open the app once, and follow the profiles you save. The app icon list is made when the window closes. Tags need a phone with NFC, and a tag with room for about 100 bytes, for example an NTAG215. This is the test build, not a release. Not yet tried on a real tag.
