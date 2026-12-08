@@ -3106,10 +3106,10 @@ mod tests {
         assert!(matches!(h(&[]).unwrap().command, Some(Cmd::History { cmd: None, limit: 20, .. })));
         assert!(matches!(h(&["miles", "blue", "--limit", "5"]).unwrap().command, Some(Cmd::History { cmd: None, ref words, limit: 5 }) if words == &["miles", "blue"]), "words straight after history search too");
         assert!(h(&["clear", "--limit", "5"]).is_err(), "a subcommand takes no search options");
-        assert!(matches!(h(&["show", "miles", "blue"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Show { ref words, limit: 20 }) }) if words == &["miles", "blue"]));
-        assert!(matches!(h(&["search", "--limit", "0"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Show { limit: 0, .. }) })));
-        assert!(matches!(h(&["export", "out.csv"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Export { .. }) })));
-        assert!(matches!(h(&["record"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Record) })));
+        assert!(matches!(h(&["show", "miles", "blue"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Show { ref words, limit: 20 }), .. }) if words == &["miles", "blue"]));
+        assert!(matches!(h(&["search", "--limit", "0"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Show { limit: 0, .. }), .. })));
+        assert!(matches!(h(&["export", "out.csv"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Export { .. }), .. })));
+        assert!(matches!(h(&["record"]).unwrap().command, Some(Cmd::History { cmd: Some(HistoryCmd::Record), .. })));
         assert!(h(&["export"]).is_err(), "a file name is needed");
         for word in ["on", "off", "clear"] {
             assert!(h(&[word]).is_ok(), "{word}");

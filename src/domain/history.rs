@@ -88,7 +88,8 @@ fn looks_like_address(s: &str) -> bool {
     let low = s.to_lowercase();
     // the kinds of address the speaker holds. A title like "X-Ray Vision: Live" is not one
     const SCHEMES: [&str; 9] = ["x-sonos", "x-rincon", "x-file-cifs", "x-sonosapi", "aac:", "hls-radio:", "file:", "http:", "https:"];
-    low.contains("://") || SCHEMES.iter().any(|p| low.starts_with(p))
+    // an address has no spaces in it; a title with a colon does
+    low.contains("://") || (!low.contains(char::is_whitespace) && SCHEMES.iter().any(|p| low.starts_with(p)))
 }
 
 /// Text from the speaker made safe to keep: no control characters (so no tab or line break that could break a

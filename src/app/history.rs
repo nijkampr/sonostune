@@ -349,6 +349,6 @@ mod tests {
         Recorder::new().observe(&on, "Den", &song("One"), 1).unwrap();
         let (csv, n) = export_text(&on).unwrap();
         assert_eq!(n, 1);
-        assert!(csv.starts_with("time,room,source,title,artist,album\r\n") && csv.contains("Den,queue,One,Band"));
+        assert!(csv.starts_with("\u{feff}time,room,source,title,artist,album\r\n") && csv.contains("Den,queue,One,Band"));
     }
 }
