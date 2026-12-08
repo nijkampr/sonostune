@@ -6,6 +6,7 @@
 //! to check and lets you type the speaker's address.
 
 mod alarms;
+mod check;
 mod favourites;
 mod music;
 mod panel;
@@ -31,6 +32,7 @@ use eframe::egui::{self, RichText};
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpNetwork;
 use crate::app::connect::{connect, not_found, pick, Connected};
+use crate::app::coded::{code_of, Code};
 use crate::app::upnp_off::is_off;
 use crate::i18n::msg;
 use crate::app::ports::Network;
@@ -288,11 +290,13 @@ pub(super) struct Trouble {
     pub why: String,
     /// The speaker was found and answers, but its UPnP switch is off.
     pub upnp_off: bool,
+    /// Nothing answered the search: the check shows what we tried.
+    pub not_found: bool,
 }
 
 impl Trouble {
     pub(super) fn of(e: &(dyn std::error::Error + 'static)) -> Trouble {
-        Trouble { why: e.to_string(), upnp_off: is_off(e) }
+        Trouble { why: e.to_string(), upnp_off: is_off(e), not_found: code_of(e) == Code::NoSpeaker }
     }
 
     /// What the window says when it can't read the speaker. A speaker with its UPnP switch off is found
@@ -339,6 +343,8 @@ enum Found {
 }
 
 enum Phase {
+    /// "Check my system": the report, and the button that copies it.
+    Check(check::Page),
     Searching(Receiver<Result<Found, Trouble>>),
     /// The rooms to pick from, and a sentence about the last pin that didn't work.
     Pick(Vec<Listed>, Option<String>),
@@ -483,10 +489,16 @@ impl eframe::App for App {
             }
         }
         let mut next = None;
+        let mut open_check = false;
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
             Phase::Searching(_) => searching(ui),
+            Phase::Check(page) => {
+                if page.ui(ui) {
+                    next = Some(search(&ctx, None, false));
+                }
+            }
             Phase::Pick(list, notice) => {
-                if let Some(choice) = pick_screen(ui, list, notice) {
+                if let Some(choice) = pick_screen(ui, list, notice, &mut open_check) {
                     next = Some(match choice {
                         Some(p) => Phase::Ready(Box::new(Session::start(&ctx, pick(&FileStore::open(), p)))),
                         None => search(&ctx, None, true),
@@ -494,7 +506,7 @@ impl eframe::App for App {
                 }
             }
             Phase::Problem(trouble) => {
-                if let Some(wanted) = problem_screen(ui, trouble, &mut self.address) {
+                if let Some(wanted) = problem_screen(ui, trouble, &mut self.address, &mut open_check) {
                     next = Some(search(&ctx, wanted, false));
                 }
             }
@@ -504,11 +516,15 @@ impl eframe::App for App {
                 }
             }
         });
+        if open_check {
+            next = Some(Phase::Check(check::Page::start(&ctx)));
+        }
         if let Some(n) = next {
             self.phase = n;
         }
 
-        let ready = match &self.phase {
+        let ready = match &mut self.phase {
+            Phase::Check(p) => p.is_done(),
             Phase::Ready(s) => s.has_read(),
             Phase::Pick(..) | Phase::Problem(_) => true,
             Phase::Searching(_) => false,
@@ -532,7 +548,7 @@ fn searching(ui: &mut egui::Ui) {
 
 /// `Some(Some(p))`: that room. `Some(None)`: look again. The pin next to a room moves it to the top (or back down)
 /// at once, so the list is changed in place.
-fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<String>) -> Option<Option<Player>> {
+fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<String>, open_check: &mut bool) -> Option<Option<Player>> {
     title(ui);
     ui.label(mono(msg!("window-pick-title")).color(ACCENT));
     ui.add_space(4.0);
@@ -574,14 +590,19 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
         ui.label(RichText::new(n).color(PAPER));
     }
     ui.add_space(10.0);
-    if toggle(ui, &msg!("window-look-again"), false).clicked() {
-        chosen = Some(None);
-    }
+    ui.horizontal(|ui| {
+        if toggle(ui, &msg!("window-look-again"), false).clicked() {
+            chosen = Some(None);
+        }
+        if toggle(ui, &msg!("window-check-open"), false).on_hover_text(msg!("window-check-open-tip")).clicked() {
+            *open_check = true;
+        }
+    });
     chosen
 }
 
 /// What to try next: `Some(None)` searches again, `Some(Some(x))` tries that room or address.
-fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String) -> Option<Option<String>> {
+fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, open_check: &mut bool) -> Option<Option<String>> {
     title(ui);
     ui.label(mono(trouble.heading()).color(ACCENT));
     ui.add_space(4.0);
@@ -599,9 +620,15 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String) ->
         }
     });
     ui.add_space(6.0);
-    if toggle(ui, &msg!("window-look-again"), false).clicked() {
-        go = Some(None);
-    }
+    ui.horizontal(|ui| {
+        if toggle(ui, &msg!("window-look-again"), false).clicked() {
+            go = Some(None);
+        }
+        // when nothing answered, this is where to go next, so it is lit; otherwise it is still there
+        if toggle(ui, &msg!("window-check-open"), trouble.not_found).on_hover_text(msg!("window-check-open-tip")).clicked() {
+            *open_check = true;
+        }
+    });
     go
 }
 

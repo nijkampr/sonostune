@@ -3,6 +3,7 @@
 //! rules and maths, all of it tested without a network.
 
 pub mod auto;
+pub mod check;
 pub mod alarm;
 pub mod format;
 pub mod library;

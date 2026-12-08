@@ -1,0 +1,154 @@
+//! "Check my system": the report on a page of its own. It runs on a worker thread, shows the text first, and
+//! only puts it on the clipboard when the person clicks "Copy report". Nothing here talks to a speaker: the use
+//! case in `app::check` does, and only reads.
+
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::thread;
+
+use eframe::egui::{self, RichText};
+
+use super::theme::{mono, primary, toggle, ACCENT, INK, LINE, PAPER};
+use crate::adapters::upnp::{UpnpEvents, UpnpSurvey};
+use crate::app::check::{check, REACH_WAIT};
+use crate::domain::check::Report;
+use crate::i18n::msg;
+
+pub(super) struct Page {
+    rx: Receiver<String>,
+    /// The report as text, once it is ready.
+    text: Option<String>,
+    /// The worker ended without a report.
+    failed: bool,
+    /// The person copied it.
+    copied: bool,
+}
+
+impl Page {
+    /// Look at the real network in the background.
+    pub(super) fn start(ctx: &egui::Context) -> Page {
+        Page::start_with(ctx, || check(&UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), REACH_WAIT))
+    }
+
+    /// Make the report with `make` in the background.
+    pub(super) fn start_with(ctx: &egui::Context, make: impl FnOnce() -> Report + Send + 'static) -> Page {
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(make().text());
+            ctx.request_repaint();
+        });
+        Page { rx, text: None, failed: false, copied: false }
+    }
+
+    /// Pick up the report when it has arrived.
+    fn poll(&mut self) {
+        if self.text.is_none() && !self.failed {
+            match self.rx.try_recv() {
+                Ok(t) => self.text = Some(t),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.failed = true,
+            }
+        }
+    }
+
+    /// The text to put on the clipboard. Called only when the person clicks, and only once there is a report.
+    fn copy(&mut self) -> Option<String> {
+        let text = self.text.clone()?;
+        self.copied = true;
+        Some(text)
+    }
+
+    /// True once there is something to see (for the screenshot helper).
+    pub(super) fn is_done(&mut self) -> bool {
+        self.poll();
+        self.text.is_some() || self.failed
+    }
+
+    /// Draw the page. True when the person chose to go back.
+    pub(super) fn ui(&mut self, ui: &mut egui::Ui) -> bool {
+        self.poll();
+        super::title(ui);
+        ui.label(mono(msg!("window-check-title")).color(ACCENT));
+        ui.add_space(8.0);
+        let mut back = false;
+        if self.failed {
+            ui.label(RichText::new(msg!("window-check-failed")).color(PAPER));
+        } else if self.text.is_none() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(msg!("window-check-working")).color(PAPER));
+            });
+        }
+        if let Some(text) = self.text.clone() {
+            ui.label(RichText::new(msg!("window-check-hint")).color(PAPER));
+            ui.add_space(8.0);
+            // the report, read-only: the person sees what would be copied before it is
+            egui::Frame::new().fill(INK).stroke(egui::Stroke::new(1.0, LINE)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height((ui.available_height() - 60.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::TextEdit::multiline(&mut text.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).frame(egui::Frame::NONE));
+                });
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if primary(ui, &msg!("window-check-copy"), true).clicked() {
+                    if let Some(t) = self.copy() {
+                        ui.ctx().copy_text(t);
+                    }
+                }
+                if self.copied {
+                    ui.label(RichText::new(msg!("window-check-copied")).color(PAPER));
+                }
+            });
+        }
+        ui.add_space(8.0);
+        if toggle(ui, &msg!("window-check-back"), false).clicked() {
+            back = true;
+        }
+        back
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit};
+    use crate::app::ports::Described;
+    use std::time::{Duration, Instant};
+
+    fn report() -> Report {
+        let described = Described { unit: "RINCON_5CAAFD1A2B3C01400".into(), room: "Den".into(), model: "Sonos Beam".into(), software: "1.0".into() };
+        let unit = FakeUnit { address: "192.168.1.49:1400".into(), described: Some(described), pairing: FakePairing::UpnpOff };
+        let events = FakeEvents::new(Duration::from_secs(1));
+        check(&FakeSurvey::with(vec![unit]), &move |_| Box::new(events.clone()), Duration::from_millis(20))
+    }
+
+    fn wait_for(p: &mut Page) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !p.is_done() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_report_is_there_to_see_before_anything_is_copied() {
+        let mut p = Page::start_with(&egui::Context::default(), report);
+        assert_eq!(p.copy(), None, "nothing to copy before the report is ready");
+        assert!(!p.copied);
+        wait_for(&mut p);
+        let shown = p.text.clone().expect("a report");
+        assert!(shown.contains("Den") && shown.contains("192.168.1.x") && !shown.contains("RINCON") && !shown.contains("1400"), "{shown}");
+        assert!(!p.copied, "seen, not copied");
+        // only the click copies, and it copies exactly what is shown
+        assert_eq!(p.copy(), Some(shown));
+        assert!(p.copied);
+    }
+
+    #[test]
+    fn a_worker_that_ends_without_a_report_is_said_so_and_there_is_nothing_to_copy() {
+        let mut p = Page::start_with(&egui::Context::default(), || panic!("the check crashed"));
+        wait_for(&mut p);
+        assert!(p.failed && p.text.is_none());
+        assert_eq!(p.copy(), None);
+        assert!(!p.copied);
+    }
+}

@@ -11,6 +11,32 @@ fn marked(text: &str) -> bool {
 }
 
 #[test]
+fn the_system_check_says_everything_in_the_language() {
+    use crate::app::check::check;
+    use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit};
+    use crate::app::ports::Described;
+    use crate::domain::check::Pairing;
+    in_language("xx", || {
+        let pairing = Pairing { stereo_pair: true, sub: true, surrounds: true, group: vec!["Den".into(), "Attic".into()], ..Pairing::default() };
+        let described = Described { unit: "A".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() };
+        let one = FakeUnit { address: "192.168.1.5".into(), described: Some(described.clone()), pairing: FakePairing::Answers(pairing) };
+        let off = FakeUnit { address: "192.168.1.6".into(), described: Some(Described { unit: "B".into(), ..described.clone() }), pairing: FakePairing::UpnpOff };
+        let mute = FakeUnit { address: "192.168.1.7".into(), described: Some(Described { unit: "C".into(), ..described }), pairing: FakePairing::Silent };
+        let events = FakeEvents::new(std::time::Duration::from_secs(1));
+        let report = check(&FakeSurvey::with(vec![one, off, mute]), &|_| Box::new(events.clone()), std::time::Duration::from_millis(20));
+        let text = report.text();
+        // every line of the report comes from the language file, except a room's own name
+        for line in text.lines().map(|l| l.trim().trim_start_matches("* ")).filter(|l| !l.is_empty() && *l != "Kitchen" && !l.starts_with("xx:")) {
+            assert!(line.starts_with("xx: "), "not in the language: {line}\n{text}");
+        }
+        assert!(marked(text.lines().next().unwrap()));
+        assert!(text.contains("xx: Part of a stereo pair.") && text.contains("xx: Plays together with xx: Den and Attic."), "{text}");
+        let none = check(&FakeSurvey::with(vec![]), &|_| Box::new(events.clone()), std::time::Duration::from_millis(20)).text();
+        assert!(none.contains("xx: What we tried:") && none.contains("xx: What to check:") && none.contains("xx: Is the speaker plugged in"), "{none}");
+    });
+}
+
+#[test]
 fn control_says_its_errors_in_the_language() {
     use crate::app::control::*;
     use crate::domain::{Setting, Value};

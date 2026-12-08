@@ -3,6 +3,7 @@
 
 pub mod auto;
 pub mod alarms;
+pub mod check;
 pub mod coded;
 pub mod connect;
 pub mod control;

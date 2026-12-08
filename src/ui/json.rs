@@ -54,6 +54,73 @@ fn r2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
+// ------------------------------------------------------------------ check
+
+#[derive(Serialize)]
+struct CheckSpeaker {
+    /// Its place in the list, from 1: the label that tells speakers apart when the addresses are masked.
+    number: usize,
+    room: String,
+    model: Option<String>,
+    software: Option<String>,
+    /// The address with its last part hidden, for example "192.168.1.x".
+    address: String,
+    /// "answers", "upnp_off" or "no_answer".
+    control: &'static str,
+    /// "yes", "no", "failed" or "not_checked".
+    reaches_us: &'static str,
+    stereo_pair: bool,
+    sub: bool,
+    surrounds: bool,
+    grouped_with: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct CheckTried {
+    searched_from: Vec<String>,
+    /// False where the list of connections can't be read (Windows).
+    connections_known: bool,
+    vpn_may_be_on: bool,
+    search_failed: bool,
+    sonos_answered: usize,
+}
+
+#[derive(Serialize)]
+struct Check {
+    sonostune: String,
+    system: String,
+    speakers: Vec<CheckSpeaker>,
+    /// Only when no speaker was found.
+    tried: Option<CheckTried>,
+    /// The same report as plain text, in the language of this run.
+    text: String,
+}
+
+/// `check`: what we see of the speakers, as the report shows it. It holds the same masked values and never a
+/// unit id, serial number, token or full address.
+pub fn check(r: &crate::domain::check::Report) -> String {
+    let speakers = r
+        .speakers
+        .iter()
+        .enumerate()
+        .map(|(i, s)| CheckSpeaker {
+            number: i + 1,
+            room: text(&s.room),
+            model: some(&s.model),
+            software: some(&s.software),
+            address: text(&s.address),
+            control: s.control.key(),
+            reaches_us: s.reach.key(),
+            stereo_pair: s.pairing.stereo_pair,
+            sub: s.pairing.sub,
+            surrounds: s.pairing.surrounds,
+            grouped_with: s.pairing.group.iter().map(|n| text(n)).collect(),
+        })
+        .collect();
+    let tried = r.tried.as_ref().map(|t| CheckTried { searched_from: t.sources.clone(), connections_known: t.sources_known, vpn_may_be_on: t.vpn_may_be_on, search_failed: t.search_failed, sonos_answered: t.answered });
+    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, text: r.text() })
+}
+
 // ------------------------------------------------------------------ errors and changes
 
 #[derive(Serialize)]

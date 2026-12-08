@@ -1,0 +1,487 @@
+//! "Check my system": what we see of the speakers on this network, in a form that is safe to show and to paste
+//! into a question for help.
+//!
+//! The report only ever holds masked text. Addresses are cut down to their network part when a value is made
+//! (`mask_address`), names and versions are cleaned of anything that looks like an address or a hardware
+//! id (`scrub`), and what a speaker answered is kept as a fact (a flag or a kind), never as the answer's own
+//! text. So the text, the JSON and a debug print are all safe by the way they are built. The speaker's unit id is
+//! never kept at all: it contains the speaker's hardware address.
+
+use std::net::Ipv4Addr;
+
+use super::now::clean_text;
+use crate::i18n::{list_and, list_comma, msg};
+
+/// An address with its last part hidden: `192.168.1.49` and `192.168.1.49:1400` both give `192.168.1.x`. Anything that
+/// is not a plain IPv4 address (a name, an IPv6 address, nothing) is hidden whole.
+pub fn mask_address(address: &str) -> String {
+    let host = address.trim();
+    let host = match host.rsplit_once(':') {
+        Some((h, p)) if !h.contains(':') && !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host,
+    };
+    match host.parse::<Ipv4Addr>() {
+        Ok(ip) => {
+            let o = ip.octets();
+            format!("{}.{}.{}.x", o[0], o[1], o[2])
+        }
+        Err(_) => msg!("check-address-hidden"),
+    }
+}
+
+/// Text from a speaker, with control characters taken out and anything that looks like an address or a hardware id
+/// hidden wherever it sits in the text, also when it is joined to other characters (`Den-192.168.1.77`, `ip=10.0.0.2`,
+/// `a,b`): a network address (IPv4 masked as above, IPv6 hidden whole), a unit id such as `RINCON_...` and a hardware
+/// address (six pairs of hex digits, with : or - between them).
+pub fn scrub(text: &str) -> String {
+    let mut c: Vec<char> = clean_text(text).chars().take(MOST + 1).collect();
+    // a name this long is not a name: the rest is cut, never shown and never scanned
+    let cut = c.len() > MOST;
+    c.truncate(MOST);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if let Some((len, shown)) = hidden_at(&c, i) {
+            out.push_str(&shown);
+            i += len;
+        } else {
+            out.push(c[i]);
+            i += 1;
+        }
+    }
+    if cut {
+        out.push('\u{2026}');
+    }
+    out
+}
+
+/// The most characters of a name, model or version that go into a report.
+const MOST: usize = 200;
+
+/// What starts at `i` and is to be hidden: how many characters it takes, and what to show instead.
+fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
+    if let Some(len) = unit_id_len(c, i) {
+        return Some((len, msg!("check-id-hidden")));
+    }
+    if is_hardware_address_at(c, i) {
+        return Some((17, msg!("check-id-hidden")));
+    }
+    if is_dotted_hardware_address_at(c, i) {
+        return Some((14, msg!("check-id-hidden")));
+    }
+    if let Some((len, ip)) = ipv4_at(c, i) {
+        let shown = ip.map_or_else(|| msg!("check-id-hidden"), |ip| mask_address(&ip));
+        return Some((len, shown));
+    }
+    if let Some(len) = long_hex_len(c, i) {
+        return Some((len, msg!("check-id-hidden")));
+    }
+    ipv6_len(c, i).map(|len| (len, msg!("check-address-hidden")))
+}
+
+/// `RINCON_` (any case) and the letters, digits and underscores after it.
+fn unit_id_len(c: &[char], i: usize) -> Option<usize> {
+    let head: String = c.get(i..i + 7)?.iter().collect();
+    if !head.eq_ignore_ascii_case("RINCON_") {
+        return None;
+    }
+    Some(7 + c[i + 7..].iter().take_while(|ch| ch.is_ascii_alphanumeric() || **ch == '_').count())
+}
+
+/// Six pairs of hex digits with the same : or - between them.
+fn is_hardware_address_at(c: &[char], i: usize) -> bool {
+    let Some(w) = c.get(i..i + 17) else { return false };
+    let sep = w[2];
+    (sep == ':' || sep == '-') && (0..6).all(|k| w[k * 3].is_ascii_hexdigit() && w[k * 3 + 1].is_ascii_hexdigit() && (k == 5 || w[k * 3 + 2] == sep))
+}
+
+/// A run of numbers with dots between them that holds an address: four numbers up to 255 are a network address
+/// (then an optional `:port`), and anything else that has three such numbers and more digits after them, or a longer
+/// run that holds four such numbers anywhere in it (`Room 2.192.168.1.77`) is
+/// hidden whole, because it cannot be told from an address with something stuck on the front or the back. It may start
+/// in the middle of a word or of a number, so `Kitchen2192.168.1.77` is found at the second 2.
+fn ipv4_at(c: &[char], i: usize) -> Option<(usize, Option<String>)> {
+    if !c[i].is_ascii_digit() {
+        return None;
+    }
+    let mut groups: Vec<String> = Vec::new();
+    let mut at = i;
+    loop {
+        let digits = c[at..].iter().take_while(|ch| ch.is_ascii_digit()).count();
+        groups.push(c[at..at + digits].iter().collect());
+        at += digits;
+        if c.get(at) == Some(&'.') && c.get(at + 1).is_some_and(|ch| ch.is_ascii_digit()) {
+            at += 1;
+        } else {
+            break;
+        }
+    }
+    let number = |g: &String| g.len() <= 3 && g.parse::<u16>().is_ok_and(|n| n <= 255);
+    // three numbers and then more digits (`192.168.1.771`) is an address with something stuck on it
+    let holds_address = groups.windows(4).any(|w| w[..3].iter().all(number));
+    if !holds_address {
+        return None;
+    }
+    if groups.len() > 4 || !groups.iter().all(number) {
+        return Some((at - i, None));
+    }
+    let port = c.get(at..).filter(|r| r.first() == Some(&':')).map_or(0, |r| 1 + r[1..].iter().take_while(|ch| ch.is_ascii_digit()).count());
+    Some((at - i + if port > 1 { port } else { 0 }, Some(groups.join("."))))
+}
+
+/// Twelve hex digits or more in a row: a hardware address without separators (`5caafd1a2b3c`), or a longer id.
+fn long_hex_len(c: &[char], i: usize) -> Option<usize> {
+    let n = c[i..].iter().take_while(|ch| ch.is_ascii_hexdigit()).count();
+    (n >= 12).then_some(n)
+}
+
+/// A hardware address in three groups of four, with dots (`5caa.fd1a.2b3c`).
+fn is_dotted_hardware_address_at(c: &[char], i: usize) -> bool {
+    let Some(w) = c.get(i..i + 14) else { return false };
+    w.iter().enumerate().all(|(k, ch)| if k == 4 || k == 9 { *ch == '.' } else { ch.is_ascii_hexdigit() })
+}
+
+/// A run of hex digits, colons and dots that is an IPv6 address (`fe80::1`, `::1`, `2001:db8::2:1`), found wherever it starts.
+fn ipv6_len(c: &[char], i: usize) -> Option<usize> {
+    let part = |ch: char| ch.is_ascii_hexdigit() || ch == ':' || ch == '.';
+    // from any place in the text, so an address stuck to a word (`Deadfe80::1`) is found too
+    if !part(c[i]) {
+        return None;
+    }
+    let mut run: String = c[i..].iter().take_while(|ch| part(**ch)).collect();
+    while !run.is_empty() {
+        if run.contains(':') && run.parse::<std::net::Ipv6Addr>().is_ok() {
+            return Some(run.chars().count());
+        }
+        run.pop();
+    }
+    None
+}
+
+/// Does the speaker take control calls? A speaker with its UPnP switch off still describes itself but answers
+/// every control call with a 403.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Answers,
+    UpnpOff,
+    NoAnswer,
+}
+
+impl Control {
+    /// The word in the JSON. Fixed, never translated.
+    pub fn key(self) -> &'static str {
+        match self {
+            Control::Answers => "answers",
+            Control::UpnpOff => "upnp_off",
+            Control::NoAnswer => "no_answer",
+        }
+    }
+}
+
+/// Can the speaker reach this computer? We ask it to send us a notice and see whether one arrives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    Yes,
+    /// It took our request and sent nothing we could receive: usually a firewall on this computer.
+    No,
+    /// The check itself could not be made.
+    Failed,
+    /// Not asked, because the speaker does not take control calls.
+    NotChecked,
+}
+
+impl Reach {
+    /// The word in the JSON. Fixed, never translated.
+    pub fn key(self) -> &'static str {
+        match self {
+            Reach::Yes => "yes",
+            Reach::No => "no",
+            Reach::Failed => "failed",
+            Reach::NotChecked => "not_checked",
+        }
+    }
+}
+
+/// How a speaker is set up with others. Only what is there is shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pairing {
+    /// This unit is a sub, a surround or the second half of a stereo pair: it is not a room of its own.
+    pub satellite: bool,
+    pub stereo_pair: bool,
+    pub sub: bool,
+    pub surrounds: bool,
+    /// The names of the other rooms it plays together with.
+    pub group: Vec<String>,
+}
+
+/// One speaker, with everything already masked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpeakerLine {
+    pub room: String,
+    pub model: String,
+    pub software: String,
+    pub address: String,
+    pub control: Control,
+    pub reach: Reach,
+    pub pairing: Pairing,
+}
+
+impl SpeakerLine {
+    pub fn new(room: &str, model: &str, software: &str, address: &str, control: Control, reach: Reach, pairing: &Pairing) -> Self {
+        SpeakerLine {
+            room: scrub(room),
+            model: scrub(model),
+            software: scrub(software),
+            address: mask_address(address),
+            control,
+            reach,
+            pairing: Pairing { group: pairing.group.iter().map(|n| scrub(n)).collect(), ..pairing.clone() },
+        }
+    }
+}
+
+/// What we tried when nothing was found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tried {
+    /// The network connections of this computer the search went out from, masked.
+    pub sources: Vec<String>,
+    /// False where this computer's list of connections can't be read (the search then goes by what the system picks).
+    pub sources_known: bool,
+    /// A connection that looks like a VPN is up.
+    pub vpn_may_be_on: bool,
+    /// The search could not even start.
+    pub search_failed: bool,
+    /// How many Sonos speakers answered the search.
+    pub answered: usize,
+}
+
+impl Tried {
+    pub fn new(sources: &[String], sources_known: bool, vpn_may_be_on: bool, search_failed: bool, answered: usize) -> Self {
+        Tried { sources: sources.iter().map(|s| mask_address(s)).collect(), sources_known, vpn_may_be_on, search_failed, answered }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// The version of sonostune.
+    pub version: String,
+    /// The operating system, as Rust names it ("macos", "windows", "linux").
+    pub system: String,
+    pub speakers: Vec<SpeakerLine>,
+    /// Only when no speaker was found.
+    pub tried: Option<Tried>,
+}
+
+impl Report {
+    /// The report as plain text, for the screen and for pasting.
+    pub fn text(&self) -> String {
+        let mut out = vec![msg!("check-intro", version = self.version.as_str(), system = self.system.as_str()), String::new()];
+        if self.speakers.is_empty() {
+            out.push(msg!("check-none-seen"));
+        } else {
+            out.push(msg!("check-count", count = (self.speakers.len() as i64)));
+            for (i, s) in self.speakers.iter().enumerate() {
+                out.push(String::new());
+                out.extend(speaker_lines(s, i + 1, self.speakers.len()));
+            }
+        }
+        out.push(String::new());
+        out.push(msg!("check-file-server"));
+        if let Some(t) = &self.tried {
+            out.push(String::new());
+            out.extend(tried_lines(t));
+        }
+        out.join("\n")
+    }
+}
+
+/// The speaker's place in the list is its label: the last part of its address is hidden, so two rooms with one name
+/// (or two speakers we could not read) would otherwise look the same.
+fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
+    let (number, count) = (number as i64, count as i64);
+    let heading = if s.room.is_empty() { msg!("check-speaker-unnamed", number = number, count = count) } else { msg!("check-speaker-named", number = number, count = count, room = s.room.as_str()) };
+    let mut out = vec![format!("  {heading}")];
+    let mut add = |line: String| out.push(format!("    {line}"));
+    if !s.model.is_empty() {
+        add(msg!("check-model", model = s.model.as_str()));
+    }
+    if !s.software.is_empty() {
+        add(msg!("check-software", software = s.software.as_str()));
+    }
+    add(msg!("check-address", address = s.address.as_str()));
+    add(match s.control {
+        Control::Answers => msg!("check-control-yes"),
+        Control::UpnpOff => msg!("check-control-upnp-off"),
+        Control::NoAnswer => msg!("check-control-no"),
+    });
+    add(match s.reach {
+        Reach::Yes => msg!("check-reach-yes"),
+        Reach::No => msg!("check-reach-no"),
+        Reach::Failed => msg!("check-reach-failed"),
+        Reach::NotChecked => msg!("check-reach-not-checked"),
+    });
+    if s.pairing.stereo_pair {
+        add(msg!("check-pair-stereo"));
+    }
+    if s.pairing.sub {
+        add(msg!("check-pair-sub"));
+    }
+    if s.pairing.surrounds {
+        add(msg!("check-pair-surrounds"));
+    }
+    if !s.pairing.group.is_empty() {
+        add(msg!("check-pair-group", rooms = list_and(&s.pairing.group)));
+    }
+    out
+}
+
+fn tried_lines(t: &Tried) -> Vec<String> {
+    let mut out = vec![msg!("check-tried-heading"), msg!("check-tried-search")];
+    if t.search_failed {
+        out.push(msg!("check-tried-failed"));
+    } else if !t.sources_known {
+        out.push(msg!("check-tried-sources-unknown"));
+    } else if !t.sources.is_empty() {
+        out.push(msg!("check-tried-sources", count = (t.sources.len() as i64), sources = list_comma(&t.sources)));
+    }
+    if !t.search_failed {
+        out.push(if t.answered == 0 { msg!("check-tried-nothing-answered") } else { msg!("check-tried-answered", count = (t.answered as i64)) });
+    }
+    if t.vpn_may_be_on {
+        out.push(msg!("check-vpn"));
+    }
+    out.push(String::new());
+    out.push(msg!("check-hints-heading"));
+    for hint in [msg!("check-hint-on"), msg!("check-hint-network"), msg!("check-hint-mac"), msg!("check-hint-firewall"), msg!("check-hint-address", command = "sonostune use 192.168.1.20")] {
+        out.push(hint);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_loses_its_last_part_and_its_port() {
+        assert_eq!(mask_address("192.168.1.49"), "192.168.1.x");
+        assert_eq!(mask_address("192.168.1.49:1400"), "192.168.1.x");
+        assert_eq!(mask_address("  10.0.0.2 "), "10.0.0.x");
+        assert_eq!(mask_address("127.0.0.1:41233"), "127.0.0.x");
+    }
+
+    #[test]
+    fn what_is_not_a_plain_address_is_hidden_whole() {
+        for odd in ["", "   ", "fe80::1", "[fe80::1]:1400", "speaker.local", "speaker.local:1400", "192.168.1", "192.168.1.300", "192.168.1.49:", "192.168.1.49:port", "1.2.3.4.5"] {
+            assert_eq!(mask_address(odd), "(hidden)", "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn scrubbing_hides_addresses_unit_ids_and_hardware_addresses_and_keeps_the_rest() {
+        assert_eq!(scrub("Living Room"), "Living Room");
+        assert_eq!(scrub("Den 192.168.1.77"), "Den 192.168.1.x");
+        assert_eq!(scrub("Den (192.168.1.77:1400)"), "Den (192.168.1.x)");
+        assert_eq!(scrub("rincon_5caafd1a2b3c01400 here"), "(hidden) here");
+        assert_eq!(scrub("5C:AA:FD:1A:2B:3C and 5c-aa-fd-1a-2b-3c"), "(hidden) and (hidden)");
+        assert_eq!(scrub("98.1-83231 (16.2)"), "98.1-83231 (16.2)");
+        assert_eq!(scrub("Kit\u{1b}[2Jchen\u{202E}"), "Kit[2Jchen");
+        // not a hardware address: five pairs, or not hex
+        assert_eq!(scrub("5C:AA:FD:1A:2B and ZZ:AA:FD:1A:2B:3C"), "5C:AA:FD:1A:2B and ZZ:AA:FD:1A:2B:3C");
+        // not an address: three numbers
+        assert_eq!(scrub("1.2.3 and 1.2.3."), "1.2.3 and 1.2.3.");
+        // a dotted run of five numbers or more holds an address as far as we can tell, so it is hidden whole
+        assert_eq!(scrub("v 1.2.3.4.5"), "v (hidden)");
+    }
+
+    #[test]
+    fn what_is_joined_to_other_text_is_found_too() {
+        for (said, want) in [
+            ("Den-192.168.1.77", "Den-192.168.1.x"),
+            ("ip=192.168.1.77", "ip=192.168.1.x"),
+            ("192.168.1.5,192.168.1.6", "192.168.1.x,192.168.1.x"),
+            ("a/192.168.1.5:1400/b", "a/192.168.1.x/b"),
+            ("[192.168.1.5]", "[192.168.1.x]"),
+            ("Room192.168.1.9", "Room192.168.1.x"),
+            ("x_RINCON_5CAAFD1A2B3C01400", "x_(hidden)"),
+            ("id=RINCON_ABC01400;next", "id=(hidden);next"),
+            ("Den5C:AA:FD:1A:2B:3C", "Den(hidden)"),
+            ("mac=5c-aa-fd-1a-2b-3c.", "mac=(hidden)."),
+            ("Den fe80::1", "Den (hidden)"),
+            ("Den-2001:db8::2:1-x", "Den-(hidden)-x"),
+            ("ip=::1", "ip=(hidden)"),
+            ("[fe80::1]:1400", "[(hidden)]:1400"),
+            ("Deadfe80::1", "Dead(hidden)"),
+            ("::ffff:192.168.1.5", "(hidden)"),
+            // stuck to a digit, or to a number and a dot
+            ("Kitchen2192.168.1.77", "Kitchen2192.168.1.x"),
+            ("Room 2.192.168.1.77", "Room (hidden)"),
+            ("Room 192.168.1.77.2", "Room (hidden)"),
+            ("Loft9999.1.2.3.4", "Loft(hidden)"),
+            // an address with more digits stuck to it, or a fourth number that is too big
+            ("192.168.1.771", "(hidden)"),
+            ("192.168.1.7777", "(hidden)"),
+            ("192.168.1.0377", "(hidden)"),
+            ("192.168.1.300", "(hidden)"),
+            ("Den 192.168.1.7777 x", "Den (hidden) x"),
+            // a hardware address without separators, and with dots
+            ("5caafd1a2b3c", "(hidden)"),
+            ("5CAAFD1A2B3C", "(hidden)"),
+            ("Den5caafd1a2b3c!", "Den(hidden)!"),
+            ("mac=5caa.fd1a.2b3c;", "mac=(hidden);"),
+            ("Den5CAA.FD1A.2B3Cx", "Den(hidden)x"),
+            ("id 0123456789abcdef0123", "id (hidden)"),
+        ] {
+            assert_eq!(scrub(said), want, "{said}");
+        }
+        // a time or a ratio is not an address
+        assert_eq!(scrub("Open 12:30:45 or 3:2"), "Open 12:30:45 or 3:2");
+        // eleven hex digits, a short word and a date are left alone
+        assert_eq!(scrub("5caafd1a2b3 and Beam and 20261208"), "5caafd1a2b3 and Beam and 20261208");
+    }
+
+    #[test]
+    fn a_hostile_name_is_cut_and_scrubbed_fast() {
+        let start = std::time::Instant::now();
+        let long_dots = "1.".repeat(50_000);
+        let long_digits = "1".repeat(100_000);
+        let long_mixed = "192.168.1.77:".repeat(8_000);
+        for hostile in [&long_dots, &long_digits, &long_mixed] {
+            let s = scrub(hostile);
+            assert!(s.chars().count() <= 201 && s.ends_with('\u{2026}'), "cut, and the cut part is not shown");
+            assert!(!s.contains("192.168.1.77"), "{s}");
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "took {:?}", start.elapsed());
+        // a name just under the limit is kept whole, and one over it loses only the end
+        let fits = "z".repeat(200);
+        assert_eq!(scrub(&fits), fits);
+        assert_eq!(scrub(&format!("{fits}b")), format!("{fits}\u{2026}"));
+        assert_eq!(scrub(&format!("{fits}192.168.1.77")), format!("{fits}\u{2026}"));
+    }
+
+    #[test]
+    fn a_name_in_a_line_is_scrubbed_in_every_field() {
+        let pairing = Pairing { group: vec!["Den-192.168.1.5".into(), "Loft x_RINCON_AB01400".into()], ..Pairing::default() };
+        let s = SpeakerLine::new("Kitchen,192.168.1.60", "Sonos One ip=10.0.0.2", "1.0 5C:AA:FD:1A:2B:3C", "192.168.1.60:1400", Control::Answers, Reach::Yes, &pairing);
+        let all = format!("{s:?}");
+        for secret in ["192.168.1.5", "192.168.1.60", "10.0.0.2", "RINCON", "5C:AA"] {
+            assert!(!all.contains(secret), "{secret} in {all}");
+        }
+    }
+
+    #[test]
+    fn a_speaker_line_is_masked_when_it_is_made() {
+        let pairing = Pairing { group: vec!["Den 192.168.1.5".into()], ..Pairing::default() };
+        let s = SpeakerLine::new("Kitchen 192.168.1.60", "Sonos One", "1.0", "192.168.1.60:1400", Control::Answers, Reach::Yes, &pairing);
+        assert_eq!((s.room.as_str(), s.address.as_str()), ("Kitchen 192.168.1.x", "192.168.1.x"));
+        assert_eq!(s.pairing.group, ["Den 192.168.1.x"]);
+        let t = Tried::new(&["192.168.1.20".to_string(), "fe80::1".to_string()], true, false, false, 0);
+        assert_eq!(t.sources, ["192.168.1.x", "(hidden)"]);
+    }
+
+    #[test]
+    fn the_words_in_the_json_are_fixed() {
+        assert_eq!([Control::Answers, Control::UpnpOff, Control::NoAnswer].map(Control::key), ["answers", "upnp_off", "no_answer"]);
+        assert_eq!([Reach::Yes, Reach::No, Reach::Failed, Reach::NotChecked].map(Reach::key), ["yes", "no", "failed", "not_checked"]);
+    }
+}
