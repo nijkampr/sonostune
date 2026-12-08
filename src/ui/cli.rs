@@ -2209,6 +2209,34 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
 }
 
 #[cfg(test)]
+mod stack_guard {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// Windows gives a program 1 MB of main stack and build.rs raises that to 8 MB. In a debug build clap's
+    /// generated code for the command list takes a stack frame that grows with every command (close to 1 MB
+    /// at the moment), so this fails well before the 8 MB runs out, on every OS. If it fails, split the
+    /// command list (flatten groups of commands into their own enums) before you raise the number.
+    // Only means something in debug builds (CI runs debug): a release build shares stack slots and uses far less.
+    #[test]
+    fn building_and_parsing_the_command_line_fits_in_half_the_windows_stack() {
+        let ok = std::thread::Builder::new()
+            .stack_size(4 * 1024 * 1024)
+            .spawn(|| {
+                let mut cmd = Cli::command();
+                cmd.build();
+                assert!(Cli::try_parse_from(["sonostune", "volume", "5"]).is_ok());
+                assert!(Cli::try_parse_from(["sonostune", "--json", "alarm", "add", "07:30"]).is_ok());
+                assert!(Cli::try_parse_from(["sonostune", "bogus"]).is_err());
+            })
+            .unwrap()
+            .join()
+            .is_ok();
+        assert!(ok);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::Capabilities;
