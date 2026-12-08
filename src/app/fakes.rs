@@ -42,6 +42,31 @@ pub struct FakeSpeaker {
     /// Only joining fails; leaving works.
     fail_join: AtomicBool,
     fail_leave_room: AtomicBool,
+    /// Handing the lead over fails.
+    fail_hand_over: AtomicBool,
+    /// Handing the lead over answers yes and changes nothing.
+    ignore_hand_over: AtomicBool,
+    /// Handing the lead over panics (a bug somewhere in the middle of a move).
+    panic_hand_over: AtomicBool,
+    /// After a hand-over the layout shows the old groups for this many reads.
+    layout_lag: AtomicUsize,
+    /// The layout as it was before the hand-over, and how many reads still show it.
+    stale: Mutex<Option<(BTreeMap<String, String>, usize)>>,
+    /// After a hand-over the layout can't be read any more.
+    layout_gone_after_hand_over: AtomicBool,
+    layout_gone: AtomicBool,
+    /// Every volume put on a room of the house, in order (uuid, volume).
+    volume_history: Mutex<Vec<(String, i64)>>,
+    /// How loud a room was when it joined another (uuid, volume).
+    volume_at_join: Mutex<Vec<(String, i64)>>,
+    /// Stopping answers yes and does nothing.
+    ignore_stop: AtomicBool,
+    /// The next volume set on this room applies and then fails (or panics).
+    break_volume: Mutex<Option<(String, bool)>>,
+    /// When the broken volume set has happened, reading volumes fails too.
+    reads_fail_after_break: AtomicBool,
+    /// The next answers of `coordinator_of`, one for each call, before it answers from the real layout again.
+    scripted: Mutex<std::collections::VecDeque<String>>,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -194,6 +219,19 @@ impl FakeSpeaker {
             fail_group_change: AtomicBool::new(false),
             fail_join: AtomicBool::new(false),
             fail_leave_room: AtomicBool::new(false),
+            fail_hand_over: AtomicBool::new(false),
+            ignore_hand_over: AtomicBool::new(false),
+            panic_hand_over: AtomicBool::new(false),
+            layout_lag: AtomicUsize::new(0),
+            stale: Mutex::new(None),
+            layout_gone_after_hand_over: AtomicBool::new(false),
+            layout_gone: AtomicBool::new(false),
+            volume_history: Mutex::new(Vec::new()),
+            volume_at_join: Mutex::new(Vec::new()),
+            ignore_stop: AtomicBool::new(false),
+            break_volume: Mutex::new(None),
+            reads_fail_after_break: AtomicBool::new(false),
+            scripted: Mutex::new(std::collections::VecDeque::new()),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -369,6 +407,7 @@ impl FakeSpeaker {
     }
     fn put_volume(&self, uuid: &str, v: i64) {
         let v = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max));
+        self.volume_history.lock().unwrap().push((uuid.into(), v));
         if uuid == self.player.uuid {
             self.state.lock().unwrap().volume = v;
         } else {
@@ -429,6 +468,49 @@ impl FakeSpeaker {
         self.fail_join.store(on, Ordering::SeqCst)
     }
     /// Taking another room out of its group fails.
+    pub fn fail_hand_over(&self, on: bool) {
+        self.fail_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Handing the lead over says yes and does nothing.
+    pub fn ignore_hand_over(&self, on: bool) {
+        self.ignore_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// After a hand-over the layout shows the old groups for this many reads.
+    pub fn lag_layout(&self, reads: usize) {
+        self.layout_lag.store(reads, Ordering::SeqCst)
+    }
+    /// After a hand-over the layout can't be read.
+    pub fn lose_layout_after_hand_over(&self, on: bool) {
+        self.layout_gone_after_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Every volume put on this room of the house, in order.
+    pub fn volume_history(&self, uuid: &str) -> Vec<i64> {
+        self.volume_history.lock().unwrap().iter().filter(|(u, _)| u == uuid).map(|(_, v)| *v).collect()
+    }
+    /// How loud this room was each time it joined another.
+    pub fn volume_at_join(&self, uuid: &str) -> Vec<i64> {
+        self.volume_at_join.lock().unwrap().iter().filter(|(u, _)| u == uuid).map(|(_, v)| *v).collect()
+    }
+    /// The next volume set on this room applies, and then fails, or panics when `panic`.
+    pub fn break_volume_once(&self, uuid: &str, panic: bool) {
+        *self.break_volume.lock().unwrap() = Some((uuid.into(), panic));
+    }
+    /// The next calls of `coordinator_of` answer these, in order, whoever is asked.
+    pub fn script_coordinators(&self, answers: &[&str]) {
+        *self.scripted.lock().unwrap() = answers.iter().map(|a| a.to_string()).collect();
+    }
+    /// After the broken volume set, reading volumes fails.
+    pub fn fail_reads_after_break(&self) {
+        self.reads_fail_after_break.store(true, Ordering::SeqCst)
+    }
+    /// Stopping says yes and does nothing.
+    pub fn ignore_stop(&self, on: bool) {
+        self.ignore_stop.store(on, Ordering::SeqCst)
+    }
+    /// Handing the lead over panics.
+    pub fn panic_hand_over(&self, on: bool) {
+        self.panic_hand_over.store(on, Ordering::SeqCst)
+    }
     pub fn fail_leave_room(&self, on: bool) {
         self.fail_leave_room.store(on, Ordering::SeqCst)
     }
@@ -710,6 +792,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn stop(&self) -> R<()> {
+        if self.ignore_stop.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         self.edit(|s| s.transport = "STOPPED".into());
         Ok(())
     }
@@ -775,8 +860,15 @@ impl Speaker for FakeSpeaker {
         if self.fail_group_check.load(Ordering::SeqCst) {
             return Err("GetZoneGroupState failed (HTTP 500)".into());
         }
-        if self.fail_coordinator.load(Ordering::SeqCst) {
+        if self.fail_coordinator.load(Ordering::SeqCst) || self.layout_gone.load(Ordering::SeqCst) {
             return Err("that speaker is not in the room layout".into());
+        }
+        if let Some(a) = self.scripted.lock().unwrap().pop_front() {
+            return Ok(a);
+        }
+        if let Some((old, left)) = self.stale.lock().unwrap().as_mut().filter(|(_, left)| *left > 0) {
+            *left -= 1;
+            return Ok(old.get(uuid).cloned().unwrap_or_else(|| uuid.to_string()));
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
@@ -818,6 +910,39 @@ impl Speaker for FakeSpeaker {
         }
         Ok(())
     }
+    fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {
+        assert!(!self.panic_hand_over.load(Ordering::SeqCst), "the fake speaker was told to panic");
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_hand_over.load(Ordering::SeqCst) {
+            return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("{} hands over to {new_lead_uuid}", lead.uuid));
+        if self.ignore_hand_over.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        {
+            // the new leader leads what the old one led, and the old one is on its own
+            let mut c = self.coordinators.lock().unwrap();
+            let lag = self.layout_lag.load(Ordering::SeqCst);
+            if lag > 0 {
+                *self.stale.lock().unwrap() = Some((c.clone(), lag));
+            }
+            self.layout_gone.store(self.layout_gone_after_hand_over.load(Ordering::SeqCst), Ordering::SeqCst);
+            for who in c.values_mut().filter(|who| **who == lead.uuid) {
+                *who = new_lead_uuid.to_string();
+            }
+            c.remove(new_lead_uuid);
+            c.remove(&lead.uuid);
+        }
+        if lead.uuid == self.player.uuid {
+            self.edit(|s| s.grouped_with = Vec::new());
+        } else if self.player.uuid == new_lead_uuid {
+            let layout = self.layout.lock().unwrap().clone().unwrap_or_default();
+            let mates = self.members_of(new_lead_uuid);
+            let names: Vec<String> = layout.iter().filter(|p| p.uuid != self.player.uuid && mates.contains(&p.uuid)).map(|p| p.room.clone()).collect();
+            self.edit(|s| s.grouped_with = names);
+        }
+        Ok(())
+    }
     fn room_volume(&self, room: &Player) -> R<i64> {
         self.check_upnp()?;
         if self.fail_reads.load(Ordering::SeqCst) {
@@ -835,6 +960,14 @@ impl Speaker for FakeSpeaker {
             self.writes.lock().unwrap().push((Setting::Volume, Value::Level(volume)));
         }
         self.put_volume(&room.uuid, volume);
+        let broken = { let mut b = self.break_volume.lock().unwrap(); if b.as_ref().is_some_and(|(u, _)| *u == room.uuid) { b.take() } else { None } };
+        if let Some((_, panic)) = broken {
+            assert!(!panic, "the fake speaker was told to panic");
+            if self.reads_fail_after_break.load(Ordering::SeqCst) {
+                self.fail_reads.store(true, Ordering::SeqCst);
+            }
+            return Err("SetVolume failed after it applied (HTTP 500)".into());
+        }
         Ok(())
     }
     fn group_volume(&self, lead: &Player) -> R<i64> {
@@ -895,6 +1028,8 @@ impl Speaker for FakeSpeaker {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
         self.changes.lock().unwrap().push(format!("{} joins {coordinator_uuid}", room.uuid));
+        let v = self.volume_of(&room.uuid);
+        self.volume_at_join.lock().unwrap().push((room.uuid.clone(), v));
         self.note_join();
         self.coordinators.lock().unwrap().insert(room.uuid.clone(), coordinator_uuid.into());
         if coordinator_uuid == self.player.uuid {
@@ -1631,6 +1766,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }
+    fn hand_over(&self, l: &Player, n: &str) -> R<()> { (**self).hand_over(l, n) }
     fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
     fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }

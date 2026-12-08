@@ -40,6 +40,8 @@ use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::fast_volume::{key_request, presses_per_burst, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
 use crate::app::volume::{self, Levels};
+use crate::app::move_music::move_music;
+use crate::app::ports::MediaHost;
 use crate::app::{control, grouping, share};
 use crate::domain::now::clean_text;
 use crate::adapters::web::WebLinks;
@@ -89,6 +91,8 @@ enum Cmd {
     /// Join the room with this name.
     Group(String),
     Ungroup,
+    /// Move what plays here to the room with this name.
+    Move(String),
     /// Pause every room that plays (not the TV), and remember which.
     PauseAll,
     /// Start again the rooms PauseAll paused, except any that someone changed since.
@@ -606,6 +610,9 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
+                        Cmd::Move(to) => rooms_on_network(&sp.player().address)
+                            .map_err(|_| msg!("window-cant-see-rooms").into())
+                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to)),
                         Cmd::PauseAll | Cmd::ResumeAll => {
                             let said = everywhere(&sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
@@ -1423,6 +1430,9 @@ impl Session {
             return;
         }
         let mut cmd = None;
+        // the TV, a line-in and a room that follows another can't move: no button for them
+        let moves: Vec<(String, String)> = self.rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).map(|p| (p.room.clone(), clean_text(&p.room))).collect();
+        let can_move = self.strip.can_move() && !moves.is_empty();
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if !mates.is_empty() {
@@ -1444,6 +1454,20 @@ impl Session {
                 })
                 .response
                 .on_hover_text(msg!("window-join-tip"));
+            }
+            if can_move {
+                ui.menu_button(mono_sized(msg!("window-move"), 11.5).color(PAPER), |ui| {
+                    for (name, shown) in &moves {
+                        if ui.button(shown).clicked() {
+                            cmd = Some(Cmd::Move(name.clone()));
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    ui.label(mono_sized(msg!("window-move-note"), 10.0).color(MUTED));
+                })
+                .response
+                .on_hover_text(msg!("window-move-tip"));
             }
         });
         if let Some(c) = cmd {
