@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.KeyEvent;
 
 import androidx.core.content.ContextCompat;
@@ -29,6 +30,8 @@ public class MainActivity extends GameActivity {
         Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
         // the clock rules' alarm (#88): the window can set it, and the question for the exact-alarm access is shown here
         ClockAlarm.attach(this);
+        // the microphone's question and settings page (#38)
+        MicAccess.attach(this);
         // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
@@ -75,8 +78,20 @@ public class MainActivity extends GameActivity {
         Bridge.textScale(newConfig.fontScale);
     }
 
+    /**
+     * The window is off the screen (Home, another app, the screen off): a measurement stops and the speaker is put back (#38).
+     * A person who leaves cannot hear or stop the noise, so it must not go on. The permission question does not take the
+     * window off the screen for good: its answer still comes back to {@link #onRequestPermissionsResult}.
+     */
+    @Override
+    protected void onStop() {
+        Log.i("sonostune", "the window stopped: " + Bridge.windowStopped());
+        super.onStop();
+    }
+
     @Override
     protected void onDestroy() {
+        MicAccess.detach(this);
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
         ClockAlarm.detach(this);
@@ -88,6 +103,11 @@ public class MainActivity extends GameActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == MicAccess.REQUEST) {
+            // the microphone's answer: nothing to start
+            MicAccess.answered(this, grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+            return;
+        }
         // now the notification can show: start again, which only refreshes it
         startPlayer();
     }

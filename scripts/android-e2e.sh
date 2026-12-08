@@ -205,6 +205,9 @@ cp_logcat logcat-after-leaving.txt
 [ "$loops" -le "$LOOP_LIMIT" ] || fail "the Rust side kept calling the closed window: $loops lines in 20 seconds"
 grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-leaving.txt" && fail "the app crashed when the window closed"
 echo "ok: the Rust side stayed quiet after the window closed"
+# leaving the screen tells the Rust side first (#38): onStop logs what it stopped. Nothing is measured here, so nothing to stop.
+grep -q 'the window stopped: {"version":1,"stopped":0,"back":true}' "$OUT/logcat-leaving.txt" || fail "onStop did not tell the Rust side the window left the screen"
+echo "ok: onStop told the Rust side, which had no measurement to stop"
 
 # 6. come back: the app must open its window again (the notification's service lives on in its own process)
 mark_logcat
@@ -308,3 +311,53 @@ wait_for 20 "the note is gone" no_note
 since_mark > "$OUT/logcat-clock.txt"
 grep -q 'FATAL EXCEPTION' "$OUT/logcat-clock.txt" && fail "the app crashed during the clock rule"
 echo "PASSED: a clock rule switched the fake speaker with the app closed and put it back"
+
+# 9. The microphone question (#38). It is asked only when the person taps measure; a debug build can ask at launch, so this
+# test can answer it. The answer is the system's own dialog, which uiautomator taps. Nothing here makes a noise: no
+# measurement starts, and the fake speaker must hear nothing. Revoking the permission ends the app's processes, so this is last.
+echo "microphone: revoking the permission, then asking twice and saying no each time"
+fake_noise() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2>/dev/null; }
+noise_before=$(fake_noise)
+adb shell pm revoke "$PKG" android.permission.RECORD_AUDIO || fail "could not take the microphone permission away"
+sleep 2
+# tap_id <resource id>...: tap the first of these buttons that is on the screen
+tap_id() {
+  adb shell uiautomator dump /sdcard/e2e-ui.xml > /dev/null 2>&1
+  adb shell cat /sdcard/e2e-ui.xml | tr -d '\r' | sed 's/></>\n</g' > "$OUT/ui.xml"
+  for id in "$@"; do
+    box=$(grep "$id" "$OUT/ui.xml" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -n 1 | grep -o '[0-9][0-9]*' | tr '\n' ' ')
+    set -- $box
+    if [ -n "$1" ]; then
+      adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+      return 0
+    fi
+  done
+  return 1
+}
+mic_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
+mic_said() { adb logcat -d -s sonostune | grep -q "$1"; }
+asked_twice() { [ "$(mic_lines 'microphone: asking')" -ge 2 ]; }
+
+adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --ez ask_mic true || fail "the app did not start for the microphone check"
+wait_for 60 "the microphone question was asked" mic_said 'microphone: asking'
+sleep 3
+adb exec-out screencap -p > "$OUT/mic-question.png" 2>/dev/null || true
+wait_for 20 "the system's dialog has a Don't allow button" tap_id permission_deny_button permission_deny_and_dont_ask_again_button
+wait_for 30 "the first no was counted" mic_said "microphone: answered, granted=false, no's=1"
+
+# the second question
+adb shell am start --activity-single-top -n "$PKG/nl.itsrene.tune.MainActivity" --ez ask_mic true || fail "could not ask again"
+wait_for 60 "the microphone question was asked a second time" asked_twice
+sleep 3
+wait_for 20 "the system's dialog has a Don't allow button again" tap_id permission_deny_button permission_deny_and_dont_ask_again_button
+wait_for 30 "the second no was counted" mic_said "microphone: answered, granted=false, no's=2"
+
+# a third time is not asked: after two no's only the phone's settings can change it
+asked=$(mic_lines 'microphone: asking')
+adb shell am start --activity-single-top -n "$PKG/nl.itsrene.tune.MainActivity" --ez ask_mic true || fail "could not ask a third time"
+wait_for 30 "the third time was not asked" mic_said 'microphone: not asked (state 3)'
+[ "$(mic_lines 'microphone: asking')" -eq "$asked" ] || fail "the microphone was asked for a third time"
+[ "$asked" -eq 2 ] || fail "the microphone was asked $asked times, not two"
+[ "$(fake_noise)" -eq "$noise_before" ] || fail "the fake speaker heard a noise or a volume change during the microphone check"
+adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed during the microphone check"
+echo "PASSED: the microphone was asked twice, a third time was refused, and the fake speaker heard nothing"

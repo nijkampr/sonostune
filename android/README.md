@@ -31,8 +31,8 @@ Choices made for this spike:
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
 - Not tried yet, so unknown: everything in the list below, on a real phone.
-- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles, measuring.
-- Not built on purpose: the microphone, picking files.
+- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles. Measuring is there since [#38] (see below).
+- Not built on purpose: picking files.
   Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.
 - Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on
@@ -272,3 +272,29 @@ Check on a phone (write pass or fail on [#40]):
 
 [#37]: https://github.com/nijkampr/sonostune/issues/37
 [#40]: https://github.com/nijkampr/sonostune/issues/40
+
+## Measuring with the phone's microphone ([#38])
+
+The room screen shows the measure section. All the logic is in Rust and tested on any computer; Java holds only what Android owns.
+
+- **The microphone.** The Rust side opens it with cpal, whose Android host is AAudio (the NDK's audio API). The name shown before measuring comes from Java, because AAudio's default input is just "default": `MicInput.pick` reads Android's list of inputs and says builtin, headset or usb, and the window words it (`src/app/phone_mic.rs`). cpal does not set an input preset, so the system's default applies. Whether a phone adds noise reduction or automatic gain to it is unverified. The test without a change shows what it does to a result.
+- **The permission** (`RECORD_AUDIO`). `MicPermission` holds the rules (JUnit: `MicPermissionTest`): at most two no's, a "don't ask again" counts as the last, a yes starts over. `MicAccess` asks, counts the no's in the app's own preferences (`microphone`) and opens the settings page. The Rust side polls the answer, since the question is the system's own dialog. The reason, the no message and the settings help are Rust messages (`mic-phone-*`).
+- **Leaving the screen.** `MainActivity.onStop` calls `Bridge.windowStopped`. Every running measurement registers its stop flag (`src/app/leave.rs`), so this does not depend on the window's loop turning while the app is off the screen. It sets the flags and waits up to 2.5 seconds on the main thread for the speaker to be put back. A put back that is cut short is finished at the next start from the note on disk ([#80]). One test per way out: finished, stopped, failed, crashed, left the screen (`src/app/measure.rs`, and through the bridge in `tests/fake_device.rs`), killed (the recover tests).
+- **The test without a change** switches nothing and saves nothing. Its answer is the lowest frequency from which every band up to 10 kHz is steady (heard well above the room, repeats within 1 dB, no change shown).
+- **The speaker can't reach the phone.** If the speaker never asks the phone's file server for the noise, the message names a guest network and client isolation, instead of the old "never started" one.
+- **The emulator test** (step 9 of `scripts/android-e2e.sh`): takes the permission away, asks (a debug build asks at launch with `--ez ask_mic true`), taps "Don't allow" in the system's dialog twice, checks a third ask shows nothing, and checks the fake speaker heard no noise and no volume change. Step 5 also checks that onStop told the Rust side. The measure button itself is drawn by the window, so the emulator test does not tap it.
+
+### Check it on a phone (René)
+
+Noise needs your OK each time. Write each result on [#38].
+
+1. Open the room screen. Tap measure. Before the noise card lets you play, the reason is shown and the button says allow the microphone. Pass: nothing plays yet.
+2. Say no. Pass: the message says what you lose, and the button asks again. Say no again. Pass: the button now opens the phone's settings and the message says where to switch the microphone on.
+3. Switch it on in the settings, come back. Pass: the card shows "Microphone: ..." and "play the noise" works. Keep the volume where it is (it is capped at 40).
+4. Plug in a headset with a microphone, look again. Pass: the name changes to the headset's.
+5. Test without a change, seated where you sit. Pass: the result names a frequency, or says nothing could be trusted. Write it down with the phone model. Note if the speaker's Trueplay is the same afterwards.
+6. Measure, and press Home while the noise plays. Pass: the noise stops at once and the speaker is back at its volume, Trueplay and source as they were before.
+7. Measure, swipe the app away while the noise plays. Pass: the noise stops, and the speaker is back (if it is not, the next start puts it back).
+8. Put the phone on a guest network and measure. Pass: the message names the guest network and client isolation.
+
+[#38]: https://github.com/nijkampr/sonostune/issues/38
