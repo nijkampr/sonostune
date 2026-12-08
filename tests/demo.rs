@@ -47,6 +47,27 @@ fn err(o: &Output) -> String {
 }
 
 #[test]
+fn a_closed_pipe_ends_quietly_like_sonostune_status_piped_to_head() {
+    use std::process::Stdio;
+    let home = Home::new("pipe");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune"))
+        .args(["--demo", "status"])
+        .env("SONOSTUNE_CONFIG", &home.0)
+        .env("LC_ALL", "en_US.UTF-8")
+        .env("LANGUAGE", "en")
+        .env("NO_COLOR", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // the reader goes away before the first line is written, as `| head -0` does
+    drop(child.stdout.take());
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(err(&o), "", "no panic message, no error");
+    assert_eq!(o.status.code(), Some(0));
+}
+
+#[test]
 fn status_shows_a_made_up_speaker_and_says_demo() {
     let home = Home::new("status");
     let o = home.run(&["status"]);

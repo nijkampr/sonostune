@@ -8,7 +8,11 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ureq::config::Config;
+use ureq::http::Uri;
 use ureq::tls::{TlsConfig, TlsProvider};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, Error};
 
 use crate::app::ports::{slow, Probe, Web, WebPage};
@@ -32,31 +36,91 @@ fn old_server() -> String {
 
 pub struct WebLinks;
 
+/// The mark on the error of a name that led to this network or this computer, so `said` can tell it from any other.
+#[derive(Debug)]
+struct Blocked;
+
+impl std::fmt::Display for Blocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the name leads to this network")
+    }
+}
+
+impl std::error::Error for Blocked {}
+
+fn is_blocked(e: &Error) -> bool {
+    matches!(e, Error::Io(io) if io.get_ref().is_some_and(|r| r.is::<Blocked>()))
+}
+
+/// The name lookup of every web check. It looks a name up like any other, and then refuses a name that leads to this
+/// network or this computer (a link on the internet may not make us knock on a router or a local service, however it
+/// is spelled or pointed there by its DNS) unless the person's own link already lives here. It sits in the connection
+/// itself, so the address that was checked is the address that is used.
+#[derive(Debug)]
+struct Guarded<R> {
+    inner: R,
+    /// The link the person gave lives on this network or this computer, so its redirects may go there too.
+    allow_local: bool,
+    /// What counts as this network. A parameter only so a test can use an address that is safe to connect to.
+    local: fn(std::net::IpAddr) -> bool,
+}
+
+impl<R: Resolver> Resolver for Guarded<R> {
+    fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, Error> {
+        let addrs = self.inner.resolve(uri, config, timeout)?;
+        // the person's own proxy is theirs to choose, and it may well sit on this network
+        let is_proxy = config.proxy().is_some_and(|p| p.host().eq_ignore_ascii_case(uri.host().unwrap_or_default()));
+        // one address on this network is enough to refuse the name: the connection may try any of them
+        if self.allow_local || is_proxy || !addrs.iter().any(|a| (self.local)(a.ip())) {
+            return Ok(addrs);
+        }
+        Err(Error::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, Blocked)))
+    }
+}
+
+/// Whether an address is this computer or on this network (or unspecified, which connects to this computer).
+fn local_ip(ip: std::net::IpAddr) -> bool {
+    ip.is_unspecified() || crate::adapters::upnp::http::is_local_ip(ip)
+}
+
+/// Whether the person's own link already lives here: an address on this network, `localhost`, or a short name of
+/// the kind a home network gives its machines (`nas`, `nas.local`, `nas.lan`). Their redirects may go anywhere.
+fn lives_here(link: &Link) -> bool {
+    let host = link.host.trim_end_matches('.').to_ascii_lowercase();
+    on_this_network(&host) || !host.contains('.') || [".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"].iter().any(|s| host.ends_with(s))
+}
+
 impl WebLinks {
-    fn agent(&self, within: Duration) -> Agent {
+    fn agent_with(&self, within: Duration, resolver: impl Resolver) -> Agent {
         // ring (plain C, builds the same everywhere) instead of aws-lc-rs (needs cmake); rustls marks it deprecated
         // for lacking post-quantum key exchange, which a radio link doesn't need
         #[allow(deprecated)]
         let provider = rustls::crypto::ring::default_provider();
         let tls = TlsConfig::builder().provider(TlsProvider::Rustls).unversioned_rustls_crypto_provider(Arc::new(provider)).build();
-        Agent::config_builder()
+        let config = Agent::config_builder()
             .timeout_global(Some(within))
             // redirects are followed by hand, so each hop can be checked
             .max_redirects(0)
             .http_status_as_error(false)
             .user_agent("sonostune")
             .tls_config(tls)
-            .build()
-            .into()
+            .build();
+        Agent::with_parts(config, DefaultConnector::default(), resolver)
     }
 
     /// One GET, with the redirects followed (at most `REDIRECTS`, each checked by `redirect_allowed`), all inside
     /// `end`. Gives the answer and the link it came from, or the error and the link it happened at.
     fn open(&self, link: &Link, end: Instant) -> Opened {
+        let allow_local = lives_here(link);
+        self.open_via(link, end, |_| Guarded { inner: DefaultResolver::default(), allow_local, local: local_ip })
+    }
+
+    /// `open` with the name lookup of each hop made by `lookup` (the link of the hop is given), for tests.
+    fn open_via<R: Resolver>(&self, link: &Link, end: Instant, lookup: impl Fn(&Link) -> R) -> Opened {
         let mut at = link.clone();
         for _ in 0..=REDIRECTS {
             let left = end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| Box::new((Error::Timeout(ureq::Timeout::Global), at.clone())))?;
-            let answer = self.agent(left).get(&at.url).call().map_err(|e| Box::new((e, at.clone())))?;
+            let answer = self.agent_with(left, lookup(&at)).get(&at.url).call().map_err(|e| Box::new((e, at.clone())))?;
             if !answer.status().is_redirection() {
                 return Ok((answer, at));
             }
@@ -89,6 +153,7 @@ fn said(link: &Link, e: Error) -> String {
         Error::Timeout(_) => slow(),
         // the link we parsed ourselves is fine, so a bad address here came from a redirect
         Error::TooManyRedirects | Error::RedirectFailed | Error::BadUri(_) | Error::RequireHttpsOnly(_) => msg!("web-redirect"),
+        e if is_blocked(&e) => msg!("web-private", host = link.host.as_str()),
         Error::HostNotFound => msg!("web-host-not-found", host = link.host.as_str()),
         Error::Tls(_) | Error::Rustls(_) | Error::Pem(_) => msg!("web-not-safe", host = link.host.as_str()),
         Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => old_server(),
@@ -121,7 +186,7 @@ fn follow(at: &Link, location: &str) -> Option<Link> {
 /// A link on the internet may not send us to a machine on this network or this computer: that is how a public
 /// page could make us knock on a router or a local service. A link that is itself on this network may go anywhere.
 fn redirect_allowed(from: &Link, to: &Link) -> bool {
-    !on_this_network(&to.host) || on_this_network(&from.host)
+    !on_this_network(&to.host) || lives_here(from)
 }
 
 fn on_this_network(host: &str) -> bool {
@@ -141,13 +206,17 @@ fn not_http(e: &Error) -> bool {
 
 /// The headers of an "ICY 200 OK" answer, read by hand: ureq refuses them. One GET over plain TCP, headers only (at most
 /// 16 KB), inside what is left of the check's time. A secure link keeps the refusal: no station is known to do this over TLS.
-fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
+fn icy_probe(link: &Link, end: Instant, allow_local: bool) -> R<Probe> {
     if link.https {
         return Err(old_server().into());
     }
     let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(slow);
     let open = |e: std::io::Error| msg!("web-cant-open", host = link.host.as_str(), why = e.to_string());
-    let addrs = (link.host.as_str(), link.port).to_socket_addrs().map_err(open)?;
+    let addrs: Vec<_> = (link.host.as_str(), link.port).to_socket_addrs().map_err(open)?.collect();
+    // the same rule as for every other web check: a name on the internet may not lead to this network
+    if !allow_local && addrs.iter().any(|a| local_ip(a.ip())) {
+        return Err(msg!("web-private", host = link.host.as_str()).into());
+    }
     let mut last = None;
     let mut stream = None;
     for a in addrs {
@@ -212,7 +281,7 @@ impl Web for WebLinks {
         crate::adapters::demo::refuse()?;
         let end = Instant::now() + within;
         let answer = match self.open(link, end) {
-            Err(b) if not_http(&b.0) => return icy_probe(&b.1, end),
+            Err(b) if not_http(&b.0) => return icy_probe(&b.1, end, lives_here(link)),
             Err(b) => return Err(said(&b.1, b.0).into()),
             Ok((answer, _)) => self.checked(answer)?,
         };
@@ -478,6 +547,87 @@ mod tests {
         // a station on this network (a NAS, an own server) may send us anywhere
         assert!(redirect_allowed(&l("http://192.168.1.9:8000/live"), &l("http://192.168.1.1/x")));
         assert!(redirect_allowed(&l("http://127.0.0.1:8000/live"), &l("http://localhost/x")));
+    }
+
+    /// A made-up name lookup: each name leads to the addresses it was given, and nothing is asked of the network.
+    #[derive(Debug)]
+    struct Fake(Vec<(&'static str, std::net::SocketAddr)>);
+
+    impl Resolver for Fake {
+        fn resolve(&self, uri: &Uri, _: &Config, _: NextTimeout) -> Result<ResolvedSocketAddrs, Error> {
+            let mut out = DefaultResolver::default().empty();
+            self.0.iter().filter(|(n, _)| *n == uri.host().unwrap()).for_each(|(_, a)| out.push(*a));
+            if out.is_empty() { Err(Error::HostNotFound) } else { Ok(out) }
+        }
+    }
+
+    fn ip(s: &str, port: u16) -> std::net::SocketAddr {
+        std::net::SocketAddr::new(s.parse().unwrap(), port)
+    }
+
+    fn resolve(r: &impl Resolver, host: &str) -> Result<ResolvedSocketAddrs, Error> {
+        r.resolve(&format!("http://{host}/x").parse().unwrap(), &Config::default(), NextTimeout::default())
+    }
+
+    #[test]
+    fn a_name_that_leads_to_this_network_is_refused_unless_the_link_lives_here() {
+        let names = || Fake(vec![("pub.example", ip("93.184.216.34", 80)), ("router.example", ip("192.168.1.1", 80)), ("mixed.example", ip("93.184.216.34", 80)), ("loop.example", ip("127.0.0.1", 80)), ("v6.example", ip("fd00::1", 80)), ("mapped.example", ip("::ffff:10.0.0.5", 80)), ("zero.example", ip("0.0.0.0", 80))]);
+        let guard = |allow_local| Guarded { inner: names(), allow_local, local: local_ip };
+        assert!(resolve(&guard(false), "pub.example").is_ok());
+        for host in ["router.example", "loop.example", "v6.example", "mapped.example", "zero.example"] {
+            assert!(is_blocked(&resolve(&guard(false), host).unwrap_err()), "{host}");
+            assert!(resolve(&guard(true), host).is_ok(), "{host}: a link that lives here may go anywhere");
+        }
+        // one address on this network is enough to refuse the name
+        let mixed = Guarded { inner: Fake(vec![("mixed.example", ip("93.184.216.34", 80)), ("mixed.example", ip("10.1.2.3", 80))]), allow_local: false, local: local_ip };
+        assert!(is_blocked(&resolve(&mixed, "mixed.example").unwrap_err()));
+        // a name that does not exist is still the old error, not a refusal
+        assert!(!is_blocked(&resolve(&guard(false), "nowhere.example").unwrap_err()));
+    }
+
+    #[test]
+    fn a_link_that_lives_here_is_one_on_this_network_or_with_a_home_name() {
+        for yes in ["http://192.168.1.9/x", "http://127.0.0.1:8000/x", "http://localhost/x", "http://nas/x", "http://nas.local:8000/x", "http://Nas.LAN./x", "http://box.home.arpa/x"] {
+            assert!(lives_here(&l(yes)), "{yes}");
+        }
+        for no in ["https://radio.example/x", "http://8.8.8.8/x", "http://nas.example.com/x", "http://192.168.1.9.evil.example/x"] {
+            assert!(!lives_here(&l(no)), "{no}");
+        }
+        // so a name on the internet can't send us to a home name, but a home name may send us anywhere
+        assert!(!redirect_allowed(&l("http://radio.example/x"), &l("http://192.168.1.1/x")));
+        assert!(redirect_allowed(&l("http://nas/x"), &l("http://192.168.1.1/x")));
+    }
+
+    #[test]
+    fn a_first_address_that_resolves_to_this_network_is_refused_before_anything_is_sent() {
+        // the name resolves to this computer, where a server waits: it must never be asked
+        let port = serve(vec!["HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n".into()]);
+        let link = link::parse(&format!("http://radio.example:{port}/live")).unwrap();
+        let lookup = |_: &Link| Guarded { inner: Fake(vec![("radio.example", ip("127.0.0.1", port))]), allow_local: lives_here(&link), local: local_ip };
+        let e = WebLinks.open_via(&link, Instant::now() + LONG, lookup).unwrap_err();
+        assert!(is_blocked(&e.0), "{:?}", e.0);
+        let said = said(&e.1, e.0);
+        assert!(said.starts_with("radio.example leads to a device on your own network") && said.contains("Otherwise try the station's direct stream link."), "{said}");
+    }
+
+    #[test]
+    fn a_redirect_to_a_name_that_resolves_to_this_network_is_refused() {
+        // the first name leads to this computer's test server, which only the made-up router address makes "local" here
+        let port = serve(vec!["HTTP/1.1 302 Found\r\nLocation: http://evil.example/x\r\nContent-Length: 0\r\n\r\n".into()]);
+        let link = link::parse(&format!("http://radio.example:{port}/live")).unwrap();
+        fn only_the_router(ip: std::net::IpAddr) -> bool {
+            ip == "192.168.1.1".parse::<std::net::IpAddr>().unwrap()
+        }
+        let lookup = |_: &Link| Guarded { inner: Fake(vec![("radio.example", ip("127.0.0.1", port)), ("evil.example", ip("192.168.1.1", 80))]), allow_local: false, local: only_the_router };
+        let e = WebLinks.open_via(&link, Instant::now() + LONG, lookup).unwrap_err();
+        assert!(is_blocked(&e.0), "{:?}", e.0);
+        assert_eq!(e.1.host, "evil.example", "refused at the second hop, before anything was sent to it");
+        // a name on this network that the person gave may be followed to the same place
+        let port = serve(vec!["HTTP/1.1 302 Found\r\nLocation: http://evil.example/x\r\nContent-Length: 0\r\n\r\n".into(), "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 0\r\n\r\n".into()]);
+        let link = link::parse(&format!("http://nas:{port}/live")).unwrap();
+        assert!(lives_here(&link));
+        let lookup = |_: &Link| Guarded { inner: Fake(vec![("nas", ip("127.0.0.1", port)), ("evil.example", ip("127.0.0.1", port))]), allow_local: true, local: local_ip };
+        assert!(WebLinks.open_via(&link, Instant::now() + LONG, lookup).is_ok());
     }
 
     #[test]

@@ -1519,6 +1519,9 @@ store-reason-too-big = it is too big
 # A short reason, used inside other messages. { $size } is a number of bytes.
 store-reason-too-big-size = it is too big ({ $size } bytes)
 
+# { $file } is a path. { $size } is a number of bytes. Said when a file of ours has grown far past anything we wrote.
+store-file-too-big = { $file } is too big to be one of ours ({ $size } bytes), so it was not read. Move it somewhere else or delete it, then try again.
+
 # A short reason, used inside other messages.
 store-reason-not-text = it is not text
 
@@ -1702,6 +1705,9 @@ web-site-error = The site answered with an error ({ $code }). Try again in a min
 
 web-redirect = That link sends us somewhere we can't follow. Try the station's direct stream link.
 
+# { $host } is the name of a web site. Said when a link on the internet points at a device on your own network or this computer.
+web-private = { $host } leads to a device on your own network, and a link from the internet may not do that. If that device is yours, give its address or its network name directly, like http://192.168.1.20:8000/stream. Otherwise try the station's direct stream link.
+
 # { $host } is the name of a web site.
 web-host-not-found = Couldn't find { $host } on the internet. Check the link is copied right and that this computer is online, then try again.
 
@@ -1856,6 +1862,9 @@ playback-no-seek = { $source ->
 
 # { $file } is a path. { $why } is the reason from the computer.
 playlist-cant-read = couldn't read the playlist { $file }: { $why }. Check the file is there and try again.
+
+# { $file } is a path. { $size } is a number of bytes.
+playlist-too-big = The playlist { $file } is too big to be a playlist ({ $size } bytes). Use a shorter list, or give the folder instead.
 
 # { $file } is a path.
 playlist-not-a-playlist = { $file } is not a folder or a playlist (.m3u or .m3u8). Give one of those, or use a single file with play.
