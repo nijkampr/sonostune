@@ -241,7 +241,7 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
     // what the last look saw, to tell a change from a state that was already so
     let volume_now = if watch.seen.is_some() { sp.room_volume(sp.player()).ok() } else { None };
     let volume_before = std::mem::replace(&mut watch.volume, volume_now);
-    let uri_before = std::mem::replace(&mut watch.uri, Some(now.uri.clone()));
+    let uri_before = watch.uri.replace(now.uri.clone());
     let playing = now.state == Play::Playing;
     let before = watch.playing.replace(playing);
     if !playing {
