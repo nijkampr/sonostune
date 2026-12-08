@@ -510,6 +510,50 @@ fn the_clock_rules_say_everything_in_the_language() {
 }
 
 #[test]
+fn an_announcement_says_everything_in_the_language() {
+    use crate::app::announce::{announce, Options};
+    use crate::app::fakes::FakeHost;
+    use crate::app::ports::QueueSpeaker;
+    use std::sync::atomic::AtomicBool;
+    in_language("xx", || {
+        let (sp, store, stop) = (FakeSpeaker::new(), MemStore::default(), AtomicBool::new(false));
+        let rooms: [&dyn QueueSpeaker; 1] = [&sp];
+        let none = announce(&rooms, &FakeHost::default(), &store, std::path::Path::new("/nope/doorbell.mp3"), &Options::new(None, &stop));
+        assert!(marked(&none.failed[0]), "{}", none.failed[0]);
+        let file = std::env::temp_dir().join(format!("sonostune-lang-{}.mp3", std::process::id()));
+        std::fs::write(&file, b"ID3").unwrap();
+        let o = Options { longest: std::time::Duration::from_millis(5), poll: std::time::Duration::from_millis(1), ..Options::new(Some(40), &stop) };
+        let done = announce(&rooms, &FakeHost::default(), &store, &file, &o);
+        let _ = std::fs::remove_file(&file);
+        assert!(!done.any_failed(), "{}", done.text());
+        for line in done.text().lines() {
+            assert!(line.starts_with("xx: ") || line == "Fake Room", "not in the language: {line}");
+        }
+        assert!(done.text().lines().count() >= 3);
+    });
+}
+
+#[test]
+fn the_volume_ceiling_says_everything_in_the_language() {
+    use crate::app::ceiling::{self, Guard};
+    use crate::domain::ceiling::parse;
+    in_language("xx", || {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 80);
+        let set = ceiling::set(&sp, &store, Some(40), ceiling::Via::Terminal).unwrap();
+        let pulled = Guard::default().look(&sp, &store, None);
+        let lines = [set, ceiling::show(&store).unwrap(), pulled[0].clone(), ceiling::set(&sp, &store, None, ceiling::Via::Window).unwrap(), ceiling::set(&sp, &store, None, ceiling::Via::Window).unwrap(), ceiling::show(&store).unwrap(), parse("loud").unwrap_err()];
+        for line in lines {
+            assert!(marked(&line), "not in the language: {line}");
+        }
+        let window = ceiling::set(&sp, &store, Some(40), ceiling::Via::Window).unwrap();
+        assert!(marked(&window), "{window}");
+        let alarm = crate::app::alarms::add_under(&sp, &store, sp.player(), crate::domain::alarm::TimeOfDay { hour: 7, minute: 0 }, &crate::domain::alarm::Recurrence::Daily, 60, None).unwrap();
+        assert!(alarm.contains("xx: The alarm was asked for"), "{alarm}");
+    });
+}
+
+#[test]
 fn backup_and_restore_say_everything_in_the_language() {
     use crate::app::backup::{load, plan, save, take};
     let apply = |p: &crate::app::backup::Plan, r: &[&dyn crate::app::ports::Speaker], c: &dyn AlarmClock, s: &dyn Store| crate::app::backup::apply(p, r, c, s, &crate::app::backup::Stopper::default());

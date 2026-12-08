@@ -35,10 +35,27 @@ pub fn active() -> bool {
     DEMO.load(Ordering::SeqCst)
 }
 
-/// Called before anything opens a network connection: in a demo it says no, and says what to do.
+/// The switch the tests set, so a test that runs the program can never find or talk to a real speaker.
+pub const NO_NETWORK: &str = "SONOSTUNE_NO_NETWORK";
+
+/// Is the switch on for this value? Anything but nothing, an empty text or "0".
+pub fn switch_on(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Is `SONOSTUNE_NO_NETWORK` set?
+pub fn network_off() -> bool {
+    switch_on(std::env::var_os(NO_NETWORK).as_deref())
+}
+
+/// Called before anything opens a network connection: in a demo, or with `SONOSTUNE_NO_NETWORK` set, it says no,
+/// and says what to do.
 pub fn refuse() -> R<()> {
     if active() {
         return Err(Box::new(SaidNo(msg!("demo-no-network"))));
+    }
+    if network_off() {
+        return Err(Box::new(SaidNo(msg!("net-guard", var = NO_NETWORK))));
     }
     Ok(())
 }
@@ -392,6 +409,7 @@ struct Kept {
     auto: AutoFile,
     pins: Vec<String>,
     key_limit: Option<i64>,
+    ceilings: Vec<crate::domain::ceiling::Ceiling>,
     notes: BTreeMap<String, Note>,
     clock: ClockFile,
 }
@@ -473,6 +491,13 @@ impl Store for MemoryStore {
     }
     fn save_pins(&self, pinned: &[String]) -> R<()> {
         self.kept().pins = pinned.to_vec();
+        Ok(())
+    }
+    fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
+        Ok(self.kept().ceilings.clone())
+    }
+    fn save_ceilings(&self, list: &[crate::domain::ceiling::Ceiling]) -> R<()> {
+        self.kept().ceilings = list.to_vec();
         Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {
@@ -683,6 +708,16 @@ pub fn shared_store() -> Arc<MemoryStore> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_real_value_switches_the_network_off() {
+        use std::ffi::OsStr;
+        assert!(!super::switch_on(None));
+        assert!(!super::switch_on(Some(OsStr::new(""))));
+        assert!(!super::switch_on(Some(OsStr::new("0"))));
+        assert!(super::switch_on(Some(OsStr::new("1"))));
+        assert!(super::switch_on(Some(OsStr::new("yes"))));
+    }
+
     use super::*;
     use crate::app::{control, volume};
     use crate::domain::{Setting, Value};

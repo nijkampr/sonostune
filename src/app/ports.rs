@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::auto::AutoFile;
+use crate::domain::ceiling::Ceiling;
 use crate::domain::clock::ClockFile;
 use crate::i18n::msg;
 use crate::domain::alarm::{Alarm, AlarmList};
@@ -66,6 +67,10 @@ pub trait Speaker: Send + Sync {
     fn previous(&self) -> R<()>;
     /// Jump to a time in the track.
     fn seek(&self, to: Duration) -> R<()>;
+    /// Go to this track of the queue (counted from 1) without starting it. The speaker must be on its queue.
+    fn seek_track(&self, _number: usize) -> R<()> {
+        Err(msg!("speaker-cant-pick-track").into())
+    }
     /// The names of the other rooms in this room's group, asked fresh (never
     /// from a cache): noise plays in all of them. Fails when it can't tell.
     fn grouped_with(&self) -> R<Vec<String>>;
@@ -570,6 +575,15 @@ pub trait Store: Send + Sync {
     fn save_clock(&self, _file: &ClockFile) -> R<()> {
         Err(msg!("store-no-folder").into())
     }
+    /// The volume ceilings of the rooms. Nothing kept reads as empty; a file that can't be read is an error that says
+    /// what to do. A ceiling that can't be read must not read as "no ceiling" quietly: callers say so.
+    fn load_ceilings(&self) -> R<Vec<Ceiling>> {
+        Ok(Vec::new())
+    }
+    /// Keep them (replacing the list). Fails when there is nowhere to keep them, with a sentence that says what to do.
+    fn save_ceilings(&self, _list: &[Ceiling]) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
     /// The rooms "pause everywhere" paused and has not resumed. Nothing kept reads as empty; a file that can't be
     /// read is an error that says what to do.
     fn load_paused(&self) -> R<Vec<Paused>> {
@@ -649,6 +663,14 @@ pub trait ServedList: Send {
 pub trait Tags: Send + Sync {
     /// Never fails: a file with no readable tags comes back with just its name.
     fn read(&self, file: &Path) -> TrackInfo;
+}
+
+/// The voice of this computer: text in, a sound file out.
+pub trait Voice: Send + Sync {
+    /// Say `text` into a sound file in `folder`, and say where the file is. A computer with no voice, or a voice
+    /// that fails, is an error that says what to do.
+    /// `stop` is set from outside (Ctrl-C): the voice is cut off and this fails.
+    fn speak(&self, text: &str, folder: &Path, stop: &std::sync::atomic::AtomicBool) -> R<PathBuf>;
 }
 
 /// The local file server.
