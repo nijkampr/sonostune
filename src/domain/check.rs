@@ -57,8 +57,15 @@ fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
     if is_hardware_address_at(c, i) {
         return Some((17, msg!("check-id-hidden")));
     }
+    if is_dotted_hardware_address_at(c, i) {
+        return Some((14, msg!("check-id-hidden")));
+    }
     if let Some((len, ip)) = ipv4_at(c, i) {
-        return Some((len, mask_address(&ip)));
+        let shown = if ip == "(hidden)" { msg!("check-id-hidden") } else { mask_address(&ip) };
+        return Some((len, shown));
+    }
+    if let Some(len) = long_hex_len(c, i) {
+        return Some((len, msg!("check-id-hidden")));
     }
     ipv6_len(c, i).map(|len| (len, msg!("check-address-hidden")))
 }
@@ -79,35 +86,47 @@ fn is_hardware_address_at(c: &[char], i: usize) -> bool {
     (sep == ':' || sep == '-') && (0..6).all(|k| w[k * 3].is_ascii_hexdigit() && w[k * 3 + 1].is_ascii_hexdigit() && (k == 5 || w[k * 3 + 2] == sep))
 }
 
-/// Four numbers up to 255 with dots between them, then an optional `:port`. Not in the middle of a longer number.
+/// A run of numbers with dots between them that holds an address: four numbers up to 255 are a network address
+/// (then an optional `:port`), and a longer run that holds four such numbers anywhere in it (`Room 2.192.168.1.77`) is
+/// hidden whole, because it cannot be told from an address with something stuck on the front or the back. It may start
+/// in the middle of a word or of a number, so `Kitchen2192.168.1.77` is found at the second 2.
 fn ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
-    if !c[i].is_ascii_digit() || (i > 0 && (c[i - 1].is_ascii_digit() || c[i - 1] == '.' && i > 1 && c[i - 2].is_ascii_digit())) {
+    if !c[i].is_ascii_digit() {
         return None;
     }
+    let mut groups: Vec<String> = Vec::new();
     let mut at = i;
-    let mut text = String::new();
-    for part in 0..4 {
+    loop {
         let digits = c[at..].iter().take_while(|ch| ch.is_ascii_digit()).count();
-        let n: String = c[at..at + digits].iter().collect();
-        if digits == 0 || digits > 3 || n.parse::<u16>().ok()? > 255 {
-            return None;
-        }
-        text.push_str(&n);
+        groups.push(c[at..at + digits].iter().collect());
         at += digits;
-        if part < 3 {
-            if c.get(at) != Some(&'.') {
-                return None;
-            }
-            text.push('.');
+        if c.get(at) == Some(&'.') && c.get(at + 1).is_some_and(|ch| ch.is_ascii_digit()) {
             at += 1;
+        } else {
+            break;
         }
     }
-    // a fifth number after the dots is a version string, not an address
-    if c.get(at) == Some(&'.') && c.get(at + 1).is_some_and(|ch| ch.is_ascii_digit()) {
+    let number = |g: &String| g.len() <= 3 && g.parse::<u16>().is_ok_and(|n| n <= 255);
+    if !groups.windows(4).any(|w| w.iter().all(number)) {
         return None;
+    }
+    if groups.len() > 4 {
+        return Some((at - i, "(hidden)".to_string()));
     }
     let port = c.get(at..).filter(|r| r.first() == Some(&':')).map_or(0, |r| 1 + r[1..].iter().take_while(|ch| ch.is_ascii_digit()).count());
-    Some((at - i + if port > 1 { port } else { 0 }, text))
+    Some((at - i + if port > 1 { port } else { 0 }, groups.join(".")))
+}
+
+/// Twelve hex digits or more in a row: a hardware address without separators (`5caafd1a2b3c`), or a longer id.
+fn long_hex_len(c: &[char], i: usize) -> Option<usize> {
+    let n = c[i..].iter().take_while(|ch| ch.is_ascii_hexdigit()).count();
+    (n >= 12).then_some(n)
+}
+
+/// A hardware address in three groups of four, with dots (`5caa.fd1a.2b3c`).
+fn is_dotted_hardware_address_at(c: &[char], i: usize) -> bool {
+    let Some(w) = c.get(i..i + 14) else { return false };
+    w.iter().enumerate().all(|(k, ch)| if k == 4 || k == 9 { *ch == '.' } else { ch.is_ascii_hexdigit() })
 }
 
 /// A run of hex digits, colons and dots that is an IPv6 address (`fe80::1`, `::1`, `2001:db8::2:1`), found wherever it starts.
@@ -357,8 +376,10 @@ mod tests {
         assert_eq!(scrub("Kit\u{1b}[2Jchen\u{202E}"), "Kit[2Jchen");
         // not a hardware address: five pairs, or not hex
         assert_eq!(scrub("5C:AA:FD:1A:2B and ZZ:AA:FD:1A:2B:3C"), "5C:AA:FD:1A:2B and ZZ:AA:FD:1A:2B:3C");
-        // not an address: a number over 255, three numbers, a version with five
-        assert_eq!(scrub("192.168.1.300 and 1.2.3 and 1.2.3.4.5"), "192.168.1.300 and 1.2.3 and 1.2.3.4.5");
+        // not an address: a number over 255, three numbers
+        assert_eq!(scrub("192.168.1.300 and 1.2.3"), "192.168.1.300 and 1.2.3");
+        // a dotted run of five numbers or more holds an address as far as we can tell, so it is hidden whole
+        assert_eq!(scrub("v 1.2.3.4.5"), "v (hidden)");
     }
 
     #[test]
@@ -380,11 +401,25 @@ mod tests {
             ("[fe80::1]:1400", "[(hidden)]:1400"),
             ("Deadfe80::1", "Dead(hidden)"),
             ("::ffff:192.168.1.5", "(hidden)"),
+            // stuck to a digit, or to a number and a dot
+            ("Kitchen2192.168.1.77", "Kitchen2192.168.1.x"),
+            ("Room 2.192.168.1.77", "Room (hidden)"),
+            ("Room 192.168.1.77.2", "Room (hidden)"),
+            ("Loft9999.1.2.3.4", "Loft(hidden)"),
+            // a hardware address without separators, and with dots
+            ("5caafd1a2b3c", "(hidden)"),
+            ("5CAAFD1A2B3C", "(hidden)"),
+            ("Den5caafd1a2b3c!", "Den(hidden)!"),
+            ("mac=5caa.fd1a.2b3c;", "mac=(hidden);"),
+            ("Den5CAA.FD1A.2B3Cx", "Den(hidden)x"),
+            ("id 0123456789abcdef0123", "id (hidden)"),
         ] {
             assert_eq!(scrub(said), want, "{said}");
         }
         // a time or a ratio is not an address
         assert_eq!(scrub("Open 12:30:45 or 3:2"), "Open 12:30:45 or 3:2");
+        // eleven hex digits, a short word and a date are left alone
+        assert_eq!(scrub("5caafd1a2b3 and Beam and 20261208"), "5caafd1a2b3 and Beam and 20261208");
     }
 
     #[test]
