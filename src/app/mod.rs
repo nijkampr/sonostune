@@ -4,6 +4,7 @@
 pub mod auto;
 pub mod clock;
 pub mod alarms;
+pub mod atmos;
 pub mod check;
 pub mod coded;
 pub mod connect;
@@ -24,6 +25,8 @@ pub mod queue;
 pub mod queue_edit;
 pub mod retry;
 pub mod recover;
+pub mod regroup;
+pub mod rulegroup;
 pub mod rooms;
 pub mod share;
 pub mod sleep;
@@ -36,8 +39,6 @@ pub mod web;
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
-#[cfg(feature = "measure")]
-pub mod regroup;
 
 #[cfg(test)]
 pub(crate) mod fakes;

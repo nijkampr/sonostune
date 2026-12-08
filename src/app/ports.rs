@@ -111,6 +111,11 @@ pub trait Speaker: Send + Sync {
     fn join_room(&self, _room: &Player, _coordinator_uuid: &str) -> R<()> {
         Err(msg!("speaker-cant-change-rooms").into())
     }
+    /// Take another room (any speaker answers for it) out of its group, so it plays on its own. Used to put a
+    /// group back after this room led it.
+    fn leave_room(&self, _room: &Player) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
     /// Stop the music after this long; None cancels the timer.
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.

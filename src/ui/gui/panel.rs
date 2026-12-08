@@ -255,6 +255,9 @@ pub struct Session {
     auto_from: String,
     auto_to: String,
     auto_profile: String,
+    auto_what: AutoWhat,
+    auto_rooms: String,
+    auto_regroup: bool,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
     /// Another sonostune runs the loop for this room: this window shows its switch as off and
@@ -662,6 +665,9 @@ impl Session {
             auto_from: String::new(),
             auto_to: String::new(),
             auto_profile: String::new(),
+            auto_what: AutoWhat::Profile,
+            auto_rooms: String::new(),
+            auto_regroup: false,
             autopilot,
             auto_refused: false,
             clock_missed: Vec::new(),
@@ -1417,6 +1423,16 @@ impl Session {
                 if !line.is_empty() {
                     ui.label(mono(&line));
                 }
+                // only on a speaker that plays Atmos, and only while the TV sends something lesser
+                if let Some(why) = crate::app::atmos::why(st) {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(&why.summary).color(MUTED)).wrap());
+                    egui::CollapsingHeader::new(msg!("window-hud-why")).id_salt("atmos-why").show(ui, |ui| {
+                        for cause in &why.causes {
+                            ui.add(egui::Label::new(RichText::new(format!("- {cause}")).color(MUTED)).wrap());
+                        }
+                    });
+                }
                 if !st.now.is_empty() {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
@@ -1886,18 +1902,50 @@ impl Session {
             ui.label(mono(msg!("window-auto-both-or-empty")));
         });
         ui.horizontal_wrapped(|ui| {
-            ui.label(mono(msg!("window-auto-use")));
-            for n in &names {
-                if toggle(ui, n, self.auto_profile == *n).clicked() {
-                    self.auto_profile = n.clone();
+            for (what, label) in [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))] {
+                // a TV can't join a group without losing its sound, and only a TV rule has a group to put back
+                if (what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
+                    continue;
+                }
+                if toggle(ui, &label, self.auto_what == what).clicked() {
+                    self.auto_what = what;
+                    // a rule that switches nothing is only for putting the room back
+                    if what == AutoWhat::Nothing {
+                        self.auto_regroup = true;
+                    }
                 }
             }
         });
+        if (self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (self.auto_what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
+            self.auto_what = AutoWhat::Profile;
+        }
+        if self.auto_what == AutoWhat::Profile {
+            ui.horizontal_wrapped(|ui| {
+                for n in &names {
+                    if toggle(ui, n, self.auto_profile == *n).clicked() {
+                        self.auto_profile = n.clone();
+                    }
+                }
+            });
+        } else if self.auto_what != AutoWhat::Nothing {
+            ui.add(egui::TextEdit::singleline(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0));
+        }
+        if self.auto_trigger == Trigger::Tv {
+            ui.checkbox(&mut self.auto_regroup, msg!("window-auto-regroup")).on_hover_text(msg!("window-auto-regroup-tip"));
+        }
         if toggle(ui, &msg!("window-auto-add"), false).on_hover_text(msg!("window-auto-add-tip")).clicked() {
-            result = Some(auto::add_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, &self.auto_profile));
+            let what = match self.auto_what {
+                AutoWhat::Profile => auto::Choice::Profile(&self.auto_profile),
+                AutoWhat::Join => auto::Choice::Join(&self.auto_rooms),
+                AutoWhat::Lead => auto::Choice::Lead(&self.auto_rooms),
+                AutoWhat::Nothing => auto::Choice::Nothing,
+            };
+            let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
+            result = Some(auto::add_rule_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();
+                self.auto_rooms.clear();
             }
         }
         if let Some(r) = result {
@@ -2172,6 +2220,16 @@ fn speech_label(s: Speech) -> String {
         Speech::High => msg!("window-speech-high"),
         Speech::Max => msg!("window-speech-max"),
     }
+}
+
+/// What the new rule in the form does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AutoWhat {
+    Profile,
+    Join,
+    Lead,
+    /// A TV rule that only puts the room back in its group.
+    Nothing,
 }
 
 /// What an automatic profile rule listens to.
