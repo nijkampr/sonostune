@@ -65,4 +65,22 @@ public class ShareIntentTest {
     public void textWithNoTypeIsStillText() {
         assertEquals(ShareIntent.TEXT, ShareIntent.of(SEND, null, "https://s.example/a", null).kind);
     }
+
+    @Test
+    public void onlyTheShareActivityOfThisProcessIsTrusted() {
+        assertTrue(ShareIntent.trusted("abc", "abc"));
+        assertFalse(ShareIntent.trusted("abd", "abc"));
+        assertFalse(ShareIntent.trusted(null, "abc"));
+        assertFalse(ShareIntent.trusted("abc", null));
+        assertFalse(ShareIntent.trusted("", ""));
+    }
+
+    @Test
+    public void theAppsOwnProvidersAreNeverShared() {
+        assertTrue(ShareIntent.isOwn("content://nl.itsrene.tune.debug.files/x", "nl.itsrene.tune.debug"));
+        assertTrue(ShareIntent.isOwn("CONTENT://NL.ITSRENE.TUNE/x", "nl.itsrene.tune"));
+        assertFalse(ShareIntent.isOwn("content://media.example/1", "nl.itsrene.tune"));
+        assertFalse(ShareIntent.isOwn(null, "nl.itsrene.tune"));
+        assertEquals(ShareIntent.NONE, ShareIntent.of(SEND, "audio/mpeg", null, "content://nl.itsrene.tune.files/x").kind);
+    }
 }

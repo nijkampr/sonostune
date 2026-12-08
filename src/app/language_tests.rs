@@ -553,11 +553,10 @@ fn what_another_app_shared_says_everything_in_the_language() {
     use crate::app::incoming::{accept, play, read_file, Files, Inbox};
     use crate::app::fakes::{FakeHost, FakeWeb};
     use crate::app::ports::Probe;
-    use std::io::Read;
     struct Phone(Option<Vec<u8>>);
     impl Files for Phone {
-        fn open(&self, _uri: &str) -> Option<Box<dyn Read + Send>> {
-            self.0.clone().map(|b| Box::new(std::io::Cursor::new(b)) as Box<dyn Read + Send>)
+        fn open(&self, _uri: &str) -> Option<crate::app::incoming::Opened> {
+            self.0.clone().map(|b| crate::app::incoming::Opened { size: Some(b.len() as u64), reader: Box::new(std::io::Cursor::new(b)) })
         }
     }
     in_language("xx", || {

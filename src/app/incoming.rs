@@ -20,7 +20,9 @@ use crate::R;
 /// How much of a shared text is looked at. A share from another app is a title and a link, not a book.
 pub const MAX_TEXT: usize = 2000;
 /// The biggest file we take. It is held in memory while it plays, so it has to stay small enough for a phone.
-pub const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
+/// Addresses of the app's own content providers start like this (the package id).
+const OWN_AUTHORITY: &str = "nl.itsrene.tune";
 /// The longest name of a file we show and hand to the speaker.
 const MAX_NAME: usize = 80;
 
@@ -67,6 +69,10 @@ fn file(uri: &str, name: &str, mime: &str) -> R<Thing> {
     let uri = uri.trim();
     // only an address the phone gave us for a shared file: no file:// path of someone's app folder, no web address
     if uri.len() > 2048 || !uri.get(..10).is_some_and(|s| s.eq_ignore_ascii_case("content://")) || uri.chars().any(char::is_control) {
+        return Err(msg!("incoming-nothing").into());
+    }
+    // never a file of our own app's providers: nothing of ours is for sharing
+    if uri[10..].to_ascii_lowercase().starts_with(OWN_AUTHORITY) {
         return Err(msg!("incoming-nothing").into());
     }
     let mime = mime.trim().to_ascii_lowercase();
@@ -169,6 +175,50 @@ impl Inbox {
     pub fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
     }
+
+    /// A play that failed (a file that could not be read, a network blip): the share waits again for another try, unless
+    /// a newer share came in meanwhile.
+    pub fn give_back(&mut self, thing: Thing) {
+        if self.pending.is_none() {
+            self.pending = Some(thing);
+        }
+    }
+
+    /// What the person tapped in the question about the open room. Yes hands the share over (it is given back if the play fails);
+    /// another room keeps it waiting; no forgets it. While a measurement runs there is no yes: the share waits.
+    pub fn answer(&mut self, tap: Option<Tap>, busy: bool) -> Answer {
+        match (tap, self.pending.clone()) {
+            (Some(Tap::Play), Some(thing)) if !busy => {
+                self.pending = None;
+                Answer::Play(thing)
+            }
+            (Some(Tap::OtherRoom), Some(_)) => Answer::OtherRoom,
+            (Some(Tap::No), _) => {
+                self.pending = None;
+                Answer::Wait
+            }
+            _ => Answer::Wait,
+        }
+    }
+}
+
+/// A button of the question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tap {
+    Play,
+    OtherRoom,
+    No,
+}
+
+/// What the window does after a tap.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Nothing waits, nothing was tapped, or it is no time for sound.
+    Wait,
+    /// Yes: play it in the open room.
+    Play(Thing),
+    /// Pick another room first: the share stays waiting.
+    OtherRoom,
 }
 
 static INBOX: Mutex<Inbox> = Mutex::new(Inbox { pending: None, notice: None });
@@ -194,10 +244,31 @@ pub fn take_notice() -> Option<String> {
     inbox().take_notice()
 }
 
+pub fn answer(tap: Option<Tap>, busy: bool) -> Answer {
+    inbox().answer(tap, busy)
+}
+
+/// Play what was shared, and keep it waiting when that fails, so a read that failed or a network blip doesn't lose it.
+/// The inbox is not locked while this runs.
+pub fn play_or_keep(sp: &dyn Speaker, host: &dyn MediaHost, web_checks: &dyn Web, files: Option<&dyn Files>, thing: Thing) -> R<Played> {
+    let played = play(sp, host, web_checks, files, &thing);
+    if played.is_err() {
+        inbox().give_back(thing);
+    }
+    played
+}
+
 /// The phone's side of a shared file: it opens the address it gave us.
 pub trait Files: Send + Sync {
-    /// The bytes of the file, or None when the phone no longer lets us read it.
-    fn open(&self, uri: &str) -> Option<Box<dyn Read + Send>>;
+    /// The file, or None when the phone no longer lets us read it.
+    fn open(&self, uri: &str) -> Option<Opened>;
+}
+
+/// A shared file that is open.
+pub struct Opened {
+    pub reader: Box<dyn Read + Send>,
+    /// Its size in bytes, asked of the open file. None when it has no size (not a plain file): it is refused.
+    pub size: Option<u64>,
 }
 
 static FILES: OnceLock<Arc<dyn Files>> = OnceLock::new();
@@ -211,17 +282,22 @@ pub fn files() -> Option<Arc<dyn Files>> {
     FILES.get().cloned()
 }
 
-/// Read a shared file into memory, up to `max` bytes.
+/// Read a shared file into memory, up to `max` bytes. The size comes from the open file: a file over the limit is refused
+/// before a byte is read, and memory is set aside once, for exactly the size, so nothing grows while reading.
 pub fn read_file(files: &dyn Files, uri: &str, max: u64) -> R<Vec<u8>> {
-    let mut source = files.open(uri).ok_or_else(|| msg!("incoming-file-gone"))?;
-    let mut bytes = Vec::new();
-    // one byte more than allowed tells a file that is too big from one that just fits
-    source.by_ref().take(max + 1).read_to_end(&mut bytes).map_err(|_| msg!("incoming-file-gone"))?;
-    if bytes.len() as u64 > max {
+    let Opened { reader, size } = files.open(uri).ok_or_else(|| msg!("incoming-file-gone"))?;
+    let size = size.ok_or_else(|| msg!("incoming-file-gone"))?;
+    if size > max {
         let mb = max / (1024 * 1024);
         return Err(msg!("incoming-too-big", mb = mb).into());
     }
-    if bytes.is_empty() {
+    if size == 0 {
+        return Err(msg!("incoming-file-gone").into());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    // one byte more than the size tells a file that grew while we read it
+    reader.take(size + 1).read_to_end(&mut bytes).map_err(|_| msg!("incoming-file-gone"))?;
+    if bytes.len() as u64 != size {
         return Err(msg!("incoming-file-gone").into());
     }
     Ok(bytes)
@@ -262,8 +338,22 @@ mod tests {
 
     struct Phone(Option<Vec<u8>>);
     impl Files for Phone {
-        fn open(&self, _uri: &str) -> Option<Box<dyn Read + Send>> {
-            self.0.clone().map(|b| Box::new(std::io::Cursor::new(b)) as Box<dyn Read + Send>)
+        fn open(&self, _uri: &str) -> Option<Opened> {
+            self.0.clone().map(|b| Opened { size: Some(b.len() as u64), reader: Box::new(std::io::Cursor::new(b)) })
+        }
+    }
+
+    /// A file that says its size and then must not be read (too big), or that has no size.
+    struct Claim(Option<u64>);
+    struct NeverRead;
+    impl Read for NeverRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("a file that is over the limit must not be read");
+        }
+    }
+    impl Files for Claim {
+        fn open(&self, _uri: &str) -> Option<Opened> {
+            Some(Opened { size: self.0, reader: Box::new(NeverRead) })
         }
     }
 
@@ -379,13 +469,95 @@ mod tests {
         // a newer one replaces the older one that was never answered
         assert_eq!(inbox.pending().unwrap().label(), "Song.mp3");
         assert_eq!(inbox.take_notice(), None);
-        // the speaker was never asked anything
-        let sp = FakeSpeaker::new();
-        let before = snapshot(&sp);
-        assert_eq!(snapshot(&sp), before);
         // saying no forgets it
         inbox.drop_pending();
         assert!(inbox.pending().is_none());
+    }
+
+    #[test]
+    fn the_question_hands_over_on_yes_keeps_on_other_room_and_forgets_on_no() {
+        let mut inbox = Inbox::default();
+        inbox.receive("file", URI, "Song.mp3", "audio/mpeg");
+        let thing = inbox.pending().unwrap();
+        // nothing tapped: nothing happens, it waits
+        assert_eq!(inbox.answer(None, false), Answer::Wait);
+        assert!(inbox.pending().is_some());
+        // another room: it stays waiting for the next room's question
+        assert_eq!(inbox.answer(Some(Tap::OtherRoom), false), Answer::OtherRoom);
+        assert!(inbox.pending().is_some());
+        // a measurement runs: no yes is taken, it waits
+        assert_eq!(inbox.answer(Some(Tap::Play), true), Answer::Wait);
+        assert!(inbox.pending().is_some());
+        // yes: it is handed over, once
+        assert_eq!(inbox.answer(Some(Tap::Play), false), Answer::Play(thing.clone()));
+        assert_eq!(inbox.answer(Some(Tap::Play), false), Answer::Wait, "a second tap plays nothing");
+        // no: forgotten
+        inbox.give_back(thing);
+        assert_eq!(inbox.answer(Some(Tap::No), false), Answer::Wait);
+        assert!(inbox.pending().is_none());
+        // no share waiting: no tap plays anything
+        for tap in [Tap::Play, Tap::OtherRoom, Tap::No] {
+            assert_eq!(inbox.answer(Some(tap), false), Answer::Wait);
+        }
+    }
+
+    #[test]
+    fn a_failed_play_gives_the_share_back_but_never_over_a_newer_one() {
+        let mut inbox = Inbox::default();
+        inbox.receive("text", "https://s.example/jazz", "", "");
+        let Answer::Play(old) = inbox.answer(Some(Tap::Play), false) else { panic!("yes") };
+        inbox.give_back(old.clone());
+        assert_eq!(inbox.pending(), Some(old.clone()));
+        let Answer::Play(_) = inbox.answer(Some(Tap::Play), false) else { panic!("yes") };
+        inbox.receive("file", URI, "New.mp3", "audio/mpeg");
+        inbox.give_back(old);
+        assert_eq!(inbox.pending().unwrap().label(), "New.mp3");
+    }
+
+    #[test]
+    fn a_play_that_fails_keeps_the_share_and_one_that_works_does_not() {
+        // the only test that uses the shared inbox
+        let thing = text_of("http://s.example:8000/jazz");
+        let sp = FakeSpeaker::new();
+        let web = FakeWeb::default();
+        assert!(play_or_keep(&sp, &FakeHost::default(), &web, None, thing.clone()).is_err());
+        assert_eq!(pending(), Some(thing.clone()), "the failed play kept it");
+        drop_pending();
+        let web = FakeWeb::default().probing("http://s.example:8000/jazz", Probe { content_type: Some("audio/mpeg".into()), station: None });
+        assert!(play_or_keep(&sp, &FakeHost::default(), &web, None, thing).is_ok());
+        assert_eq!(pending(), None);
+    }
+
+    #[test]
+    fn a_file_of_the_apps_own_providers_is_refused() {
+        for own in ["content://nl.itsrene.tune.debug.files/x", "content://nl.itsrene.tune/x", "content://NL.ITSRENE.TUNE.files/x"] {
+            assert!(accept("file", own, "a.mp3", "audio/mpeg").is_err(), "{own}");
+        }
+        assert!(accept("file", "content://nl.itsrene.other/x", "a.mp3", "audio/mpeg").is_ok());
+    }
+
+    #[test]
+    fn a_file_over_the_limit_or_with_no_size_is_refused_before_it_is_read() {
+        assert!(read_file(&Claim(Some(11)), URI, 10).unwrap_err().to_string().contains("too big"));
+        assert!(read_file(&Claim(None), URI, 10).unwrap_err().to_string().contains("again"));
+        assert!(read_file(&Claim(Some(0)), URI, 10).is_err());
+        assert!(accept("file", URI, "a.mp3", "").is_ok());
+        assert_eq!(MAX_FILE_BYTES, 100 * 1024 * 1024);
+        let said = read_file(&Claim(Some(MAX_FILE_BYTES + 1)), URI, MAX_FILE_BYTES).unwrap_err().to_string();
+        assert!(said.contains("100 MB"), "{said}");
+    }
+
+    #[test]
+    fn a_file_that_is_shorter_or_longer_than_it_said_is_refused() {
+        struct Fib(u64, Vec<u8>);
+        impl Files for Fib {
+            fn open(&self, _uri: &str) -> Option<Opened> {
+                Some(Opened { size: Some(self.0), reader: Box::new(std::io::Cursor::new(self.1.clone())) })
+            }
+        }
+        assert!(read_file(&Fib(10, vec![1; 5]), URI, 100).is_err());
+        assert!(read_file(&Fib(5, vec![1; 10]), URI, 100).is_err());
+        assert_eq!(read_file(&Fib(5, vec![1; 5]), URI, 100).unwrap().len(), 5);
     }
 
     #[test]
@@ -421,7 +593,7 @@ mod tests {
             assert_eq!(snapshot(&sp), before, "nothing was started");
         }
         let big = read_file(&Phone(Some(vec![1; 11])), URI, 10).unwrap_err().to_string();
-        assert!(big.contains("too big") || big.contains("big"), "{big}");
+        assert!(big.contains("too big"), "{big}");
         assert_eq!(read_file(&Phone(Some(vec![1; 10])), URI, 10).unwrap().len(), 10, "a file that just fits is fine");
     }
 

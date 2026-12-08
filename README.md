@@ -561,7 +561,7 @@ In another app, open the share menu and pick sonostune to send an audio file or 
 
 - **Nothing plays until you say so.** The window asks which room, then asks **Play what you shared?** with the room's name in it. **choose another room** keeps what you shared waiting while you pick.
 - **Links** get the same checks as a link pasted in the window. A web page, or a link from a music site like Spotify or YouTube, is refused with a sentence that says what works: an audio file, a link that ends in .mp3 or .m3u, or a station's stream link.
-- **Files** are read when you say yes and played from the phone while the window is open. The limit is 200 MB. A file is held in memory and never written to disk.
+- **Files** are read when you say yes and played from the phone while the window is open. The limit is 100 MB. A file is held in memory and never written to disk.
 - **Privacy.** The address of what you shared is kept in memory until it plays or you say no. It is not saved and not logged.
 - Sharing a list of files, or a folder, is not supported yet.
 

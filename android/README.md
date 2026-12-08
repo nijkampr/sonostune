@@ -344,7 +344,8 @@ Noise needs your OK each time. Write each result on [#38].
 The share menu's entry is `ShareActivity`: no window, no Rust, no network. It hands the shared text or the content address (with the permission to read it) to `MainActivity` with `CLEAR_TOP | SINGLE_TOP`, so the one window of the process is reused, and closes. `MainActivity.shareArrived` reduces the intent with `ShareIntent` (a plain JVM class, tested in `ShareIntentTest`) and calls `Bridge.shared`. The Rust side (`src/app/incoming.rs`) checks it again, because any app can send anything, and keeps it in memory.
 
 - Nothing plays on arrival. The window shows a line above the rooms, then a question that names the room (`src/ui/gui/incoming.rs`). Only a yes sends the play command.
-- A file is opened after the yes: Rust calls `Bridge.openShared`, which gives a file descriptor, and reads it into memory (200 MB at most) to serve it. No copy on disk.
+- A file is opened after the yes: Rust calls `Bridge.openShared`, which gives a file descriptor, and reads it into memory (100 MB at most, checked with the size of the open file before anything is read) to serve it. No copy on disk.
+- The window takes a send intent only from `ShareActivity`: it adds an extra with a random value made when the process starts, and `MainActivity` checks it (any app can start `MainActivity` with its own intent). Addresses of the app's own content providers are refused.
 - Only `content://` addresses count for files. A `file://` path never does.
 - The address is never logged (Java logs only the kind) and never in debug output.
 - A start that Android brings back from the recent apps, or a window made again by the system, does not offer the share a second time.

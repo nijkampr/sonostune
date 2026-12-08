@@ -114,6 +114,12 @@ public class MainActivity extends GameActivity {
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction()) || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
             return;
         }
+        // only what came through ShareActivity: any app can start this activity with a send intent of its own
+        if (!ShareIntent.trusted(intent.getStringExtra(ShareActivity.EXTRA_VIA), ShareActivity.VIA)) {
+            Log.w("sonostune", "a send that did not come through the share entry was ignored");
+            setIntent(new Intent(this, MainActivity.class));
+            return;
+        }
         try {
             String stream = null;
             ClipData clip = intent.getClipData();
@@ -122,9 +128,17 @@ public class MainActivity extends GameActivity {
             }
             CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
             ShareIntent share = ShareIntent.of(intent.getAction(), intent.getType(), text == null ? null : text.toString(), stream);
-            String name = share.kind.equals(ShareIntent.FILE) ? displayName(Uri.parse(share.value)) : "";
             Log.i("sonostune", "something was shared: " + (share.usable() ? share.kind : "nothing usable"));
-            Bridge.shared(share.kind, share.value, name, intent.getType() == null ? "" : intent.getType());
+            String mime = intent.getType() == null ? "" : intent.getType();
+            // the name is asked of the other app's provider, which can be slow: not on the main thread. One thread, so shares keep their order.
+            SHARES.execute(() -> {
+                try {
+                    String name = share.kind.equals(ShareIntent.FILE) ? displayName(Uri.parse(share.value)) : "";
+                    Bridge.shared(share.kind, share.value, name, mime);
+                } catch (RuntimeException e) {
+                    Log.w("sonostune", "a share could not be read: " + e.getClass().getSimpleName());
+                }
+            });
         } catch (RuntimeException e) {
             Log.w("sonostune", "a share could not be read: " + e.getClass().getSimpleName());
         } finally {
@@ -132,6 +146,9 @@ public class MainActivity extends GameActivity {
             setIntent(new Intent(this, MainActivity.class));
         }
     }
+
+    /** Passes shares to the Rust side one after the other, off the main thread. */
+    private static final java.util.concurrent.ExecutorService SHARES = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     /** The name the other app gave the file, or empty. The other app decides it: the Rust side cleans it. */
     private String displayName(Uri uri) {
@@ -157,7 +174,7 @@ public class MainActivity extends GameActivity {
         }
         try {
             Uri parsed = Uri.parse(uri);
-            if (!"content".equals(parsed.getScheme())) {
+            if (!"content".equals(parsed.getScheme()) || ShareIntent.isOwn(uri, window.getPackageName())) {
                 return -1;
             }
             try (ParcelFileDescriptor file = window.getContentResolver().openFileDescriptor(parsed, "r")) {

@@ -662,7 +662,12 @@ impl Session {
                         }),
                         Cmd::PlayShared(thing) => direct(&sp).and_then(|(lead, who)| {
                             let files = crate::app::incoming::files();
-                            match crate::app::incoming::play(&*lead, &LocalServer, &WebLinks, files.as_deref(), &thing)? {
+                            // the file that played before is let go first, so two shares never hold two files in memory
+                            if matches!(thing, crate::app::incoming::Thing::File { .. }) {
+                                serving = None;
+                            }
+                            // a play that fails puts the share back, to try again
+                            match crate::app::incoming::play_or_keep(&*lead, &LocalServer, &WebLinks, files.as_deref(), thing)? {
                                 crate::app::incoming::Played::Link { title } => {
                                     // the speaker takes it from the internet now: nothing of ours is served for it
                                     (serving, list) = (None, None);
@@ -1136,12 +1141,9 @@ impl Session {
         let mut switch_room = false;
         if !self.closing {
             match super::incoming::dialog(&ctx, &self.sp.player().room, busy) {
-                super::incoming::Answer::Play(thing) => {
-                    crate::app::incoming::drop_pending();
-                    self.send(Cmd::PlayShared(thing));
-                }
-                super::incoming::Answer::OtherRoom => switch_room = true,
-                super::incoming::Answer::Wait => {}
+                crate::app::incoming::Answer::Play(thing) => self.send(Cmd::PlayShared(thing)),
+                crate::app::incoming::Answer::OtherRoom => switch_room = true,
+                crate::app::incoming::Answer::Wait => {}
             }
         }
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));

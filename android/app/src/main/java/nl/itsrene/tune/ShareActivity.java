@@ -13,6 +13,14 @@ import android.util.Log;
  * room and waits for a yes. Anything can be sent to this activity, so only the type, the text and the files are passed on, nothing else.
  */
 public class ShareActivity extends Activity {
+    /** Extra that says "this came through the share entry". */
+    static final String EXTRA_VIA = "nl.itsrene.tune.VIA_SHARE";
+    /**
+     * Made when this process starts. MainActivity and this activity run in the same process, so MainActivity can check it, and
+     * another app, which can send MainActivity any intent it likes, can't know it.
+     */
+    static final String VIA = java.util.UUID.randomUUID().toString();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -39,6 +47,7 @@ public class ShareActivity extends Activity {
         if (clip != null) {
             out.setClipData(clip);
         }
+        out.putExtra(EXTRA_VIA, VIA);
         // the window is already open in its own task: that one comes forward (onNewIntent), not a second one
         out.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(out);

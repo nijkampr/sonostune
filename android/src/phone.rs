@@ -143,14 +143,20 @@ impl PhoneMic for AndroidPhone {
 }
 
 impl sonostune::app::incoming::Files for AndroidPhone {
-    fn open(&self, uri: &str) -> Option<Box<dyn std::io::Read + Send>> {
+    fn open(&self, uri: &str) -> Option<sonostune::app::incoming::Opened> {
         use std::os::fd::FromRawFd;
         let fd = self.call("shared file", |env, bridge| {
             let uri = JObject::from(JString::from_str(env, uri)?);
             env.call_static_method(bridge, jni_str!("openShared"), jni_sig!("(Ljava/lang/String;)I"), &[JValue::Object(&uri)])?.i()
         })?;
+        if fd < 0 {
+            return None;
+        }
         // the descriptor is ours to close: the file does that when it is dropped
-        (fd >= 0).then(|| Box::new(unsafe { std::fs::File::from_raw_fd(fd) }) as Box<dyn std::io::Read + Send>)
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        // the size comes from the open file itself (fstat): a plain file has one, a pipe does not and is refused
+        let size = file.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
+        Some(sonostune::app::incoming::Opened { reader: Box::new(file), size })
     }
 }
 
