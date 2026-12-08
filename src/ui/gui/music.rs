@@ -7,6 +7,7 @@
 //! songs it asks first. What things are called and what gets said comes from
 //! `app::library`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -15,7 +16,7 @@ use eframe::egui;
 
 use super::panel::direct;
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
-use crate::adapters::upnp::{UpnpServers, UpnpSpeaker};
+use crate::adapters::upnp::UpnpServers;
 use crate::app::library::{self as music, Children, Started, Target};
 use crate::app::ports::Servers;
 use crate::app::queue::{Mode, Replacing};
@@ -85,7 +86,7 @@ pub struct Music {
 }
 
 impl Music {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> Music {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Music {
         let (job_tx, job_rx) = channel::<Job>();
         let (said_tx, said_rx) = channel::<Said>();
         let ctx = ctx.clone();
@@ -332,7 +333,7 @@ impl Music {
 }
 
 /// Play or add one thing from a server, through the room that leads the group.
-fn play(sp: &Arc<UpnpSpeaker>, server: &Server, node: Node, mode: Mode, agreed: bool) -> Said {
+fn play(sp: &Arc<dyn Device>, server: &Server, node: Node, mode: Mode, agreed: bool) -> Said {
     let ms = UpnpServers.open(server);
     let target = match &node {
         Node::Folder(f) => Target::Folder { id: f.id.clone(), title: clean_text(&f.title) },

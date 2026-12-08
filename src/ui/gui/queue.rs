@@ -9,6 +9,7 @@
 //! that plays together with others shows the queue of the room that leads the
 //! group. What is said comes from `app::queue_edit`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -16,7 +17,6 @@ use std::thread;
 use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
-use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
@@ -69,9 +69,11 @@ pub struct QueuePanel {
 }
 
 /// The queue to work on: this room's, or the room that leads its group.
-fn target(sp: &UpnpSpeaker) -> R<(UpnpSpeaker, Option<String>)> {
-    let t = queue_edit::target(&UpnpNetwork, sp)?;
-    Ok((UpnpSpeaker::new(t.player), t.note))
+fn target(sp: &Arc<dyn Device>) -> R<(Arc<dyn Device>, Option<String>)> {
+    let t = queue_edit::target(super::network(), &**sp)?;
+    // the room we picked, when it leads or plays alone (always, in the demo); otherwise the room that leads
+    let leader: Arc<dyn Device> = if t.player == *sp.player() { sp.clone() } else { Arc::new(crate::adapters::upnp::UpnpSpeaker::new(t.player)) };
+    Ok((leader, t.note))
 }
 
 /// The window reads the list again by itself, so it need not name a command.
@@ -84,7 +86,7 @@ fn in_words(e: Box<dyn std::error::Error + Send + Sync>) -> String {
 }
 
 impl QueuePanel {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> QueuePanel {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> QueuePanel {
         let (said_tx, said_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let _ = job_tx.send(Job::Reload);
@@ -103,11 +105,11 @@ impl QueuePanel {
                 };
                 let edit = match job {
                     Job::Reload => None,
-                    Job::Play(s, n) => Some(queue_edit::play(&q, &s, n)),
-                    Job::Remove(s, n) => Some(queue_edit::remove(&q, &s, Block { first: n, last: n })),
-                    Job::Move(s, from, to) => Some(queue_edit::move_track(&q, &s, from, to)),
-                    Job::Clear(room) => Some(queue_edit::clear(&q, &room)),
-                    Job::Save(room, name, agreed) => match queue_edit::save_checked(&q, &room, &name, agreed) {
+                    Job::Play(s, n) => Some(queue_edit::play(&*q, &s, n)),
+                    Job::Remove(s, n) => Some(queue_edit::remove(&*q, &s, Block { first: n, last: n })),
+                    Job::Move(s, from, to) => Some(queue_edit::move_track(&*q, &s, from, to)),
+                    Job::Clear(room) => Some(queue_edit::clear(&*q, &room)),
+                    Job::Save(room, name, agreed) => match queue_edit::save_checked(&*q, &room, &name, agreed) {
                         Ok(queue_edit::Saved::Done(said)) => Some(Ok(said)),
                         Ok(queue_edit::Saved::NameTaken(_)) => {
                             let _ = said_tx.send(Said::Taken(clean_text(&name)));
@@ -120,7 +122,7 @@ impl QueuePanel {
                     let _ = said_tx.send(Said::Done(r.map_err(in_words)));
                 }
                 // the list is read again after every change: its update id is old now
-                let read = queue_edit::read(&q).map(|snap| Shown { snap, lead }).map_err(in_words);
+                let read = queue_edit::read(&*q).map(|snap| Shown { snap, lead }).map_err(in_words);
                 if said_tx.send(Said::Read(read)).is_err() {
                     break;
                 }

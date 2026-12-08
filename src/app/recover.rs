@@ -490,10 +490,14 @@ mod tests {
         // the room was tuned after the killed run began: the placeholder (Trueplay on) is not what it had
         let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: true, media: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
+        // the run was killed with the noise volume still on: that does go back
+        sp.edit(|s| s.volume = 20);
         let said = match recover_locked(&sp, &store) {
             Recovery::Pending(s) | Recovery::Done(Some(s)) => s,
-            other => format!("{other:?}"),
+            other => panic!("recovery did nothing: {other:?}"),
         };
+        // only a build that can measure knows how to put it back
+        assert_eq!(sp.state().volume, if cfg!(feature = "measure") { 33 } else { 20 }, "{said}");
         assert!(sp.values_written(Setting::Trueplay).is_empty(), "the placeholder was written: {:?}", sp.writes());
         assert!(!said.contains("Trueplay"), "{said}");
     }
