@@ -253,6 +253,8 @@ pub struct Session {
     cmd_tx: Sender<Cmd>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
+    /// Is a measurement running? Kept for the worker, which checks again before it writes a restore.
+    measuring_now: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     /// A folder or playlist is playing: the track buttons show.
     listing: Arc<AtomicBool>,
@@ -482,6 +484,7 @@ impl Session {
 
         // rooms are waiting to be started again by "resume what I paused": read again on every round of the reader,
         // so a `pause --all` or `resume --all` from the command line shows up too
+        let measuring_now = Arc::new(AtomicBool::new(false));
         let paused_any = Arc::new(AtomicBool::new(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty())));
         {
             let (sp, stop, ctx, paused_any) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone());
@@ -527,7 +530,7 @@ impl Session {
             });
         }
         {
-            let (sp, ctx, listing, sharing, paused_any) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone());
+            let (sp, ctx, listing, sharing, paused_any, measuring_now) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), measuring_now.clone());
             thread::spawn(move || {
                 let store = FileStore::open();
                 // whatever file is playing; replacing it stops the old one
@@ -635,7 +638,14 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
                         Cmd::PlanRestore(path) => plan_restore(&sp, &path, &restore_tx),
-                        Cmd::PutBack(players, plan) => House::new(players).put_back(&plan, &AtomicBool::new(false)),
+                        Cmd::PutBack(players, plan) => {
+                            // a measurement may have started since the dialog came up: it owns the room
+                            if measuring_now.load(Ordering::SeqCst) {
+                                Err(msg!("window-restore-measuring").into())
+                            } else {
+                                House::new(players).put_back(&plan, &crate::app::backup::Stopper::default())
+                            }
+                        },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &store))
@@ -696,6 +706,7 @@ impl Session {
             rooms: Vec::new(),
             cmd_tx,
             paused_any,
+            measuring_now,
             stop,
             listing,
             sharing,
@@ -1102,9 +1113,10 @@ impl Session {
         while let Ok(ask) = self.restore_rx.try_recv() {
             self.restoring = Some(ask);
         }
-        self.restore_dialog(&ctx);
-
         let busy = self.measuring();
+        self.measuring_now.store(busy, Ordering::SeqCst);
+        self.restore_dialog(&ctx, busy);
+
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
             if self.closing {
@@ -2101,7 +2113,7 @@ impl Session {
     }
 
     /// What a restore would change, and the question. Nothing is written until the answer is yes.
-    fn restore_dialog(&mut self, ctx: &egui::Context) {
+    fn restore_dialog(&mut self, ctx: &egui::Context, measuring: bool) {
         let Some(ask) = &self.restoring else { return };
         let mut answer = None;
         egui::Window::new(msg!("window-restore-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
@@ -2111,7 +2123,7 @@ impl Session {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 // a restore that has nothing to write has nothing to agree to
-                if ui.add_enabled(ask.plan.can_apply(), egui::Button::new(msg!("window-restore-yes"))).clicked() {
+                if ui.add_enabled(ask.plan.can_apply() && !measuring, egui::Button::new(msg!("window-restore-yes"))).clicked() {
                     answer = Some(true);
                 }
                 if toggle(ui, &msg!("window-restore-no"), false).clicked() {

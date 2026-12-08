@@ -55,6 +55,8 @@ pub struct FakeSpeaker {
     fail_writes_of: Mutex<Vec<Setting>>,
     /// The next write of this setting takes effect and then answers with an error (once).
     fail_after_write: Mutex<Option<Setting>>,
+    /// The next write of this setting takes effect and then panics (once).
+    panic_after_write: Mutex<Option<Setting>>,
     queue: Mutex<Vec<QueueEntry>>,
     /// What was done to the queue, in order ("clear", "add 3", "play queue").
     queue_log: Mutex<Vec<String>>,
@@ -211,6 +213,7 @@ impl FakeSpeaker {
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
             fail_after_write: Mutex::new(None),
+            panic_after_write: Mutex::new(None),
             queue: Mutex::new(Vec::new()),
             queue_log: Mutex::new(Vec::new()),
             fail_add: AtomicBool::new(false),
@@ -458,6 +461,10 @@ impl FakeSpeaker {
     pub fn fail_next_reads(&self, n: usize) {
         self.fail_next_reads.store(n, Ordering::SeqCst);
     }
+    /// The next write of this setting is done, and then the program panics.
+    pub fn panic_after_writing(&self, setting: Setting) {
+        *self.panic_after_write.lock().unwrap() = Some(setting);
+    }
     /// The next write of this setting is done, and then answered with an error.
     pub fn fail_after_writing(&self, setting: Setting) {
         *self.fail_after_write.lock().unwrap() = Some(setting);
@@ -690,6 +697,11 @@ impl Speaker for FakeSpeaker {
             (s, v) => return Err(format!("fake speaker: {s:?} can't take {v:?}").into()),
         }
         self.writes.lock().unwrap().push((setting, value));
+        let panics = self.panic_after_write.lock().unwrap().take_if(|s| *s == setting).is_some();
+        if panics {
+            drop(st);
+            panic!("the fake speaker was told to panic after writing");
+        }
         if self.fail_after_write.lock().unwrap().take_if(|s| *s == setting).is_some() {
             return Err(format!("Set{} failed after it was done (HTTP 500)", setting.key()).into());
         }

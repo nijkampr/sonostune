@@ -3112,6 +3112,7 @@ backup-pins-unchecked = The pinned rooms could not be checked, so they are left 
 backup-rules-unchecked = The automatic rules could not be checked, so they are left alone.
 backup-groups-unchecked = { $room }: its group could not be checked, so it is left alone.
 backup-group-lead-missing = { $room }: the room it played with is not put back, so its group is left alone.
+backup-group-lead-moves = { $room }: its group is left alone for now, because { $lead } has to join another room first. Run restore again afterwards.
 
 backup-restored = Done. Changes written: { $count }.
 backup-room-changed = The rooms are not the ones the preview was made for. Run restore again to see what it would do now.
@@ -3130,19 +3131,22 @@ backup-failed-next = Fix the problem, then run { $command } again. What is alrea
 backup-and-more = and { $count } more
 backup-room-measuring = { $room } is being measured, so what it reads now may be temporary. Make the backup again when the measurement has ended.
 # { $sets } is a list of settings with their values.
-backup-detail-sets = It sets { $sets }.
+# { $sets } is a list of settings with their values.
+backup-detail-sets-now = It has now: { $sets }.
+backup-detail-sets = From the backup: { $sets }.
 backup-join-may-skip = A room is not joined to a room that is playing when you say yes, because joining would start sound there. It is named afterwards, with what to type to join it yourself.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-nothing-restorable = None of the rooms in this backup can be used, so nothing was put back, not even the profiles and rules. Switch the speakers on and check that they are on this network (run { $command } to see them), then run restore again.
 backup-stopped = You stopped the restore.
 # { $command } is a command to type. Keep it exactly as it is.
-backup-join-skipped = { $room } was not joined to { $lead } because { $lead } is playing. Join it yourself with: { $command }
+backup-join-skipped = { $room } was not joined to { $lead } because { $lead }'s group is playing, or the speakers could not say whether it is. Join it yourself with: { $command }
 
 cli-restore-ask = Put these back? Type yes to go ahead:
 cli-restore-cancelled = Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
 cli-restore-stopping = Stopping. What was written is being put back. Press Ctrl-C again to leave at once, then check the rooms by hand.
+cli-restore-still-putting-back = Still putting things back. Please wait: leaving now would leave the rooms half changed.
 cli-backup-and-room = A backup covers every room, so --room can't be used with it. Leave it out.
 
 window-backup = Back up
@@ -3154,3 +3158,4 @@ window-put-back-title = Pick a backup file
 window-restore-title = Put this back?
 window-restore-yes = Put back
 window-restore-no = Cancel
+window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.

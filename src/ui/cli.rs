@@ -1609,15 +1609,13 @@ fn restore(room: Option<&str>, file: Option<PathBuf>, yes: bool, json: bool) -> 
     }
     // Ctrl-C (and SIGTERM, SIGHUP) stops the restore and puts back what was written; without the handler a Ctrl-C
     // would end the program halfway, so it doesn't start then
-    let stop = Arc::new(AtomicBool::new(false));
+    // A second press while things are being put back only says so: leaving then would leave rooms half changed.
+    let stop = Arc::new(backup::Stopper::default());
     let flag = stop.clone();
-    let presses = std::sync::atomic::AtomicU8::new(0);
-    if let Err(e) = ctrlc::set_handler(move || {
-        flag.store(true, Ordering::SeqCst);
-        if presses.fetch_add(1, Ordering::SeqCst) > 0 {
-            std::process::exit(130);
-        }
-        eprintln!("\n{}", msg!("cli-restore-stopping"));
+    if let Err(e) = ctrlc::set_handler(move || match flag.press() {
+        backup::Press::Stopping => eprintln!("\n{}", msg!("cli-restore-stopping")),
+        backup::Press::StillPuttingBack => eprintln!("\n{}", msg!("cli-restore-still-putting-back")),
+        backup::Press::Leave => std::process::exit(130),
     }) {
         return Err(msg!("cli-restore-no-ctrlc", why = e.to_string()).into());
     }

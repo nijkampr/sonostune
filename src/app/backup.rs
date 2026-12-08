@@ -8,7 +8,7 @@
 //! to delete one). The report names what was written, what was put back, what stayed and what was not tried.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use super::alarms::Row;
 use super::ports::{AlarmClock, BackupFiles, Speaker, Store};
@@ -196,7 +196,7 @@ enum Step {
     Profile { name: String, sound: Sound, old: Option<Sound> },
     Pins { to: Vec<String>, old: Vec<String> },
     Rules { to: AutoFile, old: AutoFile },
-    Join { room: usize, name: String, lead: String, lead_room: usize, lead_name: String },
+    Join { room: usize, name: String, lead_room: usize, lead_name: String },
     Leave { room: usize, name: String },
 }
 
@@ -236,7 +236,15 @@ impl Step {
     /// What the step puts in, for the lines under it in the preview: the values of a profile and the lines of the rules.
     fn detail(&self) -> Vec<String> {
         match self {
-            Step::Profile { sound, .. } => vec![msg!("backup-detail-sets", sets = list_comma(&sound.iter().map(|(s, v)| s.describe(*v)).collect::<Vec<_>>()))],
+            Step::Profile { sound, old, .. } => {
+                let list = |sound: &Sound| list_comma(&sound.iter().map(|(s, v)| s.describe(*v)).collect::<Vec<_>>());
+                let mut lines = Vec::new();
+                if let Some(old) = old {
+                    lines.push(msg!("backup-detail-sets-now", sets = list(old)));
+                }
+                lines.push(msg!("backup-detail-sets", sets = list(sound)));
+                lines
+            }
             Step::Rules { to, .. } => to.rules.iter().map(|r| r.to_line()).chain(to.unread.iter().cloned()).collect(),
             _ => Vec::new(),
         }
@@ -386,7 +394,18 @@ fn plan_alarms(plan: &mut Plan, b: &Backup, rooms: &[&dyn Speaker], here: &[(usi
             continue;
         };
         // the same alarm is already there: restoring twice must not ring twice
-        if now.alarms.iter().any(|c| c.room_uuid == a.room && c.start == a.start && c.recurrence == a.recurrence && c.volume == a.volume && c.enabled == a.enabled) {
+        // every field counts: a changed alarm is a different alarm. The music only counts when the backup has the chime
+        if now.alarms.iter().any(|c| {
+            c.room_uuid == a.room
+                && c.start == a.start
+                && c.duration == a.duration
+                && c.recurrence == a.recurrence
+                && c.enabled == a.enabled
+                && c.play_mode == a.play_mode
+                && c.volume == a.volume
+                && c.include_linked == a.include_linked
+                && (!a.chime || c.program_uri == CHIME)
+        }) {
             plan.alarms_present += 1;
             continue;
         }
@@ -457,12 +476,22 @@ fn plan_groups(plan: &mut Plan, rooms: &[&dyn Speaker], here: &[(usize, &RoomEnt
                 }
             }
             Grouping::Follows(lead) if *lead != now => match here.iter().find(|(_, e)| e.id == *lead) {
-                Some(&(lead_room, l)) => moves.push(Step::Join { room: index, name, lead: lead.clone(), lead_room, lead_name: clean_text(&l.name) }),
+                Some(&(lead_room, l)) => moves.push(Step::Join { room: index, name, lead_room, lead_name: clean_text(&l.name) }),
                 None => plan.warnings.push(msg!("backup-group-lead-missing", room = name)),
             },
             Grouping::Follows(_) => {}
         }
     }
+    // A lead that has to join another room first can't be joined yet: its group would not be the one asked for. That
+    // join is left for the next run, and said.
+    let joining: Vec<usize> = moves.iter().filter_map(|m| if let Step::Join { room, .. } = m { Some(*room) } else { None }).collect();
+    let (moves, later): (Vec<Step>, Vec<Step>) = moves.into_iter().partition(|m| !matches!(m, Step::Join { lead_room, .. } if joining.contains(lead_room)));
+    for m in later {
+        if let Step::Join { name, lead_name, .. } = m {
+            plan.warnings.push(msg!("backup-group-lead-moves", room = name, lead = lead_name));
+        }
+    }
+    let mut moves = moves;
     // leaving first: a room that still follows another group is not joined to a new one
     moves.sort_by_key(|m| matches!(m, Step::Join { .. }));
     plan.steps.extend(moves);
@@ -531,6 +560,54 @@ fn room_at<'a>(rooms: &[&'a dyn Speaker], index: usize) -> R<&'a dyn Speaker> {
     rooms.get(index).copied().ok_or_else(|| msg!("backup-room-changed").into())
 }
 
+/// Ctrl-C for a restore. The first press stops it and everything written is put back. A second press while that goes
+/// on must not end the program (the put-back would never run and rooms would stay half changed): it only says so.
+/// A second press before anything was written may leave at once, because there is nothing to put back.
+#[derive(Debug, Default)]
+pub struct Stopper {
+    stop: AtomicBool,
+    presses: AtomicU8,
+    wrote: AtomicBool,
+}
+
+/// What a press of Ctrl-C should do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Press {
+    /// The first press: stop, and put back.
+    Stopping,
+    /// A later press while written things are being put back: say so, and keep waiting.
+    StillPuttingBack,
+    /// A later press before anything was written: leave now.
+    Leave,
+}
+
+impl Stopper {
+    pub fn press(&self) -> Press {
+        self.stop.store(true, Ordering::SeqCst);
+        if self.presses.fetch_add(1, Ordering::SeqCst) == 0 {
+            Press::Stopping
+        } else if self.wrote.load(Ordering::SeqCst) {
+            Press::StillPuttingBack
+        } else {
+            Press::Leave
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    /// A step is about to write: from here on, leaving would leave things half done.
+    fn note_write(&self) {
+        self.wrote.store(true, Ordering::SeqCst);
+    }
+
+    /// Has anything been written (or tried) yet?
+    pub fn has_written(&self) -> bool {
+        self.wrote.load(Ordering::SeqCst)
+    }
+}
+
 /// What can be undone about a step that was written.
 enum Undo {
     Set { room: usize, setting: Setting, from: Value },
@@ -546,6 +623,8 @@ enum Undo {
 /// dropping it puts the speakers and files back, the same as a failure does.
 struct Guard<'a> {
     log: Vec<(String, Undo)>,
+    /// The step that is writing right now. It may fail halfway, or panic halfway, so it is put back too.
+    attempt: Option<(String, Undo)>,
     rooms: &'a [&'a dyn Speaker],
     clock: &'a dyn AlarmClock,
     store: &'a dyn Store,
@@ -553,14 +632,38 @@ struct Guard<'a> {
 
 impl Drop for Guard<'_> {
     fn drop(&mut self) {
-        if self.log.is_empty() {
+        if self.log.is_empty() && self.attempt.is_none() {
             return;
         }
         let log = std::mem::take(&mut self.log);
+        let attempt = self.attempt.take();
         let (rooms, clock, store) = (self.rooms, self.clock, self.store);
         // a second panic while unwinding would abort the program: the put-back is tried, and its own panic is let go
+        // each part on its own, so a panic putting back the cut off step does not stop the rest being put back
+        if let Some((_, undo)) = attempt {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| undo_attempt(undo, rooms)));
+        }
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| roll_back(&mut Report::default(), log, rooms, clock, store)));
     }
+}
+
+/// Put back a step that was cut off: true when it worked.
+fn undo_attempt(undo: Undo, rooms: &[&dyn Speaker]) -> bool {
+    match undo {
+        Undo::Set { room, setting, from } => room_at(rooms, room).and_then(|sp| sp.write(setting, from)).is_ok(),
+        _ => false,
+    }
+}
+
+/// The room that really leads the group `rooms[room]` is in, asked fresh of the first room (any speaker reports the
+/// whole layout). It may be another room than the one the backup names, which can follow a playing room itself.
+fn real_lead(rooms: &[&dyn Speaker], room: usize) -> R<usize> {
+    let uuid = &room_at(rooms, room)?.player().uuid;
+    let lead = room_at(rooms, 0)?.coordinator_of(uuid)?;
+    if lead == *uuid {
+        return Ok(room);
+    }
+    rooms.iter().position(|r| r.player().uuid == lead).ok_or_else(|| msg!("backup-room-changed").into())
 }
 
 /// Is the room playing, or can't we tell? A room that plays makes sound when another joins it.
@@ -572,18 +675,18 @@ fn plays(sp: &dyn Speaker) -> bool {
 /// made with. It stops at the first failure, when `stop` is set (Ctrl-C) and when it panics: what was written is put back,
 /// newest first (see the top of this file). A step that failed halfway is put back too, to what was read before it.
 /// A room is not joined to a room that is playing then, because that would start sound: it is named in the report.
-pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, stop: &AtomicBool) -> Report {
+pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, stop: &Stopper) -> Report {
     let mut report = Report::default();
-    let mut guard = Guard { log: Vec::new(), rooms, clock, store };
+    let mut guard = Guard { log: Vec::new(), attempt: None, rooms, clock, store };
     // a room's sound read fresh before the first write to it (the preview may be minutes old): `undo` and the
     // put-back use it. A room that can't be read is put back to what the plan saw.
     let mut fresh: Vec<(usize, Option<crate::domain::State>)> = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
         let said = step.words();
-        let mut attempted = None;
-        let outcome: R<Option<Undo>> = if stop.load(Ordering::SeqCst) {
+        let outcome: R<Option<Undo>> = if stop.stopped() {
             Err(msg!("backup-stopped").into())
         } else {
+            stop.note_write();
             (|| match step {
                 Step::Set { room, setting, from, to, .. } => {
                     let sp = room_at(rooms, *room)?;
@@ -595,10 +698,10 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                         fresh.push((*room, st));
                     }
                     let before = fresh.iter().find(|(r, _)| r == room).and_then(|(_, st)| st.as_ref()).and_then(|st| st.value(*setting)).unwrap_or(*from);
-                    // set before the write: a write that fails halfway is put back too
-                    attempted = Some(Undo::Set { room: *room, setting: *setting, from: before });
+                    // kept in the guard before the write: a write that fails or panics halfway is put back too
+                    guard.attempt = Some((said.clone(), Undo::Set { room: *room, setting: *setting, from: before }));
                     sp.write(*setting, *to)?;
-                    Ok(attempted.take())
+                    Ok(guard.attempt.take().map(|(_, undo)| undo))
                 }
                 Step::Alarm { alarm, .. } => Ok(Some(Undo::Alarm(clock.create(alarm)?))),
                 Step::Profile { name, sound, old } => {
@@ -613,13 +716,15 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     store.save_auto(to)?;
                     Ok(Some(Undo::Rules(old.clone())))
                 }
-                Step::Join { room, name, lead, lead_room, lead_name } => {
-                    if plays(room_at(rooms, *lead_room)?) {
+                Step::Join { room, name, lead_room, lead_name } => {
+                    // the group's real leader plays or can't be told: joining would start sound
+                    let leader = real_lead(rooms, *lead_room).ok().filter(|i| !plays(rooms[*i]));
+                    let Some(leader) = leader else {
                         let command = format!("sonostune --room \"{name}\" group \"{lead_name}\"");
                         report.skipped.push(msg!("backup-join-skipped", room = name.as_str(), lead = lead_name.as_str(), command = command));
                         return Ok(None);
-                    }
-                    room_at(rooms, *room)?.join(lead)?;
+                    };
+                    room_at(rooms, *room)?.join(&rooms[leader].player().uuid)?;
                     Ok(Some(Undo::Group))
                 }
                 Step::Leave { room, .. } => {
@@ -632,17 +737,14 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
             Ok(Some(undo)) => guard.log.push((said, undo)),
             Ok(None) => {}
             Err(e) => {
-                report.failed = Some(if stop.load(Ordering::SeqCst) { e.to_string() } else { msg!("backup-step-failed", step = said.as_str(), why = e.to_string()) });
+                report.failed = Some(if stop.stopped() { e.to_string() } else { msg!("backup-step-failed", step = said.as_str(), why = e.to_string()) });
                 report.not_done = plan.steps[i + 1..].iter().map(Step::words).collect();
-                if stop.load(Ordering::SeqCst) {
+                if stop.stopped() {
                     report.not_done.insert(0, said.clone());
                 }
                 // the step that failed may have changed something before it failed: it is put back first, and named only
                 // when that worked (a speaker that said no to the write usually says no to this too, and nothing was changed)
-                let half = match attempted {
-                    Some(Undo::Set { room, setting, from }) => room_at(rooms, room).and_then(|sp| sp.write(setting, from)).is_ok().then_some(said),
-                    _ => None,
-                };
+                let half = guard.attempt.take().and_then(|(said, undo)| undo_attempt(undo, rooms).then_some(said));
                 let log = std::mem::take(&mut guard.log);
                 roll_back(&mut report, log, rooms, clock, store);
                 report.put_back.extend(half);
@@ -686,7 +788,7 @@ mod tests {
     use crate::domain::{Player, Setting, Value};
 
     fn apply_now(p: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store) -> Report {
-        apply(p, rooms, clock, store, &AtomicBool::new(false))
+        apply(p, rooms, clock, store, &Stopper::default())
     }
 
     fn player(name: &str, id: &str) -> Player {
@@ -1045,7 +1147,7 @@ mod tests {
         let (l, k, store) = wrecked();
         let text = plan(&b, &[&l, &k], &l, &store).text();
         assert!(text.contains("      tv 22:00-07:00 late"), "{text}");
-        assert!(text.contains("It sets") && text.contains("bass") && text.contains("+2"), "{text}");
+        assert!(text.contains("From the backup:") && text.contains("bass") && text.contains("+2"), "{text}");
     }
 
     #[test]
@@ -1060,13 +1162,103 @@ mod tests {
         assert!(report.is_ok());
         assert!(k.changes().is_empty(), "no join: that would start sound in the kitchen");
         let text = report.text();
-        assert!(text.contains("Kitchen was not joined to Living room because Living room is playing") && text.contains("sonostune --room \"Kitchen\" group \"Living room\""), "{text}");
+        assert!(text.contains("Kitchen was not joined to Living room because Living room's group is playing") && text.contains("sonostune --room \"Kitchen\" group \"Living room\""), "{text}");
         // a lead that is stopped or paused can be joined, and one that can't say is treated as playing
         assert!(!super::plays(&living()));
         l.edit(|s| s.transport = "PAUSED_PLAYBACK".into());
         assert!(!super::plays(&l));
         l.edit(|s| s.transport = "TRANSITIONING".into());
         assert!(super::plays(&l));
+    }
+
+    #[test]
+    fn the_second_press_waits_when_things_are_being_put_back_and_leaves_when_nothing_was_written() {
+        use super::{Press, Stopper};
+        let before = Stopper::default();
+        assert_eq!(before.press(), Press::Stopping);
+        assert_eq!(before.press(), Press::Leave, "nothing was written: leaving loses nothing");
+        let writing = Stopper::default();
+        assert!(!writing.has_written());
+        writing.note_write();
+        assert_eq!(writing.press(), Press::Stopping);
+        assert_eq!(writing.press(), Press::StillPuttingBack, "leaving now would leave rooms half changed");
+        assert_eq!(writing.press(), Press::StillPuttingBack, "and so would every press after it");
+        assert!(writing.stopped());
+    }
+
+    #[test]
+    fn a_panic_after_a_write_took_effect_puts_that_write_back_too() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let was = (l.state().sound(), k.state().sound());
+        let p = plan(&b, &rooms, &l, &store);
+        // the speaker takes the treble and then the program panics: that step is not in the finished list yet
+        k.panic_after_writing(Setting::Treble);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| apply_now(&p, &rooms, &l, &store)));
+        assert!(caught.is_err(), "the panic goes on");
+        assert_eq!(k.state().sound(), was.1, "the half written treble is back too");
+        assert_eq!(l.state().sound(), was.0);
+    }
+
+    #[test]
+    fn a_profile_that_exists_shows_its_values_now_next_to_the_backup_ones() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        store.save_profile("evening", &vec![(Setting::Bass, Value::Level(-4))]).unwrap();
+        let text = plan(&b, &[&l, &k], &l, &store).text();
+        assert!(text.contains("It has now:") && text.contains("-4") && text.contains("From the backup:") && text.contains("+2"), "{text}");
+    }
+
+    #[test]
+    fn a_room_is_not_joined_when_the_group_it_would_join_really_plays_even_if_the_named_lead_is_stopped() {
+        let (b, _) = made();
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        let mut b = b;
+        // the living room is stopped, but it follows the kitchen, which plays: joining it joins the kitchen's group
+        b.rooms[0].group = Grouping::Unknown;
+        l.set_coordinator("RINCON_L", "RINCON_K");
+        k.edit(|s| s.transport = "PLAYING".into());
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(report.is_ok());
+        assert!(k.changes().is_empty() && l.changes().is_empty(), "no join: the group plays");
+        assert!(report.text().contains("Kitchen was not joined to Living room"), "{}", report.text());
+    }
+
+    #[test]
+    fn an_alarm_that_differs_in_any_field_is_not_the_one_already_there() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        // same time and room, but another volume
+        l.put_alarm(alarm_at(7, 30, "RINCON_L", 10));
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(!p.text().contains("already there"), "{}", p.text());
+        assert!(apply_now(&p, &rooms, &l, &store).is_ok());
+        assert_eq!(l.stored_alarms().len(), 2, "the changed alarm stays and the backup's alarm is added");
+    }
+
+    #[test]
+    fn a_room_whose_lead_must_join_another_room_first_is_left_for_the_next_run_and_said() {
+        let mut b = made().0;
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        let den = FakeSpeaker::with_player(player("Den", "RINCON_D")).with_model("Sonos Five").without_surrounds_or_sub().stopped();
+        let mut entry = b.rooms[1].clone();
+        (entry.id, entry.name) = ("RINCON_D".into(), "Den".into());
+        // the kitchen follows the den, and the den follows the living room: the den has to join first
+        b.rooms[0].group = Grouping::Unknown;
+        b.rooms[1].group = Grouping::Follows("RINCON_D".into());
+        entry.group = Grouping::Follows("RINCON_L".into());
+        b.rooms.push(entry);
+        let rooms: [&dyn Speaker; 3] = [&l, &k, &den];
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(p.text().contains("Den joins Living room") && !p.text().contains("Kitchen joins Den"), "{}", p.text());
+        assert!(p.text().contains("Kitchen") && p.text().contains("Den has to join another room first"), "{}", p.text());
+        assert!(apply_now(&p, &rooms, &l, &store).is_ok());
+        assert!(k.changes().is_empty(), "the kitchen waits for the next run");
+        assert_eq!(den.changes().len(), 1);
     }
 
     #[test]
@@ -1092,7 +1284,8 @@ mod tests {
         let rooms: [&dyn Speaker; 2] = [&l, &k];
         let was = (l.state().sound(), k.state().sound());
         let p = plan(&b, &rooms, &l, &store);
-        let stop = AtomicBool::new(true);
+        let stop = Stopper::default();
+        stop.press();
         let report = apply(&p, &rooms, &l, &store, &stop);
         assert!(!report.is_ok() && report.text().contains("You stopped the restore"), "{}", report.text());
         assert_eq!((l.state().sound(), k.state().sound()), was);

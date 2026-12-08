@@ -468,7 +468,7 @@ fn the_clock_rules_say_everything_in_the_language() {
 #[test]
 fn backup_and_restore_say_everything_in_the_language() {
     use crate::app::backup::{load, plan, save, take};
-    let apply = |p: &crate::app::backup::Plan, r: &[&dyn crate::app::ports::Speaker], c: &dyn AlarmClock, s: &dyn Store| crate::app::backup::apply(p, r, c, s, &std::sync::atomic::AtomicBool::new(false));
+    let apply = |p: &crate::app::backup::Plan, r: &[&dyn crate::app::ports::Speaker], c: &dyn AlarmClock, s: &dyn Store| crate::app::backup::apply(p, r, c, s, &crate::app::backup::Stopper::default());
     use crate::app::fakes::MemFiles;
     use crate::app::ports::{AlarmClock, Store};
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};

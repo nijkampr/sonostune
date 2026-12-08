@@ -73,7 +73,7 @@ impl House {
 
     /// Write a plan that was made for this house, after the person agreed to it.
     /// `stop` ends it early, putting back what was written (Ctrl-C).
-    pub fn put_back(&self, plan: &Plan, stop: &std::sync::atomic::AtomicBool) -> R<String> {
+    pub fn put_back(&self, plan: &Plan, stop: &backup::Stopper) -> R<String> {
         let report: Report = backup::apply(plan, &self.rooms(), self.clock()?, &FileStore::open(), stop);
         if report.is_ok() {
             Ok(report.text())
