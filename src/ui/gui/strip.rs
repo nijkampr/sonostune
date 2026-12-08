@@ -7,6 +7,7 @@
 //! which buttons there are and how far along the bar is all come from
 //! `domain::strip`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -19,10 +20,10 @@ use crate::i18n::msg;
 use super::theme::{mono, mono_sized, toggle, ACCENT, DIM, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::art;
 use crate::adapters::fileserver::LocalServer;
-use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
+use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::live::Live;
 use crate::app::playback::{self, Action};
-use crate::app::ports::{MediaHost, Network, Speaker};
+use crate::app::ports::{MediaHost, Speaker};
 use crate::app::sleep;
 use crate::domain::sleep as when;
 use crate::domain::strip;
@@ -95,7 +96,7 @@ fn open(p: Player) -> Box<dyn Speaker> {
 }
 
 impl Strip {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>, live: &Live) -> Strip {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>, live: &Live) -> Strip {
         let speaker_address = sp.player().address.clone();
         let (now_tx, now_rx) = channel();
         let (act_tx, act_rx) = channel::<Job>();
@@ -109,7 +110,7 @@ impl Strip {
         {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             thread::spawn(move || {
-                let rooms = || UpnpNetwork.find().unwrap_or_default();
+                let rooms = || super::network().find().unwrap_or_default();
                 loop {
                     if now_tx.send(playback::now_following(&*sp, &ours_of, &rooms, &open).map_err(|e| e.to_string())).is_err() {
                         break;
@@ -131,7 +132,7 @@ impl Strip {
         {
             let ctx = ctx.clone();
             thread::spawn(move || {
-                let rooms = || UpnpNetwork.find().unwrap_or_default();
+                let rooms = || super::network().find().unwrap_or_default();
                 while let Ok(job) = act_rx.recv() {
                     let res = match job {
                         Job::Press(action) => playback::act_following(&*sp, &ours_of, &rooms, &open, action),

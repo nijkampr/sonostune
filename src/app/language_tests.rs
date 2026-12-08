@@ -150,6 +150,15 @@ fn automatic_profiles_say_their_rules_in_the_language() {
         let rule = crate::domain::auto::Rule::parse(&["tv", "22:00-07:00", "film"]).unwrap();
         assert!(rule.says().starts_with("xx: ") && rule.because().starts_with("xx: "), "{} / {}", rule.says(), rule.because());
         assert!(marked(&crate::domain::auto::Trigger::parse("sideways").unwrap_err()));
+        for word in ["atmos", "surround", "stereo"] {
+            let rule = crate::domain::auto::Rule::parse_line(&format!("{word} 22:00-07:00 film")).unwrap();
+            let plain = crate::domain::auto::Rule::parse_line(&format!("{word} film")).unwrap();
+            for text in [rule.says(), rule.because(), plain.says(), plain.because()] {
+                assert!(text.starts_with("xx: "), "{word}: {text}");
+            }
+            assert!(marked(&crate::domain::auto::Rule::parse_line(&format!("{word} +join Den")).unwrap_err()), "{word}");
+            assert!(marked(&crate::domain::auto::Rule::parse_line(&format!("{word} film +regroup")).unwrap_err()), "{word}");
+        }
         for line in ["any 06:55-07:30 +join Kitchen", "any +lead Kitchen, Office", "tv Film +regroup", "tv +regroup"] {
             let says = crate::domain::auto::Rule::parse_line(line).unwrap().says();
             assert!(says.starts_with("xx: ") && says.matches("xx: ").count() >= 2, "{says}");

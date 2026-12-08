@@ -5,6 +5,7 @@
 //! change, and every 15 s), so the window never waits on the network. What is
 //! said about an alarm comes from `domain::alarm`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -13,10 +14,8 @@ use std::time::Duration;
 use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, section, toggle, MUTED, PAPER};
-use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::alarms::{self, Listing};
 use crate::app::favourites;
-use crate::app::ports::Speaker;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 use crate::domain::alarm::{Recurrence, TimeOfDay, DEFAULT_VOLUME};
@@ -25,7 +24,7 @@ use crate::i18n::msg;
 const EVERY: Duration = Duration::from_secs(15);
 
 /// Read the favourites again. When they changed, the window gets the titles; the speaker's descriptions stay on the worker.
-fn read_favourites(sp: &UpnpSpeaker, entries: &mut Vec<Entry>, tx: &Sender<Vec<String>>) -> crate::R<()> {
+fn read_favourites(sp: &dyn Device, entries: &mut Vec<Entry>, tx: &Sender<Vec<String>>) -> crate::R<()> {
     let list = favourites::favourites(sp)?;
     if list != *entries {
         *entries = list;
@@ -62,7 +61,7 @@ pub struct Alarms {
 }
 
 impl Alarms {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> Alarms {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Alarms {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let (msg_tx, msg_rx) = channel();
@@ -76,7 +75,7 @@ impl Alarms {
                 if let Some(j) = job.take() {
                     // the speaker's list as it is now, not as it was a few seconds ago
                     let fresh = match &j {
-                        Job::Add(_, _, Some(_)) => read_favourites(&sp, &mut entries, &fav_tx),
+                        Job::Add(_, _, Some(_)) => read_favourites(&*sp, &mut entries, &fav_tx),
                         _ => Ok(()),
                     };
                     let said = match j {
@@ -90,7 +89,7 @@ impl Alarms {
                 }
                 // read again every round, so a favourite added or removed in the Sonos app shows up; the
                 // speaker's descriptions stay here, the window gets the titles
-                let _ = read_favourites(&sp, &mut entries, &fav_tx);
+                let _ = read_favourites(&*sp, &mut entries, &fav_tx);
                 if list_tx.send(alarms::list(&*sp, &me).map_err(|e| e.to_string())).is_err() {
                     break;
                 }
