@@ -32,6 +32,7 @@ pub mod live;
 pub mod grouping;
 pub mod incoming;
 pub mod history;
+pub mod hold;
 pub mod move_music;
 pub mod pause_all;
 pub mod play;

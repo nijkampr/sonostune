@@ -116,6 +116,14 @@ enum AutoCmd {
     Remove { number: String },
 }
 
+/// A profile for a while: `late --for 2h`.
+#[derive(clap::Args, Clone, Debug, Default)]
+struct Hold {
+    /// Keep it on for this long (for example 30m, 2h or 1h30m, at most 12h), then put back the sound from before. Only what is still as the profile left it is put back. Keep sonostune running until then; Ctrl-C ends it early.
+    #[arg(long = "for", value_name = "TIME")]
+    for_a_while: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Show everything: volume, EQ, the TV audio format, what's playing
@@ -235,15 +243,19 @@ enum Cmd {
     },
 
     /// Film profile: more sub and height
-    Film,
+    Film(Hold),
     /// Music profile: close to flat, a little sub
-    Music,
+    Music(Hold),
     /// Late profile: night sound and clearer speech
-    Late,
+    Late(Hold),
     /// Party profile: more sub and bass
-    Party,
+    Party(Hold),
     /// Apply a profile by name (built in or one you saved)
-    Profile { name: String },
+    Profile {
+        name: String,
+        #[command(flatten)]
+        hold: Hold,
+    },
     /// Save the current sound as a profile
     Save { name: String },
     /// List the profiles
@@ -940,11 +952,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Tv => println!("{}", control::select_tv(&speaker(room)?)?),
         Cmd::LineIn { from } => println!("{}", select_line_in(room, from.as_deref())?),
 
-        Cmd::Film => apply(room, &store, "film")?,
-        Cmd::Music => apply(room, &store, "music")?,
-        Cmd::Late => apply(room, &store, "late")?,
-        Cmd::Party => apply(room, &store, "party")?,
-        Cmd::Profile { name } => apply(room, &store, &name)?,
+        Cmd::Film(hold) => apply_or_hold(room, &store, "film", &hold)?,
+        Cmd::Music(hold) => apply_or_hold(room, &store, "music", &hold)?,
+        Cmd::Late(hold) => apply_or_hold(room, &store, "late", &hold)?,
+        Cmd::Party(hold) => apply_or_hold(room, &store, "party", &hold)?,
+        Cmd::Profile { name, hold } => apply_or_hold(room, &store, &name, &hold)?,
         Cmd::Save { name } => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => {
             for (name, saved) in control::profiles(&store) {
@@ -1191,6 +1203,9 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Ceiling { level: Some(w) } if w.trim().eq_ignore_ascii_case("watch") => Some("ceiling watch"),
         Cmd::History { cmd: Some(HistoryCmd::Record), .. } => Some("history record"),
         Cmd::Window => Some("window"),
+        // a profile for a while keeps running until the time is up
+        Cmd::Film(Hold { for_a_while: Some(_) }) | Cmd::Music(Hold { for_a_while: Some(_) }) | Cmd::Late(Hold { for_a_while: Some(_) }) | Cmd::Party(Hold { for_a_while: Some(_) }) => Some("--for"),
+        Cmd::Profile { hold: Hold { for_a_while: Some(_) }, .. } => Some("--for"),
         // looking around a music server has a JSON answer; putting something on the speaker doesn't
         Cmd::Library { play: true, .. } => Some("library play"),
         Cmd::Library { add: true, .. } => Some("library add"),
@@ -1331,11 +1346,12 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Tv => json::ok(&control::select_tv(&speaker(room)?)?),
         Cmd::LineIn { from } => json::ok(&select_line_in(room, from.as_deref())?),
 
-        Cmd::Film => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
-        Cmd::Music => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
-        Cmd::Late => json::ok(&control::apply_profile(&speaker(room)?, &store, "late")?),
-        Cmd::Party => json::ok(&control::apply_profile(&speaker(room)?, &store, "party")?),
-        Cmd::Profile { name } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
+        // a profile for a while is refused by not_for_json before this runs
+        Cmd::Film(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
+        Cmd::Music(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
+        Cmd::Late(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "late")?),
+        Cmd::Party(_) => json::ok(&control::apply_profile(&speaker(room)?, &store, "party")?),
+        Cmd::Profile { name, .. } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
         Cmd::Save { name } => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => json::profiles(&control::profiles(&store)),
         Cmd::Export { name } => json::ok(&share::export(&store, &name)?),
@@ -2005,6 +2021,56 @@ fn import_room(room: Option<&str>) -> share::Room {
         share::room_to_compare(&UpnpNetwork, &FileStore::open(), wanted.as_deref(), share::ROOM_WAIT).room(|p| UpnpSpeaker::new(p).read().ok())
     })
     .unwrap_or(share::Room::Unchecked)
+}
+
+/// A profile now, or with `--for` for a while. The length is read before anything is looked for on the network.
+fn apply_or_hold(room: Option<&str>, store: &FileStore, name: &str, hold: &Hold) -> R<()> {
+    match &hold.for_a_while {
+        None => apply(room, store, name),
+        Some(text) => {
+            let length = crate::domain::hold::parse(text)?;
+            // a profile that isn't there is said before the speaker is looked for
+            control::profile_sound(store, name)?;
+            hold_profile(room, store, name, length)
+        }
+    }
+}
+
+/// `late --for 2h`: switch, wait in the foreground, put the sound back. Ctrl-C ends it early.
+fn hold_profile(room: Option<&str>, store: &FileStore, name: &str, length: Duration) -> R<()> {
+    use crate::app::hold;
+    let sp = speaker(room)?;
+    // one run per room on this computer, the same lock the automatic profiles use: held until the sound is back
+    let _lock = match store.lock_auto(&sp.player().uuid)? {
+        LockOutcome::Got(l) => l,
+        LockOutcome::HeldHere => return Err(auto::busy_here().into()),
+        LockOutcome::HeldElsewhere => return Err(auto::already_running(&clean_text(&sp.player().room)).into()),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): all of them end it the same way. Without the handler
+    // a Ctrl-C would leave the profile on, so it doesn't start then.
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => eprintln!("\n{}", msg!("cli-hold-stopping")),
+        Signal::Waiting => eprintln!("\n{}", msg!("cli-hold-waiting")),
+        Signal::Quit => {
+            eprintln!("\n{}", msg!("cli-hold-quitting"));
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("hold-no-ctrlc", why = e.to_string()).into());
+    }
+    println!("{}\n", msg!("cli-hold-intro"));
+    let env = hold::Env { sp: &sp, store, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), switched: None };
+    hold::run(&env, name, length, &mut hold::Nap, &mut |told| match told {
+        // a closed pipe must not end the run before the sound is back
+        crate::app::recover::Told::News(m) => {
+            let _ = writeln!(std::io::stdout(), "{m}");
+        }
+        crate::app::recover::Told::Stuck(m) => say_err(&m),
+    })
+    .map(|_| ())
 }
 
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
@@ -3350,7 +3416,7 @@ mod tests {
         ];
         let refused: &[(&[&str], &str)] = &[
             (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
-            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
+            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
             #[cfg(feature = "measure")]

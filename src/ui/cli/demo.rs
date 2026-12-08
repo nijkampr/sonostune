@@ -63,6 +63,15 @@ fn changed(json: bool, said: &str) {
     }
 }
 
+/// A profile in the demo. It can't be held for a while: nobody waits hours for a made-up speaker.
+fn profile_now(json: bool, sp: &DemoSpeaker, store: &MemoryStore, name: &str, hold: &Hold) -> R<()> {
+    if hold.for_a_while.is_some() {
+        return Err(crate::app::ports::SaidNo(msg!("demo-no-hold")).into());
+    }
+    changed(json, &control::apply_profile(sp, store, name)?);
+    Ok(())
+}
+
 /// Run one command in the demo. A text run prints as the real commands do; a JSON run prints one line.
 pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
     let (sp, store) = (&w.sp, &w.store);
@@ -136,11 +145,11 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!("{said}");
             }
         }
-        Cmd::Film => changed(json, &control::apply_profile(sp, store, "film")?),
-        Cmd::Music => changed(json, &control::apply_profile(sp, store, "music")?),
-        Cmd::Late => changed(json, &control::apply_profile(sp, store, "late")?),
-        Cmd::Party => changed(json, &control::apply_profile(sp, store, "party")?),
-        Cmd::Profile { name } => changed(json, &control::apply_profile(sp, store, &name)?),
+        Cmd::Film(h) => profile_now(json, sp, store, "film", &h)?,
+        Cmd::Music(h) => profile_now(json, sp, store, "music", &h)?,
+        Cmd::Late(h) => profile_now(json, sp, store, "late", &h)?,
+        Cmd::Party(h) => profile_now(json, sp, store, "party", &h)?,
+        Cmd::Profile { name, hold } => profile_now(json, sp, store, &name, &hold)?,
         Cmd::Save { name } => {
             let said = control::save_profile(sp, store, &name)?;
             if json {
