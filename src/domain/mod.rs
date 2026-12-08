@@ -5,6 +5,7 @@
 pub mod auto;
 pub mod check;
 pub mod clock;
+pub mod dropoff;
 pub mod alarm;
 pub mod format;
 pub mod library;

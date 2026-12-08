@@ -125,6 +125,19 @@ When nothing is found, the report says what we tried: how many network connectio
 
 `sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
 
+### Does a speaker keep dropping off?
+
+Run `sonostune check --watch` and leave it for a day. It asks every speaker for its description every 30 seconds (`--interval 60` for slower, 5 seconds is the least) and writes one line when a speaker stops answering and one when it is back, with both times and how long it was gone:
+
+```
+Kitchen stopped answering at 2026-12-08 14:02:10.
+Kitchen is back at 2026-12-08 14:05:40. It was gone from 2026-12-08 14:02:10, for 3 minutes 30 seconds.
+```
+
+A speaker counts as gone after it misses two answers in a row, so one lost answer is not a drop. When you press Ctrl-C you get a summary with every gap, which you can copy like the check report. It has no network addresses, serial numbers or account details in it, and the times are the clock on this computer. To keep the lines in a file, run `sonostune check --watch > drops.txt`.
+
+It only reads, so nothing changes and nothing plays. A sub or a surround speaker is watched too, under its room name and model. If this computer sleeps, the summary says so, and the answers missed right after waking are not counted. Two limits for now. We don't yet know whether a speaker is on Wi-Fi or a cable, so the lines don't say. And a speaker that the router gives a new address shows as gone until you start the watch again.
+
 ### If sonostune can't find your speaker
 
 - Run [`sonostune check`](#check-my-system-and-copy-a-report). It shows what we tried and what to look at next.
@@ -157,6 +170,7 @@ sonostune rooms               the rooms we can see, pinned ones first
 sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
 sonostune check               what we can see on your network, as a report you can copy
+sonostune check --watch       write down when a speaker stops answering and when it is back (Ctrl-C stops it)
 sonostune --room Kitchen ...  one command for another room
 
 sonostune volume 20           0 to 100 (rooms that play together: the whole group)
@@ -620,9 +634,9 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `check --watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
 
-**Commands that keep running.** `watch`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
+**Commands that keep running.** `watch`, `check --watch`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
 **Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
 

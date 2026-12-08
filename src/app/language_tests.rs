@@ -11,6 +11,34 @@ fn marked(text: &str) -> bool {
 }
 
 #[test]
+fn the_watch_for_drop_offs_says_everything_in_the_language() {
+    use crate::app::dropoff::{watch, Told};
+    use crate::app::fakes::{FakeClock, FakePairing, FakeSurvey, FakeUnit, FlakySurvey};
+    use crate::app::ports::Described;
+    use crate::domain::dropoff::change_text;
+    in_language("xx", || {
+        let described = Described { unit: "A".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() };
+        let one = FakeUnit { address: "192.168.1.5".into(), described: Some(described), pairing: FakePairing::Silent };
+        let survey = FlakySurvey::new(FakeSurvey::with(vec![one]));
+        let clock = FakeClock::default();
+        let (mut round, mut said) = (0, Vec::new());
+        let summary = watch(&survey, &clock, std::time::Duration::from_secs(30), &mut |by| {
+            clock.advance(by);
+            round += 1;
+            survey.set_down("192.168.1.5", (1..4).contains(&round));
+            round < 7
+        }, &mut |t| match t {
+            Told::Change(c) => said.push(change_text(c, 0)),
+            Told::Started(_) => {}
+        }).unwrap();
+        for line in said.iter().cloned().chain(summary.text(0).lines().filter(|l| !l.trim().is_empty() && !l.contains("Kitchen,")).map(String::from)) {
+            assert!(line.trim().starts_with("xx: ") || line.trim() == "Kitchen", "not in the language: {line}");
+        }
+        assert_eq!(said.len(), 2);
+    });
+}
+
+#[test]
 fn the_system_check_says_everything_in_the_language() {
     use crate::app::check::check;
     use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit};

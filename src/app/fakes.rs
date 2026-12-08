@@ -1728,6 +1728,70 @@ impl super::auto::Wake for FakeWake {
     }
 }
 
+/// A survey where speakers stop answering and come back while a test runs: for the watch for drop-offs.
+pub struct FlakySurvey {
+    inner: FakeSurvey,
+    /// Addresses that do not answer now.
+    down: Mutex<Vec<String>>,
+    /// Addresses where some other device answers now.
+    taken_over: Mutex<Vec<String>>,
+    links: Mutex<BTreeMap<String, crate::domain::dropoff::Link>>,
+    describes: AtomicUsize,
+}
+
+impl FlakySurvey {
+    pub fn new(inner: FakeSurvey) -> Self {
+        FlakySurvey { inner, down: Mutex::default(), taken_over: Mutex::default(), links: Mutex::default(), describes: AtomicUsize::new(0) }
+    }
+
+    fn set(list: &Mutex<Vec<String>>, address: &str, on: bool) {
+        let mut list = list.lock().unwrap();
+        list.retain(|a| a != address);
+        if on {
+            list.push(address.to_string());
+        }
+    }
+
+    pub fn set_down(&self, address: &str, down: bool) {
+        Self::set(&self.down, address, down);
+    }
+
+    pub fn set_taken_over(&self, address: &str, on: bool) {
+        Self::set(&self.taken_over, address, on);
+    }
+
+    pub fn set_link(&self, address: &str, link: crate::domain::dropoff::Link) {
+        self.links.lock().unwrap().insert(address.to_string(), link);
+    }
+
+    /// How many descriptions were asked for.
+    pub fn describes(&self) -> usize {
+        self.describes.load(Ordering::SeqCst)
+    }
+}
+
+impl Survey for FlakySurvey {
+    fn search(&self) -> Searched {
+        self.inner.search()
+    }
+    fn describe(&self, address: &str) -> R<Described> {
+        self.describes.fetch_add(1, Ordering::SeqCst);
+        if self.down.lock().unwrap().iter().any(|a| a == address) {
+            return Err(self.inner.failure(address));
+        }
+        if self.taken_over.lock().unwrap().iter().any(|a| a == address) {
+            return Ok(Described { unit: "RINCON_SOMETHING_ELSE".into(), ..Described::default() });
+        }
+        self.inner.describe(address)
+    }
+    fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing> {
+        self.inner.pairing(address, unit)
+    }
+    fn link(&self, address: &str) -> crate::domain::dropoff::Link {
+        self.links.lock().unwrap().get(address).copied().unwrap_or_default()
+    }
+}
+
 /// A clock that only moves when a test says so.
 #[derive(Clone, Default)]
 pub struct FakeClock(Arc<Mutex<Duration>>);

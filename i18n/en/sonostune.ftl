@@ -2711,3 +2711,66 @@ window-clock-apply-now = Apply now
 window-clock-skip = Skip
 window-clock-over = Its time is over.
 window-clock-dismiss = Got it
+
+# Watch for speakers that drop off (sonostune check --watch).
+# { $count } is how many speakers. { $every } is how many seconds between looks.
+dropoff-start = { $count ->
+    [one] Watching one speaker. It is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary.
+   *[other] Watching { $count } speakers. Each is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary.
+  }
+# { $command } is a command to type. Keep it exactly as it is.
+dropoff-none = No speaker answered, so there is nothing to watch. Make sure the speakers are on and on the same network as this computer, then try again. To see what we tried, run { $command }.
+# Said when Ctrl-C can't be caught. { $why } is the reason.
+dropoff-no-ctrlc = Could not set up Ctrl-C to stop the watch ({ $why }). Nothing was started. Try again from a new terminal window.
+# The name of a speaker that did not give one.
+dropoff-unnamed = A speaker
+# { $count } is a whole number.
+dropoff-hours = { $count ->
+    [one] { $count } hour
+   *[other] { $count } hours
+  }
+dropoff-minutes = { $count ->
+    [one] { $count } minute
+   *[other] { $count } minutes
+  }
+dropoff-seconds = { $count ->
+    [one] { $count } second
+   *[other] { $count } seconds
+  }
+# { $room } is a room name. { $time } is a date and time. { $link } is a key the program picks: wifi, cable or unknown. Keep the keys.
+dropoff-gone = { $link ->
+    [wifi] { $room } stopped answering at { $time }. It is on Wi-Fi.
+    [cable] { $room } stopped answering at { $time }. It is on a cable.
+   *[unknown] { $room } stopped answering at { $time }.
+  }
+# { $from } and { $to } are dates and times. { $length } is how long, for example 3 minutes 30 seconds.
+dropoff-back = { $link ->
+    [wifi] { $room } is back at { $to }. It was gone from { $from }, for { $length }. It is on Wi-Fi.
+    [cable] { $room } is back at { $to }. It was gone from { $from }, for { $length }. It is on a cable.
+   *[unknown] { $room } is back at { $to }. It was gone from { $from }, for { $length }.
+  }
+# { $version } is the sonostune version and { $system } the operating system.
+dropoff-intro = This summary was made by sonostune { $version } on { $system }. It has no account details, serial numbers, hardware ids or network addresses in it.
+dropoff-span = { $count ->
+    [one] Watched one speaker from { $from } to { $to } ({ $length }), asking every { $every } seconds:
+   *[other] Watched { $count } speakers from { $from } to { $to } ({ $length }), asking every { $every } seconds:
+  }
+dropoff-quiet = Every speaker answered the whole time.
+dropoff-gaps = { $count ->
+    [one] One speaker stopped answering once:
+   *[other] A speaker stopped answering { $count } times:
+  }
+dropoff-gap = { $link ->
+    [wifi] { $room }: gone from { $from } to { $to } ({ $length }), on Wi-Fi.
+    [cable] { $room }: gone from { $from } to { $to } ({ $length }), on a cable.
+   *[unknown] { $room }: gone from { $from } to { $to } ({ $length }).
+  }
+dropoff-gap-open = { $link ->
+    [wifi] { $room }: gone since { $from } and still not answering when the watch ended ({ $length }), on Wi-Fi.
+    [cable] { $room }: gone since { $from } and still not answering when the watch ended ({ $length }), on a cable.
+   *[unknown] { $room }: gone since { $from } and still not answering when the watch ended ({ $length }).
+  }
+# This computer went to sleep or was switched off for a while. { $from } and { $to } are dates and times.
+dropoff-pause = This computer was asleep or switched off from { $from } to { $to } ({ $length }). Nothing was watched then.
+# { $count } is how many missed answers in a row. { $every } is how many seconds between looks.
+dropoff-note = A speaker only counts as gone after it misses { $count } answers in a row, and the times are good to about { $every } seconds. Times are the clock on this computer.

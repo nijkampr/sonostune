@@ -100,7 +100,14 @@ enum Cmd {
     /// Show where sonostune keeps its settings, profiles and measurements
     Paths,
     /// Check what sonostune can see on your network, and make a report you can copy to ask for help. Changes nothing and makes no sound
-    Check,
+    Check {
+        /// Keep watching and write down when a speaker stops answering and when it is back. Ctrl-C stops it and shows the summary
+        #[arg(long)]
+        watch: bool,
+        /// With --watch: seconds between looks (at least 5)
+        #[arg(long, default_value_t = crate::domain::dropoff::DEFAULT_EVERY, requires = "watch")]
+        interval: u64,
+    },
     /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
     Watch {
         /// Seconds between checks
@@ -486,6 +493,50 @@ fn run_check() -> crate::domain::check::Report {
     crate::app::check::check(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT)
 }
 
+/// `check --watch`: look at every speaker every little while until Ctrl-C, and write down the ones that stop answering.
+/// Reads only: nothing changes and nothing plays. The lines go to the screen as they happen, the summary at the end.
+fn check_watch(interval: u64) -> R<()> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP: the first ends the watch with its summary, a second leaves at once
+    if let Err(e) = ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        if presses.fetch_add(1, Ordering::SeqCst) > 0 {
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("dropoff-no-ctrlc", why = e.to_string()).into());
+    }
+    let every = Duration::from_secs(interval.max(crate::domain::dropoff::MIN_EVERY));
+    let offset = crate::adapters::clock::local_offset();
+    eprintln!("{}", msg!("cli-check-working"));
+    use crate::app::dropoff::Told;
+    let summary = crate::app::dropoff::watch(
+        &crate::adapters::upnp::UpnpSurvey,
+        &SystemClock::new(),
+        every,
+        &mut |by| {
+            let until = Instant::now() + by;
+            while !stop.load(Ordering::SeqCst) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(200).min(until.saturating_duration_since(Instant::now())));
+            }
+            !stop.load(Ordering::SeqCst)
+        },
+        // a closed pipe must not end the watch
+        &mut |told| {
+            let line = match told {
+                Told::Started(count) => msg!("dropoff-start", count = (*count as i64), every = (every.as_secs() as i64)),
+                Told::Change(change) => crate::domain::dropoff::change_text(change, offset),
+            };
+            let _ = writeln!(std::io::stdout(), "{line}");
+            let _ = std::io::stdout().flush();
+        },
+    )?;
+    println!("\n{}", summary.text(offset));
+    Ok(())
+}
+
 /// What a failed command says on screen: the message, and a way to name the speaker when none was found.
 /// A speaker that was found with its UPnP switch off is the opposite of "none found", so it gets no address tip.
 fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String {
@@ -619,7 +670,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Connected::Ready(p) => println!("{}", msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
-        Cmd::Check => {
+        Cmd::Check { watch: true, interval } => check_watch(interval)?,
+        Cmd::Check { .. } => {
             // on stderr, so `sonostune check > report.txt` holds only the report
             eprintln!("{}", msg!("cli-check-working"));
             println!("{}", run_check().text());
@@ -874,6 +926,7 @@ fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(P
 fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
         Cmd::Watch { .. } => Some("watch"),
+        Cmd::Check { watch: true, .. } => Some("check --watch"),
         Cmd::Paths => Some("paths"),
         Cmd::Recover { .. } => Some("recover"),
         Cmd::Play { .. } => Some("play"),
@@ -957,7 +1010,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let (listed, _) = rooms::list(&store, found);
             json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
         }
-        Cmd::Check => json::check(&run_check()),
+        Cmd::Check { .. } => json::check(&run_check()),
         Cmd::Pin { room } => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
         Cmd::Unpin { room } => json::ok(&rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
@@ -2218,7 +2271,7 @@ mod tests {
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["recover"], "recover"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
