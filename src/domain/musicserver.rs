@@ -33,6 +33,17 @@ pub enum FolderKind {
 }
 
 impl FolderKind {
+    /// The word for a person, in the language. `label` is the fixed English word (`--json` shows it).
+    pub fn shown(self) -> String {
+        match self {
+            FolderKind::Album => msg!("kind-album"),
+            FolderKind::Artist => msg!("kind-artist"),
+            FolderKind::Playlist => msg!("kind-playlist"),
+            FolderKind::Genre => msg!("kind-genre"),
+            FolderKind::Folder => msg!("kind-folder"),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             FolderKind::Album => "album",
@@ -92,7 +103,15 @@ impl Node {
         }
     }
 
-    /// "album", "song", ...
+    /// The word for a person, in the language.
+    pub fn shown(&self) -> String {
+        match self {
+            Node::Folder(f) => f.kind.shown(),
+            Node::Track(_) => msg!("kind-song"),
+        }
+    }
+
+    /// "album", "song", ... the fixed English word (`--json` shows it).
     pub fn label(&self) -> &'static str {
         match self {
             Node::Folder(f) => f.kind.label(),

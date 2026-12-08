@@ -12,6 +12,7 @@ use super::xml::{attr, elements, escape, tag, tag_raw};
 use crate::app::ports::QueuePage;
 use crate::domain::now::parse_clock;
 use crate::domain::tracklist::TrackInfo;
+use crate::i18n::msg;
 use crate::R;
 
 /// The arguments to read `count` tracks from track `start` (counted from 1).
@@ -26,10 +27,10 @@ pub fn browse_args(start: usize, count: usize) -> String {
 /// One page of the queue. Every item counts, even one we can't make much of,
 /// so the numbers after it stay right.
 pub fn page(body: &str) -> R<QueuePage> {
-    let didl = tag(body, "Result").ok_or("no <Result> in the Browse reply")?;
+    let didl = tag(body, "Result").ok_or_else(|| msg!("upnp-reply-missing", tag = "Result", action = "Browse"))?;
     let tracks: Vec<TrackInfo> = blocks(&didl).into_iter().map(track).collect();
     let number = |name: &str| tag(body, name).and_then(|v| v.trim().parse::<u64>().ok());
-    let update_id = number("UpdateID").ok_or("no <UpdateID> in the Browse reply")?;
+    let update_id = number("UpdateID").ok_or_else(|| msg!("upnp-reply-missing", tag = "UpdateID", action = "Browse"))?;
     Ok(QueuePage { total: number("TotalMatches").map_or(tracks.len(), |n| n as usize), tracks, update_id })
 }
 

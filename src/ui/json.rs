@@ -21,6 +21,7 @@ use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 use crate::domain::state::Capabilities;
 use crate::domain::{Family, NowPlaying, Play, Player, Setting, Source, State, Trueplay, Value};
+use crate::i18n::msg;
 
 /// The version of the output. Fields are added, never renamed or removed, within one version.
 pub const VERSION: u32 = 1;
@@ -34,7 +35,7 @@ struct Out<T: Serialize> {
 }
 
 fn line<T: Serialize>(body: T) -> String {
-    serde_json::to_string(&Out { version: VERSION, body }).unwrap_or_else(|_| error(Code::Failed, "Couldn't write the answer as JSON.", "Run the command again without --json."))
+    serde_json::to_string(&Out { version: VERSION, body }).unwrap_or_else(|_| error(Code::Failed, &msg!("json-cant-write"), &msg!("json-run-again")))
 }
 
 /// Text from the speaker or a file, without control or look-alike characters (the same cleaning the plain output gets).
@@ -82,18 +83,26 @@ pub fn error_from(code: Code, text: &str) -> String {
     error(code, &message, &what_to_do)
 }
 
+/// Where the first sentence ends, in any language: a closing mark, then a space or a line break and then
+/// anything but a lower case letter. A language without capitals goes on with its own letters, so only a
+/// lower case letter (an abbreviation like "e.g. this") says the sentence is not over. A mark of the
+/// languages that write no space between sentences ends it where it stands. "192.168.1.20" has no space
+/// after its dots, and "3.5" none either.
 fn split_advice(text: &str) -> (String, String) {
+    const SPACED: [char; 7] = ['.', '!', '?', '\u{0964}', '\u{061F}', '\u{1362}', '\u{2026}'];
+    const UNSPACED: [char; 3] = ['\u{3002}', '\u{FF01}', '\u{FF1F}'];
     let text = text.trim();
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (n, &(i, c)) in chars.iter().enumerate() {
-        // the end of a sentence: a full stop, a space or a line break, then a capital letter, an
-        // asterisk (a list) or the start of an example. "192.168.1.20" has no space after its dots.
-        if c != '.' || !chars.get(n + 1).is_some_and(|&(_, s)| s.is_whitespace()) {
-            continue;
-        }
-        let next = chars[n + 1..].iter().map(|&(_, c)| c).find(|c| !c.is_whitespace());
-        if next.is_some_and(|c| c.is_uppercase() || c == '*' || c == '-') {
-            return (text[..i + 1].trim().to_string(), text[i + 1..].trim().to_string());
+        let end = i + c.len_utf8();
+        let next = chars.get(n + 1).map(|&(_, c)| c);
+        let ends = if UNSPACED.contains(&c) {
+            next.is_some()
+        } else {
+            SPACED.contains(&c) && next.is_some_and(char::is_whitespace) && chars[n + 1..].iter().map(|&(_, c)| c).find(|c| !c.is_whitespace()).is_some_and(|c| !c.is_lowercase())
+        };
+        if ends {
+            return (text[..end].trim().to_string(), text[end..].trim().to_string());
         }
     }
     (text.to_string(), text.to_string())
@@ -103,8 +112,8 @@ fn split_advice(text: &str) -> (String, String) {
 pub fn usage_error(clap_message: &str) -> String {
     let first = clap_message.lines().next().unwrap_or("").trim();
     let first = first.strip_prefix("error:").unwrap_or(first).trim();
-    let message = if first.is_empty() { "Couldn't read that command." } else { first };
-    error(Code::Usage, message, "Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them.")
+    let message = if first.is_empty() { msg!("json-cant-read-command") } else { first.to_string() };
+    error(Code::Usage, &message, &msg!("json-see-help"))
 }
 
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
@@ -113,15 +122,12 @@ pub const REFUSED: &[&str] = &[
     "play", "watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
-/// The commands that do answer in JSON, as a sentence for the refusal.
-const ANSWERED: &str = "rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare";
-
 /// `--json` on a command that keeps running or asks questions.
 pub fn not_for_json(command: &str) -> String {
     error(
         Code::NotForJson,
-        &format!("--json doesn't work with {command}."),
-        &format!("{command} keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: {ANSWERED}."),
+        &msg!("json-refused", command = command),
+        &msg!("json-refused-advice", command = command),
     )
 }
 
@@ -281,7 +287,7 @@ pub fn setting(s: Setting, st: &State) -> String {
         Value::Speech(w) => Some(Shown::Word(w.word())),
         Value::TvVolume(n) => n.map(Shown::Number),
     });
-    let message = value.is_none().then(|| "The speaker doesn't say.".to_string());
+    let message = value.is_none().then(|| msg!("json-speaker-no-say"));
     line(OneSetting { setting: name, available: true, value, message })
 }
 
@@ -765,7 +771,7 @@ mod tests {
             r#"{"version":1,"error":{"message":"Type 192.168.1.20 and try again","what_to_do":"Type 192.168.1.20 and try again","code":"failed"}}"#
         );
         // a list after the first sentence is what to do
-        let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSpeaker, connect::NOT_FOUND)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSpeaker, &connect::not_found_text())).unwrap();
         assert_eq!(v["error"]["message"], "We could not find a Sonos speaker on this network.");
         assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("* Is the speaker plugged in and on?"));
     }

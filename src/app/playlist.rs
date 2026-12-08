@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use super::play::play_file_keeping_url;
 use super::ports::{MediaHost, Served, Speaker, Unreachable};
 use crate::domain::tracklist::{is_audio, percent_decode, is_playlist, parse_m3u, shuffle, sort_paths, Listing, AUDIO_EXTENSIONS};
+use crate::i18n::msg;
 use crate::R;
 
 /// Past this far into a track, "previous" starts the track again.
@@ -38,18 +39,18 @@ pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
         sort_paths(&mut found.tracks);
         found
     } else if is_playlist(path) {
-        let bytes = std::fs::read(path).map_err(|e| format!("couldn't read the playlist {}: {e}. Check the file is there and try again.", path.display()))?;
+        let bytes = std::fs::read(path).map_err(|e| msg!("playlist-cant-read", file = path.display().to_string(), why = e.to_string()))?;
         let base = path.parent().map(Path::to_path_buf).unwrap_or_default();
         parse_m3u(&String::from_utf8_lossy(&bytes), &base, &|p| p.is_file())
     } else {
-        return Err(format!("{} is not a folder or a playlist (.m3u or .m3u8). Give one of those, or use a single file with play.", path.display()).into());
+        return Err(msg!("playlist-not-a-playlist", file = path.display().to_string()).into());
     };
     if found.tracks.is_empty() {
-        let kinds = AUDIO_EXTENSIONS.join(", ");
+        let kinds = crate::i18n::list_comma(&AUDIO_EXTENSIONS.iter().map(|k| k.to_string()).collect::<Vec<_>>());
         let mut msg = if path.is_dir() {
-            format!("No songs found in {} or the folders inside it. I looked for {kinds} files. Pick a folder that has some.", path.display())
+            msg!("playlist-no-songs-folder", file = path.display().to_string(), kinds = kinds)
         } else {
-            format!("The playlist {} has no songs I can play. Check the paths in it are right: they start from the playlist's own folder, and I play {kinds} files from this computer.", path.display())
+            msg!("playlist-no-songs-list", file = path.display().to_string(), kinds = kinds)
         };
         if let Some(l) = found.left_out() {
             msg.push(' ');
@@ -68,7 +69,7 @@ pub fn load(path: &Path, shuffle_with: Option<u64>) -> R<Listing> {
 fn walk(dir: &Path, found: &mut Listing, top: bool) -> R<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if top => return Err(format!("couldn't open the folder {}: {e}. Check it's there and you can read it.", dir.display()).into()),
+        Err(e) if top => return Err(msg!("playlist-cant-open-folder", folder = dir.display().to_string(), why = e.to_string()).into()),
         Err(_) => {
             found.unreadable += 1;
             return Ok(());
@@ -130,17 +131,17 @@ impl Step {
     pub fn say(&self) -> Option<String> {
         match self {
             Step::Same => None,
-            Step::LastTrack => Some("This is the last track.".into()),
-            Step::Retrying { number } => Some(format!("The speaker didn't start track {number}, trying again...")),
-            Step::Missing { number, name, staying } => Some(format!("Track {number} ({name}) isn't there any more, so it stays on track {staying}.")),
-            Step::Started { number, of, name } => Some(format!("playing {number} of {of}: {name}")),
+            Step::LastTrack => Some(msg!("playlist-last-track")),
+            Step::Retrying { number } => Some(msg!("playlist-retrying", number = (*number as i64))),
+            Step::Missing { number, name, staying } => Some(msg!("playlist-missing", number = (*number as i64), name = name.as_str(), staying = (*staying as i64))),
+            Step::Started { number, of, name } => Some(msg!("playlist-started", number = (*number as i64), of = (*of as i64), name = name.as_str())),
             Step::Over { ending, played } => {
-                let n = format!("Played {played} {}.", if *played == 1 { "track" } else { "tracks" });
+                let count = *played as i64;
                 Some(match ending {
-                    Ending::Finished => n,
-                    Ending::TakenOver => format!("Something else started playing on the speaker, so the list stopped. {n}"),
-                    Ending::Quit => format!("Stopped. {n}"),
-                    Ending::QuitUnchecked => format!("Couldn't check the speaker, so it may still be playing. Check the Sonos app. {n}"),
+                    Ending::Finished => msg!("playlist-over-finished", count = count),
+                    Ending::TakenOver => msg!("playlist-over-taken", count = count),
+                    Ending::Quit => msg!("playlist-over-quit", count = count),
+                    Ending::QuitUnchecked => msg!("playlist-over-unchecked", count = count),
                 })
             }
         }
@@ -211,7 +212,7 @@ impl ListPlayer {
         };
         let step = me.begin(sp, host, 0, now)?;
         if let Some(r) = &me.retry {
-            return Err(format!("couldn't start playing: {}. Check the speaker is on and on the same network, then try again.", r.said).into());
+            return Err(msg!("playlist-cant-start", why = r.said.as_str()).into());
         }
         if matches!(step, Step::Over { played: 0, .. }) {
             return Err(me.none_played().into());
@@ -220,13 +221,14 @@ impl ListPlayer {
     }
 
     fn none_played(&self) -> String {
-        let what = self.last_missing.as_deref().map(|n| format!(" ({n} could not be read)")).unwrap_or_default();
-        format!("none of the tracks could be played{what}. Check the files are still there, then try again.")
+        match self.last_missing.as_deref() {
+            Some(name) => msg!("playlist-none-played-named", name = name),
+            None => msg!("playlist-none-played"),
+        }
     }
 
     fn lost(&self, said: &str) -> String {
-        let n = self.started.len();
-        format!("lost touch with the speaker after {n} {} ({said}). Check it's on and on the same network, then play the list again.", if n == 1 { "track" } else { "tracks" })
+        msg!("playlist-lost", count = (self.started.len() as i64), why = said)
     }
 
     /// A file we can open. Only a missing or unreadable file is a reason to skip a track.
@@ -264,7 +266,7 @@ impl ListPlayer {
                             return Err(self.lost(&said).into());
                         }
                         let name = self.tracks[i].file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                        return Err(format!("Couldn't start track {} ({name}). The speaker said: {said}. Check the Sonos app, then play the list again.", i + 1).into());
+                        return Err(msg!("playlist-track-failed", number = ((i + 1) as i64), name = name.as_str(), why = said.as_str()).into());
                     }
                     self.retry = Some(Retry { index: i, said, url });
                     // say it once, not on every try

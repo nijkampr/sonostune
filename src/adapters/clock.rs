@@ -9,6 +9,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::auto::Wall;
 use crate::domain::auto::minute_of_day;
+use crate::i18n::msg;
 
 /// The local UTC offset in seconds, read in the program itself (no helper
 /// program to start, nothing to wait for). If the system won't say, it is 0,
@@ -19,7 +20,7 @@ pub fn local_offset() -> i64 {
         None => {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
-                eprintln!("sonostune couldn't read this computer's time zone, so times in automatic profiles and measurements use UTC. Check the time zone in your system settings.");
+                eprintln!("{}", msg!("clock-no-time-zone"));
             }
             0
         }

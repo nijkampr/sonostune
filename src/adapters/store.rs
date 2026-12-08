@@ -19,6 +19,7 @@ use crate::domain::auto::AutoFile;
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
 use crate::domain::tuning::{self, Tuning};
 use crate::domain::{profile, rooms, Player, Setting, Sound};
+use crate::i18n::msg;
 use crate::R;
 
 pub struct FileStore {
@@ -27,7 +28,9 @@ pub struct FileStore {
 }
 
 /// Said when something needs the settings folder and there is none.
-pub const NO_FOLDER: &str = "sonostune can't find your home folder, so it has nowhere to keep its settings. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, then try again.";
+pub fn no_folder() -> String {
+    msg!("store-no-folder")
+}
 
 /// The settings folder, or `None` when there is no home folder to find it in.
 pub fn config_dir() -> Option<PathBuf> {
@@ -87,13 +90,13 @@ impl FileStore {
     /// A path inside the settings folder. Every use of the folder goes through
     /// here, so nothing can forget there may be none.
     fn file(&self, name: &str) -> R<PathBuf> {
-        Ok(self.dir.as_ref().ok_or(NO_FOLDER)?.join(name))
+        Ok(self.dir.as_ref().ok_or_else(no_folder)?.join(name))
     }
 
     #[cfg(feature = "measure")]
     fn sub(&self, name: &str) -> R<PathBuf> {
         let d = self.file(name)?;
-        fs::create_dir_all(&d).map_err(|e| format!("can't create the settings folder {}: {e}", d.display()))?;
+        fs::create_dir_all(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = e.to_string()))?;
         Ok(d)
     }
 
@@ -117,7 +120,7 @@ impl FileStore {
             .map_err(|e| {
                 let _ = fs::remove_file(&tmp);
                 let folder = path.parent().unwrap_or(&path).display();
-                format!("can't save {}: {e}. Check that you can write to {folder} and that the disk isn't full, then try again.", path.display()).into()
+                msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = folder.to_string()).into()
             })
     }
 
@@ -168,7 +171,7 @@ fn safe_name(room: &str) -> String {
 
 /// The sentence for an undo file that is there but can't be used.
 fn unreadable_undo(path: &Path, why: &str) -> Box<dyn std::error::Error + Send + Sync> {
-    Coded::boxed(Code::UndoUnreadable, format!("The saved sound to go back to can't be read ({}: {why}). Delete that file, then change a setting again to start a new undo step.", path.display()))
+    Coded::boxed(Code::UndoUnreadable, msg!("store-undo-unreadable", file = path.display().to_string(), why = why))
 }
 
 /// A list of pinned rooms is a few lines. Anything much bigger is not one.
@@ -179,25 +182,26 @@ const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
-        let dir = self.tuning_dir().ok_or(NO_FOLDER)?;
+        let dir = self.tuning_dir().ok_or_else(no_folder)?;
         let stamp = tuning::stamp(t.saved_unix);
         // a second save in the same second gets its own file; an old one is never replaced
         let path = (1..1000)
             .map(|n| dir.join(if n == 1 { format!("tuning-{stamp}.txt") } else { format!("tuning-{stamp}-{n}.txt") }))
             .find(|p| !p.exists())
-            .ok_or("there are too many tuning files from the same second. Wait a moment and try again.")?;
+            .ok_or_else(|| msg!("store-too-many-tunings"))?;
         self.write(path.clone(), &t.to_text())?;
         Ok(path)
     }
 
     fn load_tuning(&self, path: &Path) -> R<Tuning> {
         let name = path.display();
-        let size = fs::metadata(path).map_err(|e| format!("can't read {name}: {e}. Check the file name (sonostune paths shows the folder)."))?.len();
+        let name = name.to_string();
+        let size = fs::metadata(path).map_err(|e| msg!("store-tuning-cant-read", file = name.as_str(), why = e.to_string(), command = "sonostune paths"))?.len();
         if size > MAX_TUNING_FILE {
-            return Err(format!("{name} is too big to be a saved tuning ({size} bytes). Pick a file made by sonostune tuning save.").into());
+            return Err(msg!("store-tuning-too-big", file = name.as_str(), size = size, command = "sonostune tuning save").into());
         }
-        let text = fs::read_to_string(path).map_err(|e| format!("can't read {name}: {e}. Pick a file made by sonostune tuning save."))?;
-        Tuning::from_text(&text).map_err(|e| format!("can't use {name}: {e} Pick a file made by sonostune tuning save.").into())
+        let text = fs::read_to_string(path).map_err(|e| msg!("store-tuning-cant-read-pick", file = name.as_str(), why = e.to_string(), command = "sonostune tuning save"))?;
+        Tuning::from_text(&text).map_err(|e| msg!("store-tuning-cant-use", file = name.as_str(), why = e, command = "sonostune tuning save").into())
     }
 }
 
@@ -237,7 +241,7 @@ impl Store for FileStore {
             Ok(t) => Ok(Some(from_text(&t))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             // not "no such profile": say the file is there and can't be read
-            Err(e) => Err(format!("can't read the profile '{name}' ({}: {e}). Check that you can read that file, then try again.", path.display()).into()),
+            Err(e) => Err(msg!("store-profile-cant-read", name = name, file = path.display().to_string(), why = e.to_string()).into()),
         }
     }
 
@@ -268,12 +272,12 @@ impl Store for FileStore {
             Ok(t) => Ok(AutoFile::from_text(&t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AutoFile::default()),
             // not read as "no rules": the next save would wipe the real ones
-            Err(e) => Err(format!("can't read {}: {e}. Check that you can read that file, then try again.", path.display()).into()),
+            Err(e) => Err(msg!("store-cant-read-file", file = path.display().to_string(), why = e.to_string()).into()),
         }
     }
 
     fn lock_auto(&self, room: &str) -> R<LockOutcome> {
-        super::lock::take(self.dir.as_deref().ok_or(NO_FOLDER)?, room)
+        super::lock::take(self.dir.as_deref().ok_or_else(no_folder)?, room)
     }
 
     fn auto_version(&self) -> u64 {
@@ -290,10 +294,10 @@ impl Store for FileStore {
 
     fn load_pins(&self) -> R<Vec<String>> {
         let Ok(path) = self.file("pinned.txt") else { return Ok(Vec::new()) };
-        let cant = |why: &str| format!("can't read {} ({why}). Pins are skipped for now. Delete that file to pin your rooms again, or fix it: it is a plain text file with one room name per line.", path.display());
+        let cant = |why: &str| msg!("store-pins-cant-read", file = path.display().to_string(), why = why);
         // the size first, so a huge file is never read into memory
         if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PINS_FILE) {
-            return Err(cant("it is too big").into());
+            return Err(cant(&msg!("store-reason-too-big")).into());
         }
         match fs::read_to_string(&path) {
             Ok(t) => Ok(rooms::from_text(&t)),
@@ -309,7 +313,7 @@ impl Store for FileStore {
     fn save_note(&self, note: &Note) -> R<()> {
         let text = note.to_text();
         if text.len() as u64 > MAX_NOTE {
-            return Err("the note about what was changed is too big to keep".into());
+            return Err(msg!("store-note-too-big").into());
         }
         let path = self.note_path(&note.room)?;
         sweep_tmp(path.parent());
@@ -319,7 +323,7 @@ impl Store for FileStore {
     fn load_note(&self, room: &str) -> R<Option<Note>> {
         // no settings folder: no note was ever kept
         let Ok(path) = self.note_path(room) else { return Ok(None) };
-        let said = |why: &str| format!("the note in {} can't be used: {why}", path.display());
+        let said = |why: &str| msg!("store-note-unusable", file = path.display().to_string(), why = why);
         // content problems are a BrokenNote (the note goes); a file that can't be read now is any other error (it stays)
         let broken = |why: &str| -> Box<dyn std::error::Error + Send + Sync> { Box::new(BrokenNote(said(why))) };
         let size = match fs::metadata(&path) {
@@ -329,17 +333,17 @@ impl Store for FileStore {
         };
         // the size first, and a cap on the read, so a huge file is never held in memory
         if size > MAX_NOTE {
-            return Err(broken(&format!("it is too big ({size} bytes)")));
+            return Err(broken(&msg!("store-reason-too-big-size", size = size)));
         }
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(fs::File::open(&path).map_err(|e| said(&e.to_string()))?, MAX_NOTE + 1), &mut bytes).map_err(|e| said(&e.to_string()))?;
         if bytes.len() as u64 > MAX_NOTE {
-            return Err(broken("it is too big"));
+            return Err(broken(&msg!("store-reason-too-big")));
         }
-        let text = String::from_utf8(bytes).map_err(|_| broken("it is not text"))?;
+        let text = String::from_utf8(bytes).map_err(|_| broken(&msg!("store-reason-not-text")))?;
         let note = Note::from_text(&text).map_err(|why| broken(&why))?;
         if note.room != room {
-            return Err(broken("it is for another room"));
+            return Err(broken(&msg!("store-reason-other-room")));
         }
         // the rooms to join again are only trusted when they are on this network, like any room a speaker tells us about
         if let Job::Measure(m) = &note.job {
@@ -349,7 +353,7 @@ impl Store for FileStore {
                 None => Vec::new(),
             };
             if let Some(p) = players.iter().find(|p| !is_local_address(&p.address) || p.uuid.is_empty()) {
-                return Err(broken(&format!("it names a room ({}) at an address that isn't on this network", p.room)));
+                return Err(broken(&msg!("store-reason-bad-address", room = p.room.as_str())));
             }
         }
         Ok(Some(note))
@@ -367,7 +371,7 @@ impl Store for FileStore {
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("can't remove {}: {e}", path.display()).into()),
+            Err(e) => Err(msg!("store-cant-remove", file = path.display().to_string(), why = e.to_string()).into()),
         }
     }
 
@@ -414,7 +418,7 @@ impl crate::app::ports::CurveStore for FileStore {
             }
             match curve_csv::load(&p) {
                 Ok(c) => found.push(c),
-                Err(e) => skipped.push(format!("Skipped {}: {e}", p.file_name().unwrap_or_default().to_string_lossy())),
+                Err(e) => skipped.push(msg!("store-skipped", file = p.file_name().unwrap_or_default().to_string_lossy().to_string(), why = e.to_string())),
             }
         }
         (found, skipped)
@@ -433,6 +437,7 @@ pub mod curve_csv {
     use std::path::Path;
 
     use crate::domain::measurement::{offset_of, room_db, Band, Curve};
+    use crate::i18n::msg;
     use crate::R;
 
     /// A measurement is a few kilobytes; anything much bigger is something else.
@@ -477,19 +482,19 @@ pub mod curve_csv {
     pub fn load(path: &Path) -> R<Curve> {
         // a folder, or a pipe that never ends, is not a measurement
         if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
-            return Err(format!("{} isn't a file. Pick a measurement file (sonostune paths shows the folder), or measure with: sonostune measure", path.display()).into());
+            return Err(msg!("csv-not-a-file", file = path.display().to_string(), command1 = "sonostune paths", command2 = "sonostune measure").into());
         }
         let cant = |e: std::io::Error| {
-            format!("can't read the measurement {}: {e}. Check the file name (sonostune paths shows the folder), then try again.", path.display())
+            msg!("csv-cant-read", file = path.display().to_string(), why = e.to_string(), command = "sonostune paths")
         };
         // read at most one byte over the cap, so a huge file (or /dev/zero) never fills the memory
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(fs::File::open(path).map_err(cant)?, MAX_CSV_BYTES + 1), &mut bytes).map_err(cant)?;
         if bytes.len() as u64 > MAX_CSV_BYTES {
-            return Err(format!("{} is too big to be a sonostune measurement (over {} MB). Pick another file.", path.display(), MAX_CSV_BYTES / 1_000_000).into());
+            return Err(msg!("csv-too-big", file = path.display().to_string(), mb = (MAX_CSV_BYTES / 1_000_000).to_string()).into());
         }
         let txt = String::from_utf8(bytes).map_err(|_| {
-            format!("{} isn't a sonostune measurement file (it isn't a text file). Pick another file, or measure again with: sonostune measure", path.display())
+            msg!("csv-not-text", file = path.display().to_string(), command = "sonostune measure")
         })?;
         let mut meta = HashMap::new();
         let mut header: Vec<String> = Vec::new();
@@ -517,23 +522,13 @@ pub mod curve_csv {
                 continue;
             };
             if !(hz.is_finite() && hz > 0.0 && on.is_finite() && off.is_finite()) {
-                return Err(format!(
-                    "{} has something that isn't a number in line {} (the frequency, which must be above 0, or a level). Pick another file, or measure again with: sonostune measure",
-                    path.display(),
-                    n + 1
-                )
-                .into());
+                return Err(msg!("csv-not-a-number", file = path.display().to_string(), line = (n + 1).to_string(), command = "sonostune measure").into());
             }
             if let Some(first) = seen.insert(crate::domain::compare::band_key(hz), n + 1) {
-                return Err(format!(
-                    "{} has the same frequency ({hz} Hz) twice, in line {first} and line {}. Pick another file, or measure again with: sonostune measure",
-                    path.display(),
-                    n + 1
-                )
-                .into());
+                return Err(msg!("csv-twice", file = path.display().to_string(), hz = hz.to_string(), first = first, line = (n + 1).to_string(), command = "sonostune measure").into());
             }
             if bands.len() >= MAX_BANDS {
-                return Err(format!("{} has more than {MAX_BANDS} bands, which no sonostune measurement has. Pick another file.", path.display()).into());
+                return Err(msg!("csv-too-many-bands", file = path.display().to_string(), max = MAX_BANDS).into());
             }
             bands.push(Band {
                 hz,
@@ -546,7 +541,7 @@ pub mod curve_csv {
             });
         }
         if bands.is_empty() {
-            return Err(format!("{} isn't a sonostune measurement: it has no bands in it. Pick another file, or measure again with: sonostune measure", path.display()).into());
+            return Err(msg!("csv-no-bands", file = path.display().to_string(), command = "sonostune measure").into());
         }
         let num = |k: &str| meta.get(k).and_then(|v| v.parse::<f64>().ok());
         let when = num("when").map(|v| v as u64).unwrap_or_else(|| {
@@ -1144,7 +1139,7 @@ mod tests {
         let store = FileStore { dir: None };
         assert_eq!(store.load_note("RINCON_A").unwrap(), None);
         store.clear_note("RINCON_A").unwrap();
-        assert_eq!(store.save_note(&a_note("RINCON_A")).unwrap_err().to_string(), NO_FOLDER);
+        assert_eq!(store.save_note(&a_note("RINCON_A")).unwrap_err().to_string(), no_folder());
     }
 
     #[test]

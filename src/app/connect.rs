@@ -10,17 +10,13 @@ use crate::i18n::{list_comma, msg};
 use crate::R;
 
 /// What to tell someone when nothing answers.
-pub const NOT_FOUND: &str = "We could not find a Sonos speaker on this network.
-  * Is the speaker plugged in and on?
-  * Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
-  * Does sonostune have permission to look around your network? On a Mac, this is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
-  * Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall (with ufw: sudo ufw allow from 192.168.1.0/24, using your own network).
-  * Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System.
-Then try again.";
+pub fn not_found_text() -> String {
+    msg!("connect-none-found")
+}
 
-/// Nothing answered on the network: the `no_speaker` error, with `NOT_FOUND` as its text.
+/// Nothing answered on the network: the `no_speaker` error, with `not_found_text` as its text.
 pub fn not_found() -> Box<dyn std::error::Error + Send + Sync> {
-    Coded::boxed(Code::NoSpeaker, NOT_FOUND)
+    Coded::boxed(Code::NoSpeaker, not_found_text())
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use crate::app::ports::LockOutcome;
+use crate::i18n::msg;
 use crate::R;
 
 /// The rooms this process holds, so a refusal can say whether it was us or another sonostune.
@@ -37,7 +38,7 @@ impl Drop for RoomLock {
 pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
     let folder = dir.join("locks");
-    fs::create_dir_all(&folder).map_err(|e| format!("can't create the settings folder {}: {e}", folder.display()))?;
+    fs::create_dir_all(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
     let path = folder.join(format!("auto-{safe}.lock"));
     let file = OpenOptions::new()
         .read(true)
@@ -45,7 +46,7 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
         .create(true)
         .truncate(false)
         .open(&path)
-        .map_err(|e| format!("can't open {}: {e}. Check that you can write to that folder, then try again.", path.display()))?;
+        .map_err(|e| msg!("lock-cant-open", file = path.display().to_string(), why = e.to_string()))?;
     let id = format!("{}/{safe}", dir.display());
     let mut held = HELD_HERE.lock().unwrap_or_else(|e| e.into_inner());
     match file.try_lock() {
@@ -57,7 +58,7 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
             let here = held.as_ref().is_some_and(|s| s.contains(&id));
             Ok(if here { LockOutcome::HeldHere } else { LockOutcome::HeldElsewhere })
         }
-        Err(TryLockError::Error(e)) => Err(format!("can't lock {}: {e}", path.display()).into()),
+        Err(TryLockError::Error(e)) => Err(msg!("lock-cant-lock", file = path.display().to_string(), why = e.to_string()).into()),
     }
 }
 

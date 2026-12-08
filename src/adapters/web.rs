@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use ureq::tls::{TlsConfig, TlsProvider};
 use ureq::{Agent, Error};
 
-use crate::app::ports::{Probe, Web, WebPage, SLOW};
+use crate::app::ports::{slow, Probe, Web, WebPage};
+use crate::i18n::msg;
 use crate::domain::link::Link;
 use crate::R;
 
@@ -22,8 +23,12 @@ type Opened = Result<(ureq::http::Response<ureq::Body>, Link), Box<(Error, Link)
 const MAX_PLAYLIST: u64 = 256 * 1024;
 /// The most of an old radio server's answer we read: its headers, never the sound.
 const MAX_ICY_HEADERS: usize = 16 * 1024;
-const STOPPED: &str = "That link stopped answering. Try again, or look for another stream link.";
-const OLD_SERVER: &str = "That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.";
+fn stopped_text() -> String {
+    msg!("web-stopped")
+}
+fn old_server() -> String {
+    msg!("web-old-server")
+}
 
 pub struct WebLinks;
 
@@ -71,9 +76,9 @@ impl WebLinks {
     fn checked(&self, answer: ureq::http::Response<ureq::Body>) -> R<ureq::http::Response<ureq::Body>> {
         match answer.status().as_u16() {
             200..=299 => Ok(answer),
-            404 | 410 => Err("There is nothing at that link (404). Check it is copied whole, or look for the station's current stream link, then try again.".into()),
-            401 | 403 => Err(format!("The site wouldn't let us in ({}). Look for a stream link that doesn't need a login, then try again.", answer.status().as_u16()).into()),
-            code => Err(format!("The site answered with an error ({code}). Try again in a minute, or look for another stream link.").into()),
+            404 | 410 => Err(msg!("web-nothing-there").into()),
+            401 | 403 => Err(msg!("web-denied", code = answer.status().as_u16().to_string()).into()),
+            code => Err(msg!("web-site-error", code = code.to_string()).into()),
         }
     }
 }
@@ -81,13 +86,13 @@ impl WebLinks {
 /// What went wrong in words that don't blame the wrong thing.
 fn said(link: &Link, e: Error) -> String {
     match e {
-        Error::Timeout(_) => SLOW.into(),
+        Error::Timeout(_) => slow(),
         // the link we parsed ourselves is fine, so a bad address here came from a redirect
-        Error::TooManyRedirects | Error::RedirectFailed | Error::BadUri(_) | Error::RequireHttpsOnly(_) => "That link sends us somewhere we can't follow. Try the station's direct stream link.".into(),
-        Error::HostNotFound => format!("Couldn't find {} on the internet. Check the link is copied right and that this computer is online, then try again.", link.host),
-        Error::Tls(_) | Error::Rustls(_) | Error::Pem(_) => format!("Couldn't make a safe connection to {}. Its security certificate may be wrong or out of date. Try the station's other stream link, or one that starts with http://.", link.host),
-        Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => OLD_SERVER.into(),
-        e => format!("Couldn't open {}: {e}. Check the link is right and that this computer is online, then try again.", link.host),
+        Error::TooManyRedirects | Error::RedirectFailed | Error::BadUri(_) | Error::RequireHttpsOnly(_) => msg!("web-redirect"),
+        Error::HostNotFound => msg!("web-host-not-found", host = link.host.as_str()),
+        Error::Tls(_) | Error::Rustls(_) | Error::Pem(_) => msg!("web-not-safe", host = link.host.as_str()),
+        Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => old_server(),
+        e => msg!("web-cant-open", host = link.host.as_str(), why = e.to_string()),
     }
 }
 
@@ -138,10 +143,10 @@ fn not_http(e: &Error) -> bool {
 /// 16 KB), inside what is left of the check's time. A secure link keeps the refusal: no station is known to do this over TLS.
 fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
     if link.https {
-        return Err(OLD_SERVER.into());
+        return Err(old_server().into());
     }
-    let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| SLOW.to_string());
-    let open = |e: std::io::Error| format!("Couldn't open {}: {e}. Check the link is right and that this computer is online, then try again.", link.host);
+    let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| slow());
+    let open = |e: std::io::Error| msg!("web-cant-open", host = link.host.as_str(), why = e.to_string());
     let addrs = (link.host.as_str(), link.port).to_socket_addrs().map_err(open)?;
     let mut last = None;
     let mut stream = None;
@@ -154,16 +159,16 @@ fn icy_probe(link: &Link, end: Instant) -> R<Probe> {
             Err(e) => last = Some(e),
         }
     }
-    let mut stream = stream.ok_or_else(|| last.map(open).unwrap_or_else(|| OLD_SERVER.into()))?;
+    let mut stream = stream.ok_or_else(|| last.map(open).unwrap_or_else(|| old_server()))?;
     let host = if link.host.contains(':') { format!("[{}]:{}", link.host, link.port) } else { format!("{}:{}", link.host, link.port) };
-    let stopped = |e: std::io::Error| if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) { SLOW.to_string() } else { STOPPED.to_string() };
+    let stopped = |e: std::io::Error| if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) { slow() } else { stopped_text() };
     stream.set_write_timeout(Some(left()?))?;
     stream.write_all(format!("GET {} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: sonostune\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n", link.path).as_bytes()).map_err(stopped)?;
     let mut got = Vec::new();
     let mut buf = [0u8; 1024];
     while !got.windows(4).any(|w| w == b"\r\n\r\n") && !got.windows(2).any(|w| w == b"\n\n") {
         if got.len() >= MAX_ICY_HEADERS {
-            return Err(OLD_SERVER.into());
+            return Err(old_server().into());
         }
         // each wait is cut to what is left, so a server that drips can't hold us past the deadline
         stream.set_read_timeout(Some(left()?))?;
@@ -181,7 +186,7 @@ fn parse_icy(text: &str) -> R<Probe> {
     let mut lines = text.lines();
     let status = lines.next().unwrap_or("").trim();
     if !(status.starts_with("ICY 2") || status.starts_with("icy 2")) {
-        return Err(OLD_SERVER.into());
+        return Err(old_server().into());
     }
     let header = |name: &str| {
         lines.clone().take_while(|l| !l.trim().is_empty()).find_map(|l| {
@@ -194,7 +199,7 @@ fn parse_icy(text: &str) -> R<Probe> {
     let content_type = content_type.filter(|c| !c.is_empty()).or_else(|| (station.is_some() || bitrate.is_some()).then(|| "audio/mpeg".to_string()));
     match content_type {
         Some(_) => Ok(Probe { content_type, station }),
-        None => Err("That link answered, but not with a sound stream. Look for the station's stream link, or one that ends in .mp3, .aac or .m3u.".into()),
+        None => Err(msg!("web-not-sound").into()),
     }
 }
 
@@ -217,7 +222,7 @@ impl Web for WebLinks {
         let mut answer = self.get(link, within)?;
         let content_type = header(&answer, "content-type");
         let body = answer.body_mut().with_config().limit(MAX_PLAYLIST).read_to_vec().map_err(|e| match e {
-            Error::BodyExceedsLimit(_) => "That playlist is far bigger than a list of stations. Look for the station's direct stream link instead.".to_string(),
+            Error::BodyExceedsLimit(_) => msg!("web-playlist-too-big"),
             e => said(link, e),
         })?;
         Ok(WebPage { content_type, text: String::from_utf8_lossy(&body).to_string() })
@@ -309,9 +314,9 @@ mod tests {
         assert_eq!(p.content_type.as_deref(), Some("audio/mpeg"));
         assert!(parse_icy("ICY 200 OK\r\nContent-Type: text/html\r\n\r\n").is_ok(), "the type check is the caller's");
         assert!(parse_icy("ICY 200 OK\r\n\r\n").unwrap_err().to_string().contains("not with a sound stream"));
-        assert_eq!(parse_icy("HTTP/1.1 200 OK\r\nicy-name: x\r\n\r\n").unwrap_err().to_string(), OLD_SERVER);
-        assert_eq!(parse_icy("ICY 404 Not Found\r\nicy-name: x\r\n\r\n").unwrap_err().to_string(), OLD_SERVER);
-        assert_eq!(parse_icy("").unwrap_err().to_string(), OLD_SERVER);
+        assert_eq!(parse_icy("HTTP/1.1 200 OK\r\nicy-name: x\r\n\r\n").unwrap_err().to_string(), old_server());
+        assert_eq!(parse_icy("ICY 404 Not Found\r\nicy-name: x\r\n\r\n").unwrap_err().to_string(), old_server());
+        assert_eq!(parse_icy("").unwrap_err().to_string(), old_server());
     }
 
     #[test]

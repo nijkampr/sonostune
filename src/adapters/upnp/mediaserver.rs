@@ -18,6 +18,7 @@ use super::xml::{attr, didl_music, escape, tag, tag_raw};
 use crate::app::ports::{MediaServer, SaidNo, Servers};
 use crate::domain::musicserver::{Folder, FolderKind, Listing, Node, Server, Track};
 use crate::domain::now::{clean_text, parse_clock};
+use crate::i18n::msg;
 use crate::R;
 
 /// What the search asks for.
@@ -36,7 +37,7 @@ impl Servers for UpnpServers {
         let answers = msearch(SEARCH, Duration::from_secs(3))?;
         let (found, timed_out) = read_descriptions(&answers, started, FIND_LIMIT, |address, path| get(address, path, CONNECT));
         if found.is_empty() && timed_out {
-            return Err("Looking for music servers took too long. Check that this computer is on your network and the servers are on, then try again.".into());
+            return Err(msg!("server-find-slow").into());
         }
         Ok(found)
     }
@@ -115,7 +116,7 @@ pub fn describe(address: &str, path: &str, xml: &str) -> Option<Server> {
     let (control, service) = control_of(address, path, xml)?;
     let cut = |s: String| clean_text(&s).chars().take(LONGEST).collect::<String>();
     let host = endpoint(address).0.to_string();
-    let name = [tag(device, "friendlyName"), tag(device, "modelName")].into_iter().flatten().map(cut).find(|n| !n.is_empty()).unwrap_or_else(|| format!("Music server at {host}"));
+    let name = [tag(device, "friendlyName"), tag(device, "modelName")].into_iter().flatten().map(cut).find(|n| !n.is_empty()).unwrap_or_else(|| msg!("server-name-fallback", host = host));
     let id = tag(device, "UDN").map(cut).filter(|u| !u.is_empty()).unwrap_or_else(|| format!("{address}{control}"));
     Some(Server { name, address: address.to_string(), id, control, service })
 }
@@ -244,15 +245,15 @@ pub fn browse_args(id: &str, start: usize, count: usize) -> String {
 fn said_no(name: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(s) = soap_error(e.as_ref()) else { return e };
     let words = match s.upnp {
-        Some(701) => format!("{name} no longer has that folder. Go back and look again."),
-        _ => format!("{name} wouldn't list that. Check that its media sharing is on, then try again."),
+        Some(701) => msg!("server-gone", name = name),
+        _ => msg!("server-cant-list", name = name),
     };
     Box::new(SaidNo(words))
 }
 
 /// The answer to a Browse as a page. `max` is what was asked for: a server that sends more is cut short.
 pub fn listing(body: &str, max: usize, mine: &dyn Fn(&str) -> bool) -> R<Listing> {
-    let didl = tag(body, "Result").ok_or("no <Result> in the Browse reply")?;
+    let didl = tag(body, "Result").ok_or_else(|| msg!("upnp-reply-missing", tag = "Result", action = "Browse"))?;
     let mut all = blocks(&didl);
     all.truncate(max);
     let mut out = Listing { returned: all.len(), ..Default::default() };
@@ -281,7 +282,7 @@ fn node(block: &str, mine: &dyn Fn(&str) -> bool) -> Result<Node, Skip> {
     let id = attr(open, "id").filter(|i| !i.is_empty() && i.chars().count() <= LONGEST && !i.chars().any(char::is_control)).ok_or(Skip::Other)?;
     let text = |name: &str| tag_raw(block, name).map(|t| clean_text(&decode(t)).chars().take(LONGEST).collect::<String>()).unwrap_or_default();
     let class = text("upnp:class");
-    let title = Some(text("dc:title")).filter(|t| !t.is_empty()).unwrap_or_else(|| "(no name)".into());
+    let title = Some(text("dc:title")).filter(|t| !t.is_empty()).unwrap_or_else(|| msg!("server-no-name"));
     if block.starts_with("<container") {
         let kind = match class.as_str() {
             c if c.contains("musicAlbum") => FolderKind::Album,

@@ -88,6 +88,27 @@ pub fn list_and(items: &[String]) -> String {
     }
 }
 
+/// A reason that is put in front of more words: itself a whole sentence, so it ends in a full stop (or other
+/// closing mark) and the next sentence can follow it after a space.
+pub fn sentence(text: &str) -> String {
+    let text = text.trim_end();
+    if text.ends_with(['.', '!', '?', '。']) {
+        text.to_string()
+    } else {
+        format!("{text}.")
+    }
+}
+
+/// Items as a spoken choice: "a", "a or b", "a, b or c". Both joins are messages, so a language can change them.
+pub fn list_or(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => msg!("list-or-two", first = first.as_str(), second = second.as_str()),
+        [rest @ .., last] => msg!("list-or-last", rest = list_comma(rest), last = last.as_str()),
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;

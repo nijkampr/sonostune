@@ -12,6 +12,7 @@ use std::time::Duration;
 use super::upnp_off::is_off;
 use super::ports::{EventService, Events, Refused, RoomTuning, Subscription, TuningStore, MAX_NOTICE};
 use crate::domain::tuning::Tuning;
+use crate::i18n::msg;
 use crate::R;
 
 /// What a save found: where it went, what it holds, and what to tell the person on top.
@@ -22,15 +23,17 @@ pub struct Saved {
 }
 
 /// Where to tell us about something we didn't expect.
-const REPORT: &str = "Please report this at https://github.com/nijkampr/sonostune/issues/51";
+fn report() -> String {
+    msg!("tuning-report", url = "https://github.com/nijkampr/sonostune/issues/51")
+}
 
 /// A size for people: bytes, then KB, then MB from 10 MB up.
 fn size_text(bytes: usize) -> String {
     const KB: usize = 1024;
     match bytes {
-        b if b < KB => format!("{b} bytes"),
-        b if b < 10 * KB * KB => format!("{} KB", b.div_ceil(KB)),
-        b => format!("{} MB", b.div_ceil(KB * KB)),
+        b if b < KB => msg!("tuning-size-bytes", count = (b as i64)),
+        b if b < 10 * KB * KB => msg!("tuning-size-kb", count = (b.div_ceil(KB) as i64)),
+        b => msg!("tuning-size-mb", count = (b.div_ceil(KB * KB) as i64)),
     }
 }
 
@@ -44,9 +47,13 @@ impl Drop for Goodbye {
 }
 
 #[cfg(target_os = "macos")]
-const ALLOW: &str = "Allow incoming connections for sonostune in System Settings, Network, Firewall, then try again.";
+fn allow() -> String {
+    msg!("tuning-allow-mac")
+}
 #[cfg(not(target_os = "macos"))]
-const ALLOW: &str = "A firewall may be blocking the speaker's notices. Allow incoming connections for sonostune, then try again.";
+fn allow() -> String {
+    msg!("tuning-allow-other")
+}
 
 /// Ask the speaker for its notices, wait up to `wait` for the first one, ask
 /// for the tuning status, and keep it all in a new file. With no notice there
@@ -55,14 +62,14 @@ pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningSto
     let sub = Goodbye(
         events
             .subscribe(&[EventService::Rendering], &AtomicBool::new(false))
-            .map_err(|e| if is_off(&*e) { e } else { format!("couldn't ask the speaker for its notices: {e}. {ALLOW}").into() })?,
+            .map_err(|e| if is_off(&*e) { e } else { msg!("tuning-cant-ask", why = e.to_string(), allow = allow()).into() })?,
     );
     let Ok(body) = sub.0.bodies().recv_timeout(wait) else {
         // a notice that came but couldn't be kept is not a firewall problem
         return Err(match sub.0.refused() {
-            Some(Refused::TooBig(n)) => format!("The speaker sent a notice of {}, more than the {} we accept. Nothing was saved. {REPORT}", size_text(n), size_text(MAX_NOTICE)),
-            Some(Refused::NotText) => format!("The speaker sent a notice that isn't text we can read. Nothing was saved. {REPORT}"),
-            None => format!("The speaker sent no notice within {} seconds, so there is nothing to save. {ALLOW}", wait.as_secs().max(1)),
+            Some(Refused::TooBig(n)) => msg!("tuning-notice-too-big", size = size_text(n), max = size_text(MAX_NOTICE), report = report()),
+            Some(Refused::NotText) => msg!("tuning-notice-not-text", report = report()),
+            None => msg!("tuning-no-notice", seconds = (wait.as_secs().max(1) as i64), allow = allow()),
         }
         .into());
     };
@@ -70,27 +77,29 @@ pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningSto
     let mut warnings = Vec::new();
     let (mut tuning, skipped) = Tuning::from_notice(&body);
     if tuning.event.is_empty() {
-        warnings.push("The speaker's notice had no room tuning in it. The room may not be tuned, or this speaker doesn't report it. The names of what it did hold are saved, so we can see what was missing.".to_string());
+        warnings.push(msg!("tuning-warn-no-tuning"));
     } else {
         let (has, lacks) = tuning.restore_gaps();
         if !lacks.is_empty() {
-            let said = if has.is_empty() { "none of the ID, coefficients or mode".to_string() } else { format!("the {}", has.join(" and the ")) };
-            warnings.push(format!("The speaker reported {said}, but not the {}. A copy without all three is incomplete.", lacks.join(" or the ")));
+            // the parts are keys (ID, coefficients, mode), each said by its own message
+            let part = |k: &&str| msg!("tuning-part", part = k.to_string());
+            let said = if has.is_empty() { msg!("tuning-part-none") } else { crate::i18n::list_and(&has.iter().map(part).collect::<Vec<_>>()) };
+            warnings.push(msg!("tuning-warn-incomplete", has = said, lacks = crate::i18n::list_or(&lacks.iter().map(part).collect::<Vec<_>>())));
         }
     }
     if !skipped.is_empty() {
-        warnings.push(format!("These parts of the notice had no value we could read: {}. They are left out of the list, and the notice itself is saved whole.", skipped.join(", ")));
+        warnings.push(msg!("tuning-warn-unreadable", names = crate::i18n::list_comma(&skipped)));
     }
     match speaker.calibration_status() {
         Ok(status) => tuning.status = status,
-        Err(e) => warnings.push(format!("Couldn't ask the speaker for its tuning status ({e}). The rest is saved.")),
+        Err(e) => warnings.push(msg!("tuning-warn-no-status", why = e.to_string())),
     }
     match speaker.about() {
         Ok(about) => {
             tuning.model = about.model;
             tuning.software = about.software;
         }
-        Err(e) => warnings.push(format!("Couldn't read the speaker's model and software version ({e}). The rest is saved.")),
+        Err(e) => warnings.push(msg!("tuning-warn-no-about", why = e.to_string())),
     }
     tuning.room = speaker.player().room.clone();
     tuning.saved_unix = now_unix;

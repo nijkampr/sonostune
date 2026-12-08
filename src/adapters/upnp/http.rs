@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::xml::tag;
 use crate::app::upnp_off::UpnpOff;
+use crate::i18n::msg;
 use crate::R;
 
 /// Sonos speakers listen here.
@@ -151,8 +152,8 @@ const TOTAL: Duration = Duration::from_secs(10);
 /// answer is not waited on. Without either, the end of the answer is the device closing the connection.
 fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration) -> R<Vec<u8>> {
     let started = Instant::now();
-    let slow = || format!("{host} took too long to answer. Check it is on and on the same network, then try again.");
-    let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| format!("can't find {host}"))?;
+    let slow = || msg!("http-slow", host = host);
+    let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| msg!("net-cant-find", host = host))?;
     let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
     s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
     s.write_all(raw)?;
@@ -177,10 +178,10 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
         }
     }
     if buf.len() as u64 >= MAX_REPLY && !complete(&buf) {
-        return Err(format!("{host} sent far more than a speaker should. Check that address is a Sonos speaker, then try again.").into());
+        return Err(msg!("http-too-much", host = host).into());
     }
     if cut_off(&buf) {
-        return Err(format!("{host} stopped answering half way. Check it is on and on the same network, then try again.").into());
+        return Err(msg!("http-cut-off", host = host).into());
     }
     Ok(buf)
 }
@@ -316,7 +317,7 @@ pub fn soap_within(address: &str, svc: Service, action: &str, args: &str, total:
 fn soap_to_within(address: &str, path: &str, service: &str, action: &str, args: &str, total: Duration) -> R<String> {
     // these come from a device's own description: nothing in them may end a header line or an XML name
     if service.contains(['<', '>', '&', '"', '\'']) || service.chars().any(char::is_control) || path.chars().any(|c| c.is_control() || c == ' ') {
-        return Err("the device's description has an address we can't use. Check the device's settings, then try again.".into());
+        return Err(msg!("http-bad-description").into());
     }
     let (host, port) = endpoint(address);
     let body = format!(
@@ -353,7 +354,7 @@ pub fn get_within(address: &str, path: &str, connect: Duration, total: Duration)
     let resp = exchange_within(host, port, req.as_bytes(), connect, total)?;
     match status_code(&resp) {
         200 => Ok(split_body(&resp)),
-        code => Err(format!("GET {path} answered HTTP {code}").into()),
+        code => Err(msg!("http-answered", method = "GET", path = path, code = code.to_string()).into()),
     }
 }
 

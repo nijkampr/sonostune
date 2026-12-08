@@ -215,7 +215,7 @@ impl Auto {
     }
 
     fn switch(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule) -> R<Option<String>> {
-        let profile = control::profile_sound(store, &rule.profile).map_err(|e| msg!("auto-cant-switch", profile = rule.profile.as_str(), why = e.to_string()));
+        let profile = control::profile_sound(store, &rule.profile).map_err(|e| msg!("auto-cant-switch", profile = rule.profile.as_str(), why = crate::i18n::sentence(&e.to_string())));
         let profile: Sound = match profile {
             Ok(p) => p.into_iter().filter(|(s, _)| st.supports(*s)).collect(),
             Err(e) => {
