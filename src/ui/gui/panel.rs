@@ -964,6 +964,16 @@ impl Session {
         false
     }
 
+    /// Is a restore preview open, or a restore running? The rules' switch is not touched then.
+    fn restore_open(&self) -> bool {
+        self.restoring.is_some() || self.restoring()
+    }
+
+    /// Do automatic profiles run, or still hold a value in a room? A restore must not start then.
+    fn rules_busy(&self) -> bool {
+        self.auto_file.on || self.autopilot.is_some() || self.sound_pending()
+    }
+
     /// Is a restore being written, or put back after a stop?
     fn restoring(&self) -> bool {
         self.busy.restoring()
@@ -1324,7 +1334,7 @@ impl Session {
         let busy = self.measuring() || restoring;
         // only a measurement counts here: the restore's own stopper reads this flag, and must not block itself
         self.busy.frame(self.measuring());
-        self.restore_dialog(&ctx, self.measuring() || self.closing || restoring);
+        self.restore_dialog(&ctx, self.measuring() || self.closing || restoring || self.rules_busy());
 
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
@@ -2132,7 +2142,8 @@ impl Session {
     /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
     fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
         // a measurement owns the room: the loop starts again once it is over
-        if self.measuring() || self.closing || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
+        // a restore owns the rules and the rooms until it is done
+        if self.measuring() || self.closing || self.restoring() || (!force && self.auto_checked.elapsed() < Duration::from_secs(1)) {
             return;
         }
         self.auto_checked = Instant::now();
@@ -2200,9 +2211,11 @@ impl Session {
             self.auto_profile = names[0].clone();
         }
         let on = self.auto_file.on && !self.auto_refused;
+        // the switch stays as it is while a restore preview is open and a restore runs
+        let locked = self.restore_open();
         ui.horizontal_wrapped(|ui| {
-            if toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on)
-                .on_hover_text(msg!("window-auto-switch-tip"))
+            if ui.add_enabled_ui(!locked, |ui| toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on).on_hover_text(msg!("window-auto-switch-tip")))
+                .inner
                 .clicked()
             {
                 // pressing it is a new try, here
@@ -2378,6 +2391,11 @@ impl Session {
         });
         if let Some(yes) = answer {
             if let Some(ask) = self.restoring.take().filter(|_| yes) {
+                // checked again at the click: the rules may have started while the preview was open
+                if self.rules_busy() || self.measuring() || self.closing {
+                    self.status = Some(Status::action(Err(msg!("window-restore-rules-on", off = msg!("window-auto-not-switching")))));
+                    return;
+                }
                 self.restore_stop = self.busy.begin_restore();
                 self.send(Cmd::PutBack(ask.players, ask.plan, self.restore_stop.clone()));
                 if self.broken {
@@ -2458,8 +2476,8 @@ impl Session {
                     }
                     if toggle(ui, &msg!("window-put-back"), false).on_hover_text(msg!("window-put-back-tip")).clicked() {
                         // automatic profiles hold values in the rooms: they must be off, and the sound back, first
-                        if self.auto_file.on || self.autopilot.is_some() || self.sound_pending() {
-                            self.status = Some(Status::action(Err(msg!("window-restore-rules-on"))));
+                        if self.rules_busy() {
+                            self.status = Some(Status::action(Err(msg!("window-restore-rules-on", off = msg!("window-auto-not-switching")))));
                         } else if let Some(file) = rfd::FileDialog::new().set_title(msg!("window-put-back-title")).pick_file() {
                             self.send(Cmd::PlanRestore(file));
                         }

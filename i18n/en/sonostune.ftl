@@ -3199,9 +3199,9 @@ backup-line-pins = Pinned rooms become: { $rooms }
 backup-none = none
 # The rules themselves are listed under this line.
 backup-line-rules = Automatic rules: put back { $count } (you have { $old } now)
+# Said when the backup had automatic profiles on and they are off now. A restore never changes that switch.
+backup-rules-were-on = The backup had automatic profiles on. The switch is left as it is now. Turn them on yourself if you want them.
 backup-nothing-else-to-change = Nothing else is put back.
-backup-line-rules-on = Automatic rules: put back { $count } (you have { $old } now), and switch automatic profiles on. They will then change the sound by themselves.
-backup-line-rules-off = Automatic rules: put back { $count } (you have { $old } now), and switch automatic profiles off.
 backup-line-join = { $room } joins { $lead }
 backup-line-leave = { $room } leaves its group and plays on its own
 # { $settings } is a list of setting names.
@@ -3240,13 +3240,13 @@ backup-failed-not-done = Not tried: { $steps }.
 backup-failed-next = Fix the problem, then run { $command } again. What is already right is left alone.
 backup-and-more = and { $count } more
 backup-room-measuring = { $room } is being measured, so what it reads now may be temporary. Make the backup again when the measurement has ended.
-# { $sets } is a list of settings with their values.
-# { $sets } is a list of settings with their values.
 # A heading over the automatic rules you have now, which a restore replaces. The rule lines follow it.
 backup-detail-rules-now = Your rules now, which are replaced:
 # A heading over the automatic rules in the backup. The rule lines follow it.
 backup-detail-rules-from = Rules from the backup:
+# { $sets } is a list of settings with their values, from the profile you have now.
 backup-detail-sets-now = It has now: { $sets }.
+# { $sets } is a list of settings with their values, from the backup.
 backup-detail-sets = From the backup: { $sets }.
 backup-join-may-skip = A room is not joined to a room that is playing when you say yes, because joining would start sound there. It is named afterwards, with what to type to join it yourself.
 # { $command } is a command to type. Keep it exactly as it is.
@@ -3279,7 +3279,8 @@ window-restore-no = Cancel
 window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.
 window-restore-working = Putting the backup back. Please wait, it takes a few seconds.
 window-restore-blocks-measuring = A restore is running, so the measurement did not start. Wait until it ends, then try again.
-window-restore-rules-on = Automatic profiles are on. Turn them off first, wait until the sound is back, then put the backup back.
+# { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).
+window-restore-rules-on = Automatic profiles are on, or still putting the sound back. Switch them off in the automatic profiles section until it says "{ $off }", wait a few seconds for the sound to come back, then press Put back again.
 
 # Shown in the demo window where the favourites and the music servers would be.
 window-demo-no-music = Favourites and music servers are not in the demo. Your own speaker has them.

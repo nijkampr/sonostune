@@ -221,11 +221,7 @@ impl Step {
                 }
             }
             Step::Pins { to, .. } => msg!("backup-line-pins", rooms = if to.is_empty() { msg!("backup-none") } else { list_comma(to) }),
-            Step::Rules { to, old } => match (to.on != old.on, to.on) {
-                (false, _) => msg!("backup-line-rules", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
-                (true, true) => msg!("backup-line-rules-on", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
-                (true, false) => msg!("backup-line-rules-off", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
-            },
+            Step::Rules { to, old } => msg!("backup-line-rules", count = (to.rules.len() as i64), old = (old.rules.len() as i64)),
             Step::Join { name, lead_name, .. } => msg!("backup-line-join", room = name.as_str(), lead = lead_name.as_str()),
             Step::Leave { name, .. } => msg!("backup-line-leave", room = name.as_str()),
         }
@@ -279,6 +275,10 @@ pub struct Plan {
     rooms_in_backup: usize,
     /// Why nothing may be written: automatic profiles hold a value in a room of the plan.
     refused: Option<String>,
+    /// The indexes (in the rooms the plan was made with) of the rooms of the plan, checked again before writing.
+    rooms_here: Vec<usize>,
+    /// The backup had automatic profiles on and they are off now: the restore leaves the switch as it is.
+    rules_were_on: bool,
 }
 
 impl Plan {
@@ -313,6 +313,9 @@ impl Plan {
     pub fn text(&self) -> String {
         let mut lines: Vec<String> = Vec::new();
         lines.extend(self.refused.clone());
+        if self.rules_were_on && self.steps.iter().any(|s| matches!(s, Step::Rules { .. })) {
+            lines.push(msg!("backup-rules-were-on"));
+        }
         for step in &self.steps {
             lines.push(format!("  {}", step.words()));
             lines.extend(step.detail().into_iter().map(|d| format!("      {d}")));
@@ -398,15 +401,23 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
     // Automatic profiles that hold a value in a room are not in step with a restore: it would write over the rule's
     // value, and the rule's put-back would then write over the restore. The CLI can't see another process's loop, but it can
     // see the note the loop keeps while it holds a value.
-    for &(index, entry) in &here {
-        if let Ok(Some(note)) = store.load_note(&rooms[index].player().uuid) {
-            if matches!(note.job, Job::Auto { .. }) {
-                plan.refused = Some(msg!("backup-rules-running", room = clean_text(&entry.name)));
-                break;
-            }
-        }
-    }
+    plan.rooms_here = here.iter().map(|(i, _)| *i).collect();
+    plan.refused = rule_note_in(&plan.rooms_here, rooms, store);
     plan
+}
+
+/// The refusal when a rule holds a value in one of these rooms (by a note), else nothing.
+fn rule_note_in(here: &[usize], rooms: &[&dyn Speaker], store: &dyn Store) -> Option<String> {
+    here.iter().find_map(|&i| {
+        let sp = rooms.get(i)?;
+        match store.load_note(&sp.player().uuid) {
+            Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) => {
+                let name = Some(clean_text(&sp.player().room)).filter(|n| !n.is_empty()).unwrap_or_else(|| clean_text(&sp.player().uuid));
+                Some(msg!("backup-rules-running", room = name))
+            }
+            _ => None,
+        }
+    })
 }
 
 fn plan_alarms(plan: &mut Plan, b: &Backup, rooms: &[&dyn Speaker], here: &[(usize, &RoomEntry)], clock: &dyn AlarmClock) {
@@ -475,7 +486,10 @@ fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store) {
     if let Some(rules) = &b.rules {
         match store.load_auto() {
             Ok(old) => {
-                let to = rules.file();
+                let mut to = rules.file();
+                // the switch is not ours to turn: the rules are written, the switch stays as it is
+                plan.rules_were_on = to.on && !old.on;
+                to.on = old.on;
                 if to.to_text() != old.to_text() {
                     plan.steps.push(Step::Rules { to, old });
                 }
@@ -542,6 +556,8 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// The step that failed and what the speaker or the disk said.
     pub failed: Option<String>,
+    /// Things to say after a restore that worked.
+    pub notes: Vec<String>,
 }
 
 impl Report {
@@ -568,6 +584,9 @@ impl Report {
             }
         }
         lines.extend(self.skipped.iter().cloned());
+        if self.failed.is_none() {
+            lines.extend(self.notes.iter().cloned());
+        }
         if self.failed.is_some() {
             lines.push(msg!("backup-failed-next", command = "sonostune restore"));
         }
@@ -727,6 +746,11 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         report.failed = Some(why.to_string());
         return report;
     }
+    // a rule may have taken a room since the preview, in the time the person took to say yes
+    if let Some(why) = rule_note_in(&plan.rooms_here, rooms, store) {
+        report.failed = Some(why);
+        return report;
+    }
     let mut guard = Guard { log: Vec::new(), attempt: None, rooms, clock, store };
     // a room's sound read fresh before the first write to it (the preview may be minutes old): `undo` and the
     // put-back use it. A room that can't be read is put back to what the plan saw.
@@ -806,6 +830,9 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         }
     }
     report.written = std::mem::take(&mut guard.log).into_iter().map(|(said, _)| said).collect();
+    if plan.rules_were_on && plan.steps.iter().any(|s| matches!(s, Step::Rules { .. })) {
+        report.notes.push(msg!("backup-rules-were-on"));
+    }
     report
 }
 
@@ -919,7 +946,7 @@ mod tests {
         assert_eq!(store.load_pins().unwrap(), ["Kitchen"]);
         assert_eq!(store.load_profile("evening").unwrap().unwrap().len(), 2);
         let rules = store.load_auto().unwrap();
-        assert!(rules.on && rules.rules.len() == 1);
+        assert!(!rules.on && rules.rules.len() == 1, "the rules come back, the switch stays off");
         assert_eq!(k.changes(), ["join RINCON_L"]);
         // each room kept its sound from before for undo
         assert!(store.load_undo("RINCON_L").unwrap().is_some());
@@ -1479,16 +1506,44 @@ mod tests {
     }
 
     #[test]
-    fn turning_the_automatic_rules_on_is_said_in_the_preview() {
+    fn the_rules_are_written_but_the_automatic_switch_is_left_as_it_is_and_said() {
         let (b, _) = made();
         let (l, k, store) = wrecked();
-        store.save_auto(&AutoFile::from_text("switch off\ntv 22:00-07:00 late")).unwrap();
-        let p = plan(&b, &[&l, &k], &l, &store);
-        assert!(p.text().contains("switch automatic profiles on") && p.text().contains("by themselves"), "{}", p.text());
+        assert!(b.rules.as_ref().unwrap().on, "the backup had automatic profiles on");
+        store.save_auto(&AutoFile::from_text("switch off\nany 01:00-02:00 late")).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(p.text().contains("The backup had automatic profiles on") && p.text().contains("Turn them on yourself"), "{}", p.text());
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(report.is_ok() && report.text().contains("Turn them on yourself"), "{}", report.text());
+        let after = store.load_auto().unwrap();
+        assert!(!after.on, "the switch stays off");
+        assert!(after.to_text().contains("tv 22:00-07:00 late") && !after.to_text().contains("01:00-02:00"), "the rules are the backup's: {}", after.to_text());
+        // the switch was on already: nothing to say, and it stays on
         let store2 = MemStore::default();
-        store2.save_auto(&AutoFile::from_text("switch on\ntv 22:00-07:00 late")).unwrap();
-        let q = plan(&b, &[&l, &k], &l, &store2);
-        assert!(!q.text().contains("switch automatic profiles"), "{}", q.text());
+        store2.save_auto(&AutoFile::from_text("switch on\nany 01:00-02:00 late")).unwrap();
+        let q = plan(&b, &rooms, &l, &store2);
+        assert!(!q.text().contains("Turn them on yourself"), "{}", q.text());
+        assert!(apply_now(&q, &rooms, &l, &store2).is_ok() && store2.load_auto().unwrap().on);
+    }
+
+    #[test]
+    fn a_note_that_appears_between_the_plan_and_the_write_refuses_and_writes_nothing() {
+        use crate::domain::note::{Job, Note};
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let was = (l.state().sound(), k.state().sound());
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(p.can_apply() && p.refused().is_none());
+        // a rule takes the living room while the dialog is open
+        store
+            .save_note(&Note { room: "RINCON_L".into(), name: "Living room".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None } })
+            .unwrap();
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && report.text().contains("Automatic profiles have changed the sound of Living room"), "{}", report.text());
+        assert_eq!((l.state().sound(), k.state().sound()), was);
+        assert!(l.writes().is_empty() && k.writes().is_empty() && store.saved_profiles().is_empty() && store.load_pins().unwrap().is_empty());
     }
 
     #[test]
@@ -1558,6 +1613,6 @@ mod tests {
         let n = p.count();
         let report = apply_now(&p, &rooms, &l, &store);
         assert_eq!(report.written.len(), n);
-        assert_eq!(report.text(), format!("Done. Changes written: {n}."));
+        assert_eq!(report.text(), format!("Done. Changes written: {n}.\nThe backup had automatic profiles on. The switch is left as it is now. Turn them on yourself if you want them."));
     }
 }
