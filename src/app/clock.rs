@@ -117,11 +117,12 @@ fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: b
     if due.is_none() && held.is_none() && !has_note {
         return Outcome::Nothing;
     }
-    // what a failure is kept as: the start of a rule that was due, or the end of the profile we hold
-    let keep = |file: &mut ClockFile, why: Why| match (&due, &held) {
-        (Some(rule), _) => record(store, file, rule, minute, now, why, false),
-        (None, Some(h)) => record(store, file, &h.rule, minute, now, why, true),
-        (None, None) => None,
+    // what a failure is kept as: the start of a rule that was due, and the end of a profile we hold that is over
+    // (the end is kept once, with the time it was first noticed: the retries count from then)
+    let keep = |file: &mut ClockFile, why: Why| {
+        let start = due.as_ref().and_then(|rule| record(store, file, rule, minute, now, why, false));
+        let end = held.as_ref().filter(|_| over).and_then(|h| record(store, file, &h.rule, minute, now, why, true));
+        start.or(end)
     };
     let _lock = match store.lock_auto(&uuid) {
         Ok(LockOutcome::Got(lock)) => lock,
@@ -129,7 +130,11 @@ fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: b
             let warn = keep(&mut file, Why::Busy);
             return Outcome::Busy(said(msg!("clock-busy"), warn));
         }
-        Err(e) => return Outcome::Problem(e.to_string()),
+        Err(e) => {
+            // kept, so the phone's retries have a start and an end
+            let warn = keep(&mut file, Why::Busy);
+            return Outcome::Problem(said(e.to_string(), warn));
+        }
     };
     if sp.read().is_err() {
         let warn = keep(&mut file, Why::Away);
@@ -216,11 +221,10 @@ pub fn away(store: &dyn Store, minute: u16, now: u64) -> Outcome {
         Ok(f) => f,
         Err(e) => return Outcome::Problem(msg!("clock-cant-read", why = e.to_string())),
     };
-    let warn = match (clock::due(&rules, minute), file.holding.clone()) {
-        (Some(rule), _) => record(store, &mut file, rule, minute, now, Why::Away, false),
-        (None, Some(h)) => record(store, &mut file, &h.rule, minute, now, Why::Away, true),
-        (None, None) => None,
-    };
+    let start = clock::due(&rules, minute).and_then(|rule| record(store, &mut file, rule, minute, now, Why::Away, false));
+    let held = file.holding.clone().filter(|h| !in_charge(&rules, &h.rule, minute));
+    let end = held.and_then(|h| record(store, &mut file, &h.rule, minute, now, Why::Away, true));
+    let warn = start.or(end);
     Outcome::Away(said(msg!("clock-away"), warn))
 }
 
@@ -232,21 +236,18 @@ pub fn holds(store: &dyn Store, room: &str, minute: u16) -> bool {
     in_charge(&auto.rules, &h.rule, minute) && matches!(store.load_note(room), Ok(Some(_)))
 }
 
-/// Should the phone try again soon? True while a profile is held past its end (or its rule was taken out) and the
-/// speaker could not be reached, for [clock::RETRY_FOR] after the first time we noticed. The alarm then comes every
-/// quarter of an hour (ClockSchedule.java) and calls [apply_due], which puts back and ends it.
+/// Should the phone try again soon? True while a profile is held past its end (or its rule was taken out), its note
+/// is still there, and fewer than [clock::RETRY_FOR] seconds have gone since the end was first noticed not to have run.
+/// Only a look: nothing is written here. A try that fails keeps the first time (see [ClockFile::miss]), so it stops.
+/// The alarm then comes every quarter of an hour (ClockSchedule.java) and calls [apply_due], which puts back and ends it.
 pub fn retry_wanted(store: &dyn Store, minute: u16, now: u64) -> bool {
-    let (Ok(mut file), Ok(auto)) = (store.load_clock(), store.load_auto()) else { return false };
+    let (Ok(file), Ok(auto)) = (store.load_clock(), store.load_auto()) else { return false };
     let Some(h) = file.holding.clone() else { return false };
     if in_charge(&auto.rules, &h.rule, minute) || !matches!(store.load_note(&h.room), Ok(Some(_))) {
         return false;
     }
-    // the first look at a profile that is over starts the clock, even when nobody reached the speaker yet
-    if !file.missed.iter().any(|m| m.end) && record(store, &mut file, &h.rule, minute, now, Why::Away, true).is_some() {
-        return false;
-    }
-    file.forget_old(now);
-    file.missed.iter().any(|m| m.end && now.saturating_sub(m.at) <= clock::RETRY_FOR)
+    // no end noticed yet: one try is due, and it keeps the time if it fails
+    file.end_noticed(&h.rule).is_none_or(|first| now.saturating_sub(first) <= clock::RETRY_FOR)
 }
 
 /// A rule that did not run, for the window to show.
@@ -460,6 +461,20 @@ mod tests {
         assert!(retry_wanted(&store, at(23, 15), T + 7200 + 900));
         assert!(retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR));
         assert!(!retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR + 60), "and then it stops");
+        // every try that fails keeps the first time: the four hours never start over
+        let mut t = T + 7200;
+        let mut tries = 0;
+        while retry_wanted(&store, at(23, 15), t) {
+            t += 900;
+            tries += 1;
+            assert!(tries < 100, "the retries never stopped");
+            assert!(matches!(apply_due(&sp, &store, at(23, 15), t), Outcome::Away(_)));
+            let kept = store.load_clock().unwrap().missed;
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].at, T + 7200, "the first time stays");
+        }
+        assert_eq!(tries, (clock::RETRY_FOR / 900) as usize + 1, "a quarter of an hour apart, for four hours");
+        assert!(retry_wanted(&store, at(23, 15), T + 7200), "a look changes nothing");
         assert_eq!(sp.writes().len(), writes, "nothing was written while out of reach");
         // back in reach: the next try puts the sound back and ends the retries
         sp.fail_reads(false);

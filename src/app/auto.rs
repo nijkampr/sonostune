@@ -1545,6 +1545,37 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_alarm_does_not_put_back_a_live_loops_or_a_live_measurements_switch() {
+        use crate::app::clock::{apply_due, Outcome};
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let first = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| first.switched());
+        let uuid = sp.player().uuid.clone();
+        assert!(store.note_text(&uuid).is_some(), "the loop keeps its note while it holds the sound");
+        // no clock rule is due and none is held, but there is a note: the loop has the room, so the alarm leaves it alone
+        let out = apply_due(&*sp, &*store, 12 * 60, recover::unix_now());
+        assert!(matches!(out, Outcome::Busy(_)), "{out:?}");
+        assert_eq!(sp.state().sub, 5, "the loop's profile is still on");
+        assert!(store.note_text(&uuid).is_some());
+        drop(first);
+        assert_eq!(sp.state().sub, 4);
+        // a measurement holds the room by the same lock for as long as its note lives
+        let _measuring = measure_guard(&*store, &uuid, "Fake Room").unwrap();
+        store.put_note_text(&uuid, &store_note_text());
+        let out = apply_due(&*sp, &*store, 12 * 60, recover::unix_now());
+        assert!(matches!(out, Outcome::Busy(_)), "{out:?}");
+        assert!(store.note_text(&uuid).is_some(), "left alone");
+    }
+
+    /// An auto note as a run that is still going would have written it.
+    fn store_note_text() -> String {
+        use crate::domain::note::{Job, Note};
+        Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![] } }.to_text()
+    }
+
+    #[test]
     fn the_room_lock_is_let_go_of_when_the_loop_ends() {
         let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
         with_rules(&store, &[]);

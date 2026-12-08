@@ -94,12 +94,38 @@ pub struct ClockFile {
 const HEADER: &str = "# sonostune: what the clock rules on the phone did. Written by the app, not for editing.\n";
 
 impl ClockFile {
-    /// A new miss replaces an older one for the same rule and minute, and the list never grows past [MAX_MISSED].
+    /// Keep a miss.
+    ///
+    /// * A start that did not run replaces an older one for the same rule and minute.
+    /// * An end that could not run is kept once per rule, with the time it was first noticed. A later failure never
+    ///   refreshes it: the phone's retries (RETRY_FOR) count from that first time, so they stop.
+    /// * Starts and ends have a limit of [MAX_MISSED] each, so one never pushes the other out.
     pub fn miss(&mut self, miss: Miss) {
-        self.missed.retain(|m| !(m.minute == miss.minute && m.rule == miss.rule && m.end == miss.end));
+        if miss.end {
+            if self.missed.iter().any(|m| m.end && m.rule == miss.rule) {
+                return;
+            }
+        } else {
+            self.missed.retain(|m| m.end || !(m.minute == miss.minute && m.rule == miss.rule));
+        }
+        let end = miss.end;
         self.missed.push(miss);
-        let extra = self.missed.len().saturating_sub(MAX_MISSED);
-        self.missed.drain(..extra);
+        let same = self.missed.iter().filter(|m| m.end == end).count();
+        let mut extra = same.saturating_sub(MAX_MISSED);
+        // the oldest of its own kind goes
+        self.missed.retain(|m| {
+            if m.end == end && extra > 0 {
+                extra -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    /// When the end of this rule was first noticed not to have run, if it did not.
+    pub fn end_noticed(&self, rule: &Rule) -> Option<u64> {
+        self.missed.iter().find(|m| m.end && m.rule == *rule).map(|m| m.at)
     }
 
     /// Drop what is too old to matter (or dated in the future).
@@ -143,9 +169,7 @@ impl ClockFile {
                         _ => continue,
                     };
                     if let Some(rule) = Rule::parse(rule).ok().filter(is_clock).filter(|_| minute < 24 * 60) {
-                        if f.missed.len() < MAX_MISSED {
-                            f.missed.push(Miss { at, minute, rule, why, end });
-                        }
+                        f.miss(Miss { at, minute, rule, why, end });
                     }
                 }
                 _ => {}
@@ -227,6 +251,30 @@ missed 5 1260 later start any 21:00-23:00 late\nmissed 5 1260 away start any lat
         assert_eq!((f.missed[0].at, f.missed[0].why), (6, Why::Busy));
         assert_eq!(ClockFile::from_text(""), ClockFile::default());
         assert_eq!(ClockFile::from_text("\0\0\u{1}garbage \u{202e}"), ClockFile::default());
+    }
+
+    #[test]
+    fn an_end_is_kept_once_per_rule_with_its_first_time_and_has_a_limit_of_its_own() {
+        let r = rule("any 21:00-23:00 late");
+        let mut f = ClockFile::default();
+        f.miss(Miss { at: 100, minute: at(23, 0), rule: r.clone(), why: Why::Away, end: true });
+        f.miss(Miss { at: 200, minute: at(23, 15), rule: r.clone(), why: Why::Busy, end: true });
+        f.miss(Miss { at: 300, minute: at(23, 30), rule: r.clone(), why: Why::Away, end: true });
+        assert_eq!(f.missed.len(), 1);
+        assert_eq!((f.missed[0].at, f.missed[0].why), (100, Why::Away), "never refreshed");
+        assert_eq!(f.end_noticed(&r), Some(100));
+        assert_eq!(f.end_noticed(&rule("any 07:00-08:00 film")), None);
+        // starts fill their own list and do not push the end out, nor the other way round
+        for n in 0..(MAX_MISSED as u64 + 3) {
+            f.miss(Miss { at: 1_000 + n, minute: n as u16, rule: rule("any 07:00-08:00 film"), why: Why::Away, end: false });
+        }
+        assert_eq!(f.missed.iter().filter(|m| !m.end).count(), MAX_MISSED);
+        assert_eq!(f.end_noticed(&r), Some(100), "the end is still there");
+        for n in 0..(MAX_MISSED as u16 + 3) {
+            f.miss(Miss { at: 5_000 + n as u64, minute: n, rule: rule(&format!("any 0{}:00-0{}:30 film", n % 9 + 1, n % 9 + 1)), why: Why::Away, end: true });
+        }
+        assert!(f.missed.iter().filter(|m| m.end).count() <= MAX_MISSED);
+        assert_eq!(f.missed.iter().filter(|m| !m.end).count(), MAX_MISSED, "the starts are still there");
     }
 
     #[test]
