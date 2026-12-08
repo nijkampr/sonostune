@@ -3796,3 +3796,47 @@ seats-different-mic = These seats were not measured with the same microphone, so
 # Said when the seats were measured with different speaker software.
 seats-different-software = These seats were measured with different speaker software, so a difference between them may come from an update and not from the seat. Measure the seats again to be sure.
 seats-no-bands = These seats have no bands in common, so there is nothing to compare. Measure the seats again with the same settings.
+
+# Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
+# { $length } and { $time } are times, made by the sleep-left messages.
+sleep-fade-too-long = The fade ({ $length }) has to be shorter than the sleep timer ({ $time }). Use a shorter fade, or a longer timer.
+# { $room } is a room name. { $length } and { $start } are times, made by the sleep-left messages.
+sleep-fade-plan = The volume on { $room } fades down over the last { $length }, starting in { $start }. Keep sonostune open until then. If it is closed, the sleep timer still stops the music, but without the fade.
+# { $room } is a room name. { $command } is a command, shown as it is.
+sleep-fade-stopped-waiting = Stopped waiting. The volume on { $room } was not changed and there will be no fade. The sleep timer still stops the music when it ends. To cancel the timer, run: { $command }
+# { $room } is a room name.
+sleep-fade-timer-gone = The sleep timer on { $room } was cancelled, so there is no fade. The volume was not changed.
+# { $room } is a room name.
+sleep-fade-timer-changed = The sleep timer on { $room } was changed while sonostune waited, so there is no fade. The timer as it is now still applies, and the volume was not changed.
+# { $room } is a room name.
+sleep-fade-nothing-playing = Nothing is playing on { $room }, so there is no fade. The volume was not changed. The sleep timer is still set.
+# { $room } is a room name. { $why } is the reason, a whole sentence.
+sleep-fade-not-run = The fade on { $room } did not start, so the volume was not changed. The sleep timer still stops the music, but without the fade. { $why }
+# { $room } is a room name.
+sleep-fade-timer-still = The sleep timer on { $room } is still set and stops the music when it ends.
+# Said when --fade is used without a time to fade over. { $command } is a command, shown as it is.
+cli-sleep-fade-needs-time = A fade goes with a sleep time. Give the time first, for example: { $command }
+# { $command } is a command, shown as it is.
+soft-nowhere-to-keep = Sonostune has no settings folder to keep soft alarms in, so it can't make one. Make sure sonostune may write to its settings folder, then try again. To see where it is, run: { $command }
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-soft-cant-read = can't read { $file } ({ $why }). Soft alarms are not brought up until that is fixed. Delete that file and make the soft alarms again.
+# { $least } is a volume (a number). { $room } is a room name.
+soft-volume-low = A soft alarm needs a volume of { $least } or more, so it has somewhere to climb to. A volume ceiling on { $room } counts too. Pick a louder volume with --volume, or lift the ceiling.
+# { $start } is a volume (a number).
+soft-no-number = The speaker did not say which number the alarm got, so sonostune can't bring it up from quiet. It rings at volume { $start }. Set its volume in the Sonos app.
+# { $why } is the reason from the computer.
+soft-not-kept = The alarm was not made, because sonostune couldn't keep the soft alarm ({ $why }). Make sure sonostune may write to its settings folder, then try again.
+# { $why } is the reason from the computer. { $id } is the number of an alarm. { $command } is a command, shown as it is.
+soft-not-kept-alarm-stays = Sonostune couldn't keep the soft alarm ({ $why }), and the alarm it made (number { $id }) could not be taken away again. It rings at the quietest volume. To remove it, run: { $command }
+# { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
+soft-capped = { $room } has a volume ceiling of { $level }, so the alarm climbs to { $level } and not to { $asked }.
+# { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
+soft-added = It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is running. Keep this open on a computer that stays on: { $command }. Without it the alarm rings quietly, at volume { $start }, and may not wake you.
+# { $why } is the reason from the computer.
+soft-log-cant-read = Couldn't read the soft alarms, so none was brought up ({ $why }).
+# { $room } is a room name. { $why } is the reason, a whole sentence.
+soft-log-not-run = A soft alarm started in { $room }, but it was not brought up. { $why }
+# { $room } is a room name.
+cli-soft-header = Watching { $room } for soft alarms. Leave sonostune open. When an alarm starts, the volume climbs to the one you chose. Press Ctrl-C to stop.
+# { $room } is a room name. { $command } is a command, shown as it is.
+cli-soft-none = No soft alarm is set up in { $room }. Make one with: { $command }

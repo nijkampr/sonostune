@@ -1427,6 +1427,11 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
+    soft: Mutex<Vec<crate::domain::soft::Soft>>,
+    /// Reading the soft alarms fails while this is set.
+    pub fail_soft_loads: AtomicBool,
+    /// Keeping the soft alarms fails while this is set (no settings folder).
+    pub fail_soft_saves: AtomicBool,
     ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
@@ -1701,6 +1706,19 @@ impl Store for MemStore {
     }
     fn clear_history(&self) -> R<usize> {
         Ok(std::mem::take(&mut *self.history.lock().unwrap()).len())
+    }
+    fn load_soft(&self) -> R<Vec<crate::domain::soft::Soft>> {
+        if self.fail_soft_loads.load(Ordering::SeqCst) {
+            return Err("the soft alarms can't be read".into());
+        }
+        Ok(self.soft.lock().unwrap().clone())
+    }
+    fn save_soft(&self, list: &[crate::domain::soft::Soft]) -> R<()> {
+        if self.fail_soft_saves.load(Ordering::SeqCst) {
+            return Err("the soft alarms can't be kept".into());
+        }
+        *self.soft.lock().unwrap() = list.to_vec();
+        Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {
         *self.key_limit.lock().unwrap()

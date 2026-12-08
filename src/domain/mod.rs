@@ -27,6 +27,7 @@ pub mod rooms;
 pub mod setting;
 pub mod share;
 pub mod sleep;
+pub mod soft;
 pub mod state;
 pub mod strip;
 pub mod tracklist;

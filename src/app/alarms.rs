@@ -128,11 +128,17 @@ pub fn pick_to_add(shown: &[String], pick: Option<usize>) -> Result<Option<(usiz
 /// Make an alarm in this room that plays `program` (the Sonos chime when there is none), and say what was made.
 /// The name of the music is said, never its description.
 pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>) -> R<String> {
+    Ok(make(ac, me, time, days, volume, program)?.0.join(" "))
+}
+
+/// `add`, in the sentences it says and the number the speaker gave the alarm (empty when it gave none).
+pub(super) fn make(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>) -> R<(Vec<String>, String)> {
     let mut alarm = Alarm::new(time, days, &me.uuid, volume);
     if let Some(p) = program {
         alarm = alarm.with_program(p);
     }
     alarm.id = ac.create(&alarm).map_err(|e| next_step(e))?;
+    let id = alarm.id.clone();
     let row = Row { alarm, room: Some(clean_text(&me.room)) };
     let plays = match program {
         Some(p) if !p.title.is_empty() => p.title.clone(),
@@ -148,7 +154,7 @@ pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence,
     if *days == Recurrence::Once {
         said.push(msg!("alarm-once-hint"));
     }
-    Ok(said.join(" "))
+    Ok((said, id))
 }
 
 /// `add`, with the alarm's own volume held under the room's volume ceiling when it has one, and a word about it. A
