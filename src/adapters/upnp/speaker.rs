@@ -538,6 +538,10 @@ impl Speaker for UpnpSpeaker {
         Ok(rooms_in(&topology(&self.player.address)?))
     }
 
+    fn identify(&self, address: &str) -> R<String> {
+        Ok(super::discovery::describe(address)?.uuid)
+    }
+
     fn join(&self, coordinator_uuid: &str) -> R<()> {
         let r = self.set_media(&Media { uri: format!("x-rincon:{coordinator_uuid}"), meta: String::new() });
         self.forget_layout();

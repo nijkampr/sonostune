@@ -6,13 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::ports::{CurveStore, MediaHost, Microphone, Speaker};
+use super::ports::{CurveStore, MediaHost, Microphone, Speaker, Store};
+use super::recover::{self, Recovery};
 use super::regroup;
 use super::retry::retry;
 use crate::domain::measurement::{
     analyze, measurement_volume, needs_play, noise_seconds, offset_of, pink, restore_target, rms_db, wav_bytes, Curve,
     Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS, WAV_SR,
 };
+use crate::domain::note::{Job, Layout, Measure, Note};
 use crate::domain::now::clean_text;
 use crate::domain::player::source_label;
 use crate::domain::{Family, Setting, State, Trueplay, Value};
@@ -129,18 +131,29 @@ pub fn preflight(st: &State, room: &str, force: bool, ungroup: bool) -> Result<(
     Ok(())
 }
 
+/// What a measurement keeps: the measurements, and the note that lets the next start put the speaker back.
+pub trait MeasureStore: CurveStore + Store {}
+impl<T: CurveStore + Store> MeasureStore for T {}
+
 /// Run the whole measurement and save the result. `open_mic` is called once
-/// the checks have passed.
+/// the checks have passed. The caller holds the room's lock.
 pub fn measure(
     sp: &dyn Speaker,
     host: &dyn MediaHost,
-    store: &dyn CurveStore,
+    store: &dyn MeasureStore,
     open_mic: &mut dyn FnMut() -> R<Box<dyn Microphone>>,
     o: &Opts,
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
 ) -> R<Curve> {
     check_opts(o)?;
+    let notes: &dyn Store = store;
+    // a note from a run that died comes first: its speaker is put back before we look at it again
+    match recover::recover_locked(sp, notes) {
+        Recovery::Nothing | Recovery::Done(None) => {}
+        Recovery::Done(Some(said)) => log(&said),
+        Recovery::Pending(said) => return Err(format!("{said} Sort that out first, then measure again.").into()),
+    }
     let before = sp.read()?;
     let room = &sp.player().room;
     preflight(&before, room, o.force, o.ungroup).map_err(|b| b.why)?;
@@ -155,6 +168,32 @@ pub fn measure(
             return Err(format!("Couldn't check whether {room} is grouped with other rooms. Check the network, then try again.").into());
         }
     };
+    // Written before the first change, taken away once everything is back. If this process is killed in
+    // between, the next start puts back what it finds still ours.
+    let uuid = sp.player().uuid.clone();
+    let ours = host.url_prefix(&sp.player().address);
+    let fallback = if before.caps.tv { sp.player().tv_uri() } else { sp.player().queue_uri() };
+    let mut note = Note {
+        room: uuid.clone(),
+        name: clean_text(room),
+        since: recover::unix_now(),
+        job: Job::Measure(Box::new(Measure {
+            volume: before.volume,
+            set_volume: measurement_volume(o.vol, before.volume),
+            trueplay: before.trueplay == Trueplay::On,
+            media: None,
+            fallback: fallback.clone(),
+            ours: ours.clone(),
+            group: layout.clone(),
+        })),
+    };
+    let kept = match notes.save_note(&note) {
+        Ok(()) => true,
+        Err(e) => {
+            log(&recover::no_note(&e.to_string()));
+            false
+        }
+    };
     // Out of the group first, so the noise plays in this room only. Whatever goes wrong from here on,
     // the group is put back after everything else, so the volume and Trueplay go back on the right player.
     if let Some(l) = &layout {
@@ -164,13 +203,21 @@ pub fn measure(
         if let Err(e) = left {
             // it may have left after all: look, and put it back if so. Nothing else was touched.
             let now = match put_group_back(sp, l) {
-                Ok(_) => format!("{room} is in its group."),
+                Ok(_) => {
+                    let _ = notes.clear_note(&uuid);
+                    format!("{room} is in its group.")
+                }
                 Err(by_hand) => by_hand,
             };
             return Err(format!("{e} {now}").into());
         }
     }
     let prev = sp.media().ok();
+    // the source is read after the room left its group, so it joins the note only now
+    if let (true, Job::Measure(m)) = (kept, &mut note.job) {
+        m.media = prev.clone();
+        let _ = notes.save_note(&note);
+    }
 
     // whatever happens inside, including a bug that panics, we get here and
     // put the speaker back
@@ -183,8 +230,6 @@ pub fn measure(
     let _ = sp.stop();
     let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
     let _ = retry(|| sp.write(Setting::Trueplay, Value::On(before.trueplay == Trueplay::On)));
-    let ours = host.url_prefix(&sp.player().address);
-    let fallback = if before.caps.tv { sp.player().tv_uri() } else { sp.player().queue_uri() };
     let target = restore_target(prev, ours.as_deref(), fallback);
     let set = retry(|| sp.set_media(&target));
     if set.is_ok() && needs_play(&target.uri) {
@@ -236,7 +281,12 @@ pub fn measure(
         Some(Err(by_hand)) => Some(by_hand),
         _ => None,
     };
+    // everything is back: the note goes now, before anything below can return early. Otherwise it stays,
+    // and the next start tries again with what still looks like ours.
     if problems.is_empty() && by_hand.is_none() {
+        if let Err(e) = notes.clear_note(&uuid) {
+            log(&format!("Couldn't remove the note about this measurement ({e}). It is looked at again at the next start, and finds nothing to put back."));
+        }
         let mut c = res?;
         c.file = Some(store.save_curve(&c)?);
         return Ok(c);
@@ -258,7 +308,7 @@ pub fn measure(
 }
 
 /// The group put back, with a crash in the joining counted as a failure that still says what to do by hand.
-fn put_group_back(sp: &dyn Speaker, l: &regroup::Layout) -> Result<String, String> {
+pub(super) fn put_group_back(sp: &dyn Speaker, l: &Layout) -> Result<String, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| regroup::put_back(sp, l)))
         .unwrap_or_else(|_| Err(regroup::join_again(sp, l)))
 }
@@ -658,7 +708,13 @@ mod tests {
     // ---- measuring a grouped room with --ungroup
 
     fn p(room: &str, uuid: &str) -> crate::domain::Player {
-        crate::domain::Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }
+        let address = match uuid {
+            "RINCON_K" => "192.0.2.20",
+            "RINCON_O" => "192.0.2.21",
+            ME => "192.0.2.49",
+            _ => "192.0.2.9",
+        };
+        crate::domain::Player { address: address.into(), uuid: uuid.into(), room: room.into() }
     }
 
     const ME: &str = "RINCON_FAKE01400";
@@ -674,6 +730,9 @@ mod tests {
         sp.set_coordinator(ME, "RINCON_K");
         sp.set_coordinator("RINCON_O", "RINCON_K");
         sp.will_group_with(&["Kitchen", "Office"]);
+        // the devices at the addresses in the layout are still those rooms
+        sp.knows("192.0.2.20", "RINCON_K");
+        sp.knows("192.0.2.21", "RINCON_O");
         sp
     }
 
@@ -1074,4 +1133,344 @@ mod tests {
             assert!(text.to_lowercase().contains("again") || text.contains("Measure again"), "{text}");
         }
     }
+
+    // ---- a run that is killed: the note, and the next start
+
+    /// What a run that is killed in its first pass leaves behind: the note it kept, and the speaker as it stood.
+    struct Died {
+        note: String,
+        state: crate::domain::State,
+        media: crate::domain::Media,
+    }
+
+    /// Run a whole measurement and copy what a kill in the first pass would have left behind.
+    fn die_in_first_pass(sp: &FakeSpeaker, o: &Opts) -> Died {
+        let (host, store) = (FakeHost::default(), MemStore::default());
+        let mut died = None;
+        let mut mic = mic;
+        let _ = measure(sp, &host, &store, &mut mic, o, &AtomicBool::new(false), &mut |l| {
+            if l.starts_with("pass 1/") && died.is_none() {
+                died = Some(Died { note: store.note_text(ME).expect("a note while measuring"), state: sp.state(), media: sp.media().unwrap() });
+            }
+        });
+        assert_eq!(store.note_count(), 0, "a run that ends by itself leaves no note");
+        died.expect("it reached the first pass")
+    }
+
+    /// \`base\` as the killed run left it, with its note in a fresh store.
+    fn left_behind(d: &Died, base: FakeSpeaker) -> (FakeSpeaker, MemStore) {
+        base.edit(|s| {
+            s.volume = d.state.volume;
+            s.trueplay = d.state.trueplay;
+        });
+        base.set_media(&d.media).unwrap();
+        let store = MemStore::default();
+        store.put_note_text(ME, &d.note);
+        (base, store)
+    }
+
+    fn tuned_off(volume: i64) -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.volume = volume;
+            s.trueplay = Trueplay::Off;
+            s.format = AudioFormat(0);
+            s.transport = "STOPPED".into();
+        });
+        sp
+    }
+
+    fn said(r: Recovery) -> String {
+        match r {
+            Recovery::Done(Some(m)) => m,
+            other => panic!("expected a message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_normal_run_leaves_no_note_whichever_way_it_ends() {
+        for way in ["finished", "stopped", "failed", "crashed"] {
+            let sp = tuned_off(60);
+            let host = FakeHost { fail: way == "failed", ..FakeHost::default() };
+            let store = MemStore::default();
+            let cancel = AtomicBool::new(false);
+            let mut boom = || -> R<Box<dyn Microphone>> { panic!("a bug") };
+            let mut quiet = mic;
+            let m: &mut dyn FnMut() -> R<Box<dyn Microphone>> = if way == "crashed" { &mut boom } else { &mut quiet };
+            let _ = measure(&sp, &host, &store, m, &quick(), &cancel, &mut |l| {
+                if way == "stopped" && l.starts_with("pass 1/") {
+                    assert_eq!(store.note_count(), 1, "the note is there while the speaker is changed");
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            });
+            assert_eq!(store.note_count(), 0, "{way}");
+            assert_eq!((sp.state().volume, sp.state().trueplay), (60, Trueplay::Off), "{way}");
+        }
+    }
+
+    #[test]
+    fn a_run_killed_in_its_first_pass_is_put_back_at_the_next_start() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        assert_ne!(d.state.volume, 60, "it was at the measurement volume when it died");
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        assert_ne!(dead.media().unwrap().uri, dead.player().tv_uri(), "still on the noise");
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("Last time the measurement of Fake Room ended") && m.contains("volume 60") && m.contains("Trueplay off"), "{m}");
+        let st = dead.state();
+        assert_eq!((st.volume, st.trueplay), (60, Trueplay::Off));
+        assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri(), "back on the TV input");
+        assert_eq!(store.note_count(), 0);
+        assert_eq!(recover::recover_locked(&dead, &store), Recovery::Nothing, "and once is enough");
+    }
+
+    #[test]
+    fn a_run_killed_between_two_of_its_own_restore_steps_finishes_the_job() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        // the volume was put back, then the process ended: Trueplay and the source were not
+        dead.edit(|s| s.volume = 60);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(!m.contains("volume") && m.contains("Trueplay off") && m.contains("the source"), "{m}");
+        assert_eq!((dead.state().volume, dead.state().trueplay), (60, Trueplay::Off));
+        assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_run_killed_after_everything_was_back_says_nothing_and_removes_the_note() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, tuned_off(60));
+        dead.edit(|s| {
+            s.volume = 60;
+            s.trueplay = Trueplay::Off;
+        });
+        let tv = dead.player().tv_uri();
+        dead.set_media(&crate::domain::Media { uri: tv, meta: String::new() }).unwrap();
+        assert_eq!(recover::recover_locked(&dead, &store), Recovery::Done(None));
+        assert!(dead.writes().is_empty());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_note_that_no_longer_matches_the_speaker_changes_nothing_and_says_so() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        // since then: someone turned it up, switched Trueplay and played Spotify
+        dead.edit(|s| {
+            s.volume = 55;
+            s.trueplay = Trueplay::On;
+        });
+        dead.set_media(&crate::domain::Media { uri: "x-sonos-spotify:track".into(), meta: String::new() }).unwrap();
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("Left alone") && m.contains("the volume is 55") && m.contains("Trueplay is on"), "{m}");
+        assert!(!m.contains("Put back"), "{m}");
+        assert!(dead.writes().is_empty(), "nothing was written");
+        assert_eq!(dead.media().unwrap().uri, "x-sonos-spotify:track");
+        assert_eq!(store.note_count(), 0, "the note is done with");
+    }
+
+    #[test]
+    fn the_volume_is_left_alone_when_only_it_changed() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.edit(|s| s.volume = 55);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("the volume is 55") && m.contains("Trueplay off") && m.contains("the source"), "still on our noise: {m}");
+        assert_eq!(dead.state().volume, 55);
+        assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
+    }
+
+    #[test]
+    fn a_stale_note_is_dealt_with_before_a_new_measurement_starts() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        let mut lines = Vec::new();
+        let mut m = mic;
+        measure(&dead, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(lines[0].starts_with("Last time the measurement of Fake Room ended"), "{lines:?}");
+        // the new run measured from the restored sound: volume 60, Trueplay off
+        assert_eq!((dead.state().volume, dead.state().trueplay), (60, Trueplay::Off));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn nothing_new_starts_while_the_old_note_cannot_be_dealt_with() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        dead.fail_reads(true);
+        let e = measure(&dead, &FakeHost::default(), &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("couldn't reach the speaker to put things back") && e.ends_with("Sort that out first, then measure again."), "{e}");
+        assert!(dead.writes().is_empty());
+        assert_eq!(store.note_text(ME).as_deref(), Some(d.note.as_str()), "the note is still there, untouched");
+    }
+
+    #[test]
+    fn a_broken_note_is_reported_and_removed_and_a_measurement_goes_on() {
+        let sp = tuned_off(60);
+        for (what, text) in [("garbage", "hello".to_string()), ("empty", String::new()), ("too big", "x".repeat(crate::domain::note::MAX_NOTE as usize + 1))] {
+            let store = MemStore::default();
+            store.put_note_text(ME, &text);
+            let m = said(recover::recover_locked(&sp, &store));
+            assert!(m.contains("couldn't be used") && m.contains("We removed it and changed nothing") && m.contains("Sonos app"), "{what}: {m}");
+            assert_eq!(store.note_count(), 0, "{what}");
+        }
+        assert!(sp.writes().is_empty());
+        // a note that is for another room is just as broken
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let store = MemStore::default();
+        store.put_note_text(ME, &d.note.replace(ME, "RINCON_SOMEONE_ELSE"));
+        assert!(said(recover::recover_locked(&sp, &store)).contains("another room"));
+        assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn without_a_place_for_notes_the_run_goes_on_and_says_so() {
+        let (sp, store) = (tuned_off(60), MemStore::default());
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        let mut lines = Vec::new();
+        let mut m = mic;
+        measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(lines.iter().any(|l| l.starts_with("Couldn't keep a note of what the speaker had")), "{lines:?}");
+        assert_eq!((sp.state().volume, sp.state().trueplay), (60, Trueplay::Off));
+    }
+
+    #[test]
+    fn a_grouped_room_killed_while_alone_gets_its_group_back() {
+        let d = die_in_first_pass(&follower(), &ungrouping());
+        assert!(d.state.grouped_with.is_empty(), "it was alone when it died");
+        let base = follower();
+        base.leave().unwrap();
+        let (dead, store) = left_behind(&d, base);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("group back, Fake Room plays with Kitchen"), "{m}");
+        assert_eq!(dead.changes(), ["leave", "join RINCON_K"]);
+        assert_eq!(dead.grouped_with().unwrap(), names(&["Kitchen", "Office"]));
+        assert_eq!((dead.state().volume, dead.joined_at()), (60, vec![(60, Trueplay::On)]), "the group comes back last");
+        assert_eq!(store.note_count(), 0);
+
+        // a room that led its group: its rooms join it again
+        let d = die_in_first_pass(&leader(), &ungrouping());
+        let base = leader();
+        base.leave().unwrap();
+        let (dead, store) = left_behind(&d, base);
+        assert!(said(recover::recover_locked(&dead, &store)).contains("play with Fake Room"));
+        for member in ["RINCON_K", "RINCON_O"] {
+            assert_eq!(dead.coordinator_of(member).unwrap(), ME, "{member}");
+        }
+    }
+
+    #[test]
+    fn a_room_that_was_grouped_elsewhere_since_is_not_pulled_back() {
+        let d = die_in_first_pass(&follower(), &ungrouping());
+        let base = follower();
+        base.leave().unwrap();
+        let (dead, store) = left_behind(&d, base);
+        dead.edit(|s| s.grouped_with = names(&["Bedroom"]));
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("Left alone") && m.contains("the room is grouped with Bedroom now"), "{m}");
+        assert_eq!(dead.changes(), ["leave"], "no join");
+    }
+
+    #[test]
+    fn a_group_that_would_not_come_back_keeps_the_note_for_the_next_start() {
+        let (sp, host) = (follower(), FakeHost::default());
+        sp.fail_join(true);
+        let (r, _, store) = run_grouped(&sp, &host, &mut mic, false);
+        assert!(r.is_err());
+        assert_eq!(store.note_count(), 1, "something is not back, so the note stays");
+        // the next start, with the speaker answering again
+        sp.fail_join(false);
+        let m = said(recover::recover_locked(&sp, &store));
+        assert!(m.contains("group back"), "{m}");
+        assert_eq!(sp.coordinator_of(ME).unwrap(), "RINCON_K");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_room_that_cant_leave_its_group_leaves_no_note_either() {
+        let (sp, host) = (follower(), FakeHost::default());
+        sp.fail_group_change(true);
+        let (r, _, store) = run_grouped(&sp, &host, &mut mic, false);
+        assert!(r.is_err());
+        assert_eq!(store.note_count(), 0);
+    }
+
+
+    /// The note a run left, written some time ago.
+    fn note_from(secs_ago: u64, text: &str) -> String {
+        let n = crate::domain::note::Note::from_text(text).unwrap();
+        crate::domain::note::Note { since: recover::unix_now() - secs_ago, ..n }.to_text()
+    }
+
+    #[test]
+    fn a_group_is_only_put_back_from_a_note_less_than_an_hour_old() {
+        let d = die_in_first_pass(&follower(), &ungrouping());
+        for (ago, back) in [(0, true), (crate::domain::note::GROUP_FRESH - 60, true), (crate::domain::note::GROUP_FRESH + 60, false)] {
+            let base = follower();
+            base.leave().unwrap();
+            let (dead, store) = left_behind(&d, base);
+            store.put_note_text(ME, &note_from(ago, &d.note));
+            let m = said(recover::recover_locked(&dead, &store));
+            assert_eq!(dead.changes() == ["leave", "join RINCON_K"], back, "{ago} s old: {m}");
+            // the volume and the rest still go back from an old enough note: only the group waits for a person
+            assert_eq!(dead.state().volume, 60, "{ago}: {m}");
+            assert_eq!(m.contains("too old to rejoin"), !back, "{m}");
+            assert_eq!(store.note_count(), 0);
+        }
+    }
+
+    #[test]
+    fn a_measurement_note_older_than_a_day_changes_nothing() {
+        let d = die_in_first_pass(&tuned_off(60), &quick());
+        let (dead, store) = left_behind(&d, FakeSpeaker::new());
+        store.put_note_text(ME, &note_from(crate::domain::note::STALE_AFTER + 60, &d.note));
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("too long ago") && m.contains("the volume was 60"), "{m}");
+        assert!(dead.writes().is_empty() && dead.changes().is_empty());
+        assert_ne!(dead.media().unwrap().uri, dead.player().tv_uri(), "still where it was left");
+        assert_eq!(store.note_count(), 0);
+    }
+
+
+    /// A follower killed while alone, with \`tweak\` done to what answers at the old addresses.
+    fn dead_follower(d: &Died, tweak: impl FnOnce(&FakeSpeaker)) -> (FakeSpeaker, MemStore) {
+        let base = follower();
+        base.leave().unwrap();
+        tweak(&base);
+        left_behind(d, base)
+    }
+
+    #[test]
+    fn a_group_is_only_rejoined_when_the_device_at_the_old_address_is_still_that_room() {
+        let d = die_in_first_pass(&follower(), &ungrouping());
+        // another device has that address now
+        let (dead, store) = dead_follower(&d, |s| s.knows("192.0.2.20", "RINCON_SOMEONE_ELSE"));
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("not put back in its group") && m.contains("not Kitchen any more") && m.contains("To join again, run: sonostune --room \"Fake Room\" group \"Kitchen\""), "{m}");
+        assert_eq!(dead.changes(), ["leave"], "nothing was joined");
+        assert_eq!(dead.state().volume, 60, "the rest still went back");
+        assert_eq!(store.note_count(), 0);
+        // nothing answers there
+        let (dead, store) = dead_follower(&d, |s| s.nobody_answers());
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("nothing answered at Kitchen's old address") && m.contains("To join again"), "{m}");
+        assert_eq!(dead.changes(), ["leave"]);
+        // the right device: joined, as before
+        let (dead, store) = dead_follower(&d, |_| {});
+        assert!(said(recover::recover_locked(&dead, &store)).contains("group back"));
+        assert_eq!(dead.changes(), ["leave", "join RINCON_K"]);
+    }
+
+    #[test]
+    fn a_room_that_led_is_only_joined_by_rooms_that_are_still_themselves() {
+        let d = die_in_first_pass(&leader(), &ungrouping());
+        let base = leader();
+        base.leave().unwrap();
+        base.knows("192.0.2.21", "RINCON_NOT_OFFICE");
+        let (dead, store) = left_behind(&d, base);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("not Office any more"), "{m}");
+        assert!(dead.changes() == ["leave"], "none of the members joined, not even Kitchen: {:?}", dead.changes());
+    }
+
 }

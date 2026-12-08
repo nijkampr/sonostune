@@ -5,17 +5,9 @@
 use super::retry::retry;
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
-use crate::domain::Player;
 use crate::R;
 
-/// How the room was grouped before it left.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Layout {
-    /// The room followed this room's group.
-    Follows(Player),
-    /// The room led its group; these rooms followed it.
-    Leads(Vec<Player>),
-}
+pub use crate::domain::note::Layout;
 
 fn cant_say(room: &str) -> Box<dyn std::error::Error + Send + Sync> {
     format!("Couldn't work out how {room} is grouped, so we can't put the group back afterwards. Check that it is on and on the same Wi-Fi, then try again.").into()
@@ -140,6 +132,7 @@ fn join_command(room: &str, other: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::Player;
 
     fn p(room: &str, uuid: &str) -> Player {
         Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }

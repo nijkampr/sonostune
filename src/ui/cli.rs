@@ -239,6 +239,12 @@ enum Cmd {
     },
     /// Leave the group and play on this room's own
     Ungroup,
+    /// Look for a note that a killed measurement or automatic loop left, and put the speaker back. `--forget` throws the note away instead
+    Recover {
+        /// Remove the note and put nothing back: the speaker stays as it is now
+        #[arg(long)]
+        forget: bool,
+    },
     /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
     Sleep {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
@@ -482,11 +488,43 @@ fn found_rooms() -> R<Vec<Player>> {
 
 /// The speaker to control, or a sentence on what to do about it.
 fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
+    let sp = speaker_without_recovery(room)?;
+    // a run that was killed halfway left a note: put the speaker back first. Said on stderr, so --json stays clean.
+    use crate::app::recover::Looked;
+    if let Looked::Said(said) | Looked::LockFailed(said) = crate::app::recover::recover(&sp, &FileStore::open()) {
+        eprintln!("{said}");
+    }
+    Ok(sp)
+}
+
+/// The room, found the same way, without looking for a note (`recover --forget` throws the note away unread).
+fn speaker_without_recovery(room: Option<&str>) -> R<UpnpSpeaker> {
     let store = FileStore::open();
     match connect_once(&UpnpNetwork, &store, room)? {
         Connected::Ready(p) => Ok(UpnpSpeaker::new(p)),
         Connected::Pick(list) => Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
     }
+}
+
+/// `recover`: the start of any command already puts the speaker back, so this says where things stand; with
+/// `--forget` it throws the note away instead.
+fn recover_cmd(room: Option<&str>, forget: bool) -> R<()> {
+    use crate::app::recover::{is_stuck, recover, Looked};
+    let store = FileStore::open();
+    let sp = speaker_without_recovery(room)?;
+    if forget {
+        println!("{}", crate::app::recover::forget(sp.player(), &store)?);
+        return Ok(());
+    }
+    let name = clean_text(&sp.player().room);
+    match recover(&sp, &store) {
+        Looked::Nothing => println!("Nothing is waiting to be put back for {name}."),
+        Looked::Said(m) if is_stuck(&m) => return Err(m.into()),
+        Looked::Said(m) => println!("{m}"),
+        Looked::Busy => return Err("Another sonostune is using this room right now. Wait for it to finish or stop it, then try again.".into()),
+        Looked::LockFailed(m) => return Err(m.into()),
+    }
+    Ok(())
 }
 
 /// The speaker to ask to play something directly: the room that leads the
@@ -641,6 +679,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("{}", grouping::group(&sp, &rooms, &other_room)?);
         }
         Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
+        Cmd::Recover { forget } => recover_cmd(room, forget)?,
         Cmd::Tuning { action } => match action {
             TuningCmd::Save => {
                 let sp = speaker(room)?;
@@ -790,6 +829,7 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
         Cmd::Watch { .. } => Some("watch"),
         Cmd::Paths => Some("paths"),
+        Cmd::Recover { .. } => Some("recover"),
         Cmd::Play { .. } => Some("play"),
         Cmd::Serve { .. } => Some("serve"),
         Cmd::Say { .. } => Some("say"),
@@ -978,7 +1018,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
-        Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Window => return Err("--json doesn't work with that command".into()),
+        Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err("--json doesn't work with that command".into()),
         #[cfg(feature = "measure")]
         Cmd::Measure { .. } => return Err("--json doesn't work with that command".into()),
         #[cfg(feature = "spectrum")]
@@ -2064,7 +2104,7 @@ mod tests {
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["recover"], "recover"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),

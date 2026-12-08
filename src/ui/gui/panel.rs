@@ -293,6 +293,25 @@ impl Session {
         } else {
             (None, after)
         };
+        // a run that was killed left a note: put the speaker back now, off the window's thread (the loop does it itself when it runs)
+        if autopilot.is_none() {
+            let (sp, say, ctx) = (sp.clone(), status_tx.clone(), ctx.clone());
+            thread::spawn(move || {
+                use crate::app::recover::{is_stuck, Looked};
+                match crate::app::recover::recover(&*sp, &FileStore::open()) {
+                    // a speaker that is not back is a problem, not news
+                    Looked::Said(m) => {
+                        let _ = say.send(if is_stuck(&m) { Err(m) } else { Ok(m) });
+                        ctx.request_repaint();
+                    }
+                    Looked::LockFailed(m) => {
+                        let _ = say.send(Err(m));
+                        ctx.request_repaint();
+                    }
+                    Looked::Nothing | Looked::Busy => {}
+                }
+            });
+        }
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
@@ -1359,7 +1378,8 @@ fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<Stri
         Box::new(Channel::new(wake_rx, live.pace())),
         Arc::new(LocalWall::new()),
         Box::new(move |m| {
-            let _ = say.send(Ok(m));
+            // a speaker that is not back (a note from a killed loop that can't be dealt with yet) is a problem, not news
+            let _ = say.send(if crate::app::recover::is_stuck(&m) { Err(m) } else { Ok(m) });
             ctx.request_repaint();
         }),
         after,

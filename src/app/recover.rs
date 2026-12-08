@@ -1,0 +1,528 @@
+//! Putting the speaker back after a run that was killed. Anything that changes a speaker to do its
+//! job (a measurement, automatic profiles) keeps a note of what the speaker had and what it set it to,
+//! and takes the note away when everything is back. A note still there at the next start means the
+//! run died. We then put back only what still looks like ours: a setting that has another value than
+//! the one we set was changed since, and is left alone and reported. A note older than a day is only
+//! reported, and a group is only put back from a note younger than an hour.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::ports::{BrokenNote, LockOutcome, Speaker, Store};
+use super::retry::retry;
+use crate::domain::note::{plan_sound, Job, STALE_AFTER};
+use crate::domain::now::clean_text;
+use crate::domain::{Player, Setting, Sound, Value};
+use crate::R;
+
+/// The outcome of looking for a note.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Recovery {
+    /// There was no note.
+    Nothing,
+    /// The note is gone. The text says what was put back and what was left alone; none when the speaker was fine already.
+    Done(Option<String>),
+    /// The note is still there, because the speaker couldn't be reached or something couldn't be put back.
+    /// Nothing new may change this room until it is sorted out. The text starts with [STUCK].
+    Pending(String),
+}
+
+/// What looking for a note at the start of a command found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Looked {
+    /// No note, or nothing in it that needed saying.
+    Nothing,
+    /// A message for the person (starts with [STUCK] when the speaker is not back).
+    Said(String),
+    /// A note is there, and another sonostune holds the room's lock: it is that one's note.
+    Busy,
+    /// A note is there, and taking the room's lock failed. The text says what to do.
+    LockFailed(String),
+}
+
+/// How a message about a speaker that is not back starts, so a window can show it as a problem.
+pub const STUCK: &str = "The speaker is not back yet.";
+
+/// Is this a message about a speaker that is not back?
+pub fn is_stuck(message: &str) -> bool {
+    message.starts_with(STUCK)
+}
+
+/// Seconds since 1970, for the time on a note.
+pub fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Said when a note can't be kept.
+pub fn no_note(why: &str) -> String {
+    format!("Couldn't keep a note of what the speaker had ({why}), so if sonostune is closed halfway it can't put things back by itself. It still puts them back when it finishes.")
+}
+
+/// How to get out of a note that keeps the room stuck. Deleting the file comes first: it works when the speaker is off.
+fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
+    let command = format!("sonostune recover --forget --room \"{}\"", in_double_quotes(room));
+    match store.note_file(uuid) {
+        Some(file) => format!(" To skip the put-back, delete {file}. That works even when the speaker is off. Or run: {command}. Either one leaves the speaker as it is now."),
+        None => format!(" To skip the put-back, run: {command}. It leaves the speaker as it is now."),
+    }
+}
+
+/// A room name for inside double quotes in a command a person pastes: what a shell would read as more than text is escaped.
+fn in_double_quotes(name: &str) -> String {
+    name.chars().flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`') { vec!['\\', c] } else { vec![c] }).collect()
+}
+
+/// Take the note away. When that fails, a sentence that says so and where the file is, never "removed".
+fn clear(store: &dyn Store, uuid: &str) -> Option<String> {
+    let e = store.clear_note(uuid).err()?;
+    let file = store.note_file(uuid).map(|f| format!(" Delete {f} by hand.")).unwrap_or_default();
+    Some(format!("The note couldn't be removed ({e}), so it is looked at again at the next start.{file}"))
+}
+
+/// "3 hours", "2 days".
+fn ago(secs: u64) -> String {
+    let (hours, days) = (secs / 3600, secs / 86_400);
+    if days >= 2 {
+        format!("{days} days")
+    } else if hours >= 2 {
+        format!("{hours} hours")
+    } else {
+        format!("{} minutes", (secs / 60).max(1))
+    }
+}
+
+/// At the start of a command or the window: look for a note of a run that died. Only when this
+/// sonostune can take the room's lock: a note that another sonostune is still working on is not stale.
+/// The message goes to the person, when there is one.
+pub fn recover(sp: &dyn Speaker, store: &dyn Store) -> Looked {
+    let uuid = &sp.player().uuid;
+    if matches!(store.load_note(uuid), Ok(None)) {
+        return Looked::Nothing;
+    }
+    let _lock = match store.lock_auto(uuid) {
+        Ok(LockOutcome::Got(lock)) => lock,
+        Ok(_) => return Looked::Busy,
+        Err(e) => {
+            let room = clean_text(&sp.player().room);
+            return Looked::LockFailed(format!("A note about a run for {room} that ended halfway is there, but we couldn't take the room's lock ({e}), so we can't tell whether a run still uses it. We put nothing back.{}", way_out(store, uuid, &room)));
+        }
+    };
+    match recover_locked(sp, store) {
+        Recovery::Nothing | Recovery::Done(None) => Looked::Nothing,
+        Recovery::Done(Some(m)) | Recovery::Pending(m) => Looked::Said(m),
+    }
+}
+
+/// Like [recover], for a caller that holds the room's lock already.
+pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
+    let uuid = sp.player().uuid.clone();
+    let room = clean_text(&sp.player().room);
+    let unusable = |store: &dyn Store, why: &str| {
+        let gone = match clear(store, &uuid) {
+            None => "We removed it and changed nothing.".to_string(),
+            Some(not_removed) => format!("We changed nothing. {not_removed}"),
+        };
+        Recovery::Done(Some(format!(
+            "A note about a run for {room} that ended halfway couldn't be used ({why}). {gone} If sonostune was closed in the middle of something, check the volume, Trueplay and source of {room} in the Sonos app."
+        )))
+    };
+    let note = match store.load_note(&uuid) {
+        Ok(None) => return Recovery::Nothing,
+        Ok(Some(n)) => n,
+        // never applied blindly: said, and taken away
+        Err(e) if e.downcast_ref::<BrokenNote>().is_some() => return unusable(store, &e.to_string()),
+        // the file can't be read right now: the note may be fine, so it stays
+        Err(e) => return Recovery::Pending(format!("{STUCK} A note about a run for {room} that ended halfway is there, but it can't be read right now ({e}). We try again at the next start.{}", way_out(store, &uuid, &room))),
+    };
+    let age = match note.age(unix_now()) {
+        Ok(a) => a,
+        Err(why) => return unusable(store, &why),
+    };
+    if age > STALE_AFTER {
+        // too long ago to know what is ours: told what it held, and nothing is written
+        let gone = match clear(store, &uuid) {
+            None => "we changed nothing and removed the note".to_string(),
+            Some(not_removed) => format!("we changed nothing. {not_removed} Then"),
+        };
+        return Recovery::Done(Some(format!(
+            "A note about a run for {room} that ended halfway, {} ago, was still there. It said {}. That is too long ago to put anything back by itself, so {gone}. Check {room} in the Sonos app.",
+            ago(age),
+            note.held()
+        )));
+    }
+    let (st, media) = match (sp.read(), sp.media()) {
+        (Ok(st), Ok(m)) => (st, m),
+        _ => return Recovery::Pending(format!("{STUCK} A run for {room} ended halfway, and we couldn't reach the speaker to put things back. Check that it is on and on the same Wi-Fi. We try again at the next start, and only put back what still looks like ours.{}", way_out(store, &uuid, &room))),
+    };
+    let done = match &note.job {
+        Job::Auto { before, wrote } => {
+            let plan = plan_sound(before, wrote, &st);
+            if !plan.write.is_empty() {
+                // like the loop's own going back: undo then goes back to the sound we found
+                let _ = store.save_undo(&uuid, &st.sound());
+            }
+            let mut failed: Sound = Vec::new();
+            let mut restored: Vec<String> = Vec::new();
+            for &(s, v) in &plan.write {
+                match retry(|| sp.write(s, v)) {
+                    Ok(()) => restored.push(describe(s, v)),
+                    Err(_) => failed.push((s, v)),
+                }
+            }
+            let theirs = plan.theirs.iter().map(|(s, v)| format!("{} is {} now", s.name(), v.text())).collect();
+            Outcome { what: format!("automatic profiles for {room}"), restored, theirs, failed: failed.iter().map(|&(s, v)| describe(s, v)).collect(), by_hand: Vec::new() }
+        }
+        Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
+    };
+    finish(store, &uuid, &room, done)
+}
+
+/// Throw a note away without putting anything back, for the person who asked for that. Takes the room's lock, so a
+/// run that is using the note is not pulled out from under itself. Says what the note held.
+pub fn forget(player: &Player, store: &dyn Store) -> R<String> {
+    let room = clean_text(&player.room);
+    let LockOutcome::Got(_lock) = store.lock_auto(&player.uuid)? else {
+        return Err(format!("A measurement or automatic profiles is running for {room}, and it uses the note. Stop that first, then try again.").into());
+    };
+    let held = match store.load_note(&player.uuid) {
+        Ok(None) => return Ok(format!("There is no note for {room}. Nothing to forget.")),
+        Ok(Some(n)) => format!("It said {}.", n.held()),
+        Err(e) => format!("It couldn't be read ({e}), so we don't know what it held."),
+    };
+    // "removed" only when it is gone
+    if let Some(not_removed) = clear(store, &player.uuid) {
+        return Err(format!("{not_removed} Nothing was put back. {held}").into());
+    }
+    Ok(format!("Removed the note for {room}. {held} Nothing was put back, so check {room} in the Sonos app."))
+}
+
+fn describe(s: Setting, v: Value) -> String {
+    s.describe(v).replacen(" -> ", " to ", 1)
+}
+
+/// What a recovery did, for the words and for deciding whether the note can go.
+struct Outcome {
+    what: String,
+    restored: Vec<String>,
+    theirs: Vec<String>,
+    failed: Vec<String>,
+    /// Whole sentences that say what to do by hand.
+    by_hand: Vec<String>,
+}
+
+fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
+    let stuck = !o.failed.is_empty() || !o.by_hand.is_empty();
+    if o.restored.is_empty() && o.theirs.is_empty() && !stuck {
+        return match clear(store, uuid) {
+            None => Recovery::Done(None),
+            Some(not_removed) => Recovery::Done(Some(not_removed)),
+        };
+    }
+    let mut said = format!("Last time {} ended before it finished (sonostune was closed or the computer lost power).", o.what);
+    if !o.restored.is_empty() {
+        said += &format!(" Put back: {}.", o.restored.join(", "));
+    }
+    if !o.theirs.is_empty() {
+        said += &format!(" Left alone, because it changed since: {}.", o.theirs.join(", "));
+    }
+    if !o.failed.is_empty() {
+        said += &format!(" Couldn't put back: {}. Set that by hand in the Sonos app, or we try again at the next start.", o.failed.join(", "));
+    }
+    for h in &o.by_hand {
+        said += &format!(" {h}");
+    }
+    if stuck {
+        return Recovery::Pending(format!("{STUCK} {said}{}", way_out(store, uuid, room)));
+    }
+    if let Some(not_removed) = clear(store, uuid) {
+        said += &format!(" {not_removed}");
+    }
+    Recovery::Done(Some(said))
+}
+
+#[cfg(feature = "measure")]
+fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, st: &crate::domain::State, uri: &str, age: u64) -> Outcome {
+    use crate::domain::measurement::{needs_play, restore_target};
+    use crate::domain::player::source_label;
+    use crate::domain::Trueplay;
+
+    let mut plan = crate::domain::note::plan_measure(m, st, uri, age);
+    let (mut restored, mut failed, mut by_hand) = (Vec::new(), Vec::new(), Vec::new());
+    // the addresses in the note are from earlier: a room is only joined when the device there is still that room
+    if let (true, Some(l)) = (plan.group, &m.group) {
+        if let Some(why) = unconfirmed(sp, l) {
+            plan.group = false;
+            plan.theirs.push(format!("{room} was not put back in its group, because {why}. {}", super::regroup::join_hint(room, l)));
+        }
+    }
+    // the same order as the end of a measurement: volume first, the group last
+    if plan.source {
+        let _ = sp.stop();
+    }
+    let mut step = |name: String, r: crate::R<()>| match r {
+        Ok(()) => restored.push(name),
+        Err(_) => failed.push(name),
+    };
+    if let Some(v) = plan.volume {
+        step(format!("volume {v}"), retry(|| sp.write(Setting::Volume, Value::Level(v))));
+    }
+    if let Some(on) = plan.trueplay {
+        step(format!("Trueplay {}", Trueplay::word(if on { Trueplay::On } else { Trueplay::Off })), retry(|| sp.write(Setting::Trueplay, Value::On(on))));
+    }
+    if plan.source {
+        let target = restore_target(m.media.clone(), m.ours.as_deref(), m.fallback.clone());
+        let label = clean_text(&source_label(&target.uri));
+        let set = retry(|| sp.set_media(&target));
+        if set.is_ok() && needs_play(&target.uri) {
+            let _ = sp.play();
+        }
+        step(format!("the source ({label})"), set);
+    }
+    if plan.group {
+        if let Some(l) = &m.group {
+            match super::measure::put_group_back(sp, l) {
+                Ok(said) => restored.push(said),
+                Err(hand) => by_hand.push(hand),
+            }
+        }
+    }
+    Outcome { what: format!("the measurement of {room}"), restored, theirs: plan.theirs, failed, by_hand }
+}
+
+/// Why a room in the note can't be joined: the device at its old address is not that room (or doesn't answer).
+#[cfg(feature = "measure")]
+fn unconfirmed(sp: &dyn Speaker, layout: &crate::domain::note::Layout) -> Option<String> {
+    use crate::domain::note::Layout;
+    let players: Vec<&Player> = match layout {
+        Layout::Follows(p) => vec![p],
+        Layout::Leads(ms) => ms.iter().collect(),
+    };
+    players.into_iter().find_map(|p| match sp.identify(&p.address) {
+        Ok(uuid) if uuid == p.uuid => None,
+        Ok(_) => Some(format!("the device at {}'s old address is not {} any more", clean_text(&p.room), clean_text(&p.room))),
+        Err(_) => Some(format!("nothing answered at {}'s old address", clean_text(&p.room))),
+    })
+}
+
+#[cfg(not(feature = "measure"))]
+fn measure_back(_sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, _st: &crate::domain::State, _uri: &str, _age: u64) -> Outcome {
+    // this build can't measure, so it can't know how a measurement is put back: say what the speaker had
+    let hand = format!(
+        "This version of sonostune can't measure, so it can't put {room} back by itself. Before the measurement the volume was {} and Trueplay was {}. Set them in the Sonos app.",
+        m.volume,
+        if m.trueplay { "on" } else { "off" }
+    );
+    Outcome { what: format!("the measurement of {room}"), restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: vec![hand] }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::{FakeSpeaker, MemStore};
+    use crate::domain::note::Note;
+
+    const ME: &str = "RINCON_FAKE01400";
+
+    fn auto_note() -> Note {
+        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }
+    }
+
+    #[test]
+    fn no_note_means_no_lock_and_no_traffic() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        assert_eq!(recover(&sp, &store), Looked::Nothing);
+        assert_eq!(recover_locked(&sp, &store), Recovery::Nothing);
+        assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn something_that_cannot_be_put_back_keeps_the_note_and_says_what_to_do() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&auto_note()).unwrap();
+        sp.fail_writes_of(Setting::Sub);
+        let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!("should be pending") };
+        assert!(m.contains("Couldn't put back: sub to +4") && m.contains("Set that by hand in the Sonos app"), "{m}");
+        assert_eq!(store.note_count(), 1);
+        sp.clear_write_failures();
+        assert!(matches!(recover_locked(&sp, &store), Recovery::Done(Some(_))));
+        assert_eq!((sp.state().sub, store.note_count()), (4, 0));
+    }
+
+    #[test]
+    fn a_speaker_that_cannot_be_reached_keeps_the_note() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&auto_note()).unwrap();
+        sp.fail_reads(true);
+        assert!(matches!(recover_locked(&sp, &store), Recovery::Pending(_)));
+        assert_eq!(store.note_count(), 1);
+    }
+
+    #[test]
+    fn a_note_is_only_dealt_with_by_the_one_that_holds_the_lock() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&auto_note()).unwrap();
+        let held = store.lock_auto(ME).unwrap().got().unwrap(); // a loop of this very sonostune is running
+        assert_eq!(recover(&sp, &store), Looked::Busy);
+        assert_eq!((sp.state().sub, store.note_count()), (0, 1));
+        drop(held);
+        assert!(matches!(recover(&sp, &store), Looked::Said(_)));
+        assert_eq!((sp.state().sub, store.note_count()), (4, 0));
+    }
+
+    #[cfg(not(feature = "measure"))]
+    #[test]
+    fn a_measurement_note_in_a_build_that_cannot_measure_says_what_the_speaker_had() {
+        use crate::domain::note::Measure;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let m = Measure { volume: 33, set_volume: 20, trueplay: true, media: None, fallback: String::new(), ours: None, group: None };
+        store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
+        let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
+        assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");
+        assert!(sp.writes().is_empty());
+    }
+
+    fn aged(n: Note, secs_ago: u64) -> Note {
+        Note { since: unix_now() - secs_ago, ..n }
+    }
+
+    #[test]
+    fn a_note_older_than_a_day_is_only_reported_and_removed() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!("should be said") };
+        assert!(m.contains("too long ago") && m.contains("sub was 4") && m.contains("24 hours ago") && m.contains("Sonos app"), "{m}");
+        assert!(sp.writes().is_empty(), "nothing is put back from a note that old");
+        assert_eq!((sp.state().sub, store.note_count()), (0, 0));
+        // a day less a minute is still worth acting on
+        store.save_note(&aged(auto_note(), STALE_AFTER - 60)).unwrap();
+        recover_locked(&sp, &store);
+        assert_eq!(sp.state().sub, 4);
+    }
+
+    #[test]
+    fn a_note_dated_in_the_future_is_not_believed() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&Note { since: unix_now() + 3 * 3600, ..auto_note() }).unwrap();
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!("should be said") };
+        assert!(m.contains("couldn't be used") && m.contains("future"), "{m}");
+        assert!(sp.writes().is_empty());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_read_right_now_is_kept_and_says_how_to_skip_it() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&auto_note()).unwrap();
+        store.fail_note_reads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!("should be pending") };
+        assert!(is_stuck(&m) && m.contains("can't be read right now"), "{m}");
+        assert_eq!(store.note_count(), 1, "a disk that is slow today does not cost the note");
+        assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn every_stuck_message_names_the_note_and_the_way_out() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&auto_note()).unwrap();
+        sp.fail_reads(true);
+        let Recovery::Pending(unreachable) = recover_locked(&sp, &store) else { panic!() };
+        sp.fail_reads(false);
+        sp.edit(|s| s.sub = 0);
+        sp.fail_writes_of(Setting::Sub);
+        let Recovery::Pending(not_back) = recover_locked(&sp, &store) else { panic!() };
+        store.fail_note_reads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let Recovery::Pending(unread) = recover_locked(&sp, &store) else { panic!() };
+        for m in [unreachable, not_back, unread] {
+            assert!(is_stuck(&m), "{m}");
+            let file = format!("delete memory/notes/{ME}.json. That works even when the speaker is off. Or run: sonostune recover --forget --room \"Fake Room\"");
+            assert!(m.contains(&file), "the file first, then the command with the room: {m}");
+        }
+        assert!(!is_stuck("Last time automatic profiles ended"));
+    }
+
+    #[test]
+    fn forgetting_removes_the_note_says_what_it_held_and_puts_nothing_back() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&auto_note()).unwrap();
+        let said = forget(sp.player(), &store).unwrap();
+        assert!(said.contains("Removed the note for Fake Room") && said.contains("sub was 4") && said.contains("Nothing was put back"), "{said}");
+        assert_eq!((store.note_count(), sp.state().sub), (0, 0));
+        assert!(sp.writes().is_empty());
+        assert!(forget(sp.player(), &store).unwrap().contains("There is no note"));
+        // a note nobody can read is thrown away too, and says so
+        store.put_note_text(ME, "garbage");
+        assert!(forget(sp.player(), &store).unwrap().contains("couldn't be read"));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn forgetting_does_not_pull_a_note_out_from_under_a_run_that_is_using_it() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_note(&auto_note()).unwrap();
+        let _running = store.lock_auto(ME).unwrap().got().unwrap();
+        let e = forget(sp.player(), &store).unwrap_err().to_string();
+        assert!(e.contains("is running") && e.contains("try again"), "{e}");
+        assert_eq!(store.note_count(), 1);
+    }
+
+
+    #[test]
+    fn a_lock_that_cannot_be_taken_is_told_apart_from_a_lock_held_by_another_run() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.save_note(&auto_note()).unwrap();
+        store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
+        let Looked::LockFailed(m) = recover(&sp, &store) else { panic!("should be a lock failure") };
+        assert!(m.contains("couldn't take the room's lock") && m.contains(&format!("memory/notes/{ME}.json")) && m.contains("--forget --room \"Fake Room\""), "{m}");
+        assert!(sp.writes().is_empty());
+        assert_eq!(store.note_count(), 1);
+        store.fail_locks.store(false, std::sync::atomic::Ordering::SeqCst);
+        store.foreign.lock().unwrap().push(ME.to_string());
+        assert_eq!(recover(&sp, &store), Looked::Busy);
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_removed_is_never_called_removed() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.fail_note_clears.store(true, std::sync::atomic::Ordering::SeqCst);
+        // forget
+        store.save_note(&auto_note()).unwrap();
+        let e = forget(sp.player(), &store).unwrap_err().to_string();
+        assert!(e.contains("couldn't be removed") && e.contains(&format!("memory/notes/{ME}.json")) && !e.contains("Removed the note"), "{e}");
+        // a note nobody can use
+        store.put_note_text(ME, "garbage");
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!() };
+        assert!(m.contains("couldn't be used") && m.contains("couldn't be removed") && !m.contains("We removed it"), "{m}");
+        // an old note
+        store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!() };
+        assert!(m.contains("couldn't be removed") && !m.contains("and removed the note"), "{m}");
+        // a speaker that is fine already
+        sp.edit(|s| s.sub = 4);
+        store.save_note(&auto_note()).unwrap();
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!() };
+        assert!(m.contains("couldn't be removed"), "{m}");
+        // and one that was put back
+        sp.edit(|s| s.sub = 0);
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!() };
+        assert!(m.contains("Put back") && m.contains("couldn't be removed"), "{m}");
+    }
+
+
+    #[test]
+    fn a_room_name_with_quotes_makes_a_command_that_still_works() {
+        assert_eq!(in_double_quotes("Living Room"), "Living Room");
+        assert_eq!(in_double_quotes(r#"Tom's "Den""#), r#"Tom's \"Den\""#);
+        assert_eq!(in_double_quotes(r"a\b $HOME"), r"a\\b \$HOME");
+        let (sp, store) = (FakeSpeaker::with_room(r#"The "Den""#), MemStore::default());
+        store.save_note(&auto_note()).unwrap();
+        sp.fail_reads(true);
+        let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
+        assert!(m.contains(r#"sonostune recover --forget --room "The \"Den\"""#), "{m}");
+    }
+
+}
