@@ -1305,12 +1305,18 @@ $ sonostune --json compare
 - **Messages that can be translated.** Every text comes from one language file; only English exists so far ([#96](https://github.com/nijkampr/sonostune/issues/96)).
 - **Safer files and links.** Files are private and capped, and a web link can't lead to your own network ([#74](https://github.com/nijkampr/sonostune/issues/74)).
 - **A start that fits on Windows.** More stack for the program at start ([#155](https://github.com/nijkampr/sonostune/issues/155)).
-- **An Android test build.** It finds speakers, shows a lock screen player, has a widget and a tile, runs clock rules, applies profiles from the app icon and from NFC tags, takes shared audio and measures with the phone's microphone ([#33](https://github.com/nijkampr/sonostune/issues/33), [#38](https://github.com/nijkampr/sonostune/issues/38), [#39](https://github.com/nijkampr/sonostune/issues/39), [#40](https://github.com/nijkampr/sonostune/issues/40), [#41](https://github.com/nijkampr/sonostune/issues/41), [#88](https://github.com/nijkampr/sonostune/issues/88), [#145](https://github.com/nijkampr/sonostune/issues/145)). There is no phone app to install yet.
+- **Old Shoutcast stations.** Radio stations that answer in the old Shoutcast way play ([#65](https://github.com/nijkampr/sonostune/issues/65)).
+- **An Android test build.** It finds speakers, shows a lock screen player, has a widget and a tile, runs clock rules, applies profiles from the app icon and from NFC tags, takes shared audio and measures with the phone's microphone ([#35](https://github.com/nijkampr/sonostune/issues/35), [#38](https://github.com/nijkampr/sonostune/issues/38), [#39](https://github.com/nijkampr/sonostune/issues/39), [#40](https://github.com/nijkampr/sonostune/issues/40), [#41](https://github.com/nijkampr/sonostune/issues/41), [#43](https://github.com/nijkampr/sonostune/issues/43), [#88](https://github.com/nijkampr/sonostune/issues/88), [#89](https://github.com/nijkampr/sonostune/issues/89), [#145](https://github.com/nijkampr/sonostune/issues/145)). There is no phone app to install yet.
 
 **Next**
 
 - **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
 - **An Android app you can install** ([#5](https://github.com/nijkampr/sonostune/issues/5)). The test build does a lot already (see Done), but there is still no phone app to install: it is for trying things out (see `android/README.md`). No iPhone version: Apple charges a yearly fee for that.
+
+- **A small remote in the tray or menu bar, and the media keys** ([#144](https://github.com/nijkampr/sonostune/issues/144)).
+- **Battery level for Move and Roam** ([#139](https://github.com/nijkampr/sonostune/issues/139)).
+- **Front left and right speakers** ([#92](https://github.com/nijkampr/sonostune/issues/92)). Research first, to see what the speaker lets us read and set.
+- **A signed Android release file** on GitHub Releases ([#42](https://github.com/nijkampr/sonostune/issues/42)), and a spike on a GameActivity build and TalkBack ([#33](https://github.com/nijkampr/sonostune/issues/33)).
 
 **Known limitations**
 
