@@ -59,6 +59,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
         Ok(phone) => sonostune::app::phone_mic::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's microphone is not available: {e}"),
     }
+    // a shared file is read through the phone, after the person said yes (#41)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::incoming::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's way of reading a shared file is not available: {e}"),
+    }
     // the clock rules ask the phone for alarms (#88)
     match AndroidPhone::new(env, bridge) {
         Ok(phone) => sonostune::app::clock::install(std::sync::Arc::new(phone)),
@@ -134,6 +139,24 @@ impl PhoneMic for AndroidPhone {
             Ok(Some(text.to_string()))
         })
         .flatten()
+    }
+}
+
+impl sonostune::app::incoming::Files for AndroidPhone {
+    fn open(&self, uri: &str) -> Option<sonostune::app::incoming::Opened> {
+        use std::os::fd::FromRawFd;
+        let fd = self.call("shared file", |env, bridge| {
+            let uri = JObject::from(JString::from_str(env, uri)?);
+            env.call_static_method(bridge, jni_str!("openShared"), jni_sig!("(Ljava/lang/String;)I"), &[JValue::Object(&uri)])?.i()
+        })?;
+        if fd < 0 {
+            return None;
+        }
+        // the descriptor is ours to close: the file does that when it is dropped
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        // the size comes from the open file itself (fstat): a plain file has one, a pipe does not and is refused
+        let size = file.metadata().ok().filter(|m| m.is_file()).map(|m| m.len());
+        Some(sonostune::app::incoming::Opened { reader: Box::new(file), size })
     }
 }
 

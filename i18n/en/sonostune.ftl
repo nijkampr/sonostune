@@ -3597,6 +3597,29 @@ window-demo-no-music = Favourites and music servers are not in the demo. Your ow
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
 
+# --- what another app shared (the phone's share menu)
+
+# Said when something was shared that is not an audio file or a link.
+incoming-nothing = sonostune can play audio files and links to audio, like a radio stream. Share one of those and try again.
+# Said when shared text has no web link in it.
+incoming-no-link = There is no web link in what you shared. sonostune plays audio files and links to audio, like a radio stream. Share one of those and try again.
+# { $site } is the name of a website, for example open.spotify.com.
+incoming-service = Links from { $site } open a page or an app, not a sound that sonostune can send to the speaker. sonostune plays audio files and direct links to audio, like a radio stream. Open that music in the Sonos app instead, or share one of those.
+# The name given to a shared audio file that came without a name.
+incoming-file-name = shared audio
+incoming-file-gone = sonostune can't read that file any more. Share it again from the other app and try again.
+# Said when reading a shared file failed half way, after the song that was playing from this phone was let go.
+incoming-read-failed = sonostune couldn't finish reading that file, so the song that was playing from this phone may stop. Share the file again and try again.
+# { $mb } is a whole number of megabytes.
+incoming-too-big = That file is too big to play this way. The most sonostune takes is { $mb } MB. Share a smaller file, or play it from the Sonos app.
+incoming-title = Play what you shared?
+# { $what } is the name of a file, or the website of a link. { $room } is the name of a room.
+incoming-question = Play { $what } in { $room }?
+incoming-play = play here
+incoming-other-room = choose another room
+# { $what } is the name of a file, or the website of a link.
+incoming-pick = You shared { $what }. Pick the room to play it in.
+
 ## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
 
 # How long a fade takes. 10m, 1h, 1h30m and 90 are what to type: keep them. { $text } is what was typed.
@@ -3748,6 +3771,82 @@ picture-exists = There is already a file at { $file }, and it was left as it is.
 
 # Said in the demo when a backup is asked for: the demo has no real rooms.
 demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
+
+## Blind listening test (src/app/blind.rs, #130)
+# { $min } and { $max } are numbers.
+blind-bad-rounds = The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
+# { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
+blind-not-able = { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
+# { $name } is a setting that is on or off.
+blind-values-for-switch = { $name } is on or off, so there are no two values to give. Leave them out, then try again.
+# { $name } is a setting with levels. { $min } and { $max } are its lowest and highest level. { $command } is a command to copy.
+blind-values-needed = { $name } goes from { $min } to { $max }. Give the two levels to compare, for example { $command }. Then try again.
+# { $raw } is what was typed. { $command } is a command to copy.
+blind-values-two = We need two numbers to compare, for example { $command }. We got '{ $raw }'. Try again.
+# { $name } is the name of a setting. { $why } says what the speaker lacks, for example "this speaker has no sub connected".
+blind-setting-missing = Can't compare { $name }: { $why }. Pick another setting, then try again.
+# { $name } is the name of a setting.
+blind-cant-read = We couldn't read what { $name } is now, so we couldn't put it back afterwards, and nothing was changed. Try again in a moment, or check the speaker in the Sonos app.
+blind-muted = The speaker is muted, so you couldn't hear a difference. Unmute it, then try again.
+# { $room } is a room name.
+blind-nothing-playing = Nothing is playing in { $room }. Start some music first, then try again. sonostune starts nothing for this test, it only changes the setting while your music plays.
+blind-busy-here = Something else in sonostune is using this room (a measurement, automatic profiles, or putting the sound back). Wait a moment, then try again.
+# { $room } is a room name.
+blind-busy-elsewhere = Another sonostune is using { $room }. Close it, then try again.
+# { $said } is a message about the speaker not being back.
+blind-pending = { $said } Sort that out first, then try again.
+blind-stopped-early = Stopped before it started. Nothing was changed.
+# { $why } is the reason from the computer.
+blind-note-stays = The note about this test could not be removed ({ $why }). It is harmless, and sonostune clears it at the next start.
+blind-internal = sonostune hit an internal error during the listening test.
+# { $name } is a setting. { $want } is the value it should have, for example "+2".
+blind-not-verified = We couldn't check that { $name } is back to { $want }. Look in the Sonos app and set it by hand if it is not.
+# { $name } is a setting. { $got } is what it is now and { $want } what it should be, for example "+2".
+blind-not-back = { $name } is { $got } and should be { $want }. Set it back in the Sonos app. The next sonostune command also tries again.
+# { $round } is the number of the round. { $a } and { $b } are the values that were behind A and B, for example "+2" or "on".
+# { $pick } is a key the program picks: a, b or same. Keep the keys.
+blind-round = Round { $round }: A was { $a } and B was { $b }. { $pick ->
+    [a] You liked A.
+    [b] You liked B.
+   *[same] You heard no difference.
+  }
+# { $first } and { $second } are the two values, for example "off" and "on". The votes are numbers.
+blind-tally = Votes for { $first }: { $first_votes }. Votes for { $second }: { $second_votes }. No difference heard: { $same }.
+# { $name } is a setting. { $value } is the value that got more votes.
+blind-winner = You preferred { $name } at { $value }.
+blind-no-winner-stopped = You stopped early, so there is no winner.
+blind-no-winner-tie = It was a tie, so there is no winner.
+# { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
+blind-is-kept = { $name } stays at { $value }. To go back to { $was }, run { $command }.
+# { $name } is a setting and { $was } the value it is back to.
+blind-is-back = { $name } is back to { $was }.
+
+## Blind listening test, command line (src/ui/cli.rs, #130)
+# { $name } is the name of a setting, { $room } a room name, { $rounds } a number.
+cli-blind-intro = Listening test for { $name } in { $room }: { $rounds } rounds. Keep your music playing. In each round you hear A, then B, and say which you like better. We only say which was which at the end.
+# { $name } is the name of a setting and { $value } what it is now, for example "on" or "+2".
+cli-blind-restores = { $name } goes back to { $value } when you are done, unless you choose to keep the winner.
+# { $round } and { $rounds } are numbers.
+cli-blind-round = Round { $round } of { $rounds }
+# { $label } is the letter A or B.
+cli-blind-listen = Listen to { $label }, then press Enter. Type q to stop.
+# The letters are what you type. Keep them.
+cli-blind-pick = Which sounded better? Type a or b. Type s if you heard no difference, r to hear them again, or q to stop.
+# The letters are what you type. Keep them.
+cli-blind-bad-answer = Type a, b, s, r or q.
+# { $name } is the name of a setting. { $value } is the winner and { $was } what it was before, for example "on" or "+2". The word yes is what you type. Keep it.
+cli-blind-keep-ask = Keep { $name } at { $value }? Type yes to keep it, or press Enter to put it back to { $was }.
+cli-blind-stopping = stopping and putting your setting back, one moment
+# Ctrl-C is a key combination: keep it.
+cli-blind-waiting = still putting your setting back. Press Ctrl-C once more to quit without that.
+cli-blind-quitting = quitting without putting the setting back. Run sonostune recover to put it back.
+# { $why } is the reason from the computer.
+cli-blind-no-ctrlc = Couldn't set up Ctrl-C, so the test couldn't promise to put your setting back, and didn't start ({ $why }). Try again.
+
+## Blind listening test, review fixes (#130)
+# { $why } is the reason from the computer.
+blind-no-note = We couldn't save the note that lets sonostune put your setting back after a crash ({ $why }). So we didn't start, and nothing was changed. Check that the settings folder can be written to, then try again.
+cli-blind-silent = The music stopped, so the test is paused. Start your music again, then press Enter to carry on, or type q to stop.
 
 ## Seats: measuring more than one seat and comparing them
 
