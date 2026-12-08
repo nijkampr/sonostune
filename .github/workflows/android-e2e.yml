@@ -15,7 +15,8 @@ permissions:
 
 concurrency:
   group: android-e2e-${{ github.ref }}
-  cancel-in-progress: true
+  # every push to main gets its own run, so a red one is never cancelled unseen
+  cancel-in-progress: false
 
 env:
   CARGO_INCREMENTAL: 0
