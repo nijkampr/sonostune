@@ -129,7 +129,7 @@ fn automatic_profiles_say_their_rules_in_the_language() {
         for bad in ["any +join", "any +lead ,", "music late +regroup", "tv +join Den"] {
             assert!(marked(&crate::domain::auto::Rule::parse_line(bad).unwrap_err()), "{bad}");
         }
-        assert!(marked(&add_rule_from_form(&store, crate::domain::auto::Trigger::Any, "", "", Choice::Join(""), false).unwrap_err().to_string()));
+        assert!(marked(&add_rule_from_form(&store, crate::domain::auto::Trigger::Any, "", "", Choice::Join(""), false, (None, None)).unwrap_err().to_string()));
         // the grouping itself, in the language
         let sp = FakeSpeaker::new();
         sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);

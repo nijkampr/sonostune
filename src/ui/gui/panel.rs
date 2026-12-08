@@ -251,6 +251,9 @@ pub struct Session {
     auto_what: AutoWhat,
     auto_rooms: String,
     auto_regroup: bool,
+    /// The status light and the button lock the new rule sets (None leaves them alone).
+    auto_light: Option<bool>,
+    auto_lock: Option<bool>,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
     /// Another sonostune runs the loop for this room: this window shows its switch as off and
@@ -657,6 +660,8 @@ impl Session {
             auto_what: AutoWhat::Profile,
             auto_rooms: String::new(),
             auto_regroup: false,
+            auto_light: None,
+            auto_lock: None,
             autopilot,
             auto_refused: false,
             clock_missed: Vec::new(),
@@ -1855,20 +1860,20 @@ impl Session {
         });
         ui.horizontal_wrapped(|ui| {
             for (what, label) in [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))] {
-                // a TV can't join a group without losing its sound, and only a TV rule has a group to put back
-                if (what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
+                // a TV can't join a group without losing its sound
+                if what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
                     continue;
                 }
                 if toggle(ui, &label, self.auto_what == what).clicked() {
                     self.auto_what = what;
-                    // a rule that switches nothing is only for putting the room back
-                    if what == AutoWhat::Nothing {
+                    // a TV rule with no profile is most often for putting the room back
+                    if what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv {
                         self.auto_regroup = true;
                     }
                 }
             }
         });
-        if (self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (self.auto_what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
+        if self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
             self.auto_what = AutoWhat::Profile;
         }
         if self.auto_what == AutoWhat::Profile {
@@ -1882,6 +1887,25 @@ impl Session {
         } else if self.auto_what != AutoWhat::Nothing {
             ui.add(egui::TextEdit::singleline(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0));
         }
+        // the light and the lock: only what this speaker reports, and not for a rule that groups rooms
+        let groups = matches!(self.auto_what, AutoWhat::Join | AutoWhat::Lead);
+        for (setting, label, slot, on, off) in [
+            (Setting::Light, msg!("window-auto-light"), &mut self.auto_light, msg!("window-auto-light-on"), msg!("window-auto-light-off")),
+            (Setting::Lock, msg!("window-auto-lock"), &mut self.auto_lock, msg!("window-auto-lock-on"), msg!("window-auto-lock-off")),
+        ] {
+            if groups || self.mirror.value(setting).is_none() {
+                *slot = None;
+                continue;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono(label));
+                for (choice, text) in [(None, msg!("window-auto-leave")), (Some(true), on), (Some(false), off)] {
+                    if toggle(ui, &text, *slot == choice).clicked() {
+                        *slot = choice;
+                    }
+                }
+            });
+        }
         if self.auto_trigger == Trigger::Tv {
             ui.checkbox(&mut self.auto_regroup, msg!("window-auto-regroup")).on_hover_text(msg!("window-auto-regroup-tip"));
         }
@@ -1893,11 +1917,13 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            result = Some(auto::add_rule_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup));
+            result = Some(auto::add_rule_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, (self.auto_light, self.auto_lock)));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();
                 self.auto_rooms.clear();
+                self.auto_light = None;
+                self.auto_lock = None;
             }
         }
         if let Some(r) = result {

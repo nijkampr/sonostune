@@ -324,8 +324,10 @@ impl Auto {
 
     fn switch(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, now: Duration) -> R<Option<String>> {
         match &rule.action {
-            Action::Profile(profile) => self.switch_profile(sp, store, st, rule, profile, now),
+            Action::Profile(profile) => self.switch_profile(sp, store, st, rule, Some(profile), now),
             Action::Join(_) | Action::Lead(_) => self.switch_group(sp, store, rule, now),
+            // the light and the lock go the way a profile's settings go: noted first, put back on every way out
+            Action::Nothing if !rule.switches().is_empty() => self.switch_profile(sp, store, st, rule, None, now),
             Action::Nothing => {
                 self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: false, since: now });
                 Ok(None)
@@ -374,9 +376,12 @@ impl Auto {
         }))
     }
 
-    fn switch_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, name: &str, now: Duration) -> R<Option<String>> {
-        let profile = control::profile_sound(store, name).map_err(|e| msg!("auto-cant-switch", profile = name, why = crate::i18n::sentence(&e.to_string())));
-        let profile: Sound = match profile {
+    fn switch_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, name: Option<&str>, now: Duration) -> R<Option<String>> {
+        let profile = match name {
+            Some(name) => control::profile_sound(store, name).map_err(|e| msg!("auto-cant-switch", profile = name, why = crate::i18n::sentence(&e.to_string()))),
+            None => Ok(Vec::new()),
+        };
+        let mut profile: Sound = match profile {
             Ok(p) => p.into_iter().filter(|(s, _)| st.supports(*s)).collect(),
             Err(e) => {
                 // say so once: with the rule recorded, the next look doesn't try again
@@ -384,6 +389,18 @@ impl Auto {
                 return Err(e.into());
             }
         };
+        // the light and the lock go last, and win over the profile; a speaker that doesn't report them gets neither
+        for (s, v) in rule.switches() {
+            if st.supports(s) && st.value(s).is_some() {
+                profile.retain(|(k, _)| *k != s);
+                profile.push((s, v));
+            }
+        }
+        if name.is_none() && profile.is_empty() {
+            // nothing to set here: said once, then not tried again until the rule changes
+            self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
+            return Ok(Some(msg!("auto-nothing-to-set")));
+        }
         // the sound from now is the undo step, and what we go back to if this is the first switch
         let snapshot = st.sound();
         let _ = store.save_undo(&sp.player().uuid, &snapshot);
@@ -400,7 +417,11 @@ impl Auto {
             // nothing changed, so nothing to put back; said once, then not tried again until the rule changes
             self.sync_note(sp, store);
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
-            return Err(msg!("auto-switch-failed", profile = name).into());
+            return Err(match name {
+                Some(name) => msg!("auto-switch-failed", profile = name),
+                None => msg!("auto-set-failed"),
+            }
+            .into());
         }
         // a first write went through: from here the old sound is ours to bring back
         let before = self.before.get_or_insert_with(|| Before { sound: snapshot, touched: Vec::new(), wrote: Vec::new() });
@@ -418,12 +439,17 @@ impl Auto {
             before.wrote.retain(|(w, _)| *w != s);
             before.wrote.push((s, v));
         }
+        let written_words: Vec<String> = left.iter().map(|&(s, v)| s.set_to(v)).collect();
         self.active = Some(Active { rule: rule.clone(), left, held: false, since: now });
         // what we really left in each setting is what the next start compares with
         let warned = self.sync_note(sp, store).or(warned);
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
-        Ok(Some(format!("{}{problem}{no_note}", msg!("auto-switched", profile = name, because = rule.because()))))
+        let said = match name {
+            Some(name) => msg!("auto-switched", profile = name, because = rule.because()),
+            None => msg!("auto-set-switches", list = list_comma(&written_words), because = rule.because()),
+        };
+        Ok(Some(format!("{said}{problem}{no_note}")))
     }
 
     /// Keep the note for what the switches have changed, or take it away when nothing is left to put back.
@@ -991,17 +1017,20 @@ pub enum Choice<'a> {
     Join(&'a str),
     /// Lead a group with these rooms, separated by commas.
     Lead(&'a str),
-    /// Switch nothing: a TV rule that only puts the room back in its group.
+    /// No profile: a rule that only sets the light or the lock, or a TV rule that only puts the room back in its group.
     Nothing,
 }
 
 /// Add a rule from the window's fields: a source, a time window (both times or neither) and a profile.
 pub fn add_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, profile: &str) -> R<String> {
-    add_rule_from_form(store, trigger, from, to, Choice::Profile(profile), false)
+    add_rule_from_form(store, trigger, from, to, Choice::Profile(profile), false, (None, None))
 }
 
 /// The same for any kind of rule. `regroup` is for a TV rule: put the room back in its group when it ends.
-pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, what: Choice, regroup: bool) -> R<String> {
+/// `switches` is the status light and the button lock to set while the rule is in charge (None leaves one alone);
+/// a rule that joins or leads a group has none.
+pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, what: Choice, regroup: bool, switches: (Option<bool>, Option<bool>)) -> R<String> {
+    let switches = if matches!(what, Choice::Join(_) | Choice::Lead(_)) { (None, None) } else { switches };
     let (from, to) = (from.trim(), to.trim());
     let window = match (from.is_empty(), to.is_empty()) {
         (true, true) => None,
@@ -1013,11 +1042,18 @@ pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &
     match what {
         Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile").into()),
         Choice::Join(r) | Choice::Lead(r) if r.trim().is_empty() => return Err(msg!("auto-pick-room").into()),
-        Choice::Nothing if !regroup => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
+        Choice::Nothing if !regroup && switches == (None, None) => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
         Choice::Nothing => {}
         Choice::Profile(p) => words.push(p.trim()),
         Choice::Join(r) => words.extend(["+join", r.trim()]),
         Choice::Lead(r) => words.extend(["+lead", r.trim()]),
+    }
+    let on = |on: bool| if on { "on" } else { "off" };
+    if let Some(l) = switches.0 {
+        words.extend(["+light", on(l)]);
+    }
+    if let Some(l) = switches.1 {
+        words.extend(["+lock", on(l)]);
     }
     if regroup {
         words.push("+regroup");
@@ -1944,24 +1980,24 @@ mod tests {
     #[test]
     fn the_window_form_makes_rules_that_group_and_asks_for_what_is_missing() {
         let store = MemStore::default();
-        let said = add_rule_from_form(&store, Trigger::Any, "06:55", "07:30", Choice::Lead("Kitchen, Office"), false).unwrap();
+        let said = add_rule_from_form(&store, Trigger::Any, "06:55", "07:30", Choice::Lead("Kitchen, Office"), false, (None, None)).unwrap();
         assert!(said.contains("between 06:55 and 07:30, lead a group with Kitchen and Office"), "{said}");
-        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Profile("Film"), true).unwrap();
-        add_rule_from_form(&store, Trigger::Music, "", "", Choice::Join("Den"), false).unwrap();
+        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Profile("Film"), true, (None, None)).unwrap();
+        add_rule_from_form(&store, Trigger::Music, "", "", Choice::Join("Den"), false, (None, None)).unwrap();
         let lines: Vec<String> = store.load_auto().unwrap().rules.iter().map(|r| r.to_line()).collect();
         assert_eq!(lines, ["any 06:55-07:30 +lead Kitchen, Office", "tv Film +regroup", "music +join Den"]);
-        assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Join("  "), false).unwrap_err().to_string().contains("name of the room"));
-        assert!(add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Join("Den"), false).unwrap_err().to_string().contains("loses the TV sound"));
-        assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Profile(""), false).unwrap_err().to_string().contains("Pick a profile"));
+        assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Join("  "), false, (None, None)).unwrap_err().to_string().contains("name of the room"));
+        assert!(add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Join("Den"), false, (None, None)).unwrap_err().to_string().contains("loses the TV sound"));
+        assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Profile(""), false, (None, None)).unwrap_err().to_string().contains("Pick a profile"));
     }
 
     #[test]
     fn the_form_makes_a_tv_rule_that_only_puts_the_room_back() {
         let store = MemStore::default();
-        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, true).unwrap();
+        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, true, (None, None)).unwrap();
         assert_eq!(store.load_auto().unwrap().rules[0].to_line(), "tv +regroup");
-        let e = add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, false).unwrap_err().to_string();
-        assert!(e.contains("Tick 'put the room back in the group it was in'"), "{e}");
+        let e = add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, false, (None, None)).unwrap_err().to_string();
+        assert!(e.contains("tick 'put the room back in the group it was in'"), "{e}");
     }
 
     #[test]
@@ -2392,4 +2428,188 @@ mod tests {
         assert_eq!(sp.state().sub, 4);
     }
 
+
+    // ---------------------------------------------------------- the status light and the button lock (#137)
+
+    fn light_lock(sp: &FakeSpeaker) -> (Option<bool>, Option<bool>) {
+        let s = sp.state();
+        (s.light, s.lock)
+    }
+
+    #[test]
+    fn a_rule_sets_the_light_and_the_lock_and_every_way_back_puts_them_back_with_the_note() {
+        let r = rules(&["tv +light on +lock on"]);
+        for way in ["no rule fits", "switched off", "the way out", "the rule is taken out"] {
+            let (sp, store) = rig();
+            let mut auto = Auto::default();
+            let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap();
+            assert_eq!(said, "Set status light to on, touch lock to on by itself: the TV is on. Undo puts it back.", "{way}");
+            assert_eq!(light_lock(&sp), (Some(true), Some(true)), "{way}");
+            match store.load_note(ME).unwrap().expect("a note before anything is lost").job {
+                Job::Auto { before, wrote, .. } => {
+                    assert_eq!(before, [(Setting::Light, crate::domain::Value::On(false)), (Setting::Lock, crate::domain::Value::On(false))], "{way}");
+                    assert_eq!(wrote, [(Setting::Light, crate::domain::Value::On(true)), (Setting::Lock, crate::domain::Value::On(true))], "{way}");
+                }
+                other => panic!("{other:?}"),
+            }
+            match way {
+                "no rule fits" => {
+                    tv_off(&sp);
+                    auto.tick(&sp, &store, &r, MIN, at(1)).unwrap();
+                    auto.tick(&sp, &store, &r, MIN, at(1) + GRACE).unwrap();
+                }
+                "switched off" => {
+                    auto.stand_down(&sp, &store, at(5)).unwrap();
+                }
+                "the rule is taken out" => {
+                    auto.tick(&sp, &store, &[], MIN, at(5)).unwrap();
+                }
+                _ => {
+                    auto.finish(&sp, &store).unwrap();
+                }
+            }
+            assert_eq!(light_lock(&sp), (Some(false), Some(false)), "{way}");
+            assert_eq!(store.note_count(), 0, "{way}");
+            assert!(!auto.switched(), "{way}");
+        }
+    }
+
+    #[test]
+    fn ctrl_c_and_a_panic_put_the_light_and_the_lock_back_too() {
+        for panic in [false, true] {
+            let (sp, store) = rig();
+            with_rules(&store, &["tv +light on +lock on"]);
+            let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+            let res = run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+                if m.text().starts_with("Set status light") {
+                    assert_eq!(light_lock(&sp), (Some(true), Some(true)));
+                    if panic {
+                        panic!("a bug in the code that says things");
+                    }
+                    stop.store(true, Ordering::SeqCst);
+                }
+            });
+            assert_eq!(res.is_err(), panic);
+            assert_eq!(light_lock(&sp), (Some(false), Some(false)), "panic: {panic}");
+            assert_eq!(store.note_count(), 0, "panic: {panic}");
+        }
+    }
+
+    #[test]
+    fn a_kill_leaves_a_note_and_the_next_start_puts_the_light_and_the_lock_back() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.light = Some(true));
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv +light off +lock on"]), MIN, at(0)).unwrap();
+        assert_eq!(light_lock(&sp), (Some(false), Some(true)));
+        drop(auto);
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(!m.contains("Left alone"), "{m}");
+        assert_eq!(light_lock(&sp), (Some(true), Some(false)));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_light_or_lock_the_person_changed_is_theirs_on_every_way_out() {
+        // while the rule runs: put back leaves it alone
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["tv +light on +lock on"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        sp.edit(|s| s.lock = Some(false)); // the person unlocked the buttons
+        let lock_writes = sp.values_written(Setting::Lock).len();
+        auto.tick(&sp, &store, &r, MIN, at(1)).unwrap();
+        assert!(auto.finish(&sp, &store).unwrap().starts_with("Put the sound back"));
+        assert_eq!(sp.values_written(Setting::Lock).len(), lock_writes, "no write over the person's change");
+        assert_eq!(light_lock(&sp), (Some(false), Some(false)), "the light still went back");
+        // after a kill: the same
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        drop(auto);
+        sp.edit(|s| s.lock = Some(false));
+        let lock_writes = sp.values_written(Setting::Lock).len();
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(m.contains("status light to off") && !m.contains("touch lock"), "only the light is put back: {m}");
+        assert_eq!(sp.values_written(Setting::Lock).len(), lock_writes, "no write over the person's change");
+        assert_eq!(sp.state().light, Some(false), "the rest went back");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_light_that_does_not_take_is_said_and_the_lock_still_goes_on_and_back() {
+        let (sp, store) = rig();
+        sp.fail_writes_of(Setting::Light);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &rules(&["tv +light on +lock on"]), MIN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Set touch lock to on by itself") && said.contains("Couldn't set status light."), "{said}");
+        assert_eq!(light_lock(&sp), (Some(false), Some(true)));
+        auto.finish(&sp, &store).unwrap();
+        assert_eq!(light_lock(&sp), (Some(false), Some(false)));
+        assert_eq!(store.note_count(), 0);
+        // both fail: said as an error, nothing to put back, no note
+        let (sp, store) = rig();
+        sp.fail_all_writes(true);
+        let e = Auto::default().tick(&sp, &store, &rules(&["tv +light on"]), MIN, at(0)).unwrap_err().to_string();
+        assert!(e.starts_with("Couldn't change the status light or the buttons") && e.contains("Wi-Fi"), "{e}");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_profile_and_the_light_go_together_and_the_light_wins_over_the_profile() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &rules(&["tv late +light on"]), MIN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'late'"), "{said}");
+        assert!(sp.state().night && sp.state().light == Some(true));
+        assert_eq!(sp.values_written(Setting::Light).len(), 1, "written once");
+        auto.finish(&sp, &store).unwrap();
+        assert!(!sp.state().night && sp.state().light == Some(false));
+    }
+
+    #[test]
+    fn a_speaker_without_the_light_or_the_lock_leaves_them_out_and_writes_nothing() {
+        // a rule that only sets what is not there: said once, nothing written, no note
+        let (sp, store) = rig();
+        sp.edit(|s| {
+            s.light = None;
+            s.lock = None;
+        });
+        let mut auto = Auto::default();
+        let r = rules(&["tv +light off +lock on"]);
+        let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap();
+        assert!(said.contains("no status light or button lock"), "{said}");
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(1)).unwrap(), None, "said once");
+        assert!(sp.writes().is_empty());
+        assert_eq!(store.note_count(), 0);
+        assert_eq!(auto.finish(&sp, &store), None);
+        // with a profile, the profile goes on and the light is left out
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv late +light off"]), MIN, at(10)).unwrap();
+        assert!(sp.state().night);
+        assert!(!sp.writes().contains(&Setting::Light));
+    }
+
+    #[test]
+    fn the_window_form_makes_rules_for_the_light_and_the_lock() {
+        let store = MemStore::default();
+        let said = add_rule_from_form(&store, Trigger::Any, "22:00", "07:00", Choice::Nothing, false, (Some(false), None)).unwrap();
+        assert!(said.contains("between 22:00 and 07:00, turn the status light off"), "{said}");
+        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Profile("Film"), true, (Some(true), Some(false))).unwrap();
+        add_rule_from_form(&store, Trigger::Music, "", "", Choice::Join("Den"), false, (Some(true), None)).unwrap();
+        let lines: Vec<String> = store.load_auto().unwrap().rules.iter().map(|r| r.to_line()).collect();
+        assert_eq!(lines, ["any 22:00-07:00 +light off", "tv Film +light on +lock off +regroup", "music +join Den"], "a group rule has none");
+        let e = add_rule_from_form(&store, Trigger::Any, "", "", Choice::Nothing, false, (None, None)).unwrap_err().to_string();
+        assert!(e.contains("no profile has to do something else"), "{e}");
+    }
+
+    #[test]
+    fn rules_from_before_this_still_run_and_say_the_same() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &rules(&["tv late"]), MIN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'late'"), "{said}");
+        assert_eq!(light_lock(&sp), (Some(false), Some(false)), "untouched");
+        assert!(!sp.writes().contains(&Setting::Light) && !sp.writes().contains(&Setting::Lock));
+    }
 }

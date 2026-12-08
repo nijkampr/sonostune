@@ -755,6 +755,10 @@ struct RuleItem {
     rooms: Vec<String>,
     /// A TV rule that puts the room back in its group when it ends.
     regroup: bool,
+    /// The status light while the rule is in charge: true for on, false for off, null to leave it.
+    light: Option<bool>,
+    /// The button lock while the rule is in charge: true for locked, false for unlocked, null to leave it.
+    lock: Option<bool>,
     description: String,
     never_fires: Option<String>,
 }
@@ -788,6 +792,8 @@ pub fn auto_rules(file: &AutoFile, caps: Option<&Capabilities>) -> String {
                 _ => Vec::new(),
             },
             regroup: r.regroup,
+            light: r.light,
+            lock: r.lock,
             description: r.says(),
             never_fires: caps.and_then(|c| r.not_applicable(c)),
         })
@@ -1339,7 +1345,7 @@ mod tests {
         assert_eq!(
             auto_rules(&file, None),
             format!(
-                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","action":"profile","profile":"Late","rooms":[],"regroup":false,"description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"action":"profile","profile":"film","rooms":[],"regroup":false,"description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
+                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","action":"profile","profile":"Late","rooms":[],"regroup":false,"light":null,"lock":null,"description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"action":"profile","profile":"film","rooms":[],"regroup":false,"light":null,"lock":null,"description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
             )
         );
         let no_tv = Capabilities { tv: false, ..Capabilities::default() };

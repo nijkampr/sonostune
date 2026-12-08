@@ -551,7 +551,17 @@ When the rule ends, what it grouped is put back, the way a profile is: rooms it 
 
 The group is part of the note that is kept for a kill or a power cut. The next start takes apart what a rule grouped, but only while the rooms are still grouped the way the rule left them. The `+regroup` step is not in the note, because Sonos made that change, not sonostune.
 
-Rules that group run on a computer or in the window. The phone's clock rules (below) only switch profiles for now.
+**The status light and the button lock.** A rule can also set the status light and lock the buttons while it is in charge. Write `+light on|off` and `+lock on|off` after the profile, or on their own. They go last, before `+regroup`, and a rule can have both.
+
+```bash
+sonostune auto add any 22:00-07:00 +light off          the light is off at night
+sonostune auto add any 17:00-20:00 +lock on            the buttons are locked while the kids are up
+sonostune auto add tv 22:00-07:00 Late +light off      a profile and the light together
+```
+
+When the rule ends, the light and the lock go back to what they were, the same way a profile's settings do: when no rule fits any more, when you switch automatic profiles off, when you stop sonostune, and when it fails. They are in the note for a kill or a power cut too, and the next start puts one back only while it still has the value the rule gave it. If you changed the light or the lock yourself in the meantime, it stays as you left it, and sonostune says so. A speaker that has no status light or no button lock leaves them out, and a rule that only sets them says it changed nothing. They can't go in the same rule as `+join` or `+lead`: make a second rule. In the window, the rule form shows them only for a speaker that has them.
+
+Rules that group run on a computer or in the window. The phone's clock rules (below) switch profiles, the status light and the button lock, and don't group.
 
 **What it does.** It looks when the speaker says the source changed (see [Live updates](#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When the source goes away (the TV turns off, the music stops) and no rule fits for 90 seconds, it puts back what the switches changed. The wait is so a paused film doesn't flip the sound back and forth. If you turn the switch off or remove the rule that is on, the sound goes back at once. It leaves the rest alone: a volume you set with the remote stays, and so does any setting you changed by hand while a rule was on.
 
@@ -577,7 +587,7 @@ tv Film
 
 ### On an Android phone, with the app closed
 
-A rule with a time and no source (`any 21:00-23:00 Late`) is a **clock rule**. On the Android test build it runs with the app closed: Android wakes sonostune at 21:00, the profile goes on, and at 23:00 the sound is put back, with the same note as above, so a phone that is switched off or killed in between is put right the next time the app opens. The room screen has a **Clock rules** part to add and remove them.
+A rule with a time and no source (`any 21:00-23:00 Late`, or `any 22:00-07:00 +light off`) is a **clock rule**. On the Android test build it runs with the app closed: Android wakes sonostune at 21:00, the profile goes on, and at 23:00 the sound is put back, with the same note as above, so a phone that is switched off or killed in between is put right the next time the app opens. The room screen has a **Clock rules** part to add and remove them.
 
 - **This works while the phone is at home.** The phone has to reach the speaker on your Wi-Fi. A computer running `sonostune auto` is the other way: it also follows the TV and music.
 - **Only the speaker you used last.** The rules go to the room the app remembers.
@@ -669,7 +679,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
 | `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
-| `auto list` | `rules`: a list of `number`, `when`, `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups), `rooms`, `regroup`, `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
+| `auto list` | `rules`: a list of `number`, `when`, `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
 | `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
 

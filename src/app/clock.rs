@@ -363,6 +363,20 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_rule_for_the_light_switches_it_at_the_start_and_puts_it_back_at_the_end() {
+        let (sp, store) = rig(&["any 22:00-07:00 +light off +lock on"]);
+        sp.edit(|s| s.light = Some(true));
+        let out = apply_due(&sp, &store, at(22, 0), now());
+        assert!(matches!(&out, Outcome::Switched(m) if m.starts_with("Set status light to off, touch lock to on by itself")), "{out:?}");
+        assert_eq!((sp.state().light, sp.state().lock), (Some(false), Some(true)));
+        assert!(store.note_text(&room(&sp)).is_some(), "the note that lets a dead phone put it back");
+        let out = apply_due(&sp, &store, at(7, 0), now());
+        assert!(matches!(out, Outcome::PutBack(_)), "{out:?}");
+        assert_eq!((sp.state().light, sp.state().lock), (Some(true), Some(false)));
+        assert!(store.note_text(&room(&sp)).is_none());
+    }
+
+    #[test]
     fn the_end_of_a_rule_puts_the_sound_back_and_forgets_it_held_anything() {
         let (sp, store) = rig(&["any 21:00-23:00 late"]);
         let before = sp.state().sound();
