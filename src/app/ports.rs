@@ -29,6 +29,11 @@ pub trait Speaker: Send + Sync {
     /// default; a setting we failed to read fails the whole read.
     fn read(&self) -> R<State>;
     fn write(&self, setting: Setting, value: Value) -> R<()>;
+    /// The speaker's software version as it names it, read from its description (a read: nothing changes and nothing
+    /// plays). None when it can't say. Never anything else from the description.
+    fn software(&self) -> Option<String> {
+        None
+    }
     /// Just the TV audio format: cheap enough to poll.
     fn input_format(&self) -> R<AudioFormat>;
     /// Does this speaker have a line-in? Asked cheaply, so the window can ask it of every room. None when
@@ -521,6 +526,16 @@ pub trait Store: Send + Sync {
     fn save_key_limit(&self, _limit: Option<i64>) -> R<()> {
         Ok(())
     }
+    /// The software version the person asked not to be told about again for a room (a Sonos unit id) (#125). None
+    /// when there is none, and for a store that keeps nothing.
+    fn load_update_told(&self, _room: &str) -> Option<String> {
+        None
+    }
+    /// Keep that version for a room, so the same update is not announced again there. Fails when there is nowhere
+    /// to keep it.
+    fn save_update_told(&self, _room: &str, _software: &str) -> R<()> {
+        Ok(())
+    }
     /// Keep the note for a room (a Sonos unit id): what a use case is about to change on the speaker and
     /// what it set it to, so the next start can put it back if this run is killed. Fails when there is
     /// nowhere to keep it, with a sentence that says what to do.
@@ -594,6 +609,10 @@ pub trait CurveStore: Send + Sync {
     /// because it couldn't be ("Skipped <file>: <why>.").
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
         (self.curves(max), Vec::new())
+    }
+    /// The newest saved measurement that `keep` accepts, reading no more files than it takes to find it.
+    fn newest_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool) -> Option<crate::domain::measurement::Curve> {
+        self.curves(100).into_iter().find(|c| keep(c))
     }
     /// Read one saved measurement from a file. The error names the file.
     fn load_curve(&self, path: &std::path::Path) -> R<crate::domain::measurement::Curve>;
