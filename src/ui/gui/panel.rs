@@ -1406,6 +1406,16 @@ impl Session {
                 if !line.is_empty() {
                     ui.label(mono(&line));
                 }
+                // only on a speaker that plays Atmos, and only while the TV sends something lesser
+                if let Some(why) = crate::app::atmos::why(st) {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&why.summary).color(MUTED));
+                    ui.collapsing(msg!("window-hud-why"), |ui| {
+                        for cause in &why.causes {
+                            ui.label(RichText::new(format!("- {cause}")).color(MUTED));
+                        }
+                    });
+                }
                 if !st.now.is_empty() {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {

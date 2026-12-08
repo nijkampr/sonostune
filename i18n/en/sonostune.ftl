@@ -2711,3 +2711,24 @@ window-clock-apply-now = Apply now
 window-clock-skip = Skip
 window-clock-over = Its time is over.
 window-clock-dismiss = Got it
+
+## Why a speaker that plays Atmos is not getting it (src/app/atmos.rs)
+## Each line is one sentence. The causes are things to check, in the order people usually find them.
+
+atmos-why-stereo = The TV is sending plain stereo, so the speaker can't play Atmos.
+atmos-why-multi-pcm = The TV is sending surround as PCM, which has no Atmos in it.
+atmos-why-dolby = The TV is sending Dolby sound without Atmos.
+atmos-why-dts = The TV is sending DTS, which is a different format from Atmos.
+atmos-why-other = The TV is sending a format the speaker can't use for Atmos.
+atmos-fix-stereo-tv = In the TV's sound settings, set the digital or HDMI output to Dolby, Auto or Pass-through. PCM or Stereo means plain stereo.
+atmos-fix-multi-pcm-tv = In the TV's sound settings, set the digital or HDMI output to Dolby, Auto or Pass-through, so the TV hands the sound on as it is.
+atmos-fix-dolby-tv = In the TV's sound settings, set the digital or HDMI output to Auto or Pass-through. Some TVs turn Atmos into plain Dolby Digital.
+atmos-fix-dts-tv = In the app or on the disc, pick the Dolby or Atmos audio track if there is one. Atmos is Dolby's format, and DTS never carries it.
+atmos-fix-other-tv = In the TV's sound settings, set the digital or HDMI output to Auto or Pass-through.
+atmos-fix-cable = Plug the speaker into the TV's HDMI port marked eARC (or ARC), with a cable made for it. Atmos from the TV's own apps needs eARC or ARC, not optical.
+atmos-fix-app = In the app you are watching, look for an audio setting and choose Dolby Atmos, or surround, instead of stereo.
+atmos-fix-content = Not everything has Atmos. Try a film or show that says Dolby Atmos on it.
+atmos-why-no-atmos = This speaker doesn't play Atmos, so there is nothing to explain.
+atmos-why-best = The TV is already sending Atmos, the best this speaker plays.
+atmos-why-quiet = The TV is not sending sound right now. Play something on the TV, then try again.
+window-hud-why = what to check

@@ -127,6 +127,11 @@ impl FakeSpeaker {
         });
         self
     }
+    /// A bar with no up-firing drivers: it does not play Atmos.
+    pub fn without_height(self) -> Self {
+        self.edit(|s| s.caps.height = false);
+        self
+    }
     /// A Sonos Amp: it has a crossover, set to 80 Hz.
     pub fn amp(self) -> Self {
         self.edit(|s| s.crossover = Some(80));
