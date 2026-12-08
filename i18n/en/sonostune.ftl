@@ -157,6 +157,16 @@ window-closed-early = sonostune closed before the speaker was back. { $check }
 window-reading-speaker = reading the speaker
 window-switch-room = switch room
 window-switch-room-tip = Pick another Sonos room on this network.
+# The phone's button for the list of rooms, next to the name of the room. Short: it is a label.
+window-phone-rooms = rooms
+# The phone's button from now playing to the sound settings (bass, treble and so on). Short: it is a label.
+window-phone-sound = sound
+window-phone-sound-tip = Bass, treble and the other sound settings of this room.
+# The phone's button from the sound settings back to the room. Short: it is a label.
+window-phone-back = back
+# The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
+window-phone-auto-off = switch automatic profiles off
+window-phone-auto-on = switch automatic profiles on
 # { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
 window-plays-together = plays together with { $rooms }
 window-leave-group = leave group
@@ -823,6 +833,9 @@ control-partly = { $partly }: { $failed }. { $then }
 ## Volume of a group of rooms
 
 # { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
+volume-at-key-limit = volume stays at { $limit }, the most the volume keys may take it to
+volume-still-moving = The volume is still being set. Wait a moment and try again.
+volume-stopped = Volume changes stopped working. Close the window and open it again.
 volume-group-set = volume -> { $volume } for the whole group ({ $rooms }), each room keeps its balance
 volume-level-all-done = volume -> { $volume } in every room of the group ({ $rooms })
 volume-level-all-partly = Not every room is at volume { $volume } yet

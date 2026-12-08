@@ -50,6 +50,12 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowCreated<'a>(mut env: En
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// MainActivity calls this with the phone's text size setting, when it opens and when the setting changes. The window follows it.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>, scale: f32) {
+    sonostune::ui::gui::set_text_scale(scale);
+}
+
 /// MainActivity.onDestroy calls this, so the Rust side knows to stop (winit does not pass the event on).
 #[no_mangle]
 pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {

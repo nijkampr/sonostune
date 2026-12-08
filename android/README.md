@@ -31,7 +31,8 @@ Choices made for this spike:
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
 - Not tried yet, so unknown: everything in the list below, on a real phone.
-- Not built on purpose: a layout for a phone screen ([#34]), the microphone, picking files.
+- Built in [#34]: a layout for a phone screen. A window narrower than 600 points (`phone.rs`) shows one room at a time (now playing, volume, profiles, undo; rooms and sound one tap away), with 48 point touch targets. Java hands over the phone's text size (`fontScale`) when the window opens and when it changes (`Bridge.textScale`), and the window zooms by it. Try it on a computer with `SONOSTUNE_SIZE=480x1200`. Not on the phone screens yet: alarms, favourites, music, the queue, automatic profiles, measuring.
+- Not built on purpose: the microphone, picking files.
   Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.
 - Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on
@@ -45,7 +46,8 @@ While the window is open and shows a speaker, the phone's volume keys move the s
 - The Rust side (`src/ui/gui/keys.rs`) counts the press and wakes the window, on the activity's own thread, with no network. It answers true when the window took the key, and Java then returns true, so the phone's own volume does not change. The matching key up is taken too.
 - It answers false, and the phone's volume moves as always, when there is no speaker yet, the window is closing, or a measurement runs.
 - A held key repeats. Every repeat counts, and the window folds the presses into one change (volume has its own thread, one request at a time, last level wins).
-- An optional limit (switch under the slider, off by default, kept in `key_limit.txt` in the settings folder) stops the keys going up past it. Down always works.
+- An optional limit (switch under the slider, off by default, kept in `key_limit.txt` in the settings folder) stops the keys, and the window's plus button, going up past it. With a limit set, a press up asks the speaker how loud it is and sets a level (the limit at most), so a window that shows an old level cannot take the speaker past it. Down always works.
+- At most 3 presses are acted on per turn of the window.
 - Keys with the screen off are [#39], not this.
 
 This uses `dispatchKeyEvent` and not `onKeyDown`: GameActivity's surface can take key events before `onKeyDown` runs, and `dispatchKeyEvent` is called first for every key. Not tried on a phone yet.

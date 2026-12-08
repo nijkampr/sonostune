@@ -16,6 +16,9 @@ final class Bridge {
     /** The window's activity is being created: remember how many have been destroyed so far, before the Rust side starts. */
     static native void windowCreated();
 
+    /** The phone's text size setting ({@code fontScale}, 1.0 is normal). The window zooms its text by it. Called at creation and when it changes. */
+    static native void textScale(float scale);
+
     /** The window's activity is being destroyed: the Rust side puts the speaker back and ends the window's process. */
     static native void windowGone();
 

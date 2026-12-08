@@ -4,6 +4,7 @@ import android.Manifest;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
@@ -26,6 +27,8 @@ public class MainActivity extends GameActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // before the Rust side starts: its search asks for the lock, the announcements and the network state
         Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
+        // before the Rust side starts, so its first frame is drawn at the phone's text size
+        Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
         super.onCreate(savedInstanceState);
@@ -61,6 +64,13 @@ public class MainActivity extends GameActivity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /** The text size was changed in the phone's settings. The activity is kept (the manifest lists fontScale), so the window follows it from here. */
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        Bridge.textScale(newConfig.fontScale);
     }
 
     @Override

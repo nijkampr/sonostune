@@ -438,6 +438,17 @@ If we can't read an alarm (it has no number), the list says how many and points 
 
 ---
 
+## A narrow window, and the phone
+
+A window narrower than 600 points shows one screen at a time instead of the whole column. The window opens wider than that on a computer, so you only see it when you make the window narrow, and on a phone. Try it with `SONOSTUNE_SIZE=480x1200 sonostune`.
+
+- **The room screen** has what plays, the volume (for a group: the group's slider and one for each room), your profiles and **undo**. The room's name is at the top, and **rooms** next to it takes you to the list of rooms.
+- **Sound** is one tap from there. It has bass, treble and the rest, and **back** returns to the room. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
+- Every button and slider is at least 48 points tall, so a thumb can hit it. On a phone the text follows the text size you set in the phone's settings.
+- Turning the phone keeps you on the screen you were on.
+- While automatic profiles are on, the room screen has a button to switch them off. The rules themselves are made on a computer for now.
+- Playing a file or a folder from this computer, the queue and the rest are not on the phone screens yet.
+
 ## Pinning rooms
 
 With several rooms, put the ones you use most at the top.
@@ -479,9 +490,9 @@ The window shows the group in the volume section: the big slider is the whole gr
 
 **Fast volume.** The volume slider follows your finger. The window sends the speaker one request at a time and only the last level counts, so a quick drag does not queue up behind a slow speaker. The number shows the new level at once. If the speaker ends up somewhere else (it has a volume limit, or someone used the Sonos app), the slider moves to where it really is. A drag is still one undo step.
 
-Next to the slider are **-** and **+** buttons: one tap moves the volume by 2. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
+Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
 
-On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The limit only stops the keys going up: down always works, and the slider and the buttons ignore it. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
+On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is above the limit, a press up brings it down to the limit. Going down always works, and the slider ignores the limit. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
 
 ## Switching profiles by itself
 

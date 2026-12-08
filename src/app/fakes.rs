@@ -99,6 +99,8 @@ pub struct FakeSpeaker {
     volume_ceiling: Mutex<Option<i64>>,
     /// The relative volume calls that were made, in order ("room RINCON_X +3", "group RINCON_X -2").
     step_log: Mutex<Vec<String>>,
+    /// A volume change panics (a bug in the thread that makes them).
+    volume_panics: AtomicBool,
 }
 
 /// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
@@ -198,6 +200,7 @@ impl FakeSpeaker {
             volume_most_running: AtomicUsize::new(0),
             volume_ceiling: Mutex::new(None),
             step_log: Mutex::new(Vec::new()),
+            volume_panics: AtomicBool::new(false),
         }
     }
     /// No device answers at any address.
@@ -316,7 +319,11 @@ impl FakeSpeaker {
         self.step_log.lock().unwrap().clone()
     }
     /// A volume change starts: it takes the speaker's delay, and is counted until the guard is dropped.
+    pub fn panic_on_volume(&self, on: bool) {
+        self.volume_panics.store(on, Ordering::SeqCst);
+    }
     fn running(&self) -> Running<'_> {
+        assert!(!self.volume_panics.load(Ordering::SeqCst), "the fake speaker was told to panic");
         let now = self.volume_running.fetch_add(1, Ordering::SeqCst) + 1;
         self.volume_most_running.fetch_max(now, Ordering::SeqCst);
         let guard = Running(self);

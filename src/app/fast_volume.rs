@@ -7,7 +7,8 @@
 //! The work itself is `volume::set`, `volume::set_room` and `volume::step`, so a group, the balance
 //! between rooms and the undo step behave as everywhere else.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -17,10 +18,11 @@ use super::control;
 use super::ports::{Speaker, Store};
 use super::volume::{self, Levels, Way};
 use crate::domain::{Player, Setting, Value};
+use crate::i18n::msg;
 use crate::R;
 
 /// How far one tap on plus or minus, or one press of a phone key, moves the volume (on the speaker's 0 to 100).
-pub const STEP: i64 = 2;
+pub const STEP: i64 = 1;
 
 /// What a volume change is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,23 +63,40 @@ pub struct Request {
     /// Does this start a new undo step? When requests are folded, one that starts a step keeps the whole to
     /// one step: the first request of a drag must not lose its undo step because a later one replaced it.
     pub undoable: bool,
+    /// The most a step up may take the volume to (the limit for the phone's keys, None: no limit). Only a step
+    /// that goes up looks at it, and the speaker is asked how loud it is first, so what the window showed does not matter.
+    pub limit: Option<i64>,
     /// How many requests this stands for.
     count: usize,
 }
 
 impl Request {
     pub fn new(want: Want, undoable: bool) -> Request {
-        Request { want, undoable, count: 1 }
+        Request { want, undoable, limit: None, count: 1 }
+    }
+
+    /// The same request, held to a limit when it goes up.
+    pub fn up_to(mut self, limit: Option<i64>) -> Request {
+        self.limit = limit;
+        self
     }
 
     /// This request, then `later`, as one. A level wins over what came before it; a shift adds to it.
     pub fn then(self, later: Request) -> Request {
-        let want = match (self.want, later.want) {
-            (_, Want::Level(v)) => Want::Level(v.clamp(0, 100)),
-            (Want::Level(v), Want::Shift(d)) => Want::Level((v + d).clamp(0, 100)),
-            (Want::Shift(a), Want::Shift(b)) => Want::Shift((a + b).clamp(-100, 100)),
+        let tightest = |a: Option<i64>, b: Option<i64>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         };
-        Request { want, undoable: self.undoable || later.undoable, count: self.count + later.count }
+        let (want, limit) = match (self.want, later.want) {
+            (_, Want::Level(v)) => (Want::Level(v.clamp(0, 100)), later.limit),
+            // a step up from a level the person chose still stops at the limit, but never pulls that level down
+            (Want::Level(v), Want::Shift(d)) => {
+                let to = v + d;
+                (Want::Level(later.limit.filter(|_| d > 0).map_or(to, |max| to.min(max.max(v))).clamp(0, 100)), None)
+            }
+            (Want::Shift(a), Want::Shift(b)) => (Want::Shift((a + b).clamp(-100, 100)), tightest(self.limit, later.limit)),
+        };
+        Request { want, undoable: self.undoable || later.undoable, limit, count: self.count + later.count }
     }
 }
 
@@ -110,13 +129,14 @@ impl Waiting {
 
 /// What the keys or a tap should ask for. `level` is how loud it is on screen now, `delta` is how far to go
 /// (up is positive), and `limit` is the most the person allowed the keys to reach (None: no limit). Going up
-/// never passes the limit, and does nothing when the volume is already at or above it. Going down always works.
+/// never passes the limit: above it, the step brings the volume down to the limit, and at it nothing happens.
+/// Going down always works. This is for what the window shows; the speaker's own level is checked again when the step is sent.
 pub fn key_request(level: i64, delta: i64, limit: Option<i64>) -> Option<Want> {
     match limit {
         Some(max) if delta > 0 => {
-            if level >= max {
+            if level == max {
                 None
-            } else if level + delta > max {
+            } else if level > max || level + delta > max {
                 Some(Want::Level(max))
             } else {
                 Some(Want::Shift(delta))
@@ -143,37 +163,52 @@ pub struct Done {
     pub said: Result<String, String>,
 }
 
-/// Counts the requests that are not done yet, so others can wait for the speaker to be quiet.
+/// Counts the requests that are not done yet, for each aim, so others can wait for the speaker to be quiet.
 #[derive(Default)]
 pub struct Gauge {
-    open: Mutex<usize>,
+    open: Mutex<HashMap<String, usize>>,
     quiet: Condvar,
 }
 
 impl Gauge {
-    fn add(&self, n: usize) {
-        *self.open.lock().unwrap() += n;
+    fn add(&self, aim: &Aim, n: usize) {
+        *self.open.lock().unwrap().entry(aim.key()).or_default() += n;
     }
 
-    fn sub(&self, n: usize) {
+    fn sub(&self, aim: &Aim, n: usize) {
         let mut open = self.open.lock().unwrap();
-        *open = open.saturating_sub(n);
-        if *open == 0 {
+        if let Some(left) = open.get_mut(&aim.key()) {
+            *left = left.saturating_sub(n);
+            if *left == 0 {
+                open.remove(&aim.key());
+            }
+        }
+        if open.is_empty() {
             self.quiet.notify_all();
         }
     }
 
-    /// Is a request waiting or on its way?
+    /// Nothing is waiting or on its way any more, whatever was: the thread that did the work is gone.
+    fn clear(&self) {
+        self.open.lock().unwrap().clear();
+        self.quiet.notify_all();
+    }
+
+    /// Is a request waiting or on its way, for any aim?
     pub fn busy(&self) -> bool {
-        *self.open.lock().unwrap() > 0
+        !self.open.lock().unwrap().is_empty()
+    }
+
+    /// Is a request waiting or on its way for this aim?
+    pub fn busy_for(&self, aim: &Aim) -> bool {
+        self.open.lock().unwrap().contains_key(&aim.key())
     }
 
     /// Wait until every request is done, for at most `limit`. False when it was not quiet by then.
-    /// Undo and profiles wait here first, so a volume write cannot land on top of them.
     pub fn settle(&self, limit: Duration) -> bool {
         let end = Instant::now() + limit;
         let mut open = self.open.lock().unwrap();
-        while *open > 0 {
+        while !open.is_empty() {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
@@ -181,6 +216,17 @@ impl Gauge {
             open = self.quiet.wait_timeout(open, left).unwrap().0;
         }
         true
+    }
+
+    /// Run `run` once no volume change is on its way. When the speaker is still busy after `limit`, it is not run:
+    /// undo, a profile or "same level for every room" landing under a write that is still in flight would be
+    /// overwritten by it. The person is asked to try again.
+    pub fn once_settled(&self, limit: Duration, run: impl FnOnce() -> R<String>) -> R<String> {
+        if self.settle(limit) {
+            run()
+        } else {
+            Err(msg!("volume-still-moving").into())
+        }
     }
 }
 
@@ -192,12 +238,19 @@ pub struct VolumeActor {
 }
 
 impl VolumeActor {
-    /// Start the thread. `tell` is called, from that thread, when a run of changes for one aim is over.
+    /// Start the thread. `tell` is called, from that thread, when a run of changes for one aim is over. If the
+    /// thread dies (a bug), nothing is left waiting, and `tell` says so with no level, so the window reads the speaker again.
     pub fn start(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, tell: impl Fn(Done) + Send + 'static) -> VolumeActor {
         let (tx, rx) = channel();
         let gauge = Arc::new(Gauge::default());
         let g = gauge.clone();
-        thread::spawn(move || work(&*sp, &*store, &rx, &g, &tell));
+        thread::spawn(move || {
+            if catch_unwind(AssertUnwindSafe(|| work(&*sp, &*store, &rx, &g, &tell))).is_err() {
+                drop(rx);
+                g.clear();
+                tell(Done { aim: Aim::Own, now: None, said: Err(msg!("volume-stopped")) });
+            }
+        });
         VolumeActor { tx, gauge }
     }
 
@@ -206,16 +259,17 @@ impl VolumeActor {
         self.send(aim, Request::new(Want::Level(level), undoable));
     }
 
-    /// Go up or down by `delta` (`Aim::Own` or `Aim::Group`).
-    pub fn step(&self, aim: Aim, delta: i64, undoable: bool) {
-        self.send(aim, Request::new(Want::Shift(delta), undoable));
+    /// Go up or down by `delta` (`Aim::Own` or `Aim::Group`). A step up stops at `limit`, checked against how loud
+    /// the speaker really is.
+    pub fn step(&self, aim: Aim, delta: i64, limit: Option<i64>, undoable: bool) {
+        self.send(aim, Request::new(Want::Shift(delta), undoable).up_to(limit));
     }
 
     fn send(&self, aim: Aim, request: Request) {
-        self.gauge.add(1);
-        if self.tx.send((aim, request)).is_err() {
+        self.gauge.add(&aim, 1);
+        if let Err(gone) = self.tx.send((aim, request)) {
             // the thread is gone: nothing will ever finish this
-            self.gauge.sub(1);
+            self.gauge.sub(&gone.0 .0, 1);
         }
     }
 
@@ -226,6 +280,11 @@ impl VolumeActor {
     /// Is a change waiting or on its way?
     pub fn busy(&self) -> bool {
         self.gauge.busy()
+    }
+
+    /// Is a change for this aim waiting or on its way?
+    pub fn busy_for(&self, aim: &Aim) -> bool {
+        self.gauge.busy_for(aim)
     }
 }
 
@@ -244,7 +303,7 @@ fn work(sp: &dyn Speaker, store: &dyn Store, rx: &Receiver<(Aim, Request)>, gaug
             let said = send(sp, store, &aim, &request);
             // whatever came in while the speaker was busy is folded now; only the last one of a run is told about
             gather(rx, &mut waiting);
-            gauge.sub(request.count);
+            gauge.sub(&aim, request.count);
             if !waiting.has(&aim) {
                 let now = read_back(sp, &aim);
                 tell(Done { aim, now, said: said.map_err(|e| e.to_string()) });
@@ -262,9 +321,33 @@ fn gather(rx: &Receiver<(Aim, Request)>, waiting: &mut Waiting) {
     }
 }
 
+/// How loud the speaker says the main slider's aim is right now (the group, or this room).
+fn real_level(sp: &dyn Speaker, aim: &Aim) -> R<i64> {
+    match aim {
+        Aim::Group => match volume::group_of(sp) {
+            Some(g) => sp.group_volume(&g.lead),
+            None => sp.room_volume(sp.player()),
+        },
+        Aim::Own => sp.room_volume(sp.player()),
+        Aim::Room(p) => sp.room_volume(p),
+    }
+}
+
 /// The one request on its way to the speaker.
 fn send(sp: &dyn Speaker, store: &dyn Store, aim: &Aim, request: &Request) -> R<String> {
     let undoable = request.undoable;
+    // A step up under a limit goes by the speaker's own level, not the one the window showed: it asks first and
+    // goes to the limit at most (down to it, when the speaker was above it).
+    if let (Want::Shift(d), Some(max), Aim::Own | Aim::Group) = (request.want, request.limit, aim) {
+        if d > 0 {
+            let now = real_level(sp, aim)?;
+            let target = (now + d).min(max);
+            if target == now {
+                return Ok(msg!("volume-at-key-limit", limit = max));
+            }
+            return send(sp, store, aim, &Request { want: Want::Level(target), limit: None, ..*request });
+        }
+    }
     match (aim, request.want) {
         (Aim::Own, Want::Level(v)) => control::change(sp, store, Setting::Volume, Value::Level(v), undoable),
         (Aim::Own, Want::Shift(d)) => volume::step(sp, store, d, Way::RoomOnly, undoable),
@@ -351,7 +434,8 @@ mod tests {
         assert_eq!(key_request(30, 2, Some(40)), Some(Want::Shift(2)));
         assert_eq!(key_request(39, 2, Some(40)), Some(Want::Level(40)), "up to the limit, not past it");
         assert_eq!(key_request(40, 2, Some(40)), None, "at the limit up does nothing");
-        assert_eq!(key_request(55, 2, Some(40)), None, "above the limit up does nothing, and does not pull it down");
+        assert_eq!(key_request(30, 1, Some(40)), Some(Want::Shift(1)));
+        assert_eq!(key_request(55, 2, Some(40)), Some(Want::Level(40)), "above the limit, up brings it to the limit and no higher");
         assert_eq!(key_request(55, -2, Some(40)), Some(Want::Shift(-2)), "down always works");
         assert_eq!(key_request(0, 0, None), None);
     }
@@ -421,7 +505,7 @@ mod tests {
         let (actor, rx, _) = started(&sp, 50);
         let start = sp.volume_of(&me);
         for _ in 0..5 {
-            actor.step(Aim::Own, STEP, false);
+            actor.step(Aim::Own, STEP, None, false);
         }
         done(&rx);
         assert_eq!(sp.volume_of(&me), start + 5 * STEP, "every tap counted");
@@ -437,7 +521,7 @@ mod tests {
         let me = sp.player().uuid.clone();
         sp.edit(|s| s.volume = 1);
         let (actor, rx, _) = started(&sp, 0);
-        actor.step(Aim::Own, -STEP, false);
+        actor.step(Aim::Own, -STEP, None, false);
         let d = done(&rx);
         assert_eq!(sp.volume_of(&me), 0);
         assert!(matches!(d.now, Some(Reading::Own(0))));
@@ -468,7 +552,7 @@ mod tests {
         let sp = Arc::new(FakeSpeaker::new());
         let (me, den) = a_group(&sp);
         let (actor, rx, _) = started(&sp, 0);
-        actor.step(Aim::Group, STEP, false);
+        actor.step(Aim::Group, STEP, None, false);
         done(&rx);
         assert_eq!(sp.group_log(), [format!("snapshot {}", me.uuid), format!("step {} +{STEP}", me.uuid)], "the snapshot comes first, on the lead");
         assert!(sp.volume_of(&me.uuid) > 20 && sp.volume_of(&den.uuid) > 40);
@@ -506,6 +590,101 @@ mod tests {
         assert!(gauge.settle(Duration::from_secs(5)));
         assert!(!actor.busy());
         done(&rx);
+    }
+
+
+    #[test]
+    fn folded_steps_keep_the_tightest_limit_and_a_level_the_person_chose_is_not_pulled_down() {
+        let up = |d, l| Request::new(Want::Shift(d), false).up_to(l);
+        let two = up(1, Some(60)).then(up(1, Some(40)));
+        assert_eq!((two.want, two.limit), (Want::Shift(2), Some(40)));
+        assert_eq!(up(1, None).then(up(1, Some(50))).limit, Some(50));
+        let from_level = ask(Want::Level(45), false).then(up(3, Some(40)));
+        assert_eq!(from_level.want, Want::Level(45), "up from a level above the limit goes nowhere");
+        assert_eq!(ask(Want::Level(30), false).then(up(20, Some(40))).want, Want::Level(40), "and stops at the limit");
+        assert_eq!(ask(Want::Level(30), false).then(up(20, None)).want, Want::Level(50));
+    }
+
+    #[test]
+    fn a_key_goes_by_the_speakers_real_level_not_the_one_the_window_showed() {
+        // the window shows 30, the speaker is at 50 (someone used the Sonos app), the limit is 40
+        let sp = Arc::new(FakeSpeaker::new());
+        let me = sp.player().uuid.clone();
+        sp.edit(|s| s.volume = 50);
+        let (actor, rx, _) = started(&sp, 0);
+        actor.step(Aim::Own, STEP, Some(40), false);
+        let d = done(&rx);
+        assert_eq!(sp.volume_of(&me), 40, "brought to the limit, never above it");
+        assert!(matches!(d.now, Some(Reading::Own(40))), "{d:?}");
+        assert!(sp.step_log().is_empty(), "an absolute level, not a relative step");
+        // below the limit it is a normal step, from the real level
+        sp.edit(|s| s.volume = 20);
+        actor.step(Aim::Own, STEP, Some(40), false);
+        done(&rx);
+        assert_eq!(sp.volume_of(&me), 20 + STEP);
+        // at the limit nothing is written
+        sp.edit(|s| s.volume = 40);
+        let writes = sp.writes().len();
+        actor.step(Aim::Own, STEP, Some(40), false);
+        let d = done(&rx);
+        assert!(d.said.is_ok());
+        assert_eq!((sp.volume_of(&me), sp.writes().len()), (40, writes));
+        // going down is never held back
+        actor.step(Aim::Own, -STEP, Some(40), false);
+        done(&rx);
+        assert_eq!(sp.volume_of(&me), 40 - STEP);
+    }
+
+    #[test]
+    fn a_group_key_goes_by_the_groups_real_level_too() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let (me, den) = a_group(&sp); // 20 and 40: the group is at 30
+        let (actor, rx, _) = started(&sp, 0);
+        actor.step(Aim::Group, 50, Some(36), false);
+        done(&rx);
+        assert_eq!(sp.group_volume(&me).unwrap(), 36, "the group stops at the limit");
+        assert_eq!((sp.volume_of(&me.uuid), sp.volume_of(&den.uuid)), (24, 48), "and keeps its balance");
+    }
+
+    #[test]
+    fn a_change_for_one_aim_is_not_busy_because_of_another() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let (actor, rx, _) = started(&sp, 120);
+        actor.set(Aim::Room(room("DEN")), 10, false);
+        assert!(actor.busy_for(&Aim::Room(room("DEN"))) && !actor.busy_for(&Aim::Own) && actor.busy());
+        done(&rx);
+        assert!(!actor.busy());
+    }
+
+    #[test]
+    fn undo_and_profiles_do_not_run_on_top_of_a_write_that_is_still_on_its_way() {
+        let sp = Arc::new(FakeSpeaker::new());
+        let (actor, rx, _) = started(&sp, 200);
+        let gauge = actor.gauge();
+        actor.set(Aim::Own, 50, false);
+        let mut ran = false;
+        let said = gauge.once_settled(Duration::from_millis(10), || {
+            ran = true;
+            Ok("undone".into())
+        });
+        assert!(!ran, "still in flight: nothing runs on top of it");
+        assert!(said.unwrap_err().to_string().contains("try again"));
+        done(&rx);
+        let said = gauge.once_settled(Duration::from_secs(5), || Ok("undone".into()));
+        assert_eq!(said.unwrap(), "undone");
+    }
+
+    #[test]
+    fn a_thread_that_dies_leaves_nothing_waiting_and_says_so() {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.panic_on_volume(true);
+        let (actor, rx, _) = started(&sp, 0);
+        actor.set(Aim::Own, 50, false);
+        let d = done(&rx);
+        assert!(d.now.is_none() && d.said.is_err(), "{d:?}");
+        assert!(!actor.busy(), "the window must not wait for a thread that is gone");
+        actor.set(Aim::Own, 60, false);
+        assert!(!actor.busy(), "and a request after that does not wait either");
     }
 
     #[test]

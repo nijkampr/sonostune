@@ -45,10 +45,9 @@ pub fn set_ours(ours: bool, ctx: Option<&egui::Context>) {
     if !ours {
         PRESSES.store(0, Ordering::SeqCst);
     }
+    // the newest window wins: an activity that was recreated has a new context, and the old one is dead
     if let (Some(ctx), Ok(mut w)) = (ctx, WINDOW.lock()) {
-        if w.is_none() {
-            *w = Some(ctx.clone());
-        }
+        *w = Some(ctx.clone());
     }
 }
 
@@ -65,6 +64,20 @@ mod tests {
         set_ours(false, None);
         assert!(!press(1), "no speaker, so the phone's own volume moves");
         assert_eq!(take(), 0, "and nothing is counted");
+    }
+
+    #[test]
+    fn a_recreated_window_gets_the_repaints() {
+        let _one_at_a_time = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (old, new) = (egui::Context::default(), egui::Context::default());
+        let mark = egui::Id::unique("which window");
+        old.data_mut(|d| d.insert_temp(mark, 1u8));
+        new.data_mut(|d| d.insert_temp(mark, 2u8));
+        set_ours(true, Some(&old));
+        set_ours(true, Some(&new));
+        let kept = WINDOW.lock().unwrap().clone().unwrap();
+        assert_eq!(kept.data(|d| d.get_temp::<u8>(mark)), Some(2), "the context of the newest window is the one kept");
+        set_ours(false, None);
     }
 
     #[test]

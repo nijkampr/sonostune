@@ -11,6 +11,7 @@ mod favourites;
 mod keys;
 mod music;
 mod panel;
+mod phone;
 mod queue;
 #[cfg(feature = "measure")]
 mod plot;
@@ -42,6 +43,7 @@ use crate::domain::strip::Status;
 use crate::domain::Player;
 use crate::R;
 use panel::{Leave, Session};
+pub use phone::set_text_scale;
 use theme::{big, mono, mono_sized, primary, toggle, ACCENT, INK, INK_2, LINE, PAPER};
 
 pub fn run(room: Option<String>) -> R<()> {
@@ -201,7 +203,8 @@ fn native_options() -> eframe::NativeOptions {
     let size = std::env::var("SONOSTUNE_SIZE")
         .ok()
         .and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?])))
-        .unwrap_or([480.0, 860.0]);
+        // wide enough for the whole column: a window narrower than `phone::PHONE_MAX_WIDTH` shows the phone layout
+        .unwrap_or([640.0, 860.0]);
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(size)
@@ -376,6 +379,8 @@ struct App {
     /// What to tell about the last kept room that did not answer.
     kept_notice: Option<String>,
     shot: Shot,
+    /// The zoom now in use for the phone's text size setting (1.0 until Java says otherwise).
+    zoom_applied: f32,
     /// The put-back runs once, however many ways out ask for it.
     put_back_once: Once,
 }
@@ -413,7 +418,7 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
-        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), put_back_once: Once::default() }
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default() }
     }
 }
 
@@ -482,6 +487,11 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // the phone's text size, and room for a finger on every screen of a narrow window
+        phone::follow_text_size(&ctx, &mut self.zoom_applied);
+        if phone::shell_for(ctx.content_rect().width()) == phone::Shell::Phone {
+            phone::touch_spacing(ui.spacing_mut());
+        }
         // a tapped kept room has been checked: start with it, or drop it and carry on with the search
         if !matches!(self.phase, Phase::Searching(_)) {
             self.checking = None;
@@ -639,7 +649,7 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
             let text = RichText::new(&p.room).size(16.0).color(PAPER);
             let b = egui::Button::new(text).fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
             let room_width = (ui.available_width() - 84.0).max(120.0);
-            if ui.add_sized([room_width, 40.0], b).on_hover_text(&p.address).clicked() {
+            if ui.add_sized([room_width, ui.spacing().interact_size.y.max(40.0)], b).on_hover_text(&p.address).clicked() {
                 chosen = Some(Some(p.clone()));
             }
             let r = toggle(ui, &if l.pinned { msg!("window-pinned") } else { msg!("window-pin") }, l.pinned)

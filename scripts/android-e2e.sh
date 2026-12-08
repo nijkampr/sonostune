@@ -88,6 +88,9 @@ wait_for 90 "the search let the multicast lock go" sh -c "adb logcat -d -s sonos
 [ "$(lock_events 'multicast lock held')" -ge 1 ] || fail "the search never took the multicast lock"
 echo "ok: the search took the multicast lock and let it go"
 
+# a picture of the window at the phone's size and density, kept with the logs (the window has found no speaker here)
+adb exec-out screencap -p > "$OUT/window.png" 2>/dev/null || echo "no screenshot"
+
 # 4. Pause, as the notification's button does it: the service's own action
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused" fake_said "TransportState=PAUSED_PLAYBACK"
