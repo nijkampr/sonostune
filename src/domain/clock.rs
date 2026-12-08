@@ -17,7 +17,8 @@ pub const RETRY_FOR: u64 = 4 * 60 * 60;
 
 /// A rule that only looks at the time of day.
 pub fn is_clock(rule: &Rule) -> bool {
-    rule.trigger == Trigger::Any && rule.window.is_some()
+    // a rule that groups rooms needs more than the phone does with the app closed (that comes later)
+    rule.trigger == Trigger::Any && rule.window.is_some() && rule.profile().is_some()
 }
 
 /// The minutes of the day (after midnight) when a clock rule starts or ends, in order, each once.
@@ -232,9 +233,9 @@ mod tests {
     #[test]
     fn the_first_clock_rule_that_holds_the_minute_is_in_charge() {
         let rules = [rule("tv 00:00-23:59 film"), rule("any 22:00-07:00 late"), rule("any 06:00-08:00 music")];
-        assert_eq!(due(&rules, at(23, 0)).unwrap().profile, "late", "the TV rule is not a clock rule");
-        assert_eq!(due(&rules, at(6, 30)).unwrap().profile, "late", "first in the list wins, across midnight");
-        assert_eq!(due(&rules, at(7, 0)).unwrap().profile, "music", "the end of a window does not count");
+        assert_eq!(due(&rules, at(23, 0)).unwrap().profile(), Some("late"), "the TV rule is not a clock rule");
+        assert_eq!(due(&rules, at(6, 30)).unwrap().profile(), Some("late"), "first in the list wins, across midnight");
+        assert_eq!(due(&rules, at(7, 0)).unwrap().profile(), Some("music"), "the end of a window does not count");
         assert!(due(&rules, at(12, 0)).is_none());
         assert!(due(&rules, at(22, 0)).is_some(), "the start counts");
     }

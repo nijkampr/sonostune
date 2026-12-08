@@ -2,6 +2,7 @@
 //! independent of how we talk to the speaker. No I/O in here: plain data,
 //! rules and maths, all of it tested without a network.
 
+pub mod atmos;
 pub mod auto;
 pub mod change;
 pub mod check;

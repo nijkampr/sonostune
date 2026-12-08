@@ -75,7 +75,7 @@ pub struct Cli {
 enum AutoCmd {
     /// Add a rule, for example: auto add tv 22:00-07:00 Late
     Add {
-        /// tv, music, line-in or any; then optionally a time window like 22:00-07:00; then a profile name
+        /// tv, music, line-in or any; then optionally a time window like 22:00-07:00; then a profile name, or +join ROOM, or +lead ROOM, ROOM; a tv rule can end with +regroup
         #[arg(required = true, num_args = 1.., value_name = "WHEN [HH:MM-HH:MM] PROFILE")]
         rule: Vec<String>,
     },
@@ -88,7 +88,11 @@ enum AutoCmd {
 #[derive(Subcommand)]
 enum Cmd {
     /// Show everything: volume, EQ, the TV audio format, what's playing
-    Status,
+    Status {
+        /// On a speaker that plays Atmos: why the TV is not sending it, and what to check
+        #[arg(long)]
+        why: bool,
+    },
     /// List the rooms sonostune can see on the network
     #[command(alias = "discover")]
     Rooms,
@@ -651,10 +655,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 _ => println!("  {}", msg!("cli-paths-none", variable = "SONOSTUNE_CONFIG")),
             }
         }
-        Cmd::Status => {
+        Cmd::Status { why } => {
             let sp = speaker(room)?;
             let st = sp.read()?;
             show_status(sp.player(), &st, &paint);
+            if why {
+                println!();
+                for line in crate::app::atmos::lines(&st) {
+                    println!("  {line}");
+                }
+            }
         }
         Cmd::Watch { interval } => {
             let sp = speaker(room)?;
@@ -993,7 +1003,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             Connected::Ready(p) => json::ok(&msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
-        Cmd::Status => {
+        Cmd::Status { .. } => {
             let sp = speaker(room)?;
             json::status(sp.player(), &sp.read()?)
         }
@@ -2247,6 +2257,34 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
     println!("  {}", msg!("cli-curve-run", pairs = (c.pairs as i64), secs = format!("{:.0}", c.secs), vol = c.vol.to_string(), mic = c.mic.as_str(), rate = c.mic_sr.to_string()));
     if let Some(p) = &c.file {
         println!("  {}", paint.dim(&msg!("cli-curve-numbers", file = p.display().to_string())));
+    }
+}
+
+#[cfg(test)]
+mod stack_guard {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// Windows gives a program 1 MB of main stack and build.rs raises that to 8 MB. In a debug build clap's
+    /// generated code for the command list takes a stack frame that grows with every command (close to 1 MB
+    /// at the moment), so this fails well before the 8 MB runs out, on every OS. If it fails, split the
+    /// command list (flatten groups of commands into their own enums) before you raise the number.
+    // Only means something in debug builds (CI runs debug): a release build shares stack slots and uses far less.
+    #[test]
+    fn building_and_parsing_the_command_line_fits_in_half_the_windows_stack() {
+        let ok = std::thread::Builder::new()
+            .stack_size(4 * 1024 * 1024)
+            .spawn(|| {
+                let mut cmd = Cli::command();
+                cmd.build();
+                assert!(Cli::try_parse_from(["sonostune", "volume", "5"]).is_ok());
+                assert!(Cli::try_parse_from(["sonostune", "--json", "alarm", "add", "07:30"]).is_ok());
+                assert!(Cli::try_parse_from(["sonostune", "bogus"]).is_err());
+            })
+            .unwrap()
+            .join()
+            .is_ok();
+        assert!(ok);
     }
 }
 

@@ -29,15 +29,15 @@ pub struct UpnpSpeaker {
     wired: Mutex<Option<(Instant, Layout)>>,
     /// Whether the speaker has a line-in: asked once, the answer does not change.
     line_in: Mutex<Option<bool>>,
-    /// Whether this is a Sonos Amp (the only one with a crossover setting): asked once, the answer does not change.
+    /// The model name (is it a Sonos Amp, does it play Atmos): asked once, the answer does not change.
     amp: Mutex<AmpKnown>,
 }
 
-/// What we know about the speaker being a Sonos Amp.
-#[derive(Clone, Copy)]
+/// What we know about the speaker's model.
+#[derive(Clone)]
 enum AmpKnown {
     Unknown,
-    Is(bool),
+    Is(String),
     /// The description could not be fetched at this moment: not asked again until `AMP_RETRY` has passed.
     Failed(Instant),
 }
@@ -110,25 +110,27 @@ impl UpnpSpeaker {
         known.unwrap_or(true)
     }
 
-    /// Is this a Sonos Amp? The model name in the description says so. A speaker that can't be asked right now
-    /// is not one for now (the crossover stays hidden). The failure is remembered for a minute, and the question
-    /// has a short time limit, so a stalled speaker does not slow down every read.
-    fn is_amp(&self) -> bool {
+    /// The model name from the description, for a Sonos Amp (the only one with a crossover setting) and for
+    /// which speakers play Atmos. A Beam says "Sonos Beam" for both generations, so they are told apart by
+    /// their model number (see `model_from_description`). Empty when the speaker can't be asked right now.
+    /// The failure is remembered for a minute, and the question has a short time limit, so a stalled speaker
+    /// does not slow down every read. Only kept in memory, and only matched, never shown.
+    fn model(&self) -> String {
         let mut known = self.amp.lock().unwrap_or_else(|e| e.into_inner());
-        match *known {
-            AmpKnown::Is(k) => return k,
-            AmpKnown::Failed(at) if at.elapsed() < AMP_RETRY => return false,
+        match &*known {
+            AmpKnown::Is(m) => return m.clone(),
+            AmpKnown::Failed(at) if at.elapsed() < AMP_RETRY => return String::new(),
             _ => {}
         }
         match get_within(&self.player.address, "/xml/device_description.xml", Duration::from_millis(1000), Duration::from_secs(2)) {
             Ok(body) => {
-                let amp = tag(&body, "modelName").is_some_and(|m| m.trim().to_lowercase().ends_with("sonos amp"));
-                *known = AmpKnown::Is(amp);
-                amp
+                let model = crate::domain::atmos::model_from_description(&tag(&body, "modelName").unwrap_or_default(), tag(&body, "modelNumber").as_deref());
+                *known = AmpKnown::Is(model.clone());
+                model
             }
             Err(_) => {
                 *known = AmpKnown::Failed(Instant::now());
-                false
+                String::new()
             }
         }
     }
@@ -405,7 +407,8 @@ impl Speaker for UpnpSpeaker {
         if st.caps.tv {
             st.audio_delay = self.eq_in_range("AudioDelay", Setting::AudioDelay)?;
         }
-        if self.is_amp() {
+        st.model = self.model();
+        if st.model.to_lowercase().ends_with("sonos amp") {
             st.crossover = self.eq_in_range("SubCrossover", Setting::Crossover)?;
         }
 
@@ -621,6 +624,12 @@ impl Speaker for UpnpSpeaker {
 
     fn join_room(&self, room: &Player, coordinator_uuid: &str) -> R<()> {
         let r = UpnpSpeaker::new(room.clone()).join(coordinator_uuid);
+        self.forget_layout();
+        r
+    }
+
+    fn leave_room(&self, room: &Player) -> R<()> {
+        let r = UpnpSpeaker::new(room.clone()).leave();
         self.forget_layout();
         r
     }

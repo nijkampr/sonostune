@@ -1416,7 +1416,7 @@ mod tests {
     }
 
     fn a_note(room: &str) -> Note {
-        Note { room: room.into(), name: "Den".into(), since: 1_700_000_000, job: crate::domain::note::Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }
+        Note { room: room.into(), name: "Den".into(), since: 1_700_000_000, job: crate::domain::note::Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }
     }
 
     #[test]
