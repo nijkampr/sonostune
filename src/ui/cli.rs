@@ -1648,9 +1648,9 @@ fn events_cmd(room: Option<&str>, json: bool, initial: bool) -> R<()> {
     // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): the speaker is told we are done before it ends.
     // A second press quits at once; the speaker's subscription then lapses on its own.
     if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
-        Signal::Stopping | Signal::Waiting => say_err(&format!("\n{}", msg!("cli-events-stopping"))),
+        Signal::Stopping | Signal::Waiting => say_err(&msg!("cli-events-stopping")),
         Signal::Quit => {
-            say_err(&format!("\n{}", msg!("cli-events-quitting")));
+            say_err(&msg!("cli-events-quitting"));
             std::process::exit(130);
         }
     }) {

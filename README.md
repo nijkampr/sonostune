@@ -663,7 +663,7 @@ $ sonostune --room Living --json events
 {"version":1,"event":"track","title":"Song","artist":"Band","album":null,"room":"Living","at":1796718012,"initial":false}
 ```
 
-Without `--json` you get one short sentence per change, with how long it has been since you started. It prints nothing for what is true when it starts, unless you add `--initial`: then it first prints the current value of every kind (one line each, `"initial": true`), and after that only changes. Without it, ask `status` or `now` for how things are. It only reads. Nothing on the speaker changes, and it opens no port beyond the one [live updates](#live-updates) already use. When the speaker's notices can't reach this computer it checks every 2 seconds instead and says so on stderr, so the lines still come, a little later. Ctrl-C tells the speaker we are done and ends it. If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
+Without `--json` you get one short sentence per change, with how long it has been since you started. It prints nothing for what is true when it starts, unless you add `--initial`: then it first prints the current value of every kind (one line each, `"initial": true`), and after that only changes. Without it, ask `status` or `now` for how things are. It only reads. Nothing on the speaker changes, and it opens no port beyond the one [live updates](#live-updates) already use. When the speaker's notices can't reach this computer it checks every 2 seconds instead and says so on stderr, so the lines still come, a little later. Ctrl-C tells the speaker we are done and ends it (more under "How it ends" below).
 
 The speaker's notices are only used as a nudge to read again. Their text is never printed or kept, so what an account or a service puts in a notice can't reach your script. Every line has `event`, `room`, `at`, `initial` and `version`. `at` is when sonostune saw the change, in whole seconds since 1 January 1970 (UTC), not when it happened on the speaker (a change can be seen up to 2 seconds late when live updates are blocked, and a quick run of changes can be one line each, read together). `initial` is `true` only on the lines `--initial` starts with. The rest depends on `event`:
 
@@ -678,7 +678,28 @@ The speaker's notices are only used as a nudge to read again. Their text is neve
 | `format` | The TV audio format changed (only a speaker with a TV input) | `code`, `name`, `family` (`atmos`, `dolby`, `pcm`, `silent` or `other`) |
 | `reachable` | The speaker stopped answering (after 3 failed reads in a row), or answers again | `reachable`, true or false |
 
-Notices make it read the speaker at most 4 times a second (every 250 ms), so a burst of changes becomes a few lines, not hundreds. A read that fails is tried again until it works, so a change is not lost. The tries slow down while the speaker keeps not answering: 250 ms, then 500 ms, 1 s, 2 s and so on up to every 10 seconds, and start over with the first answer. One reading can give several lines, always in this order: `group`, `source`, `play_state`, `track`, `volume`, `mute`, `format`. When the speaker answers again, its `reachable` line comes first. Without `--json`, both are also said once on stderr, in words, with what to check. Scripts should ignore `event` kinds they do not know: new kinds can be added within version 1. Without `--json`, the `--initial` lines start with `now:` instead of the time. Every line is flushed as soon as it is written, so `sonostune --json events | while read line` sees it at once. When the program reading the output goes away (`| head -1`), or you press Ctrl-C once (or the terminal closes, or the process gets SIGTERM), it tells the speaker we are done and exits with code 0. A second Ctrl-C quits at once with code 130 and does not tell the speaker; the speaker then drops the subscription by itself, within about ten minutes. A file played from this computer shows as `file`. If sonostune can't tell which address belongs to this computer (for example when the computer has no usable network address), it shows as `stream`. The address of what plays is left out on purpose, because a stream address can carry an account key. The volume is this room's own, not the group's.
+Scripts should ignore `event` kinds they do not know: new kinds can be added within version 1.
+
+**When lines come.**
+
+- Notices make it read the speaker at most 4 times a second (every 250 ms), so a burst of changes becomes a few lines, not hundreds.
+- A read that fails is tried again until it works, so a change is not lost. The tries slow down while the speaker keeps not answering: 250 ms, then 500 ms, 1 s, 2 s and so on up to every 10 seconds. They start over with the first answer.
+- One reading can give several lines, always in this order: `group`, `source`, `play_state`, `track`, `volume`, `mute`, `format`. When the speaker answers again, its `reachable` line comes first.
+- Every line is flushed as soon as it is written, so `sonostune --json events | while read line` sees it at once.
+
+**What the lines say.**
+
+- The volume is this room's own, not the group's.
+- A file played from this computer shows as `file`. If sonostune can't tell which address belongs to this computer (for example when the computer has no usable network address), it shows as `stream`.
+- The address of what plays is left out on purpose, because a stream address can carry an account key.
+- Without `--json`, the `--initial` lines start with `now:` instead of the time.
+- The `reachable` sentences: without `--json` they are the normal text line. With `--json` the line is JSON, and the sentence also goes once to stderr. Only the "stopped answering" one says what to check.
+
+**How it ends.**
+
+- When the program reading the output goes away (`| head -1`), or you press Ctrl-C once (or the terminal closes, or the process gets SIGTERM), it tells the speaker we are done and exits with code 0.
+- A second Ctrl-C quits at once with code 130 and does not tell the speaker. The speaker then drops the subscription by itself, within about ten minutes.
+- If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
 
 **Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
 
