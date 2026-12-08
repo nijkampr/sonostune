@@ -73,6 +73,7 @@ Two limits, both about the speaker:
 - **Opening the app again while the put-back runs.** The old process is still busy with the put-back when Android starts the new one, so for a moment two processes use the speaker. The new window reads the same note, and puts back only what still looks like ours.
 
 [#102]: https://github.com/nijkampr/sonostune/issues/102
+[#116]: https://github.com/nijkampr/sonostune/issues/116
 [#34]: https://github.com/nijkampr/sonostune/issues/34
 [#35]: https://github.com/nijkampr/sonostune/issues/35
 [#80]: https://github.com/nijkampr/sonostune/issues/80
