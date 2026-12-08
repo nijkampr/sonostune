@@ -162,8 +162,10 @@ mod tests {
         let w = ways(Os::Mac, &text(), Path::new("/tmp/x"));
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].program, "say");
-        assert_eq!(w[0].args, ["-o", "/tmp/x/speech.aiff", "-f", "/tmp/x/text.txt"].map(OsString::from));
-        assert_eq!(w[0].out, PathBuf::from("/tmp/x/speech.aiff"));
+        // joined the way the computer joins paths, so the test holds on every OS
+        let aiff = Path::new("/tmp/x").join("speech.aiff");
+        assert_eq!(w[0].args, [OsString::from("-o"), aiff.into_os_string(), OsString::from("-f"), text().into_os_string()]);
+        assert_eq!(w[0].out, Path::new("/tmp/x").join("speech.aiff"));
     }
 
     #[test]
