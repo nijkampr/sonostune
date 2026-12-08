@@ -9,14 +9,16 @@
 //! is not back is never read from the words: it is the variant ([Recovery::Pending], [Looked::Stuck],
 //! [Told::Stuck]).
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::announce::put_source_back;
 use super::ports::{BrokenNote, LockOutcome, Speaker, Store};
 use super::rulegroup::{self, Undone};
 use super::retry::retry;
-use crate::domain::note::{plan_sound, Job, Note, STALE_AFTER};
+use crate::domain::note::{plan_announce, plan_sound, Announce, Back, Job, Note, STALE_AFTER};
 use crate::domain::now::clean_text;
-use crate::domain::{Player, Setting, Sound, Value};
+use crate::domain::player::source_label;
+use crate::domain::{Media, Player, Setting, Sound, Value};
 use crate::i18n::{list_and, msg};
 use crate::R;
 
@@ -233,9 +235,10 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
                     },
                 }
             }
-            Outcome { what: What::Auto, restored, theirs, failed, by_hand }
+            Outcome { what: What::Auto, restored, theirs, failed, by_hand, info: Vec::new() }
         }
         Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
+        Job::Announce(a) => announce_back(sp, a, &media.uri),
     };
     if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
         let _ = store.save_note(&Note { job: Job::Auto { before: before.clone(), wrote: wrote.clone(), group: Some(left) }, ..note.clone() });
@@ -270,6 +273,7 @@ fn describe(s: Setting, v: Value) -> String {
 enum What {
     Auto,
     Measure,
+    Announce,
 }
 
 /// What a recovery did, for the words and for deciding whether the note can go.
@@ -280,11 +284,13 @@ struct Outcome {
     failed: Vec<String>,
     /// Whole sentences that say what to do by hand.
     by_hand: Vec<String>,
+    /// Whole sentences that tell what was not put back and why, without keeping the room stuck.
+    info: Vec<String>,
 }
 
 fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
     let stuck_still = !o.failed.is_empty() || !o.by_hand.is_empty();
-    if o.restored.is_empty() && o.theirs.is_empty() && !stuck_still {
+    if o.restored.is_empty() && o.theirs.is_empty() && o.info.is_empty() && !stuck_still {
         return match clear(store, uuid) {
             None => Recovery::Done(None),
             Some(not_removed) => Recovery::Done(Some(not_removed)),
@@ -293,6 +299,7 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
     let mut said = vec![match o.what {
         What::Auto => msg!("recover-ended-auto", room = room),
         What::Measure => msg!("recover-ended-measure", room = room),
+        What::Announce => msg!("recover-ended-announce", room = room),
     }];
     if !o.restored.is_empty() {
         said.push(msg!("recover-put-back", list = o.restored.join(", ")));
@@ -303,6 +310,7 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
     if !o.failed.is_empty() {
         said.push(msg!("recover-failed", list = o.failed.join(", ")));
     }
+    said.extend(o.info);
     said.extend(o.by_hand);
     if stuck_still {
         return Recovery::Pending(stuck(store, uuid, room, said));
@@ -361,7 +369,50 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
             }
         }
     }
-    Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand }
+    Outcome { what: What::Measure, restored, theirs: plan.theirs, failed, by_hand, info: Vec::new() }
+}
+
+/// An announcement that was cut short: the volumes still at what we set, and the source while the speaker still holds
+/// our file. What the note can't keep (a radio station, a music service) is said, not guessed.
+fn announce_back(sp: &dyn Speaker, a: &Announce, uri: &str) -> Outcome {
+    let now: Vec<(Player, Option<i64>)> = a.volumes.iter().map(|r| (r.room.clone(), sp.room_volume(&r.room).ok())).collect();
+    let plan = plan_announce(a, &now, uri);
+    let (mut restored, mut failed, mut info) = (Vec::new(), Vec::new(), Vec::new());
+    let mut theirs = plan.theirs;
+    if plan.source {
+        let _ = sp.stop();
+    }
+    // the same order as the end of an announcement: volume first
+    for (room, was) in plan.volumes.iter().cloned() {
+        let (name, level) = (clean_text(&room.room), was);
+        let item = msg!("recover-item-announce-volume", room = name, level = level);
+        match retry(|| sp.set_room_volume(&room, was)) {
+            Ok(()) => restored.push(item),
+            Err(_) => failed.push(item),
+        }
+    }
+    let back_uri = match &a.back {
+        Back::Source { uri, .. } => uri.as_str(),
+        Back::Named(_) | Back::Nothing => "",
+    };
+    if plan.source {
+        match &a.back {
+            Back::Source { uri, track, position } => {
+                let label = clean_text(&source_label(uri));
+                let item = msg!("recover-item-source", label = label);
+                let media = Media { uri: uri.clone(), meta: String::new() };
+                match put_source_back(sp, &media, *track, position.map(Duration::from_secs), a.playing) {
+                    Ok(()) => restored.push(item),
+                    Err(_) => failed.push(item),
+                }
+            }
+            Back::Named(what) => info.push(msg!("recover-announce-start-by-hand", what = clean_text(what))),
+            Back::Nothing => {}
+        }
+    } else if !uri.is_empty() && uri != back_uri {
+        theirs.push(msg!("recover-item-announce-source"));
+    }
+    Outcome { what: What::Announce, restored, theirs, failed, by_hand: Vec::new(), info }
 }
 
 /// Why a room in the note can't be joined, with its name: the device at its old address is another one now, or doesn't answer.
@@ -412,7 +463,7 @@ fn measure_back(_sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure,
     } else {
         msg!("recover-cannot-measure", room = room, volume = m.volume, name = m.change.setting.name(), value = m.change.shown(m.was))
     };
-    Outcome { what: What::Measure, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: vec![hand] }
+    Outcome { what: What::Measure, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: vec![hand], info: Vec::new() }
 }
 
 #[cfg(test)]
@@ -469,6 +520,59 @@ mod tests {
         drop(held);
         assert!(matches!(recover(&sp, &store), Looked::Said(_)));
         assert_eq!((sp.state().sub, store.note_count()), (4, 0));
+    }
+
+    fn announce_note(back: crate::domain::note::Back) -> Note {
+        use crate::domain::note::{Announce, Raised};
+        let me = FakeSpeaker::new().player().clone();
+        let a = Announce { volumes: vec![Raised { room: me, was: 20, set: 60 }], ours: Some("http://192.0.2.9:".into()), back, playing: true };
+        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Announce(Box::new(a)) }
+    }
+
+    /// A speaker that still plays our announcement, loud.
+    fn mid_announcement(sp: &FakeSpeaker) {
+        sp.fill_queue(5);
+        sp.set_media(&crate::domain::Media { uri: "http://192.0.2.9:5000/doorbell.mp3".into(), meta: String::new() }).unwrap();
+        sp.edit(|s| s.volume = 60);
+    }
+
+    #[test]
+    fn a_killed_announcement_puts_back_the_volume_and_the_queue_at_its_track_and_place() {
+        use crate::app::ports::QueueSpeaker;
+        use crate::domain::note::Back;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        mid_announcement(&sp);
+        let queue = sp.player().queue_uri();
+        store.save_note(&announce_note(Back::Source { uri: queue.clone(), track: Some(3), position: Some(95) })).unwrap();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("should be done") };
+        assert!(said.contains("announcement in Fake Room ended before it finished") && said.contains("volume in Fake Room 20"), "{said}");
+        assert_eq!((sp.state().volume, sp.media().unwrap().uri, sp.current_track().unwrap(), store.note_count()), (20, queue, Some(3), 0));
+        assert_eq!(sp.actions().iter().rev().take(2).cloned().collect::<Vec<_>>(), ["play", "seek 95"]);
+    }
+
+    #[test]
+    fn a_killed_announcement_over_a_radio_station_says_to_start_it_again_and_does_not_keep_the_room_stuck() {
+        use crate::domain::note::Back;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        mid_announcement(&sp);
+        store.save_note(&announce_note(Back::Named("Radio".into()))).unwrap();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("should be done") };
+        assert!(said.contains("Radio was playing before the announcement") && said.contains("Start it again in the Sonos app"), "{said}");
+        assert_eq!((sp.state().volume, store.note_count()), (20, 0));
+    }
+
+    #[test]
+    fn what_someone_changed_since_an_announcement_was_killed_is_left_alone() {
+        use crate::domain::note::Back;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        mid_announcement(&sp);
+        let theirs = crate::domain::Media { uri: "x-sonosapi-stream:s1".into(), meta: String::new() };
+        sp.set_media(&theirs).unwrap();
+        sp.edit(|s| s.volume = 35);
+        store.save_note(&announce_note(Back::Source { uri: sp.player().queue_uri(), track: Some(3), position: None })).unwrap();
+        let Recovery::Done(Some(said)) = recover_locked(&sp, &store) else { panic!("should be done") };
+        assert!(said.contains("Left alone, because it changed since") && said.contains("the volume in Fake Room is 35") && said.contains("what was playing"), "{said}");
+        assert_eq!((sp.state().volume, sp.media().unwrap()), (35, theirs));
     }
 
     #[cfg(not(feature = "measure"))]

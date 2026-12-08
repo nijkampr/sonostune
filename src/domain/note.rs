@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::time::Duration;
+
 use super::{Change, Media, Player, Setting, Sound, State, Value};
 use crate::i18n::{list_and, list_comma, msg};
 
@@ -73,9 +75,58 @@ pub struct Measure {
     pub group: Option<Layout>,
 }
 
+/// A room whose volume an announcement raised.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Raised {
+    pub room: Player,
+    pub was: i64,
+    pub set: i64,
+}
+
+/// Where a room goes back to after an announcement, as far as a note may keep it. The speaker's own description of
+/// the music (the `meta`) is never kept: it can hold account data. Only the TV, a line-in and the queue are
+/// kept, because they can be started again from their address alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Back {
+    /// Start this address again. A queue also goes back to its track and to how far in it was (seconds).
+    Source { uri: String, track: Option<usize>, position: Option<u64> },
+    /// Something a note can't start again (a radio station, a music service, a web stream): only what kind it was.
+    Named(String),
+    /// Nothing was loaded.
+    Nothing,
+}
+
+/// What an announcement changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Announce {
+    /// The rooms whose volume was raised, with what they had.
+    pub volumes: Vec<Raised>,
+    /// How the addresses of our own file start, to know whether the speaker still plays the announcement.
+    pub ours: Option<String>,
+    pub back: Back,
+    /// It was playing before, so it plays again.
+    pub playing: bool,
+}
+
+/// What of the source before a note may keep. `kind` is the word for what it was, used when the address can't be kept.
+pub fn back_of(media: &Media, kind: &str, track: Option<usize>, position: Option<Duration>) -> Back {
+    let low = media.uri.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        Back::Nothing
+    } else if low.starts_with("x-sonos-htastream:") || low.starts_with("x-rincon-stream:") {
+        Back::Source { uri: media.uri.trim().to_string(), track: None, position: None }
+    } else if low.starts_with("x-rincon-queue:") {
+        Back::Source { uri: media.uri.trim().to_string(), track, position: position.map(|p| p.as_secs()) }
+    } else {
+        Back::Named(kind.to_string())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
     Measure(Box<Measure>),
+    /// An announcement: the volume it raised and the source it covered.
+    Announce(Box<Announce>),
     /// Automatic profiles: the settings they touched with the value before the first switch,
     /// and the value they left in each.
     /// A rule that groups rooms adds what it did to the group.
@@ -153,6 +204,12 @@ enum WireJob {
         ours: Option<String>,
         group: Option<WireGroup>,
     },
+    Announce {
+        volumes: Vec<WireRaised>,
+        ours: Option<String>,
+        back: WireBack,
+        playing: bool,
+    },
     Auto {
         before: Vec<(String, String)>,
         wrote: Vec<(String, String)>,
@@ -160,6 +217,22 @@ enum WireJob {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<WireGroupJob>,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireRaised {
+    room: WirePlayer,
+    was: i64,
+    set: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum WireBack {
+    Source { uri: String, track: Option<usize>, position: Option<u64> },
+    Named { what: String },
+    Nothing {},
 }
 
 // no flatten here: it would silently switch off deny_unknown_fields
@@ -232,6 +305,12 @@ fn sound(w: Vec<(String, String)>) -> Result<Sound, String> {
         .collect()
 }
 
+/// Only the addresses `back_of` keeps.
+fn keepable(uri: &str) -> bool {
+    let low = uri.trim().to_ascii_lowercase();
+    ["x-sonos-htastream:", "x-rincon-stream:", "x-rincon-queue:"].iter().any(|p| low.starts_with(p))
+}
+
 impl Note {
     pub fn to_text(&self) -> String {
         let job = match &self.job {
@@ -245,6 +324,16 @@ impl Note {
                 fallback: m.fallback.clone(),
                 ours: m.ours.clone(),
                 group: m.group.as_ref().map(wire_layout),
+            },
+            Job::Announce(a) => WireJob::Announce {
+                volumes: a.volumes.iter().map(|r| WireRaised { room: wire_player(&r.room), was: r.was, set: r.set }).collect(),
+                ours: a.ours.clone(),
+                back: match &a.back {
+                    Back::Source { uri, track, position } => WireBack::Source { uri: uri.clone(), track: *track, position: *position },
+                    Back::Named(what) => WireBack::Named { what: what.clone() },
+                    Back::Nothing => WireBack::Nothing {},
+                },
+                playing: a.playing,
             },
             Job::Auto { before, wrote, group } => WireJob::Auto {
                 before: wire_sound(before),
@@ -288,6 +377,23 @@ impl Note {
                 group: group.map(layout),
             }))
             }
+            WireJob::Announce { volumes, .. } if volumes.iter().any(|r| !(0..=100).contains(&r.was) || !(0..=100).contains(&r.set)) => {
+                return Err(msg!("note-bad-announce-volume"));
+            }
+            WireJob::Announce { back: WireBack::Source { uri, track, .. }, .. } if !keepable(&uri) || track == Some(0) => {
+                // an address we would not have written is never sent to a speaker
+                return Err(msg!("note-bad-announce-source"));
+            }
+            WireJob::Announce { volumes, ours, back, playing } => Job::Announce(Box::new(Announce {
+                volumes: volumes.into_iter().map(|r| Raised { room: player(r.room), was: r.was, set: r.set }).collect(),
+                ours,
+                back: match back {
+                    WireBack::Source { uri, track, position } => Back::Source { uri, track, position },
+                    WireBack::Named { what } => Back::Named(what),
+                    WireBack::Nothing {} => Back::Nothing,
+                },
+                playing,
+            })),
             WireJob::Auto { before, wrote, group } => Job::Auto {
                 before: sound(before)?,
                 wrote: sound(wrote)?,
@@ -326,6 +432,18 @@ impl Note {
                     Some(Layout::Follows(p)) => parts.push(msg!("note-held-follows", room = p.room.as_str())),
                     Some(Layout::Leads(ms)) => parts.push(msg!("note-held-leads", rooms = list_and(&ms.iter().map(|p| p.room.clone()).collect::<Vec<_>>()))),
                     None => {}
+                }
+                list_comma(&parts)
+            }
+            Job::Announce(a) => {
+                let mut parts: Vec<String> = a.volumes.iter().map(|r| msg!("note-held-announce-volume", room = r.room.room.as_str(), volume = r.was)).collect();
+                match &a.back {
+                    Back::Source { uri, .. } => parts.push(msg!("note-held-source", label = super::player::source_label(uri))),
+                    Back::Named(what) => parts.push(msg!("note-held-source", label = what.as_str())),
+                    Back::Nothing => {}
+                }
+                if parts.is_empty() {
+                    parts.push(msg!("note-held-announce"));
                 }
                 list_comma(&parts)
             }
@@ -415,6 +533,32 @@ pub fn plan_group(g: &GroupJob, mates: &[String]) -> GroupPlan {
     }
 }
 
+/// What to do about an announcement that ended halfway.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AnnouncePlan {
+    /// Rooms still at the volume we set: back to what they had.
+    pub volumes: Vec<(Player, i64)>,
+    /// The speaker still plays our announcement: put the source back.
+    pub source: bool,
+    /// Things that changed since and are left alone, in words.
+    pub theirs: Vec<String>,
+}
+
+/// Only what still looks like ours is put back. `now` is the volume each raised room reads at now (none: it
+/// could not be read, and it is left as it is). `uri` is what the speaker holds now.
+pub fn plan_announce(a: &Announce, now: &[(Player, Option<i64>)], uri: &str) -> AnnouncePlan {
+    let mut plan = AnnouncePlan::default();
+    for r in &a.volumes {
+        match now.iter().find(|(p, _)| p.uuid == r.room.uuid).and_then(|(_, v)| *v) {
+            Some(v) if v == r.set && r.set != r.was => plan.volumes.push((r.room.clone(), r.was)),
+            Some(v) if v != r.was => plan.theirs.push(msg!("note-theirs-announce-volume", room = r.room.room.as_str(), now = v, was = r.was)),
+            _ => {}
+        }
+    }
+    plan.source = a.ours.as_deref().is_some_and(|o| !o.is_empty() && uri.starts_with(o));
+    plan
+}
+
 /// What to do about a measurement that ended halfway.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MeasurePlan {
@@ -476,6 +620,69 @@ mod tests {
 
     fn p(room: &str, uuid: &str) -> Player {
         Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }
+    }
+
+    fn announce() -> Announce {
+        Announce {
+            volumes: vec![Raised { room: p("Kitchen", "RINCON_K"), was: 15, set: 45 }],
+            ours: Some("http://192.0.2.5:4000/".into()),
+            back: Back::Source { uri: "x-rincon-queue:RINCON_A#0".into(), track: Some(3), position: Some(95) },
+            playing: true,
+        }
+    }
+
+    fn announce_note(a: Announce) -> Note {
+        Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Announce(Box::new(a)) }
+    }
+
+    #[test]
+    fn an_announcement_note_reads_back_the_same() {
+        let n = announce_note(announce());
+        assert_eq!(Note::from_text(&n.to_text()).unwrap(), n);
+        for back in [Back::Named("Radio".into()), Back::Nothing] {
+            let n = announce_note(Announce { back, ..announce() });
+            assert_eq!(Note::from_text(&n.to_text()).unwrap(), n);
+        }
+    }
+
+    #[test]
+    fn only_the_tv_a_line_in_and_the_queue_are_kept_and_never_the_description() {
+        let media = |uri: &str| Media { uri: uri.into(), meta: "<DIDL-Lite>SECRET</DIDL-Lite>".into() };
+        let kept = |uri: &str| back_of(&media(uri), "Radio", Some(2), Some(Duration::from_secs(9)));
+        assert_eq!(kept("x-sonos-htastream:RINCON_A:spdif"), Back::Source { uri: "x-sonos-htastream:RINCON_A:spdif".into(), track: None, position: None });
+        assert_eq!(kept("x-rincon-stream:RINCON_A"), Back::Source { uri: "x-rincon-stream:RINCON_A".into(), track: None, position: None });
+        assert_eq!(kept("x-rincon-queue:RINCON_A#0"), Back::Source { uri: "x-rincon-queue:RINCON_A#0".into(), track: Some(2), position: Some(9) });
+        for uri in ["x-sonosapi-stream:s1?sid=254&sn=7", "x-sonos-spotify:spotify%3atrack%3a1?sid=9&sn=3", "http://radio.example/live"] {
+            assert_eq!(kept(uri), Back::Named("Radio".into()), "{uri} is named, not kept");
+        }
+        assert_eq!(kept(""), Back::Nothing);
+        let text = announce_note(Announce { back: kept("x-sonosapi-stream:s1?sid=254&sn=7"), ..announce() }).to_text();
+        assert!(!text.contains("sid=") && !text.contains("SECRET") && !text.contains("meta"), "{text}");
+    }
+
+    #[test]
+    fn an_announcement_note_with_a_made_up_volume_or_address_is_refused() {
+        let text = announce_note(announce()).to_text();
+        let bad_volume = text.replace("\"set\": 45", "\"set\": 450");
+        assert!(Note::from_text(&bad_volume).unwrap_err().contains("not between 0 and 100"));
+        let bad_address = text.replace("x-rincon-queue:RINCON_A#0", "http://evil.example/x");
+        assert!(Note::from_text(&bad_address).unwrap_err().contains("would not have kept"));
+        let track_zero = text.replace("\"track\": 3", "\"track\": 0");
+        assert!(Note::from_text(&track_zero).is_err());
+    }
+
+    #[test]
+    fn what_to_put_back_after_an_announcement_is_only_what_is_still_ours() {
+        let a = announce();
+        let kitchen = a.volumes[0].room.clone();
+        let plan = plan_announce(&a, &[(kitchen.clone(), Some(45))], "http://192.0.2.5:4000/doorbell.mp3");
+        assert_eq!((plan.volumes.clone(), plan.source, plan.theirs.len()), (vec![(kitchen.clone(), 15)], true, 0));
+        let plan = plan_announce(&a, &[(kitchen.clone(), Some(30))], "x-rincon-queue:RINCON_A#0");
+        assert!(plan.volumes.is_empty() && !plan.source && plan.theirs.len() == 1, "{plan:?}");
+        let plan = plan_announce(&a, &[(kitchen.clone(), Some(15))], "x-rincon-queue:RINCON_A#0");
+        assert_eq!(plan, AnnouncePlan::default(), "nothing was changed yet: nothing to do");
+        let plan = plan_announce(&a, &[(kitchen, None)], "");
+        assert_eq!(plan, AnnouncePlan::default(), "a volume that can't be read is left alone");
     }
 
     fn measure() -> Measure {
