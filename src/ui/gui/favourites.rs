@@ -19,6 +19,7 @@ use crate::app::favourites::{self, Started};
 use crate::app::queue::Replacing;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
+use crate::i18n::msg;
 
 /// How many show before "show all".
 const SHORT: usize = 6;
@@ -79,7 +80,7 @@ impl Favourites {
                                 }
                                 Said::Ask(Box::new(entry), r)
                             }
-                            Ok((Started::Playing, who)) => Said::Note(Ok(who.playing(&name).unwrap_or_else(|| format!("playing {name}")))),
+                            Ok((Started::Playing, who)) => Said::Note(Ok(who.playing(&name).unwrap_or_else(|| msg!("window-playing-name", name = name.as_str())))),
                             Err(e) => Said::Note(Err(e.to_string())),
                         };
                         let _ = said_tx.send(said);
@@ -106,7 +107,7 @@ impl Favourites {
         }
         let mut notes = Vec::new();
         if gone && !std::mem::replace(&mut self.ended, true) {
-            notes.push(Err(super::WORKER_GONE.to_string()));
+            notes.push(Err(super::worker_gone()));
         }
         for s in self.said_rx.try_iter() {
             match s {
@@ -118,28 +119,28 @@ impl Favourites {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, "favourites", Some(mono("from the sonos app")));
+        section(ui, &msg!("window-section-favourites"), Some(mono(msg!("window-favourites-source"))));
         if let Some(p) = &self.problem {
-            ui.label(mono_sized("can't read the favourites right now.", 10.5).color(PAPER)).on_hover_text(p);
-            if toggle(ui, "try again", false).clicked() {
+            ui.label(mono_sized(msg!("window-favourites-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            if toggle(ui, &msg!("window-try-again"), false).clicked() {
                 let _ = self.job_tx.send(Job::Reload);
             }
         }
         let Some(list) = &self.list else {
             if self.problem.is_none() {
-                ui.label(mono("reading the favourites"));
+                ui.label(mono(msg!("window-favourites-reading")));
             }
             return;
         };
         if list.is_empty() {
-            ui.label(mono("no favourites yet"));
-            ui.label(mono_sized("add some in the sonos app, then press reload.", 10.0).color(MUTED));
+            ui.label(mono(msg!("window-favourites-none")));
+            ui.label(mono_sized(msg!("window-favourites-none-hint"), 10.0).color(MUTED));
         }
         let shown = if self.all { list.len() } else { SHORT.min(list.len()) };
         let mut play = None;
         for e in &list[..shown] {
             ui.horizontal(|ui| {
-                if toggle(ui, "play", false).on_hover_text(format!("Plays {} on this speaker.", clean_text(&e.title))).clicked() {
+                if toggle(ui, &msg!("window-play"), false).on_hover_text(msg!("window-play-tip", title = clean_text(&e.title))).clicked() {
                     play = Some(e.clone());
                 }
                 ui.add(egui::Label::new(mono(clean_text(&e.title)).color(PAPER)).truncate());
@@ -149,22 +150,23 @@ impl Favourites {
         let mut agreed = None;
         if let Some((e, r)) = &self.ask {
             ui.add_space(4.0);
-            ui.label(mono(format!("{} playing {}.", r.notice(), clean_text(&e.title))).color(ACCENT));
+            ui.label(mono(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
             ui.horizontal(|ui| {
-                if primary(ui, "replace and play", false).clicked() {
+                if primary(ui, &msg!("window-replace-and-play"), false).clicked() {
                     agreed = Some(true);
                 }
-                if toggle(ui, "keep the queue", false).clicked() {
+                if toggle(ui, &msg!("window-keep-queue"), false).clicked() {
                     agreed = Some(false);
                 }
             });
         }
         ui.horizontal(|ui| {
-            let more = if self.all { "show fewer".to_string() } else { format!("show all {}", list.len()) };
+            let count = list.len() as i64;
+            let more = if self.all { msg!("window-show-fewer") } else { msg!("window-show-all", count = count) };
             if list.len() > SHORT && toggle(ui, &more, false).clicked() {
                 self.all = !self.all;
             }
-            if toggle(ui, "reload", false).on_hover_text("Reads the favourites from the speaker again.").clicked() {
+            if toggle(ui, &msg!("window-reload"), false).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
                 let _ = self.job_tx.send(Job::Reload);
             }
         });

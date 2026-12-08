@@ -18,7 +18,9 @@ use eframe::egui;
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
 use crate::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use crate::app::queue_edit::{self, Emptying, Snapshot};
+use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
+use crate::i18n::msg;
 use crate::R;
 
 enum Job {
@@ -42,7 +44,7 @@ struct Shown {
 enum Said {
     Read(Result<Shown, String>),
     Done(Result<String, String>),
-    /// A playlist with this name exists: ask before making a second one.
+    /// A playlist with this name (the name typed) exists: ask before making a second one.
     Taken(String),
 }
 
@@ -75,8 +77,8 @@ fn target(sp: &UpnpSpeaker) -> R<(UpnpSpeaker, Option<String>)> {
 /// The window reads the list again by itself, so it need not name a command.
 fn in_words(e: Box<dyn std::error::Error + Send + Sync>) -> String {
     let said = e.to_string();
-    if said == queue_edit::CHANGED {
-        return "The queue changed in the Sonos app. The list is up to date now. Try again.".into();
+    if queue_edit::is_changed(&*e) {
+        return msg!("window-queue-changed");
     }
     said
 }
@@ -107,8 +109,8 @@ impl QueuePanel {
                     Job::Clear(room) => Some(queue_edit::clear(&q, &room)),
                     Job::Save(room, name, agreed) => match queue_edit::save_checked(&q, &room, &name, agreed) {
                         Ok(queue_edit::Saved::Done(said)) => Some(Ok(said)),
-                        Ok(queue_edit::Saved::NameTaken(ask)) => {
-                            let _ = said_tx.send(Said::Taken(ask));
+                        Ok(queue_edit::Saved::NameTaken(_)) => {
+                            let _ = said_tx.send(Said::Taken(clean_text(&name)));
                             None
                         }
                         Err(e) => Some(Err(e)),
@@ -134,7 +136,7 @@ impl QueuePanel {
         let (said, gone) = super::take_all(&self.said_rx);
         if gone && !std::mem::replace(&mut self.ended, true) {
             self.busy = false;
-            notes.push(Err(super::WORKER_GONE.to_string()));
+            notes.push(Err(super::worker_gone()));
         }
         for s in said {
             match s {
@@ -154,9 +156,9 @@ impl QueuePanel {
                     }
                     notes.push(r);
                 }
-                Said::Taken(ask) => {
+                Said::Taken(name) => {
                     self.saving = false;
-                    self.taken = Some(ask.trim_end_matches(" Go on? [y/N]").to_string());
+                    self.taken = Some(msg!("window-queue-name-taken", name = name));
                 }
             }
         }
@@ -172,16 +174,16 @@ impl QueuePanel {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, "queue", self.shown.as_ref().map(|s| mono(&s.snap.room)));
+        section(ui, &msg!("window-section-queue"), self.shown.as_ref().map(|s| mono(&s.snap.room)));
         if let Some(p) = &self.problem {
-            ui.label(mono_sized("can't read the queue right now.", 10.5).color(PAPER)).on_hover_text(p);
-            if toggle(ui, "try again", false).clicked() {
+            ui.label(mono_sized(msg!("window-queue-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            if toggle(ui, &msg!("window-try-again"), false).clicked() {
                 self.send(Job::Reload);
             }
         }
         let Some(shown) = &self.shown else {
             if self.problem.is_none() {
-                ui.label(mono("reading the queue"));
+                ui.label(mono(msg!("window-queue-reading")));
             }
             return;
         };
@@ -192,27 +194,27 @@ impl QueuePanel {
         let mut job = None;
         ui.add_enabled_ui(!self.busy, |ui| {
             if snap.tracks.is_empty() {
-                ui.label(mono("the queue is empty"));
-                ui.label(mono_sized("put songs in it with \"queue a folder\", or in the sonos app.", 10.0).color(MUTED));
+                ui.label(mono(msg!("window-queue-empty")));
+                ui.label(mono_sized(msg!("window-queue-empty-hint"), 10.0).color(MUTED));
             }
             egui::ScrollArea::vertical().id_salt("queue_rows").max_height(240.0).show(ui, |ui| {
                 for (i, t) in snap.tracks.iter().enumerate() {
                     let n = i + 1;
                     ui.horizontal(|ui| {
                         let playing = snap.current == Some(n);
-                        if toggle(ui, "play", playing).on_hover_text("Plays the queue from this track.").clicked() {
+                        if toggle(ui, &msg!("window-play"), playing).on_hover_text(msg!("window-queue-play-tip")).clicked() {
                             job = Some(Job::Play(snap.clone(), n));
                         }
-                        if n > 1 && toggle(ui, "up", false).on_hover_text("Moves this track up one place.").clicked() {
+                        if n > 1 && toggle(ui, &msg!("window-queue-up"), false).on_hover_text(msg!("window-queue-up-tip")).clicked() {
                             job = Some(Job::Move(snap.clone(), n, n - 1));
                         }
-                        if n < snap.tracks.len() && toggle(ui, "down", false).on_hover_text("Moves this track down one place.").clicked() {
+                        if n < snap.tracks.len() && toggle(ui, &msg!("window-queue-down"), false).on_hover_text(msg!("window-queue-down-tip")).clicked() {
                             job = Some(Job::Move(snap.clone(), n, n + 1));
                         }
-                        if toggle(ui, "remove", false).on_hover_text("Takes this track out of the queue.").clicked() {
+                        if toggle(ui, &msg!("window-queue-remove"), false).on_hover_text(msg!("window-queue-remove-tip")).clicked() {
                             job = Some(Job::Remove(snap.clone(), n));
                         }
-                        let text = format!("{n}  {}", pq::label(t));
+                        let text = msg!("window-queue-row", place = (n as i64), track = pq::label(t));
                         let line = if playing { mono(text).color(ACCENT) } else { mono(text).color(PAPER) };
                         ui.add(egui::Label::new(line).truncate());
                         ui.label(mono_sized(pq::length(t), 10.0).color(MUTED));
@@ -220,10 +222,10 @@ impl QueuePanel {
                 }
             });
             ui.horizontal(|ui| {
-                if toggle(ui, "reload", false).on_hover_text("Reads the queue from the speaker again.").clicked() {
+                if toggle(ui, &msg!("window-reload"), false).on_hover_text(msg!("window-queue-reload-tip")).clicked() {
                     job = Some(Job::Reload);
                 }
-                if !snap.tracks.is_empty() && toggle(ui, "empty the queue", self.confirm_clear).clicked() {
+                if !snap.tracks.is_empty() && toggle(ui, &msg!("window-queue-empty-it-ask"), self.confirm_clear).clicked() {
                     self.confirm_clear = !self.confirm_clear;
                 }
             });
@@ -231,29 +233,29 @@ impl QueuePanel {
                 let ask = Emptying { room: snap.room.clone(), tracks: snap.tracks.len() };
                 ui.label(mono(ask.notice()).color(ACCENT));
                 ui.horizontal(|ui| {
-                    if primary(ui, "empty it", false).clicked() {
+                    if primary(ui, &msg!("window-queue-empty-it"), false).clicked() {
                         job = Some(Job::Clear(snap.room.clone()));
                     }
-                    if toggle(ui, "keep it", false).clicked() {
+                    if toggle(ui, &msg!("window-queue-keep-it"), false).clicked() {
                         self.confirm_clear = false;
                     }
                 });
             }
             if !snap.tracks.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("playlist name").desired_width(140.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(msg!("window-queue-name-hint")).desired_width(140.0));
                     let ready = !self.name.trim().is_empty();
-                    if ui.add_enabled(ready, egui::Button::new(mono("save as playlist"))).on_hover_text("Keeps the queue as a Sonos playlist.").clicked() {
+                    if ui.add_enabled(ready, egui::Button::new(mono(msg!("window-queue-save")))).on_hover_text(msg!("window-queue-save-tip")).clicked() {
                         job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), false));
                     }
                 });
                 if let Some(ask) = &self.taken {
                     ui.label(mono(ask).color(ACCENT));
                     ui.horizontal(|ui| {
-                        if primary(ui, "save another", false).clicked() {
+                        if primary(ui, &msg!("window-queue-save-another"), false).clicked() {
                             job = Some(Job::Save(snap.room.clone(), self.name.trim().to_string(), true));
                         }
-                        if toggle(ui, "cancel", false).clicked() {
+                        if toggle(ui, &msg!("window-cancel"), false).clicked() {
                             self.taken = None;
                         }
                     });
@@ -263,5 +265,33 @@ impl QueuePanel {
         if let Some(j) = job {
             self.send(j);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::tests::in_language;
+
+    #[test]
+    fn a_queue_that_changed_is_known_by_its_kind_not_its_words() {
+        let changed: Box<dyn std::error::Error + Send + Sync> = Box::new(queue_edit::QueueChanged { refused: true });
+        assert_eq!(in_words(changed), "The queue changed in the Sonos app. The list is up to date now. Try again.");
+        // the very same words from another kind of error are not taken for it
+        let lookalike: Box<dyn std::error::Error + Send + Sync> = queue_edit::CHANGED.into();
+        assert_eq!(in_words(lookalike), queue_edit::CHANGED);
+        in_language("xx", || {
+            let changed: Box<dyn std::error::Error + Send + Sync> = Box::new(queue_edit::QueueChanged { refused: false });
+            assert_eq!(in_words(changed), "xx: The queue changed in the Sonos app. The list is up to date now. Try again.");
+        });
+    }
+
+    #[test]
+    fn a_playlist_name_that_is_taken_is_asked_about_in_the_window_s_own_words() {
+        assert_eq!(msg!("window-queue-name-taken", name = "Mix"), "There is already a Sonos playlist called \"Mix\". Saving makes a second one with the same name.");
+        in_language("xx", || {
+            assert_eq!(msg!("window-queue-name-taken", name = "Mix"), "xx: There is already a Sonos playlist called \"Mix\". Saving makes a second one with the same name.");
+            assert_eq!(msg!("window-queue-row", place = 3_i64, track = "Song"), "xx: 3  Song");
+        });
     }
 }

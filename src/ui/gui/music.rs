@@ -21,6 +21,7 @@ use crate::app::ports::Servers;
 use crate::app::queue::{Mode, Replacing};
 use crate::domain::musicserver::{self, Node, Server};
 use crate::domain::now::clean_text;
+use crate::i18n::msg;
 
 /// How many things of a folder show before "show more".
 const SHORT: usize = 40;
@@ -113,7 +114,7 @@ impl Music {
         let (said, gone) = super::take_all(&self.said_rx);
         if gone && !std::mem::replace(&mut self.ended, true) {
             (self.searching, self.loading, self.working) = (false, false, false);
-            notes.push(Err(super::WORKER_GONE.to_string()));
+            notes.push(Err(super::worker_gone()));
         }
         for s in said {
             match s {
@@ -176,7 +177,7 @@ impl Music {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        section(ui, "music server", Some(mono("on your network")));
+        section(ui, &msg!("window-section-music"), Some(mono(msg!("window-music-on-network"))));
         if let Some(p) = &self.problem {
             ui.label(mono_sized(p, 10.5).color(PAPER));
         }
@@ -188,7 +189,7 @@ impl Music {
         if self.working {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(mono("working on it"));
+                ui.label(mono(msg!("window-music-working")));
             });
         }
         self.ask_ui(ui);
@@ -198,19 +199,19 @@ impl Music {
         if self.searching {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(mono("looking for music servers"));
+                ui.label(mono(msg!("window-music-looking")));
             });
             return;
         }
         let mut open = None;
         match &self.servers {
             None => {
-                ui.label(mono_sized("a music server on your network, such as a NAS (a storage box) or a computer sharing its music, with media sharing turned on.", 10.0).color(MUTED));
+                ui.label(mono_sized(msg!("window-music-explain"), 10.0).color(MUTED));
             }
             Some(list) => {
                 for s in list {
                     ui.add_enabled_ui(!self.loading, |ui| ui.horizontal(|ui| {
-                        if toggle(ui, "open", false).on_hover_text(format!("Look inside {}.", clean_text(&s.name))).clicked() {
+                        if toggle(ui, &msg!("window-open"), false).on_hover_text(msg!("window-open-tip", title = clean_text(&s.name))).clicked() {
                             open = Some(s.clone());
                         }
                         ui.add(egui::Label::new(mono(clean_text(&s.name)).color(PAPER)).truncate());
@@ -218,8 +219,8 @@ impl Music {
                 }
             }
         }
-        let label = if self.servers.is_some() || self.problem.is_some() { "look again" } else { "look for servers" };
-        if toggle(ui, label, false).on_hover_text("Searches the network. This takes a few seconds.").clicked() {
+        let label = if self.servers.is_some() || self.problem.is_some() { msg!("window-music-look-again") } else { msg!("window-music-look") };
+        if toggle(ui, &label, false).on_hover_text(msg!("window-music-look-tip")).clicked() {
             self.searching = true;
             let _ = self.job_tx.send(Job::Search);
         }
@@ -234,7 +235,7 @@ impl Music {
         let here_title = o.trail.last().map(|t| t.1.clone()).unwrap_or_default();
         let (mut back, mut go_in, mut play) = (false, None, None);
         ui.horizontal(|ui| {
-            let word = if o.trail.len() > 1 { "back" } else { "servers" };
+            let word = if o.trail.len() > 1 { msg!("window-music-back") } else { msg!("window-music-servers") };
             if ui.add_enabled(!self.loading, egui::Button::new(mono(word))).clicked() {
                 back = true;
             }
@@ -243,12 +244,12 @@ impl Music {
         if self.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(mono("reading the folder"));
+                ui.label(mono(msg!("window-music-reading-folder")));
             });
         }
         if let Some(c) = &o.children {
             if c.nodes.is_empty() {
-                ui.label(mono("nothing in here"));
+                ui.label(mono(msg!("window-music-empty")));
             }
             let shown = o.shown.min(c.nodes.len());
             // one listing at a time: a second click before the first answer would put two folders in the trail
@@ -256,14 +257,14 @@ impl Music {
             for n in &c.nodes[..shown] {
                 ui.horizontal(|ui| {
                     if let Node::Folder(f) = n {
-                        if toggle(ui, "open", false).on_hover_text(format!("Look inside {}.", clean_text(&f.title))).clicked() {
+                        if toggle(ui, &msg!("window-open"), false).on_hover_text(msg!("window-open-tip", title = clean_text(&f.title))).clicked() {
                             go_in = Some((f.id.clone(), clean_text(&f.title)));
                         }
                     }
-                    if toggle(ui, "play", false).on_hover_text(format!("Plays {} on this speaker.", clean_text(n.title()))).clicked() {
+                    if toggle(ui, &msg!("window-play"), false).on_hover_text(msg!("window-play-tip", title = clean_text(n.title()))).clicked() {
                         play = Some((n.clone(), Mode::Replace));
                     }
-                    if toggle(ui, "add", false).on_hover_text("Puts it at the end of the queue and leaves what plays alone.").clicked() {
+                    if toggle(ui, &msg!("window-add"), false).on_hover_text(msg!("window-music-add-tip")).clicked() {
                         play = Some((n.clone(), Mode::Add));
                     }
                     ui.add(egui::Label::new(mono(clean_text(n.title())).color(PAPER)).truncate());
@@ -275,17 +276,17 @@ impl Music {
                 });
             }
             });
-            if shown < c.nodes.len() && toggle(ui, &format!("show more ({} left)", c.nodes.len() - shown), false).clicked() {
+            if shown < c.nodes.len() && toggle(ui, &msg!("window-music-show-more", count = ((c.nodes.len() - shown) as i64)), false).clicked() {
                 o.shown += SHORT;
             }
             if c.truncated {
-                ui.label(mono_sized(format!("showing the first {} of {}.", c.nodes.len(), c.total), 10.0).color(MUTED));
+                ui.label(mono_sized(msg!("window-music-showing-first", shown = (c.nodes.len() as i64), total = (c.total as i64)), 10.0).color(MUTED));
             }
             if c.elsewhere > 0 {
                 ui.label(mono_sized(musicserver::elsewhere_note(c.elsewhere, &server), 10.0).color(MUTED));
             }
             if c.skipped > 0 {
-                ui.label(mono_sized(format!("{} items are left out: video or pictures.", c.skipped), 10.0).color(MUTED));
+                ui.label(mono_sized(msg!("window-music-left-out", count = (c.skipped as i64)), 10.0).color(MUTED));
             }
         }
         if back {
@@ -308,12 +309,12 @@ impl Music {
         let mut agreed = None;
         if let Some((what, r)) = self.ask.as_ref().filter(|_| !self.working) {
             ui.add_space(4.0);
-            ui.label(mono(format!("{} playing {}.", r.notice(), clean_text(what.1.title()))).color(ACCENT));
+            ui.label(mono(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(what.1.title()))).color(ACCENT));
             ui.horizontal(|ui| {
-                if primary(ui, "replace and play", false).clicked() {
+                if primary(ui, &msg!("window-replace-and-play"), false).clicked() {
                     agreed = Some(true);
                 }
-                if toggle(ui, "keep the queue", false).clicked() {
+                if toggle(ui, &msg!("window-keep-queue"), false).clicked() {
                     agreed = Some(false);
                 }
             });
@@ -349,5 +350,27 @@ fn play(sp: &Arc<UpnpSpeaker>, server: &Server, node: Node, mode: Mode, agreed: 
             _ => d.words(),
         })),
         Err(e) => Said::Note(Err(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::i18n::msg;
+    use crate::i18n::tests::in_language;
+
+    #[test]
+    fn the_items_left_out_are_counted_with_a_plural() {
+        assert_eq!(msg!("window-music-left-out", count = 1_i64), "1 item is left out: video or pictures.");
+        assert_eq!(msg!("window-music-left-out", count = 2_i64), "2 items are left out: video or pictures.");
+        in_language("xx", || {
+            assert_eq!(msg!("window-music-left-out", count = 1_i64), "xx: 1 item is left out: video or pictures.");
+            assert_eq!(msg!("window-music-left-out", count = 5_i64), "xx: 5 items are left out: video or pictures.");
+            assert_eq!(msg!("window-music-show-more", count = 12_i64), "xx: show more (12 left)");
+            assert_eq!(msg!("window-music-showing-first", shown = 40_i64, total = 130_i64), "xx: showing the first 40 of 130.");
+            assert_eq!(msg!("window-show-all", count = 9_i64), "xx: show all 9");
+            assert_eq!(msg!("window-playing-name", name = "radio"), "xx: playing radio");
+            assert_eq!(msg!("window-sleep-left", time = "20 min"), "xx: 20 min left");
+            assert_eq!(msg!("window-replace-and-play-question", notice = "This replaces the queue.", title = "Mix"), "xx: This replaces the queue. playing Mix.");
+        });
     }
 }

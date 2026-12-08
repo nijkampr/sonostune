@@ -21,6 +21,28 @@ use crate::R;
 /// What a person is told when the queue is not the one they looked at.
 pub const CHANGED: &str = "The queue changed in the Sonos app. Run sonostune queue to look again, then retry.";
 
+/// The queue is not the one the person looked at. It prints as [CHANGED]; callers that need to know it
+/// was this ask for the type ([is_changed]) and never compare the words. Its JSON `error.code` is
+/// what it was before it had a type (see `coded::code_of`).
+#[derive(Debug)]
+pub struct QueueChanged {
+    /// The speaker turned an edit down for it (`speaker_said_no`), as opposed to the list changing while it was read (`failed`).
+    pub refused: bool,
+}
+
+impl std::fmt::Display for QueueChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(CHANGED)
+    }
+}
+
+impl std::error::Error for QueueChanged {}
+
+/// Is this error the queue having changed under the person?
+pub fn is_changed(e: &(dyn std::error::Error + 'static)) -> bool {
+    e.downcast_ref::<QueueChanged>().is_some()
+}
+
 /// What a person is told when the speaker gives the queue no version number to check an edit against.
 const NO_VERSION: &str = "The speaker doesn't say which version of its queue this is, so sonostune can't check that the queue hasn't changed. Make this change in the Sonos app.";
 
@@ -87,7 +109,7 @@ pub fn target(net: &dyn Network, sp: &dyn Speaker) -> R<Target> {
 /// action, so a group that changed in between must not send an old list to another room's queue.
 fn same_room(sp: &dyn QueueSpeaker, read_from: &str) -> R<()> {
     if read_from != clean_text(&sp.player().room) {
-        return Err(Box::new(SaidNo(CHANGED.into())));
+        return Err(Box::new(QueueChanged { refused: true }));
     }
     Ok(())
 }
@@ -104,7 +126,7 @@ fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Err
 /// changed from, that is the reason; otherwise the speaker's own words stand.
 fn refused(sp: &dyn QueueSpeaker, sent: u64, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     if e.downcast_ref::<SaidNo>().is_some() && matches!(sp.read_queue(1, 1), Ok(p) if p.update_id != sent) {
-        return Box::new(SaidNo(CHANGED.into()));
+        return Box::new(QueueChanged { refused: true });
     }
     plain(e)
 }
@@ -127,7 +149,7 @@ fn read_once(sp: &dyn QueueSpeaker) -> R<Snapshot> {
         match update {
             None => update = Some(page.update_id),
             // the queue changed while we were reading it: what we hold is a mix
-            Some(u) if u != page.update_id => return Err(CHANGED.into()),
+            Some(u) if u != page.update_id => return Err(Box::new(QueueChanged { refused: false })),
             Some(_) => {}
         }
         let total = page.total;
@@ -157,7 +179,7 @@ pub fn play(sp: &dyn QueueSpeaker, snap: &Snapshot, n: usize) -> R<String> {
     same_room(sp, &snap.room)?;
     let fresh = read(sp)?;
     if fresh.tracks.get(n - 1) != snap.tracks.get(n - 1) {
-        return Err(Box::new(SaidNo(CHANGED.into())));
+        return Err(Box::new(QueueChanged { refused: true }));
     }
     sp.play_track(n).map_err(plain)?;
     Ok(format!("Playing {} from the queue in {}.", snap.named(n), snap.room))
@@ -453,7 +475,7 @@ mod tests {
         let before = titles(&sp);
         for e in [remove(&sp, &s, block("2")).unwrap_err(), move_track(&sp, &s, 3, 1).unwrap_err()] {
             assert_eq!(e.to_string(), CHANGED);
-            assert!(e.downcast_ref::<SaidNo>().is_some());
+            assert!(is_changed(&*e));
         }
         assert_eq!(titles(&sp), before, "the wrong track did not go");
         assert!(sp.queue_log().is_empty());
@@ -576,7 +598,7 @@ mod tests {
         let from_living = read(&a).unwrap();
         for e in [remove(&b, &from_living, block("2")).unwrap_err(), move_track(&b, &from_living, 3, 1).unwrap_err()] {
             assert_eq!(e.to_string(), CHANGED);
-            assert!(e.downcast_ref::<SaidNo>().is_some());
+            assert!(is_changed(&*e));
         }
         assert_eq!(play(&b, &from_living, 2).unwrap_err().to_string(), CHANGED);
         assert!(b.queue_log().is_empty() && a.queue_log().is_empty());
@@ -591,7 +613,7 @@ mod tests {
         // the person was asked about Living Room; the group changed and the work now lands on Kitchen
         let e = clear(&b, "Living Room").unwrap_err();
         assert_eq!(e.to_string(), CHANGED);
-        assert!(e.downcast_ref::<SaidNo>().is_some());
+        assert!(is_changed(&*e));
         for agreed in [false, true] {
             assert_eq!(save_checked(&b, "Living Room", "Mix", agreed).unwrap_err().to_string(), CHANGED);
         }

@@ -7,6 +7,7 @@ use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, 
 use super::theme::{ACCENT, ACCENT_DEEP, DIM, LINE, MUTED, PAPER};
 use crate::domain::compare::{BandDiff, Comparison};
 use crate::domain::measurement::Curve;
+use crate::i18n::msg;
 
 const RANGE_DB: f64 = 9.0;
 const F_LO: f64 = 40.0;
@@ -41,12 +42,12 @@ pub fn curve(ui: &mut egui::Ui, cur: &Curve, ghosts: &[&Curve], height: f32) -> 
     for (db, s) in [(6.0, "+6"), (0.0, "0"), (-6.0, "-6")] {
         painter.text(pos2(a.left() - 6.0, ax.y(db)), Align2::RIGHT_CENTER, s, small.clone(), MUTED);
     }
-    for (hz, s) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1e3, "1K"), (2e3, "2K"), (5e3, "5K"), (1e4, "10K")] {
+    for (hz, s) in ticks() {
         let x = ax.x(hz);
         painter.vline(x, a.y_range(), Stroke::new(1.0, LINE));
         painter.text(pos2(x, a.bottom() + 5.0), Align2::CENTER_TOP, s, small.clone(), MUTED);
     }
-    painter.text(pos2(a.right(), a.bottom() + 5.0), Align2::RIGHT_TOP, "HZ", small.clone(), MUTED);
+    painter.text(pos2(a.right(), a.bottom() + 5.0), Align2::RIGHT_TOP, msg!("window-plot-axis-hz").to_uppercase(), small.clone(), MUTED);
 
     // older runs
     for g in ghosts {
@@ -81,19 +82,13 @@ pub fn curve(ui: &mut egui::Ui, cur: &Curve, ghosts: &[&Curve], height: f32) -> 
             let x = ax.x(b.hz);
             painter.vline(x, a.y_range(), Stroke::new(1.0, ACCENT_DEEP));
             let real = b.significant(cur.offset_db);
-            let txt = format!(
-                "{}  {:+.1} DB  ±{:.1}{}",
-                hz_label(b.hz),
-                cur.shape(b),
-                b.ci_db,
-                if b.snr_db < 6.0 { "  · BURIED IN ROOM NOISE" } else if real { "" } else { "  · WITHIN NOISE" }
-            );
+            let txt = readout(b.hz, cur.shape(b), b.ci_db, band_note(b.snr_db, real));
             painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, txt, label, if real { ACCENT } else { PAPER });
         }
         None => {
-            painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, "TRUEPLAY ON − OFF", label.clone(), MUTED);
-            let noise = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, "□ NOISE", label.clone(), MUTED);
-            let real = painter.text(pos2(noise.left() - 14.0, r.top()), Align2::RIGHT_TOP, "REAL", label.clone(), MUTED);
+            painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, msg!("window-plot-title").to_uppercase(), label.clone(), MUTED);
+            let noise = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, msg!("window-plot-noise").to_uppercase(), label.clone(), MUTED);
+            let real = painter.text(pos2(noise.left() - 14.0, r.top()), Align2::RIGHT_TOP, msg!("window-plot-real").to_uppercase(), label.clone(), MUTED);
             painter.text(pos2(real.left() - 6.0, r.top()), Align2::RIGHT_TOP, "■", label, ACCENT);
         }
     }
@@ -114,7 +109,7 @@ pub fn compare(ui: &mut egui::Ui, cmp: &Comparison, height: f32) -> egui::Respon
         painter.hline(a.x_range(), ax.y(db), Stroke::new(1.0, LINE));
     }
     painter.hline(a.x_range(), ax.y(0.0), Stroke::new(1.0, DIM));
-    for (hz, s) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1e3, "1K"), (2e3, "2K"), (5e3, "5K"), (1e4, "10K")] {
+    for (hz, s) in ticks() {
         let x = ax.x(hz);
         painter.vline(x, a.y_range(), Stroke::new(1.0, LINE));
         painter.text(pos2(x, a.bottom() + 5.0), Align2::CENTER_TOP, s, small.clone(), MUTED);
@@ -127,18 +122,42 @@ pub fn compare(ui: &mut egui::Ui, cmp: &Comparison, height: f32) -> egui::Respon
         painter.rect_filled(Rect::from_center_size(pos2(ax.x(b.hz), ax.y(b.after_db - mid)), vec2(5.0, 5.0)), 0, ACCENT);
     }
     let label = FontId::monospace(10.5);
-    painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, "OLDER (GREY) AND NEWEST", label.clone(), MUTED);
-    let real = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, "MARKED AS DIFFERENT", label.clone(), MUTED);
+    painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, msg!("window-plot-compare-title").to_uppercase(), label.clone(), MUTED);
+    let real = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, msg!("window-plot-compare-marked").to_uppercase(), label.clone(), MUTED);
     painter.text(pos2(real.left() - 6.0, r.top()), Align2::RIGHT_TOP, "■", label, ACCENT);
     resp
 }
 
+/// A frequency with its unit: `99 Hz`, `6.3 kHz`.
 pub fn hz_label(hz: f64) -> String {
     if hz >= 1000.0 {
-        format!("{:.1} KHZ", hz / 1000.0)
+        msg!("window-khz", khz = format!("{:.1}", hz / 1000.0))
     } else {
-        format!("{hz:.0} HZ")
+        msg!("window-hz", hz = format!("{hz:.0}"))
     }
+}
+
+/// The frequencies marked along the bottom, and what is written at each. The chart shows them in capitals.
+fn ticks() -> Vec<(f64, String)> {
+    let plain = |hz: f64| (hz, format!("{hz:.0}"));
+    let thousands = |n: i64| ((n * 1000) as f64, msg!("window-plot-tick-k", number = n).to_uppercase());
+    vec![plain(50.0), plain(100.0), plain(200.0), plain(500.0), thousands(1), thousands(2), thousands(5), thousands(10)]
+}
+
+/// Which note goes with a band under the pointer: it is a key for the message, not a word.
+fn band_note(snr_db: f64, real: bool) -> &'static str {
+    if snr_db < 6.0 {
+        "buried"
+    } else if real {
+        "real"
+    } else {
+        "noise"
+    }
+}
+
+/// What shows when the pointer is on a band, in capitals.
+fn readout(hz: f64, db: f64, range: f64, note: &str) -> String {
+    msg!("window-plot-readout", hz = hz_label(hz), db = format!("{db:+.1}"), range = format!("{range:.1}"), note = note).to_uppercase()
 }
 
 /// (frequency, dB) of one band.
@@ -152,7 +171,7 @@ pub fn extremes(c: &Curve) -> (Option<Point>, Option<Point>) {
     (cut, lift)
 }
 
-/// `07 DEC 09:40` in local time. `offset_s` comes from the OS once at startup
+/// `07 Dec 09:40` in local time. `offset_s` comes from the OS once at startup
 /// (no timezone crate for one label).
 pub fn when_label(unix: u64, offset_s: i64) -> String {
     let t = unix as i64 + offset_s;
@@ -166,26 +185,50 @@ pub fn when_label(unix: u64, offset_s: i64) -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    const MON: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-    format!("{d:02} {} {:02}:{:02}", MON[(m - 1) as usize], secs / 3600, secs % 3600 / 60)
+    const MONTHS: [&str; 12] = ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11", "m12"];
+    let month = msg!("window-month", month = MONTHS[(m - 1) as usize]);
+    msg!("window-when", day = format!("{d:02}"), month = month, time = format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::in_language;
 
     #[test]
     fn dates_come_out_right() {
-        assert_eq!(when_label(0, 0), "01 JAN 00:00");
+        assert_eq!(when_label(0, 0), "01 Jan 00:00");
         // 2026-12-07 08:40:00 UTC, shown at UTC+1
-        assert_eq!(when_label(1_796_632_800, 3600), "07 DEC 09:40");
+        assert_eq!(when_label(1_796_632_800, 3600), "07 Dec 09:40");
         // leap day
-        assert_eq!(when_label(1_709_164_800, 0), "29 FEB 00:00");
+        assert_eq!(when_label(1_709_164_800, 0), "29 Feb 00:00");
+        // every month has a name (the middle of each month of 2026)
+        for (i, day) in [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349].iter().enumerate() {
+            let said = when_label(1_767_225_600 + day * 86_400, 0);
+            assert!(!said.contains('?'), "month {}: {said}", i + 1);
+        }
     }
 
     #[test]
     fn hz_labels() {
-        assert_eq!(hz_label(99.2), "99 HZ");
-        assert_eq!(hz_label(6349.6), "6.3 KHZ");
+        assert_eq!(hz_label(99.2), "99 Hz");
+        assert_eq!(hz_label(6349.6), "6.3 kHz");
+    }
+
+    #[test]
+    fn the_charts_words_come_out_in_the_chosen_language() {
+        // English, as it was drawn before: capitals, in the same places
+        assert_eq!(readout(120.0, -3.24, 0.84, band_note(12.0, true)), "120 HZ  -3.2 DB  ±0.8");
+        assert_eq!(readout(6349.6, 1.0, 2.0, band_note(12.0, false)), "6.3 KHZ  +1.0 DB  ±2.0  · WITHIN NOISE");
+        assert_eq!(readout(50.0, 0.5, 4.0, band_note(3.0, true)), "50 HZ  +0.5 DB  ±4.0  · BURIED IN ROOM NOISE");
+        assert_eq!(ticks().iter().map(|t| t.1.clone()).collect::<Vec<_>>(), ["50", "100", "200", "500", "1K", "2K", "5K", "10K"]);
+        in_language("xx", || {
+            assert_eq!(hz_label(99.2), "xx: 99 Hz");
+            assert_eq!(readout(120.0, -3.24, 0.84, "real"), "XX: XX: 120 HZ  -3.2 DB  ±0.8");
+            assert_eq!(readout(120.0, -3.24, 0.84, "noise"), "XX: XX: 120 HZ  -3.2 DB  ±0.8  · WITHIN NOISE");
+            assert_eq!(ticks().last().unwrap().1, "XX: 10K");
+            assert_eq!(when_label(1_796_632_800, 3600), "xx: 07 xx: Dec 09:40");
+            assert_eq!(msg!("window-plot-compare-marked"), "xx: marked as different");
+        });
     }
 }
