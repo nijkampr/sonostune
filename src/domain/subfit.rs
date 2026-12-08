@@ -29,7 +29,9 @@ pub struct Row {
     pub shape_db: Vec<f64>,
     /// The confidence band of each of those, the same one the measurement shows (dB).
     pub wobble_db: Vec<f64>,
-    /// How uneven the zone is: the spread of the levels (dB). Lower is flatter.
+    /// How uneven the zone is: the spread of the levels (dB). Lower is flatter. It is a spread of the whole zone, so it
+    /// is not judged band by band against each band's confidence band: `wobble` (the typical band) sets the margin
+    /// a win has to clear instead.
     pub uneven_db: f64,
     /// The typical confidence band over the zone (dB).
     pub wobble: f64,

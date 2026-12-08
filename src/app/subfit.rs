@@ -11,7 +11,7 @@ use super::recover::{self, Recovery};
 use crate::domain::measurement::{Curve, Opts};
 use crate::domain::now::clean_text;
 use crate::domain::subfit::{judge, Report, Verdict, FROM_HZ, TO_HZ};
-use crate::domain::{Change, Kind, Setting, Value};
+use crate::domain::{Change, Kind, Setting, State, Value};
 use crate::i18n::{list_comma, msg};
 use crate::R;
 
@@ -65,6 +65,36 @@ pub fn noise_seconds(plan: &Plan, steps: usize) -> f64 {
     steps as f64 * crate::domain::measurement::noise_seconds(&plan.opts)
 }
 
+/// A note from a run that died comes first: the sub it left at a stepped level is put back before anything reads what it was.
+fn recover_first(sp: &dyn Speaker, notes: &dyn Store, log: &mut dyn FnMut(&str)) -> R<()> {
+    match recover::recover_locked(sp, notes) {
+        Recovery::Nothing | Recovery::Done(None) => Ok(()),
+        Recovery::Done(Some(said)) => {
+            log(&said);
+            Ok(())
+        }
+        Recovery::Pending(said) => Err(msg!("measure-pending", said = said).into()),
+    }
+}
+
+/// Where the helper starts: the speaker as it is after any old note was dealt with, and the levels to try.
+/// The person is told these before any noise, so they must come after the recovery, never before it.
+pub struct Start {
+    pub state: State,
+    pub tried: Vec<i64>,
+}
+
+/// Recover, then read the speaker, then work out the levels. Refuses a room without a sub.
+pub fn start(sp: &dyn Speaker, store: &dyn Store, range: i64, step: i64, log: &mut dyn FnMut(&str)) -> R<Start> {
+    recover_first(sp, store, log)?;
+    let state = sp.read()?;
+    if !state.supports(Setting::Sub) {
+        return Err(msg!("subfit-no-sub", room = clean_text(&sp.player().room)).into());
+    }
+    let tried = levels(state.sub, range, step)?;
+    Ok(Start { state, tried })
+}
+
 /// The whole helper with real measurements. The caller holds the room's lock and has the person's yes for the noise.
 #[allow(clippy::too_many_arguments)]
 pub fn fit(
@@ -76,13 +106,7 @@ pub fn fit(
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
 ) -> R<Outcome> {
-    let notes: &dyn Store = store;
-    // a note from a run that died comes first: the sub it left at a stepped level is put back before we read what it was
-    match recover::recover_locked(sp, notes) {
-        Recovery::Nothing | Recovery::Done(None) => {}
-        Recovery::Done(Some(said)) => log(&said),
-        Recovery::Pending(said) => return Err(msg!("measure-pending", said = said).into()),
-    }
+    recover_first(sp, store, log)?;
     fit_with(sp, plan, cancel, log, &mut |change, log| {
         let o = Opts { change, ..plan.opts.clone() };
         measure(sp, host, store, open_mic, &o, cancel, log)
@@ -134,15 +158,24 @@ impl Outcome {
         let r = &self.report;
         let mut out = vec![msg!("subfit-heading", from = format!("{FROM_HZ:.0}"), to = format!("{TO_HZ:.0}"))];
         if !r.rows.is_empty() && !r.hz.is_empty() {
-            let cell = |s: String| format!("{s:>13}");
-            let head: Vec<String> = r.rows.iter().map(|x| cell(if x.now { msg!("subfit-column-now", level = shown(x.level)) } else { msg!("subfit-column", level = shown(x.level)) })).collect();
-            out.push(format!("  {:>8}{}", "", head.concat()));
+            let heads: Vec<String> = r.rows.iter().map(|x| if x.now { msg!("subfit-column-now", level = shown(x.level)) } else { msg!("subfit-column", level = shown(x.level)) }).collect();
+            let numbers: Vec<Vec<String>> = (0..r.hz.len()).map(|i| r.rows.iter().map(|x| format!("{:+.1} \u{b1}{:.1}", x.shape_db[i], x.wobble_db[i])).collect()).collect();
+            let uneven: Vec<String> = r.rows.iter().map(|x| format!("{:.1}", x.uneven_db)).collect();
+            // each column is as wide as its widest text (counted in characters, so a translation fits), and two apart
+            let widths: Vec<usize> = (0..heads.len())
+                .map(|c| 2 + std::iter::once(&heads[c]).chain(numbers.iter().map(|n| &n[c])).chain(std::iter::once(&uneven[c])).map(|s| s.chars().count()).max().unwrap_or(0))
+                .collect();
+            let uneven_label = msg!("subfit-uneven-label");
+            let label_w = 2 + [format!("{:.0} Hz", r.hz.iter().cloned().fold(0.0, f64::max)), uneven_label.clone()].iter().map(|s| s.chars().count()).max().unwrap_or(0);
+            let row = |label: String, cells: &[String]| {
+                let pad = |s: &str, w: usize| format!("{}{s}", " ".repeat(w.saturating_sub(s.chars().count())));
+                format!("  {}{}", pad(&label, label_w), cells.iter().zip(&widths).map(|(s, w)| pad(s, *w)).collect::<String>())
+            };
+            out.push(row(String::new(), &heads));
             for (i, hz) in r.hz.iter().enumerate() {
-                let cells: Vec<String> = r.rows.iter().map(|x| cell(format!("{:+.1} \u{b1}{:.1}", x.shape_db[i], x.wobble_db[i]))).collect();
-                out.push(format!("  {:>5.0} Hz{}", hz, cells.concat()));
+                out.push(row(format!("{hz:.0} Hz"), &numbers[i]));
             }
-            let uneven: Vec<String> = r.rows.iter().map(|x| cell(format!("{:.1}", x.uneven_db))).collect();
-            out.push(format!("  {:>8}{}", msg!("subfit-uneven-label"), uneven.concat()));
+            out.push(row(uneven_label, &uneven));
         }
         out.push(String::new());
         out.push(match &r.verdict {
@@ -477,5 +510,50 @@ mod tests {
             }
             assert!(said.iter().all(|l| marked(l)), "{said:?}");
         });
+    }
+    #[test]
+    fn the_levels_come_after_a_killed_run_is_put_back() {
+        let (sp, store) = (bar(), MemStore::default());
+        sp.edit(|s| s.sub = 5);
+        let m = Measure {
+            volume: 30,
+            set_volume: 30,
+            change: Change { setting: Setting::Sub, first: Value::Level(3), second: Value::Level(5) },
+            was: Value::Level(3),
+            null: false,
+            media: None,
+            fallback: sp.player().tv_uri(),
+            ours: None,
+            group: None,
+        };
+        store.save_note(&Note { room: sp.player().uuid.clone(), name: "Fake Room".into(), since: crate::app::recover::unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
+        let mut said = Vec::new();
+        let s = start(&sp, &store, 2, 2, &mut |l| said.push(l.to_string())).unwrap();
+        assert_eq!((s.state.sub, s.tried.clone()), (3, vec![1, 5]), "read after the recovery, never the stepped +5");
+        let told = intro("Fake Room", s.state.sub, &s.tried, 60.0, 20);
+        assert!(told.contains("is at +3") && told.contains("+1, +5"), "{told}");
+        assert!(!said.is_empty(), "the recovery is said");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_room_without_a_sub_is_refused_at_the_start_too() {
+        let sp = FakeSpeaker::new().without_surrounds_or_sub();
+        let e = start(&sp, &MemStore::default(), 2, 2, &mut |_| {}).err().unwrap().to_string();
+        assert!(e.contains("no Sonos Sub"), "{e}");
+        assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn the_columns_are_as_wide_as_their_text_in_any_language() {
+        let sp = bar();
+        let out = fit_with(&sp, &plan(), &AtomicBool::new(false), &mut |_| {}, &mut |change, _| Ok(made_up(if change.second == Value::Level(1) { -4.0 } else { 3.0 }, 0.3))).unwrap();
+        let widths = |text: String| -> Vec<usize> { text.lines().filter(|l| l.starts_with("  ")).map(|l| l.chars().count()).collect() };
+        let en = widths(out.text());
+        assert!(en.len() > 5 && en.windows(2).all(|w| w[0] == w[1]), "every row of the table is as wide as its header: {en:?}");
+        let xx = crate::i18n::tests::in_language("xx", || out.text());
+        let xx = widths(xx);
+        assert!(xx.windows(2).all(|w| w[0] == w[1]), "{xx:?}");
+        assert!(xx[0] > en[0], "the longer heading widens its column");
     }
 }

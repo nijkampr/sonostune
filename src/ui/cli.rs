@@ -2631,11 +2631,8 @@ fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, se
     let sp = speaker(room)?;
     // automatic profiles would change the sound in the middle of the measurement: hold the room's lock
     let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
-    let st = sp.read()?;
-    if !st.supports(Setting::Sub) {
-        return Err(msg!("subfit-no-sub", room = clean_text(&sp.player().room)).into());
-    }
-    let tried = subfit::levels(st.sub, range, step)?;
+    // an old note is dealt with before the speaker is read, so the levels the person agrees to are the real ones
+    let subfit::Start { state: st, tried } = subfit::start(&sp, store, range, step, &mut |m| println!("  {m}"))?;
     // the same checks as a measurement of the sub, so a refusal is said before any noise
     let probe = Change { setting: Setting::Sub, first: crate::domain::Value::Level(st.sub), second: crate::domain::Value::Level(tried[0]) };
     if let Err(b) = preflight(&st, &sp.player().room, force, ungroup, &probe) {
@@ -2664,6 +2661,8 @@ fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, se
         return Ok(());
     };
     let now = Setting::Sub.shown(crate::domain::Value::Level(out.was));
+    // a Ctrl-C while the answer is awaited ends it here: nothing is set
+    let stopped = || cancel.load(std::sync::atomic::Ordering::SeqCst);
     let go = if apply {
         true
     } else if std::io::stdin().is_terminal() {
@@ -2671,10 +2670,14 @@ fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, se
         let _ = std::io::stdout().flush();
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
-        line.trim().eq_ignore_ascii_case("y")
+        line.trim().eq_ignore_ascii_case("y") && !stopped()
     } else {
         false
     };
+    if stopped() {
+        println!("{}", msg!("subfit-left", now = now.as_str()));
+        return Ok(());
+    }
     if go {
         println!("{}", subfit::pick(&sp, level)?);
     } else {
