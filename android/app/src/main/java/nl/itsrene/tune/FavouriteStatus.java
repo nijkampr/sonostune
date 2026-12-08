@@ -98,9 +98,23 @@ final class FavouriteStatus {
         return new FavouriteStatus(room, title, text, failed, playing, showToggle, showSound, night, speech);
     }
 
-    /** What the tile shows: off when the room is not playing, on when it is, greyed out when there is nothing to press. */
+    /**
+     * The word the play and pause button sends: what the button says. A press says which way it goes, so a button drawn from an
+     * old state can't do the opposite of its label: the library sends nothing when the room is not in the state the button was drawn for.
+     */
+    String playWord() {
+        return playing ? "pause" : "play";
+    }
+
+    /**
+     * What the tile shows: on when the room plays, off when it does not, greyed out when there is nothing to press (the TV input).
+     * When the state could not be read the tile is off but can be pressed: the press opens the app.
+     */
     int tileState() {
-        if (failed || !showToggle) {
+        if (failed) {
+            return TILE_INACTIVE;
+        }
+        if (!showToggle) {
             return TILE_UNAVAILABLE;
         }
         return playing ? TILE_ACTIVE : TILE_INACTIVE;

@@ -86,10 +86,20 @@ public class FavouriteStatusTest {
         assertTrue(s.failed);
         assertEquals("No room picked yet.", s.title);
         assertEquals("Open sonostune once and pick a room, then try again.", s.text);
-        assertEquals(FavouriteStatus.TILE_UNAVAILABLE, s.tileState());
+        assertEquals("off, but pressing it opens the app", FavouriteStatus.TILE_INACTIVE, s.tileState());
         assertTrue(FavouriteStatus.from("garbage", null).failed);
         assertTrue(FavouriteStatus.from(null, null).failed);
         assertTrue(FavouriteStatus.unreadable().failed);
+    }
+
+    @Test
+    public void theButtonSendsTheWordOnItsLabelFromTheStateItWasDrawnFrom() {
+        assertEquals("pause", FavouriteStatus.from(SPOTIFY, null).playWord());
+        assertEquals("play", FavouriteStatus.from(PAUSED, null).playWord());
+        assertEquals("play", FavouriteStatus.from(now("radio", "stopped", "Station", false), null).playWord());
+        // a state that was drawn before someone paused the room still sends pause: the library then sends nothing
+        FavouriteStatus drawn = FavouriteStatus.from(SPOTIFY, null);
+        assertEquals("pause", drawn.after("{\"version\":1,\"ok\":true,\"message\":\"It is not playing, so nothing was paused.\"}").playWord());
     }
 
     @Test

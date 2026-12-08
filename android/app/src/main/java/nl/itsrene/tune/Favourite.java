@@ -28,7 +28,7 @@ final class Favourite {
         return FavouriteStatus.from(now, status);
     }
 
-    /** Press a button (toggle, louder, quieter, night, speech), then read the state again. */
+    /** Press a button (play, pause, louder, quieter, night, speech), then read the state again. */
     static FavouriteStatus act(Context context, String command) {
         String done = Bridge.favourite(folder(context), command);
         return refresh(context).after(done);

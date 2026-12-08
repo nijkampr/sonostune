@@ -3157,14 +3157,26 @@ fn the_favourite_room_says_what_plays_and_its_switches_in_the_json_of_the_comman
 }
 
 #[test]
-fn the_favourite_room_plays_and_pauses_with_one_button() {
+fn the_favourite_room_plays_and_pauses_as_the_button_said_and_does_nothing_when_it_was_stale() {
     let fake = Fake::start();
     spotify_playing(&fake);
     let dir = kept_folder("toggle", &fake);
-    assert_eq!(json_of(&bridge::favourite(&dir, "toggle"))["ok"], true);
-    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
-    assert_eq!(json_of(&bridge::favourite(&dir, "toggle"))["ok"], true);
+    // the widget said Play but it plays: nothing is sent
+    let v = json_of(&bridge::favourite(&dir, "play"));
+    assert!(v["message"].as_str().unwrap().contains("already playing"), "{v}");
     assert_eq!(fake.get("TransportState"), "PLAYING");
+    assert_eq!(json_of(&bridge::favourite(&dir, "pause"))["ok"], true);
+    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
+    // the widget said Pause but someone paused it first: nothing is sent, and the answer says so
+    let presses = |f: &Fake| f.events.lock().unwrap().actions.iter().filter(|a| matches!(a.as_str(), "Play" | "Pause")).count();
+    let before = presses(&fake);
+    let v = json_of(&bridge::favourite(&dir, "pause"));
+    assert!(v["message"].as_str().unwrap().contains("not playing"), "{v}");
+    assert_eq!(presses(&fake), before, "no Play or Pause went to the speaker");
+    assert_eq!(json_of(&bridge::favourite(&dir, "play"))["ok"], true);
+    assert_eq!(fake.get("TransportState"), "PLAYING");
+    // there is no blind toggle any more
+    assert_eq!(json_of(&bridge::favourite(&dir, "toggle"))["error"]["code"], "bug");
 }
 
 #[test]
@@ -3172,17 +3184,18 @@ fn the_favourite_room_steps_the_volume_and_stops_at_the_ends() {
     let fake = Fake::start();
     let dir = kept_folder("volume", &fake);
     assert_eq!(json_of(&bridge::favourite(&dir, "louder"))["ok"], true);
-    assert_eq!(fake.get("Volume"), "14");
+    assert_eq!(fake.get("Volume"), "13", "one step, like the window's plus button");
     assert_eq!(json_of(&bridge::favourite(&dir, "quieter"))["ok"], true);
     assert_eq!(json_of(&bridge::favourite(&dir, "quieter"))["ok"], true);
-    assert_eq!(fake.get("Volume"), "10");
+    assert_eq!(fake.get("Volume"), "11");
     // the key limit (#37) is read from the settings folder and holds the press up
-    sonostune::app::ports::Store::save_key_limit(&FileStore::at(&dir), Some(10)).unwrap();
+    sonostune::app::ports::Store::save_key_limit(&FileStore::at(&dir), Some(11)).unwrap();
     let v = json_of(&bridge::favourite(&dir, "louder"));
-    assert!(v["message"].as_str().unwrap().contains("stop at 10"), "{v}");
-    assert_eq!(fake.get("Volume"), "10", "nothing was sent at the limit");
+    let said = v["message"].as_str().unwrap();
+    assert!(said.contains("limit") && said.contains("11") && !said.contains("slider"), "{v}");
+    assert_eq!(fake.get("Volume"), "11", "nothing was sent at the limit");
     assert_eq!(json_of(&bridge::favourite(&dir, "quieter"))["ok"], true, "down is never held back");
-    assert_eq!(fake.get("Volume"), "8");
+    assert_eq!(fake.get("Volume"), "10");
 }
 
 #[test]
@@ -3206,7 +3219,7 @@ fn the_favourite_room_gives_a_json_error_that_says_what_to_do() {
     let empty = std::env::temp_dir().join(format!("sonostune-fav-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&empty);
     for dir in [empty.to_str().unwrap(), "", "  "] {
-        let v = json_of(&bridge::favourite(dir, "toggle"));
+        let v = json_of(&bridge::favourite(dir, "play"));
         assert!(v["error"]["message"].as_str().is_some_and(|m| m.contains("No room picked yet")), "{v}");
         assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
         assert_eq!(v["error"]["code"], "no_speaker");
@@ -3217,9 +3230,21 @@ fn the_favourite_room_gives_a_json_error_that_says_what_to_do() {
     assert_eq!(v["error"]["code"], "bug", "{v}");
     assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
     // the TV input has no play button: the speaker is not asked, and the answer says why
-    let v = json_of(&bridge::favourite(&dir, "toggle"));
+    let v = json_of(&bridge::favourite(&dir, "pause"));
     assert!(v["error"]["message"].as_str().unwrap().starts_with("The TV input"), "{v}");
     assert_eq!(fake.get("TransportState"), "PLAYING");
+    // another speaker answers at the kept address: refused, and nothing is sent to it
+    let swapped = std::env::temp_dir().join(format!("sonostune-fav-swapped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&swapped);
+    sonostune::app::ports::Store::remember(&FileStore::at(&swapped), &Player::new(&fake.addr, "RINCON_SOMEONE_ELSE", "Bedroom"));
+    let writes = |f: &Fake| f.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set") || matches!(a.as_str(), "Play" | "Pause")).count();
+    let before = writes(&fake);
+    for word in ["play", "pause", "louder", "night"] {
+        let v = json_of(&bridge::favourite(swapped.to_str().unwrap(), word));
+        assert_eq!(v["error"]["code"], "no_speaker", "{v}");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
+    }
+    assert_eq!(writes(&fake), before, "nothing was sent to the other speaker");
     // a kept room that is gone
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
     let gone = std::env::temp_dir().join(format!("sonostune-fav-gone-{}", std::process::id()));

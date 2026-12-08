@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::ports::{SaidNo, Speaker};
 use crate::domain::now::{clean_text, clock};
-use crate::domain::{NowPlaying, Play, Player, Source};
+use crate::domain::{NowPlaying, Player, Source};
 use crate::i18n::msg;
 use crate::R;
 
@@ -42,14 +42,6 @@ pub fn act(sp: &dyn Speaker, ours: Option<&str>, action: Action) -> R<String> {
 pub fn act_with(sp: &dyn Speaker, ours: Option<&str>, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
     let playing = now(sp, ours)?;
     press(sp, &playing, rooms, action)
-}
-
-/// The play and pause button in one: pause what plays, play what is paused or stopped. The same refusals as
-/// `act` apply (the TV input has no pause button).
-pub fn toggle(sp: &dyn Speaker, ours: Option<&str>) -> R<String> {
-    let playing = now(sp, ours)?;
-    let action = if playing.state == Play::Playing { Action::Pause } else { Action::Resume };
-    press(sp, &playing, &Vec::new, action)
 }
 
 /// Opens the speaker of another room.
@@ -202,30 +194,6 @@ mod tests {
         let sp = FakeSpeaker::new();
         sp.set_now(playing(source));
         sp
-    }
-
-    #[test]
-    fn toggle_pauses_what_plays_and_plays_what_is_paused_or_stopped() {
-        let sp = on(Source::Spotify);
-        assert!(toggle(&sp, None).unwrap().contains("paused"));
-        assert_eq!(sp.actions(), ["pause"]);
-        sp.set_now(NowPlaying { state: Play::Paused, ..playing(Source::Spotify) });
-        assert!(toggle(&sp, None).unwrap().contains("playing on"));
-        sp.set_now(NowPlaying { state: Play::Stopped, ..playing(Source::Spotify) });
-        toggle(&sp, None).unwrap();
-        assert_eq!(sp.actions(), ["pause", "play", "play"]);
-    }
-
-    #[test]
-    fn toggle_on_the_tv_is_refused_before_the_speaker_is_asked_and_a_failed_read_presses_nothing() {
-        let sp = on(Source::Tv);
-        let e = toggle(&sp, None).unwrap_err().to_string();
-        assert!(e.starts_with("The TV input"), "{e}");
-        assert!(sp.actions().is_empty());
-        let sp = on(Source::Queue);
-        sp.fail_reads(true);
-        assert!(toggle(&sp, None).is_err());
-        assert!(sp.actions().is_empty());
     }
 
     #[test]

@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
  * The home screen widget for the favourite room (the room last used): its name, what plays, play and pause, and one step
  * louder or quieter. When the room plays the TV it also has night sound and speech enhancement. A tap goes to
  * {@link PlayerService}, a foreground service in its own process, so it works with the window closed. The widget never
- * refreshes on a timer (no network call while the phone idles): it reads when it is added and after every tap. Tap the name to read again.
+ * refreshes on a timer (no network call while the phone idles): it reads when it is added and after every tap. Tap the text under the name to read again, and the name to open the app.
  */
 public class FavouriteWidget extends AppWidgetProvider {
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
@@ -54,13 +54,26 @@ public class FavouriteWidget extends AppWidgetProvider {
                 v.setTextViewText(R.id.widget_speech, context.getString(s.speech ? R.string.widget_speech_on : R.string.widget_speech_off));
             }
         }
-        v.setOnClickPendingIntent(R.id.widget_room, tap(context, "now"));
-        v.setOnClickPendingIntent(R.id.widget_toggle, tap(context, "toggle"));
+        // The room's name opens the app. So does anything on a card that has no state to show (no room, no answer): the text there
+        // says what to do, and the app is where to do it. With a state, the text under the name reads the speaker again.
+        PendingIntent open = openApp(context);
+        PendingIntent read = s != null && s.failed ? open : tap(context, "now");
+        v.setOnClickPendingIntent(R.id.widget_root, read);
+        v.setOnClickPendingIntent(R.id.widget_room, open);
+        v.setOnClickPendingIntent(R.id.widget_title, read);
+        v.setOnClickPendingIntent(R.id.widget_text, read);
+        // the button sends the word on its label (play or pause), never a blind toggle
+        v.setOnClickPendingIntent(R.id.widget_toggle, tap(context, s == null ? "now" : s.playWord()));
         v.setOnClickPendingIntent(R.id.widget_louder, tap(context, "louder"));
         v.setOnClickPendingIntent(R.id.widget_quieter, tap(context, "quieter"));
         v.setOnClickPendingIntent(R.id.widget_night, tap(context, "night"));
         v.setOnClickPendingIntent(R.id.widget_speech, tap(context, "speech"));
         AppWidgetManager.getInstance(context).updateAppWidget(new ComponentName(context, FavouriteWidget.class), v);
+    }
+
+    /** Open the app's window. */
+    private static PendingIntent openApp(Context context) {
+        return PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
     /** A tap: start the player service with one command. A widget tap may start a foreground service. */

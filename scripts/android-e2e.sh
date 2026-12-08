@@ -186,9 +186,15 @@ adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune; printf \"$ADDRESS\tRINCO
 widget() { adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.FAVOURITE --es command "$1" || fail "the service did not take the widget's $1"; }
 # the fake is paused since step 4: the widget's play button starts it
 playing=$(fake_count 'TransportState=PLAYING')
-widget toggle
+widget play
 wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
 fake_said "asked Play" || fail "the fake went to playing without being sent Play"
+# a Play button that was drawn before the room started playing sends nothing: the room plays now, so a second Play is stale
+plays=$(fake_count 'asked Play$')
+widget play
+sleep 10
+[ "$(fake_count 'asked Play$')" -eq "$plays" ] || fail "a stale Play was sent to the fake speaker"
+echo "ok: a stale Play button sent nothing"
 widget louder
 wait_for 60 "the widget's Louder reached the fake speaker" fake_said "asked SetRelativeVolume"
 widget quieter
@@ -200,11 +206,15 @@ paused=$(fake_count 'TransportState=PAUSED_PLAYBACK')
 TILE="$PKG/nl.itsrene.tune.FavouriteTile"
 adb shell cmd statusbar add-tile "$TILE" || fail "could not add the tile to the quick settings"
 sleep 3
+# the tile sends play or pause from what it shows, so it must have drawn first: opening the panel makes it read
+adb shell cmd statusbar expand-settings
+wait_for 60 "the tile read the speaker when the panel opened" sh -c "adb logcat -d -s sonostune | grep -q 'tile: read took'"
 adb shell cmd statusbar click-tile "$TILE" || fail "could not tap the tile"
 wait_for 60 "the tile's tap paused the fake speaker" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused ]"
 adb logcat -d -s sonostune > "$OUT/logcat-tile.txt"
 grep 'tile: ' "$OUT/logcat-tile.txt"
-grep -q 'tile: toggle took' "$OUT/logcat-tile.txt" || fail "the tile did not log how long its call took"
+grep -q 'tile: pause took' "$OUT/logcat-tile.txt" || fail "the tile did not log how long its call took"
 adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on the widget or the tile"
+adb shell cmd statusbar collapse > /dev/null 2>&1
 adb shell cmd statusbar remove-tile "$TILE" > /dev/null 2>&1
 echo "PASSED: the widget's buttons and the tile worked the fake speaker"

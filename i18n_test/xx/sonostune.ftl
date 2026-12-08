@@ -2630,3 +2630,15 @@ widget-unknown-command = xx: The widget asked for something sonostune doesn't kn
 
 # { $name } is the name of a setting, for example "volume".
 control-cant-toggle = xx: { $name } has no on and off switch to flip.
+
+# { $room } is the name of the room the app kept as the last one used.
+widget-room-changed = xx: The speaker that answers where { $room } used to be is another room now. Open sonostune and pick your room again.
+
+# Said when the widget or the tile pressed Play but the room was already playing, so nothing was sent.
+widget-already-playing = xx: It is already playing, so nothing was sent.
+
+# Said when the widget or the tile pressed Pause but the room was not playing, so nothing was sent.
+widget-not-playing = xx: It is not playing, so nothing was paused.
+
+# { $limit } is the level, 1 to 100, that the person set as the most the phone's volume keys may reach.
+widget-at-limit = xx: The volume is at the limit you set for the volume keys ({ $limit }). Raise the limit or switch it off in the sonostune app to go louder.

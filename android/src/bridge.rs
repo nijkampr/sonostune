@@ -17,6 +17,7 @@ use sonostune::app::coded::code_of;
 use sonostune::app::favourite::{self, Answer, Command};
 use sonostune::app::playback::{self, Action};
 use sonostune::app::ports::{Network, Speaker, Store};
+use sonostune::domain::Player;
 use sonostune::ui::json;
 use sonostune::R;
 
@@ -32,7 +33,7 @@ pub fn pause(address: &str) -> String {
 
 /// One command for the favourite room, as the JSON of the matching command line command. `folder` is the settings folder
 /// (the app's files folder, `sonostune` in it). The commands are the words of `favourite::Command`: `now` (`now --json`),
-/// `status` (`status --json`), and the changes `toggle`, `louder`, `quieter`, `night`, `speech`, which answer with
+/// `status` (`status --json`), and the changes `play`, `pause`, `louder`, `quieter`, `night`, `speech`, which answer with
 /// `{"ok":true,"message":...}` like every change on the command line.
 pub fn favourite(folder: &str, command: &str) -> String {
     let folder = folder.trim();
@@ -45,7 +46,9 @@ pub fn favourite(folder: &str, command: &str) -> String {
 pub fn favourite_in(store: &dyn Store, command: &str) -> String {
     let result = Command::parse(command).ok_or_else(favourite::unknown).and_then(|command| {
         let sp = UpnpSpeaker::new(favourite::kept(store, &UpnpNetwork)?);
-        Ok(match favourite::run(&sp, store, command)? {
+        // a room that plays together with another gets its play and pause on the leader, as the command line does
+        let open = |p: Player| -> Box<dyn Speaker> { Box::new(UpnpSpeaker::new(p)) };
+        Ok(match favourite::run(&sp, store, &open, command)? {
             Answer::Now(n) => json::now(sp.player(), &n),
             Answer::Status(st) => json::status(sp.player(), &st),
             Answer::Done(said) => json::ok(&said),

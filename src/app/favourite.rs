@@ -4,11 +4,12 @@
 //! that moved is a message that says to open sonostune, not a search that needs the multicast lock.
 
 use super::coded::{Code, Coded};
+use super::fast_volume::{key_request, Want, STEP};
+use super::playback::{self, Action, Open};
 use super::ports::{Network, Speaker, Store};
-use super::fast_volume::{key_request, Want};
 use super::volume::{self, Way};
-use super::{control, playback};
-use crate::domain::{NowPlaying, Player, Setting, State};
+use super::control;
+use crate::domain::{NowPlaying, Play, Player, Setting, State};
 use crate::i18n::msg;
 use crate::R;
 
@@ -19,8 +20,11 @@ pub enum Command {
     Now,
     /// The sound settings (the widget reads the night sound and speech switches from here).
     Status,
-    /// Play what is paused, pause what plays.
-    Toggle,
+    /// Play. The button said Play, so the room was not playing when it was drawn. If it plays now, nothing is sent.
+    Play,
+    /// Pause. The button said Pause, so the room was playing when it was drawn. If it doesn't now, nothing is sent.
+    Pause,
+    /// One step louder (the same step as the window's plus button).
     Louder,
     Quieter,
     /// Flip night sound.
@@ -35,7 +39,8 @@ impl Command {
         Some(match word.trim() {
             "now" => Command::Now,
             "status" => Command::Status,
-            "toggle" => Command::Toggle,
+            "play" => Command::Play,
+            "pause" => Command::Pause,
             "louder" => Command::Louder,
             "quieter" => Command::Quieter,
             "night" => Command::Night,
@@ -55,13 +60,27 @@ pub enum Answer {
 
 /// The room last used, asked fresh at its address so its name is the speaker's own today. With no room kept the message says
 /// to open sonostune and pick one. A speaker that no longer answers there gets the network's own message.
+/// It must be the same room: another speaker at that address (the router handed it out again) is refused, and nothing is sent to it.
 pub fn kept(store: &dyn Store, net: &dyn Network) -> R<Player> {
     let Some(last) = store.remembered() else { return Err(Coded::boxed(Code::NoSpeaker, msg!("widget-no-speaker"))) };
-    net.resolve(last.address.trim())
+    let found = net.resolve(last.address.trim())?;
+    if found.uuid != last.uuid {
+        return Err(Coded::boxed(Code::NoSpeaker, msg!("widget-room-changed", room = last.room.as_str())));
+    }
+    Ok(found)
 }
 
-/// How far one press of Louder or Quieter moves the volume, on the 0 to 100 scale.
-pub const STEP: i64 = 2;
+/// Do what the button showed. `play` is true for the Play button, false for Pause. The room's own state is read first, and when
+/// it is not what the button was drawn for (someone else pressed play or pause since) nothing is sent: the answer says so, and
+/// the caller draws the real state. A room that plays together with another gets the button on the leader, as the command
+/// line does, and the state is the leader's.
+fn press_play(sp: &dyn Speaker, open: Open, play: bool) -> R<String> {
+    let playing = playback::now_following(sp, &|_| None, &Vec::new, open)?.state == Play::Playing;
+    if playing == play {
+        return Ok(if play { msg!("widget-already-playing") } else { msg!("widget-not-playing") });
+    }
+    playback::act_following(sp, &|_| None, &Vec::new, open, if play { Action::Resume } else { Action::Pause })
+}
 
 /// One press of a volume button, held to the limit for the phone's volume keys (#37) when one is set: going up never passes
 /// it and never lowers the volume, going down always works. A press at the limit changes nothing and says so. The whole group
@@ -73,18 +92,20 @@ fn press_volume(sp: &dyn Speaker, store: &dyn Store, delta: i64) -> R<String> {
     };
     let limit = store.load_key_limit();
     match key_request(level, delta, limit) {
-        None => Ok(msg!("window-keys-at-limit", limit = limit.unwrap_or(100))),
+        None => Ok(msg!("widget-at-limit", limit = limit.unwrap_or(100))),
         Some(Want::Level(to)) => volume::set(sp, store, to, Way::Group, false),
         Some(Want::Shift(by)) => volume::step(sp, store, by, Way::Group, false),
     }
 }
 
 /// Run one command on the room's speaker. A change is never undoable: a button press is not an edit.
-pub fn run(sp: &dyn Speaker, store: &dyn Store, command: Command) -> R<Answer> {
+/// `open` opens the speaker of another room, for a room that plays together with it.
+pub fn run(sp: &dyn Speaker, store: &dyn Store, open: Open, command: Command) -> R<Answer> {
     Ok(match command {
-        Command::Now => Answer::Now(playback::now(sp, None)?),
+        Command::Now => Answer::Now(playback::now_following(sp, &|_| None, &Vec::new, open)?),
         Command::Status => Answer::Status(sp.read()?),
-        Command::Toggle => Answer::Done(playback::toggle(sp, None)?),
+        Command::Play => Answer::Done(press_play(sp, open, true)?),
+        Command::Pause => Answer::Done(press_play(sp, open, false)?),
         Command::Louder => Answer::Done(press_volume(sp, store, STEP)?),
         Command::Quieter => Answer::Done(press_volume(sp, store, -STEP)?),
         Command::Night => Answer::Done(control::toggle(sp, store, Setting::Night)?),
@@ -102,18 +123,53 @@ mod tests {
     use super::*;
     use crate::app::coded::code_of;
     use crate::app::fakes::{FakeNet, FakeSpeaker, MemStore};
-    use crate::domain::{Play, Source, Speech};
+    use crate::domain::{Source, Speech};
+    use std::sync::Arc;
 
     fn room() -> Player {
         Player { address: "192.0.2.49".into(), uuid: "RINCON_FAKE01400".into(), room: "Den".into() }
     }
 
+    /// For a room that plays alone: opening another room is a bug.
+    fn alone(_: Player) -> Box<dyn Speaker> {
+        panic!("nothing to open")
+    }
+
+    fn playing(state: Play, source: Source) -> NowPlaying {
+        NowPlaying { state, ..Default::default() }.with_source(source)
+    }
+
+    fn music(state: Play) -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.set_now(playing(state, Source::Spotify));
+        sp
+    }
+
+    fn said(a: Answer) -> String {
+        match a {
+            Answer::Done(said) => said,
+            _ => panic!("a press says what it did"),
+        }
+    }
+
+    /// A room that follows Kitchen, and Kitchen, which leads.
+    fn member_and_leader() -> (FakeSpeaker, Arc<FakeSpeaker>) {
+        let member = FakeSpeaker::new();
+        member.set_now(playing(Play::Playing, Source::Following("RINCON_KITCHEN".into())));
+        let kitchen = Player { address: "192.0.2.7".into(), uuid: "RINCON_KITCHEN".into(), room: "Kitchen".into() };
+        let leader = Arc::new(FakeSpeaker::with_player(kitchen.clone()));
+        leader.set_now(playing(Play::Playing, Source::Spotify));
+        member.set_layout_rooms(vec![kitchen]);
+        (member, leader)
+    }
+
     #[test]
     fn the_words_the_phone_sends_are_known_and_others_are_not() {
-        for (w, c) in [("now", Command::Now), ("status", Command::Status), ("toggle", Command::Toggle), ("louder", Command::Louder), ("quieter", Command::Quieter), ("night", Command::Night), ("speech", Command::Speech)] {
+        for (w, c) in [("now", Command::Now), ("status", Command::Status), ("play", Command::Play), ("pause", Command::Pause), ("louder", Command::Louder), ("quieter", Command::Quieter), ("night", Command::Night), ("speech", Command::Speech)] {
             assert_eq!(Command::parse(w), Some(c));
         }
-        for w in ["", "Toggle", "play", "volume 5", "night on"] {
+        // there is no blind toggle: a press says which way it goes
+        for w in ["", "toggle", "Play", "volume 5", "night on"] {
             assert_eq!(Command::parse(w), None, "{w:?}");
         }
         assert_eq!(code_of(&*unknown()), Code::Bug);
@@ -124,6 +180,17 @@ mod tests {
         let (store, net) = (MemStore::default(), FakeNet::new(vec![room()]));
         store.remember(&Player { room: "Old name".into(), ..room() });
         assert_eq!(kept(&store, &net).unwrap().room, "Den", "the speaker's own name today, not the kept one");
+    }
+
+    #[test]
+    fn another_speaker_at_the_kept_address_is_refused_and_says_to_open_sonostune() {
+        // the router handed the address to a different speaker
+        let other = Player { uuid: "RINCON_SOMEONE_ELSE".into(), room: "Bedroom".into(), ..room() };
+        let (store, net) = (MemStore::default(), FakeNet::new(vec![other]));
+        store.remember(&room());
+        let e = kept(&store, &net).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NoSpeaker);
+        assert!(e.to_string().contains("Den") && e.to_string().contains("Open sonostune"), "{e}");
     }
 
     #[test]
@@ -142,52 +209,107 @@ mod tests {
     }
 
     #[test]
-    fn each_command_runs_its_use_case_and_a_press_leaves_no_undo_step() {
-        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() }.with_source(Source::Spotify));
-        assert!(matches!(run(&sp, &store, Command::Now).unwrap(), Answer::Now(n) if n.state == Play::Playing));
-        assert!(matches!(run(&sp, &store, Command::Status).unwrap(), Answer::Status(s) if s.volume == 12));
-        assert!(matches!(run(&sp, &store, Command::Toggle).unwrap(), Answer::Done(_)));
+    fn pause_and_play_do_what_the_button_showed() {
+        let store = MemStore::default();
+        let sp = music(Play::Playing);
+        assert!(said(run(&sp, &store, &alone, Command::Pause).unwrap()).contains("paused"));
         assert_eq!(sp.actions(), ["pause"]);
-        run(&sp, &store, Command::Louder).unwrap();
-        run(&sp, &store, Command::Louder).unwrap();
-        run(&sp, &store, Command::Quieter).unwrap();
+        sp.set_now(playing(Play::Paused, Source::Spotify));
+        assert!(said(run(&sp, &store, &alone, Command::Play).unwrap()).contains("playing on"));
+        sp.set_now(playing(Play::Stopped, Source::Spotify));
+        run(&sp, &store, &alone, Command::Play).unwrap();
+        assert_eq!(sp.actions(), ["pause", "play", "play"]);
+    }
+
+    #[test]
+    fn a_stale_button_sends_nothing_and_says_what_is_true() {
+        let store = MemStore::default();
+        // the widget said Pause, but someone already paused it
+        let sp = music(Play::Paused);
+        let said1 = said(run(&sp, &store, &alone, Command::Pause).unwrap());
+        assert!(said1.contains("not playing"), "{said1}");
+        // and the widget said Play, but it plays already
+        let sp = music(Play::Playing);
+        let said2 = said(run(&sp, &store, &alone, Command::Play).unwrap());
+        assert!(said2.contains("already playing"), "{said2}");
+        // stopped is not playing either
+        let sp = music(Play::Stopped);
+        run(&sp, &store, &alone, Command::Pause).unwrap();
+        assert!(sp.actions().is_empty(), "nothing was sent in any of the three");
+    }
+
+    #[test]
+    fn play_and_pause_on_the_tv_are_refused_before_the_speaker_is_asked_and_a_failed_read_presses_nothing() {
+        let store = MemStore::default();
+        let sp = FakeSpeaker::new();
+        sp.set_now(playing(Play::Paused, Source::Tv));
+        let e = run(&sp, &store, &alone, Command::Play).err().expect("refused").to_string();
+        assert!(e.starts_with("The TV input"), "{e}");
+        assert!(sp.actions().is_empty());
+        let sp = music(Play::Playing);
+        sp.fail_reads(true);
+        assert!(run(&sp, &store, &alone, Command::Pause).is_err());
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_room_that_follows_another_shows_its_leader_and_gets_the_button_on_the_leader() {
+        let store = MemStore::default();
+        let (member, leader) = member_and_leader();
+        let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+        match run(&member, &store, &open, Command::Now).unwrap() {
+            Answer::Now(n) => assert_eq!((n.source, n.state), (Source::Spotify, Play::Playing), "what the leader plays"),
+            _ => panic!("now answers with what plays"),
+        }
+        let said = said(run(&member, &store, &open, Command::Pause).unwrap());
+        assert!(said.contains("Kitchen"), "the answer names the leader: {said}");
+        assert_eq!(leader.actions(), ["pause"]);
+        assert!(member.actions().is_empty(), "a member has no buttons of its own");
+        // the leader is paused now: a stale Pause sends nothing, from the member's widget as well
+        leader.set_now(playing(Play::Paused, Source::Spotify));
+        run(&member, &store, &open, Command::Pause).unwrap();
+        assert_eq!(leader.actions(), ["pause"]);
+    }
+
+    #[test]
+    fn each_other_command_runs_its_use_case_and_a_press_leaves_no_undo_step() {
+        let (sp, store) = (music(Play::Playing), MemStore::default());
+        assert!(matches!(run(&sp, &store, &alone, Command::Now).unwrap(), Answer::Now(n) if n.state == Play::Playing));
+        assert!(matches!(run(&sp, &store, &alone, Command::Status).unwrap(), Answer::Status(s) if s.volume == 12));
+        run(&sp, &store, &alone, Command::Louder).unwrap();
+        run(&sp, &store, &alone, Command::Louder).unwrap();
+        run(&sp, &store, &alone, Command::Quieter).unwrap();
         assert_eq!(sp.state().volume, 12 + STEP);
-        run(&sp, &store, Command::Night).unwrap();
-        run(&sp, &store, Command::Speech).unwrap();
+        run(&sp, &store, &alone, Command::Night).unwrap();
+        run(&sp, &store, &alone, Command::Speech).unwrap();
         assert!(sp.state().night);
         assert_eq!(sp.state().speech, Speech::High);
         assert_eq!(code_of(&*control::undo(&sp, &store).unwrap_err()), Code::NothingToUndo);
     }
 
     #[test]
-    fn a_volume_press_moves_by_a_step_and_never_past_the_key_limit_going_up() {
+    fn a_volume_press_is_one_step_like_the_window_and_never_goes_past_the_key_limit_going_up() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        run(&sp, &store, Command::Louder).unwrap();
-        assert_eq!(sp.state().volume, 12 + STEP);
-        run(&sp, &store, Command::Quieter).unwrap();
-        run(&sp, &store, Command::Quieter).unwrap();
-        assert_eq!(sp.state().volume, 12 - STEP);
-        // a limit of 13: from 10 a press up goes to 12, the next to 13 and no further, and a press at the limit writes nothing
+        assert_eq!(STEP, 1, "the same step as the window's plus and minus");
+        run(&sp, &store, &alone, Command::Louder).unwrap();
+        assert_eq!(sp.state().volume, 13);
+        run(&sp, &store, &alone, Command::Quieter).unwrap();
+        run(&sp, &store, &alone, Command::Quieter).unwrap();
+        assert_eq!(sp.state().volume, 11);
         store.save_key_limit(Some(13)).unwrap();
-        sp.edit(|s| s.volume = 10);
-        run(&sp, &store, Command::Louder).unwrap();
-        assert_eq!(sp.state().volume, 12);
-        run(&sp, &store, Command::Louder).unwrap();
-        assert_eq!(sp.state().volume, 13, "stops at the limit, not past it");
+        sp.edit(|s| s.volume = 12);
+        run(&sp, &store, &alone, Command::Louder).unwrap();
+        assert_eq!(sp.state().volume, 13);
         let writes = sp.writes().len();
-        let said = match run(&sp, &store, Command::Louder).unwrap() {
-            Answer::Done(said) => said,
-            _ => panic!("a press says what it did"),
-        };
-        assert!(said.contains("13"), "{said}");
+        let said = said(run(&sp, &store, &alone, Command::Louder).unwrap());
+        assert!(said.contains("13") && said.contains("limit") && !said.contains("slider"), "{said}");
         assert_eq!(sp.writes().len(), writes, "nothing was sent at the limit");
         // above the limit a press up never lowers the volume, and down always works
         sp.edit(|s| s.volume = 40);
-        run(&sp, &store, Command::Louder).unwrap();
+        run(&sp, &store, &alone, Command::Louder).unwrap();
         assert_eq!(sp.state().volume, 40);
-        run(&sp, &store, Command::Quieter).unwrap();
-        assert_eq!(sp.state().volume, 40 - STEP);
+        run(&sp, &store, &alone, Command::Quieter).unwrap();
+        assert_eq!(sp.state().volume, 39);
     }
 
     #[test]
@@ -195,17 +317,17 @@ mod tests {
         let rooms = ["Kitchen", "Den", "Living"].map(|n| Player { address: format!("192.0.2.{}", n.len()), uuid: format!("RINCON_{}", n.to_uppercase()), room: n.into() });
         let (sp, store) = (FakeSpeaker::with_player(rooms[0].clone()), MemStore::default());
         sp.group_at(&rooms[1], &[(&rooms[0], 10), (&rooms[1], 20), (&rooms[2], 30)]);
-        run(&sp, &store, Command::Louder).unwrap();
-        assert_eq!(sp.group_log(), ["snapshot RINCON_DEN", "step RINCON_DEN +2"], "the lead, never the room we asked");
+        run(&sp, &store, &alone, Command::Louder).unwrap();
+        assert_eq!(sp.group_log(), ["snapshot RINCON_DEN", "step RINCON_DEN +1"], "the lead, never the room we asked");
         assert_eq!(code_of(&*control::undo(&sp, &store).unwrap_err()), Code::NothingToUndo, "a press is not an edit");
     }
 
     #[test]
     fn a_failed_read_is_an_error_for_every_command() {
-        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let (sp, store) = (music(Play::Playing), MemStore::default());
         sp.fail_reads(true);
-        for c in [Command::Now, Command::Status, Command::Toggle, Command::Louder, Command::Quieter, Command::Night, Command::Speech] {
-            assert!(run(&sp, &store, c).is_err(), "{c:?}");
+        for c in [Command::Now, Command::Status, Command::Play, Command::Pause, Command::Louder, Command::Quieter, Command::Night, Command::Speech] {
+            assert!(run(&sp, &store, &alone, c).is_err(), "{c:?}");
         }
         assert!(sp.actions().is_empty());
     }

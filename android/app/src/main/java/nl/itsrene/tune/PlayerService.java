@@ -146,7 +146,10 @@ public class PlayerService extends Service {
         if (status.canPause) {
             b.addAction(android.R.drawable.ic_media_pause, getString(R.string.player_pause), action(ACTION_PAUSE));
         }
-        b.addAction(0, getString(R.string.player_refresh), action(ACTION_REFRESH));
+        // Refresh carries the address. A service started only for a widget tap has none, so the button would show "no speaker yet": leave it out.
+        if (!address.isEmpty()) {
+            b.addAction(0, getString(R.string.player_refresh), action(ACTION_REFRESH));
+        }
         b.addAction(0, getString(R.string.player_stop), action(ACTION_STOP));
         return b.build();
     }

@@ -453,10 +453,10 @@ A window narrower than 600 points shows one screen at a time instead of the whol
 
 The Android test build has a home screen widget and a tile for the quick settings. Both are for your **favourite room**, which is the room you used last in the app. Pick a room in the app once and they follow it from then on.
 
-- **The widget** shows the room's name and what plays, with **Play** or **Pause**, **Quieter** and **Louder** (two points a press; **Louder** stops at the limit you set for the phone's volume keys). When the room plays the TV it also has **Night sound** and **Speech** switches. Rooms that don't play the TV don't show them. Tap the room's name to read the speaker again.
-- **The tile** plays or pauses the room. It is greyed out when there is nothing to press, for example on the TV input, and says why.
+- **The widget** shows the room's name and what plays, with **Play** or **Pause**, **Quieter** and **Louder** (one step a press, like the plus and minus in the window; **Louder** stops at the limit you set for the phone's volume keys). When the room plays the TV it also has **Night sound** and **Speech** switches. Rooms that don't play the TV don't show them. The button always does what its label says: if someone paused the room since the widget was drawn, **Pause** sends nothing, says so and shows how it is now. A room that plays together with another gets Play and Pause on the room that leads. Tap the text under the name to read the speaker again, and the name to open the app.
+- **The tile** plays or pauses the room. It is greyed out when there is nothing to press, for example on the TV input, and says why. When it can't read the room, tapping it opens the app.
 - Both work after you closed the app. They read the speaker when you add the widget or open the quick settings, and when you tap. They never check on a timer.
-- Before you have picked a room, or when the speaker has moved to another address, they say so and ask you to open sonostune once.
+- Before you have picked a room, or when the speaker has moved to another address (or another speaker has that address now), they say so, send nothing, and ask you to open sonostune once. Tapping the widget there opens the app.
 
 ## Pinning rooms
 
