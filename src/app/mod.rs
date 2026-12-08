@@ -2,6 +2,7 @@
 //! ports so they run the same over the network, in the window and in tests.
 
 pub mod auto;
+pub mod clock;
 pub mod alarms;
 pub mod check;
 pub mod coded;

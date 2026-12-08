@@ -158,6 +158,26 @@ impl Auto {
         self.before.is_some()
     }
 
+    /// The state of a loop that is gone, read from its note: what it changed and what it left in each setting. For a
+    /// one-shot use (a clock rule on the phone, app/clock.rs): the next switch goes on from the same "before", so the
+    /// sound from before the first switch is still what comes back. None for a note of another kind.
+    pub fn resume(note: &Note) -> Option<Auto> {
+        let Job::Auto { before, wrote } = &note.job else { return None };
+        let mut last: Sound = Vec::new();
+        for &(s, v) in wrote {
+            last.retain(|(k, _)| *k != s);
+            last.push((s, v));
+        }
+        let touched = before.iter().map(|(s, _)| *s).collect();
+        Some(Auto { before: Some(Before { sound: before.clone(), touched, wrote: last }), wrote_all: wrote.clone(), ..Auto::default() })
+    }
+
+    /// Switch to `rule` now, once, whatever the source is. The note comes before the first write, like for every switch.
+    pub fn apply_rule(&mut self, sp: &dyn Speaker, store: &dyn Store, rule: &Rule) -> R<Option<String>> {
+        let st = sp.read().map_err(|_| unreachable())?;
+        self.switch(sp, store, &st, rule)
+    }
+
     /// Look at the speaker and the clock, and switch if the rule in charge changed.
     /// `now` only has to grow; the grace period is measured on it. An error means we
     /// couldn't tell, and nothing was touched.

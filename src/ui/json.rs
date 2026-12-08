@@ -213,6 +213,27 @@ pub fn ok(message: &str) -> String {
 }
 
 #[derive(Serialize)]
+struct Clocked<'a> {
+    result: &'a str,
+    message: String,
+}
+
+/// What a clock rule did with the app closed (app/clock.rs): one word for the phone to act on, and the sentence for a person.
+pub fn clock_result(result: &str, message: &str) -> String {
+    line(Clocked { result, message: message.trim().to_string() })
+}
+
+#[derive(Serialize)]
+struct Edges<'a> {
+    edges: &'a [u16],
+}
+
+/// The minutes of the day (after midnight) when a clock rule starts or ends.
+pub fn clock_edges(edges: &[u16]) -> String {
+    line(Edges { edges })
+}
+
+#[derive(Serialize)]
 struct RoomLevel {
     room: String,
     uuid: String,

@@ -3100,6 +3100,108 @@ fn the_bridge_gives_a_json_error_for_an_address_nobody_answers() {
     }
 }
 
+/// Clock rules with the app closed (#88): the alarm's job calls these, one minute at a time.
+mod clock_rules {
+    use super::*;
+    use sonostune::app::ports::Store;
+    use sonostune::domain::auto::{AutoFile, Rule};
+
+    fn rules(st: &FileStore, lines: &[&str]) {
+        st.save_auto(&AutoFile { on: false, rules: lines.iter().map(|l| Rule::parse_line(l).unwrap()).collect(), unread: Vec::new() }).unwrap();
+    }
+
+    fn dir(st: &TestStore) -> String {
+        st.1.to_string_lossy().into_owned()
+    }
+
+    fn sets(fake: &Fake) -> usize {
+        fake.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set")).count()
+    }
+
+    #[test]
+    fn the_start_switches_the_remembered_speaker_and_the_end_puts_it_back() {
+        let fake = Fake::start();
+        let st = store("clock-bridge");
+        rules(&st, &["any 21:00-23:00 late"]);
+        st.remember(fake.speaker().player());
+        let v = json_of(&bridge::clock_apply(&dir(&st), 21 * 60));
+        assert_eq!(v["result"], "switched", "{v}");
+        assert!(v["message"].as_str().unwrap().starts_with("Switched to 'late'"), "{v}");
+        assert_eq!(fake.get("NightMode"), "1", "the profile is on the speaker");
+        assert!(st.load_note("RINCON_FAKE01400").unwrap().is_some(), "the note that lets a killed phone put it back");
+        // the same rule again writes nothing more
+        let writes = sets(&fake);
+        assert_eq!(json_of(&bridge::clock_apply(&dir(&st), 22 * 60))["result"], "nothing");
+        assert_eq!(sets(&fake), writes);
+        let v = json_of(&bridge::clock_apply(&dir(&st), 23 * 60));
+        assert_eq!(v["result"], "put_back", "{v}");
+        assert_eq!((fake.get("NightMode"), fake.get("Bass")), ("0".to_string(), "1".to_string()));
+        assert!(st.load_note("RINCON_FAKE01400").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_speaker_that_does_not_answer_is_a_miss_and_nothing_else() {
+        let st = store("clock-away");
+        rules(&st, &["any 21:00-23:00 late"]);
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        st.remember(&Player { address: closed, uuid: "RINCON_FAKE01400".into(), room: "Fake Room".into() });
+        let v = json_of(&bridge::clock_apply(&dir(&st), 21 * 60));
+        assert_eq!(v["result"], "away", "{v}");
+        assert!(v["message"].as_str().unwrap().contains("Open sonostune"), "{v}");
+        let missed = st.load_clock().unwrap().missed;
+        assert_eq!(missed.len(), 1, "{missed:?}");
+        assert_eq!(missed[0].minute, 21 * 60);
+        // no speaker remembered at all is the same
+        let none = store("clock-none");
+        rules(&none, &["any 21:00-23:00 late"]);
+        assert_eq!(json_of(&bridge::clock_apply(&dir(&none), 21 * 60))["result"], "away");
+        assert_eq!(none.load_clock().unwrap().missed.len(), 1);
+    }
+
+    #[test]
+    fn another_speaker_at_the_remembered_address_is_never_written_to() {
+        let fake = Fake::start();
+        let st = store("clock-other");
+        rules(&st, &["any 21:00-23:00 late"]);
+        // the address now belongs to a different speaker than the one we remember
+        st.remember(&Player { address: fake.addr.clone(), uuid: "RINCON_SOMEONE_ELSE".into(), room: "Kitchen".into() });
+        let v = json_of(&bridge::clock_apply(&dir(&st), 21 * 60));
+        assert_eq!(v["result"], "away", "{v}");
+        assert_eq!(fake.get("NightMode"), "0");
+        assert_eq!(sets(&fake), 0, "nothing was changed");
+    }
+
+    #[test]
+    fn the_edges_are_the_minutes_a_rule_starts_or_ends() {
+        let st = store("clock-edges");
+        assert_eq!(json_of(&bridge::clock_edges(&dir(&st)))["edges"], serde_json::json!([]));
+        rules(&st, &["any 22:00-07:00 late", "tv 10:00-11:00 film", "any 07:00-08:30 music"]);
+        assert_eq!(json_of(&bridge::clock_edges(&dir(&st)))["edges"], serde_json::json!([420, 510, 1320]));
+    }
+
+    #[test]
+    fn a_minute_that_is_not_a_time_of_day_changes_nothing() {
+        let st = store("clock-minute");
+        rules(&st, &["any 00:00-23:59 late"]);
+        assert_eq!(json_of(&bridge::clock_apply(&dir(&st), -5))["result"], "problem");
+        assert_eq!(json_of(&bridge::clock_apply(&dir(&st), 1440))["result"], "problem", "a day has minutes 0 to 1439");
+        assert_eq!(json_of(&bridge::clock_apply(&dir(&st), 1439))["result"], "away", "the last minute is fine (and no speaker is remembered)");
+    }
+
+    #[test]
+    fn the_clock_file_is_kept_in_the_folder_and_a_damaged_one_reads_as_far_as_it_can() {
+        let st = store("clock-file");
+        assert_eq!(st.load_clock().unwrap(), Default::default());
+        std::fs::create_dir_all(&st.1).unwrap();
+        std::fs::write(st.1.join("clock.txt"), "missed 5 1260 away any 21:00-23:00 late\nholding\n\u{0}\u{0}junk\n").unwrap();
+        let f = st.load_clock().unwrap();
+        assert_eq!((f.missed.len(), f.holding.is_none()), (1, true));
+        // too big to be ours: said, not read
+        std::fs::write(st.1.join("clock.txt"), vec![b'a'; 70 * 1024]).unwrap();
+        assert!(st.load_clock().is_err());
+    }
+}
+
 /// Finding speakers on a phone (#35): the speakers' own announcements as a second way, and the multicast lock.
 mod on_a_phone {
     use super::*;

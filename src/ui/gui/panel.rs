@@ -34,6 +34,7 @@ use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
+use crate::app::clock;
 use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::volume::{self, Levels};
@@ -48,6 +49,12 @@ use crate::app::ports::{Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
+
+/// Minutes after midnight on the phone's (or computer's) own clock.
+fn local_minute() -> u16 {
+    use crate::app::auto::Wall;
+    LocalWall::new().minute()
+}
 
 pub enum Leave {
     SwitchRoom,
@@ -247,6 +254,8 @@ pub struct Session {
     /// A loop that was switched off and is still putting the sound back on its own thread.
     retiring: Option<Ending>,
     auto_say: Sender<Result<String, String>>,
+    /// Clock rules that did not run while the app was closed, for the person to apply or skip (#88).
+    clock_missed: Vec<clock::Waiting>,
     auto_store: FileStore,
     /// Of the rules file when we last read it, and when we last looked.
     auto_version: u64,
@@ -325,6 +334,10 @@ impl Session {
             let (sp, say, ctx) = (sp.clone(), status_tx.clone(), ctx.clone());
             thread::spawn(move || {
                 use crate::app::recover::Looked;
+                // a clock rule on the phone switched this room and its time is still on: that is not a dead run's leftover (#88)
+                if clock::holds(&FileStore::open(), &sp.player().uuid, local_minute()) {
+                    return;
+                }
                 match crate::app::recover::recover(&*sp, &FileStore::open()) {
                     // a speaker that is not back is a problem, not news
                     Looked::Said(m) => {
@@ -567,6 +580,7 @@ impl Session {
             auto_profile: String::new(),
             autopilot,
             auto_refused: false,
+            clock_missed: Vec::new(),
             retiring,
             scroll: std::env::var("SONOSTUNE_SCROLL").ok().filter(|_| shot).and_then(|v| v.parse().ok()),
             nav: {
@@ -955,7 +969,7 @@ impl Session {
 
     /// One screen of the room on a phone. What is on it comes from `phone::parts`.
     fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) {
-        let running = phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some() };
+        let running = phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some(), clock: clock::may_be_late().is_some() };
         for part in phone::parts(self.nav.screen(), running) {
             match part {
                 Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
@@ -974,6 +988,7 @@ impl Session {
                 }
                 Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.profiles(ui)).response,
                 Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
+                Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
                 Part::Undo => {
                     ui.add_space(10.0);
                     if phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip")).clicked() {
@@ -1018,6 +1033,113 @@ impl Session {
             let result = auto::set_switch(&self.auto_store, !on);
             self.status = Some(Status::action(result.map_err(|e| e.to_string())));
             self.sync_auto(ui.ctx(), true);
+        }
+    }
+
+    /// Clock rules on the phone (#88): they run with the app closed, while the phone is at home. Only where the phone
+    /// can schedule alarms. The rules, a form for a new one, and the ones that did not run while the phone was away.
+    fn phone_clock(&mut self, ui: &mut egui::Ui) {
+        let Some(late) = clock::may_be_late() else { return };
+        ui.add_space(12.0);
+        section(ui, &msg!("window-clock-title"), None);
+        ui.label(mono(msg!("window-clock-where")));
+        ui.label(mono(msg!("window-clock-only")));
+        ui.label(mono(if late { msg!("window-clock-late") } else { msg!("window-clock-exact") }));
+        let mut result: Option<crate::R<String>> = None;
+        let mut changed = false;
+        // what did not run while the phone was away: never applied by itself
+        if !self.clock_missed.is_empty() {
+            ui.add_space(6.0);
+            ui.label(mono(msg!("window-clock-missed")).color(PAPER));
+            for w in self.clock_missed.clone() {
+                ui.label(mono(w.text.clone()));
+                let mut done = false;
+                if w.due_now {
+                    if phone::wide_button(ui, &msg!("window-clock-apply-now")).clicked() {
+                        let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
+                        let (minute, now) = (local_minute(), crate::app::recover::unix_now());
+                        thread::spawn(move || {
+                            let out = clock::apply_missed(&*sp, &FileStore::open(), minute, now, w.at, w.minute);
+                            let _ = say.send(match out {
+                                clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => Err(m),
+                                other => Ok(other.message()),
+                            });
+                            ctx.request_repaint();
+                        });
+                        done = true;
+                    }
+                    if phone::wide_button(ui, &msg!("window-clock-skip")).clicked() {
+                        result = Some(clock::skip(&self.auto_store, w.at, w.minute));
+                        done = true;
+                    }
+                } else {
+                    ui.label(mono(msg!("window-clock-over")));
+                    if phone::wide_button(ui, &msg!("window-clock-dismiss")).clicked() {
+                        let _ = clock::skip(&self.auto_store, w.at, w.minute);
+                        done = true;
+                    }
+                }
+                if done {
+                    self.clock_missed.retain(|m| (m.at, m.minute) != (w.at, w.minute));
+                }
+            }
+        }
+        // the clock rules we have, each with a way to take it away
+        ui.add_space(6.0);
+        let mine: Vec<(usize, String)> = self.auto_file.rules.iter().enumerate().filter(|(_, r)| crate::domain::clock::is_clock(r)).map(|(i, r)| (i + 1, r.says())).collect();
+        if mine.is_empty() {
+            ui.label(mono(msg!("window-clock-none")));
+        }
+        for (number, says) in &mine {
+            ui.label(mono(says.clone()));
+            if phone::wide_button(ui, &msg!("window-auto-remove")).clicked() {
+                let r = auto::remove(&self.auto_store, &number.to_string());
+                changed = r.is_ok();
+                result = Some(r);
+            }
+        }
+        // a new one: two times and a profile
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().cloned());
+        if self.auto_profile.is_empty() {
+            self.auto_profile = names[0].clone();
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(mono(msg!("window-auto-between")));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_from).hint_text("21:00").desired_width(54.0));
+            ui.label(mono(msg!("window-auto-and")));
+            ui.add(egui::TextEdit::singleline(&mut self.auto_to).hint_text("23:00").desired_width(54.0));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(mono(msg!("window-auto-use")));
+            for n in &names {
+                if toggle(ui, n, self.auto_profile == *n).clicked() {
+                    self.auto_profile = n.clone();
+                }
+            }
+        });
+        if phone::wide_button(ui, &msg!("window-clock-add")).on_hover_text(msg!("window-clock-add-tip")).clicked() {
+            // a rule with no times would always fit: that is not a clock rule
+            let r = if self.auto_from.trim().is_empty() || self.auto_to.trim().is_empty() {
+                Err(msg!("window-clock-need-times").into())
+            } else {
+                auto::add_from_form(&self.auto_store, Trigger::Any, &self.auto_from, &self.auto_to, &self.auto_profile)
+            };
+            if r.is_ok() {
+                self.auto_from.clear();
+                self.auto_to.clear();
+                changed = true;
+            }
+            result = Some(r);
+        }
+        if let Some(r) = result {
+            self.status = Some(Status::action(r.map_err(|e| e.to_string())));
+            self.sync_auto(ui.ctx(), true);
+        }
+        if changed {
+            // the next alarm moves, and the first clock rule asks for the "Alarms & reminders" access
+            clock::rules_changed();
         }
     }
 
@@ -1291,6 +1413,13 @@ impl Session {
         });
     }
 
+    /// The clock rules that did not run (only where the phone's alarms exist: on a computer there are none).
+    fn refresh_clock(&mut self) {
+        if clock::may_be_late().is_some() {
+            self.clock_missed = clock::missed(&self.auto_store, local_minute(), crate::app::recover::unix_now());
+        }
+    }
+
     /// Read the rules again when the file changed (looking once a second), and run the loop
     /// exactly while the switch is on. Turning it off stops the loop, which puts the sound back on its own thread.
     fn sync_auto(&mut self, ctx: &egui::Context, force: bool) {
@@ -1299,6 +1428,7 @@ impl Session {
             return;
         }
         self.auto_checked = Instant::now();
+        self.refresh_clock();
         let version = self.auto_store.auto_version();
         if force || version != self.auto_version {
             self.auto_version = version;
