@@ -128,7 +128,6 @@ fn stop_on_signal(flag: &Arc<AtomicBool>, ctx: &egui::Context) -> Result<(), ctr
     })
 }
 
-/// Said when a thread behind a part of the window ended on its own: it crashed (the window keeps the other end of its jobs).
 /// What the window says when it can't read the speaker. A speaker with its UPnP switch off is found
 /// and answering, so it gets its own words, not "can't reach".
 pub(super) fn lost_text(why: &str) -> &str {
@@ -148,6 +147,7 @@ fn problem_heading(msg: &str) -> &'static str {
     }
 }
 
+/// Said when a thread behind a part of the window ended on its own: it crashed (the window keeps the other end of its jobs).
 pub(super) const WORKER_GONE: &str = "Part of sonostune stopped working. Close this window and open it again.";
 
 /// Everything a worker has sent, and whether the worker is gone for good.
