@@ -20,6 +20,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Behind the scenes
 
+- **The Android test build is tested on an emulator.** After each change on main, a check starts a fake speaker, runs the test build on an Android emulator, presses Pause through the notification's service and checks the fake speaker paused. It is not part of the required checks yet. Nothing changes for people who use sonostune.
 - **Android test build: the core runs without the window.** The Android test build has a notification that shows what is playing and has a Pause button, run by a service that stays when you swipe the app away. It is a spike for the Android work (#5), not a feature: there is no search for speakers yet. The README in `android/` says what to check on a phone.
 - **An Android test build exists.** It only opens the window on a phone for now, and is not an app you can use. Nothing changes on the computer.
 

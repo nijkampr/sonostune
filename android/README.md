@@ -87,6 +87,10 @@ Each line is pass or fail. Write the result on [#33](https://github.com/nijkampr
 8. Turn on TalkBack (Settings > Accessibility > TalkBack). It reads every control with its name and value, says a switch's new state after a tap, and can move a slider.
 9. glow: works or not, and anything that looks wrong. Only glow is built; wgpu is a later comparison.
 
+## The emulator test
+
+The android-e2e workflow runs after each push to main, and by hand from the Actions tab (it is not a required check and does not run on pull requests). It builds the debug APK for x86_64, starts the fake speaker from `tests/fake_device.rs` on the runner (the ignored test `serve_for_the_emulator`), boots an emulator and starts the app with the address `10.0.2.2:1400`, which is how the emulator reaches the runner. It then sends the service's Pause action and checks that the fake speaker went from playing to paused. The steps are in `scripts/android-e2e.sh`. When it fails, the run keeps the fake speaker's log and logcat as the `android-e2e-logs` download. Volume is not tested because the bridge has no volume yet; that waits for the full bridge.
+
 ## Get the APK
 
 1. On GitHub, open the Actions tab, pick **android-spike** and press **Run workflow**.
