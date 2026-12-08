@@ -339,6 +339,17 @@ Noise needs your OK each time. Write each result on [#38].
 
 [#38]: https://github.com/nijkampr/sonostune/issues/38
 
+## Profiles from the app icon and from an NFC tag ([#145])
+
+Both apply a saved or built-in profile with the app closed, through the bridge of [#82], and say what happened in a toast.
+
+- **Shortcuts.** `Shortcuts.publishAsync` makes one dynamic shortcut per profile (the four built-in ones, then the saved ones, cut at what the launcher allows) from `Bridge.profileNames`, when the window starts and when it stops. Each starts `ProfileActivity`, which is **not exported**: the launcher starts a shortcut as this app and no other app can. It has no window and its own task (`taskAffinity=""`), runs in `:player`, and hands the name to `ProfileService`.
+- **The service.** `ProfileService` (not exported, `:player`) runs `Bridge.profile` or `Bridge.tag` on a worker thread and shows the library's own words. They are the use cases in `src/app/tag.rs`: the profile must exist (checked before any speaker is asked), the room is the favourite one for a shortcut, and for a tag the room named on it, looked up by name in the rooms the window kept (`house`). A speaker that answers as another unit is refused. Nothing searches, because this process has no multicast lock.
+- **Reading a tag.** `TagActivity` has the `NDEF_DISCOVERED` filter for `sonostune://profile`, so it has to be exported. `TagIntent.link` only drops what is plainly not a tag (another action, no `EXTRA_TAG`, a first record that is not a link of ours, matched without regard to case). It can't prove a tag was tapped: an app that handled a real tag can attach it to a forged intent. The protection is `parse` in Rust, which checks the whole link strictly (scheme and host without regard to case, only `room` and `name`, no repeats, no raw marks, length limits), the profile existing, and the room being one the app already knows. The worst a fake can do is apply a profile the person made to a room the app already knows. The emulator test sends such an intent by hand and checks nothing is written.
+- **Writing a tag.** `TagWriter` switches reader mode on only while the window waits for a tag (and off in `onPause`). The message is the link first and an Android Application Record last. It checks that the tag is writable and big enough, and formats a blank one. The numbers it reports are the ones of `Writing` in `src/app/tag.rs`. A phone with no NFC reports "missing", and the window shows nothing about tags.
+- **What is on the tag.** The room's name and the profile's name. No address, no unit id.
+- **Tests.** Rust: `src/app/tag.rs` (links, refused links, rooms), `tests/fake_device.rs` (the bridge against the fake speaker), `language_tests.rs`. Java: `TagIntentTest`, `ShortcutsTest`, `ProfileResultTest`. The emulator test (step 7b) checks the shortcuts are listed, applies one to the fake speaker, and refuses a made-up tag. The emulator has no NFC, so reading and writing a real tag is a test by hand.
+
 ## Share to sonostune ([#41])
 
 The share menu's entry is `ShareActivity`: no window, no Rust, no network. It hands the shared text or the content address (with the permission to read it) to `MainActivity` with `CLEAR_TOP | SINGLE_TOP`, so the one window of the process is reused, and closes. `MainActivity.shareArrived` reduces the intent with `ShareIntent` (a plain JVM class, tested in `ShareIntentTest`) and calls `Bridge.shared`. The Rust side (`src/app/incoming.rs`) checks it again, because any app can send anything, and keeps it in memory.

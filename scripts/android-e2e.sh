@@ -363,6 +363,41 @@ adb shell cmd statusbar collapse > /dev/null 2>&1
 adb shell cmd statusbar remove-tile "$TILE" > /dev/null 2>&1
 echo "PASSED: the widget's buttons and the tile worked the fake speaker"
 
+# 7b. Profiles from the app icon and from a tag (#145), with the room last used still the fake (step 7 wrote it). The
+# shortcuts are made when the window starts and stops, so they must be listed by now. A shortcut starts ProfileActivity,
+# which is not exported: `adb root` may start it, as the launcher does for a long-press. It must apply the profile to the
+# fake (settings are written: SetEQ) and never play anything. The emulator has no NFC, so a real tag can't be tapped: a tag
+# intent made by hand has no tag object with it, so Java drops it and nothing is written. (A forged intent that does carry a tag
+# object is stopped by the Rust checks instead: the unit tests cover those.)
+echo "profiles: the icon's shortcuts and a tag"
+adb shell dumpsys shortcut > "$OUT/shortcuts.txt" 2>&1
+for p in film music late party; do
+  grep -q "id=profile-$p" "$OUT/shortcuts.txt" || fail "the shortcut for $p is not on the app icon"
+done
+echo "ok: the four built-in profiles are on the app icon"
+eq_writes() { grep -c 'asked SetEQ' "$FAKE_LOG" 2>/dev/null; }
+loud() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2>/dev/null; }
+noise_before=$(loud)
+writes=$(eq_writes)
+adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile film || fail "the shortcut did not start"
+wait_for 60 "the shortcut applied the film profile to the fake speaker" sh -c "[ \$(grep -c 'asked SetEQ' '$FAKE_LOG') -gt $writes ]"
+# a name that is no profile changes nothing. The profile writes several settings: let the last of them land before counting.
+sleep 10
+writes=$(eq_writes)
+adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile nonesuch || fail "the shortcut did not start"
+sleep 8
+[ "$(eq_writes)" -eq "$writes" ] || fail "a shortcut for a profile that does not exist wrote to the fake speaker"
+echo "ok: a shortcut for a missing profile wrote nothing"
+# an intent that only looks like a tag
+adb logcat -c
+adb shell "am start -n $PKG/nl.itsrene.tune.TagActivity -a android.nfc.action.NDEF_DISCOVERED -d 'sonostune://profile?room=Fake%20Room&name=film'" || fail "the tag entry did not start"
+wait_for 30 "the tag entry refused an intent with no tag" sh -c "adb logcat -d -s sonostune | grep -q 'a tag was ignored'"
+sleep 5
+[ "$(eq_writes)" -eq "$writes" ] || fail "a forged tag wrote to the fake speaker"
+[ "$(loud)" -eq "$noise_before" ] || fail "the fake speaker heard a noise or a volume change from a profile"
+adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on a shortcut or a tag"
+echo "PASSED: a shortcut applied a profile with the app closed, a missing profile and a forged tag changed nothing"
+
 # 8. A clock rule with the app closed (#88). The settings folder gets a rule that holds the whole day and the fake
 # as the remembered speaker, then the alarm's receiver is fired by hand for a minute inside the rule and then one
 # outside it. The fake must be written to (the profile), then written to again (the sound put back). The receiver

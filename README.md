@@ -780,6 +780,16 @@ In another app, open the share menu and pick sonostune to send an audio file or 
 - **Privacy.** The address of what you shared is kept in memory until it plays or you say no. It is not saved and not logged.
 - Sharing a list of files, or a folder, is not supported yet.
 
+## Profiles from the app icon and from an NFC tag (Android test build)
+
+Switch the sound without opening the app.
+
+- **The app icon.** Long-press the sonostune icon. The menu lists **Film**, **Music**, **Late**, **Party** and the profiles you saved. Pick one and it is applied to your **favourite room**, the room you used last. A short message says what happened, also when the app is closed. The list is made when the app opens and again when it leaves the screen, so a profile you just saved is on the menu once you close or leave the app. Before you have picked a room, the message says to open sonostune once.
+- **An NFC tag.** In the app's profiles part, **Write a profile to an NFC tag** lists your profiles. Pick one, then hold the back of the phone against a blank tag until the app says it is done. Tap the tag later and the room switches to that profile, even when sonostune is closed. If the tag is too small the app says so (a tag with about 100 bytes of room works, for example an NTAG215), and a locked tag is not written. A tag that already holds something else is not overwritten: the app says so, and you use a blank tag or one you wrote with sonostune. A room or profile name that is too long for a tag is refused with a message to use a shorter one. The section does not show on a phone without NFC, and says so when NFC is switched off.
+- **What is on the tag.** Only the room's name and the profile's name, and a record that makes the phone open sonostune. No address, no account, nothing about the speaker.
+- **What is checked.** The tag must be one sonostune wrote, the profile must exist on this phone, and the room must be one the app already knows. The speaker's address always comes from the app's own list, never from the tag. If the room does not answer, or another speaker has its address now, you get a short message and nothing changes. The phone can't prove a tag was really tapped: an app that handled a real tag could send a forged tap. So the protection is that strict check, the profile existing and the room being known. The worst a forged tap can do is apply a profile you made to a room of yours.
+- Both only change settings. Nothing plays, and the change can be undone from the app like any profile.
+
 ## A widget and a quick settings tile (Android test build)
 
 The Android test build has a home screen widget and a tile for the quick settings. Both are for your **favourite room**, which is the room you used last in the app. Pick a room in the app once and they follow it from then on.

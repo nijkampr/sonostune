@@ -42,6 +42,30 @@ final class Favourite {
         return drawn.afterPress(word, Bridge.favourite(folder(context), word));
     }
 
+    /**
+     * A profile from a shortcut on the app icon (#145), applied to the favourite room: the line to show. The home network must be allowed
+     * (Android 17), or the line says to open the app. Never call this on the main thread.
+     */
+    static String profile(Context context, String name) {
+        if (!Finder.localNetworkAllowed(context)) {
+            return noNetworkLine();
+        }
+        return ProfileResult.say(Bridge.profile(folder(context), name));
+    }
+
+    /** The link on a tapped tag (#145), checked in full by the library, then applied to the room it names: the line to show. */
+    static String tag(Context context, String link) {
+        if (!Finder.localNetworkAllowed(context)) {
+            return noNetworkLine();
+        }
+        return ProfileResult.say(Bridge.tag(folder(context), link));
+    }
+
+    private static String noNetworkLine() {
+        NowStatus n = NowStatus.noLocalNetwork();
+        return (n.title + " " + n.text).trim();
+    }
+
     /** Press a button (play, pause, louder, quieter, night_on, night_off, speech_on, speech_off), then read the state again. */
     static FavouriteStatus act(Context context, String command) {
         if (!Finder.localNetworkAllowed(context)) {

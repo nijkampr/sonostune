@@ -4057,6 +4057,39 @@ seats-different-mic = These seats were not measured with the same microphone, so
 seats-different-software = These seats were measured with different speaker software, so a difference between them may come from an update and not from the seat. Measure the seats again to be sure.
 seats-no-bands = These seats have no bands in common, so there is nothing to compare. Measure the seats again with the same settings.
 
+## Profiles from the app icon and from an NFC tag (src/app/tag.rs)
+
+# Said when a tag is tapped that is not one sonostune wrote, or one that is damaged. Nothing was changed.
+tag-not-ours = This is not a sonostune tag, or it can't be read, so nothing was changed. Write the tag again from the Profiles section of the sonostune app.
+
+# { $profile } is the name of a profile. Said when a tag or an icon shortcut asks for a profile that is not on this phone. Nothing was changed.
+tag-no-profile = There is no profile called { $profile } on this phone, so nothing was changed. Save it in the sonostune app, or write the tag again with a profile you have.
+
+# { $room } is the room name the tag holds. Said when it is not one of the rooms the app knows.
+tag-room-unknown = sonostune doesn't know a room called { $room }, so nothing was changed. Open sonostune once so it can find your rooms, or write the tag again.
+
+# { $room } is the name of a room. Said when the room did not answer.
+tag-room-unreachable = Couldn't reach { $room }, so nothing was changed. Check that it is on and on the same Wi-Fi as your phone, then tap the tag again.
+
+# Writing a tag, in the window of the phone's app.
+window-tag-title = Write a profile to an NFC tag
+window-tag-tip = Write this profile to a tag. Tapping the tag later switches the room to it.
+window-tag-hint = The tag holds only the name of this room and the name of the profile. Tapping it switches the room, even when sonostune is closed.
+# { $room } is the name of a room, { $profile } the name of a profile.
+window-tag-waiting = Hold the back of your phone against the tag for { $profile } in { $room }. Keep it still until this says it is done.
+# { $room } is the name of a room, { $profile } the name of a profile.
+window-tag-done = Done. Tapping this tag switches { $room } to { $profile }.
+window-tag-too-small = That tag is too small. Use a bigger one, for example an NTAG215, and try again.
+window-tag-locked = That tag is locked, so nothing was written. Use a blank tag.
+window-tag-failed = The tag could not be written. Hold your phone still against it and try again.
+window-tag-off = NFC is switched off. Turn it on in your phone's settings, then try again.
+window-tag-cancel = Cancel
+
+# Said when the room's name or the profile's name is too long to put on a tag.
+window-tag-name-too-long = That room or profile name is too long for a tag. Use a shorter name, then try again.
+# Said when the tag already holds something that is not from sonostune. Nothing was written.
+window-tag-occupied = That tag already holds something else, so nothing was written. Use a blank tag, or one you wrote with sonostune.
+
 # Soft alarms (src/app/soft.rs) and the sleep timer with a fade (src/app/sleep.rs).
 # { $length } and { $time } are times, made by the sleep-left messages.
 sleep-fade-too-long = The fade ({ $length }) has to be shorter than the sleep timer ({ $time }). Use a shorter fade, or a longer timer.
