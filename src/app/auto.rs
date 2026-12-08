@@ -237,7 +237,7 @@ impl Auto {
         // a format that flickers (a film that drops to stereo for a moment) doesn't switch the profile: the rule in
         // charge keeps it until the format has stayed away for the grace period, like a source that goes away.
         // Only the format counts: the TV still sends sound and only the layout differs. A format we don't know
-        // is let go after the same 90 seconds. Another source or the end of a time window switches at once.
+        // is let go after the same 90 seconds. Another source switches at once, and so does the end of a time window while the format stays the same.
         // The clock is quiet_since, shared with the "no rule fits" wait: a TV that was silent for a while
         // before the new format came has already used up part of the 90 seconds.
         if let (Some(cur), Some(next)) = (&in_charge, chosen) {
