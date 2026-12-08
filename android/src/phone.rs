@@ -65,6 +65,10 @@ impl Phone for AndroidPhone {
         self.call("multicast lock", |env, bridge| env.call_static_method(bridge, jni_str!("multicast"), jni_sig!("(Z)V"), &[JValue::Bool(true)]).map(|_| ()));
     }
 
+    fn before_search(&self) {
+        self.call("home network question", |env, bridge| env.call_static_method(bridge, jni_str!("awaitLocalNetwork"), jni_sig!("()V"), &[]).map(|_| ()));
+    }
+
     fn release_multicast(&self) {
         self.call("multicast lock", |env, bridge| env.call_static_method(bridge, jni_str!("multicast"), jni_sig!("(Z)V"), &[JValue::Bool(false)]).map(|_| ()));
     }

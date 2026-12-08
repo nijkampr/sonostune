@@ -63,6 +63,10 @@ pub trait Phone: Send + Sync {
     /// The window has a speaker now (picked, or found again): the address, and the speaker's unit id. The phone may start
     /// its own help for it (the media notification). Nothing by default.
     fn speaker_chosen(&self, _address: &str, _unit: &str) {}
+    /// Called at the start of every search, before anything is held, on the thread that runs the search. The phone may make it
+    /// wait here for something the person must answer first (the question about the home network on Android 17 and newer).
+    /// It may take minutes, so [Platform] never holds its own lock while it waits. Nothing by default.
+    fn before_search(&self) {}
 }
 
 /// A [Phone] and the count of searches that hold its lock.
@@ -92,6 +96,9 @@ impl Platform {
 
     /// Take the lock for one search. Searches that overlap share it: the first takes it, the last lets it go.
     pub fn hold(&self) -> Guard<'_> {
+        // Waits here, outside the lock: another search, a guard dropping and `release_all` (the window closing) never queue behind it.
+        // The thread that waits is the caller's: the window's searches run on a thread of their own (`search` in ui/gui), never the UI thread.
+        self.phone.before_search();
         let mut h = self.held.lock().unwrap_or_else(|e| e.into_inner());
         h.searches += 1;
         if h.searches == 1 {
@@ -275,6 +282,51 @@ mod tests {
 
     fn no_house(_: &str) -> R<Vec<Player>> {
         Err("no layout".into())
+    }
+
+    /// A phone that makes a search wait in `before_search` until the test lets it go.
+    struct WaitingPhone {
+        inner: Arc<FakePhone>,
+        waiting: std::sync::mpsc::Sender<()>,
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Phone for WaitingPhone {
+        fn hold_multicast(&self) {
+            self.inner.hold_multicast();
+        }
+        fn release_multicast(&self) {
+            self.inner.release_multicast();
+        }
+        fn service_addresses(&self, wait: Duration) -> R<Vec<String>> {
+            self.inner.service_addresses(wait)
+        }
+        fn link(&self) -> Link {
+            self.inner.link()
+        }
+        fn before_search(&self) {
+            self.waiting.send(()).unwrap();
+            let _ = self.go.lock().unwrap().recv();
+        }
+    }
+
+    #[test]
+    fn a_search_that_waits_for_the_phone_does_not_block_the_others_or_the_window_closing() {
+        let (waiting_tx, waiting_rx) = channel();
+        let (go_tx, go_rx) = channel();
+        let inner = FakePhone::new(vec![]);
+        let platform = Platform::new(Arc::new(WaitingPhone { inner: inner.clone(), waiting: waiting_tx, go: Mutex::new(go_rx) }));
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| drop(platform.hold()));
+            waiting_rx.recv().unwrap();
+            // the first search is waiting for the person: nothing else queues behind it
+            platform.release_all();
+            assert_eq!(inner.counts(), (0, 1), "the window closing let go at once, and the waiting search has taken nothing yet");
+            go_tx.send(()).unwrap();
+            waiter.join().unwrap();
+        });
+        // the search that waited then took the lock and let it go
+        assert_eq!(inner.counts(), (1, 2));
     }
 
     #[test]

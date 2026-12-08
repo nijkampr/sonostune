@@ -370,7 +370,13 @@ public class PlayerService extends Service {
                 return;
             }
         }
-        if (net == 0 || address.isEmpty() || !Finder.localNetworkAllowed(this)) {
+        if (net == 0 || address.isEmpty()) {
+            return;
+        }
+        if (!Finder.localNetworkAllowed(this)) {
+            // Android 17 keeps the app off the home network until the person allows it: the key sends nothing, and the notification says why
+            Log.i(TAG, "volume keys: the home network is not allowed");
+            show(NowStatus.noLocalNetwork());
             return;
         }
         try {

@@ -31,7 +31,7 @@ final class LocalNetworkNotice {
         if (notifications == null) {
             return;
         }
-        notifications.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.problems_channel), NotificationManager.IMPORTANCE_DEFAULT));
+        notifications.createNotificationChannel(new NotificationChannel(CHANNEL, context.getString(R.string.problems_channel), NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         notifications.notify(ID, new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_tile)

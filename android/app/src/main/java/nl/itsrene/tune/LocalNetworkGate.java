@@ -13,18 +13,33 @@ final class LocalNetworkGate {
     static final long MAX_WAIT_MS = 120_000;
 
     private static CountDownLatch pending;
+    /** Which question {@link #pending} is. An answer for an older question (a window that is gone) must not release a newer one. */
+    private static long generation;
 
     private LocalNetworkGate() {}
 
-    /** A question is about to be shown: searches wait for its answer. Asking twice is one question. */
-    static synchronized void expect() {
+    /** A question is about to be shown: searches wait for its answer. Returns its number. Asking again while one waits is the same question. */
+    static synchronized long expect() {
         if (pending == null) {
             pending = new CountDownLatch(1);
+            generation++;
+        }
+        return generation;
+    }
+
+    /** The question {@code question} is answered (yes or no): the searches that wait go on. An answer to an older question changes nothing. */
+    static synchronized void answered(long question) {
+        if (pending != null && question == generation) {
+            release();
         }
     }
 
-    /** The question is answered (yes or no), or it is gone with its window: the searches that wait go on. */
-    static synchronized void answered() {
+    /** No question is wanted any more (its window is gone, or none is needed): the searches that wait go on, whichever question it was. */
+    static synchronized void releaseAll() {
+        release();
+    }
+
+    private static void release() {
         if (pending != null) {
             pending.countDown();
             pending = null;

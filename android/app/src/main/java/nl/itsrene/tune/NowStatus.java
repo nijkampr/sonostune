@@ -56,7 +56,7 @@ final class NowStatus {
 
     /** Android keeps the app off the home network until the person allows it (Android 17 and newer), so nothing can be asked. */
     static NowStatus noLocalNetwork() {
-        return new NowStatus("", "Can't reach your speakers", "Allow local network access for sonostune in the phone's settings, then open sonostune.", false, true);
+        return new NowStatus("", "Can't reach your speakers", "Allow Nearby devices (local network) for sonostune in the phone's settings, then open sonostune.", false, true);
     }
 
     static NowStatus fromJson(String json) {
