@@ -535,6 +535,7 @@ sonostune import sonostune1:...
 In the window, the **profiles** part has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
 
 The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
+
 ## Switching profiles by itself
 
 Rules say which profile to use when. For example: when the TV is on between 22:00 and 07:00, use Late. Night sound and speech enhancement are part of a profile, so a rule can switch those too.

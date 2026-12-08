@@ -208,7 +208,7 @@ mod tests {
         let (a, b) = (MemStore::default(), MemStore::default());
         mine(&a);
         let said = import_with(&b, &export(&a, "evening").unwrap(), None, || Room::NoRoomCalled("Attic".into())).unwrap();
-        assert!(said.contains("No room called Attic was found, so nothing was checked") && said.contains("sub 4"), "{said}");
+        assert!(said.contains("No room called Attic was found, so nothing was checked. Check the name with: sonostune rooms") && said.contains("sub 4"), "{said}");
         assert!(b.load_profile("evening").unwrap().is_some());
     }
 
@@ -228,7 +228,7 @@ mod tests {
         let (a, b) = (MemStore::default(), MemStore::default());
         mine(&a);
         let said = import(None, &b, &export(&a, "evening").unwrap(), None).unwrap();
-        assert!(said.contains("couldn't be checked") && said.contains("sub 4") && !said.contains("Left out"), "{said}");
+        assert!(said.contains("couldn't be checked, so it's not known what it leaves out") && said.contains("sub 4") && !said.contains("Left out"), "{said}");
         assert_eq!(b.load_profile("evening").unwrap().unwrap().len(), 2);
     }
 
