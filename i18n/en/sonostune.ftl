@@ -3433,3 +3433,45 @@ demo-no-everywhere = The demo has one room, so there is nothing to pause everywh
 
 # Said in the demo when a backup is asked for: the demo has no real rooms.
 demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
+
+## Seats: measuring more than one seat and comparing them
+
+# { $max } is a whole number of characters. { $command } is a command to type. Keep it exactly as it is.
+seat-bad-name = A seat name needs between 1 and { $max } characters. Pick a short name, for example: { $command }
+
+# { $skips } is lines about files that were skipped, each ending with a new line, or nothing. { $count } is a whole number of seats. { $command } is a command to type. Keep it exactly as it is.
+seats-need-two = { $count ->
+    [one] { $skips }There is { $count } seat measured, and a comparison needs two. Move the microphone to the next seat and run: { $command }
+   *[other] { $skips }There are { $count } seats measured, and a comparison needs two. Move the microphone to the next seat and run: { $command }
+  }
+
+# { $count } is a whole number of seats.
+seats-other-room = { $count ->
+    [one] { $count } seat was measured in another room and is left out.
+   *[other] { $count } seats were measured in another room and are left out.
+  }
+
+seats-none-differ = The seats sound alike. No band differs by more than the measurements' own wobble, so we can't tell the seats apart.
+seats-cant-judge = These files are from an older version and have no noise check, so nothing could be judged. Measure the seats again to compare them.
+
+# { $count } is a whole number of bands.
+seats-too-quiet = { $count ->
+    [one] { $count } band was too quiet to judge in at least one pair of seats. Measure again with the room as quiet as you can.
+   *[other] { $count } bands were too quiet to judge in at least one pair of seats. Measure again with the room as quiet as you can.
+  }
+
+# { $from } and { $to } are frequencies in Hz, as numbers. { $louder } and { $quieter } are seat names. { $db } is a number of dB.
+seats-widest = The seats differ most between { $from } and { $to } Hz: { $louder } is { $db } dB louder than { $quieter } there.
+# { $hz } is a frequency in Hz, as a number. { $louder } and { $quieter } are seat names. { $db } is a number of dB.
+seats-widest-one = The seats differ most around { $hz } Hz: { $louder } is { $db } dB louder than { $quieter } there.
+
+# The title of the seat screen. Said in capital letters.
+cli-seats-title = THE SEATS, SIDE BY SIDE
+# { $name } is the name of a seat. { $vol } is the volume, a number. { $file } is the name of the saved file.
+cli-seats-line = { $name } was measured at volume { $vol } ({ $file }).
+# Above the table of bands. The levels are in dB, with the overall loudness of each seat taken out.
+cli-seats-table = Only the bands where the seats differ by more than the wobble are listed. Levels are in dB.
+# { $seat } is the name of a seat.
+cli-measure-seat = Put the microphone at { $seat }, where you would sit. The result is saved under that name.
+# { $seat } is the name of a seat. { $next } and { $compare } are commands to type. Keep them exactly as they are.
+cli-measure-seat-saved = Saved as the seat { $seat }. For another seat, move the microphone and run { $next }. To compare the seats, run { $compare }.

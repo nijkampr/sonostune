@@ -84,6 +84,10 @@ fn check_opts(o: &Opts) -> Result<(), String> {
     if let Some(why) = o.change.problem() {
         return Err(why);
     }
+    // a seat name is cleaned before it gets here; a name that is not is refused rather than changed
+    if !o.seat.is_empty() && crate::domain::seats::clean_name(&o.seat).as_deref() != Ok(o.seat.as_str()) {
+        return Err(msg!("seat-bad-name", max = (crate::domain::seats::MAX_SEAT_CHARS as i64), command = "sonostune measure --seat sofa"));
+    }
     Ok(())
 }
 
@@ -251,7 +255,12 @@ pub fn measure(
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run(sp, host, open_mic, &before, o, cancel, log)
     }))
-    .unwrap_or_else(|_| Err(msg!("measure-internal").into()));
+    .unwrap_or_else(|_| Err(msg!("measure-internal").into()))
+    // the seat is kept with the result on every way out, so a result that could not be saved shows it too
+    .map(|mut c| {
+        c.seat = o.seat.clone();
+        c
+    });
 
     // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
@@ -473,7 +482,7 @@ fn run(
         change,
         software,
         room: sp.player().uuid.clone(),
-        file: None,
+        seat: String::new(), file: None,
     })
 }
 
@@ -607,6 +616,51 @@ mod tests {
         let c = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
         assert_eq!(c.software, "");
         assert_eq!(store.curve_count(), 1);
+    }
+
+    #[test]
+    fn a_seat_is_kept_with_the_result_and_the_speaker_is_put_back() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| s.volume = 30);
+        let o = Opts { seat: "Sofa".into(), ..quick() };
+        let c = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(c.seat, "Sofa");
+        assert_eq!(store.curves(1)[0].seat, "Sofa", "what is saved has the seat too");
+        assert_eq!((sp.state().volume, sp.state().trueplay), (30, Trueplay::On));
+        // without a seat the result has none
+        let plain = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(plain.seat, "");
+    }
+
+    #[test]
+    fn a_seat_run_that_stops_or_fails_still_puts_everything_back_and_saves_nothing() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 30);
+        let o = Opts { seat: "Sofa".into(), ..quick() };
+        let cancel = AtomicBool::new(false);
+        let e = measure(&sp, &FakeHost::default(), &store, &mut mic, &o, &cancel, &mut |l| {
+            if l.starts_with("pass 1/") {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap_err();
+        assert_eq!(e.to_string(), stopped_text());
+        let failing = FakeHost { fail: true, ..FakeHost::default() };
+        assert!(measure(&sp, &failing, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).is_err());
+        assert_eq!((sp.state().volume, sp.state().trueplay), (30, Trueplay::On));
+        assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn a_seat_name_that_was_not_cleaned_is_refused_before_anything_is_touched() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let writes = sp.writes().len();
+        for bad in ["  Sofa", "a\nb", &"x".repeat(41)] {
+            let o = Opts { seat: bad.into(), ..quick() };
+            let e = measure(&sp, &FakeHost::default(), &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err();
+            assert!(e.to_string().contains("sonostune measure --seat"), "{e}");
+        }
+        assert_eq!(sp.writes().len(), writes);
     }
 
     #[test]

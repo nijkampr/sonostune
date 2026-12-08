@@ -248,6 +248,7 @@ sonostune queue               the speaker's queue, numbered; queue play|remove|m
 sonostune say dinner is ready speak through the speaker (needs a Mac)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
 sonostune compare             what changed between your two newest measurements (see below)
+sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
@@ -324,6 +325,19 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 - **The version** is compared by its main part, so "98.1-83231" and "98.1-83231 (16.2)" are the same software.
 - **Privacy:** reading the version is a read of the speaker's description: nothing changes, nothing plays, and only the version is kept. Each new measurement file also names the room it was measured in (its unit id, in a `# room=` line) and, on Mac and Linux, is readable by you only (mode 0600). It stays on this computer. The line only looks at measurements of the same room. Files saved before that have no room and are not used for it, so measure once more after updating sonostune to start it.
 - Nothing is said when the speaker can't give its version.
+
+### Measure more than one seat
+
+Where you sit changes what you hear. Measure each seat on its own and give it a name:
+
+```
+sonostune measure --seat sofa     put the microphone at the sofa first
+sonostune measure --seat desk     then move it and measure the next seat
+sonostune seats                   the seats side by side
+sonostune seats --room-only       the same, for the room itself (Trueplay off)
+```
+
+Each seat is one normal measurement, so the speaker is put back each time, and you have as long as you like to walk over: it starts when you press Enter. `seats` prints one line per seat, the sentence "The seats differ most between 125 and 200 Hz: Sofa is 5 dB louder than Desk there.", and a table of the bands where the seats differ. It uses the same wobble rule as `compare`: a difference smaller than the wobble of both measurements together is not called a difference, and the overall loudness of each seat (the volume, the distance to the speaker) is left out. Measure a seat again and the newest measurement of that name is used (capitals don't matter). A seat name is 1 to 40 characters. Only Trueplay measurements count, seats from another room are left out, and `seats` only reads saved files: it plays nothing. The name is kept in the file as a `# seat=` line, which older versions skip. `seats` has no `--json` yet, and the window has no seat map yet.
 
 In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 

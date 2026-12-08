@@ -812,6 +812,11 @@ pub mod curve_csv {
         if !room.is_empty() {
             s += &format!("# room={room}\n");
         }
+        // a measurement that is not of a seat has no line, and an older version skips the line like any other comment
+        let seat = crate::domain::seats::clean_name(&c.seat).unwrap_or_default();
+        if !seat.is_empty() {
+            s += &format!("# seat={seat}\n");
+        }
         if !c.change.is_trueplay() {
             // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
             s += &format!("# setting={}\n# first={}\n# second={}\n", c.change.setting.key(), c.change.first.text(), c.change.second.text());
@@ -936,6 +941,8 @@ pub mod curve_csv {
             // read from a file anyone may have edited: scrubbed again, and one line
             software: meta.get("software").map(|v| crate::domain::check::scrub(v)).unwrap_or_default(),
             room: meta.get("room").map(|v| crate::domain::now::clean_text(v).chars().take(80).collect()).unwrap_or_default(),
+            // read from a file anyone may have edited: cleaned again, and one line
+            seat: meta.get("seat").and_then(|v| crate::domain::seats::clean_name(v).ok()).unwrap_or_default(),
             file: Some(path.to_path_buf()),
         })
     }
@@ -945,8 +952,34 @@ pub mod curve_csv {
         use super::*;
 
         #[test]
+        fn the_seat_is_kept_one_line_and_a_file_without_one_has_none() {
+            let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), file: None };
+            let dir = std::env::temp_dir().join(format!("sonostune-seat-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("a.csv");
+            assert!(!to_csv(&c).contains("# seat="), "no seat, no line");
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().seat, "");
+            c.seat = "Sofa, left".into();
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().seat, "Sofa, left");
+            // a name with a line break cannot start another line
+            c.seat = "Sofa\n# setting=sub".into();
+            assert!(!to_csv(&c).lines().any(|l| l.starts_with("# setting=")), "{}", to_csv(&c));
+            // an edited file with a name that is too long has none
+            fs::write(&path, to_csv(&Curve { seat: "Sofa".into(), ..c.clone() }).replace("# seat=Sofa", &format!("# seat={}", "x".repeat(60)))).unwrap();
+            assert_eq!(load(&path).unwrap().seat, "");
+            // the rest of the file is read as before by a reader that does not know the line: it is a comment
+            fs::write(&path, to_csv(&Curve { seat: "Sofa".into(), ..c.clone() })).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.lines().filter(|l| l.starts_with("# seat=")).all(|l| l.starts_with("# ")));
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
         fn the_software_version_is_kept_one_line_and_an_old_file_has_none() {
-            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), file: None };
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), seat: String::new(), file: None };
             let dir = std::env::temp_dir().join(format!("sonostune-sw-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join("a.csv");
@@ -993,7 +1026,7 @@ pub mod curve_csv {
                 change: Change::trueplay(),
                 software: "98.1-83231 (16.2)".into(),
                 room: "RINCON_A01400".into(),
-                file: None,
+                seat: String::new(), file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
             let csv = to_csv(&c);
@@ -1016,7 +1049,7 @@ pub mod curve_csv {
         #[test]
         fn a_measurement_of_another_setting_keeps_what_it_switched() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), seat: String::new(), file: None };
             let csv = to_csv(&c);
             assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
             let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));
@@ -1364,7 +1397,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let store = temp_store("curve-private");
         let band = crate::domain::measurement::Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), file: None };
+        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), seat: String::new(), file: None };
         let path = store.save_curve(&c).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(store.load_curve(&path).unwrap().room, "RINCON_A01400");
