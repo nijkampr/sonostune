@@ -66,6 +66,7 @@ fn a_search_on_a_phone_that_finds_nothing_says_why_and_the_window_closing_lets_t
         assert_eq!(code_of(&*e), Code::NoSpeaker, "{link:?}");
         assert_eq!(e.to_string(), why_nothing(link), "{link:?}");
         assert_eq!(not_found_text(), why_nothing(link));
+        assert_eq!(link == Link::Wifi, why_nothing(link).contains("on this Wi-Fi"), "only a phone known to be on Wi-Fi says so");
     }
     assert!(not_found_text().contains("might"), "the guess says might");
 
