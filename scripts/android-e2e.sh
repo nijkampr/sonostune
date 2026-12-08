@@ -207,7 +207,7 @@ wait_for 20 "the clock file says the rule's profile is on" holding
 wait_for 20 "a note was kept for putting it back" has_note
 # the job set the next alarm before it ran
 adb shell dumpsys alarm > "$OUT/alarms.txt" 2>&1
-grep -q 'nl.itsrene.tune.debug' "$OUT/alarms.txt" && grep -q ClockReceiver "$OUT/alarms.txt" || fail "no alarm for the next clock rule time was set"
+grep -q 'tag=.*nl.itsrene.tune.CLOCK_FIRE' "$OUT/alarms.txt" || fail "no alarm for the next clock rule time was set"
 echo "ok: the next alarm is set"
 
 # the same rule again changes nothing
