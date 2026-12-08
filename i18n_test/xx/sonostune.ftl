@@ -3831,6 +3831,119 @@ subfit-set-failed = xx: Could not set the sub to { $level }. Set it yourself wit
 # { $now } is a sub level like +4: what the speaker said it is at.
 subfit-set-reads-other = xx: the speaker says it is at { $now }
 
+# --- a profile for a while (src/app/hold.rs)
+
+# { $text } is what the person typed.
+hold-unreadable = xx: Couldn't read "{ $text }" as a length of time. Type it like 30m, 2h or 1h30m.
+hold-too-short = xx: That is too short. Use at least 1 minute, for example 30m.
+# { $hours } is the longest a profile can be held, a whole number made from the program's own limit.
+hold-too-long = { $hours ->
+    [one] xx: That is too long: a profile can be held for { $hours } hour at most. Use a shorter time, for example 2h.
+   *[other] xx: That is too long: a profile can be held for { $hours } hours at most. Use a shorter time, for example 2h.
+  }
+# { $profile } is the name of the profile, { $left } how long it stays on, made by the sleep-left messages.
+hold-on = xx: '{ $profile }' is on for { $left }. Then the sound from before comes back. Anything you change yourself meanwhile stays as you set it.
+hold-time-up = xx: Time is up.
+hold-stopped = xx: Stopped.
+# { $profile } is the name of the profile.
+hold-back = xx: The sound from before '{ $profile }' is back. Anything you changed yourself meanwhile was left as you set it.
+hold-internal-error = xx: sonostune hit an internal error. The sound was put back as far as it could be. Check it with sonostune status.
+# { $why } is the reason from the computer.
+hold-no-ctrlc = xx: Couldn't set up Ctrl-C, so the profile couldn't promise to put the sound back, and didn't start ({ $why }). Try again, or use the window.
+# Ctrl-C is a key combination: keep it.
+cli-hold-intro = xx: Keep sonostune open until then: it puts the sound back when the time is up. Ctrl-C ends it now and puts the sound back.
+cli-hold-stopping = xx: ending now and putting the sound back, one moment
+cli-hold-waiting = xx: still putting the sound back. Press Ctrl-C once more to quit without that.
+cli-hold-quitting = xx: quitting without putting the sound back
+window-hold-title = xx: for a while
+window-hold-needs-open = xx: sonostune has to stay open for the sound to come back
+window-hold-start = xx: which profile
+window-hold-length = xx: how long
+# { $profile } is the name of the profile, { $left } the time left, made by the sleep-left messages.
+window-hold-running = xx: '{ $profile }' is on, { $left } left
+window-hold-end = xx: end now
+window-hold-ending = xx: Putting the sound back.
+window-hold-tip = xx: Switch to the profile above for this long, then put the sound from before back. A setting you change yourself meanwhile stays as you set it.
+
+# The demo has made-up rooms, so a profile can't be held there.
+demo-no-hold = xx: The demo can't wait for hours. Leave out --for to try the profile now.
+
+## Blind listening test (src/app/blind.rs, #130)
+# { $min } and { $max } are numbers.
+blind-bad-rounds = xx: The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
+# { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
+blind-not-able = xx: { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
+# { $name } is a setting that is on or off.
+blind-values-for-switch = xx: { $name } is on or off, so there are no two values to give. Leave them out, then try again.
+# { $name } is a setting with levels. { $min } and { $max } are its lowest and highest level. { $command } is a command to copy.
+blind-values-needed = xx: { $name } goes from { $min } to { $max }. Give the two levels to compare, for example { $command }. Then try again.
+# { $raw } is what was typed. { $command } is a command to copy.
+blind-values-two = xx: We need two numbers to compare, for example { $command }. We got '{ $raw }'. Try again.
+# { $name } is the name of a setting. { $why } says what the speaker lacks, for example "this speaker has no sub connected".
+blind-setting-missing = xx: Can't compare { $name }: { $why }. Pick another setting, then try again.
+# { $name } is the name of a setting.
+blind-cant-read = xx: We couldn't read what { $name } is now, so we couldn't put it back afterwards, and nothing was changed. Try again in a moment, or check the speaker in the Sonos app.
+blind-muted = xx: The speaker is muted, so you couldn't hear a difference. Unmute it, then try again.
+# { $room } is a room name.
+blind-nothing-playing = xx: Nothing is playing in { $room }. Start some music first, then try again. sonostune starts nothing for this test, it only changes the setting while your music plays.
+blind-busy-here = xx: Something else in sonostune is using this room (a measurement, automatic profiles, or putting the sound back). Wait a moment, then try again.
+# { $room } is a room name.
+blind-busy-elsewhere = xx: Another sonostune is using { $room }. Close it, then try again.
+# { $said } is a message about the speaker not being back.
+blind-pending = xx: { $said } Sort that out first, then try again.
+blind-stopped-early = xx: Stopped before it started. Nothing was changed.
+# { $why } is the reason from the computer.
+blind-note-stays = xx: The note about this test could not be removed ({ $why }). It is harmless, and sonostune clears it at the next start.
+blind-internal = xx: sonostune hit an internal error during the listening test.
+# { $name } is a setting. { $want } is the value it should have, for example "+2".
+blind-not-verified = xx: We couldn't check that { $name } is back to { $want }. Look in the Sonos app and set it by hand if it is not.
+# { $name } is a setting. { $got } is what it is now and { $want } what it should be, for example "+2".
+blind-not-back = xx: { $name } is { $got } and should be { $want }. Set it back in the Sonos app. The next sonostune command also tries again.
+# { $round } is the number of the round. { $a } and { $b } are the values that were behind A and B, for example "+2" or "on".
+# { $pick } is a key the program picks: a, b or same. Keep the keys.
+blind-round = xx: Round { $round }: A was { $a } and B was { $b }. { $pick ->
+    [a] You liked A.
+    [b] You liked B.
+   *[same] You heard no difference.
+  }
+# { $first } and { $second } are the two values, for example "off" and "on". The votes are numbers.
+blind-tally = xx: Votes for { $first }: { $first_votes }. Votes for { $second }: { $second_votes }. No difference heard: { $same }.
+# { $name } is a setting. { $value } is the value that got more votes.
+blind-winner = xx: You preferred { $name } at { $value }.
+blind-no-winner-stopped = xx: You stopped early, so there is no winner.
+blind-no-winner-tie = xx: It was a tie, so there is no winner.
+# { $name } is a setting. { $value } is what it is now and { $was } what it was. { $command } is a command to copy.
+blind-is-kept = xx: { $name } stays at { $value }. To go back to { $was }, run { $command }.
+# { $name } is a setting and { $was } the value it is back to.
+blind-is-back = xx: { $name } is back to { $was }.
+
+## Blind listening test, command line (src/ui/cli.rs, #130)
+# { $name } is the name of a setting, { $room } a room name, { $rounds } a number.
+cli-blind-intro = xx: Listening test for { $name } in { $room }: { $rounds } rounds. Keep your music playing. In each round you hear A, then B, and say which you like better. We only say which was which at the end.
+# { $name } is the name of a setting and { $value } what it is now, for example "on" or "+2".
+cli-blind-restores = xx: { $name } goes back to { $value } when you are done, unless you choose to keep the winner.
+# { $round } and { $rounds } are numbers.
+cli-blind-round = xx: Round { $round } of { $rounds }
+# { $label } is the letter A or B.
+cli-blind-listen = xx: Listen to { $label }, then press Enter. Type q to stop.
+# The letters are what you type. Keep them.
+cli-blind-pick = xx: Which sounded better? Type a or b. Type s if you heard no difference, r to hear them again, or q to stop.
+# The letters are what you type. Keep them.
+cli-blind-bad-answer = xx: Type a, b, s, r or q.
+# { $name } is the name of a setting. { $value } is the winner and { $was } what it was before, for example "on" or "+2". The word yes is what you type. Keep it.
+cli-blind-keep-ask = xx: Keep { $name } at { $value }? Type yes to keep it, or press Enter to put it back to { $was }.
+cli-blind-stopping = xx: stopping and putting your setting back, one moment
+# Ctrl-C is a key combination: keep it.
+cli-blind-waiting = xx: still putting your setting back. Press Ctrl-C once more to quit without that.
+cli-blind-quitting = xx: quitting without putting the setting back. Run sonostune recover to put it back.
+# { $why } is the reason from the computer.
+cli-blind-no-ctrlc = xx: Couldn't set up Ctrl-C, so the test couldn't promise to put your setting back, and didn't start ({ $why }). Try again.
+
+## Blind listening test, review fixes (#130)
+# { $why } is the reason from the computer.
+blind-no-note = xx: We couldn't save the note that lets sonostune put your setting back after a crash ({ $why }). So we didn't start, and nothing was changed. Check that the settings folder can be written to, then try again.
+cli-blind-silent = xx: The music stopped, so the test is paused. Start your music again, then press Enter to carry on, or type q to stop.
+
 ## Seats: measuring more than one seat and comparing them
 
 # { $max } is a whole number of characters. { $command } is a command to type. Keep it exactly as it is.

@@ -213,6 +213,7 @@ sonostune line-in             play the line-in (a cable plugged into the speaker
 sonostune line-in --from Shed play the line-in of the Shed in this room
 
 sonostune film                a profile; also music, late and party
+sonostune late --for 2h       a profile for a while, then back (also profile evening --for 30m)
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
@@ -253,6 +254,7 @@ sonostune measure             measure what Trueplay changed; --setting loudness 
 sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
 sonostune sub-helper          try the sub at a few levels and say which is flattest (see below)
 sonostune compare             what changed between your two newest measurements (see below)
+sonostune blind loudness      listen blind to two values of a setting and pick the better one (see below)
 sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
 ```
@@ -351,6 +353,26 @@ Each seat is one normal measurement, so the speaker is put back each time, and y
 In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 
 ---
+
+## A blind listening test
+
+Not sure whether loudness, Trueplay or a bit more sub really sounds better? Let the speaker decide without you knowing which is which.
+
+```sh
+sonostune blind loudness          # on against off
+sonostune blind sub 0 4           # two levels of a setting: sub at 0 against +4
+sonostune blind treble -2 3 --rounds 7
+```
+
+Start some music first. sonostune only changes the setting while your own music plays: it plays nothing itself, and if nothing is playing it says so and changes nothing. In each round you hear A, then B (press Enter after each), and type `a` or `b` for the one you like better, `s` if you heard no difference, `r` to hear both again or `q` to stop. Which value is A changes from round to round at random, and the names of the values stay hidden until the end. Then you see every round, the votes and the winner (a tie has none).
+
+Trueplay, loudness, night sound and the other switches take no values. A level (bass, treble, sub, surround, height) takes two numbers. A setting your speaker doesn't have, like the sub on a bar without one, is refused before anything changes. `--rounds` takes 3 to 10 (5 by default).
+
+**Your setting always goes back** to what it was when the test ends, when you stop it with `q` or Ctrl-C, when something fails, and after a kill or a power cut at the next start (the same note that automatic profiles keep, so `sonostune recover` says what it found). The one exception is the winner: when there is one, you are asked whether to keep it (`--keep` says yes up front), and `sonostune undo` goes back to what it was. Only one thing at a time works on a room, so this waits for a measurement or automatic profiles to finish.
+
+`--json` works here too: the questions go to stderr and are answered on stdin, and the one line on stdout is the result (see [for scripts](#for-scripts-and-home-automation)). Use `--keep` there, because a script has no one to ask.
+
+The window doesn't have a panel for this yet.
 
 ## Back up and put back
 
@@ -852,6 +874,22 @@ In the window, the **profiles** part has a row of names under **share a profile*
 
 The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
 
+## A profile for a while, then back
+
+```
+sonostune late --for 2h
+sonostune profile evening --for 30m
+```
+
+`--for` works with film, music, late, party and any profile you saved. It switches to the profile now, and when the time is up it puts the sound from before back. Write the time as `30m`, `2h`, `1h30m` or a bare number of minutes. It can't be longer than 12 hours.
+
+- **Only what is still as the profile left it goes back.** Say it turns the sub to 0 and you turn it up to +3 yourself an hour later: the sub stays at +3, and the rest comes back. The same rule as for automatic profiles and a killed run.
+- **It needs sonostune to keep running.** `sonostune late --for 2h` stays in the terminal until the time is up. Ctrl-C ends it early and puts the sound back. In the window, the **profiles** part has a **for a while** row: pick a length, then a profile. It shows how much time is left and has an **end now** button. Closing the window puts the sound back first. The speaker can't keep time for us, so with sonostune closed nothing ends it. The end is by the computer's clock, not by time awake: a 2 hour hold that starts at 22:00 ends at 24:00 even if the computer slept in between, and the sound comes back as soon as it wakes.
+- **If sonostune is killed or the power goes**, it leaves a note, the same note automatic profiles leave. The next start (any command, or the window) puts back what is still as the profile left it and says what it did. A note older than a day is only reported.
+- **The volume ceiling holds.** A profile with a volume is capped at the room's ceiling, and a volume raised above it while the profile is on is turned down.
+- **One at a time per room.** It takes the room's lock, so it won't start beside automatic profiles, a measurement or another hold for that room, and it says so. In the window, the rules' loop puts its sound back first, waits while the profile is held, and starts again after.
+- **Not with `--json`**, because it keeps running until the time is up. Not in `--demo`. The phone app has no `--for` yet.
+
 ## Switching profiles by itself
 
 Rules say which profile to use when. For example: when the TV is on between 22:00 and 07:00, use Late. Night sound and speech enhancement are part of a profile, so a rule can switch those too.
@@ -997,6 +1035,8 @@ The music, the TV and the volumes are back when the script ends. Leave out `--al
 
 `history` answers with `enabled`, `kept` (how many entries are kept), `matching` (how many match the words asked for) and `entries`, newest first, each with `at` (seconds since 1970), `time` (UTC text), `room`, `source` (`queue`, `spotify`, `radio`, `file` or `stream`), `title`, `artist` and `album` (the station's name for radio). `history on`, `off`, `clear` and `export` answer with `ok` and `message`.
 
+`blind` answers with `setting` (the key, like `loudness`), `first` and `second` (the two values compared), `was` (what the setting was before, and is again unless `kept`), `rounds` (each with `round`, `a`, `b`, `answer` as `a`, `b` or `same`, and `preferred`, null for `same`), `tally` (`first`, `second` and `same` are counts), `winner` (null for a tie or a test that was stopped), `stopped` and `kept`. A switch's values are `true` and `false`, a level's are numbers. The questions go to stderr and the answers are read from stdin, so only the result is on stdout. Pass `--keep` to keep a winner.
+
 In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
 
 **Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it. `code` is for your script: a short word that stays the same from one version to the next, so check it instead of reading the message.
@@ -1018,6 +1058,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
 | `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |
+| `nothing_playing` | `blind` needs your music to be playing, and nothing is |
 | `undo_unreadable` | The undo file for this room can't be read |
 | `speaker_said_no` | The speaker or a music server refused the request |
 | `upnp_off` | The speaker was found, but its UPnP switch in the Sonos app is off. See [the UPnP switch](#if-the-speaker-is-found-but-sonostune-says-upnp-is-off) |
@@ -1026,7 +1067,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `sub-helper`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `sub-helper`, `spectrum`, `auto`, `window`, `--for`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
