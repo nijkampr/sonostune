@@ -192,7 +192,7 @@ impl Drop for UpnpSubscription {
 /// One request to the speaker, with `CALL_FOR` for the whole of it (a speaker
 /// that trickles bytes doesn't get more); the head of the answer if it said yes.
 fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> R<String> {
-    crate::adapters::guard::check()?;
+    crate::adapters::demo::refuse()?;
     let until = Instant::now() + CALL_FOR;
     let left = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| msg!("events-slow"));
     let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
@@ -327,6 +327,7 @@ impl Listener {
     /// Listen on `bind` (one address, a port the system picks) and take
     /// connections from `from` only.
     pub fn start(bind: IpAddr, from: IpAddr) -> R<Listener> {
+        crate::adapters::demo::refuse()?;
         let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = e.to_string()))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();

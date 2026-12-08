@@ -42,7 +42,7 @@ pub fn literal_ip(address: &str) -> Option<IpAddr> {
 /// The picture's bytes. Errors are for the log only; the window shows a plain
 /// square whatever went wrong.
 pub fn fetch(url: &str, speaker: IpAddr, timeout: Duration, max: u64) -> R<Vec<u8>> {
-    crate::adapters::guard::check()?;
+    crate::adapters::demo::refuse()?;
     let (sa, auth, path) = target(url, speaker).ok_or("not an http address on the speaker")?;
     let deadline = Instant::now() + timeout;
     let left = || deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));

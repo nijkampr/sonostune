@@ -4,8 +4,8 @@
 pub mod art;
 pub mod clock;
 pub mod console;
+pub mod demo;
 pub mod fileserver;
-pub mod guard;
 pub mod lock;
 #[cfg(feature = "measure")]
 pub mod mic;

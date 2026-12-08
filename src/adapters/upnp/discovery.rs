@@ -127,6 +127,7 @@ pub fn answer(text: &str, from: &str) -> Answer {
 /// destinations, and a connection none of those routes touch is not searched.
 /// Nothing is trusted here: the caller checks each answer. At most 256 answers are kept.
 pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
+    crate::adapters::demo::refuse()?;
     let dest: SocketAddr = SSDP_GROUP.parse()?;
     msearch_to(st, wait, &local_ipv4s(), dest)
 }
@@ -134,7 +135,7 @@ pub fn msearch(st: &str, wait: Duration) -> R<Vec<Answer>> {
 /// `msearch`, from each of `sources` (none: wherever the system sends it from) to `dest`. All the searches go out
 /// first and all the answers are collected in the one `wait`.
 pub fn msearch_to(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: SocketAddr) -> R<Vec<Answer>> {
-    crate::adapters::guard::check()?;
+    crate::adapters::demo::refuse()?;
     let msg = format!("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {st}\r\n\r\n");
     let unbound = [Ipv4Addr::UNSPECIFIED];
     let mut socks = Vec::new();

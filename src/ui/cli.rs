@@ -70,6 +70,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
+    /// Try sonostune on a made-up speaker, with no network: nothing is searched or sent, and nothing is saved
+    #[arg(long, global = true)]
+    demo: bool,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -535,6 +539,11 @@ pub fn main() {
         }
         Err(e) => e.exit(),
     };
+    if cli.demo {
+        // from here on nothing opens a network connection (see adapters::demo), and no real speaker or settings folder is read
+        crate::adapters::demo::enter();
+        return demo::main(cli.command, cli.json, cli.room.is_some());
+    }
     let room = cli.room.clone();
     // `events` keeps running and prints a line per change, so it takes --json itself
     if cli.json && !matches!(cli.command, Some(Cmd::Events { .. })) {
@@ -617,6 +626,22 @@ fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String 
         s += &format!("\n\n{}", msg!("cli-check-tip", command = "sonostune check"));
     }
     s
+}
+
+mod demo;
+
+#[cfg(feature = "gui")]
+fn open_window_demo() {
+    if let Err(e) = super::gui::run_demo() {
+        eprintln!("sonostune: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+fn open_window_demo() {
+    eprintln!("{}", msg!("cli-no-window", command1 = "sonostune --demo status", command2 = "sonostune --help"));
+    std::process::exit(2);
 }
 
 #[cfg(feature = "gui")]
@@ -1095,8 +1120,8 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
 
 /// A failure to reach a speaker with, when the switch for no network is on, the reason why nothing reached it.
 fn with_guard(e: &(dyn std::error::Error + Send + Sync + 'static), text: String) -> String {
-    if matches!(code_of(e), Code::NoSpeaker) && crate::adapters::guard::is_on(std::env::var_os(crate::adapters::guard::VAR).as_deref()) {
-        format!("{text} {}", msg!("net-guard", var = crate::adapters::guard::VAR))
+    if matches!(code_of(e), Code::NoSpeaker) && crate::adapters::demo::network_off() {
+        format!("{text} {}", msg!("net-guard", var = crate::adapters::demo::NO_NETWORK))
     } else {
         text
     }
