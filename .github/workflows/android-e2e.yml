@@ -9,6 +9,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      skip_flicks:
+        description: "Debug: skip the flicks and use only the task removal (E2E_SKIP_FLICKS=1)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,6 +87,8 @@ jobs:
       # google_apis (not the Play image) so that `adb root` works: the service is not exported
       - name: Emulator test
         timeout-minutes: 15
+        env:
+          E2E_SKIP_FLICKS: ${{ inputs.skip_flicks && '1' || '' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34

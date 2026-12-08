@@ -142,33 +142,44 @@ task_id() { adb shell dumpsys activity activities | tr -d '\r' | grep -o 'Task{[
 swiped=no
 # The card of the most recent app sits in the middle; flick it up and off the screen. Different speeds and
 # start points, since the card needs a fast enough swipe, and the recents screen is not always ready.
+# E2E_SKIP_FLICKS=1 skips the flicks, to try the task removal below by itself (a debug switch, see android/README.md).
 attempt=0
-for round in 1 2 3; do
-  for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40" "$((height * 11 / 20)) $((height / 12)) 80"; do
-    attempt=$((attempt + 1))
-    set -- $flick
-    adb shell input keyevent KEYCODE_HOME
-    sleep 2
-    adb shell input keyevent KEYCODE_APP_SWITCH
-    sleep 3
-    [ "$attempt" -eq 1 ] && adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
-    adb shell input swipe "$mid_x" "$1" "$mid_x" "$2" "$3"
-    if wait_destroyed 6; then
-      echo "attempt $attempt (flick $1 to $2 in $3 ms): the window closed" | tee -a "$OUT/swipe.txt"
-      swiped=yes
-      break 2
-    fi
-    echo "attempt $attempt (flick $1 to $2 in $3 ms): the window is still there" | tee -a "$OUT/swipe.txt"
-    adb exec-out screencap -p > "$OUT/recents-after-$attempt.png" 2>/dev/null
+if [ "${E2E_SKIP_FLICKS:-}" = 1 ]; then
+  echo "E2E_SKIP_FLICKS is set: skipping the flicks" | tee -a "$OUT/swipe.txt"
+else
+  for round in 1 2 3; do
+    for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40" "$((height * 11 / 20)) $((height / 12)) 80"; do
+      attempt=$((attempt + 1))
+      read -r from_y to_y ms <<< "$flick"
+      adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
+      sleep 2
+      adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent apps"
+      sleep 3
+      [ "$attempt" -eq 1 ] && { adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null || true; }
+      adb shell input swipe "$mid_x" "$from_y" "$mid_x" "$to_y" "$ms" || fail "could not swipe"
+      if wait_destroyed 10; then
+        echo "attempt $attempt (flick $from_y to $to_y in $ms ms): the window closed" | tee -a "$OUT/swipe.txt"
+        swiped=yes
+        break 2
+      fi
+      echo "attempt $attempt (flick $from_y to $to_y in $ms ms): the window is still there" | tee -a "$OUT/swipe.txt"
+      adb exec-out screencap -p > "$OUT/recents-after-$attempt.png" 2>/dev/null || true
+    done
   done
-done
+fi
 if [ "$swiped" = no ]; then
   # Swiping the card makes the system remove the app's task (the same call as "cmd activity remove-task"), which
-  # finishes its activities and destroys them. Do that by hand if no flick landed.
+  # finishes its activities and destroys them. Do that by hand if no flick landed, and say so loudly.
+  echo "WARNING: the swipe never landed, used remove-task" | tee -a "$OUT/swipe.txt"
+  echo "::warning title=android-e2e::the swipe never landed, used remove-task (the test passed only through the fallback)"
   id=$(task_id)
-  echo "no flick worked; removing the app's task by hand (task '$id')" | tee -a "$OUT/swipe.txt"
-  if [ -n "$id" ]; then
-    adb shell cmd activity remove-task "$id" >> "$OUT/swipe.txt" 2>&1 || adb shell am task remove "$id" >> "$OUT/swipe.txt" 2>&1
+  echo "the app's task id: '$id'" | tee -a "$OUT/swipe.txt"
+  [ -n "$id" ] || fail "could not find the app's task to remove"
+  out=$(adb shell cmd activity remove-task "$id" 2>&1); code=$?
+  echo "cmd activity remove-task $id: exit $code: $out" | tee -a "$OUT/swipe.txt"
+  if [ "$code" -ne 0 ]; then
+    out=$(adb shell am task remove "$id" 2>&1); code=$?
+    echo "am task remove $id: exit $code: $out" | tee -a "$OUT/swipe.txt"
   fi
   wait_destroyed 10 || { echo "on top now:"; top_activity; adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null; }
 fi
