@@ -1,0 +1,836 @@
+//! Announcing something and putting the music back: a spoken message or a sound file (a doorbell) plays in one
+//! room, or in every room, and afterwards each room goes back to what it was doing, at the volume it had.
+//!
+//! A room that plays together with others is announced through the room that leads the group, so the whole group
+//! hears it and nobody leaves the group. For every room that hears it, the volume (when one was asked for), the
+//! source, the track and the place in it, and the group are written down first, and put back on every way out:
+//! finished, stopped, refused by the speaker, never fetched, too long, a bug that panics. A run that is killed
+//! leaves a note (see `recover`) that puts back what it can. The note never holds the speaker's own description
+//! of the music, so a radio station or a music service is named in it, not kept.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use super::grouping::names;
+use super::playback;
+use super::play::firewall_text;
+use super::ports::{LockOutcome, MediaHost, QueueSpeaker, Served, Speaker, Store, Voice};
+use super::recover::{self, Recovery};
+use super::regroup;
+use super::retry::retry;
+use crate::domain::note::{back_of, Announce, Job, Layout, Note, Raised};
+use crate::domain::now::clean_text;
+use crate::domain::{Media, Play, Player};
+use crate::i18n::msg;
+use crate::R;
+
+/// How an announcement is played.
+pub struct Options<'a> {
+    /// The volume it plays at in every room that hears it. None: each room's own volume.
+    pub volume: Option<i64>,
+    /// Set from outside (Ctrl-C, a stop button): the announcement ends and everything is put back.
+    pub stop: &'a AtomicBool,
+    /// How often to ask the speaker whether it is still playing.
+    pub poll: Duration,
+    /// How long the speaker may take to start asking for the file.
+    pub start_within: Duration,
+    /// The longest an announcement may play.
+    pub longest: Duration,
+}
+
+impl<'a> Options<'a> {
+    pub fn new(volume: Option<i64>, stop: &'a AtomicBool) -> Options<'a> {
+        Options { volume, stop, poll: Duration::from_millis(250), start_within: Duration::from_secs(10), longest: Duration::from_secs(120) }
+    }
+}
+
+/// What happened, over every group that was announced in.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    /// The rooms that heard it.
+    pub heard: Vec<String>,
+    /// A sentence for each group where it did not play, with what to do.
+    pub failed: Vec<String>,
+    /// A sentence for each thing that is not back as it was, with what to do.
+    pub problems: Vec<String>,
+    /// Things worth saying that are not failures.
+    pub notes: Vec<String>,
+    /// It was stopped before it ended.
+    pub stopped: bool,
+}
+
+impl Report {
+    /// Did it fail to play somewhere, or is something not back? A script wants to know.
+    pub fn any_failed(&self) -> bool {
+        !self.failed.is_empty() || !self.problems.is_empty()
+    }
+
+    /// The whole story in short sentences, one per line.
+    pub fn text(&self) -> String {
+        let mut lines = Vec::new();
+        if !self.heard.is_empty() {
+            lines.push(msg!("announce-heard", rooms = names(&self.heard)));
+            if self.problems.is_empty() {
+                lines.push(msg!("announce-back"));
+            }
+        }
+        lines.extend(self.failed.iter().cloned());
+        lines.extend(self.problems.iter().cloned());
+        lines.extend(self.notes.iter().cloned());
+        lines.join("\n")
+    }
+
+    fn merge(&mut self, other: Report) {
+        self.heard.extend(other.heard);
+        self.failed.extend(other.failed);
+        self.problems.extend(other.problems);
+        self.notes.extend(other.notes);
+        self.stopped |= other.stopped;
+    }
+}
+
+/// The rooms that lead their group (a room on its own leads itself), as positions in `rooms`. A member is left out:
+/// its leader plays for it. A room that can't say how it is grouped is said, and skipped.
+pub fn leaders(rooms: &[&dyn QueueSpeaker]) -> (Vec<usize>, Vec<String>) {
+    let (mut lead, mut failed) = (Vec::new(), Vec::new());
+    for (i, sp) in rooms.iter().enumerate() {
+        match sp.coordinator_of(&sp.player().uuid) {
+            Ok(c) if c == sp.player().uuid => lead.push(i),
+            Ok(_) => {}
+            Err(_) => failed.push(msg!("announce-cant-tell-group", room = clean_text(&sp.player().room))),
+        }
+    }
+    (lead, failed)
+}
+
+/// Play `file` in every group led by one of `rooms` (see `leaders`) at the same time, and put each one back.
+pub fn announce(rooms: &[&dyn QueueSpeaker], host: &dyn MediaHost, store: &dyn Store, file: &Path, o: &Options) -> Report {
+    let mut report = Report::default();
+    if !file.is_file() {
+        report.failed.push(msg!("play-no-file", file = file.display().to_string()));
+        return report;
+    }
+    let (lead, failed) = leaders(rooms);
+    report.failed.extend(failed);
+    if let [only] = lead[..] {
+        report.merge(one(rooms[only], host, store, file, o));
+        return report;
+    }
+    let parts: Vec<Report> = std::thread::scope(|s| {
+        let running: Vec<_> = lead.iter().map(|&i| (i, s.spawn(move || one(rooms[i], host, store, file, o)))).collect();
+        running
+            .into_iter()
+            .map(|(i, h)| h.join().unwrap_or_else(|_| Report { failed: vec![msg!("announce-internal", room = clean_text(&rooms[i].player().room))], ..Report::default() }))
+            .collect()
+    });
+    for p in parts {
+        report.merge(p);
+    }
+    report
+}
+
+/// What a room had, in memory, with everything the speaker said about it.
+struct Before {
+    media: Media,
+    track: Option<usize>,
+    position: Option<Duration>,
+    playing: bool,
+    /// The rooms that play with this one, this room not among them.
+    members: Vec<Player>,
+}
+
+/// How the playing ended.
+enum Ended {
+    Finished,
+    Stopped,
+    TooLong,
+}
+
+fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Path, o: &Options) -> Report {
+    let mut r = Report::default();
+    let room = clean_text(&sp.player().room);
+    let uuid = sp.player().uuid.clone();
+    let _lock = match store.lock_auto(&uuid) {
+        Ok(LockOutcome::Got(lock)) => lock,
+        Ok(_) => {
+            r.failed.push(msg!("announce-busy", room = room.as_str()));
+            return r;
+        }
+        Err(e) => {
+            r.failed.push(msg!("announce-cant-lock", room = room.as_str(), why = e.to_string()));
+            return r;
+        }
+    };
+    // a note from a run that died comes first: its speaker is put back before we look at it again
+    match recover::recover_locked(sp, store) {
+        Recovery::Nothing | Recovery::Done(None) => {}
+        Recovery::Done(Some(said)) => r.notes.push(said),
+        Recovery::Pending(said) => {
+            r.failed.push(msg!("announce-pending", said = said));
+            return r;
+        }
+    }
+    let ours = host.url_prefix(&sp.player().address);
+    let (now, media) = match (playback::now(sp, ours.as_deref()), sp.media()) {
+        (Ok(n), Ok(m)) => (n, m),
+        _ => {
+            r.failed.push(msg!("announce-cant-read", room = room.as_str()));
+            return r;
+        }
+    };
+    let on_queue = media.uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:");
+    let track = if on_queue { sp.current_track().ok().flatten() } else { None };
+    let (heard, members) = who_hears(sp);
+    // the place in what plays is only worth going back to when it has a length or is a queue
+    let position = now.position.filter(|_| track.is_some() || now.duration.is_some());
+    let before = Before { media, track, position, playing: matches!(now.state, Play::Playing | Play::Busy), members };
+    let mut raised: Vec<Raised> = Vec::new();
+    if let Some(v) = o.volume {
+        for p in &heard {
+            match sp.room_volume(p) {
+                Ok(was) if was != v => raised.push(Raised { room: p.clone(), was, set: v }),
+                Ok(_) => {}
+                Err(_) => r.notes.push(msg!("announce-volume-unread", room = clean_text(&p.room))),
+            }
+        }
+    }
+    let served = match host.serve_file(file, &sp.player().address) {
+        Ok(s) => s,
+        Err(e) => {
+            r.failed.push(msg!("announce-cant-serve", why = e.to_string()));
+            return r;
+        }
+    };
+    let title = file.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "audio".into());
+    // Written before the first change, taken away once everything is back. If this process is killed in
+    // between, the next start puts back what it finds still ours.
+    let note = Note {
+        room: uuid.clone(),
+        name: room.clone(),
+        since: recover::unix_now(),
+        job: Job::Announce(Box::new(Announce { volumes: raised.clone(), ours: ours.clone(), back: back_of(&before.media, &now.source.word(), before.track, before.position), playing: before.playing })),
+    };
+    if let Err(e) = store.save_note(&note) {
+        r.notes.push(recover::no_note(&e.to_string()));
+    }
+    // whatever happens inside, including a bug that panics, we get here and put the speaker back
+    let played = catch_unwind(AssertUnwindSafe(|| play(sp, &*served, &title, &room, &raised, o)))
+        .unwrap_or_else(|_| Err(msg!("announce-internal", room = room.as_str())));
+    match played {
+        Ok(Ended::Finished) => r.heard = names_of(&heard),
+        Ok(Ended::Stopped) => {
+            r.heard = names_of(&heard);
+            r.stopped = true;
+        }
+        Ok(Ended::TooLong) => {
+            r.heard = names_of(&heard);
+            r.notes.push(msg!("announce-too-long", room = room.as_str(), seconds = (o.longest.as_secs() as i64)));
+        }
+        Err(why) => r.failed.push(why),
+    }
+    let clean = put_back(sp, &mut r, &before, &raised, ours.as_deref(), served.url(), &room);
+    if clean {
+        if let Err(e) = store.clear_note(&uuid) {
+            r.notes.push(msg!("announce-note-stays", why = e.to_string()));
+        }
+    }
+    r
+}
+
+fn names_of(players: &[Player]) -> Vec<String> {
+    players.iter().map(|p| clean_text(&p.room)).collect()
+}
+
+/// Every room that hears the announcement (this room first), and the ones that play with it. A group that
+/// can't be read is this room alone: nothing is regrouped, so nothing needs to be put back either.
+fn who_hears(sp: &dyn QueueSpeaker) -> (Vec<Player>, Vec<Player>) {
+    let me = sp.player().clone();
+    let members: Vec<Player> = sp
+        .layout_rooms()
+        .map(|rooms| rooms.into_iter().filter(|p| p.uuid != me.uuid && sp.coordinator_of(&p.uuid).is_ok_and(|c| c == me.uuid)).collect())
+        .unwrap_or_default();
+    let heard = std::iter::once(me).chain(members.iter().cloned()).collect();
+    (heard, members)
+}
+
+/// Raise the volume, start the file and wait until it ends. Err: why it did not play.
+fn play(sp: &dyn QueueSpeaker, served: &dyn Served, title: &str, room: &str, raised: &[Raised], o: &Options) -> Result<Ended, String> {
+    for x in raised {
+        // a room that keeps its volume still plays: a doorbell that stays silent is worse than one that is too quiet
+        let _ = retry(|| sp.set_room_volume(&x.room, x.set));
+    }
+    sp.play_url(served.url(), title).map_err(|e| msg!("announce-refused", room = room, why = e.to_string()))?;
+    let t0 = Instant::now();
+    let mut started = false;
+    loop {
+        if o.stop.load(Ordering::SeqCst) {
+            return Ok(Ended::Stopped);
+        }
+        let state = sp.transport().unwrap_or_default();
+        let fetched = served.first_fetch_ms() > 0;
+        started |= state == "PLAYING" && fetched;
+        if started && matches!(state.as_str(), "STOPPED" | "PAUSED_PLAYBACK" | "NO_MEDIA_PRESENT") {
+            return Ok(Ended::Finished);
+        }
+        if !started && t0.elapsed() > o.start_within {
+            return Err(msg!("announce-silent", room = room, firewall = firewall_text()));
+        }
+        if t0.elapsed() > o.longest {
+            return Ok(Ended::TooLong);
+        }
+        sleep(o.poll);
+    }
+}
+
+/// Put the source of a room back: the address, the track and the place in it, and play it again when it played.
+/// A room that was paused or stopped stays that way. Shared with the put-back after a kill.
+pub fn put_source_back(sp: &dyn Speaker, media: &Media, track: Option<usize>, position: Option<Duration>, play: bool) -> R<()> {
+    retry(|| sp.set_media(media))?;
+    if let Some(n) = track {
+        retry(|| sp.seek_track(n))?;
+    }
+    if let Some(p) = position.filter(|p| !p.is_zero()) {
+        // a place that can't be found again is not worth failing the rest for
+        let _ = sp.seek(p);
+    }
+    if play {
+        sp.play()?;
+    }
+    Ok(())
+}
+
+/// Everything back, in the order that keeps the music from coming back loud: the announcement stops, the volumes,
+/// the source, and the group last (joining takes on what the other room plays). True when nothing is left to do.
+fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Raised], ours: Option<&str>, url: &str, room: &str) -> bool {
+    let _ = sp.stop();
+    for x in raised {
+        let _ = retry(|| sp.set_room_volume(&x.room, x.was));
+        let name = clean_text(&x.room.room);
+        match sp.room_volume(&x.room) {
+            Ok(v) if v == x.was => {}
+            Ok(v) => r.problems.push(msg!("announce-not-back-volume", room = name, got = v, want = x.was)),
+            Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name)),
+        }
+    }
+    let is_ours = |uri: &str| uri == url || ours.is_some_and(|o| !o.is_empty() && uri.starts_with(o));
+    let now = sp.media().map(|m| m.uri).ok();
+    let label = clean_text(&crate::domain::player::source_label(&before.media.uri));
+    if before.media.uri.is_empty() {
+        // nothing was loaded before, so there is nothing to load again
+    } else if now.as_deref().is_some_and(|u| !u.is_empty() && !is_ours(u) && u != before.media.uri) {
+        // someone started something else while it played: that is theirs now
+        r.notes.push(msg!("announce-changed", room = room));
+    } else {
+        match put_source_back(sp, &before.media, before.track, before.position, before.playing) {
+            Err(e) => r.problems.push(msg!("announce-not-back-source", room = room, label = label.as_str(), why = e.to_string())),
+            Ok(()) => match sp.media().map(|m| m.uri) {
+                Ok(u) if is_ours(&u) => r.problems.push(msg!("announce-still-ours", room = room)),
+                Ok(_) => {}
+                Err(_) => r.problems.push(msg!("announce-cant-check-source", room = room)),
+            },
+        }
+    }
+    let gone: Vec<Player> = before.members.iter().filter(|m| sp.coordinator_of(&m.uuid).is_ok_and(|c| c != sp.player().uuid)).cloned().collect();
+    if !gone.is_empty() {
+        match regroup::put_back(sp, &Layout::Leads(gone)) {
+            Ok(said) => r.notes.push(said),
+            Err(by_hand) => r.problems.push(by_hand),
+        }
+    }
+    r.problems.is_empty()
+}
+
+/// The longest message we say out loud.
+pub const LONGEST_MESSAGE: usize = 1000;
+
+/// Say `text` with the voice of this computer and announce it. The sound file is made in `folder`.
+pub fn say(voice: &dyn Voice, folder: &Path, text: &str, rooms: &[&dyn QueueSpeaker], host: &dyn MediaHost, store: &dyn Store, o: &Options) -> R<Report> {
+    let text = text.trim();
+    if text.chars().count() > LONGEST_MESSAGE {
+        return Err(msg!("announce-message-too-long", max = (LONGEST_MESSAGE as i64)).into());
+    }
+    let file = voice.speak(text, folder)?;
+    Ok(announce(rooms, host, store, &file, o))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::{FakeHost, FakeSpeaker, FakeVoice, MemStore};
+    use crate::domain::{NowPlaying, Source};
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::{Arc, Mutex};
+
+    fn song(name: &str) -> PathBuf {
+        let f = std::env::temp_dir().join(format!("sonostune-announce-{}-{name}", std::process::id()));
+        std::fs::write(&f, b"ID3").unwrap();
+        f
+    }
+
+    type Hook = Arc<dyn Fn(&str, usize) + Send + Sync>;
+
+    /// A file server whose files, each time the use case asks whether the speaker fetched, call `hook` with how
+    /// many times that was. It says the speaker fetched at once, unless `silent`.
+    struct Hooked {
+        hook: Hook,
+        silent: bool,
+    }
+
+    struct HookedFile {
+        url: String,
+        speaker: String,
+        asked: AtomicUsize,
+        hook: Hook,
+        silent: bool,
+    }
+
+    impl Served for HookedFile {
+        fn url(&self) -> &str {
+            &self.url
+        }
+        fn first_fetch_ms(&self) -> u64 {
+            (self.hook)(&self.speaker, self.asked.fetch_add(1, Ordering::SeqCst) + 1);
+            u64::from(!self.silent)
+        }
+    }
+
+    impl MediaHost for Hooked {
+        fn serve_list(&self, _: &[std::path::PathBuf], _: &str) -> R<Box<dyn crate::app::ports::ServedList>> {
+            unreachable!("an announcement is one file")
+        }
+        fn serve_file(&self, file: &Path, speaker: &str) -> R<Box<dyn Served>> {
+            Ok(Box::new(HookedFile { speaker: speaker.into(), url: format!("http://192.0.2.9:5000/{}", file.file_name().unwrap().to_string_lossy()), asked: AtomicUsize::new(0), hook: self.hook.clone(), silent: self.silent }))
+        }
+        fn serve_bytes(&self, _: &str, _: Vec<u8>, _: &str) -> R<Box<dyn Served>> {
+            unreachable!("an announcement is one file")
+        }
+        fn url_prefix(&self, _: &str) -> Option<String> {
+            Some("http://192.0.2.9:".into())
+        }
+    }
+
+    /// The speaker finishes the announcement the second time it is asked.
+    fn ends_when_asked_twice(sp: &Arc<FakeSpeaker>) -> Hooked {
+        let sp = sp.clone();
+        Hooked { hook: Arc::new(move |_, n| if n >= 2 { sp.stop().unwrap() }), silent: false }
+    }
+
+    fn quick(volume: Option<i64>, stop: &AtomicBool) -> Options<'_> {
+        Options { volume, stop, poll: Duration::from_millis(1), start_within: Duration::from_millis(150), longest: Duration::from_secs(5) }
+    }
+
+    /// A room playing track 3 of its queue, 95 seconds in, at volume 20.
+    fn music() -> Arc<FakeSpeaker> {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.fill_queue(5);
+        sp.play_from_queue_at(3);
+        sp.edit(|s| {
+            s.volume = 20;
+            s.transport = "PLAYING".into();
+        });
+        sp.set_now(NowPlaying { uri: "x-file-cifs://nas/old/2.mp3".into(), state: Play::Playing, position: Some(Duration::from_secs(95)), duration: Some(Duration::from_secs(200)), ..Default::default() }.with_source(Source::Queue));
+        sp
+    }
+
+    fn rooms(sp: &Arc<FakeSpeaker>) -> [&dyn QueueSpeaker; 1] {
+        [&**sp]
+    }
+
+    fn back_on_the_music(sp: &FakeSpeaker, store: &MemStore) {
+        assert_eq!(sp.media().unwrap().uri, sp.player().queue_uri());
+        assert_eq!(sp.current_track().unwrap(), Some(3));
+        assert_eq!(sp.actions().iter().rev().take(2).cloned().collect::<Vec<_>>(), ["play", "seek 95"]);
+        assert_eq!(sp.state().volume, 20);
+        assert_eq!(store.note_count(), 0, "everything is back, so the note is gone");
+        assert!(sp.changes().is_empty(), "nobody changed groups");
+    }
+
+    #[test]
+    fn music_in_the_queue_comes_back_at_its_track_its_place_and_its_volume() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        let during = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let (sp, store_has, during) = (sp.clone(), store.clone(), during.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    during.lock().unwrap().push((sp.state().volume, store_has.note_count()));
+                }
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("queue.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(r.heard, ["Fake Room"]);
+        assert_eq!(*during.lock().unwrap(), [(50, 1)], "it was loud and a note was kept while it played");
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn the_note_kept_while_it_plays_holds_no_description_of_the_music() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        sp.set_media(&Media { uri: sp.player().queue_uri(), meta: "<DIDL-Lite>SECRET-ACCOUNT-TOKEN</DIDL-Lite>".into() }).unwrap();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let host = {
+            let (sp, store, seen) = (sp.clone(), store.clone(), seen.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    *seen.lock().unwrap() = store.note_text(&sp.player().uuid).unwrap();
+                } else {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("secret.mp3");
+        announce(&rooms(&sp), &host, &*store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        let note = seen.lock().unwrap().clone();
+        assert!(note.contains("x-rincon-queue:") && note.contains("\"track\": 3"), "{note}");
+        assert!(!note.contains("SECRET") && !note.contains("DIDL"), "the speaker's own description is never written: {note}");
+        assert_eq!(sp.media().unwrap().meta, "<DIDL-Lite>SECRET-ACCOUNT-TOKEN</DIDL-Lite>", "but the live put-back uses all of it");
+    }
+
+    #[test]
+    fn tv_sound_comes_back_as_tv_sound() {
+        let (sp, store, stop) = (Arc::new(FakeSpeaker::new()), MemStore::default(), AtomicBool::new(false));
+        let tv = sp.player().tv_uri();
+        let song = song("tv.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(sp.media().unwrap().uri, tv);
+        assert_eq!(sp.transport().unwrap(), "PLAYING", "the TV plays again");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_radio_station_starts_again_with_everything_the_speaker_said_about_it() {
+        let (sp, store, stop) = (Arc::new(FakeSpeaker::new()), MemStore::default(), AtomicBool::new(false));
+        let radio = Media { uri: "x-sonosapi-stream:s1234?sid=254".into(), meta: "<DIDL-Lite>station</DIDL-Lite>".into() };
+        sp.set_media(&radio).unwrap();
+        sp.play().unwrap();
+        sp.set_now(NowPlaying { uri: radio.uri.clone(), state: Play::Playing, position: Some(Duration::from_secs(4000)), ..Default::default() }.with_source(Source::Radio));
+        let song = song("radio.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(sp.media().unwrap(), radio);
+        assert_eq!(sp.transport().unwrap(), "PLAYING");
+        assert!(!sp.actions().iter().any(|a| a.starts_with("seek")), "a live station has no place to go back to: {:?}", sp.actions());
+    }
+
+    #[test]
+    fn a_room_that_was_paused_stays_paused() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.edit(|s| s.transport = "PAUSED_PLAYBACK".into());
+        sp.set_now(NowPlaying { state: Play::Paused, ..sp.now_playing().unwrap() });
+        let song = song("paused.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(sp.media().unwrap().uri, sp.player().queue_uri());
+        assert_eq!(sp.current_track().unwrap(), Some(3));
+        assert_ne!(sp.actions().last().unwrap(), "play", "it was not playing before, so it does not play now: {:?}", sp.actions());
+    }
+
+    #[test]
+    fn pressing_stop_ends_the_announcement_and_puts_everything_back() {
+        let (sp, store, stop) = (music(), MemStore::default(), Arc::new(AtomicBool::new(false)));
+        let host = {
+            let stop = stop.clone();
+            Hooked { hook: Arc::new(move |_, n| if n == 2 { stop.store(true, Ordering::SeqCst) }), silent: false }
+        };
+        let song = song("stop.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.stopped && !r.any_failed(), "{}", r.text());
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn a_speaker_that_refuses_the_file_is_put_back_and_the_person_is_told_what_to_do() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.edit(|s| s.transport = "PAUSED_PLAYBACK".into());
+        sp.set_now(NowPlaying { state: Play::Paused, ..sp.now_playing().unwrap() });
+        sp.fail_buttons(true);
+        let song = song("refused.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.heard.is_empty() && r.failed.len() == 1, "{}", r.text());
+        assert!(r.failed[0].contains("Fake Room wouldn't play the announcement") && r.failed[0].contains("try again"), "{}", r.failed[0]);
+        assert_eq!(sp.state().volume, 20, "the volume was never left raised");
+        assert_eq!(sp.media().unwrap().uri, sp.player().queue_uri());
+        assert_eq!(sp.current_track().unwrap(), Some(3));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_file_that_cant_be_shared_changes_nothing_at_all() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let host = FakeHost { fail: true, ..FakeHost::default() };
+        let song = song("noshare.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("Couldn't share the sound") && r.failed[0].contains("try again"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.queue_log().is_empty());
+        assert_eq!((sp.state().volume, store.note_count()), (20, 0));
+    }
+
+    #[test]
+    fn a_missing_file_is_named_before_anything_is_touched() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, Path::new("/nope/doorbell.mp3"), &quick(Some(60), &stop));
+        assert!(r.failed[0].contains("/nope/doorbell.mp3"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_speaker_that_never_asks_for_the_file_gets_the_firewall_hint_and_is_put_back() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let host = Hooked { hook: Arc::new(|_, _| {}), silent: true };
+        let song = song("silent.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed.len() == 1 && r.failed[0].contains("never asked") && r.failed[0].contains("firewall"), "{}", r.text());
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn an_announcement_that_runs_too_long_is_stopped_and_everything_is_put_back() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let host = Hooked { hook: Arc::new(|_, _| {}), silent: false };
+        let song = song("long.mp3");
+        let o = Options { longest: Duration::from_millis(20), ..quick(Some(60), &stop) };
+        let r = announce(&rooms(&sp), &host, &store, &song, &o);
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed() && r.notes.iter().any(|n| n.contains("ran longer than")), "{}", r.text());
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn a_bug_in_the_middle_still_puts_everything_back() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let host = Hooked { hook: Arc::new(|_, _| panic!("a bug while it plays")), silent: false };
+        let song = song("panic.mp3");
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| announce(&rooms(&sp), &host, &store, &song, &quick(Some(60), &stop))));
+        let _ = std::fs::remove_file(&song);
+        let r = r.expect("the bug is caught inside, and said");
+        assert!(r.failed.iter().any(|f| f.contains("Something went wrong inside sonostune")), "{}", r.text());
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn something_someone_else_started_meanwhile_is_left_alone() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let other = Media { uri: "x-sonosapi-stream:s999".into(), meta: String::new() };
+        let host = {
+            let (sp, other) = (sp.clone(), other.clone());
+            Hooked { hook: Arc::new(move |_, n| if n == 2 { sp.set_media(&other).unwrap(); sp.play().unwrap(); sp.stop().unwrap(); }), silent: false }
+        };
+        let song = song("theirs.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed() && r.notes.iter().any(|n| n.contains("left it alone")), "{}", r.text());
+        assert_eq!(sp.media().unwrap(), other);
+        assert_eq!(sp.state().volume, 20, "the volume still goes back");
+    }
+
+    #[test]
+    fn a_volume_that_does_not_come_back_is_said_with_what_to_do_and_the_note_stays() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.volume_ceiling(30);
+        let song = song("ceiling.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        // the speaker kept it at 30 while it played, then went back to 20: nothing wrong
+        assert!(!r.any_failed(), "{}", r.text());
+        sp.volume_ceiling(100);
+        let r = {
+            let sp2 = sp.clone();
+            let host = Hooked { hook: Arc::new(move |_, n| if n >= 2 { sp2.stop().unwrap(); sp2.fail_volume_of("RINCON_FAKE01400"); }), silent: false };
+            let song = self::song("stuck.mp3");
+            let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(60), &stop));
+            let _ = std::fs::remove_file(&song);
+            r
+        };
+        assert!(r.problems.iter().any(|p| p.contains("The volume in Fake Room") || p.contains("Couldn't check the volume")), "{}", r.text());
+        assert_eq!(store.note_count(), 1, "something is not back, so the note stays for the next start");
+    }
+
+    /// Living Room leads Kitchen and Den.
+    fn house() -> (Arc<FakeSpeaker>, Player, Player) {
+        let p = |room: &str, uuid: &str, ip: &str| Player { address: ip.into(), uuid: uuid.into(), room: room.into() };
+        let (living, kitchen, den) = (p("Living Room", "RINCON_LIVING", "192.0.2.10"), p("Kitchen", "RINCON_KITCHEN", "192.0.2.11"), p("Den", "RINCON_DEN", "192.0.2.12"));
+        let sp = Arc::new(FakeSpeaker::with_player(living.clone()));
+        for (m, l) in [("RINCON_KITCHEN", "RINCON_LIVING"), ("RINCON_DEN", "RINCON_LIVING")] {
+            sp.set_coordinator(m, l);
+        }
+        sp.set_layout_rooms(vec![living, kitchen.clone(), den.clone()]);
+        sp.edit(|s| {
+            s.grouped_with = vec!["Kitchen".into(), "Den".into()];
+            s.volume = 30;
+        });
+        sp.set_room_volume(&kitchen, 15).unwrap();
+        sp.set_room_volume(&den, 40).unwrap();
+        (sp, kitchen, den)
+    }
+
+    #[test]
+    fn a_group_hears_it_through_its_leader_and_every_room_gets_its_own_volume_back() {
+        let (sp, kitchen, den) = house();
+        let (store, stop) = (MemStore::default(), AtomicBool::new(false));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let (sp, seen, kitchen, den) = (sp.clone(), seen.clone(), kitchen.clone(), den.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    seen.lock().unwrap().push((sp.state().volume, sp.volume_of(&kitchen.uuid), sp.volume_of(&den.uuid)));
+                } else {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("group.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(55), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(r.heard, ["Living Room", "Kitchen", "Den"]);
+        assert_eq!(*seen.lock().unwrap(), [(55, 55, 55)]);
+        assert_eq!((sp.state().volume, sp.volume_of(&kitchen.uuid), sp.volume_of(&den.uuid)), (30, 15, 40), "each room goes back to its own level, not one level for all");
+        assert!(sp.changes().is_empty(), "the group was never taken apart: {:?}", sp.changes());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_room_that_left_the_group_while_it_played_is_joined_again() {
+        let (sp, kitchen, _) = house();
+        let (store, stop) = (MemStore::default(), AtomicBool::new(false));
+        let host = {
+            let (sp, kitchen) = (sp.clone(), kitchen.clone());
+            Hooked { hook: Arc::new(move |_, n| if n == 2 { sp.leave_room(&kitchen).unwrap(); sp.stop().unwrap(); }), silent: false }
+        };
+        let song = song("kicked.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(sp.coordinator_of(&kitchen.uuid).unwrap(), "RINCON_LIVING");
+        assert_eq!(sp.changes(), ["RINCON_KITCHEN leaves", "RINCON_KITCHEN joins RINCON_LIVING"]);
+    }
+
+    #[test]
+    fn a_room_that_cannot_be_joined_again_says_how_to_do_it_by_hand() {
+        let (sp, kitchen, _) = house();
+        let (store, stop) = (MemStore::default(), AtomicBool::new(false));
+        let host = {
+            let (sp, kitchen) = (sp.clone(), kitchen.clone());
+            Hooked { hook: Arc::new(move |_, n| if n == 2 { sp.leave_room(&kitchen).unwrap(); sp.stop().unwrap(); sp.fail_join(true); }), silent: false }
+        };
+        let song = song("lost.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.problems.iter().any(|p| p.contains("Kitchen")), "{}", r.text());
+        assert_eq!(store.note_count(), 1);
+    }
+
+    #[test]
+    fn every_room_announces_through_its_leader_only() {
+        let (sp, kitchen, den) = house();
+        // a second house on its own: a room alone
+        let attic = Player { address: "192.0.2.20".into(), uuid: "RINCON_ATTIC".into(), room: "Attic".into() };
+        let alone = Arc::new(FakeSpeaker::with_player(attic));
+        alone.edit(|s| s.volume = 25);
+        let both: [&dyn QueueSpeaker; 2] = [&*sp, &*alone];
+        let (lead, failed) = leaders(&both);
+        assert_eq!((lead, failed.len()), (vec![0, 1], 0));
+        // Kitchen as a member is not a leader: asked about itself it says Living Room
+        let member = Arc::new(FakeSpeaker::with_player(kitchen.clone()));
+        member.set_coordinator("RINCON_KITCHEN", "RINCON_LIVING");
+        let three: [&dyn QueueSpeaker; 3] = [&*sp, &*member, &*alone];
+        assert_eq!(leaders(&three).0, vec![0, 2], "a member plays what its leader plays");
+        let _ = den;
+        // both groups play at once and both come back
+        let (store, stop) = (MemStore::default(), AtomicBool::new(false));
+        let host = {
+            let (a, b) = (sp.clone(), alone.clone());
+            Hooked { hook: Arc::new(move |at, n| if n >= 2 { let _ = if at == "192.0.2.10" { a.stop() } else { b.stop() }; }), silent: false }
+        };
+        let song = song("all.mp3");
+        let r = announce(&three, &host, &store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(r.heard.len(), 4, "{:?}", r.heard);
+        assert_eq!((sp.state().volume, alone.state().volume), (30, 25));
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_room_that_cannot_say_how_it_is_grouped_is_skipped_and_said() {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.fail_coordinator(true);
+        let (store, stop) = (MemStore::default(), AtomicBool::new(false));
+        let song = song("skip.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("Couldn't tell which rooms play together with Fake Room") && r.failed[0].contains("Try again"), "{}", r.failed[0]);
+        assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_room_busy_with_something_else_is_left_alone() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let _held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        let song = song("busy.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("busy") && r.failed[0].contains("try again"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_note_from_a_run_that_died_is_dealt_with_first() {
+        use crate::domain::note::{Back, Job, Note};
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let me = sp.player().clone();
+        let a = Announce { volumes: vec![Raised { room: me.clone(), was: 20, set: 60 }], ours: Some("http://192.0.2.9:".into()), back: Back::Nothing, playing: true };
+        store.save_note(&Note { room: me.uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Announce(Box::new(a)) }).unwrap();
+        sp.edit(|s| s.volume = 60);
+        let song = song("after-kill.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert!(r.notes.iter().any(|n| n.contains("Last time an announcement in Fake Room ended before it finished")), "{}", r.text());
+        assert_eq!(sp.state().volume, 20);
+    }
+
+    #[test]
+    fn saying_a_message_makes_a_sound_file_and_announces_it() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let voice = FakeVoice::default();
+        let folder = std::env::temp_dir();
+        let r = say(&voice, &folder, "  Dinner is ready  ", &rooms(&sp), &ends_when_asked_twice(&sp), &store, &quick(Some(50), &stop)).unwrap();
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(voice.said(), ["Dinner is ready"]);
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn a_message_that_is_too_long_and_a_voice_that_fails_touch_nothing() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let voice = FakeVoice::default();
+        let long = "word ".repeat(300);
+        let e = say(&voice, &std::env::temp_dir(), &long, &rooms(&sp), &FakeHost::default(), &store, &quick(None, &stop)).unwrap_err().to_string();
+        assert!(e.contains("too long") && e.contains("1000"), "{e}");
+        assert!(voice.said().is_empty(), "nothing was spoken");
+        let broken = FakeVoice::failing();
+        let e = say(&broken, &std::env::temp_dir(), "hi", &rooms(&sp), &FakeHost::default(), &store, &quick(None, &stop)).unwrap_err().to_string();
+        assert!(e.contains("No voice"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
+    }
+}

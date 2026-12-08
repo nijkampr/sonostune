@@ -738,6 +738,14 @@ impl Speaker for FakeSpeaker {
     fn previous(&self) -> R<()> {
         self.press("previous".into())
     }
+    fn seek_track(&self, number: usize) -> R<()> {
+        if number == 0 || number > self.queue.lock().unwrap().len() {
+            return Err(Box::new(super::ports::SaidNo("no such track".into())));
+        }
+        self.queue_current.store(number, Ordering::SeqCst);
+        self.queue_log.lock().unwrap().push(format!("seek track {number}"));
+        Ok(())
+    }
     fn seek(&self, to: Duration) -> R<()> {
         self.press(format!("seek {}", to.as_secs()))?;
         self.now.lock().unwrap().position = Some(to);
@@ -1624,6 +1632,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn next(&self) -> R<()> { (**self).next() }
     fn previous(&self) -> R<()> { (**self).previous() }
     fn seek(&self, to: Duration) -> R<()> { (**self).seek(to) }
+    fn seek_track(&self, n: usize) -> R<()> { (**self).seek_track(n) }
     fn grouped_with(&self) -> R<Vec<String>> { (**self).grouped_with() }
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
@@ -1641,6 +1650,35 @@ impl Speaker for Arc<FakeSpeaker> {
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }
+}
+
+/// A voice that says into a small file, and remembers what it was asked to say.
+#[derive(Default)]
+pub struct FakeVoice {
+    said: Mutex<Vec<String>>,
+    fail: bool,
+}
+
+impl FakeVoice {
+    /// A computer with no voice.
+    pub fn failing() -> Self {
+        FakeVoice { fail: true, ..Default::default() }
+    }
+    pub fn said(&self) -> Vec<String> {
+        self.said.lock().unwrap().clone()
+    }
+}
+
+impl super::ports::Voice for FakeVoice {
+    fn speak(&self, text: &str, folder: &Path) -> R<PathBuf> {
+        if self.fail {
+            return Err("No voice here.".into());
+        }
+        self.said.lock().unwrap().push(text.to_string());
+        let file = folder.join(format!("sonostune-fake-voice-{}.wav", std::process::id()));
+        std::fs::write(&file, b"RIFF")?;
+        Ok(file)
+    }
 }
 
 /// Tags made from the file name: "Artist of <name>" and a 3 minute length.

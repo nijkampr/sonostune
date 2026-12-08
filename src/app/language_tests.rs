@@ -464,3 +464,27 @@ fn the_clock_rules_say_everything_in_the_language() {
         assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "can't read");
     });
 }
+
+#[test]
+fn an_announcement_says_everything_in_the_language() {
+    use crate::app::announce::{announce, Options};
+    use crate::app::fakes::FakeHost;
+    use crate::app::ports::QueueSpeaker;
+    use std::sync::atomic::AtomicBool;
+    in_language("xx", || {
+        let (sp, store, stop) = (FakeSpeaker::new(), MemStore::default(), AtomicBool::new(false));
+        let rooms: [&dyn QueueSpeaker; 1] = [&sp];
+        let none = announce(&rooms, &FakeHost::default(), &store, std::path::Path::new("/nope/doorbell.mp3"), &Options::new(None, &stop));
+        assert!(marked(&none.failed[0]), "{}", none.failed[0]);
+        let file = std::env::temp_dir().join(format!("sonostune-lang-{}.mp3", std::process::id()));
+        std::fs::write(&file, b"ID3").unwrap();
+        let o = Options { longest: std::time::Duration::from_millis(5), poll: std::time::Duration::from_millis(1), ..Options::new(Some(40), &stop) };
+        let done = announce(&rooms, &FakeHost::default(), &store, &file, &o);
+        let _ = std::fs::remove_file(&file);
+        assert!(!done.any_failed(), "{}", done.text());
+        for line in done.text().lines() {
+            assert!(line.starts_with("xx: ") || line == "Fake Room", "not in the language: {line}");
+        }
+        assert!(done.text().lines().count() >= 3);
+    });
+}

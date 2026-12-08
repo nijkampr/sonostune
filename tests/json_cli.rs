@@ -58,7 +58,6 @@ fn a_command_that_keeps_running_is_refused_as_json() {
     let mut cmds: Vec<&[&str]> = vec![
         &["--json", "play", "song.mp3"],
         &["--json", "watch"],
-        &["--json", "say", "hello"],
         &["--json", "serve", "song.mp3"],
         &["--json", "paths"],
         &["--json", "auto"],

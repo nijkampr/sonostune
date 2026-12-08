@@ -190,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "watch", "check --watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "watch", "check --watch", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -228,6 +228,23 @@ struct Everywhere {
     left: Vec<LeftRoom>,
     forgotten: Vec<String>,
     failed: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Announced {
+    ok: bool,
+    message: String,
+    heard: Vec<String>,
+    stopped: bool,
+    failed: Vec<String>,
+    problems: Vec<String>,
+}
+
+/// `say` and `announce`: the sentences the plain output prints, the rooms that heard it, and what did not play or
+/// is not back (each a sentence that says what to do).
+pub fn announce(r: &crate::app::announce::Report) -> String {
+    let rooms = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    line(Announced { ok: !r.any_failed(), message: r.text().trim().to_string(), heard: rooms(&r.heard), stopped: r.stopped, failed: rooms(&r.failed), problems: rooms(&r.problems) })
 }
 
 /// `pause --all` and `resume --all`: the sentences the plain output prints, and what happened to each room.
