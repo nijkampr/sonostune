@@ -213,6 +213,52 @@ pub fn ok(message: &str) -> String {
 }
 
 #[derive(Serialize)]
+struct LeftRoom {
+    room: String,
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+struct Everywhere {
+    ok: bool,
+    message: String,
+    paused: Vec<String>,
+    resumed: Vec<String>,
+    left: Vec<LeftRoom>,
+    forgotten: Vec<String>,
+    failed: Vec<String>,
+}
+
+/// `pause --all` and `resume --all`: the sentences the plain output prints, and what happened to each room.
+pub fn everywhere(r: &crate::app::pause_all::Report) -> String {
+    let rooms = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    let (paused, resumed) = if r.resuming { (Vec::new(), rooms(&r.done)) } else { (rooms(&r.done), Vec::new()) };
+    let mut failed = rooms(&r.failed);
+    failed.extend(r.warning.iter().map(|w| text(w)));
+    line(Everywhere {
+        ok: !r.any_failed(),
+        message: r.text().trim().to_string(),
+        paused,
+        resumed,
+        left: r.left.iter().map(|(room, why)| LeftRoom { room: text(room), reason: why.word() }).collect(),
+        forgotten: rooms(&r.forgotten),
+        failed,
+    })
+}
+
+/// An answer that is already JSON, with the fields of what happened, carried as an error so the exit code is not 0.
+#[derive(Debug)]
+pub struct Structured(pub String);
+
+impl std::fmt::Display for Structured {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Structured {}
+
+#[derive(Serialize)]
 struct Clocked<'a> {
     result: &'a str,
     message: String,
@@ -1013,6 +1059,37 @@ mod tests {
             volume_in_group(&st, &l),
             r#"{"version":1,"setting":"volume","available":true,"value":20,"message":null,"group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#
         );
+    }
+
+    #[test]
+    fn pause_everywhere_lists_what_happened_to_each_room() {
+        use crate::app::pause_all::{Report, Why};
+        let r = Report {
+            done: vec!["Kitchen".into()],
+            left: vec![("Den".into(), Why::Tv), ("Shed".into(), Why::NoPause)],
+            failed: vec!["Hall: nope".into()],
+            ..Report::default()
+        };
+        let v: serde_json::Value = serde_json::from_str(&everywhere(&r)).unwrap();
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["ok"], false, "a failed room makes it not ok");
+        assert_eq!(v["paused"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["resumed"], serde_json::json!([]));
+        assert_eq!(v["left"], serde_json::json!([{"room": "Den", "reason": "tv"}, {"room": "Shed", "reason": "no_pause"}]));
+        assert_eq!(v["forgotten"], serde_json::json!([]));
+        assert_eq!(v["failed"], serde_json::json!(["Hall: nope"]));
+        assert!(v["message"].as_str().unwrap().contains("Kitchen"));
+    }
+
+    #[test]
+    fn resume_everywhere_lists_resumed_and_forgotten_rooms_and_rooms_left_alone_are_ok() {
+        use crate::app::pause_all::Report;
+        let r = Report { done: vec!["Kitchen".into()], forgotten: vec!["Den".into()], resuming: true, ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&everywhere(&r)).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["resumed"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["paused"], serde_json::json!([]));
+        assert_eq!(v["forgotten"], serde_json::json!(["Den"]));
     }
 
     #[test]

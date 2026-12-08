@@ -2718,10 +2718,10 @@ window-clock-dismiss = Got it
 everywhere-paused = Paused { $rooms }.
 
 # { $rooms } is a list of room names.
-everywhere-tv-left = Left alone because of the TV: { $rooms }.
+everywhere-tv-left = Left alone, because a TV can't be paused: { $rooms }.
 
-# { $flag } is the option that includes them, for example --tv.
-everywhere-tv-hint = To pause rooms on the TV too, add { $flag }.
+# { $rooms } is a list of room names.
+everywhere-no-pause-left = Left alone, because what plays there can't be paused: { $rooms }.
 
 # { $rooms } is a list of room names.
 everywhere-resumed = Playing again on { $rooms }.

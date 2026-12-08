@@ -139,15 +139,6 @@ pub(super) fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> 
     })
 }
 
-/// Pause a room whose buttons say it can't (the TV): ask the speaker anyway, because it has the last word.
-/// A no is put in the words for that source, which say what to use instead.
-pub(super) fn pause_anyway(sp: &dyn Speaker, playing: &NowPlaying) -> R<String> {
-    match sp.pause() {
-        Ok(()) => Ok(msg!("playback-paused", room = clean_text(&sp.player().room))),
-        Err(e) => Err(refusal(playing, Action::Pause, &Vec::new).map(Into::into).unwrap_or_else(|| next_step(e))),
-    }
-}
-
 /// A button that didn't work, in words for a person. A speaker that answered no
 /// has already said what to do; any other failure means it wasn't reached.
 /// Raw error text is never shown.

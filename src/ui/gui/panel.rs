@@ -48,7 +48,7 @@ use crate::app::web;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
 use crate::app::pause_all;
-use crate::app::ports::{MediaHost, Served, Speaker, Store};
+use crate::app::ports::{Served, Speaker, Store};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::setting::MusicMode;
@@ -94,13 +94,9 @@ enum Cmd {
 }
 
 /// Pause or resume every room of the house from the window: the use case over the rooms found now, said in one line.
-fn everywhere(sp: &UpnpSpeaker, store: &FileStore, pause: bool) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+fn everywhere(sp: &UpnpSpeaker, which: pause_all::Which) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
-    let speakers: Vec<UpnpSpeaker> = found.into_iter().map(UpnpSpeaker::new).collect();
-    let rooms: Vec<&dyn Speaker> = speakers.iter().map(|s| s as &dyn Speaker).collect();
-    let ours = |s: &dyn Speaker| LocalServer.url_prefix(&s.player().address);
-    let at = crate::app::recover::unix_now();
-    let report = if pause { pause_all::pause_all(store, &rooms, &ours, false, at) } else { pause_all::resume_all(store, &rooms, &ours, at) };
+    let report = crate::ui::everywhere::run(found, which);
     if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
 }
 
@@ -438,8 +434,11 @@ impl Session {
             });
         }
 
+        // rooms are waiting to be started again by "resume what I paused": read again on every round of the reader,
+        // so a `pause --all` or `resume --all` from the command line shows up too
+        let paused_any = Arc::new(AtomicBool::new(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty())));
         {
-            let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
+            let (sp, stop, ctx, paused_any) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone());
             let (wake_tx, wake_rx) = channel::<()>();
             live.wake_on(wake_tx);
             let pace = live.pace();
@@ -470,6 +469,7 @@ impl Session {
                     if levels_tx.send(if grouped { volume::levels(&*sp) } else { None }).is_err() {
                         break;
                     }
+                    paused_any.store(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                     ctx.request_repaint();
                     match wake_rx.recv_timeout(pace.every(Duration::from_millis(1500))) {
                         // a burst of notices is one read
@@ -480,8 +480,6 @@ impl Session {
                 }
             });
         }
-        // rooms are waiting to be started again by "resume what I paused"
-        let paused_any = Arc::new(AtomicBool::new(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty())));
         {
             let (sp, ctx, listing, sharing, paused_any) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone());
             thread::spawn(move || {
@@ -595,7 +593,7 @@ impl Session {
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
                         Cmd::PauseAll | Cmd::ResumeAll => {
-                            let said = everywhere(&sp, &store, matches!(cmd, Cmd::PauseAll));
+                            let said = everywhere(&sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                             said
                         }
@@ -1183,9 +1181,13 @@ impl Session {
                 });
             });
         });
-        // right to left, so the order on screen is: pause, resume
+        // side by side when they fit, one above the other on a narrow screen
         let mut everywhere = None;
-        ui.horizontal(|ui| everywhere = self.everywhere_buttons(ui, busy));
+        if ui.available_width() >= 360.0 {
+            ui.horizontal(|ui| everywhere = self.everywhere_buttons(ui, busy));
+        } else {
+            ui.vertical(|ui| everywhere = self.everywhere_buttons(ui, busy));
+        }
         if let Some(cmd) = everywhere {
             self.send(cmd);
         }
