@@ -493,3 +493,34 @@ fn the_volume_ceiling_says_everything_in_the_language() {
         assert!(alarm.contains("xx: The alarm was asked for"), "{alarm}");
     });
 }
+
+#[test]
+fn the_history_says_everything_in_the_language() {
+    use crate::app::history::{clear, export_text, find, switch, Recorder};
+    use crate::domain::history::Heard;
+    use crate::domain::Source;
+    in_language("xx", || {
+        let store = MemStore::default();
+        for on in [true, false, true] {
+            assert!(marked(&switch(&store, on).unwrap()));
+        }
+        let none = find(&store, "", 10).unwrap();
+        assert!(marked(&none.nothing("")));
+        assert!(marked(&export_text(&store).unwrap_err().to_string()));
+        let mut recorder = Recorder::new();
+        for (i, shown) in [(1, ("Queue Song", "Band", "Album", Source::Queue)), (2, ("Radio 2", "Miles - So What", "", Source::Radio)), (3, ("Radio 2", "", "", Source::Radio)), (4, ("Just Title", "", "", Source::File)), (5, ("Two", "Band", "", Source::Spotify))] {
+            let heard = Heard { source: shown.3, playing: true, title: shown.0.into(), artist: shown.1.into(), album: shown.2.into() };
+            recorder.observe(&store, "Den", &heard, i).unwrap();
+        }
+        let all = find(&store, "", 2).unwrap();
+        assert!(marked(&all.nothing("zzz")) && marked(&find(&store, "zzz", 2).unwrap().nothing("zzz")));
+        assert!(marked(&all.more().unwrap()));
+        for e in &all.entries {
+            assert!(e.text(0).contains("xx: "), "{}", e.text(0));
+        }
+        for e in find(&store, "", 0).unwrap().entries {
+            assert!(marked(&e.what()), "{}", e.what());
+        }
+        assert!(marked(&crate::app::history::exported(2, "a.csv")) && marked(&clear(&store).unwrap()));
+    });
+}
