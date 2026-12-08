@@ -297,7 +297,7 @@ If a note is still there, the last run ended halfway. Then:
 
 **From a script.** Measuring with no one at the keyboard needs `--yes` to say the noise is fine. Without it the command refuses and changes nothing.
 
-The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
+The first measurement asks for microphone access: click **Allow**. (On a phone, see "Measuring with the phone's microphone" below.) If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
 The results are saved as CSV files, so you can open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
 
@@ -497,14 +497,15 @@ sonostune alarm                                  list every alarm, in every room
 sonostune alarm add 07:30                        a new alarm in this room, once
 sonostune alarm add 07:30 --days weekdays        also daily, weekends, once, or days like mon,wed,fri
 sonostune alarm add 6:45 --volume 15             volume 1 to 100 (20 if you leave it out)
+sonostune alarm add 7:00 --play "Morning radio"  wake up to a Sonos favourite, by its name or its number (see sonostune favourites)
 sonostune alarm on 14                            turn alarm 14 on (the number is in the list)
 sonostune alarm off 14
 sonostune alarm remove 14
 ```
 
-A new alarm plays **the Sonos chime** and rings for up to an hour. To stop it, pause the speaker or run `sonostune pause`. We don't pick music or streaming services: make an alarm with a playlist in the Sonos app, then turn it on and off here. Turning an alarm on or off changes nothing else about it, so its music, volume and schedule stay as the app set them. Alarms in other rooms are listed with the room's name.
+A new alarm plays **the Sonos chime** unless you pick a favourite with `--play` (see `sonostune favourites`). Want a playlist or a web radio link? Make a favourite of it in the Sonos app first, then use that favourite: alarms only take favourites, because the speaker describes a favourite in exactly the way an alarm needs. The alarm is stored on the speaker with the favourite as the speaker listed it, so the Sonos app shows it with that favourite and the speaker plays it. We look the favourite up when you make the alarm: one that is gone, or that matches more than one name, is said before anything is made. If a favourite is removed later, the alarm keeps working as long as the speaker can still play what it points at. A favourite from a streaming service plays only while that service is signed in on the speaker; we never sign in anywhere. What the speaker keeps with a favourite can include details of your music account. They go to the speaker as they came and are never shown, logged or saved by us: the alarm list shows the name only. An alarm rings for up to an hour. To stop it, pause the speaker or run `sonostune pause`. Turning an alarm on or off changes nothing else about it, so its music, volume and schedule stay as the app set them. Alarms in other rooms are listed with the room's name.
 
-Times are the speaker's own clock, in the 24-hour format (`07:30`). We never convert them with this computer's clock, so an alarm rings at the time you see even when the speaker is in another time zone. In the window, the **alarms** section lists them with an on/off button, **remove** (it asks once more) and a row to add one.
+Times are the speaker's own clock, in the 24-hour format (`07:30`). We never convert them with this computer's clock, so an alarm rings at the time you see even when the speaker is in another time zone. In the window, the **alarms** section lists them with an on/off button, **remove** (it asks once more) and a row to add one. When the speaker has favourites, the row also has a menu to pick what plays: the chime or one of the favourites (nothing else is offered). The menu follows the speaker's list, which is read again every 15 seconds, and hovering shows a long title in full.
 
 If we can't read an alarm (it has no number), the list says how many and points you to the Sonos app.
 
@@ -520,6 +521,16 @@ A window narrower than 600 points shows one screen at a time instead of the whol
 - Turning the phone keeps you on the screen you were on.
 - While automatic profiles are on, the room screen has a button to switch them off. The rules themselves are made on a computer for now.
 - Playing a file or a folder from this computer, the queue and the rest are not on the phone screens yet.
+
+### Measuring with the phone's microphone (Android test build)
+
+The room screen has the same measure button as on a computer. What differs:
+
+- **The microphone is asked for when you tap measure,** not before. The window first says what it is for: it listens only while a measurement runs and keeps no recording. If you say no, it says what you lose (measuring, nothing else) and asks once more if you tap again. After a second no, Android will not show the question any more, so the window shows a button to the app's page in the phone's settings. Switch the microphone on there ("While using the app").
+- **It names the microphone before any noise:** the phone's own, or a headset or USB microphone when one is plugged in. Plugging one in or out changes it, so look again before you start.
+- **Keep sonostune on the screen.** If you press Home, switch apps or the screen goes off, the noise stops and the speaker is put back, the same as the stop button. If the phone ends the app before that finishes, the next start puts the rest back.
+- **Test without a change** (next to "play the noise") plays the same noise and switches nothing. The passes should agree. The result says between which frequencies they agree well enough to trust, with this microphone and this room. A phone microphone can be less steady at the lowest bass. Nothing is saved.
+- **If the speaker can't reach the phone,** the message says so: a guest network, or a router setting called client isolation or AP isolation. Put the phone and the speaker on the same Wi-Fi network.
 
 ## A widget and a quick settings tile (Android test build)
 
@@ -921,7 +932,7 @@ $ sonostune --json compare
 - **Sonos favourites and playlists.** List them and play one from the command line and the window, with no Sonos account ([#53](https://github.com/nijkampr/sonostune/issues/53)).
 - **Group volume.** `volume` sets the whole group and keeps the balance; `--room-only` and `--level-all` change one room or put every room at the same level; the window has a slider for the group, one for each room and a **same level for every room** button; undo puts every room back ([#83](https://github.com/nijkampr/sonostune/issues/83)).
 - **Playing in a group.** A file, a folder, a favourite or a queue sent to a room that plays together with others goes to the room that leads the group, so nobody is taken out of the group. We say what plays and where: "Playing song.flac in Living Room and Kitchen." The pause, next and seek buttons, and the track shown, also work from a room that plays together with another: they go to the room that leads ([#59](https://github.com/nijkampr/sonostune/issues/59)).
-- **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
+- **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime, or a Sonos favourite you pick ([#133](https://github.com/nijkampr/sonostune/issues/133)).
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
 - **Web radio and audio links.** `play` takes an `http://` or `https://` link to a radio stream, a playlist (`.m3u`, `.m3u8`, `.pls`) or an audio file, in the command line and the window ([#48](https://github.com/nijkampr/sonostune/issues/48)).
 - **A stream of changes for scripts.** `sonostune events --json` prints a line for each change of volume, mute, play state, track, source, group and TV audio format, from the same live updates the window uses ([#143](https://github.com/nijkampr/sonostune/issues/143)). See [A stream of changes](#a-stream-of-changes).

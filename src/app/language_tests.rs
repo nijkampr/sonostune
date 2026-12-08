@@ -125,7 +125,7 @@ fn alarms_say_what_they_did_in_the_language() {
     use crate::domain::alarm::{Recurrence, TimeOfDay};
     in_language("xx", || {
         let sp = FakeSpeaker::new();
-        let said = add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Once, 20).unwrap();
+        let said = add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Once, 20, None).unwrap();
         assert!(marked(&said) && said.contains(" xx: It rings once."), "{said}");
         assert!(marked(&set_enabled(&sp, "1", false).unwrap()));
         assert!(marked(&set_enabled(&sp, "1", false).unwrap()), "already off");
@@ -279,7 +279,7 @@ fn measuring_and_comparing_speak_the_language() {
         assert!(marked(&Change::parse(Setting::Light, None).unwrap_err()));
         let bar = crate::domain::State { caps: crate::domain::Capabilities { sub: false, ..Default::default() }, ..Default::default() };
         assert!(marked(&Change::levels(Setting::Sub, 0, 4).unwrap().refuse(&bar).unwrap()));
-        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
         let held = crate::domain::note::Note { room: "R".into(), name: "Den".into(), since: 1, job: crate::domain::note::Job::Measure(Box::new(note)) }.held();
         assert!(marked(&held), "{held}");
         assert!(wobble_lines().iter().all(|l| marked(l)));

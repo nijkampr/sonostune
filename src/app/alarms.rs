@@ -3,8 +3,10 @@
 //! The speaker's own alarms are used, so the Sonos app shows the same ones.
 //! Times are the speaker's own clock; nothing here reads this computer's.
 
-use super::ports::{AlarmClock, SaidNo};
-use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+use super::favourites;
+use super::ports::{AlarmClock, SaidNo, Speaker};
+use crate::domain::alarm::{Alarm, Program, Recurrence, TimeOfDay};
+use crate::domain::library::{self, Entry};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::i18n::msg;
@@ -34,8 +36,13 @@ pub struct Row {
 impl Row {
     /// "07:00, Mon to Fri, the Sonos chime at volume 25", then the room when it isn't this one.
     pub fn summary(&self) -> String {
+        self.summary_plays(self.alarm.plays())
+    }
+
+    /// The same, saying `plays` for what it plays.
+    fn summary_plays(&self, plays: String) -> String {
         let a = &self.alarm;
-        let (time, days, plays) = (a.time_words(), a.days().words(), a.plays());
+        let (time, days) = (a.time_words(), a.days().words());
         match (a.volume_percent(), self.room.as_deref()) {
             (None, None) => msg!("alarm-summary", time = time, days = days, plays = plays),
             (Some(v), None) => msg!("alarm-summary-volume", time = time, days = days, plays = plays, level = (v as i64)),
@@ -72,14 +79,70 @@ pub fn list(ac: &dyn AlarmClock, me: &Player) -> R<Listing> {
     Ok(Listing { rows, unreadable: found.unreadable })
 }
 
-/// Make an alarm in this room that plays the Sonos chime, and say what was made.
-pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8) -> R<String> {
+/// Find the favourite that was typed (its number or its name), before anything is made. It is looked up on the
+/// speaker now, so one that was removed is said so here. The speaker's description of it stays in the
+/// returned program, in memory.
+pub fn resolve(sp: &dyn Speaker, query: &str) -> R<Program> {
+    // what was typed is said back in the answer, so it is cleaned of control characters there
+    let list = favourites::favourites(sp)?;
+    Ok(Program::from_entry(library::pick(&list, "favourite", query).map_err(|e| clean_text(&e))?))
+}
+
+/// The favourite at `index` in `list`, for a window that showed the list and was asked for one by its place in it.
+/// `title` is the name the window showed: when the list has changed since and the place no longer holds it,
+/// nothing is picked and the answer says to pick again. Two favourites with the same name, or one named "2", are no problem.
+pub fn program_at(list: &[Entry], index: usize, title: &str) -> R<Program> {
+    match list.get(index) {
+        Some(e) if e.title == title => Ok(Program::from_entry(e)),
+        _ => Err(msg!("alarm-favourite-changed").into()),
+    }
+}
+
+/// What the window's pick becomes after the favourites it shows were read again. `pick` is a place in `old` (None is the
+/// chime). A list that did not change keeps it. Otherwise the pick is found again by its title, and only when that title is
+/// there exactly once: a favourite that is gone, or whose name now appears twice, or a place that was never in `old`, is an
+/// error that says to pick again. The chime is never the answer for a pick that was lost.
+pub fn keep_pick(old: &[String], pick: Option<usize>, new: &[String]) -> Result<Option<usize>, String> {
+    let Some(place) = pick else { return Ok(None) };
+    let lost = || msg!("alarm-favourite-changed");
+    let title = old.get(place).ok_or_else(lost)?;
+    if old == new {
+        return Ok(Some(place));
+    }
+    let mut found = new.iter().enumerate().filter(|(_, t)| *t == title).map(|(i, _)| i);
+    match (found.next(), found.next()) {
+        (Some(i), None) => Ok(Some(i)),
+        _ => Err(lost()),
+    }
+}
+
+/// What the window sends when "add" is pressed: the place and title of the pick, or nothing for the chime. A place the
+/// list doesn't have is an error that says to pick again, never the chime.
+pub fn pick_to_add(shown: &[String], pick: Option<usize>) -> Result<Option<(usize, String)>, String> {
+    match pick {
+        None => Ok(None),
+        Some(i) => shown.get(i).map(|t| Some((i, t.clone()))).ok_or_else(|| msg!("alarm-favourite-changed")),
+    }
+}
+
+/// Make an alarm in this room that plays `program` (the Sonos chime when there is none), and say what was made.
+/// The name of the music is said, never its description.
+pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>) -> R<String> {
     let mut alarm = Alarm::new(time, days, &me.uuid, volume);
+    if let Some(p) = program {
+        alarm = alarm.with_program(p);
+    }
     alarm.id = ac.create(&alarm).map_err(|e| next_step(e))?;
     let row = Row { alarm, room: Some(clean_text(&me.room)) };
+    let plays = match program {
+        Some(p) if !p.title.is_empty() => p.title.clone(),
+        Some(_) => msg!("alarm-plays-chosen"),
+        None => row.alarm.plays(),
+    };
+    let summary = row.summary_plays(plays);
     let mut said = vec![match row.alarm.id.as_str() {
-        "" => msg!("alarm-added-no-id", summary = row.summary()),
-        id => msg!("alarm-added", id = id, summary = row.summary()),
+        "" => msg!("alarm-added-no-id", summary = summary),
+        id => msg!("alarm-added", id = id, summary = summary),
     }];
     said.push(msg!("alarm-stop-hint"));
     if *days == Recurrence::Once {
@@ -127,6 +190,7 @@ mod tests {
     use super::*;
     use crate::app::fakes::FakeSpeaker;
     use crate::app::ports::Speaker;
+    use crate::domain::library::Kind;
 
     fn at(h: u8, m: u8) -> TimeOfDay {
         TimeOfDay { hour: h, minute: m }
@@ -145,7 +209,7 @@ mod tests {
     #[test]
     fn an_added_alarm_is_in_this_room_and_plays_the_chime() {
         let sp = FakeSpeaker::new();
-        let said = add(&sp, sp.player(), at(7, 30), &Recurrence::Weekdays, 20).unwrap();
+        let said = add(&sp, sp.player(), at(7, 30), &Recurrence::Weekdays, 20, None).unwrap();
         assert_eq!(said, "added alarm 1: 07:30, Mon to Fri, the Sonos chime at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
         let l = list(&sp, sp.player()).unwrap();
         assert_eq!(l.rows.len(), 1);
@@ -157,10 +221,132 @@ mod tests {
         assert_eq!(l.rows[0].summary(), "07:30, Mon to Fri, the Sonos chime at volume 20");
     }
 
+    const TOKEN: &str = "SA_RINCON9999_X_#Svc9999-0-Token";
+
+    /// A favourite as the speaker lists it. Its description carries a made-up service descriptor.
+    fn favourite(n: usize, title: &str, kind: Kind) -> Entry {
+        Entry {
+            id: format!("FV:2/{n}"),
+            title: title.into(),
+            uri: format!("x-sonosapi-stream:s{n}?sid=254&flags=8224&sn=0"),
+            meta: format!("<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><item id=\"R:{n}\"><dc:title>{title}</dc:title><desc id=\"cdudn\">{TOKEN}</desc></item></DIDL-Lite>"),
+            kind,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_alarm_with_a_favourite_hands_the_speaker_its_own_address_and_description_untouched() {
+        let sp = FakeSpeaker::new();
+        let fav = favourite(3, "Morning radio", Kind::Radio);
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio), fav.clone()]);
+        let p = resolve(&sp, "morning").unwrap();
+        let said = add(&sp, sp.player(), at(7, 30), &Recurrence::Weekdays, 20, Some(&p)).unwrap();
+        assert_eq!(said, "added alarm 1: 07:30, Mon to Fri, Morning radio at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
+        let made = &sp.stored_alarms()[0];
+        assert_eq!((made.program_uri.as_str(), made.program_meta.as_str()), (fav.uri.as_str(), fav.meta.as_str()), "byte for byte");
+        assert_eq!((made.recurrence.as_str(), made.play_mode.as_str(), made.include_linked.as_str()), ("WEEKDAYS", "NORMAL", "0"));
+        // what the list says is the name and nothing else
+        let l = list(&sp, sp.player()).unwrap();
+        assert_eq!(l.rows[0].summary(), "07:30, Mon to Fri, Morning radio at volume 20");
+        for text in [said, l.rows[0].summary(), format!("{made:?}"), format!("{p:?}")] {
+            assert!(!text.contains(TOKEN) && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_favourite_picked_by_number_or_name_is_that_favourite() {
+        let sp = FakeSpeaker::new();
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio), favourite(2, "Rock", Kind::Radio)]);
+        let uri_of = |p: &Program| Alarm::new(at(7, 0), &Recurrence::Once, "R", 20).with_program(p).program_uri;
+        assert_eq!(uri_of(&resolve(&sp, "2").unwrap()), favourite(2, "Rock", Kind::Radio).uri);
+        assert_eq!(uri_of(&resolve(&sp, " rock ").unwrap()), favourite(2, "Rock", Kind::Radio).uri);
+    }
+
+    #[test]
+    fn the_window_picks_by_place_so_a_title_that_is_a_number_or_a_twin_is_the_right_one() {
+        let (a, b, c) = (favourite(1, "2", Kind::Radio), favourite(2, "Jazz", Kind::Radio), favourite(3, "Jazz", Kind::Radio));
+        let list = vec![a.clone(), b.clone(), c.clone()];
+        let uri_of = |p: Program| Alarm::new(at(7, 0), &Recurrence::Once, "R", 20).with_program(&p).program_uri;
+        assert_eq!(uri_of(program_at(&list, 0, "2").unwrap()), a.uri, "a favourite called 2 is not the second one");
+        assert_eq!(uri_of(program_at(&list, 1, "Jazz").unwrap()), b.uri);
+        assert_eq!(uri_of(program_at(&list, 2, "Jazz").unwrap()), c.uri, "the twin is reachable");
+        // by name the twins are refused, by place they are not
+        let sp = FakeSpeaker::new();
+        sp.put_library(favourites::FAVOURITES, list.clone());
+        assert!(resolve(&sp, "Jazz").unwrap_err().to_string().contains("More than one favourite matches"));
+        assert_eq!(uri_of(resolve(&sp, "2").unwrap()), b.uri, "typed, 2 is the second place");
+    }
+
+    fn names(n: &[&str]) -> Vec<String> {
+        n.iter().map(|s| s.to_string()).collect()
+    }
+    const CHANGED: &str = "The favourites changed on the speaker. Pick the favourite again, then add the alarm.";
+
+    #[test]
+    fn a_pick_is_found_again_when_the_list_changes_and_never_becomes_the_chime() {
+        let old = names(&["Jazz", "Rock", "Pop"]);
+        assert_eq!(keep_pick(&old, None, &names(&["x"])), Ok(None), "the chime stays the chime");
+        assert_eq!(keep_pick(&old, Some(1), &old), Ok(Some(1)), "nothing changed");
+        assert_eq!(keep_pick(&old, Some(1), &names(&["New", "Jazz", "Rock", "Pop"])), Ok(Some(2)), "it moved one place");
+        assert_eq!(keep_pick(&old, Some(1), &names(&["Jazz", "Pop"])), Err(CHANGED.to_string()), "Rock was removed");
+        assert_eq!(keep_pick(&old, Some(0), &names(&["Pop", "Rock"])), Err(CHANGED.to_string()), "Jazz is gone");
+        assert_eq!(keep_pick(&old, Some(1), &names(&["Rock", "Jazz", "Rock"])), Err(CHANGED.to_string()), "a second Rock appeared: which one was meant?");
+        assert_eq!(keep_pick(&old, Some(3), &old), Err(CHANGED.to_string()), "a place the list never had");
+        assert_eq!(keep_pick(&old, Some(1), &[]), Err(CHANGED.to_string()), "the list is empty now");
+        // twins that were there all along and did not change keep their place; once the list changes they are asked again
+        let twins = names(&["Jazz", "Jazz"]);
+        assert_eq!(keep_pick(&twins, Some(1), &twins), Ok(Some(1)));
+        assert_eq!(keep_pick(&twins, Some(1), &names(&["Jazz", "Jazz", "Rock"])), Err(CHANGED.to_string()));
+    }
+
+    #[test]
+    fn an_add_with_a_place_the_list_does_not_have_is_an_error_not_the_chime() {
+        let shown = names(&["Jazz", "Rock"]);
+        assert_eq!(pick_to_add(&shown, None), Ok(None));
+        assert_eq!(pick_to_add(&shown, Some(1)), Ok(Some((1, "Rock".to_string()))));
+        assert_eq!(pick_to_add(&shown, Some(2)), Err(CHANGED.to_string()));
+        assert_eq!(pick_to_add(&[], Some(0)), Err(CHANGED.to_string()));
+    }
+
+    #[test]
+    fn a_list_that_changed_since_the_window_showed_it_picks_nothing_and_says_so() {
+        let list = vec![favourite(1, "Jazz", Kind::Radio), favourite(2, "Rock", Kind::Radio)];
+        for (index, title) in [(1, "Jazz"), (5, "Rock"), (0, "Rock\x1b[2J"), (0, "")] {
+            let e = program_at(&list, index, title).unwrap_err().to_string();
+            assert_eq!(e, "The favourites changed on the speaker. Pick the favourite again, then add the alarm.", "{index} {title:?}");
+        }
+        assert!(program_at(&[], 0, "Jazz").is_err());
+    }
+
+    #[test]
+    fn a_favourite_that_is_gone_says_so_and_makes_no_alarm() {
+        let sp = FakeSpeaker::new();
+        let none = resolve(&sp, "Jazz").unwrap_err().to_string();
+        assert_eq!(none, "There are no Sonos favourites yet. Add one in the Sonos app, then try again.");
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio), favourite(2, "Jazz Classics", Kind::Radio)]);
+        let gone = resolve(&sp, "Blues\x1b[2J").unwrap_err().to_string();
+        assert!(gone.starts_with("No favourite is called ") && gone.ends_with("Run sonostune favourites to see the list."), "{gone}");
+        assert!(!gone.contains('\x1b'));
+        assert!(resolve(&sp, "ja").unwrap_err().to_string().contains("More than one favourite matches"), "two match and none is exact");
+        assert!(resolve(&sp, "9").unwrap_err().to_string().starts_with("There is no favourite number 9."));
+        assert!(sp.stored_alarms().is_empty() && sp.alarm_calls().is_empty());
+    }
+
+    #[test]
+    fn a_speaker_that_says_no_to_an_alarm_with_music_keeps_its_alarms() {
+        let sp = FakeSpeaker::new();
+        sp.put_library(favourites::FAVOURITES, vec![favourite(1, "Jazz", Kind::Radio)]);
+        let p = resolve(&sp, "Jazz").unwrap();
+        sp.refuse_alarm_changes(true);
+        assert_eq!(add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20, Some(&p)).unwrap_err().to_string(), cant_change());
+        assert!(sp.stored_alarms().is_empty());
+    }
+
     #[test]
     fn a_one_off_alarm_says_it_rings_once() {
         let sp = FakeSpeaker::new();
-        let said = add(&sp, sp.player(), at(6, 0), &Recurrence::Once, 20).unwrap();
+        let said = add(&sp, sp.player(), at(6, 0), &Recurrence::Once, 20, None).unwrap();
         assert!(said.contains("Once") && said.contains("up to an hour") && said.ends_with("It rings once. Add --days daily or --days mon,wed to repeat it."), "{said}");
     }
 
@@ -254,7 +440,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         sp.put_alarm(other("14", "07:00:00", "RINCON_FAKE01400"));
         sp.refuse_alarm_changes(true);
-        assert_eq!(add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20).unwrap_err().to_string(), cant_change());
+        assert_eq!(add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20, None).unwrap_err().to_string(), cant_change());
         assert_eq!(set_enabled(&sp, "14", false).unwrap_err().to_string(), cant_change());
         assert_eq!(remove(&sp, "14").unwrap_err().to_string(), cant_change());
         sp.refuse_alarm_changes(false);
@@ -274,7 +460,7 @@ mod tests {
         sp.cut_alarms(true);
         for e in [
             list(&sp, sp.player()).unwrap_err(),
-            add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20).unwrap_err(),
+            add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20, None).unwrap_err(),
             set_enabled(&sp, "14", false).unwrap_err(),
             remove(&sp, "14").unwrap_err(),
         ] {
@@ -286,7 +472,7 @@ mod tests {
     #[test]
     fn the_room_name_is_cleaned() {
         let sp = FakeSpeaker::with_room("Kit\x1b[2Jchen");
-        let said = add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20).unwrap();
+        let said = add(&sp, sp.player(), at(7, 0), &Recurrence::Daily, 20, None).unwrap();
         assert!(said.contains("in Kit[2Jchen. It is on."), "{said}");
     }
 }

@@ -190,6 +190,29 @@ mod tests {
         assert!(!sent.contains("<DIDL-Lite"), "no raw markup in the request");
     }
 
+    /// What the Sonos app writes for an alarm on a radio favourite (made-up ids). A new alarm of ours
+    /// must carry the same program and the same fields, in the same order.
+    #[test]
+    fn an_alarm_on_a_favourite_is_written_like_the_one_the_sonos_app_makes() {
+        use crate::domain::alarm::{Program, Recurrence, TimeOfDay};
+        use crate::domain::library::Entry;
+        let meta = r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="R:0/0/7" parentID="R:0/0" restricted="true"><dc:title>Morning &amp; Co</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_X_#Svc65031-0-Token</desc></item></DIDL-Lite>"#;
+        let uri = "x-sonosapi-stream:s1234?sid=254&flags=8224&sn=0";
+        let app = format!(
+            r#"<Alarm ID="9" StartTime="07:30:00" Duration="01:00:00" Recurrence="WEEKDAYS" Enabled="1" RoomUUID="RINCON_FAKE01400" ProgramURI="{}" ProgramMetaData="{}" PlayMode="NORMAL" Volume="20" IncludeLinkedZones="0"/>"#,
+            escape(uri),
+            escape(meta)
+        );
+        let app = parse_list(&reply(&format!("<Alarms>{app}</Alarms>"))).unwrap().alarms.remove(0);
+        let entry = Entry { title: "Morning & Co".into(), uri: uri.into(), meta: meta.into(), ..Default::default() };
+        let ours = Alarm::new(TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Weekdays, "RINCON_FAKE01400", 20).with_program(&Program::from_entry(&entry));
+        let (sent_app, sent_ours) = (args(&app), args(&Alarm { id: String::new(), ..ours.clone() }));
+        assert_eq!(sent_app.replacen("<ID>9</ID>", "", 1), sent_ours, "every field, and the program byte for byte");
+        assert_eq!(ours.plays(), "Morning & Co");
+        // the settings folder and the screen get the name only
+        assert!(!format!("{ours:?}").contains("Svc65031") && !ours.plays().contains("Svc65031"));
+    }
+
     #[test]
     fn an_empty_list_or_empty_text_is_no_alarms() {
         for r in [reply("<Alarms></Alarms>"), reply(""), "<CurrentAlarmList></CurrentAlarmList>".into()] {
