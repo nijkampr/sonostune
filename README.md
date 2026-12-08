@@ -165,10 +165,10 @@ sonostune volume 20 --level-all   every room of the group at 20
 sonostune bass -2             -10 to 10, the same for treble and height
 sonostune sub 4               -15 to 15, the same for surround
 sonostune surrounds off      on or off: the surround speakers
-sonostune music-mode full     ambient or full: how the surround speakers play music
+sonostune music-mode full     ambient or full: how loud the surround speakers play music (the window calls it "music at the back")
 sonostune music-surround -3   -15 to 15: the surround level for music (`surround` is the level for TV)
-sonostune delay 2             0 to 5: TV delay, also called dialog sync (needs a soundbar)
-sonostune crossover 80        50 to 110 Hz: where the sub takes over (a Sonos Amp only)
+sonostune delay 2             0 to 5 (Sonos gives no unit): holds the sound back so it lines up with the picture, also called dialog sync (needs a soundbar)
+sonostune crossover 80        50 to 110 Hz: sounds below this pitch go to the sub (a Sonos Amp only)
 sonostune loudness on         on or off, the same for night, light and lock
 sonostune speech high         off, low, med, high or max
 sonostune trueplay off        switch Trueplay off and on to hear what it does

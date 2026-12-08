@@ -151,6 +151,12 @@ impl Setting {
         }
     }
 
+    /// A setting only some speakers have, believed only when the speaker gave a value inside the range.
+    /// Without a read of the speaker it is never written.
+    pub fn is_extra(self) -> bool {
+        matches!(self, Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround | Setting::AudioDelay | Setting::Crossover)
+    }
+
     /// Is `n` a number this setting can really have? A speaker may answer a call and still say something else.
     pub fn in_range(self, n: i64) -> bool {
         match self.kind() {
@@ -459,10 +465,10 @@ mod tests {
 
     #[test]
     fn describe_reads_like_a_desk() {
-        assert_eq!(Setting::MusicSurround.describe(Value::Level(-3)), "music surround -> -3");
-        assert_eq!(Setting::AudioDelay.describe(Value::Level(2)), "TV audio delay -> 2", "a delay has no plus sign");
+        assert_eq!(Setting::MusicSurround.describe(Value::Level(-3)), "music surround level -> -3");
+        assert_eq!(Setting::AudioDelay.describe(Value::Level(2)), "TV delay -> 2", "a delay has no plus sign");
         assert_eq!(Setting::Crossover.describe(Value::Level(80)), "sub crossover (Hz) -> 80");
-        assert_eq!(Setting::MusicMode.describe(Value::MusicMode(MusicMode::Full)), "surround for music -> full");
+        assert_eq!(Setting::MusicMode.describe(Value::MusicMode(MusicMode::Full)), "music at the back -> full");
         assert_eq!(Setting::SurroundsOn.describe(Value::On(false)), "surround speakers -> off");
         assert_eq!(Setting::Sub.describe(Value::Level(4)), "sub -> +4");
         assert_eq!(Setting::Bass.describe(Value::Level(-2)), "bass -> -2");

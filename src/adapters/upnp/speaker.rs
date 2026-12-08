@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::discovery::{coordinator_of, group_mates, rooms_in, satellites, topology};
-use super::http::{get, soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, GROUP_RENDER, RENDER};
+use super::http::{get_within, soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, GROUP_RENDER, RENDER};
 use super::library;
 use super::queue;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
@@ -30,8 +30,20 @@ pub struct UpnpSpeaker {
     /// Whether the speaker has a line-in: asked once, the answer does not change.
     line_in: Mutex<Option<bool>>,
     /// Whether this is a Sonos Amp (the only one with a crossover setting): asked once, the answer does not change.
-    amp: Mutex<Option<bool>>,
+    amp: Mutex<AmpKnown>,
 }
+
+/// What we know about the speaker being a Sonos Amp.
+#[derive(Clone, Copy)]
+enum AmpKnown {
+    Unknown,
+    Is(bool),
+    /// The description could not be fetched at this moment: not asked again until `AMP_RETRY` has passed.
+    Failed(Instant),
+}
+
+/// How long a failed look at the description is left alone, so a stalled speaker is not asked on every read.
+const AMP_RETRY: Duration = Duration::from_secs(60);
 
 /// What we take from the room layout: the satellites and the other rooms in
 /// the group (None for each when the layout doesn't list this speaker).
@@ -63,7 +75,7 @@ pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)>
 
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), amp: Mutex::new(None) }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), amp: Mutex::new(AmpKnown::Unknown) }
     }
 
     /// The room layout, from the cache when it's recent.
@@ -99,19 +111,25 @@ impl UpnpSpeaker {
     }
 
     /// Is this a Sonos Amp? The model name in the description says so. A speaker that can't be asked right now
-    /// is not one for now (the crossover stays hidden) and is asked again next time.
+    /// is not one for now (the crossover stays hidden). The failure is remembered for a minute, and the question
+    /// has a short time limit, so a stalled speaker does not slow down every read.
     fn is_amp(&self) -> bool {
         let mut known = self.amp.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(k) = *known {
-            return k;
+        match *known {
+            AmpKnown::Is(k) => return k,
+            AmpKnown::Failed(at) if at.elapsed() < AMP_RETRY => return false,
+            _ => {}
         }
-        match get(&self.player.address, "/xml/device_description.xml", Duration::from_millis(1500)) {
+        match get_within(&self.player.address, "/xml/device_description.xml", Duration::from_millis(1000), Duration::from_secs(2)) {
             Ok(body) => {
                 let amp = tag(&body, "modelName").is_some_and(|m| m.trim().to_lowercase().ends_with("sonos amp"));
-                *known = Some(amp);
+                *known = AmpKnown::Is(amp);
                 amp
             }
-            Err(_) => false,
+            Err(_) => {
+                *known = AmpKnown::Failed(Instant::now());
+                false
+            }
         }
     }
 

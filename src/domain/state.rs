@@ -82,7 +82,7 @@ pub struct State {
 impl State {
     /// Does this speaker have what `s` needs?
     pub fn supports(&self, s: Setting) -> bool {
-        self.has_hardware(s) && (!Self::read_per_speaker(s) || self.value(s).is_some())
+        self.has_hardware(s) && (!s.is_extra() || self.value(s).is_some())
     }
 
     fn has_hardware(&self, s: Setting) -> bool {
@@ -95,11 +95,6 @@ impl State {
             Needs::Amp => self.crossover.is_some(),
             Needs::Tuning => self.trueplay != Trueplay::NotTuned,
         }
-    }
-
-    /// The settings that only count when the speaker told us a value inside the range.
-    fn read_per_speaker(s: Setting) -> bool {
-        matches!(s, Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround | Setting::AudioDelay | Setting::Crossover)
     }
 
     /// Why `s` can't be changed on this speaker, if it can't.

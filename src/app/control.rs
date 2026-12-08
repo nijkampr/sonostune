@@ -64,7 +64,8 @@ pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Strin
         }
         Err(_) => {
             keep_undo(store, room, None);
-            sound
+            // without a read we don't know what this speaker has: only what every speaker has is written
+            sound.into_iter().filter(|(s, _)| !s.is_extra()).collect()
         }
     };
     let failed = write_all(sp, &sound);
@@ -235,6 +236,23 @@ mod tests {
         apply_profile(&sp, &store, "all in").unwrap();
         let st = sp.state();
         assert_eq!((st.surrounds_on, st.music_surround, st.crossover), (Some(false), Some(5), Some(60)));
+    }
+
+    #[test]
+    fn a_profile_applied_without_a_read_leaves_the_extras_alone() {
+        let store = MemStore::default();
+        let amp = FakeSpeaker::new().amp();
+        change_text(&amp, &store, "musicsurround", "5", false).unwrap();
+        change_text(&amp, &store, "crossover", "60", false).unwrap();
+        change_text(&amp, &store, "bass", "3", false).unwrap();
+        save_profile(&amp, &store, "all in").unwrap();
+        let bar = FakeSpeaker::new().without_surrounds_or_sub();
+        bar.edit(|s| s.bass = 0);
+        bar.fail_reads(true);
+        apply_profile(&bar, &store, "all in").unwrap();
+        bar.fail_reads(false);
+        assert_eq!(bar.state().bass, 3, "what every speaker has is still written");
+        assert!(!bar.writes().iter().any(|s| s.is_extra()), "{:?}", bar.writes());
     }
 
     #[test]

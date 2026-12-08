@@ -217,9 +217,12 @@ window-setting-bass = xx: bass
 window-setting-treble = xx: treble
 window-setting-surround = xx: surround
 window-setting-height = xx: height
-window-setting-music-surround = xx: music surround
+window-setting-music-surround = xx: music surround level
 window-setting-delay = xx: TV delay
 window-setting-crossover = xx: crossover Hz
+# Hover help for two of the sliders.
+window-setting-crossover-tip = xx: Sounds below this pitch go to the sub.
+window-setting-delay-tip = xx: Holds the sound back so it lines up with the picture. 0 is no delay and 5 is the most.
 window-section-modes = xx: modes
 window-mode-loudness = xx: loudness
 window-mode-loudness-tip = xx: Fuller bass and treble at low volume.
@@ -231,7 +234,7 @@ window-mode-speech = xx: speech
 window-mode-speech-tip = xx: Makes voices easier to follow.
 window-mode-surrounds = xx: surrounds
 window-mode-surrounds-tip = xx: Switch the surround speakers on or off.
-window-mode-music = xx: music surround
+window-mode-music = xx: music at the back
 window-mode-music-tip = xx: Ambient keeps the surround speakers quiet and at the back while music plays. Full plays music from them as loudly as from the front.
 # The two ways the surround speakers play music.
 window-music-ambient = xx: ambient
@@ -735,9 +738,9 @@ setting-name = { $setting ->
     [lock] xx: touch lock
     [trueplay] xx: trueplay
     [surrounds] xx: surround speakers
-    [musicmode] xx: surround for music
-    [musicsurround] xx: music surround
-    [delay] xx: TV audio delay
+    [musicmode] xx: music at the back
+    [musicsurround] xx: music surround level
+    [delay] xx: TV delay
     [crossover] xx: sub crossover (Hz)
    *[tvvol] xx: fixed TV volume
   }
@@ -747,7 +750,7 @@ setting-switch-bad = xx: { $name } is on or off, got '{ $raw }'
 # off, low, med, high and max are words the person types: keep them.
 setting-speech-bad = xx: speech enhancement is off | low | med | high | max, got '{ $raw }'
 # ambient and full are words the person types: keep them.
-setting-mode-bad = xx: surround for music is ambient or full, got '{ $raw }'
+setting-mode-bad = xx: music at the back is ambient or full, got '{ $raw }'
 setting-tvvolume-bad = xx: fixed TV volume wants a number from 0 to 100, or off, got '{ $raw }'
 # A one-line report of a change, for example "sub -> +4". { $name } is the name of a setting and { $value } its new value.
 setting-describe = xx: { $name } -> { $value }
@@ -755,7 +758,7 @@ setting-needs-sub = xx: this speaker has no sub connected
 setting-needs-surrounds = xx: this speaker has no surround speakers connected
 setting-needs-height = xx: this speaker has no height (up-firing) speakers
 setting-needs-tv = xx: this speaker has no TV input
-setting-needs-amp = xx: only a Sonos Amp has this setting, and this speaker did not show one
+setting-needs-amp = xx: Only a Sonos Amp has this setting.
 # { $name } is the name of a setting.
 setting-not-said = xx: this speaker did not give a usable value for { $name }. Try again in a moment, or use the Sonos app.
 setting-not-tuned = xx: This room has no Trueplay tuning yet. Tune it in the Sonos app first (Settings > System > the room > Trueplay). Trueplay tuning needs an iPhone or iPad.
@@ -2423,9 +2426,9 @@ cli-undo-hint = xx: { $said }   ({ $command } puts it back)
 # A short label on the left of the lines of the status and now screens. { $name } is a key the program picks: volume, bass, treble, sub, surround, height, surrounds, music-mode, music-surround, delay, crossover, loudness, night, speech, light, lock, trueplay, tv-input, playing, source, title, artist, album, time, state, controls or art. Keep the keys and translate only the text after them. Keep each label under 10 characters if you can.
 cli-label = { $name ->
     [surrounds] xx: surrounds
-    [music-mode] xx: music
-    [music-surround] xx: music lvl
-    [delay] xx: tv delay
+    [music-mode] xx: music at back
+    [music-surround] xx: music level
+    [delay] xx: TV delay
     [crossover] xx: crossover
     [volume] xx: volume
     [bass] xx: bass

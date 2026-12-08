@@ -366,10 +366,15 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
         // which unit answers can be changed: a test can ask the sub (or any other unit of the room) instead of the main one
         let (udn, model) = {
-            let s = store.lock().unwrap();
+            let mut s = store.lock().unwrap();
+            // a test that sets "DescGets" to 0 gets the number of times the description was asked for
+            if let Some(n) = s.get("DescGets").and_then(|n| n.parse::<u32>().ok()) {
+                s.insert("DescGets".into(), (n + 1).to_string());
+            }
             (s.get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into()), s.get("Model").cloned().unwrap_or_else(|| "Made Up Bar".into()))
         };
-        (200, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
+        let broken = store.lock().unwrap().contains_key("DescFail");
+        (if broken { 500 } else { 200 }, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -821,7 +826,7 @@ fn a_speaker_that_answers_with_a_number_out_of_range_does_not_get_the_control() 
     assert_eq!(s.surrounds_on, Some(true), "the others still show");
     assert!(!s.supports(sonostune::domain::Setting::AudioDelay));
     let e = control::change_text(&f.speaker(), &*store("out-of-range"), "delay", "2", true).unwrap_err().to_string();
-    assert!(e.contains("TV audio delay") && e.contains("Try again"), "{e}");
+    assert!(e.contains("TV delay") && e.contains("Try again"), "{e}");
     assert_eq!(f.get("AudioDelay"), "9", "nothing written");
 }
 
@@ -847,6 +852,31 @@ fn the_crossover_is_only_for_a_sonos_amp_that_says_a_value_in_range() {
     let bare = Fake::start();
     bare.set("Model", "Sonos Amp");
     assert_eq!(bare.speaker().read().unwrap().crossover, None);
+}
+
+#[test]
+fn a_description_that_fails_is_not_asked_for_again_on_every_read() {
+    let f = Fake::start();
+    f.set("Model", "Sonos Amp");
+    f.set("SubCrossover", "80");
+    let sp = f.speaker();
+    f.set("DescGets", "0");
+    f.set("DescFail", "1");
+    for _ in 0..3 {
+        let s = sp.read().expect("a description that fails does not fail the read");
+        assert_eq!(s.crossover, None, "not known to be an Amp, so no crossover");
+    }
+    assert_eq!(f.get("DescGets"), "1", "one try, then left alone for the window");
+    // a speaker that answers is asked once and the answer is kept for good
+    let ok = Fake::start();
+    ok.set("Model", "Sonos Amp");
+    ok.set("SubCrossover", "80");
+    let sp = ok.speaker();
+    ok.set("DescGets", "0");
+    for _ in 0..3 {
+        assert_eq!(sp.read().unwrap().crossover, Some(80));
+    }
+    assert_eq!(ok.get("DescGets"), "1");
 }
 
 #[test]

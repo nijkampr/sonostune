@@ -1579,7 +1579,10 @@ impl Session {
                 }
                 let Kind::Level { min, max } = s.kind() else { continue };
                 let Some(val) = m.level_mut(s) else { continue };
-                ui.label(mono_sized(setting_label(s), 11.5).color(PAPER));
+                let label = ui.label(mono_sized(setting_label(s), 11.5).color(PAPER));
+                if let Some(tip) = setting_tip(s) {
+                    label.on_hover_text(tip);
+                }
                 let r = ui.add(egui::Slider::new(val, min..=max).show_value(false));
                 let shown = if min < 0 { signed(*val) } else { val.to_string() };
                 ui.label(mono_sized(shown, 13.0).color(if *val == 0 { MUTED } else { PAPER }));
@@ -2095,6 +2098,15 @@ fn setting_label(s: Setting) -> String {
     }
 }
 
+/// Hover help for the sliders that need a word of explanation.
+fn setting_tip(s: Setting) -> Option<String> {
+    match s {
+        Setting::Crossover => Some(msg!("window-setting-crossover-tip")),
+        Setting::AudioDelay => Some(msg!("window-setting-delay-tip")),
+        _ => None,
+    }
+}
+
 /// One way the surround speakers play music.
 fn music_mode_label(m: MusicMode) -> String {
     match m {
@@ -2280,9 +2292,13 @@ mod tests {
             for (s, word) in [(Setting::Sub, "sub"), (Setting::Bass, "bass"), (Setting::Treble, "treble"), (Setting::Surround, "surround"), (Setting::Height, "height")] {
                 assert_eq!(setting_label(s), format!("xx: {word}"));
             }
-            for (s, word) in [(Setting::MusicSurround, "music surround"), (Setting::AudioDelay, "TV delay"), (Setting::Crossover, "crossover Hz")] {
+            for (s, word) in [(Setting::MusicSurround, "music surround level"), (Setting::AudioDelay, "TV delay"), (Setting::Crossover, "crossover Hz")] {
                 assert_eq!(setting_label(s), format!("xx: {word}"));
             }
+            assert_eq!(setting_tip(Setting::Crossover).unwrap(), "xx: Sounds below this pitch go to the sub.");
+            assert!(setting_tip(Setting::AudioDelay).unwrap().starts_with("xx: Holds the sound back"));
+            assert_eq!(setting_tip(Setting::Sub), None);
+            assert_eq!(msg!("window-mode-music"), "xx: music at the back");
             assert_eq!(music_mode_label(MusicMode::Ambient), "xx: ambient");
             assert_eq!(music_mode_label(MusicMode::Full), "xx: full");
             let speech: Vec<String> = Sp::ALL.iter().map(|s| speech_label(*s)).collect();

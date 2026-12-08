@@ -155,9 +155,9 @@ enum Cmd {
         #[arg(allow_negative_numbers = true)]
         value: Option<String>,
     },
-    /// TV dialog sync: delay the sound from the TV, 0 to 5 (needs a soundbar)
+    /// TV delay (dialog sync), 0 to 5: holds the sound back so it lines up with the picture (needs a soundbar)
     Delay { value: Option<String> },
-    /// Sub crossover in Hz, 50 to 110 (a Sonos Amp only)
+    /// Sub crossover in Hz, 50 to 110: sounds below this pitch go to the sub (a Sonos Amp only)
     Crossover { value: Option<String> },
     /// Loudness: on or off
     Loudness { value: Option<String> },
@@ -2055,6 +2055,9 @@ fn status_lines(st: &State) -> Vec<(String, String)> {
 }
 
 fn show_status(p: &Player, st: &State, paint: &Paint) {
+    let lines = status_lines(st);
+    // the labels line up, and a longer one (in another language too) moves the values rather than running into them
+    let width = lines.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(0).max(9);
     println!();
     println!("  {}  {}", paint.bold(&p.room), paint.dim(&p.address));
     if st.caps.tv {
@@ -2065,10 +2068,10 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
             Family::Silent => ("2", "QUIET"),
             Family::Other => ("37", "OTHER"),
         };
-        println!("  {:9} {}  {}", msg!("cli-label", name = "tv-input"), paint.c(code, &format!("{label:<6}")), st.format.name());
+        println!("  {:width$} {}  {}", msg!("cli-label", name = "tv-input"), paint.c(code, &format!("{label:<6}")), st.format.name());
     }
-    for (name, val) in status_lines(st) {
-        println!("  {name:9} {val}");
+    for (name, val) in lines {
+        println!("  {name:width$} {val}");
     }
     if !st.transport.is_empty() {
         let nothing = msg!("cli-nothing");
@@ -2381,15 +2384,15 @@ mod tests {
         let names = |st: &State| status_lines(st).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
         let bar = FakeSpeaker::new().read().unwrap();
         let n = names(&bar);
-        assert!(["surrounds", "music", "music lvl", "tv delay"].iter().all(|l| n.iter().any(|x| x == l)), "{n:?}");
+        assert!(["surrounds", "music at back", "music level", "TV delay"].iter().all(|l| n.iter().any(|x| x == l)), "{n:?}");
         assert!(!n.iter().any(|x| x == "crossover"), "a bar has no crossover");
         let amp = FakeSpeaker::new().amp().read().unwrap();
         let line = status_lines(&amp).into_iter().find(|(n, _)| n == "crossover").unwrap();
         assert_eq!(line.1, "80 Hz");
         let plain = FakeSpeaker::new().without_surrounds_or_sub().read().unwrap();
         let n = names(&plain);
-        assert!(!n.iter().any(|x| matches!(x.as_str(), "surrounds" | "music" | "music lvl" | "crossover")), "{n:?}");
-        assert!(n.iter().any(|x| x == "tv delay"));
+        assert!(!n.iter().any(|x| matches!(x.as_str(), "surrounds" | "music at back" | "music level" | "crossover")), "{n:?}");
+        assert!(n.iter().any(|x| x == "TV delay"));
     }
 
     #[test]
