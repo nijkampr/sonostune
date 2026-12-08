@@ -168,19 +168,20 @@ else
   done
 fi
 if [ "$swiped" = no ]; then
-  # Swiping the card makes the system remove the app's task (the same call as "cmd activity remove-task"), which
+  # Swiping the card makes the system remove the app's task (the same thing as "am stack remove" on its stack), which
   # finishes its activities and destroys them. Do that by hand if no flick landed, and say so loudly.
   echo "WARNING: the swipe never landed, used remove-task" | tee -a "$OUT/swipe.txt"
   echo "::warning title=android-e2e::the swipe never landed, used remove-task (the test passed only through the fallback)"
   id=$(task_id)
   echo "the app's task id: '$id'" | tee -a "$OUT/swipe.txt"
   [ -n "$id" ] || fail "could not find the app's task to remove"
-  out=$(adb shell cmd activity remove-task "$id" 2>&1); code=$?
-  echo "cmd activity remove-task $id: exit $code: $out" | tee -a "$OUT/swipe.txt"
-  if [ "$code" -ne 0 ]; then
-    out=$(adb shell am task remove "$id" 2>&1); code=$?
-    echo "am task remove $id: exit $code: $out" | tee -a "$OUT/swipe.txt"
-  fi
+  # this Android has no "remove-task" ("cmd activity help" lists "stack remove <STACK_ID>" only), so find the stack that holds the task
+  adb shell am stack list | tr -d '\r' > "$OUT/stack-list.txt" 2>&1
+  stack=$(awk -v t="taskId=$id:" '/^[[:space:]]*(RootTask|Stack)/ { for (i = 1; i <= NF; i++) if ($i ~ /^id=/) sid = substr($i, 4) } index($0, t) { print sid; exit }' "$OUT/stack-list.txt")
+  echo "the stack of task $id: '$stack' (am stack list is in stack-list.txt)" | tee -a "$OUT/swipe.txt"
+  [ -n "$stack" ] || fail "could not find the stack of the app's task"
+  out=$(adb shell am stack remove "$stack" 2>&1); code=$?
+  echo "am stack remove $stack: exit $code: $out" | tee -a "$OUT/swipe.txt"
   wait_destroyed 10 || { echo "on top now:"; top_activity; adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null; }
 fi
 destroyed || fail "the system did not close the window"
