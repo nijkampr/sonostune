@@ -190,9 +190,9 @@ widget toggle
 wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
 fake_said "asked Play" || fail "the fake went to playing without being sent Play"
 widget louder
-wait_for 60 "the widget's Louder reached the fake speaker" fake_said "asked SetVolume"
+wait_for 60 "the widget's Louder reached the fake speaker" fake_said "asked SetRelativeVolume"
 widget quieter
-wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetVolume' '$FAKE_LOG') -ge 2 ]"
+wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetRelativeVolume' '$FAKE_LOG') -ge 2 ]"
 echo "ok: the widget's buttons work the fake speaker"
 
 # the tile: the quick settings panel adds it, then a click is the tap. A tile may not start a service, so this is a short background call.
