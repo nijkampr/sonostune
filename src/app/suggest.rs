@@ -3,7 +3,7 @@
 
 use super::control;
 use super::ports::{CurveStore, Speaker, Store};
-use crate::domain::suggest::{judge, Suggestion, Verdict};
+use crate::domain::suggest::{age_days, judge, measure_again, Suggestion, Surface, Verdict};
 use crate::domain::{Player, State, Value};
 use crate::i18n::msg;
 use crate::R;
@@ -11,6 +11,8 @@ use crate::R;
 pub struct Suggested {
     /// When the measurement was made (seconds since 1970), as the file says.
     pub when: u64,
+    /// How many whole days ago that was. None for a file with no date (the demo).
+    pub age_days: Option<u64>,
     pub verdict: Verdict,
 }
 
@@ -18,19 +20,19 @@ pub struct Suggested {
 /// in this room counts (its unit id is in the file): one from another room says nothing about this one, and a file from
 /// before the room was kept cannot say, so neither is used. Any setting measured counts, Trueplay or another. When a
 /// newer file could not be read it refuses to use an older one, which may no longer describe the room.
-pub fn suggest_saved(store: &dyn CurveStore, st: &State, here: &Player) -> R<Suggested> {
+pub fn suggest_saved(store: &dyn CurveStore, st: &State, here: &Player, now: u64) -> R<Suggested> {
     let (found, skipped) = store.recent(1);
     if !skipped.is_empty() {
         let skips: String = skipped.iter().map(|s| format!("{s}\n")).collect();
-        return Err(msg!("suggest-skipped", skips = skips, command = "sonostune measure").into());
+        return Err(format!("{} {}", msg!("suggest-skipped", skips = skips), measure_again(Surface::Command)).into());
     }
     if found.is_empty() {
         return Err(msg!("suggest-none-saved", command = "sonostune measure").into());
     }
     let Some(curve) = store.newest_where(&|c| !c.room.is_empty() && c.room == here.uuid) else {
-        return Err(msg!("suggest-other-room", room = here.room.as_str(), command = "sonostune measure").into());
+        return Err(format!("{} {}", msg!("suggest-other-room", room = here.room.as_str()), measure_again(Surface::Command)).into());
     };
-    Ok(Suggested { when: curve.when, verdict: judge(&curve, st) })
+    Ok(Suggested { when: curve.when, age_days: (curve.when > 0).then(|| age_days(curve.when, now)), verdict: judge(&curve, st) })
 }
 
 /// Try the suggestion: the setting goes to the suggested level, and the sound from before is kept so that undo puts it
@@ -52,7 +54,7 @@ pub struct Outcome {
 
 /// The suggestion for this speaker, and with `try_now` the step itself. Asking only reads; trying keeps an undo step.
 pub fn run<S: Store + CurveStore>(sp: &dyn Speaker, store: &S, try_now: bool) -> R<Outcome> {
-    let suggested = suggest_saved(store, &sp.read()?, sp.player())?;
+    let suggested = suggest_saved(store, &sp.read()?, sp.player(), super::recover::unix_now())?;
     let tried = match (&suggested.verdict, try_now) {
         (Verdict::Try(s), true) => Some(try_it(sp, store, s)?),
         _ => None,
@@ -88,6 +90,9 @@ mod tests {
         store.save_curve(&c).unwrap();
     }
 
+    /// The day the made-up measurements were made (their `when` is small, so "now" is made to match).
+    const NOW: u64 = 5;
+
     fn here() -> crate::domain::Player {
         tuned().player().clone()
     }
@@ -107,7 +112,7 @@ mod tests {
         saved(&store, 1, 0.0, 0.5);
         saved(&store, 2, 6.0, 0.5);
         let before = sp.read().unwrap();
-        let got = suggest_saved(&store, &before, &here()).unwrap();
+        let got = suggest_saved(&store, &before, &here(), NOW).unwrap();
         assert_eq!(got.when, 2, "the newest one");
         let Verdict::Try(s) = got.verdict else { panic!("{:?}", got.verdict) };
         assert_eq!((s.setting, s.from, s.to), (Setting::Sub, 2, 0));
@@ -119,15 +124,29 @@ mod tests {
     fn a_flat_or_noisy_measurement_gives_no_suggestion() {
         let (store, sp) = (MemStore::default(), tuned());
         saved(&store, 1, 0.0, 0.5);
-        assert_eq!(suggest_saved(&store, &sp.read().unwrap(), &here()).unwrap().verdict, Verdict::Flat);
+        assert_eq!(suggest_saved(&store, &sp.read().unwrap(), &here(), NOW).unwrap().verdict, Verdict::Flat);
         saved(&store, 2, 6.0, 8.0);
-        assert_eq!(suggest_saved(&store, &sp.read().unwrap(), &here()).unwrap().verdict, Verdict::Noisy);
+        assert_eq!(suggest_saved(&store, &sp.read().unwrap(), &here(), NOW).unwrap().verdict, Verdict::Noisy);
     }
 
     #[test]
     fn without_a_saved_measurement_it_says_how_to_make_one() {
-        let e = suggest_saved(&MemStore::default(), &tuned().read().unwrap(), &here()).err().expect("none saved").to_string();
+        let e = suggest_saved(&MemStore::default(), &tuned().read().unwrap(), &here(), NOW).err().expect("none saved").to_string();
         assert!(e.contains("no saved measurement") && e.contains("sonostune measure"), "{e}");
+    }
+
+    #[test]
+    fn an_old_measurement_still_works_and_says_how_old_it_is() {
+        let (store, sp) = (MemStore::default(), tuned());
+        saved(&store, 1_000, 6.0, 0.5);
+        let day = 86_400;
+        let young = suggest_saved(&store, &sp.read().unwrap(), sp.player(), 1_000 + 29 * day).unwrap();
+        assert_eq!(young.age_days, Some(29));
+        assert!(matches!(young.verdict, Verdict::Try(_)));
+        let old = suggest_saved(&store, &sp.read().unwrap(), sp.player(), 1_000 + 45 * day).unwrap();
+        assert_eq!(old.age_days, Some(45));
+        assert!(matches!(old.verdict, Verdict::Try(_)), "still a suggestion");
+        assert!(crate::domain::suggest::age_note(old.when, 1_000 + 45 * day, Surface::Command).unwrap().contains("45 days old"));
     }
 
     #[test]
@@ -140,7 +159,7 @@ mod tests {
             let c = Curve { bands: Vec::new(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: dials.clone(), software: String::new(), room: room.into(), file: None };
             store.save_curve(&c).unwrap();
         }
-        let got = suggest_saved(&store, &sp.read().unwrap(), sp.player()).unwrap();
+        let got = suggest_saved(&store, &sp.read().unwrap(), sp.player(), NOW).unwrap();
         assert_eq!(got.when, 1, "the newest of this room, not the newest saved");
         assert!(matches!(got.verdict, Verdict::Try(_)));
         // nothing from this room: another room's does not stand in for it, and the message says to measure this room
@@ -148,7 +167,7 @@ mod tests {
         let c = Curve { bands: Vec::new(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 5, change: Change::trueplay(), dials, software: String::new(), room: String::new(), file: None };
         other.save_curve(&c).unwrap();
         other.save_curve(&Curve { when: 6, room: "RINCON_OTHER01400".into(), ..c }).unwrap();
-        let e = suggest_saved(&other, &sp.read().unwrap(), sp.player()).err().expect("refused").to_string();
+        let e = suggest_saved(&other, &sp.read().unwrap(), sp.player(), NOW).err().expect("refused").to_string();
         assert!(e.contains(&sp.player().room) && e.contains("Measure") && e.contains("sonostune measure") && !e.contains("no saved measurement"), "{e}");
         assert!(sp.writes().is_empty());
     }
@@ -158,7 +177,7 @@ mod tests {
         let store = MemStore::default();
         saved(&store, 1, 6.0, 0.5);
         store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: broken.".into());
-        let e = suggest_saved(&store, &tuned().read().unwrap(), &here()).err().expect("refused").to_string();
+        let e = suggest_saved(&store, &tuned().read().unwrap(), &here(), NOW).err().expect("refused").to_string();
         assert!(e.contains("Skipped trueplay-9.csv") && e.contains("could not be read") && e.contains("sonostune measure"), "{e}");
     }
 
@@ -167,7 +186,7 @@ mod tests {
         let (store, sp) = (MemStore::default(), tuned());
         saved(&store, 1, 6.0, 0.5);
         sp.edit(|s| s.trueplay = crate::domain::Trueplay::Off);
-        let got = suggest_saved(&store, &sp.read().unwrap(), &here()).unwrap();
+        let got = suggest_saved(&store, &sp.read().unwrap(), &here(), NOW).unwrap();
         assert_eq!(got.verdict, Verdict::Changed(Setting::Trueplay));
     }
 
@@ -175,7 +194,7 @@ mod tests {
     fn trying_it_changes_one_setting_and_undo_takes_it_back() {
         let (store, sp, mem) = (MemStore::default(), tuned(), MemStore::default());
         saved(&store, 1, 6.0, 0.5);
-        let Verdict::Try(s) = suggest_saved(&store, &sp.read().unwrap(), &here()).unwrap().verdict else { panic!("a suggestion") };
+        let Verdict::Try(s) = suggest_saved(&store, &sp.read().unwrap(), &here(), NOW).unwrap().verdict else { panic!("a suggestion") };
         let said = try_it(&sp, &mem, &s).unwrap();
         assert!(said.contains("sub"), "{said}");
         assert_eq!(sp.writes(), vec![Setting::Sub], "only the one setting");
@@ -227,17 +246,17 @@ mod tests {
         for edit in [|s: &mut State| s.bass = 3, |s: &mut State| s.treble = -2, |s: &mut State| s.sub = 7] {
             let fresh = tuned();
             fresh.edit(edit);
-            let said = suggest_saved(&store, &fresh.read().unwrap(), &here()).unwrap().verdict;
+            let said = suggest_saved(&store, &fresh.read().unwrap(), &here(), NOW).unwrap().verdict;
             assert!(matches!(said, Verdict::Changed(_)), "{said:?}");
         }
-        assert!(matches!(suggest_saved(&store, &sp.read().unwrap(), &here()).unwrap().verdict, Verdict::Try(_)));
+        assert!(matches!(suggest_saved(&store, &sp.read().unwrap(), &here(), NOW).unwrap().verdict, Verdict::Try(_)));
     }
 
     #[test]
     fn it_refuses_when_the_dial_is_no_longer_where_the_suggestion_started() {
         let (store, sp, mem) = (MemStore::default(), tuned(), MemStore::default());
         saved(&store, 1, 6.0, 0.5);
-        let Verdict::Try(s) = suggest_saved(&store, &sp.read().unwrap(), &here()).unwrap().verdict else { panic!("a suggestion") };
+        let Verdict::Try(s) = suggest_saved(&store, &sp.read().unwrap(), &here(), NOW).unwrap().verdict else { panic!("a suggestion") };
         sp.edit(|st| st.sub = 5);
         let e = try_it(&sp, &mem, &s).expect_err("refused").to_string();
         assert!(e.contains("sub") && e.contains("nothing was changed"), "{e}");
@@ -253,7 +272,7 @@ mod tests {
             s.bass = 1;
         });
         saved_with(&store, 1, 6.0, 0.5, crate::domain::measurement::dials_of(&sp.read().unwrap()));
-        let Verdict::Try(s) = suggest_saved(&store, &sp.read().unwrap(), &here()).unwrap().verdict else { panic!("a suggestion") };
+        let Verdict::Try(s) = suggest_saved(&store, &sp.read().unwrap(), &here(), NOW).unwrap().verdict else { panic!("a suggestion") };
         assert_eq!((s.setting, s.to), (Setting::Bass, -1));
     }
 }

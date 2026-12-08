@@ -2638,6 +2638,9 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
 fn suggest_text(o: &crate::app::suggest::Outcome, paint: &Paint) -> String {
     use crate::domain::suggest::Verdict;
     let mut s = format!("\n  {}\n\n  {}\n", paint.bold(&msg!("cli-suggest-title")), o.suggested.verdict.say());
+    if let Some(old) = o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_from_days(d, crate::domain::suggest::Surface::Command)) {
+        s += &format!("  {old}\n");
+    }
     if let Verdict::Try(t) = &o.suggested.verdict {
         s += &format!("  {}\n\n", paint.dim(&t.confidence()));
         match &o.tried {
@@ -3069,14 +3072,20 @@ mod tests {
         assert!(matches!(parse(&["suggest", "--try"]).unwrap(), Cmd::Suggest { try_it: true }));
         assert!(parse(&["suggest", "--now"]).is_err());
         let s = Suggestion { setting: Setting::Sub, from: 2, to: 0, hz: 63.0, from_hz: 50.0, to_hz: 80.0, db: 6.0, wobble_db: 0.5 };
-        let asked = Outcome { suggested: Suggested { when: 1, verdict: Verdict::Try(s.clone()) }, tried: None };
+        let asked = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s.clone()) }, tried: None };
         let text = suggest_text(&asked, &Paint { on: false });
-        assert!(text.contains("The bass is 6 dB louder") && text.contains("only a suggestion") && text.contains("sonostune suggest --try") && text.contains("differs from itself"), "{text}");
+        assert!(text.contains("The bass is 6 dB louder") && text.contains("only a suggestion") && text.contains("sonostune suggest --try") && text.contains("differs from itself by about 0.5 dB at that one spot") && text.contains("a step away"), "{text}");
         assert!(!text.contains('\x1b'));
-        let tried = Outcome { suggested: Suggested { when: 1, verdict: Verdict::Try(s) }, tried: Some("sub -> 0".into()) };
+        let tried = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s) }, tried: Some("sub -> 0".into()) };
         let text = suggest_text(&tried, &Paint { on: false });
         assert!(text.contains("Tried it: sub -> 0") && text.contains("sonostune undo") && !text.contains("To try it"), "{text}");
-        let none = Outcome { suggested: Suggested { when: 1, verdict: Verdict::Flat }, tried: None };
+        let none = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Flat }, tried: None };
+        // an old one says how old, in words that name a command
+        let old = Outcome { suggested: Suggested { when: 1, age_days: Some(45), verdict: Verdict::Flat }, tried: None };
+        let text = suggest_text(&old, &Paint { on: false });
+        assert!(text.contains("45 days old") && text.contains("sonostune measure"), "{text}");
+        let young = Outcome { suggested: Suggested { when: 1, age_days: Some(29), verdict: Verdict::Flat }, tried: None };
+        assert!(!suggest_text(&young, &Paint { on: false }).contains("days old"));
         let text = suggest_text(&none, &Paint { on: false });
         assert!(text.contains("nothing to try") && !text.contains("--try"), "{text}");
     }

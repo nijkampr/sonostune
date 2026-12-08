@@ -7,7 +7,7 @@
 //! least MIN_DEVIATION_DB. A run of at least three neighbouring bands that stand out the same way gets a
 //! suggestion. One band alone is the sort of thing a few bands do by chance when there are this many.
 
-use super::measurement::{median, room_db, Band, Curve, TRUSTED_CEILING_HZ};
+use super::measurement::{median, room_db, Band, Curve, TRUSTED_CEILING_HZ, TRUSTED_FLOOR_HZ};
 use super::{Kind, Setting, State, Value};
 use crate::i18n::msg;
 
@@ -43,6 +43,43 @@ pub struct Suggestion {
     pub wobble_db: f64,
 }
 
+/// Where the words are shown: the command line says which command to type, the window points at its own button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    Command,
+    Window,
+}
+
+/// A measurement older than this many days still works, but says how old it is.
+pub const OLD_AFTER_DAYS: u64 = 30;
+
+/// "Measure again", in the words of the place it is said: a command to type, or the window's button.
+pub fn measure_again(on: Surface) -> String {
+    match on {
+        Surface::Command => msg!("suggest-measure-again", command = "sonostune measure"),
+        Surface::Window => msg!("suggest-measure-again-window", button = msg!("window-measure-start")),
+    }
+}
+
+/// How old a measurement is when it is at least OLD_AFTER_DAYS, in a sentence that says to measure again. Nothing for a
+/// younger one, and nothing when the file has no date (the demo).
+pub fn age_note(when: u64, now: u64, on: Surface) -> Option<String> {
+    if when == 0 {
+        return None;
+    }
+    age_note_from_days(age_days(when, now), on)
+}
+
+/// The same, from a number of whole days.
+pub fn age_note_from_days(days: u64, on: Surface) -> Option<String> {
+    (days >= OLD_AFTER_DAYS).then(|| format!("{} {}", msg!("suggest-age", days = (days as i64)), measure_again(on)))
+}
+
+/// Whole days between a measurement and now (0 for one from the future).
+pub fn age_days(when: u64, now: u64) -> u64 {
+    now.saturating_sub(when) / 86_400
+}
+
 /// What a measurement says to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Verdict {
@@ -62,6 +99,10 @@ pub enum Verdict {
     Old,
     /// A narrow dip in the bass: usually the room, and more bass barely fills it.
     Dip { hz: f64, db: f64 },
+    /// A narrow peak in the bass: often a room mode that is there at this seat and not a step away.
+    Peak { hz: f64, db: f64 },
+    /// A broad dip in the low bass: laptop and phone microphones roll off there, so it may be the microphone.
+    LowRolloff { hz: f64, db: f64 },
     /// The top end falls away: it may be the microphone and not the room.
     Rolloff { hz: f64, db: f64 },
 }
@@ -75,7 +116,7 @@ impl Suggestion {
         Value::Level(self.to)
     }
 
-    /// One whole sentence: what stands out, what to try, and that it is only a suggestion.
+    /// One whole sentence: what stands out at the place it was measured, what to try, and that it is only a suggestion.
     pub fn sentence(&self) -> String {
         let (hz, db) = (format!("{:.0}", self.hz), format!("{:.0}", self.db.abs()));
         // zero reads as 0, not +0
@@ -88,7 +129,7 @@ impl Suggestion {
         }
     }
 
-    /// How sure the measurement is, and that a room is rarely flat.
+    /// How sure the measurement is, that it was made at one seat, and that a room is rarely flat.
     pub fn confidence(&self) -> String {
         msg!("suggest-confidence", wobble = format!("{:.1}", self.wobble_db))
     }
@@ -97,10 +138,20 @@ impl Suggestion {
 impl Verdict {
     /// The words for a person. A suggestion is its sentence; the rest say why there is none and what to do next.
     pub fn say(&self) -> String {
+        self.say_on(Surface::Command)
+    }
+
+    /// The same words for the window, which has no command to type.
+    pub fn say_window(&self) -> String {
+        self.say_on(Surface::Window)
+    }
+
+    fn say_on(&self, on: Surface) -> String {
+        let then = |main: String| format!("{main} {}", measure_again(on));
         match self {
             Verdict::Try(s) => s.sentence(),
             Verdict::Flat => msg!("suggest-flat"),
-            Verdict::Noisy => msg!("suggest-noisy", command = "sonostune measure"),
+            Verdict::Noisy => then(msg!("suggest-noisy")),
             Verdict::NoSetting { hz, db } => {
                 let (hz, db_text) = (format!("{hz:.0}"), format!("{:.0}", db.abs()));
                 if *db > 0.0 {
@@ -110,10 +161,12 @@ impl Verdict {
                 }
             }
             Verdict::AtLimit { setting, value } => msg!("suggest-at-limit", name = setting.name(), value = setting.shown(Value::Level(*value))),
-            Verdict::Changed(setting) => msg!("suggest-changed", name = setting.name(), command = "sonostune measure"),
-            Verdict::Old => msg!("suggest-old", command = "sonostune measure"),
+            Verdict::Changed(setting) => then(msg!("suggest-changed", name = setting.name())),
+            Verdict::Old => then(msg!("suggest-old")),
             Verdict::Dip { hz, db } => msg!("suggest-dip", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
             Verdict::Rolloff { hz, db } => msg!("suggest-rolloff", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
+            Verdict::Peak { hz, db } => msg!("suggest-peak", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
+            Verdict::LowRolloff { hz, db } => msg!("suggest-low-rolloff", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
         }
     }
 
@@ -129,6 +182,8 @@ impl Verdict {
             Verdict::Old => "old_file",
             Verdict::Dip { .. } => "room_dip",
             Verdict::Rolloff { .. } => "rolloff",
+            Verdict::Peak { .. } => "room_peak",
+            Verdict::LowRolloff { .. } => "low_rolloff",
         }
     }
 }
@@ -136,8 +191,9 @@ impl Verdict {
 /// A stretch of neighbouring bands that stand out the same way: (band hz, difference, wobble) for each.
 type Run = Vec<(f64, f64, f64)>;
 
-/// A narrow dip is shorter than this many octaves from its lowest band to its highest.
-const NARROW_OCTAVES: f64 = 1.0;
+/// A narrow stretch is shorter than this many octaves from its lowest band to its highest (five bands or fewer). A room
+/// mode is a spot, not a slope.
+const NARROW_OCTAVES: f64 = 0.75;
 /// A fall that reaches this far up is taken for the microphone, not the room.
 const ROLLOFF_FROM_HZ: f64 = 8_000.0;
 
@@ -147,21 +203,29 @@ enum Plan {
     Dial(Setting),
     /// Say so and send the person to the room, not the dial.
     Dip,
+    /// A narrow peak: it may be this seat only.
+    Peak,
+    /// A broad dip in the low bass: it may be the microphone.
+    LowRolloff,
     /// Say so and leave the dial alone.
     Rolloff,
     /// No dial moves that part of the sound.
     Nothing,
 }
 
-/// The dial that moves a stretch of the sound on this speaker, or why not. A narrow dip in the bass is usually the
-/// room (a spot the speaker's bass cancels), and more bass barely fills it. A treble that falls away to the top is
-/// as likely the microphone as the room. Neither gets a dial.
+/// The dial that moves a stretch of the sound on this speaker, or why not. A narrow stretch of bass, a dip or a peak, is
+/// usually a room mode: it is there at the seat that was measured and not a step away, and a dial does not move it. A broad
+/// dip in the low bass is as likely the microphone, which rolls off there. A treble that falls away to the top is
+/// as likely the microphone too. None of these gets a dial.
 fn plan_for(run: &Run, st: &State) -> Plan {
     let (hz, db, _) = peak(run);
     let (low, high) = (run[0].0, run[run.len() - 1].0);
     let setting = if hz < BASS_BELOW_HZ {
-        if db < 0.0 && (high / low).log2() < NARROW_OCTAVES {
-            return Plan::Dip;
+        if (high / low).log2() < NARROW_OCTAVES {
+            return if db < 0.0 { Plan::Dip } else { Plan::Peak };
+        }
+        if db < 0.0 && low < TRUSTED_FLOOR_HZ {
+            return Plan::LowRolloff;
         }
         if st.supports(Setting::Sub) { Setting::Sub } else { Setting::Bass }
     } else if hz >= TREBLE_FROM_HZ {
@@ -236,6 +300,8 @@ pub fn judge(curve: &Curve, st: &State) -> Verdict {
                 let (hz, db, _) = peak(r);
                 match plan_for(r, st) {
                     Plan::Dip => Verdict::Dip { hz, db },
+                    Plan::Peak => Verdict::Peak { hz, db },
+                    Plan::LowRolloff => Verdict::LowRolloff { hz, db },
                     Plan::Rolloff => Verdict::Rolloff { hz, db },
                     _ => Verdict::NoSetting { hz, db },
                 }
@@ -445,19 +511,61 @@ mod tests {
 
     #[test]
     fn a_narrow_dip_in_the_bass_is_the_room_and_gets_no_dial() {
-        // 80 to 110 Hz, under an octave: the room, and more bass barely fills it
+        // 80 to 110 Hz, well under an octave: the room, and more bass barely fills it
         let v = judge(&curve(bump(78.0, 112.0, -8.0)), &speaker());
         assert!(matches!(v, Verdict::Dip { hz, db } if (70.0..=120.0).contains(&hz) && db < -7.0), "{v:?}");
         let said = v.say();
         assert!(said.contains("room") && said.contains("moving the speaker or your seat") && !said.contains("try sub"), "{said}");
-        // a wide one is more than a spot: the sub may be set too low
-        let s = tries(judge(&curve(bump(50.0, 190.0, -6.0)), &speaker()));
-        assert_eq!((s.setting, s.to), (Setting::Sub, 4), "turned up, two steps");
-        // a bump of the same width is still a bump
-        assert!(matches!(judge(&curve(bump(78.0, 112.0, 8.0)), &speaker()), Verdict::Try(_)));
-        // and a dip that a dial could move still wins over nothing: a bump elsewhere is offered first
+        // a dip that is a stretch higher than the floor but still narrow is the same
+        assert!(matches!(judge(&curve(bump(125.0, 175.0, -8.0)), &speaker()), Verdict::Dip { .. }));
+        // and a dip that a dial could move does not hide behind it: the treble is offered first
         let s = tries(judge(&curve(|hz| if (78.0..112.0).contains(&hz) { -9.0 } else if (4_500.0..7_000.0).contains(&hz) { -4.0 } else { 0.0 }), &speaker()));
         assert_eq!(s.setting, Setting::Treble);
+    }
+
+    #[test]
+    fn a_broad_dip_in_the_low_bass_may_be_the_microphone_and_gets_no_dial() {
+        // from 50 Hz up past the floor, wider than a room mode: laptop and phone microphones roll off there
+        let v = judge(&curve(bump(50.0, 190.0, -6.0)), &speaker());
+        assert!(matches!(v, Verdict::LowRolloff { db, .. } if db < -5.0), "{v:?}");
+        assert_eq!(v.code(), "low_rolloff");
+        let said = v.say();
+        assert!(said.contains("microphone") && said.contains("laptops and phones") && !said.contains("try sub"), "{said}");
+        // the same on a speaker with no sub: the bass dial is left alone too
+        let bar = State { caps: Capabilities { sub: false, ..Capabilities::default() }, ..speaker() };
+        assert!(matches!(judge(&made_with(bump(50.0, 190.0, -6.0), &bar), &bar), Verdict::LowRolloff { .. }));
+        // a broad bass bump is not a microphone problem
+        assert!(matches!(judge(&curve(bump(50.0, 190.0, 6.0)), &speaker()), Verdict::Try(_)));
+        // the floor is a number the trusted range uses
+        assert_eq!(TRUSTED_FLOOR_HZ, 150.0);
+    }
+
+    #[test]
+    fn a_narrow_peak_in_the_bass_may_be_this_seat_only_and_gets_no_dial() {
+        let v = judge(&curve(bump(78.0, 112.0, 8.0)), &speaker());
+        assert!(matches!(v, Verdict::Peak { hz, db } if (70.0..=120.0).contains(&hz) && db > 7.0), "{v:?}");
+        assert_eq!(v.code(), "room_peak");
+        let said = v.say();
+        assert!(said.contains("seat") && said.contains("step away") && !said.contains("try sub"), "{said}");
+        // five bands (two thirds of an octave) is still narrow, six (five sixths) is a stretch with a dial
+        assert!(matches!(judge(&curve(bump(49.0, 80.0, 8.0)), &speaker()), Verdict::Peak { .. }));
+        assert!(matches!(judge(&curve(bump(49.0, 89.0, 8.0)), &speaker()), Verdict::Try(_)));
+        // a narrow peak in the treble is not a room mode: it still gets the treble dial
+        assert!(matches!(judge(&curve(bump(5_000.0, 6_400.0, 8.0)), &speaker()), Verdict::Try(_)));
+    }
+
+    #[test]
+    fn a_measurement_says_how_old_it_is_once_it_is_a_month_old() {
+        let day = 86_400;
+        let when = 1_000_000;
+        assert_eq!(age_note(when, when + 29 * day, Surface::Command), None, "a young one says nothing");
+        let note = age_note(when, when + 30 * day, Surface::Command).expect("a month old");
+        assert!(note.contains("30 days old") && note.contains("sonostune measure"), "{note}");
+        let window = age_note(when, when + 45 * day, Surface::Window).unwrap();
+        assert!(window.contains("45 days old") && window.contains("measure the room") && !window.contains("sonostune"), "{window}");
+        assert_eq!(age_note(0, 50 * day, Surface::Command), None, "no date, no age");
+        assert_eq!(age_note(when, when - 5, Surface::Command), None, "a date in the future is not old");
+        assert_eq!(age_days(when, when + 2 * day + 5), 2);
     }
 
     #[test]
@@ -474,7 +582,7 @@ mod tests {
         crate::i18n::tests::in_language("xx", || {
             let s = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()));
             assert!(s.sentence().starts_with("xx: ") && s.confidence().starts_with("xx: "));
-            for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: -5.0 }, Verdict::AtLimit { setting: Setting::Sub, value: 3 }, Verdict::Changed(Setting::Bass), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }] {
+            for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: -5.0 }, Verdict::AtLimit { setting: Setting::Sub, value: 3 }, Verdict::Changed(Setting::Bass), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }, Verdict::Peak { hz: 90.0, db: 6.0 }, Verdict::LowRolloff { hz: 80.0, db: -6.0 }] {
                 assert!(v.say().starts_with("xx: "), "{v:?}");
             }
         });
@@ -483,7 +591,7 @@ mod tests {
     #[test]
     fn the_words_are_plain() {
         let s = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()));
-        for text in [s.sentence(), s.confidence(), Verdict::Flat.say(), Verdict::Noisy.say(), Verdict::NoSetting { hz: 800.0, db: 5.0 }.say(), Verdict::NoSetting { hz: 800.0, db: -5.0 }.say(), Verdict::AtLimit { setting: Setting::Sub, value: -15 }.say(), Verdict::Changed(Setting::Sub).say(), Verdict::Old.say(), Verdict::Dip { hz: 90.0, db: -6.0 }.say(), Verdict::Rolloff { hz: 9000.0, db: -6.0 }.say()] {
+        for text in [s.sentence(), s.confidence(), Verdict::Flat.say(), Verdict::Noisy.say(), Verdict::NoSetting { hz: 800.0, db: 5.0 }.say(), Verdict::NoSetting { hz: 800.0, db: -5.0 }.say(), Verdict::AtLimit { setting: Setting::Sub, value: -15 }.say(), Verdict::Changed(Setting::Sub).say(), Verdict::Old.say(), Verdict::Dip { hz: 90.0, db: -6.0 }.say(), Verdict::Rolloff { hz: 9000.0, db: -6.0 }.say(), Verdict::Peak { hz: 90.0, db: 6.0 }.say(), Verdict::LowRolloff { hz: 80.0, db: -6.0 }.say(), age_note(1, 90 * 86_400, Surface::Command).unwrap(), age_note(1, 90 * 86_400, Surface::Window).unwrap(), Verdict::Noisy.say_window(), Verdict::Old.say_window(), Verdict::Changed(Setting::Sub).say_window()] {
             assert!(!text.contains(['\u{2014}', '\u{2013}']), "{text}");
         }
     }

@@ -85,6 +85,8 @@ pub struct Room {
     wanted: bool,
     log: String,
     tz: i64,
+    /// A newer measurement file than the newest readable one could not be read.
+    unread: bool,
     /// "try it" was pressed under a suggestion: for the window to hand on once.
     try_wanted: Option<Suggestion>,
 }
@@ -175,7 +177,14 @@ fn store_with_curves() -> crate::adapters::store::FileStore {
 
 impl Room {
     pub fn load() -> Room {
-        Room { curves: if crate::adapters::demo::active() { Vec::new() } else { crate::adapters::store::FileStore::open().curves(6) }, tz: crate::adapters::clock::local_offset(), ..Default::default() }
+        let (curves, unread) = if crate::adapters::demo::active() {
+            (Vec::new(), false)
+        } else {
+            let store = crate::adapters::store::FileStore::open();
+            // a newer file that can't be read stops the suggestion, the same as on the command line
+            (store.curves(6), !store.recent(1).1.is_empty())
+        };
+        Room { curves, unread, tz: crate::adapters::clock::local_offset(), ..Default::default() }
     }
 
     pub fn running(&self) -> bool {
@@ -277,6 +286,19 @@ impl Room {
         self.ours(here).map(|newest| judge(newest, st))
     }
 
+    /// Why there is no suggestion before the maths even starts, in the window's words: a newer file that could not be
+    /// read, or no measurement made in this room. Nothing while a measurement runs or when none are saved.
+    fn refusal(&self, here: &Player) -> Option<String> {
+        use crate::domain::suggest::{measure_again, Surface};
+        if self.running.is_some() || self.curves.is_empty() {
+            return None;
+        }
+        if self.unread {
+            return Some(format!("{} {}", msg!("suggest-skipped", skips = ""), measure_again(Surface::Window)));
+        }
+        self.ours(here).is_none().then(|| format!("{} {}", msg!("suggest-other-room", room = clean_text(&here.room)), measure_again(Surface::Window)))
+    }
+
     /// The suggestion to show under the chart, when there is one.
     #[cfg(test)]
     fn offered(&self, st: &State, here: &Player) -> Option<Suggestion> {
@@ -289,8 +311,7 @@ impl Room {
     /// The suggestion line, its confidence and its button; when there is none, one quiet line says why. After a try the
     /// speaker's dials have moved, so the same measurement is not offered again by itself.
     fn suggestion(&mut self, ui: &mut egui::Ui, st: &State, here: &Player) {
-        if self.running.is_none() && !self.curves.is_empty() && self.ours(here).is_none() {
-            let said = msg!("suggest-other-room", room = clean_text(&here.room), command = "sonostune measure");
+        if let Some(said) = self.refusal(here) {
             ui.add(egui::Label::new(mono_sized(said, 10.0)).wrap());
             return;
         }
@@ -308,9 +329,12 @@ impl Room {
                 ui.add(egui::Label::new(mono_sized(msg!("window-suggest-none"), 10.0)).wrap());
             }
             Some(other) => {
-                ui.add(egui::Label::new(mono_sized(other.say(), 10.0)).wrap());
+                ui.add(egui::Label::new(mono_sized(other.say_window(), 10.0)).wrap());
             }
             None => {}
+        }
+        if let Some(old) = self.ours(here).and_then(|c| crate::domain::suggest::age_note(c.when, crate::app::recover::unix_now(), crate::domain::suggest::Surface::Window)) {
+            ui.add(egui::Label::new(mono_sized(old, 10.0)).wrap());
         }
     }
 
@@ -969,9 +993,33 @@ mod tests {
     }
 
     #[test]
+    fn the_window_says_why_there_is_none_in_its_own_words_and_never_names_a_command() {
+        let st = tuned();
+        let ours = bass_curve(6.0, 9);
+        // a newer file that could not be read stops it, like the command line
+        let room = Room { curves: vec![ours.clone()], unread: true, ..Default::default() };
+        let said = room.refusal(&here()).expect("refused");
+        assert!(said.contains("could not be read") && said.contains("measure the room") && !said.contains("sonostune"), "{said}");
+        // another room's, or an old file with no room
+        let room = Room { curves: vec![Curve { room: "RINCON_OTHER01400".into(), ..ours.clone() }], ..Default::default() };
+        let said = room.refusal(&here()).expect("refused");
+        assert!(said.contains("Den") && said.contains("measure the room") && !said.contains("sonostune"), "{said}");
+        // nothing saved, one of ours, or a measurement running: nothing to say here
+        assert!(Room::default().refusal(&here()).is_none());
+        assert!(Room { curves: vec![ours.clone()], ..Default::default() }.refusal(&here()).is_none());
+        assert!(Room { curves: vec![Curve { room: "RINCON_OTHER01400".into(), ..ours.clone() }], running: Some((Instant::now(), 1.0)), ..Default::default() }.refusal(&here()).is_none());
+        // the other reasons are said without a command too
+        for v in [Verdict::Noisy, Verdict::Old, Verdict::Changed(Setting::Sub)] {
+            let said = v.say_window();
+            assert!(said.contains("measure the room") && !said.contains("sonostune"), "{said}");
+        }
+        let _ = st;
+    }
+
+    #[test]
     fn the_suggestion_words_come_out_in_the_chosen_language() {
         in_language("xx", || {
-            assert!(msg!("window-suggest-try").starts_with("xx: ") && msg!("window-suggest-tried", change = "sub -> 0").starts_with("xx: ") && msg!("window-suggest-none").starts_with("xx: "));
+            assert!(msg!("window-suggest-try").starts_with("xx: ") && msg!("window-suggest-tried", change = "sub -> 0").starts_with("xx: ") && msg!("window-suggest-none").starts_with("xx: ") && msg!("suggest-measure-again-window", button = "b").starts_with("xx: "));
         });
     }
 

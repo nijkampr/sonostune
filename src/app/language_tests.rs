@@ -600,13 +600,13 @@ fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
         let sp = tuned();
         let store = MemStore::default();
         // nothing saved, and a newer file that can't be read
-        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player()).err().unwrap().to_string()));
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player(), 5).err().unwrap().to_string()));
         store.save_curve(&curve(6.0, 1)).unwrap();
         store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: broken.".into());
-        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player()).err().unwrap().to_string()));
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player(), 5).err().unwrap().to_string()));
         let elsewhere = MemStore::default();
         elsewhere.save_curve(&crate::domain::measurement::Curve { room: "RINCON_OTHER01400".into(), ..curve(6.0, 1) }).unwrap();
-        assert!(marked(&suggest_saved(&elsewhere, &sp.read().unwrap(), sp.player()).err().unwrap().to_string()));
+        assert!(marked(&suggest_saved(&elsewhere, &sp.read().unwrap(), sp.player(), 5).err().unwrap().to_string()));
         let store = MemStore::default();
         store.save_curve(&curve(6.0, 1)).unwrap();
         // the suggestion, the way it was tried, and the refusal when the dial moved

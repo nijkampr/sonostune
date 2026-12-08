@@ -58,6 +58,9 @@ pub const TRUSTED_NULL_DB: f64 = 1.0;
 pub const TRUSTED_SHAPE_DB: f64 = 1.0;
 /// The top of the range the "trusted from" answer looks at. The bands above it are the microphone's own business.
 pub const TRUSTED_CEILING_HZ: f64 = 10_000.0;
+/// The bottom of the range a laptop or phone microphone can be believed. Below it they roll off, so a quiet bass there
+/// may be the microphone and not the room.
+pub const TRUSTED_FLOOR_HZ: f64 = 150.0;
 /// Fewer trusted bands than this is not an answer. The bands are a sixth of an octave wide, so three are half an octave.
 const TRUSTED_MIN_BANDS: usize = 3;
 

@@ -1021,10 +1021,14 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
 #[cfg(feature = "measure")]
 #[derive(Serialize)]
 struct Suggest {
-    /// A fixed word: try, flat, noisy, no_setting, at_limit or changed.
+    /// A fixed word: try, flat, noisy, no_setting, at_limit, changed, old_file, room_dip, room_peak, rolloff or low_rolloff.
     result: &'static str,
     message: String,
     measured_at: u64,
+    /// Whole days since the measurement; null for a file with no date.
+    age_days: Option<u64>,
+    /// Said when the measurement is 30 days old or more: how old it is, and to measure again.
+    note: Option<String>,
     setting: Option<&'static str>,
     from: Option<i64>,
     to: Option<i64>,
@@ -1051,6 +1055,8 @@ pub fn suggest(o: &crate::app::suggest::Outcome) -> String {
         result: v.code(),
         message: text(&v.say()),
         measured_at: o.suggested.when,
+        age_days: o.suggested.age_days,
+        note: o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_from_days(d, crate::domain::suggest::Surface::Command)).map(|n| text(&n)),
         setting: s.map(|s| s.setting.key()),
         from: s.map(|s| s.from),
         to: s.map(|s| s.to),
@@ -1114,6 +1120,7 @@ mod tests {
         assert_eq!(v["result"], "try");
         assert_eq!((v["setting"].as_str(), v["from"].as_i64(), v["to"].as_i64(), v["measured_at"].as_u64(), v["tried"].as_bool()), (Some("sub"), Some(2), Some(0), Some(5), Some(false)));
         assert!(v["message"].as_str().unwrap().contains("only a suggestion") && v["tried_message"].is_null());
+        assert!(v["age_days"].is_number() && v["note"].is_null(), "a measurement from just now says nothing about its age");
         assert!(v["hz"].is_number() && v["from_hz"].is_number() && v["to_hz"].is_number() && v["db"].is_number() && v["wobble_db"].is_number());
         assert_eq!(sp.read().unwrap().sub, 2, "asking changed nothing");
         // with --try: tried, and the line says how to undo
