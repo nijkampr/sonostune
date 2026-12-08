@@ -959,6 +959,9 @@ struct Compare {
     after_volume: i64,
     summary: String,
     note: Option<String>,
+    before_software: Option<String>,
+    after_software: Option<String>,
+    software_note: Option<String>,
     overall_db: Option<f64>,
     level_corrected: bool,
     bands_judged: usize,
@@ -990,6 +993,9 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
         after_volume: c.after.vol,
         summary: r.summary(),
         note: r.overall_note(),
+        before_software: Some(text(&c.before.software)).filter(|s| !s.is_empty()),
+        after_software: Some(text(&c.after.software)).filter(|s| !s.is_empty()),
+        software_note: c.software_note.clone(),
         overall_db: Some(r.overall_db).filter(|x| x.is_finite()).map(r2),
         level_corrected: r.level_corrected,
         bands_judged: r.judged,
@@ -1101,7 +1107,7 @@ mod tests {
                     Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
                 })
                 .collect();
-            store.save_curve(&Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), file: None }).unwrap();
+            store.save_curve(&Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), file: None }).unwrap();
         };
         save(6.0, 5);
         let v: serde_json::Value = serde_json::from_str(&suggest(&run(&sp, &store, false).unwrap())).unwrap();
@@ -1118,7 +1124,7 @@ mod tests {
         // a flat measurement: no step, nulls, and --try changes nothing
         sp.edit(|s| s.sub = 2);
         let flat = MemStore::default();
-        flat.save_curve(&Curve { bands: band_centres(48_000).into_iter().map(|hz| Band { hz, on_db: -10.0 * (hz / 1000.0).log10(), off_db: 0.0, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }).collect(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), file: None }).unwrap();
+        flat.save_curve(&Curve { bands: band_centres(48_000).into_iter().map(|hz| Band { hz, on_db: -10.0 * (hz / 1000.0).log10(), off_db: 0.0, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }).collect(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), file: None }).unwrap();
         let o: Outcome = run(&sp, &flat, true).unwrap();
         let v: serde_json::Value = serde_json::from_str(&suggest(&o)).unwrap();
         assert_eq!(v["result"], "flat");
@@ -1729,7 +1735,7 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
             };
             let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
-            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), dials: Vec::new(), file: file.map(Into::into) }
+            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), file: file.map(Into::into) }
         }
 
         #[test]
@@ -1750,6 +1756,20 @@ mod tests {
             // the whole line is one object with a fixed start
             assert!(said.starts_with(r#"{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"measurement 2","before_volume":12,"after_volume":14,"summary":"#), "{said}");
             assert!(said.ends_with(r#""skipped_files":[]}"#), "{said}");
+            // no version known in either file: nothing is claimed
+            assert!(v["before_software"].is_null() && v["after_software"].is_null() && v["software_note"].is_null(), "{said}");
+        }
+
+        #[test]
+        fn a_compare_says_which_software_versions_the_files_came_from() {
+            let (mut a, mut b) = (curve(1, 12, 0.0, None), curve(2, 12, 0.0, None));
+            (a.software, b.software) = ("98.1".into(), "99.9".into());
+            let v: serde_json::Value = serde_json::from_str(&compare(&compare_curves(a.clone(), b.clone(), Which::TrueplayOn))).unwrap();
+            assert_eq!((v["before_software"].as_str(), v["after_software"].as_str()), (Some("98.1"), Some("99.9")));
+            assert!(v["software_note"].as_str().is_some_and(|n| n.contains("98.1") && n.contains("99.9")));
+            b.software = "98.1".into();
+            let v: serde_json::Value = serde_json::from_str(&compare(&compare_curves(a, b, Which::TrueplayOn))).unwrap();
+            assert!(v["software_note"].is_null(), "the same version says nothing");
         }
 
         #[test]

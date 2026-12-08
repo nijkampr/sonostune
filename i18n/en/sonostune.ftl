@@ -1196,6 +1196,22 @@ compare-need-two = { $count ->
 # { $name } is the name of a setting. { $command } is a command to type. Keep it exactly as it is.
 compare-only-trueplay = Comparing only works on Trueplay measurements for now, and one of these measured { $name }. Give two Trueplay files to compare, or measure Trueplay again. To look at one measurement on its own, run: { $command }
 
+# The software version of the speaker was not the same in two measurements. { $before } and { $after } are version names as the speaker gives them: keep them as they are.
+compare-software-changed = The speaker's software changed between these two measurements, from { $before } to { $after }. Part of the difference may come from the update and not from the room.
+
+# Said in the window when the speaker's software changed since the last measurement. { $before } and { $after } are version names as the speaker gives them: keep them as they are.
+update-changed = The speaker's software changed from { $before } to { $after } since you last measured. If the sound feels different, measure again and compare. Nothing plays until you say so.
+
+# Said before a measurement when the speaker's software changed since the last one. { $before } and { $after } are version names as the speaker gives them. { $command } is a command to type. Keep it exactly as it is.
+cli-measure-update = The speaker's software changed from { $before } to { $after } since you last measured. This measurement shows how it sounds now. To see what the update changed, run this afterwards: { $command }
+
+# Buttons under the message about a software update. The first opens the measure box (nothing plays yet), the second hides the message for this update.
+window-update-measure = measure again
+window-update-dismiss = ignore this update
+
+# Said under the software update message when the choice "ignore this update" could not be kept, so the message may come back. { $why } is the reason, ending in a full stop or not.
+update-dismiss-failed = Could not remember that you don't want this message, so it may show again. { $why }
+
 # Putting rooms together (src/app/grouping.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 group-say-which = say which room { $room } should join. Rooms: { $rooms }
 group-join-itself = { $room } can't join itself. Pick another room, for example one of: { $rooms }
@@ -2220,6 +2236,9 @@ find-phone-wifi-off = Wi-Fi is switched off on this phone, so it can't see your 
 
 # Said when a search found nothing and the phone is not joined to a Wi-Fi network.
 find-phone-no-wifi = This phone is not on Wi-Fi, so it can't see your speakers. Mobile data can't reach them. Join the same Wi-Fi network as your speakers, then try again.
+
+# Said when a search found nothing on a phone where Android 17 or newer keeps sonostune off the home network until the person allows it.
+find-phone-no-local-network = Android is not letting sonostune reach devices on your home network, so it can't see your speakers. Open the phone's settings, allow Nearby devices (local network) for sonostune, then try again.
 
 # Said when a search found nothing and a VPN is on.
 find-phone-vpn = A VPN is on, and it can hide your speakers from this phone. Switch the VPN off, or allow it to reach devices on your home network, then try again.
@@ -3330,3 +3349,5 @@ suggest-dip = The sound is { $db } dB quieter than the rest around { $hz } Hz. A
 suggest-rolloff = The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
 # The line under the chart in the window when a measurement has nothing to suggest.
 window-suggest-none = Nothing to suggest from this measurement.
+# { $room } is the name of the room. { $command } is a command to type, keep it as it is.
+suggest-other-room = None of the saved measurements was made in { $room }. Measurements from older versions do not say which room they were made in. Measure this room again: { $command }

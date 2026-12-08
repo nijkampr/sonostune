@@ -472,6 +472,15 @@ impl Store for FileStore {
         self.write(self.file("pinned.txt")?, &rooms::to_text(pinned))
     }
 
+    fn load_update_told(&self, room: &str) -> Option<String> {
+        let text = fs::read_to_string(self.file("update_told").ok()?.join(format!("{}.txt", safe_name(room)))).ok()?;
+        Some(crate::domain::check::scrub(text.lines().next()?.trim())).filter(|s| !s.is_empty())
+    }
+
+    fn save_update_told(&self, room: &str, software: &str) -> R<()> {
+        self.write(self.file("update_told")?.join(format!("{}.txt", safe_name(room))), &format!("{}\n", crate::domain::check::scrub(software)))
+    }
+
     fn load_key_limit(&self) -> Option<i64> {
         let path = self.file("key_limit.txt").ok()?;
         let text = fs::read_to_string(path).ok()?;
@@ -679,7 +688,8 @@ impl Store for FileStore {
 impl crate::app::ports::CurveStore for FileStore {
     fn save_curve(&self, c: &crate::domain::measurement::Curve) -> R<PathBuf> {
         let path = self.sub("curves")?.join(format!("{}-{}.csv", c.change.setting.key(), c.when));
-        self.write(path.clone(), &curve_csv::to_csv(c))?;
+        // it names the room (its unit id): only the owner reads it, like the history
+        self.write_private(path.clone(), &curve_csv::to_csv(c))?;
         Ok(path)
     }
 
@@ -689,6 +699,15 @@ impl crate::app::ports::CurveStore for FileStore {
             .unwrap_or_default();
         curve_csv::newest_first(&mut files);
         files.iter().filter_map(|p| curve_csv::load(p).ok()).take(max).collect()
+    }
+
+    fn newest_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool) -> Option<crate::domain::measurement::Curve> {
+        let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
+            .unwrap_or_default();
+        curve_csv::newest_first(&mut files);
+        // one file at a time, newest first: it stops at the first that fits, and never parses 100 files for it
+        files.iter().filter_map(|p| curve_csv::load(p).ok()).find(|c| keep(c))
     }
 
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
@@ -748,6 +767,15 @@ pub mod curve_csv {
             c.mic_sr,
             c.offset_db
         );
+        // a speaker that could not say, and the files from before this was kept, have no line
+        let software = crate::domain::check::scrub(&c.software);
+        if !software.is_empty() {
+            s += &format!("# software={software}\n");
+        }
+        let room = crate::domain::now::clean_text(&c.room);
+        if !room.is_empty() {
+            s += &format!("# room={room}\n");
+        }
         if !c.change.is_trueplay() {
             // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
             s += &format!("# setting={}\n# first={}\n# second={}\n", c.change.setting.key(), c.change.first.text(), c.change.second.text());
@@ -887,6 +915,9 @@ pub mod curve_csv {
             when,
             change,
             dials: meta.get("dials").map(|v| curve_dials(v)).unwrap_or_default(),
+            // read from a file anyone may have edited: scrubbed again, and one line
+            software: meta.get("software").map(|v| crate::domain::check::scrub(v)).unwrap_or_default(),
+            room: meta.get("room").map(|v| crate::domain::now::clean_text(v).chars().take(80).collect()).unwrap_or_default(),
             file: Some(path.to_path_buf()),
         })
     }
@@ -897,7 +928,7 @@ pub mod curve_csv {
 
         #[test]
         fn the_dials_are_kept_and_a_bad_line_is_read_as_far_as_it_goes() {
-            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), dials: vec![(Setting::Sub, 2), (Setting::Bass, -1), (Setting::Treble, 0)], file: None };
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), dials: vec![(Setting::Sub, 2), (Setting::Bass, -1), (Setting::Treble, 0)], software: String::new(), room: String::new(), file: None };
             let dir = std::env::temp_dir().join(format!("sonostune-dials-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join("a.csv");
@@ -918,6 +949,38 @@ pub mod curve_csv {
         }
 
         #[test]
+        fn the_software_version_is_kept_one_line_and_an_old_file_has_none() {
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), dials: Vec::new(), file: None };
+            let dir = std::env::temp_dir().join(format!("sonostune-sw-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("a.csv");
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().software, "99.9-12345 (17.0)");
+            // the room is not a version, and the unit id is kept as it is
+            c.room = "RINCON_5CAAFD1A2B3C01400".into();
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().room, "RINCON_5CAAFD1A2B3C01400");
+            c.room = "RINCON_A\n# setting=sub".into();
+            assert!(!to_csv(&c).lines().any(|l| l.starts_with("# setting=")));
+            c.room = String::new();
+            assert!(!to_csv(&c).contains("# room="), "an unknown room has no line");
+            // a version with a new line in it cannot start a line of its own (like "# setting=")
+            c.software = "1.0\n# setting=sub".into();
+            let csv = to_csv(&c);
+            assert!(!csv.lines().any(|l| l.starts_with("# setting=")), "{csv}");
+            // unknown: no line at all, and a file without one loads with an empty version
+            c.software = String::new();
+            let csv = to_csv(&c);
+            assert!(!csv.contains("# software"), "{csv}");
+            fs::write(&path, csv).unwrap();
+            assert_eq!(load(&path).unwrap().software, "");
+            // a file written by hand with an address in it is scrubbed on the way in
+            fs::write(&path, to_csv(&Curve { software: "1.0".into(), ..c }).replace("# software=1.0", "# software=1.0 192.168.1.77")).unwrap();
+            assert_eq!(load(&path).unwrap().software, "1.0 192.168.1.x");
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
         fn csv_round_trips() {
             let c = Curve {
                 bands: vec![
@@ -932,6 +995,8 @@ pub mod curve_csv {
                 mic_sr: 48_000,
                 when: 1_700_000_000,
                 change: Change::trueplay(),
+                software: "98.1-83231 (16.2)".into(),
+                room: "RINCON_A01400".into(),
                 dials: Vec::new(),
                 file: None,
             };
@@ -947,6 +1012,7 @@ pub mod curve_csv {
             assert_eq!(back.vol, 12);
             assert_eq!(back.when, 1_700_000_000);
             assert_eq!(back.mic, "Test Mic");
+            assert_eq!(back.software, "98.1-83231 (16.2)");
             assert!((back.offset_db - 0.5).abs() < 1e-9);
             assert!((back.bands[0].diff_db + 4.0).abs() < 1e-9);
             assert!(back.bands[0].significant(back.offset_db));
@@ -955,7 +1021,7 @@ pub mod curve_csv {
         #[test]
         fn a_measurement_of_another_setting_keeps_what_it_switched() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), dials: Vec::new(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), dials: Vec::new(), file: None };
             let csv = to_csv(&c);
             assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
             let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));
@@ -1269,6 +1335,35 @@ mod tests {
         let e = save_new_file(&store.dir().unwrap().join("no-such-folder").join("x.csv"), "x").unwrap_err().to_string();
         assert!(e.contains("x.csv") && e.contains("folder you can write to"), "{e}");
         let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(all(feature = "measure", unix))]
+    #[test]
+    fn a_measurement_file_is_private_because_it_names_the_room() {
+        use crate::app::ports::CurveStore;
+        use std::os::unix::fs::PermissionsExt;
+        let store = temp_store("curve-private");
+        let band = crate::domain::measurement::Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
+        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), dials: Vec::new(), file: None };
+        let path = store.save_curve(&c).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(store.load_curve(&path).unwrap().room, "RINCON_A01400");
+        // the newest one that fits is found past newer ones that do not
+        store.save_curve(&crate::domain::measurement::Curve { when: 8, room: "RINCON_B01400".into(), ..c.clone() }).unwrap();
+        let found = store.newest_where(&|x| x.room == "RINCON_A01400").unwrap();
+        assert_eq!(found.when, 7);
+        assert!(store.newest_where(&|x| x.room == "RINCON_C01400").is_none());
+    }
+
+    #[test]
+    fn the_update_told_is_kept_for_each_room_on_its_own() {
+        let store = temp_store("update-told");
+        assert_eq!(store.load_update_told("RINCON_A01400"), None);
+        store.save_update_told("RINCON_A01400", "99.9-12345").unwrap();
+        assert_eq!(store.load_update_told("RINCON_A01400").as_deref(), Some("99.9-12345"));
+        assert_eq!(store.load_update_told("RINCON_B01400"), None, "another room is not told");
+        store.save_update_told("RINCON_B01400", "100.2").unwrap();
+        assert_eq!(store.load_update_told("RINCON_A01400").as_deref(), Some("99.9-12345"));
     }
 
     #[test]

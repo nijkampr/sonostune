@@ -394,6 +394,8 @@ fn run(
             Ok(())
         }
     };
+    // read before any noise: a speaker that can't say is saved as unknown, and the measurement goes on
+    let software = crate::domain::check::scrub(&sp.software().unwrap_or_default());
     let mut mic = open_mic()?;
     log(&msg!("measure-log-mic", name = mic.name().to_string(), rate = mic.rate().to_string()));
     log(&msg!("measure-log-silence", secs = format!("{:.0}", o.secs)));
@@ -470,6 +472,8 @@ fn run(
         when,
         change,
         dials: dials_of(before),
+        software,
+        room: sp.player().uuid.clone(),
         file: None,
     })
 }
@@ -589,6 +593,38 @@ mod tests {
         assert!(c.file.is_some() && store.curve_count() == 1);
         let last = lines.last().unwrap();
         assert!(last.contains("Trueplay on") && last.contains("volume 60") && last.contains("source TV"), "{last}");
+    }
+
+    #[test]
+    fn a_measurement_keeps_the_software_version_and_an_update_is_told_before_the_next_one() {
+        use crate::app::update_notice::check;
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| s.volume = 30);
+        sp.set_software(Some("98.1-83231 (16.2)"));
+        let first = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(first.software, "98.1-83231 (16.2)");
+        assert_eq!(check(&sp, &store, &store), None, "nothing changed yet");
+        // the speaker updates: it is told, and nothing was played or switched by telling
+        sp.set_software(Some("99.9-12345 (17.0)"));
+        let writes = sp.writes().len();
+        let update = check(&sp, &store, &store).expect("the update is told");
+        assert_eq!((update.before.as_str(), update.after.as_str()), ("98.1-83231 (16.2)", "99.9-12345 (17.0)"));
+        assert_eq!(sp.writes().len(), writes);
+        assert_eq!(store.curve_count(), 1, "no measurement was made by itself");
+        // measured again: saved with the new version, compared with the old one, and the notice is over
+        let second = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(second.software, "99.9-12345 (17.0)");
+        assert_eq!(check(&sp, &store, &store), None);
+        let compared = crate::app::compare::compare_saved(&store, None, crate::domain::compare::Which::TrueplayOn).unwrap();
+        assert!(compared.software_note.is_some_and(|n| n.contains("98.1-83231") && n.contains("99.9-12345")));
+    }
+
+    #[test]
+    fn a_speaker_that_cannot_say_its_version_is_still_measured() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let c = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(c.software, "");
+        assert_eq!(store.curve_count(), 1);
     }
 
     #[test]

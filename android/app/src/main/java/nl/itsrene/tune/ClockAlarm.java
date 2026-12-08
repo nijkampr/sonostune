@@ -104,6 +104,12 @@ final class ClockAlarm {
      */
     static void fire(Context context, int scheduled, boolean asGiven) {
         reschedule(context);
+        if (!Finder.localNetworkAllowed(context)) {
+            // Android 17 keeps the app off the home network until the person allows it: the speaker can't be reached, so tell them
+            Log.w(TAG, "clock rules: the home network is not allowed, so nothing was applied");
+            LocalNetworkNotice.post(context);
+            return;
+        }
         ZonedDateTime clock = ZonedDateTime.now();
         int now = clock.getHour() * 60 + clock.getMinute();
         int minute = asGiven && scheduled >= 0 ? scheduled : ClockSchedule.minuteToApply(scheduled, now);

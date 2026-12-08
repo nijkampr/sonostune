@@ -24,10 +24,12 @@ use crate::domain::change::measurable_settings;
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::suggest::{judge, Suggestion, Verdict};
 use crate::domain::now::clean_text;
-use crate::domain::{Change, Kind, Setting, State, Value};
+use crate::domain::{Change, Kind, Player, Setting, State, Value};
 use crate::i18n::msg;
 use crate::R;
 
+// one of these is sent per measurement, so the size of the curve in the last variant costs nothing
+#[allow(clippy::large_enum_variant)]
 enum Progress {
     Log(String),
     /// What a test without a change found, sent just before it ends.
@@ -67,6 +69,8 @@ pub struct Room {
     chosen: Option<Change>,
     force: bool,
     ungroup: bool,
+    /// The speaker's software changed since the last measurement (#125): asked once per window, in the background.
+    updates: UpdateState,
     /// The phone's microphone as last read: when, whether it may be used, and its name.
     mic_cache: Option<(Instant, crate::app::phone_mic::Access, String)>,
     /// "test without a change" was pressed instead of "play the noise".
@@ -83,6 +87,72 @@ pub struct Room {
     tz: i64,
     /// "try it" was pressed under a suggestion: for the window to hand on once.
     try_wanted: Option<Suggestion>,
+}
+
+/// The software update line of one room (#125): what the last look found, why "ignore this update" could not be
+/// kept, and the look in flight. It belongs to the room it was made for, and is dropped for any other.
+#[derive(Default)]
+struct UpdateState {
+    /// The unit id of the room this is for.
+    room: String,
+    update: Option<crate::app::update_notice::Update>,
+    failed: Option<String>,
+    checked: Option<Instant>,
+    rx: Option<Receiver<(String, Option<crate::app::update_notice::Update>)>>,
+    /// A measurement was running at the last look.
+    was_running: bool,
+}
+
+impl UpdateState {
+    /// Start from nothing when the room is not the one this was made for (the person switched speakers).
+    fn for_room(&mut self, room: &str) {
+        if self.room != room {
+            *self = UpdateState { room: room.to_string(), ..Default::default() };
+        }
+    }
+
+    /// An answer from a look in the background. One for another room is dropped, and a reason that "ignore" could
+    /// not be kept goes with the update it was about: when the update goes away or changes, so does the reason.
+    fn found(&mut self, room: &str, found: Option<crate::app::update_notice::Update>) {
+        if room == self.room {
+            if self.update != found {
+                self.failed = None;
+            }
+            self.update = found;
+        }
+    }
+
+    /// Told on every draw whether a measurement is running. When one has just ended the line is stale (it may have
+    /// saved a measurement that ends the update): drop it and look again at once, not at the next minute.
+    fn running(&mut self, now: bool) {
+        if self.was_running && !now {
+            *self = UpdateState { room: std::mem::take(&mut self.room), ..Default::default() };
+        }
+        self.was_running = now;
+    }
+
+    fn poll(&mut self) {
+        let Some(rx) = &self.rx else { return };
+        match rx.try_recv() {
+            Ok((room, found)) => {
+                self.rx = None;
+                self.found(&room, found);
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => self.rx = None,
+        }
+    }
+
+    /// "Ignore this update" was pressed; `said` is why it could not be kept, if it could not.
+    fn dismissed(&mut self, said: Option<String>) {
+        match said {
+            Some(why) => self.failed = Some(why),
+            None => {
+                self.update = None;
+                self.failed = None;
+            }
+        }
+    }
 }
 
 /// The demo's measurement: nothing plays and nothing listens. It waits a moment, like a real one would, and then
@@ -193,18 +263,24 @@ impl Room {
         self.try_wanted.take()
     }
 
-    /// What the newest measurement says for the speaker as it is now. Nothing while a measurement runs.
-    fn verdict(&self, st: &State) -> Option<Verdict> {
+    /// The newest measurement made in this room (the unit id in its file). One from another room, or from before the room
+    /// was kept, says nothing about this one.
+    fn ours(&self, here: &Player) -> Option<&Curve> {
+        self.curves.iter().find(|c| !c.room.is_empty() && c.room == here.uuid)
+    }
+
+    /// What the newest measurement of this room says for the speaker as it is now. Nothing while a measurement runs.
+    fn verdict(&self, st: &State, here: &Player) -> Option<Verdict> {
         if self.running.is_some() {
             return None;
         }
-        self.curves.first().map(|newest| judge(newest, st))
+        self.ours(here).map(|newest| judge(newest, st))
     }
 
     /// The suggestion to show under the chart, when there is one.
     #[cfg(test)]
-    fn offered(&self, st: &State) -> Option<Suggestion> {
-        match self.verdict(st)? {
+    fn offered(&self, st: &State, here: &Player) -> Option<Suggestion> {
+        match self.verdict(st, here)? {
             Verdict::Try(s) => Some(s),
             _ => None,
         }
@@ -212,8 +288,13 @@ impl Room {
 
     /// The suggestion line, its confidence and its button; when there is none, one quiet line says why. After a try the
     /// speaker's dials have moved, so the same measurement is not offered again by itself.
-    fn suggestion(&mut self, ui: &mut egui::Ui, st: &State) {
-        match self.verdict(st) {
+    fn suggestion(&mut self, ui: &mut egui::Ui, st: &State, here: &Player) {
+        if self.running.is_none() && !self.curves.is_empty() && self.ours(here).is_none() {
+            let said = msg!("suggest-other-room", room = clean_text(&here.room), command = "sonostune measure");
+            ui.add(egui::Label::new(mono_sized(said, 10.0)).wrap());
+            return;
+        }
+        match self.verdict(st, here) {
             Some(Verdict::Try(s)) => {
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(RichText::new(s.sentence()).color(PAPER)).wrap());
@@ -297,8 +378,9 @@ impl Room {
         let ctx = ui.ctx().clone();
         section(ui, &msg!("window-section-room"), Some(mono(msg!("window-room-what-changed"))));
         self.chart(ui);
-        self.suggestion(ui, st);
+        self.suggestion(ui, st, sp.player());
         ui.add_space(6.0);
+        self.update_line(ui, sp, st);
 
         if let Some((t0, total)) = self.running {
             let el = t0.elapsed().as_secs_f64();
@@ -457,6 +539,59 @@ impl Room {
             });
     }
 
+    /// One line after a software update, with a way to measure again. Reading the version is a network call, so it
+    /// is done on a thread, again about every minute while the window is open, so an update that lands while it is
+    /// open (or a measurement made elsewhere) is picked up. Showing the line and its buttons never starts the noise:
+    /// "measure again" only opens the box that asks first, and the line is back if that box is cancelled.
+    fn update_line(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
+        const AGAIN: Duration = Duration::from_secs(60);
+        // the state belongs to the room it was made for: another room starts from nothing
+        let room = sp.player().uuid.clone();
+        self.updates.for_room(&room);
+        self.updates.running(self.running.is_some());
+        self.updates.poll();
+        let due = self.updates.checked.is_none_or(|at| at.elapsed() >= AGAIN);
+        // the demo has no software, and a room without Trueplay has nothing to measure again
+        if due && self.updates.rx.is_none() && self.running.is_none() && !crate::adapters::demo::active() && st.supports(Setting::Trueplay) && st.value(Setting::Trueplay).is_some() {
+            self.updates.checked = Some(Instant::now());
+            let (tx, rx) = channel();
+            self.updates.rx = Some(rx);
+            let (sp, ctx) = (sp.clone(), ui.ctx().clone());
+            thread::spawn(move || {
+                let kept = store_with_curves();
+                let _ = tx.send((room, crate::app::update_notice::check(&*sp, &kept, &kept)));
+                ctx.request_repaint();
+            });
+        }
+        ui.ctx().request_repaint_after(AGAIN);
+        // not while measuring, and not once the box is open: the person is already on their way
+        if self.running.is_some() || self.confirm {
+            return;
+        }
+        let Some(update) = self.updates.update.clone() else { return };
+        ui.add(egui::Label::new(RichText::new(update.window_text()).color(PAPER)).wrap());
+        if let Some(why) = &self.updates.failed {
+            ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
+        }
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, &msg!("window-update-measure"), false).clicked() {
+                // the line stays: it goes when a measurement is saved, or with "ignore this update"
+                self.confirm = true;
+                self.null_run = false;
+                self.force = false;
+                self.ungroup = false;
+                // the update is about Trueplay: the box opens on it, not on what was picked last time
+                self.pick = Some(Setting::Trueplay);
+                self.seeded = None;
+            }
+            if ui.button(mono_sized(msg!("window-update-dismiss"), 11.5).color(PAPER)).clicked() {
+                let said = crate::app::update_notice::dismiss_said(&store_with_curves(), &self.updates.room, &update);
+                self.updates.dismissed(said);
+            }
+        });
+        ui.add_space(6.0);
+    }
+
     /// What the phone says about the microphone, and its name, read again only when 300 ms old.
     fn mic_now(&mut self, phone: Option<&std::sync::Arc<dyn crate::app::phone_mic::PhoneMic>>) -> (crate::app::phone_mic::Access, String) {
         let Some(p) = phone else { return (crate::app::phone_mic::Access::Granted, String::new()) };
@@ -503,6 +638,9 @@ impl Room {
         let Some((_, cmp)) = &self.shown else { return };
         plot::compare(ui, cmp, 170.0);
         ui.add(egui::Label::new(RichText::new(cmp.summary()).color(PAPER)).wrap());
+        if let Some(note) = crate::domain::compare::software_note(old, &self.curves[0]) {
+            ui.add(egui::Label::new(RichText::new(note).color(PAPER)).wrap());
+        }
         if let Some(note) = cmp.overall_note() {
             ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());
         }
@@ -582,6 +720,63 @@ fn extremes_line((cut, lift): (Option<plot::Point>, Option<plot::Point>)) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::update_notice::Update;
+
+    fn update(after: &str) -> Update {
+        Update { before: "98.1".into(), after: after.into() }
+    }
+
+    #[test]
+    fn the_update_line_is_dropped_when_the_room_changes_and_late_answers_for_another_room_are_ignored() {
+        let mut u = UpdateState::default();
+        u.for_room("RINCON_A");
+        u.found("RINCON_A", Some(update("99.9")));
+        u.dismissed(Some("could not keep it".into()));
+        assert!(u.update.is_some() && u.failed.is_some());
+        u.for_room("RINCON_A");
+        assert!(u.update.is_some(), "the same room keeps its line");
+        u.for_room("RINCON_B");
+        assert!(u.update.is_none() && u.failed.is_none() && u.checked.is_none(), "another room starts from nothing");
+        // a look that was started for room A answers after the switch to B
+        u.found("RINCON_A", Some(update("99.9")));
+        assert!(u.update.is_none(), "so \"ignore\" can never be kept under the wrong room");
+        assert_eq!(u.room, "RINCON_B");
+    }
+
+    #[test]
+    fn when_a_measurement_ends_the_line_is_dropped_and_looked_at_again_at_once() {
+        let mut u = UpdateState::default();
+        u.for_room("RINCON_A");
+        u.running(false);
+        u.found("RINCON_A", Some(update("99.9")));
+        u.dismissed(Some("could not keep it".into()));
+        u.checked = Some(Instant::now());
+        u.running(true);
+        assert!(u.update.is_some(), "kept while it runs");
+        u.running(true);
+        u.running(false);
+        assert!(u.update.is_none() && u.failed.is_none(), "the stale line is gone");
+        assert!(u.checked.is_none() && u.rx.is_none(), "so the next draw looks again");
+        assert_eq!(u.room, "RINCON_A", "it is still that room's");
+    }
+
+    #[test]
+    fn a_reason_goes_when_the_update_goes_or_changes_and_stays_while_it_is_the_same() {
+        let mut u = UpdateState::default();
+        u.for_room("RINCON_A");
+        u.found("RINCON_A", Some(update("99.9")));
+        u.dismissed(Some("could not keep it".into()));
+        u.found("RINCON_A", Some(update("99.9")));
+        assert!(u.failed.is_some(), "the same update, looked at again");
+        u.found("RINCON_A", Some(update("100.2")));
+        assert!(u.failed.is_none(), "a newer update is a new question");
+        u.dismissed(Some("again".into()));
+        u.found("RINCON_A", None);
+        assert!(u.update.is_none() && u.failed.is_none(), "a measurement was made elsewhere");
+        u.found("RINCON_A", Some(update("100.2")));
+        u.dismissed(None);
+        assert!(u.update.is_none() && u.failed.is_none());
+    }
     use crate::i18n::tests::in_language;
 
     fn running_room(rx: Receiver<Progress>, cancel: Arc<AtomicBool>) -> Room {
@@ -663,7 +858,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), dials: Vec::new(), file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), file: None }
     }
 
     #[test]
@@ -724,7 +919,11 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned()), file: None }
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned()), software: String::new(), room: here().uuid, file: None }
+    }
+
+    fn here() -> Player {
+        Player::new("192.0.2.49", "RINCON_HERE01400", "Den")
     }
 
     fn tuned() -> State {
@@ -735,31 +934,38 @@ mod tests {
     fn a_suggestion_is_offered_for_a_clear_bump_only_and_trying_it_asks_for_one_change() {
         let st = tuned();
         let mut room = Room { curves: vec![bass_curve(6.0, 9)], ..Default::default() };
-        let s = room.offered(&st).expect("a clear bump gives a suggestion");
+        let s = room.offered(&st, &here()).expect("a clear bump gives a suggestion");
         assert_eq!((s.setting, s.to), (Setting::Sub, 0));
         assert_eq!(room.take_try(), None, "offering changes nothing");
         // flat, noisy or no measurement: nothing is shown
-        assert!(Room { curves: vec![bass_curve(0.0, 9)], ..Default::default() }.offered(&st).is_none());
-        assert!(Room::default().offered(&st).is_none());
+        assert!(Room { curves: vec![bass_curve(0.0, 9)], ..Default::default() }.offered(&st, &here()).is_none());
+        assert!(Room::default().offered(&st, &here()).is_none());
         let mut noisy = bass_curve(6.0, 9);
         noisy.bands.iter_mut().for_each(|b| b.ci_db = 8.0);
-        assert!(Room { curves: vec![noisy], ..Default::default() }.offered(&st).is_none());
+        assert!(Room { curves: vec![noisy], ..Default::default() }.offered(&st, &here()).is_none());
         // not while a measurement runs
         room.running = Some((Instant::now(), 10.0));
-        assert!(room.offered(&st).is_none());
+        assert!(room.offered(&st, &here()).is_none());
         room.running = None;
         // pressing the button is the same as the person asking: it leaves one change for the window to send, once
         room.try_wanted = Some(s.clone());
         assert_eq!(room.take_try(), Some(s));
         assert_eq!(room.take_try(), None);
         // once the speaker's sub has moved (the try worked), the same measurement is not offered again
-        assert!(room.offered(&State { sub: 0, ..tuned() }).is_none(), "the same measurement does not suggest a second step");
-        assert!(matches!(room.verdict(&State { sub: 0, ..tuned() }), Some(Verdict::Changed(Setting::Sub))));
+        assert!(room.offered(&State { sub: 0, ..tuned() }, &here()).is_none(), "the same measurement does not suggest a second step");
+        assert!(matches!(room.verdict(&State { sub: 0, ..tuned() }, &here()), Some(Verdict::Changed(Setting::Sub))));
         room.curves.insert(0, Curve { dials: crate::domain::measurement::dials_of(&State { sub: 0, ..tuned() }), ..bass_curve(6.0, 10) });
-        assert!(room.offered(&State { sub: 0, ..tuned() }).is_some(), "a new measurement does");
+        assert!(room.offered(&State { sub: 0, ..tuned() }, &here()).is_some(), "a new measurement does");
+        // another room's measurement, or one with no room in its file, is not this room's
+        let elsewhere = Curve { room: "RINCON_OTHER01400".into(), ..bass_curve(6.0, 11) };
+        let unnamed = Curve { room: String::new(), ..bass_curve(6.0, 12) };
+        let mixed = Room { curves: vec![elsewhere.clone(), unnamed.clone()], ..Default::default() };
+        assert!(mixed.ours(&here()).is_none() && mixed.offered(&st, &here()).is_none() && mixed.verdict(&st, &here()).is_none());
+        let mixed = Room { curves: vec![elsewhere, unnamed, bass_curve(6.0, 9)], ..Default::default() };
+        assert_eq!(mixed.ours(&here()).map(|c| c.when), Some(9), "the newest of this room, past newer ones from elsewhere");
         // flat and noisy say it in one short line, which is a message of its own
-        assert!(matches!(Room { curves: vec![bass_curve(0.0, 9)], ..Default::default() }.verdict(&st), Some(Verdict::Flat)));
-        assert!(matches!(Room { curves: vec![Curve { dials: Vec::new(), ..bass_curve(6.0, 9) }], ..Default::default() }.verdict(&st), Some(Verdict::Old)));
+        assert!(matches!(Room { curves: vec![bass_curve(0.0, 9)], ..Default::default() }.verdict(&st, &here()), Some(Verdict::Flat)));
+        assert!(matches!(Room { curves: vec![Curve { dials: Vec::new(), ..bass_curve(6.0, 9) }], ..Default::default() }.verdict(&st, &here()), Some(Verdict::Old)));
     }
 
     #[test]

@@ -270,7 +270,7 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: ci / 2.0, ci_db: ci, snr_db: snr }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 7, change, dials: dials_of(&speaker()), file: None }
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 7, change, dials: dials_of(&speaker()), software: String::new(), room: String::new(), file: None }
     }
 
     /// The same measurement, made with the speaker as it is in this state.

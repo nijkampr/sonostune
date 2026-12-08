@@ -38,6 +38,28 @@ fn the_watch_for_drop_offs_says_everything_in_the_language() {
     });
 }
 
+#[cfg(feature = "measure")]
+#[test]
+fn the_update_notice_and_the_compare_note_say_everything_in_the_language() {
+    use crate::app::update_notice::Update;
+    use crate::domain::compare::software_note;
+    use crate::domain::measurement::{Band, Curve};
+    in_language("xx", || {
+        let u = Update { before: "98.1".into(), after: "99.9".into() };
+        assert!(marked(&u.window_text()) && u.window_text().contains("99.9"), "{}", u.window_text());
+        let store = MemStore::default();
+        store.fail_update_told_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let failed = crate::app::update_notice::dismiss_said(&store, "RINCON_A", &u).unwrap();
+        assert!(marked(&failed), "{failed}");
+        let cli = u.cli_text("sonostune compare");
+        assert!(marked(&cli) && cli.contains("sonostune compare"), "{cli}");
+        let band = Band { hz: 100.0, on_db: -20.0, off_db: -20.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
+        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), dials: Vec::new(), file: None };
+        let note = software_note(&curve("98.1"), &curve("99.9")).unwrap();
+        assert!(marked(&note), "{note}");
+    });
+}
+
 #[test]
 fn the_system_check_says_everything_in_the_language() {
     use crate::app::check::check;
@@ -430,7 +452,7 @@ fn json_errors_split_at_the_end_of_the_first_sentence_in_any_script() {
 fn what_a_phone_says_when_nothing_is_found_comes_out_in_the_language() {
     use crate::app::find::{why_nothing, Link};
     in_language("xx", || {
-        for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::Unknown] {
+        for link in [Link::WifiOff, Link::NoWifi, Link::Vpn, Link::Wifi, Link::Unknown, Link::NoLocalNetwork] {
             assert!(marked(&why_nothing(link)), "{link:?}");
         }
     });
@@ -572,16 +594,19 @@ fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned().read().unwrap()), file: None }
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned().read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), file: None }
     };
     in_language("xx", || {
         let sp = tuned();
         let store = MemStore::default();
         // nothing saved, and a newer file that can't be read
-        assert!(marked(&suggest_saved(&store, &sp.read().unwrap()).err().unwrap().to_string()));
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player()).err().unwrap().to_string()));
         store.save_curve(&curve(6.0, 1)).unwrap();
         store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: broken.".into());
-        assert!(marked(&suggest_saved(&store, &sp.read().unwrap()).err().unwrap().to_string()));
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap(), sp.player()).err().unwrap().to_string()));
+        let elsewhere = MemStore::default();
+        elsewhere.save_curve(&crate::domain::measurement::Curve { room: "RINCON_OTHER01400".into(), ..curve(6.0, 1) }).unwrap();
+        assert!(marked(&suggest_saved(&elsewhere, &sp.read().unwrap(), sp.player()).err().unwrap().to_string()));
         let store = MemStore::default();
         store.save_curve(&curve(6.0, 1)).unwrap();
         // the suggestion, the way it was tried, and the refusal when the dial moved
