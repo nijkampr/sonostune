@@ -23,7 +23,7 @@ use crate::app::connect::{connect, connect_once, not_found, Connected};
 use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
-use crate::app::{auto, backup, control, grouping, rooms, share, volume};
+use crate::app::{auto, backup, ceiling, control, grouping, rooms, share, volume};
 use super::backup::House;
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
@@ -296,11 +296,14 @@ enum Cmd {
         #[arg(long, short)]
         yes: bool,
         /// Only check the microphone; nothing plays
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["show", "picture"])]
         mic_test: bool,
         /// Show a saved measurement instead ("last", or the path of a .csv)
         #[arg(long, value_name = "WHICH")]
         show: Option<String>,
+        /// With --show: save the chart as a picture (a .png file) instead of printing it. Nothing plays.
+        #[arg(long, value_name = "FILE", requires = "show")]
+        picture: Option<PathBuf>,
         /// The setting to measure: trueplay (the default), loudness, night, sub, surround, height, bass or treble
         #[arg(long, value_name = "SETTING")]
         setting: Option<String>,
@@ -367,6 +370,12 @@ enum Cmd {
         /// Remove the note and put nothing back: the speaker stays as it is now
         #[arg(long)]
         forget: bool,
+    },
+    /// A highest volume for a room: "ceiling 40" sets it, "ceiling off" takes it away, "ceiling" shows them, and "ceiling watch" keeps them (it stays running). Only works while sonostune runs. It only ever turns a volume down
+    Ceiling {
+        // a minus sign stays a value, so our own message can explain it; "--room" is still the room
+        #[arg(allow_negative_numbers = true, value_name = "40|off|watch")]
+        level: Option<String>,
     },
     /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
     Sleep {
@@ -883,8 +892,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Restore { file, yes } => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values)?
         }
 
         #[cfg(feature = "measure")]
@@ -947,6 +956,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 println!("{}", saved.tuning.summary());
             }
             TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
+        },
+        Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
+            Some(w) if w.eq_ignore_ascii_case("watch") => ceiling_watch(room, &store)?,
+            Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
+            None => println!("{}", ceiling::show(&store)?),
         },
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
@@ -1089,6 +1103,7 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Say { .. } => Some("say"),
         Cmd::Tuning { .. } => Some("tuning"),
         Cmd::Auto { cmd: None } => Some("auto"),
+        Cmd::Ceiling { level: Some(w) } if w.trim().eq_ignore_ascii_case("watch") => Some("ceiling watch"),
         Cmd::History { cmd: Some(HistoryCmd::Record), .. } => Some("history record"),
         Cmd::Window => Some("window"),
         // looking around a music server has a JSON answer; putting something on the speaker doesn't
@@ -1264,6 +1279,11 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         }
         Cmd::Ungroup => json::ok(&grouping::ungroup(&speaker(room)?)?),
         Cmd::Move { to_room } => json::ok(&move_music_to(room, &to_room)?),
+        Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
+            Some(w) if w.eq_ignore_ascii_case("watch") => return Err(msg!("cli-json-not-that").into()),
+            Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
+            None => json::ceilings(&ceiling::all(&store)?),
+        },
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
             match time {
@@ -1488,7 +1508,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
 fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>) -> R<String> {
     let (time, days, volume) = (TimeOfDay::parse_typed(time)?, Recurrence::parse_typed(days)?, parse_volume(volume)?);
     let program = play.map(|q| alarms::resolve(sp, q)).transpose()?;
-    alarms::add(sp, sp.player(), time, &days, volume, program.as_ref())
+    alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref())
 }
 
 /// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
@@ -1769,7 +1789,7 @@ fn select_line_in(room: Option<&str>, from: Option<&str>) -> R<String> {
 fn move_music_to(room: Option<&str>, to: &str) -> R<String> {
     let sp = speaker(room)?;
     let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?;
-    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to)
+    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to, &FileStore::open())
 }
 
 /// The speaker of another room, for what a room that plays together with it shows and does.
@@ -2143,6 +2163,42 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     res
 }
 
+/// `ceiling watch`: keep the volume ceilings in the foreground until Ctrl-C. Nothing is put back on the way out:
+/// the only change it makes is turning a volume down, and that stays.
+fn ceiling_watch(room: Option<&str>, store: &FileStore) -> R<()> {
+    let kept = ceiling::show(store).and_then(|shown| ceiling::all(store).map(|l| (shown, l.is_empty())))?;
+    if kept.1 {
+        return Err(msg!("cli-ceiling-none-run", command = "sonostune ceiling 40").into());
+    }
+    let sp = speaker(room)?;
+    // one loop per room on this computer, the same lock the automatic profiles use (they keep the ceilings too): two
+    // of them looking at one room would only get in each other's way
+    let _lock = match store.lock_auto(&sp.player().uuid)? {
+        LockOutcome::Got(l) => l,
+        LockOutcome::HeldHere => return Err(auto::busy_here().into()),
+        LockOutcome::HeldElsewhere => return Err(msg!("cli-ceiling-already-running", room = clean_text(&sp.player().room)).into()),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    if let Err(e) = ctrlc::set_handler(move || {
+        stop_signal(&flag, &presses);
+        eprintln!("\n{}", msg!("cli-ceiling-stopping"));
+    }) {
+        return Err(msg!("cli-auto-no-ctrlc", why = e.to_string()).into());
+    }
+    println!("{}\n{}\n", kept.0, msg!("cli-ceiling-intro"));
+    let wall = LocalWall::new();
+    let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
+    ceiling::run(&sp, store, &stop, Duration::from_millis(250), &mut watcher, &mut |m| {
+        let now = auto::Wall::minute(&wall);
+        // a closed pipe must not end the loop
+        let _ = writeln!(std::io::stdout(), "  {:02}:{:02}  {}", now / 60, now % 60, m.text());
+    });
+    watcher.finish();
+    Ok(())
+}
+
 /// Play a folder or playlist file track after track. Reads "n" (next), "p"
 /// (previous) and "q" (quit) from the keyboard; Ctrl-C stops it like it does
 /// for a single file. Ends when the list does, or when something else starts
@@ -2383,6 +2439,7 @@ fn measure_cmd(
     yes: bool,
     mic_test: bool,
     show: Option<String>,
+    picture: Option<PathBuf>,
     setting: Option<String>,
     values: Option<String>,
 ) -> R<()> {
@@ -2391,9 +2448,8 @@ fn measure_cmd(
     use std::sync::Arc;
 
     use crate::adapters::mic::CpalMic;
-    use crate::adapters::store::curve_csv;
     use crate::app::measure::{measure, mic_check, preflight};
-    use crate::app::ports::{CurveStore, Microphone};
+    use crate::app::ports::Microphone;
     use crate::domain::measurement::{measurement_volume, noise_seconds, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
     use crate::domain::Change;
 
@@ -2403,12 +2459,14 @@ fn measure_cmd(
         return Ok(());
     }
     if let Some(which) = show {
-        let c = if which == "last" {
-            store.curves(1).into_iter().next().ok_or_else(|| msg!("cli-no-saved-measurements"))?
-        } else {
-            curve_csv::load(Path::new(&which))?
-        };
-        print_curve(&c, paint);
+        let c = crate::app::picture::pick(store, &which)?;
+        match picture {
+            Some(file) => {
+                crate::ui::picture::save(&c, crate::adapters::clock::local_offset(), &file, false)?;
+                println!("{}", msg!("picture-saved", file = file.display().to_string()));
+            }
+            None => print_curve(&c, paint),
+        }
         return Ok(());
     }
     if !(MIN_SECS..=MAX_SECS).contains(&secs) {
@@ -2813,7 +2871,7 @@ mod tests {
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
             &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-            &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
             #[cfg(feature = "measure")]
@@ -2821,7 +2879,7 @@ mod tests {
         ];
         let refused: &[(&[&str], &str)] = &[
             (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
-            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
+            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
             #[cfg(feature = "measure")]

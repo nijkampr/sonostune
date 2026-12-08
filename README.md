@@ -233,6 +233,7 @@ sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune move Kitchen        what plays here goes on in Kitchen and stops here
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune ceiling 40          a highest volume for this room, turned down to it while sonostune runs (off, or watch to keep it)
 sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
 sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
@@ -247,6 +248,7 @@ sonostune library             music servers on your network (a NAS, a storage bo
 sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
 sonostune say dinner is ready speak through the speaker (needs a Mac)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
+sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
 sonostune compare             what changed between your two newest measurements (see below)
 sonostune paths               where sonostune keeps its files
 ```
@@ -303,6 +305,8 @@ If a note is still there, the last run ended halfway. Then:
 The first measurement asks for microphone access: click **Allow**. (On a phone, see "Measuring with the phone's microphone" below.) If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
 The results are saved as CSV files, so you can open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
+
+**Sharing a measurement as a picture.** `sonostune measure --show last --picture room.png` saves your newest saved measurement as a picture (name a saved .csv file instead of `last` for an older one). It shows the chart, the date and time of the measurement (in this computer's time zone), what was compared (Trueplay on against off, or the two values of another setting), how many bands really changed and how it was measured. The window has a **save as picture** button under the chart that makes the same picture. Nothing plays and no speaker is asked anything. The picture has no room name, no microphone name and no file path: a saved measurement does not keep the name of the room, so add it yourself if you want it said. The file has to end in `.png`, and a file that is already there is not replaced: pick another name or delete it first (the window's save box asks before it replaces one). The picture is drawn in the same language as the program, with the Inter font that the window carries, so accents and Greek and Cyrillic letters come out right. Scripts that need more than that (Arabic, Hindi, Chinese) show the font's empty box for now.
 
 **Comparing two measurements.** Moved the sofa or the sub and want to know if it helped? Measure again, then run:
 
@@ -577,6 +581,33 @@ The list lives in `history.txt` in your settings folder (readable only by you on
 
 The window now updates at once. When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it again right away. It still checks every 10 seconds as a safety net. The first time, your Mac may ask whether sonostune may accept incoming connections. That is the speaker sending its news. Saying no is fine: the window then checks every 2 seconds like before, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
 
+### Volume ceiling
+
+A highest volume for a room: for the kids' room, for the neighbours, for late hours.
+
+```bash
+sonostune ceiling 40       this room never stays above 40
+sonostune ceiling          the rooms that have a ceiling
+sonostune ceiling off      take it away
+sonostune ceiling watch    keep the ceilings until Ctrl-C
+```
+
+When anyone goes above the ceiling, from any app or the buttons on the speaker, sonostune turns the volume down to it within a couple of seconds, and says so. **It only works while sonostune runs**: with the window open, with `sonostune auto` running, or with `sonostune ceiling watch` running. When none of them runs, nothing watches, and the volume goes where it is sent. In the window, the **volume ceiling** switch and slider are under the volume slider.
+
+It only ever turns a volume down. It reads the volume, and only when it is above the ceiling it sets it to the ceiling, never to anything else. A volume at or under the ceiling is left alone. Two of them can look at one room (the window and a `ceiling watch`) without taking turns: each sets the ceiling itself, so the room ends at the ceiling and never below it. The one case that goes the other way is a person who turns the volume down in the same few milliseconds: they get the ceiling back, not less. `ceiling watch` takes the same lock as `sonostune auto` for the room, so a second one for that room says it is already running. Turning the ceiling off sends nothing to the speaker, and a ceiling you set sends nothing either: a volume above it comes down when sonostune next looks. The ceilings are kept in `ceilings.txt` in your settings folder, with the room's unit id, its name and the number. A line you edited into something that is not a ceiling (a level of 0 or 101, say) is an error that names the line. A file that can't be read is never taken for "no ceiling": the measurement, a profile with a volume, the move, a new alarm and the putting back of a volume stop (or leave the volume where it is) and say what to do, which is to fix that line or delete the file.
+
+In a group, each room keeps its own ceiling, whatever the group volume does. A room that has none is left alone. The others are found by asking the speakers for the rooms, so a room that is off is named once and checked again every few seconds.
+
+Where it meets other things:
+
+- **Rules.** A profile that sets a volume is held under the ceiling when it is written, and the volume from before comes back under it too. A rule can set a ceiling of its own, see [Switching profiles by itself](#switching-profiles-by-itself). The lower of the two counts.
+- **New alarms.** An alarm made in a room with a ceiling gets at most that volume, and we say so. Alarms made in the Sonos app are not changed: if one rings above the ceiling it is turned down within a moment while sonostune runs.
+- **Moving the music.** The room that gets the music gets this room's volume, but never more than its own ceiling.
+- **Measuring.** A measurement plays at 5 to 40 and would raise a quiet room, so a room whose ceiling is under that is refused before any noise, with the command to turn the ceiling off.
+- **`say` and `play`** play at the volume the room has, which the ceiling already holds down. They don't change the volume.
+
+`--json` gives `{"ceilings": [{"room": "Kids", "volume": 25}]}` for `sonostune ceiling`, and refuses `ceiling watch`.
+
 ### Sleep timer
 
 The speaker can stop the music by itself after a while.
@@ -800,6 +831,15 @@ sonostune auto add tv 22:00-07:00 Late +light off      a profile and the light t
 
 When the rule ends, the light and the lock go back to what they were, the same way a profile's settings do: when no rule fits any more, when you switch automatic profiles off, when you stop sonostune, and when it fails. They are in the note for a kill or a power cut too, and the next start puts one back only while it still has the value the rule gave it. If you changed the light or the lock yourself in the meantime, it stays as you left it, and sonostune says so. Rules are tried in order and the first that fits wins, but a light or lock set by one rule stays as it is when the next rule takes over, and goes back only when no rule is in charge any more, or when you stop. A speaker that has no status light or no button lock leaves them out, and a rule that only sets them says it changed nothing. They can't go in the same rule as `+join` or `+lead`: make a second rule. In the window, the rule form shows them only for a speaker that has them.
 
+**A volume ceiling.** A rule can also cap the volume while it fits: `+ceiling 30`, a number from 1 to 100, after the profile or on its own, before `+regroup`. "After 22:00, never above 30" is one rule. It can go with `+join` and `+lead` too.
+
+```bash
+sonostune auto add any 22:00-07:00 +ceiling 30         from 22:00 to 07:00, never above 30
+sonostune auto add tv 22:00-07:00 Late +ceiling 25     a profile and a ceiling together
+```
+
+It only turns a volume down, and only while sonostune runs it: the window with the automatic profiles switch on, or `sonostune auto`. A ceiling is not tied to the first rule that fits, which is the rule that picks the profile: the lowest `+ceiling` of every rule that fits right now (and applies to the speaker) holds, whichever rule is in charge of the profile. So a `+ceiling` rule written after a `tv` rule still caps the room while the `tv` rule is in charge. When no rule with a ceiling fits any more, the cap is gone and nothing is put back: the volume stays where it is. The room's own ceiling (above) holds the whole time, and the lowest counts. A rule that only sets a ceiling changes nothing on the speaker. The phone's clock rules don't enforce it.
+
 Rules that group run on a computer or in the window. The phone's clock rules (below) switch profiles, the status light and the button lock, and don't group.
 
 **What it does.** It looks when the speaker says the source changed (see [Live updates](#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When the source goes away (the TV turns off, the music stops) and no rule fits for 90 seconds, it puts back what the switches changed. The wait is so a paused film doesn't flip the sound back and forth. If you turn the switch off or remove the rule that is on, the sound goes back at once. It leaves the rest alone: a volume you set with the remote stays, and so does any setting you changed by hand while a rule was on.
@@ -910,7 +950,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
