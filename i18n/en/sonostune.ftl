@@ -3772,6 +3772,65 @@ picture-exists = There is already a file at { $file }, and it was left as it is.
 # Said in the demo when a backup is asked for: the demo has no real rooms.
 demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
 
+# The sub helper (src/app/subfit.rs): it steps the sub through a few levels and says which is flattest.
+# { $room } is a room name.
+subfit-no-sub = { $room } has no Sonos Sub, so there is no sub level to compare. Add a sub to the room in the Sonos app, then try again.
+
+# { $max_range } and { $max_step } are numbers.
+subfit-bad-range = How far to go from the sub's level is a whole number from 1 to { $max_range }, and the step is a whole number from 1 to { $max_step } that is not more than that. Pick numbers in those ranges, then try again.
+
+# { $now } is the sub level now, like +4.
+subfit-nothing-to-try = The sub is at { $now }, and no other level fits between -15 and +15 with that step. Pick a smaller step, then try again.
+
+# Said on two lines. { $room } is a room name. { $now } is the sub level now. { $levels } is a list of the other levels it will be tried at. { $noise } is a number of seconds. { $vol } is a volume.
+subfit-intro = The sub in { $room } is at { $now }. This plays pink noise (a steady hiss) and tries it at { $levels }, for about { $noise } seconds of noise in all at volume { $vol }.
+    The sub goes back to { $now } at the end unless you pick a result. Put the computer where you sit and keep the room quiet.
+
+# { $n } and { $total } are round numbers. { $level } and { $now } are sub levels like +4.
+subfit-round = Round { $n } of { $total }: the sub at { $level }, against { $now }.
+
+# { $level } is a sub level like +4. A column heading, short.
+subfit-column = sub { $level }
+
+# { $level } is a sub level like +4. A column heading, short: the level the sub is at now.
+subfit-column-now = sub { $level } (now)
+
+# The label of the row that says how uneven each column is, in dB. Short.
+subfit-uneven-label = uneven
+
+# { $from } and { $to } are frequencies in Hz.
+subfit-heading = How even the sound is from { $from } to { $to } Hz for each sub level, in dB, with the average of those bands taken out. The number after the plus or minus is how far to trust it. The last row is how uneven each level is: lower is flatter.
+
+# { $level } is a sub level like +4. { $from } and { $to } are frequencies in Hz. { $better } is a number of dB.
+subfit-winner = The sub at { $level } is the flattest between { $from } and { $to } Hz. It is { $better } dB smoother than the next best.
+
+# { $level } is a sub level like +4.
+subfit-winner-now = The sub is already at the flattest level, { $level }. Nothing to change.
+
+# { $flag } is an option: keep it as it is.
+subfit-no-winner = No clear winner. The sub levels differ by less than this measurement can tell apart. Trust your ears, or measure again with more rounds ({ $flag }).
+
+# { $from } and { $to } are frequencies in Hz. { $flag } is an option: keep it as it is.
+subfit-too-few = The microphone did not hear enough of { $from } to { $to } Hz to judge. Move the microphone closer to the sub, or measure a little louder ({ $flag }), then try again.
+
+# { $level } is the level that came out flattest, like +4. { $now } is the level the sub is at now.
+subfit-ask = Set the sub to { $level }? Type y and press Enter to set it. Anything else leaves it at { $now }.
+
+# { $now } is a sub level like +4.
+subfit-left = The sub is at { $now }, where it was.
+
+# { $level } is a sub level like +4. { $command } is a command: keep it as it is.
+subfit-hint = To set the sub to { $level }, run { $command }.
+
+# { $level } is a sub level like +4.
+subfit-set = The sub is now at { $level }.
+
+# { $level } is a sub level like +4. { $command } is a command: keep it as it is. { $why } is the reason, which ends the message.
+subfit-set-failed = Could not set the sub to { $level }. Set it yourself with { $command }. The reason: { $why }
+
+# { $now } is a sub level like +4: what the speaker said it is at.
+subfit-set-reads-other = the speaker says it is at { $now }
+
 # --- a profile for a while (src/app/hold.rs)
 
 # { $text } is what the person typed.
