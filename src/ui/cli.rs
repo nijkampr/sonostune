@@ -311,6 +311,15 @@ enum Cmd {
         explain: bool,
     },
 
+    /// Say what stands out in your newest measurement and one small thing to try. It is only a suggestion: it reads
+    /// saved measurements and the speaker's settings, never plays a sound, and changes nothing unless you add --try.
+    #[cfg(feature = "measure")]
+    Suggest {
+        /// Try the suggestion now. Undo takes it back
+        #[arg(long = "try")]
+        try_it: bool,
+    },
+
     /// Show what's playing: the track, where it comes from and how far in it is
     Now,
     /// Pause what's playing. With --all: every room that is playing (rooms playing the TV are left alone, because a TV can't be paused)
@@ -877,6 +886,9 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
         }
 
+        #[cfg(feature = "measure")]
+        Cmd::Suggest { try_it } => print!("{}", suggest_text(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?, &paint)),
+
         Cmd::Now => {
             let sp = speaker(room)?;
             let rooms = || UpnpNetwork.find().unwrap_or_default();
@@ -1223,6 +1235,9 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let which = if room_only { Which::RoomOnly } else { Which::TrueplayOn };
             json::compare(&compare_saved(&store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?)
         }
+
+        #[cfg(feature = "measure")]
+        Cmd::Suggest { try_it } => json::suggest(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?),
 
         Cmd::Now => {
             let sp = speaker(room)?;
@@ -2600,6 +2615,21 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     Ok(s)
 }
 
+/// What `sonostune suggest` prints.
+#[cfg(feature = "measure")]
+fn suggest_text(o: &crate::app::suggest::Outcome, paint: &Paint) -> String {
+    use crate::domain::suggest::Verdict;
+    let mut s = format!("\n  {}\n\n  {}\n", paint.bold(&msg!("cli-suggest-title")), o.suggested.verdict.say());
+    if let Verdict::Try(t) = &o.suggested.verdict {
+        s += &format!("  {}\n\n", paint.dim(&t.confidence()));
+        match &o.tried {
+            Some(done) => s += &format!("  {}\n", crate::app::suggest::tried_text(done)),
+            None => s += &format!("  {}\n", msg!("cli-suggest-try", command = "sonostune suggest --try")),
+        }
+    }
+    s + "\n"
+}
+
 /// The measurement as a terminal chart: cuts to the left, boosts to the right.
 #[cfg(feature = "measure")]
 fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
@@ -2724,6 +2754,10 @@ mod tests {
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
             #[cfg(feature = "measure")]
             &["compare"],
+            #[cfg(feature = "measure")]
+            &["suggest"],
+            #[cfg(feature = "measure")]
+            &["suggest", "--try"],
         ];
         let refused: &[(&[&str], &str)] = &[
             (&["paths"], "paths"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
@@ -2962,6 +2996,29 @@ mod tests {
             file: None,
         };
         store.save_curve(&c).unwrap()
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn suggest_reads_its_flag_and_prints_a_sentence_a_button_and_how_to_try() {
+        use crate::app::suggest::Outcome;
+        use crate::app::suggest::Suggested;
+        use crate::domain::suggest::{Suggestion, Verdict};
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command.unwrap());
+        assert!(matches!(parse(&["suggest"]).unwrap(), Cmd::Suggest { try_it: false }));
+        assert!(matches!(parse(&["suggest", "--try"]).unwrap(), Cmd::Suggest { try_it: true }));
+        assert!(parse(&["suggest", "--now"]).is_err());
+        let s = Suggestion { setting: Setting::Sub, from: 2, to: 0, hz: 63.0, from_hz: 50.0, to_hz: 80.0, db: 6.0, wobble_db: 0.5 };
+        let asked = Outcome { suggested: Suggested { when: 1, verdict: Verdict::Try(s.clone()) }, tried: None };
+        let text = suggest_text(&asked, &Paint { on: false });
+        assert!(text.contains("The bass is 6 dB louder") && text.contains("only a suggestion") && text.contains("sonostune suggest --try") && text.contains("differs from itself"), "{text}");
+        assert!(!text.contains('\x1b'));
+        let tried = Outcome { suggested: Suggested { when: 1, verdict: Verdict::Try(s) }, tried: Some("sub -> 0".into()) };
+        let text = suggest_text(&tried, &Paint { on: false });
+        assert!(text.contains("Tried it: sub -> 0") && text.contains("sonostune undo") && !text.contains("To try it"), "{text}");
+        let none = Outcome { suggested: Suggested { when: 1, verdict: Verdict::Flat }, tried: None };
+        let text = suggest_text(&none, &Paint { on: false });
+        assert!(text.contains("nothing to try") && !text.contains("--try"), "{text}");
     }
 
     #[cfg(feature = "measure")]

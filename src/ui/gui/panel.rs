@@ -1195,6 +1195,11 @@ impl Session {
                 self.room.ui(ui, &self.sp, st);
             }
             #[cfg(feature = "measure")]
+            if let Some((setting, value)) = self.room.take_try() {
+                // a change like any other, with an undo step first
+                self.send(Cmd::Set(setting, value, true));
+            }
+            #[cfg(feature = "measure")]
             if self.room.take_wanted() {
                 self.start_measuring(&ctx);
             }
@@ -1320,6 +1325,10 @@ impl Session {
                     #[cfg(feature = "measure")]
                     if let Some(st) = &self.state {
                         self.room.ui(ui, &self.sp, st);
+                    }
+                    #[cfg(feature = "measure")]
+                    if let Some((setting, value)) = self.room.take_try() {
+                        self.send(Cmd::Set(setting, value, true));
                     }
                     ui.response()
                 }

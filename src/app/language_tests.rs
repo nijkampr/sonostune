@@ -547,3 +547,51 @@ fn the_history_says_everything_in_the_language() {
         assert!(marked(&crate::app::history::exported(2, "a.csv")) && marked(&clear(&store).unwrap()));
     });
 }
+
+#[cfg(feature = "measure")]
+#[test]
+fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
+    use crate::app::ports::CurveStore;
+    use crate::app::suggest::{run, suggest_saved, tried_text, try_it};
+    use crate::domain::measurement::{band_centres, Band, Curve};
+    use crate::domain::suggest::Verdict;
+    use crate::domain::{Change, Setting};
+    let curve = |bass_db: f64, when: u64| {
+        let bands = band_centres(48_000)
+            .into_iter()
+            .map(|hz| {
+                let raw = (if hz < 90.0 { bass_db } else { 0.0 }) - 10.0 * (hz / 1000.0).log10();
+                Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
+            })
+            .collect();
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), file: None }
+    };
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.trueplay = crate::domain::Trueplay::On;
+            s.sub = 2;
+        });
+        let store = MemStore::default();
+        // nothing saved, and a newer file that can't be read
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap()).err().unwrap().to_string()));
+        store.save_curve(&curve(6.0, 1)).unwrap();
+        store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: broken.".into());
+        assert!(marked(&suggest_saved(&store, &sp.read().unwrap()).err().unwrap().to_string()));
+        let store = MemStore::default();
+        store.save_curve(&curve(6.0, 1)).unwrap();
+        // the suggestion, the way it was tried, and the refusal when the dial moved
+        let got = run(&sp, &store, false).unwrap();
+        let Verdict::Try(s) = &got.suggested.verdict else { panic!("a suggestion") };
+        assert!(marked(&got.suggested.verdict.say()) && marked(&s.confidence()));
+        sp.edit(|st| st.sub = 5);
+        assert!(marked(&try_it(&sp, &MemStore::default(), s).err().unwrap().to_string()));
+        sp.edit(|st| st.sub = 2);
+        let said = try_it(&sp, &MemStore::default(), s).unwrap();
+        assert!(marked(&tried_text(&said)));
+        // every other verdict
+        for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: 6.0 }, Verdict::NoSetting { hz: 800.0, db: -6.0 }, Verdict::AtLimit { setting: Setting::Sub, value: -15 }, Verdict::Changed(Setting::Sub)] {
+            assert!(marked(&v.say()), "{v:?}");
+        }
+    });
+}

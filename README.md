@@ -246,6 +246,7 @@ sonostune queue               the speaker's queue, numbered; queue play|remove|m
 sonostune say dinner is ready speak through the speaker (needs a Mac)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
 sonostune compare             what changed between your two newest measurements (see below)
+sonostune suggest             what stands out in your newest measurement, and one small thing to try (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
@@ -312,6 +313,19 @@ sonostune compare --explain            also explain what the numbers mean (it do
 ```
 
 It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other band changed enough to count." A **band** is a slice of the sound, from low to high. **dB** says how loud: 6 dB is clearly audible. The **wobble** is how much a measurement differs from itself when nothing changes. A band is marked when the difference is bigger than the wobble of both measurements together (the same wobble that decides whether Trueplay changed a band). A smaller difference can still be real, we just can't tell. The summary also says how many bands were too quiet to judge, had no noise check, or were in only one of the two files. **With this many bands, one or two can be marked by chance: trust a change that shows up in neighbouring bands, or again in a new measurement.** **For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.** Moving the microphone changes the result more than most things you would test. If one measurement was louder overall, because of the volume or where the microphone stood, that is left out so you see the room and not the knob. Comparing only reads saved files: it never plays a sound and never touches the speaker. Files from sonostune 0.1.1 work too. In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+
+### A suggestion from a measurement
+
+```
+sonostune suggest          what stands out in your newest measurement and one small thing to try
+sonostune suggest --try    the same, and try it now (undo takes it back)
+```
+
+**It is a suggestion, and the words say so.** It reads your newest saved measurement and the speaker's settings, then names the one part of the sound that stands out and one dial to move: "The bass is 6 dB louder than the rest of the sound around 63 Hz. This is only a suggestion: try sub 0, then measure again." It never plays a sound. It changes nothing unless you add `--try`, and then it moves that one setting by a few steps and keeps an undo step, so `sonostune undo` puts it back.
+
+**Here's how sure it is.** The sound is read against the middle of the sound, and a part only counts when it is heard well above the room noise, stands out by more than the measurement's own wobble and by at least 3 dB, and it does so over at least half an octave (three bands in a row). A flat measurement, a noisy one, or a bump that is smaller than the wobble gives no suggestion, and the command says which. It only offers a dial your speaker has: no sub, no sub suggestion (the bass dial is used instead), and the middle of the sound has no dial, so it says so. One step is about 3 dB of the difference, never more than three steps, and never past the end of the dial.
+
+**It is a first try, not a correction.** Rooms are rarely flat, and a bump may be how you like it. If you changed the setting since the measurement was made, the suggestion says so and asks you to measure again. After you try it, measure again before trying more. In the window, the suggestion shows under the chart with a **try it** button; the **undo** button takes it back.
 
 ---
 
@@ -892,6 +906,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
 | `auto list` | `rules`: a list of `number`, `when` (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
+| `suggest` | `result`, `message`, `measured_at`, `setting`, `from`, `to`, `hz`, `from_hz`, `to_hz`, `db`, `wobble_db`, `tried`, `tried_message` |
 | `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
 
 **Examples**
@@ -937,6 +952,7 @@ $ sonostune --json compare
 - **`queue`**: `number` is what `queue play` takes. `current` is the number of the track playing from the queue, null when something else plays. `update_id` is the speaker's number for this state of the queue. `duration_s` is null when the speaker doesn't say.
 - **`library`**: `number` is what `library` takes for the server and for a step in a path. `kind` is `album`, `artist`, `playlist`, `genre`, `folder` or `song`; `id` is what `--id` takes. `skipped` counts video and pictures that were left out, `elsewhere` songs left out for an address on another machine, `truncated` is true when the folder holds more than the 2000 things we read. Playing (`--play`, `--add`) has no JSON answer. In scripts use the server's name, not its number: numbers follow the order of the list, which changes when a server is switched off.
 - **Alarm times** are the speaker's own clock, as in the Sonos app. `number` in `favourites` and `playlists` is what `play --favourite` takes.
+- **`suggest`**: `result` is one of `try`, `flat`, `noisy`, `no_setting`, `at_limit` or `changed` (fixed words), and `message` is the sentence for a person. The fields about the step (`setting`, `from`, `to`, `hz`, `from_hz`, `to_hz`, `db`, `wobble_db`) are null unless `result` is `try`. `db` is positive when that part is louder than the rest. `tried` is true only when `--try` was given and the step was taken, and `tried_message` then says how to undo it. Only in builds with the measuring feature.
 - **`compare`**: a band is `changed` only when its difference is bigger than the measurements' own wobble. `wobble_db` is null when a file has no wobble to judge by, and `overall_db` when the overall level couldn't be worked out. `compared` is `trueplay_on` or `room_only` (with `--room-only`). `compare` is only in builds with the measuring feature, like the plain command.
 
 ## Roadmap and known limitations

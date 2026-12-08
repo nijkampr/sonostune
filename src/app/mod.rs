@@ -50,6 +50,8 @@ pub mod web;
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
+#[cfg(feature = "measure")]
+pub mod suggest;
 
 #[cfg(test)]
 pub(crate) mod fakes;

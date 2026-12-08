@@ -3288,3 +3288,37 @@ window-demo-no-music = Favourites and music servers are not in the demo. Your ow
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
+
+## A suggestion from a measurement (src/domain/suggest.rs, src/app/suggest.rs)
+
+# { $db } is a whole number of dB, { $hz } a frequency in Hz, { $name } the setting (the sub, bass or treble) and { $value } the level to try, for example -2.
+suggest-bass-louder = The bass is { $db } dB louder than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-bass-quieter = The bass is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-treble-louder = The treble is { $db } dB louder than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+suggest-treble-quieter = The treble is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
+# { $wobble } is a number of dB: how much the measurement differs from itself.
+suggest-confidence = The measurement differs from itself by about { $wobble } dB, and this is more than that. Rooms are rarely flat, so it may also be how you like it.
+suggest-flat = Nothing in this measurement stands out by more than the measurement's own wobble, so there is nothing to try.
+# { $command } is a command to type, keep it as it is.
+suggest-noisy = This measurement is too noisy to suggest anything. Measure again in a quiet room with the microphone at your seat: { $command }
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-other-louder = The sound is { $db } dB louder than the rest around { $hz } Hz, but no setting on this speaker moves that part of the sound, so there is nothing to try.
+suggest-other-quieter = The sound is { $db } dB quieter than the rest around { $hz } Hz, but no setting on this speaker moves that part of the sound, so there is nothing to try.
+# { $name } is a setting (the sub, bass or treble) and { $value } the level it is at.
+suggest-at-limit = The setting "{ $name }" is already at { $value }, as far as it goes that way, so there is nothing more to try there.
+# { $name } is the setting that was measured. { $command } is a command to type, keep it as it is.
+suggest-changed = The setting "{ $name }" was changed after this measurement, so it no longer describes the speaker. Measure again: { $command }
+# { $command } is a command to type, keep it as it is.
+suggest-none-saved = There is no saved measurement yet. Make one with: { $command }
+# { $skips } is lines about files that were skipped, each ending with a new line. { $command } is a command to type.
+suggest-skipped = { $skips }A newer measurement could not be read, so a suggestion from an older one could be wrong. Measure again: { $command }
+# { $name } is the setting and { $value } the level it was suggested to be at.
+suggest-moved = The setting "{ $name }" was changed since the suggestion was made, so nothing was changed. Ask for the suggestion again.
+# { $change } is what was changed, for example "sub -> -2". { $command } is a command to type, keep it as it is.
+suggest-tried = Tried it: { $change }. Measure again to see what it did. To take it back, type: { $command }
+# { $command } is a command to type, keep it as it is.
+cli-suggest-try = To try it, type: { $command }
+cli-suggest-title = A SUGGESTION FROM YOUR LAST MEASUREMENT
+# The button under a suggestion in the window, and what it says after it was pressed.
+window-suggest-try = try it
+window-suggest-tried = Tried it. Measure again to see what it did, or press undo to take it back.
