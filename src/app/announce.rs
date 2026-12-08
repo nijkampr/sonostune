@@ -121,7 +121,10 @@ pub fn announce(rooms: &[&dyn QueueSpeaker], host: &dyn MediaHost, store: &dyn S
     let (lead, failed) = leaders(rooms);
     report.failed.extend(failed);
     if let [only] = lead[..] {
-        report.merge(one(rooms[only], host, store, file, o));
+        // a bug that panics is said, never carried up to the caller
+        let part = catch_unwind(AssertUnwindSafe(|| one(rooms[only], host, store, file, o)))
+            .unwrap_or_else(|_| Report { failed: vec![msg!("announce-internal", room = clean_text(&rooms[only].player().room))], ..Report::default() });
+        report.merge(part);
         return report;
     }
     let parts: Vec<Report> = std::thread::scope(|s| {
@@ -185,6 +188,11 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
             return r;
         }
     }
+    // a Ctrl-C that came while we were looking for the speaker: no sound follows it
+    if o.stop.load(Ordering::SeqCst) {
+        r.stopped = true;
+        return r;
+    }
     let ours = host.url_prefix(&sp.player().address);
     let (now, media) = match (playback::now(sp, ours.as_deref()), sp.media()) {
         (Ok(n), Ok(m)) => (n, m),
@@ -235,7 +243,8 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     // whatever happens inside, including a bug that panics, we get here and put the speaker back
     // what each raised room really reads at once we set it: a volume limit can keep it lower than asked
     let mut achieved: Vec<i64> = raised.iter().map(|x| x.set).collect();
-    let played = catch_unwind(AssertUnwindSafe(|| play(sp, &*served, &title, &room, &raised, &mut achieved, ours.as_deref(), o)))
+    let mut started = false;
+    let played = catch_unwind(AssertUnwindSafe(|| play(sp, &*served, &title, &room, &raised, &mut achieved, &mut started, ours.as_deref(), o)))
         .unwrap_or_else(|_| Err(msg!("announce-internal", room = room.as_str())));
     match played {
         Ok(Ended::Finished | Ended::Taken) => r.heard = names_of(&heard),
@@ -249,7 +258,7 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
         }
         Err(why) => r.failed.push(why),
     }
-    let clean = put_back(sp, &mut r, &before, &raised, &achieved, ours.as_deref(), served.url(), &room);
+    let clean = put_back(sp, &mut r, &before, &raised, &achieved, started, ours.as_deref(), served.url(), &room);
     if clean {
         if let Err(e) = store.clear_note(&uuid) {
             r.notes.push(msg!("announce-note-stays", why = e.to_string()));
@@ -277,15 +286,31 @@ fn who_hears(sp: &dyn QueueSpeaker) -> (Vec<Player>, Vec<Player>) {
 /// Raise the volume, start the file and wait until it ends. Err: why it did not play. `achieved` gets the volume each
 /// raised room reads at once it is set.
 #[allow(clippy::too_many_arguments)]
-fn play(sp: &dyn QueueSpeaker, served: &dyn Served, title: &str, room: &str, raised: &[Raised], achieved: &mut [i64], ours: Option<&str>, o: &Options) -> Result<Ended, String> {
+fn play(sp: &dyn QueueSpeaker, served: &dyn Served, title: &str, room: &str, raised: &[Raised], achieved: &mut [i64], sent: &mut bool, ours: Option<&str>, o: &Options) -> Result<Ended, String> {
+    // a Ctrl-C right before the first change: no sound follows it
+    if o.stop.load(Ordering::SeqCst) {
+        return Ok(Ended::Stopped);
+    }
     for (i, x) in raised.iter().enumerate() {
-        if retry(|| sp.set_room_volume(&x.room, x.set)).is_err() && x.was > x.set {
+        let set = retry(|| sp.set_room_volume(&x.room, x.set));
+        // read it back: the speaker may have said yes and stayed where it was
+        let now = sp.room_volume(&x.room);
+        let louder = match (&set, &now) {
+            (_, Ok(v)) => *v > x.set,
+            // can't tell: only a room that was louder than asked is a risk
+            _ => x.was > x.set,
+        };
+        if louder {
             // it would play louder than asked: not at all
             return Err(msg!("announce-volume-failed", room = clean_text(&x.room.room), level = x.set));
         }
         // a room that stays quieter than asked still plays: a doorbell that stays silent is worse than one that is too quiet
-        achieved[i] = sp.room_volume(&x.room).unwrap_or(x.set);
+        achieved[i] = now.unwrap_or(x.set);
     }
+    if o.stop.load(Ordering::SeqCst) {
+        return Ok(Ended::Stopped);
+    }
+    *sent = true;
     sp.play_url(served.url(), title).map_err(|e| msg!("announce-refused", room = room, why = e.to_string()))?;
     let t0 = Instant::now();
     let mut started = false;
@@ -347,11 +372,17 @@ fn guarded(r: &mut Report, room: &str, step: impl FnOnce(&mut Report)) {
 /// something in is not stopped, and a volume someone else changed is left alone, like after a kill. True when
 /// nothing is left to do.
 #[allow(clippy::too_many_arguments)]
-fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Raised], achieved: &[i64], ours: Option<&str>, url: &str, room: &str) -> bool {
-    let now = sp.media().map(|m| m.uri).ok();
-    let taken = now.as_deref().is_some_and(|u| !u.is_empty() && !is_ours(u, url, ours) && u != before.media.uri);
-    if !taken {
-        let _ = sp.stop();
+fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Raised], achieved: &[i64], sent: bool, ours: Option<&str>, url: &str, room: &str) -> bool {
+    // only when the file was sent is there an announcement to stop and a source to load again
+    let mut taken = false;
+    if sent {
+        guarded(r, room, |_| {
+            let now = sp.media().map(|m| m.uri).ok();
+            taken = now.as_deref().is_some_and(|u| !u.is_empty() && !is_ours(u, url, ours) && u != before.media.uri);
+            if !taken {
+                let _ = sp.stop();
+            }
+        });
     }
     for (i, x) in raised.iter().enumerate() {
         let name = clean_text(&x.room.room);
@@ -369,13 +400,13 @@ fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Ra
             Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name.as_str())),
         });
     }
-    let label = clean_text(&crate::domain::player::source_label(&before.media.uri));
     guarded(r, room, |r| {
-        if before.media.uri.is_empty() {
+        if !sent || before.media.uri.is_empty() {
             // nothing was loaded before, so there is nothing to load again
         } else if taken {
             r.notes.push(msg!("announce-changed", room = room));
         } else {
+            let label = clean_text(&crate::domain::player::source_label(&before.media.uri));
             match put_source_back(sp, &before.media, before.track, before.position, before.playing) {
                 Err(e) => r.problems.push(msg!("announce-not-back-source", room = room, label = label.as_str(), why = e.to_string())),
                 Ok(()) => match sp.media().map(|m| m.uri) {
@@ -387,6 +418,9 @@ fn put_back(sp: &dyn QueueSpeaker, r: &mut Report, before: &Before, raised: &[Ra
         }
     });
     guarded(r, room, |r| {
+        if !sent {
+            return;
+        }
         let gone: Vec<Player> = before.members.iter().filter(|m| sp.coordinator_of(&m.uuid).is_ok_and(|c| c != sp.player().uuid)).cloned().collect();
         if !gone.is_empty() {
             match regroup::put_back(sp, &Layout::Leads(gone)) {
@@ -734,12 +768,62 @@ mod tests {
         assert!(r.heard.is_empty() && r.failed.len() == 1, "{}", r.text());
         assert!(r.failed[0].contains("Couldn't set the volume of Fake Room to 10") && r.failed[0].contains("try again"), "{}", r.failed[0]);
         assert_eq!((sp.state().volume, sp.media().unwrap().uri, store.note_count()), (20, sp.player().queue_uri(), 0));
+        assert!(sp.actions().is_empty(), "nothing was stopped or loaded again: {:?}", sp.actions());
         // a room that stays quieter than asked still plays
         let sp2 = music();
         sp2.fail_volume_of("RINCON_FAKE01400");
         let r = announce(&rooms(&sp2), &ends_when_asked_twice(&sp2), &MemStore::default(), &song, &quick(Some(60), &stop));
         let _ = std::fs::remove_file(&song);
         assert!(!r.any_failed() && r.heard == ["Fake Room"], "{}", r.text());
+    }
+
+    #[test]
+    fn a_ctrl_c_before_the_first_change_plays_nothing_and_raises_nothing() {
+        let (sp, store) = (music(), MemStore::default());
+        let stop = AtomicBool::new(true);
+        let song = song("early-stop.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.stopped && !r.any_failed() && r.heard.is_empty(), "{}", r.text());
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.queue_log().is_empty());
+        assert_eq!((sp.state().volume, sp.transport().unwrap().as_str(), store.note_count()), (20, "PLAYING", 0));
+    }
+
+    #[test]
+    fn a_volume_that_stays_above_the_one_asked_plays_nothing_and_leaves_the_music_alone() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.stick_volume(true);
+        let song = song("stuck-loud.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(10), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.heard.is_empty() && r.failed.len() == 1 && r.failed[0].contains("Couldn't set the volume of Fake Room to 10"), "{}", r.text());
+        assert!(sp.actions().is_empty() && sp.queue_log().is_empty(), "nothing was stopped or loaded again: {:?} {:?}", sp.actions(), sp.queue_log());
+        assert_eq!((sp.transport().unwrap().as_str(), sp.state().volume, store.note_count()), ("PLAYING", 20, 0));
+    }
+
+    #[test]
+    fn a_bug_before_the_file_is_sent_is_caught_for_a_single_group_too() {
+        struct Boom;
+        impl MediaHost for Boom {
+            fn serve_list(&self, _: &[std::path::PathBuf], _: &str) -> R<Box<dyn crate::app::ports::ServedList>> {
+                unreachable!()
+            }
+            fn serve_file(&self, _: &Path, _: &str) -> R<Box<dyn Served>> {
+                panic!("a bug in the file server")
+            }
+            fn serve_bytes(&self, _: &str, _: Vec<u8>, _: &str) -> R<Box<dyn Served>> {
+                unreachable!()
+            }
+            fn url_prefix(&self, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let song = song("boom.mp3");
+        let r = announce(&rooms(&sp), &Boom, &store, &song, &quick(None, &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed.iter().any(|f| f.contains("Something went wrong inside sonostune")), "{}", r.text());
+        assert!(sp.actions().is_empty() && sp.writes().is_empty());
     }
 
     #[test]

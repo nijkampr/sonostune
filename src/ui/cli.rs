@@ -2180,7 +2180,11 @@ impl Scratch {
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
             let dir = base.join(format!("sonostune-{}-{nanos:x}-{n}", std::process::id()));
             // create_dir fails if anything, including a planted link, is already there
-            if std::fs::create_dir(&dir).is_ok() {
+            let mut make = std::fs::DirBuilder::new();
+            // only this person may look in it
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+            if make.create(&dir).is_ok() {
                 return Ok(Scratch(dir));
             }
         }

@@ -132,6 +132,8 @@ pub struct FakeSpeaker {
     volume_panics: AtomicBool,
     /// Only reading a room's volume fails.
     fail_volume_reads: AtomicBool,
+    /// Setting a room's volume says yes and changes nothing.
+    volume_stuck: AtomicBool,
 }
 
 /// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
@@ -279,6 +281,7 @@ impl FakeSpeaker {
             step_log: Mutex::new(Vec::new()),
             volume_panics: AtomicBool::new(false),
             fail_volume_reads: AtomicBool::new(false),
+            volume_stuck: AtomicBool::new(false),
         }
     }
     /// No device answers at any address.
@@ -390,6 +393,10 @@ impl FakeSpeaker {
     }
     /// The speaker never goes above this volume, whatever it is told.
     /// Reading the volume of a room fails; everything else answers.
+    /// Setting a room's volume says yes and changes nothing.
+    pub fn stick_volume(&self, on: bool) {
+        self.volume_stuck.store(on, Ordering::SeqCst);
+    }
     pub fn fail_volume_reads(&self, on: bool) {
         self.fail_volume_reads.store(on, Ordering::SeqCst);
     }
@@ -973,6 +980,9 @@ impl Speaker for FakeSpeaker {
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
             return Err("SetVolume failed (HTTP 500)".into());
+        }
+        if self.volume_stuck.load(Ordering::SeqCst) {
+            return Ok(());
         }
         if room.uuid == self.player.uuid {
             self.writes.lock().unwrap().push((Setting::Volume, Value::Level(volume)));
