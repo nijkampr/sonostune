@@ -37,6 +37,7 @@ use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
+use crate::app::ceiling;
 use crate::app::clock;
 use crate::app::leader::Lead;
 use crate::app::live::Live;
@@ -112,6 +113,8 @@ enum Cmd {
     PauseAll,
     /// Start again the rooms PauseAll paused, except any that someone changed since.
     ResumeAll,
+    /// Keep this volume ceiling for the room (None takes it away). Sent to nothing: only the file changes.
+    Ceiling(Option<i64>),
 }
 
 /// Pause or resume every room of the house from the window: the use case over the rooms found now, said in one line.
@@ -464,6 +467,13 @@ pub struct Session {
     volume_rx: Receiver<Done>,
     /// The most the phone's volume keys may reach (None: no limit).
     key_limit: Option<i64>,
+    /// The highest volume this room may have while sonostune runs (None: no ceiling).
+    ceiling: Option<i64>,
+    /// What the reading thread last found in the ceilings file for this room: 0 for none, -1 when it can't be read. A
+    /// change made from the command line shows up through this.
+    ceiling_seen: Arc<std::sync::atomic::AtomicI64>,
+    /// When the person last changed the ceiling here: what the file says is not believed for a few seconds after.
+    ceiling_edit: Instant,
     status_rx: Receiver<Result<String, String>>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
@@ -630,6 +640,7 @@ impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         // the phone may show a media notification for this speaker (no effect on a computer)
         crate::app::find::speaker_chosen(&player);
+        let uuid_now = player.uuid.clone();
         // in the demo the speaker is made up, and nothing listens for its notices
         let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
             (crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
@@ -720,8 +731,9 @@ impl Session {
         // so a `pause --all` or `resume --all` from the command line shows up too
         let busy = Busy::default();
         let paused_any = Arc::new(AtomicBool::new(store().load_paused().is_ok_and(|l| !l.is_empty())));
+        let ceiling_seen = Arc::new(std::sync::atomic::AtomicI64::new(ceiling::standing(&*store(), &uuid_now).ok().flatten().unwrap_or(0)));
         {
-            let (sp, stop, ctx, paused_any) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone());
+            let (sp, stop, ctx, paused_any, ceiling_seen, uuid_now) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone(), ceiling_seen.clone(), uuid_now.clone());
             let (wake_tx, wake_rx) = channel::<()>();
             live.wake_on(wake_tx);
             let pace = live.pace();
@@ -757,6 +769,7 @@ impl Session {
                         break;
                     }
                     paused_any.store(store().load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
+                    ceiling_seen.store(ceiling::standing(&*store(), &uuid_now).map_or(-1, |c| c.unwrap_or(0)), Ordering::SeqCst);
                     ctx.request_repaint();
                     match wake_rx.recv_timeout(pace.every(Duration::from_millis(1500))) {
                         // a burst of notices is one read
@@ -890,9 +903,10 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
+                        Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, ceiling::Via::Window),
                         Cmd::Move(to) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to)),
+                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store)),
                         Cmd::LineIn(from) => match from {
                             None => line_in::select_line_in(&*sp, &[], &|p| Box::new(UpnpSpeaker::new(p)), None),
                             Some(from) => rooms_on_network(&sp.player().address)
@@ -946,6 +960,9 @@ impl Session {
             volume,
             volume_rx,
             key_limit: store().load_key_limit(),
+            ceiling: ceiling::standing(&*store(), &uuid_now).ok().flatten(),
+            ceiling_seen,
+            ceiling_edit: Instant::now() - Duration::from_secs(60),
             status_rx,
             rooms_rx,
             rooms: Vec::new(),
@@ -1323,6 +1340,11 @@ impl Session {
         }
         while let Ok(list) = self.rooms_rx.try_recv() {
             self.rooms = list;
+        }
+        // a ceiling changed from the command line shows here too, unless the person is changing it right now
+        let seen = self.ceiling_seen.load(Ordering::SeqCst);
+        if seen >= 0 && self.ceiling_edit.elapsed() > Duration::from_secs(3) {
+            self.ceiling = (seen > 0).then_some(seen);
         }
         while let Ok(list) = self.line_in_rx.try_recv() {
             self.line_in_rooms = list;
@@ -1933,6 +1955,7 @@ impl Session {
             ui.horizontal(|ui| self.step_buttons(ui, phone::TOUCH));
         }
         self.key_limit_row(ui);
+        self.ceiling_row(ui);
         // grouped, but a level couldn't be read: this slider is this room's own, and the person should know
         let grouped = self.state.as_ref().is_some_and(|st| !st.grouped_with.is_empty());
         if grouped && self.levels_seen {
@@ -1976,6 +1999,36 @@ impl Session {
         }
     }
 
+    /// The highest volume for this room. Off unless the person turns it on. It works while the window is open.
+    fn ceiling_row(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let on = self.ceiling.is_some();
+            if toggle(ui, &msg!("window-ceiling"), on).on_hover_text(msg!("window-ceiling-tip")).clicked() {
+                // a little above where it is now, so turning it on does not turn the room down by itself
+                self.ceiling = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
+                self.save_ceiling();
+            }
+        });
+        if let Some(mut level) = self.ceiling {
+            ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(SLIDER_MIN);
+            let r = ui.add(egui::Slider::new(&mut level, 1..=100).trailing_fill(true));
+            if r.changed() {
+                self.ceiling = Some(level);
+            }
+            // kept when the slider is let go, not on every step of the drag
+            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                self.save_ceiling();
+            }
+        }
+    }
+
+    /// Keep the ceiling: the worker writes the file and says what it did, so the window never waits on the disk.
+    fn save_ceiling(&mut self) {
+        self.ceiling_edit = Instant::now();
+        self.send(Cmd::Ceiling(self.ceiling));
+    }
+
     fn save_key_limit(&mut self) {
         if let Err(e) = store().save_key_limit(self.key_limit) {
             self.status = Some(Status::action(Err(e.to_string())));
@@ -2009,6 +2062,7 @@ impl Session {
             ui.horizontal(|ui| self.step_buttons(ui, phone::TOUCH));
         }
         self.key_limit_row(ui);
+        self.ceiling_row(ui);
         ui.add_space(6.0);
         ui.label(mono(msg!("window-volume-each-room")).color(MUTED));
         for room in rooms {

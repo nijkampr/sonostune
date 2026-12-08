@@ -82,8 +82,8 @@ impl Alarms {
                         _ if fresh.is_err() => Err(fresh.unwrap_err()),
                         Job::Set(id, on) => alarms::set_enabled(&*sp, &id, on),
                         Job::Remove(id) => alarms::remove(&*sp, &id),
-                        Job::Add(time, days, None) => alarms::add(&*sp, &me, time, &days, DEFAULT_VOLUME, None),
-                        Job::Add(time, days, Some((index, title))) => alarms::program_at(&entries, index, &title).and_then(|p| alarms::add(&*sp, &me, time, &days, DEFAULT_VOLUME, Some(&p))),
+                        Job::Add(time, days, None) => alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, None),
+                        Job::Add(time, days, Some((index, title))) => alarms::program_at(&entries, index, &title).and_then(|p| alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, Some(&p))),
                     };
                     let _ = msg_tx.send(said.map_err(|e| e.to_string()));
                 }

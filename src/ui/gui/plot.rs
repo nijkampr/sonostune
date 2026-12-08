@@ -97,11 +97,7 @@ pub fn curve(ui: &mut egui::Ui, cur: &Curve, ghosts: &[&Curve], height: f32) -> 
 
 /// What the chart shows the difference of: Trueplay on against off, or the second value of a setting against the first.
 fn legend(c: &Curve) -> String {
-    if c.change.is_trueplay() {
-        msg!("window-plot-title")
-    } else {
-        msg!("window-plot-title-change", name = c.change.setting.name(), first = c.change.shown(c.change.first), second = c.change.shown(c.change.second))
-    }
+    crate::ui::picture::legend(c)
 }
 
 /// Two measurements of the same room on one chart: the older one faint, the

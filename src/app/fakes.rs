@@ -141,6 +141,8 @@ pub struct FakeSpeaker {
     group_log: Mutex<Vec<String>>,
     /// Setting the volume of these rooms (unit ids) fails.
     fail_room_volume: Mutex<Vec<String>>,
+    /// The volume the room has right after the next read of it (someone changed it in between).
+    after_read: Mutex<Option<i64>>,
     fail_group_volume: AtomicBool,
     /// How long a volume change takes, like a slow speaker.
     volume_delay: Mutex<Duration>,
@@ -309,6 +311,7 @@ impl FakeSpeaker {
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
             fail_room_volume: Mutex::new(Vec::new()),
+            after_read: Mutex::new(None),
             fail_group_volume: AtomicBool::new(false),
             volume_delay: Mutex::new(Duration::ZERO),
             volume_running: AtomicUsize::new(0),
@@ -475,6 +478,10 @@ impl FakeSpeaker {
     /// The group volume calls that were made, in order.
     pub fn group_log(&self) -> Vec<String> {
         self.group_log.lock().unwrap().clone()
+    }
+    /// Right after the next read of a room's volume, that room's volume becomes `to`: a change between a read and a write.
+    pub fn change_after_next_read(&self, to: i64) {
+        *self.after_read.lock().unwrap() = Some(to);
     }
     /// Setting this room's volume (from another room) fails.
     pub fn fail_volume_of(&self, uuid: &str) {
@@ -1064,7 +1071,11 @@ impl Speaker for FakeSpeaker {
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetVolume failed (HTTP 500)".into());
         }
-        Ok(self.volume_of(&room.uuid))
+        let seen = self.volume_of(&room.uuid);
+        if let Some(to) = self.after_read.lock().unwrap().take() {
+            self.put_volume(&room.uuid, to);
+        }
+        Ok(seen)
     }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
         let _running = self.running();
@@ -1391,6 +1402,9 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
+    ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
+    /// Reading the ceilings fails while this is set.
+    pub fail_ceiling_loads: AtomicBool,
     update_told: Mutex<BTreeMap<String, String>>,
     /// Keeping the software version the person was told about fails while this is set (no settings folder).
     pub fail_update_told_saves: AtomicBool,
@@ -1613,6 +1627,16 @@ impl Store for MemStore {
             return Err("can't save paused.txt".into());
         }
         *self.paused.lock().unwrap() = list.to_vec();
+        Ok(())
+    }
+    fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
+        if self.fail_ceiling_loads.load(Ordering::SeqCst) {
+            return Err("can't read ceilings.txt".into());
+        }
+        Ok(self.ceilings.lock().unwrap().clone())
+    }
+    fn save_ceilings(&self, list: &[crate::domain::ceiling::Ceiling]) -> R<()> {
+        *self.ceilings.lock().unwrap() = list.to_vec();
         Ok(())
     }
     fn load_update_told(&self, room: &str) -> Option<String> {

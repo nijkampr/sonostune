@@ -143,7 +143,11 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         Recovery::Done(Some(said)) => log(&said),
         Recovery::Pending(said) => return Err(said.into()),
     }
-    let was = volume(sp).map_err(|_| wifi())?;
+    let real = volume(sp).map_err(|_| wifi())?;
+    // a room's ceiling is never passed, not by the way up and not by the volume put back (a file that can't be read
+    // is an error: nothing is written under a ceiling we can't see)
+    let cap = super::ceiling::standing(store, &uuid)?;
+    let was = crate::domain::ceiling::capped(real, cap);
     // the music is asked once, before anything changes: when that fails, nothing has been touched
     let music = sp.now_playing().map_err(|_| wifi())?.state == Play::Playing;
     // `restore`: the volume goes back to `was` when the fade does not get to the end. A fade in on music that already
@@ -154,7 +158,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         Way::Out if !music => return Err(msg!("fade-nothing-playing", room = room.as_str()).into()),
         Way::Out => (was, 0, true),
         Way::In => {
-            let to = o.to.unwrap_or(was);
+            let to = crate::domain::ceiling::capped(o.to.unwrap_or(real), cap);
             if !(1..=100).contains(&to) {
                 return Err(Box::new(Refused::BadTarget { room: room.clone() }));
             }
@@ -191,7 +195,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     let mut started = false;
     // what the speaker said the volume was after our last write (it may clamp), and the write that may be in flight
     // (before the first write that is the volume the room had: a first write that fails must not look like a hand on the dial)
-    let mut last = was;
+    let mut last = real;
     let mut inflight = Some(from);
     // whatever happens inside, including a bug that panics, we get here and put the volume back
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<Ended> {
@@ -931,5 +935,33 @@ mod tests {
         assert!(!d.trouble, "nothing changed, so nothing is left to put right");
         assert_eq!(d.said, "The fade on Fake Room stopped because the speaker didn't answer. The volume is back at 30.");
         assert_eq!((sp.state().volume, store.note_count()), (30, 0));
+    }
+
+    #[test]
+    fn a_fade_never_goes_above_the_ceiling_of_the_room() {
+        let ceiling = |sp: &FakeSpeaker, store: &MemStore, level: i64| {
+            store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(level))).unwrap();
+        };
+        // a fade in to a louder volume stops at the ceiling
+        let (sp, store) = room(30, false);
+        ceiling(&sp, &store, 15);
+        let d = run(&sp, &store, opts(Way::In, 10, None), &on);
+        assert_eq!((d.ended, sp.state().volume), (Ended::Finished, 15), "{}", d.said);
+        assert!(loudest(&sp) <= 15, "{:?}", sp.volumes_written());
+        let (sp, store) = room(10, false);
+        ceiling(&sp, &store, 15);
+        assert_eq!(run(&sp, &store, opts(Way::In, 10, Some(40)), &on).ended, Ended::Finished);
+        assert_eq!((sp.state().volume, loudest(&sp)), (15, 15));
+        // a fade out starts at the ceiling and gives back no more than that
+        let (sp, store) = room(30, true);
+        ceiling(&sp, &store, 20);
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &on);
+        assert_eq!((d.ended, sp.state().volume), (Ended::Finished, 20), "{}", d.said);
+        assert!(loudest(&sp) <= 20, "{:?}", sp.volumes_written());
+        // a ceiling that can't be read stops the fade before anything changes
+        let (sp, store) = room(30, true);
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(fade(&sp, &store, &opts(Way::Out, 10, None), &script(&on), &mut |_| {}).is_err());
+        assert!(sp.volumes_written().is_empty() && store.note_count() == 0);
     }
 }

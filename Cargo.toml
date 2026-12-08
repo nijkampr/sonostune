@@ -29,6 +29,9 @@ getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 rustfft = { version = "6.4.1", optional = true }
+# the picture of a measurement (`measure --show last --picture out.png`); png and ab_glyph (draws the text) are already in the tree through image and egui
+png = { version = "0.18", optional = true }
+ab_glyph = { version = "0.2", optional = true }
 # song tags and lengths for the speaker's queue; the spectrum view decodes with it too
 symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac", "wav"], optional = true }
 # checking web links (radio streams, playlists) before the speaker is given them; https works, with the ring crypto and the bundled web roots
@@ -67,7 +70,7 @@ default = ["gui", "measure", "tags"]
 # the window (egui) and its file picker
 gui = ["dep:eframe", "dep:rfd", "dep:image", "dep:android-activity", "dep:winit"]
 # measuring what Trueplay changed: microphone capture and the spectrum maths
-measure = ["dep:cpal", "dep:rustfft"]
+measure = ["dep:cpal", "dep:rustfft", "dep:png", "dep:ab_glyph"]
 # `sonostune spectrum`: a scrolling spectrum of an audio file in the terminal
 spectrum = ["tags", "dep:rustfft"]
 
