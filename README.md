@@ -247,6 +247,7 @@ sonostune library             music servers on your network (a NAS, a storage bo
 sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
 sonostune say dinner is ready speak through the speaker (needs a Mac)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
+sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
 sonostune compare             what changed between your two newest measurements (see below)
 sonostune paths               where sonostune keeps its files
 ```
@@ -303,6 +304,8 @@ If a note is still there, the last run ended halfway. Then:
 The first measurement asks for microphone access: click **Allow**. (On a phone, see "Measuring with the phone's microphone" below.) If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
 The results are saved as CSV files, so you can open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
+
+**Sharing a measurement as a picture.** `sonostune measure --show last --picture room.png` saves your newest saved measurement as a picture (name a saved .csv file instead of `last` for an older one). It shows the chart, the date and time of the measurement (in this computer's time zone), what was compared (Trueplay on against off, or the two values of another setting), how many bands really changed and how it was measured. The window has a **save as picture** button under the chart that makes the same picture. Nothing plays and no speaker is asked anything. The picture has no room name, no microphone name and no file path: a saved measurement does not keep the name of the room, so add it yourself if you want it said. The file has to end in `.png`, and a file that is already there is not replaced: pick another name or delete it first (the window's save box asks before it replaces one). The picture is drawn in the same language as the program, with the Inter font that the window carries, so accents and Greek and Cyrillic letters come out right. Scripts that need more than that (Arabic, Hindi, Chinese) show the font's empty box for now.
 
 **Comparing two measurements.** Moved the sofa or the sub and want to know if it helped? Measure again, then run:
 

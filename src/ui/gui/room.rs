@@ -74,6 +74,8 @@ pub struct Room {
     null_run: bool,
     /// What the test without a change found, until the run is over.
     report: Option<String>,
+    /// What saving the picture said (where it went, or why it did not), until another run is picked.
+    picture_note: Option<String>,
     running: Option<(Instant, f64)>,
     rx: Option<Receiver<Progress>>,
     cancel: Option<Arc<AtomicBool>>,
@@ -599,6 +601,24 @@ impl Room {
         if let Some(line) = extremes_line(plot::extremes(c)) {
             ui.label(RichText::new(line).color(PAPER));
         }
+        // no file picker on a phone; the picture is made from the saved measurement, so nothing plays
+        #[cfg(not(target_os = "android"))]
+        {
+            let (tz, which) = (self.tz, self.sel);
+            if toggle(ui, &msg!("window-measure-picture"), false).on_hover_text(msg!("window-measure-picture-tip")).clicked() {
+                let c = self.curves[which].clone();
+                let picked = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name(crate::ui::picture::file_name(&c, tz)).save_file();
+                if let Some(path) = picked {
+                    self.picture_note = Some(match crate::ui::picture::save(&c, tz, &path, true) {
+                        Ok(()) => msg!("picture-saved", file = path.display().to_string()),
+                        Err(e) => e.to_string(),
+                    });
+                }
+            }
+            if let Some(note) = &self.picture_note {
+                ui.label(mono_sized(note.clone(), 10.0));
+            }
+        }
         if self.curves.len() > 1 {
             ui.horizontal_wrapped(|ui| {
                 ui.label(mono(msg!("window-chart-runs")));
@@ -607,6 +627,7 @@ impl Room {
                     let label = plot::when_label(self.curves[i].when, self.tz);
                     if toggle(ui, &label, i == self.sel).clicked() {
                         self.sel = i;
+                        self.picture_note = None;
                     }
                 }
             });
@@ -637,10 +658,7 @@ fn default_pair(was: i64, min: i64, max: i64) -> (i64, i64) {
 
 /// How many bands really changed in this run, and how it was measured.
 fn chart_summary(c: &Curve) -> String {
-    let real = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
-    let bands = msg!("window-chart-summary", real = (real as i64), bands = (c.bands.len() as i64), noise = format!("{:.1}", c.typical_null_db()));
-    let run = msg!("window-chart-summary-run", pairs = (c.pairs as i64), secs = format!("{:.0}", c.secs), volume = c.vol);
-    format!("{bands} {run}")
+    crate::ui::picture::summary(c)
 }
 
 /// The deepest cut and the biggest lift, in one sentence; nothing when there is neither.
