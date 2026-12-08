@@ -190,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "watch", "check --watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "watch", "check --watch", "ceiling watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -888,6 +888,23 @@ pub fn auto_rules(file: &AutoFile, caps: Option<&Capabilities>) -> String {
         })
         .collect();
     line(Rules { rules, unreadable_lines: file.unread.iter().map(|l| text(l)).collect() })
+}
+
+#[derive(Serialize)]
+struct CeilingRoom {
+    room: String,
+    /// The highest volume the room may have, 1 to 100.
+    volume: i64,
+}
+
+#[derive(Serialize)]
+struct Ceilings {
+    ceilings: Vec<CeilingRoom>,
+}
+
+/// `ceiling` without a value: the rooms that have a ceiling.
+pub fn ceilings(list: &[crate::domain::ceiling::Ceiling]) -> String {
+    line(Ceilings { ceilings: list.iter().map(|c| CeilingRoom { room: text(&c.room), volume: c.level }).collect() })
 }
 
 #[derive(Serialize)]

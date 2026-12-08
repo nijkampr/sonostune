@@ -35,6 +35,7 @@ use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
 use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
+use crate::app::ceiling;
 use crate::app::clock;
 use crate::app::leader::Lead;
 use crate::app::live::Live;
@@ -221,6 +222,8 @@ pub struct Session {
     volume_rx: Receiver<Done>,
     /// The most the phone's volume keys may reach (None: no limit).
     key_limit: Option<i64>,
+    /// The highest volume this room may have while sonostune runs (None: no ceiling).
+    ceiling: Option<i64>,
     status_rx: Receiver<Result<String, String>>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
@@ -374,6 +377,7 @@ impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         // the phone may show a media notification for this speaker (no effect on a computer)
         crate::app::find::speaker_chosen(&player);
+        let uuid_now = player.uuid.clone();
         let sp = Arc::new(UpnpSpeaker::new(player));
         let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
         let strip = Strip::start(ctx, sp.clone(), &live);
@@ -612,7 +616,7 @@ impl Session {
                         Cmd::Ungroup => grouping::ungroup(&*sp),
                         Cmd::Move(to) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to)),
+                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &store.load_ceilings().unwrap_or_default())),
                         Cmd::PauseAll | Cmd::ResumeAll => {
                             let said = everywhere(&sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
@@ -660,6 +664,7 @@ impl Session {
             volume,
             volume_rx,
             key_limit: FileStore::open().load_key_limit(),
+            ceiling: ceiling::standing(&FileStore::open(), &uuid_now),
             status_rx,
             rooms_rx,
             rooms: Vec::new(),
@@ -1549,6 +1554,7 @@ impl Session {
             ui.horizontal(|ui| self.step_buttons(ui, phone::TOUCH));
         }
         self.key_limit_row(ui);
+        self.ceiling_row(ui);
         // grouped, but a level couldn't be read: this slider is this room's own, and the person should know
         let grouped = self.state.as_ref().is_some_and(|st| !st.grouped_with.is_empty());
         if grouped && self.levels_seen {
@@ -1592,6 +1598,34 @@ impl Session {
         }
     }
 
+    /// The highest volume for this room. Off unless the person turns it on. It works while the window is open.
+    fn ceiling_row(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let on = self.ceiling.is_some();
+            if toggle(ui, &msg!("window-ceiling"), on).on_hover_text(msg!("window-ceiling-tip")).clicked() {
+                // a little above where it is now, so turning it on does not turn the room down by itself
+                self.ceiling = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
+                self.save_ceiling();
+            }
+        });
+        if let Some(mut level) = self.ceiling {
+            ui.spacing_mut().slider_width = (ui.available_width() - 60.0).max(SLIDER_MIN);
+            let r = ui.add(egui::Slider::new(&mut level, 1..=100).trailing_fill(true));
+            if r.changed() {
+                self.ceiling = Some(level);
+            }
+            // kept when the slider is let go, not on every step of the drag
+            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                self.save_ceiling();
+            }
+        }
+    }
+
+    fn save_ceiling(&mut self) {
+        self.status = Some(Status::action(ceiling::set(&*self.sp, &FileStore::open(), self.ceiling).map_err(|e| e.to_string())));
+    }
+
     fn save_key_limit(&mut self) {
         if let Err(e) = FileStore::open().save_key_limit(self.key_limit) {
             self.status = Some(Status::action(Err(e.to_string())));
@@ -1625,6 +1659,7 @@ impl Session {
             ui.horizontal(|ui| self.step_buttons(ui, phone::TOUCH));
         }
         self.key_limit_row(ui);
+        self.ceiling_row(ui);
         ui.add_space(6.0);
         ui.label(mono(msg!("window-volume-each-room")).color(MUTED));
         for room in rooms {

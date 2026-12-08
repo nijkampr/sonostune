@@ -16,6 +16,7 @@ use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
 use crate::app::ports::{GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
+use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::clock::ClockFile;
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
 use crate::domain::paused::{self, Paused};
@@ -467,6 +468,32 @@ impl Store for FileStore {
             };
         }
         self.write(self.file("paused.txt")?, &paused::to_text(list))
+    }
+
+    fn load_ceilings(&self) -> R<Vec<Ceiling>> {
+        let Ok(path) = self.file("ceilings.txt") else { return Ok(Vec::new()) };
+        let cant = |why: &str| msg!("store-ceilings-cant-read", file = path.display().to_string(), why = why);
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PAUSED_FILE) {
+            return Err(cant(&msg!("store-reason-too-big")).into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(t) => Ok(ceiling::from_text(&t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn save_ceilings(&self, list: &[Ceiling]) -> R<()> {
+        if list.is_empty() {
+            // nothing to keep: take the file away, and there is nothing to do when there is no folder
+            let Ok(path) = self.file("ceilings.txt") else { return Ok(()) };
+            return match fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            };
+        }
+        self.write(self.file("ceilings.txt")?, &ceiling::to_text(list))
     }
 
     fn save_note(&self, note: &Note) -> R<()> {
@@ -1011,6 +1038,26 @@ mod tests {
         assert!(e.contains("paused.txt") && e.contains("too big") && e.contains("Delete that file"), "{e}");
         fs::write(store.dir().unwrap().join("paused.txt"), "garbage\n").unwrap();
         assert!(store.load_paused().unwrap().is_empty(), "a line that makes no sense reads as no room");
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn ceilings_are_kept_read_back_and_forgotten_and_a_bad_file_says_what_to_do() {
+        let store = temp_store("ceilings");
+        assert!(store.load_ceilings().unwrap().is_empty(), "nothing saved yet is an empty list, not an error");
+        let list = vec![Ceiling { uuid: "RINCON_1".into(), room: "Kids".into(), level: 25 }];
+        store.save_ceilings(&list).unwrap();
+        assert_eq!(store.load_ceilings().unwrap(), list);
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("ceilings.txt")).unwrap(), "25\tRINCON_1\tKids\n");
+        store.save_ceilings(&[]).unwrap();
+        assert!(!store.dir().unwrap().join("ceilings.txt").exists());
+        store.save_ceilings(&[]).unwrap();
+        assert!(tmp_files(store.dir().unwrap()).is_empty());
+        fs::write(store.dir().unwrap().join("ceilings.txt"), vec![b'x'; 70 * 1024]).unwrap();
+        let e = store.load_ceilings().unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt") && e.contains("too big") && e.contains("Delete that file"), "{e}");
+        fs::write(store.dir().unwrap().join("ceilings.txt"), "garbage\n").unwrap();
+        assert!(store.load_ceilings().unwrap().is_empty(), "a line that makes no sense reads as no ceiling");
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 

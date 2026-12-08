@@ -11,6 +11,7 @@ use super::playback::{self, Open, Ours};
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
 use crate::domain::player::{find_room, Found};
+use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::{Play, Player, Source};
 use crate::i18n::{list_comma, msg};
 use crate::R;
@@ -19,8 +20,9 @@ use std::time::Duration;
 use super::connect::several_called;
 
 /// Move what the room of `sp` plays to the room called `target`. `rooms` is every room on the network.
-pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str) -> R<String> {
-    move_with(sp, rooms, ours, open, target, Settle::default())
+/// `ceilings` are the volume ceilings of the rooms: the room that gets the music is never taken above its own.
+pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, ceilings: &[Ceiling]) -> R<String> {
+    move_with(sp, rooms, ours, open, target, ceilings, Settle::default())
 }
 
 /// How long to wait for the speakers' layout to show the hand-over: they take a moment to report it.
@@ -73,7 +75,7 @@ fn settle(sp: &dyn Speaker, me: &Player, to: &Player, wait: Settle, tries: usize
     last
 }
 
-fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, wait: Settle) -> R<String> {
+fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, ceilings: &[Ceiling], wait: Settle) -> R<String> {
     let me = sp.player();
     let mine = clean_text(&me.room);
     let others: Vec<Player> = rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).cloned().collect();
@@ -133,6 +135,8 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let mates: Vec<String> = sp.grouped_with().map_err(|_| cant())?.into_iter().filter(|m| !m.trim().eq_ignore_ascii_case(to.room.trim())).collect();
     let volume = sp.room_volume(me).map_err(|_| cant())?;
     let their_volume = sp.room_volume(&to).map_err(|_| cant_theirs())?;
+    // the other room gets this room's volume, but never more than its own ceiling: a ceiling only lowers
+    let level = ceiling::capped(volume, ceiling::of(ceilings, &to.uuid));
 
     let mut undo = Undo { sp, me, to: &to, was_with_us, restore_volume: None, wait, joined: false, handed: false, armed: true };
     let fail = |undo: &mut Undo, why: String| -> Box<dyn std::error::Error + Send + Sync> {
@@ -147,10 +151,10 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
 
     if !was_with_us {
         // it joins a group that plays: never louder than this room, whatever it was set to before
-        if their_volume > volume {
+        if their_volume > level {
             // noted first: a call that lowers it and then errors or panics still gets put back
             undo.restore_volume = Some(their_volume);
-            if let Err(e) = sp.set_room_volume(&to, volume) {
+            if let Err(e) = sp.set_room_volume(&to, level) {
                 // a refusal that changed nothing needs no putting back: the room is as it was, and we can say so
                 if sp.room_volume(&to).is_ok_and(|v| v == their_volume) {
                     undo.restore_volume = None;
@@ -188,11 +192,11 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     undo.armed = false;
 
     // the other room has the music: now it gets this room's volume (a room that was in the group keeps its own)
-    let mut now_at = if was_with_us { their_volume } else { their_volume.min(volume) };
+    let mut now_at = if was_with_us { their_volume } else { their_volume.min(level) };
     let mut unset = None;
     if !was_with_us {
-        match sp.set_room_volume(&to, volume) {
-            Ok(()) => now_at = volume,
+        match sp.set_room_volume(&to, level) {
+            Ok(()) => now_at = level,
             Err(e) => unset = Some(e.to_string()),
         }
     }
@@ -202,7 +206,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let said = match unset {
         None => msg!("move-done", room = mine.as_str(), other = theirs.as_str(), volume = now_at),
         Some(why) => {
-            let command = format!("sonostune --room \"{theirs}\" volume {volume}");
+            let command = format!("sonostune --room \"{theirs}\" volume {level}");
             msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
         }
     };
@@ -337,7 +341,7 @@ mod tests {
     }
 
     fn go(sp: &FakeSpeaker, to: &str) -> R<String> {
-        move_with(sp, &rooms(), &|_| None, &quiet, to, fast(17))
+        move_with(sp, &rooms(), &|_| None, &quiet, to, &[], fast(17))
     }
 
     /// A room that is set to this source and not playing.
@@ -355,6 +359,27 @@ mod tests {
 
     fn lead_of(sp: &FakeSpeaker, uuid: &str) -> String {
         sp.coordinator_of(uuid).unwrap()
+    }
+
+    #[test]
+    fn the_room_that_gets_the_music_never_goes_above_its_own_ceiling() {
+        let ceilings = [Ceiling { uuid: "RINCON_K".into(), room: "Kitchen".into(), level: 20 }];
+        // this room is at 30, Kitchen is at 10: it gets 20, the most its ceiling allows
+        let sp = house(Source::Queue);
+        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17)).unwrap();
+        assert!(said.starts_with("The music moved from Fake Room to Kitchen, at volume 20."), "{said}");
+        assert_eq!(sp.volume_of("RINCON_K"), 20);
+        assert_eq!(sp.volume_of(ME), 30, "this room is left alone");
+        // a quiet source never raises Kitchen above what it had to be: 5 is under 20
+        let sp = house(Source::Queue);
+        sp.edit(|s| s.volume = 5);
+        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17)).unwrap();
+        assert_eq!(sp.volume_of("RINCON_K"), 5);
+        // the ceiling of another room does not count
+        let other = [Ceiling { uuid: "RINCON_O".into(), room: "Office".into(), level: 20 }];
+        let sp = house(Source::Queue);
+        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &other, fast(17)).unwrap();
+        assert_eq!(sp.volume_of("RINCON_K"), 30);
     }
 
     #[test]
@@ -464,7 +489,7 @@ mod tests {
             other.set_now(NowPlaying { source: Source::Radio, state: Play::Playing, ..NowPlaying::default() });
             Box::new(other)
         };
-        let e = move_music(&sp, &rooms(), &|_| None, &busy, "Kitchen").unwrap_err().to_string();
+        let e = move_music(&sp, &rooms(), &|_| None, &busy, "Kitchen", &[]).unwrap_err().to_string();
         assert!(e.contains("Kitchen is playing something already") && e.contains("Nothing was changed"), "{e}");
         assert!(sp.changes().is_empty());
     }
@@ -518,11 +543,11 @@ mod tests {
         assert!(go(&sp, "  ").unwrap_err().to_string().contains("Say which room the music should move to. Rooms: "));
         assert!(go(&sp, "fake room").unwrap_err().to_string().contains("already"));
         assert!(go(&sp, "Garage").unwrap_err().to_string().contains("no room called 'Garage'"));
-        let alone = move_music(&sp, &[p("Fake Room", ME)], &|_| None, &quiet, "Garage").unwrap_err().to_string();
+        let alone = move_music(&sp, &[p("Fake Room", ME)], &|_| None, &quiet, "Garage", &[]).unwrap_err().to_string();
         assert!(alone.contains("no other room to move the music to"), "{alone}");
         let mut twice = rooms();
         twice.push(p("kitchen", "RINCON_K2"));
-        let e = move_music(&sp, &twice, &|_| None, &quiet, "KITCHEN").unwrap_err();
+        let e = move_music(&sp, &twice, &|_| None, &quiet, "KITCHEN", &[]).unwrap_err();
         assert_eq!(crate::app::coded::code_of(&*e), crate::app::coded::Code::DuplicateRoom);
         assert!(sp.changes().is_empty());
     }
@@ -598,7 +623,7 @@ mod tests {
     fn a_room_set_to_the_tv_or_a_line_in_is_not_joined_even_when_it_is_stopped() {
         for source in [Source::Tv, Source::LineIn] {
             let sp = house(Source::Queue);
-            let e = move_with(&sp, &rooms(), &|_| None, &on(source), "Kitchen", Settle::default()).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &on(source), "Kitchen", &[], Settle::default()).unwrap_err().to_string();
             assert!(e.contains("Kitchen is set to the TV or a line-in") && e.contains("Nothing was changed"), "{e}");
             assert!(sp.changes().is_empty());
         }

@@ -1265,6 +1265,9 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
+    ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
+    /// Reading the ceilings fails while this is set.
+    pub fail_ceiling_loads: AtomicBool,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
     /// Taking a room's lock fails while this is set.
@@ -1455,6 +1458,16 @@ impl Store for MemStore {
             return Err("can't save paused.txt".into());
         }
         *self.paused.lock().unwrap() = list.to_vec();
+        Ok(())
+    }
+    fn load_ceilings(&self) -> R<Vec<crate::domain::ceiling::Ceiling>> {
+        if self.fail_ceiling_loads.load(Ordering::SeqCst) {
+            return Err("can't read ceilings.txt".into());
+        }
+        Ok(self.ceilings.lock().unwrap().clone())
+    }
+    fn save_ceilings(&self, list: &[crate::domain::ceiling::Ceiling]) -> R<()> {
+        *self.ceilings.lock().unwrap() = list.to_vec();
         Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {

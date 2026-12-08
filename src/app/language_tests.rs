@@ -473,3 +473,19 @@ fn the_clock_rules_say_everything_in_the_language() {
         assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "can't read");
     });
 }
+
+#[test]
+fn the_volume_ceiling_says_everything_in_the_language() {
+    use crate::app::ceiling::{self, Guard};
+    use crate::domain::ceiling::parse;
+    in_language("xx", || {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 80);
+        let set = ceiling::set(&sp, &store, Some(40)).unwrap();
+        let pulled = Guard::default().look(&sp, &store, None);
+        let lines = [set, ceiling::show(&store).unwrap(), pulled[0].clone(), ceiling::set(&sp, &store, None).unwrap(), ceiling::set(&sp, &store, None).unwrap(), ceiling::show(&store).unwrap(), parse("loud").unwrap_err()];
+        for line in lines {
+            assert!(marked(&line), "not in the language: {line}");
+        }
+    });
+}
