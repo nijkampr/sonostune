@@ -30,6 +30,11 @@ pub trait Speaker: Send + Sync {
     fn write(&self, setting: Setting, value: Value) -> R<()>;
     /// Just the TV audio format: cheap enough to poll.
     fn input_format(&self) -> R<AudioFormat>;
+    /// Does this speaker have a line-in? Asked cheaply, so the window can ask it of every room. When it
+    /// can't be told, yes: hiding hardware someone has is worse than showing a choice they don't.
+    fn has_line_in(&self) -> bool {
+        self.read().map_or(true, |s| s.caps.line_in)
+    }
     fn media(&self) -> R<Media>;
     fn set_media(&self, media: &Media) -> R<()>;
     /// Point the speaker at a URL and start it.

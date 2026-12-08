@@ -175,6 +175,12 @@ window-join-note = xx: plays what that room plays. a soundbar on the tv loses th
 window-move = xx: move music...
 window-move-tip = xx: Move what plays here to another room. It goes on there and stops here.
 window-move-note = xx: the music, the place in it and the volume go along. a room that plays something or is in another group can't take it.
+window-line-in = xx: line-in...
+window-line-in-tip = xx: Play a line-in here (a cable plugged into a speaker).
+# { $room } is the name of a room with a line-in.
+window-line-in-other = xx: the line-in of { $room }
+window-line-in-own = xx: this room's line-in
+window-line-in-note = xx: the whole group plays it when this room leads one. a line-in can't be paused.
 
 # window-hud-* are short labels the window shows in capitals, so keep them short and say them as a label.
 window-hud-tv-input = xx: tv input
@@ -943,9 +949,13 @@ line-in-source-none = xx: { $room } has no line-in, so its line-in can't play he
 line-in-cant-check = xx: Couldn't check { $room }, so nothing was changed. Check that it is on and on the same Wi-Fi, then try again.
 # { $lead } is the room that leads the group. { $command } is a command to type: keep it exactly as it is.
 line-in-follows = xx: { $room } plays together with { $lead }, so the source is { $lead }'s. Nothing was changed. Switch it from there instead. Run: { $command }
+line-in-follows-unnamed = xx: { $room } plays together with another room, so the source is that room's. Nothing was changed. Switch it from the room that leads the group instead.
 # { $why } is the reason the speaker gave.
 line-in-refused = xx: { $room } would not switch to the line-in: { $why }. Nothing was changed. Try again, or choose the source in the Sonos app.
-line-in-not-started = xx: { $room } switched to the line-in but could not start it: { $why }. It was put back on what it had before. Check that a cable is plugged in, then try again.
+# { $why } is the reason the speaker gave. The next four say exactly what was put back.
+line-in-not-started-back = xx: { $room } switched to the line-in but could not start it: { $why }. It was put back on what it had before, and it is stopped, as it was. Check that a cable is plugged in, then try again.
+line-in-not-started-playing = xx: { $room } switched to the line-in but could not start it: { $why }. It was put back on what it played before, and it plays again. Check that a cable is plugged in, then try again.
+line-in-not-started-stopped = xx: { $room } switched to the line-in but could not start it: { $why }. It was put back on what it played before, but it is stopped. Press play, or check that a cable is plugged in and try again.
 line-in-not-started-stuck = xx: { $room } switched to the line-in but could not start it: { $why }. It could not be put back either. Choose the source in the Sonos app.
 line-in-source = xx: source -> line-in
 # { $room } is the room whose line-in plays.

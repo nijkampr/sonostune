@@ -513,9 +513,11 @@ The Android test build has a home screen widget and a tile for the quick setting
 
 ## The line-in
 
-Some speakers have a line-in, a socket for a cable (a Five or a Port, for example). `sonostune line-in` makes the room play it, and `sonostune line-in --from Shed` makes this room play what is plugged into the line-in of the Shed. The speaker with the cable keeps playing it too. Switching is what you asked for, so it is not put back afterwards. If the room switches but can't start, it goes back to what it had before.
+Some speakers have a line-in, a socket for a cable (a Five or a Port, for example). `sonostune line-in` makes the room play it, and `sonostune line-in --from Shed` makes this room play what is plugged into the line-in of the Shed. The speaker with the cable keeps playing it too. In the window, **line-in...** sits next to **move music...**: it lists this room's line-in and the line-in of every other room that has one, and it is not shown at all when no room has one.
 
-A speaker without a line-in says so and changes nothing, and a room you name with `--from` must have one too. A room that plays together with another room can't switch by itself: sonostune tells you which room to switch from. A line-in can't be paused, and its sound can't move to another room. The window doesn't have a line-in button yet. `auto add line-in ...` (see below) still works as a rule.
+**The whole group follows.** When the room leads a group, everyone in the group plays the line-in. A room that only plays along can't switch by itself, and sonostune says which room to switch from.
+
+Switching is what you asked for, so it is not put back afterwards. If the room switches but can't start, sonostune puts it back on what it played before, plays again when it was playing (on the same track when it played from the queue), and says what it did. If even that fails, it says so and tells you to choose the source in the Sonos app. A speaker without a line-in says so and changes nothing, and a room you name with `--from` must have one too. A line-in can't be paused, and its sound can't move to another room. `auto add line-in ...` (see below) still works as a rule.
 
 ## Pinning rooms
 

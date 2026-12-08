@@ -97,7 +97,7 @@ impl UpnpSpeaker {
     /// Does this speaker have a line-in? A speaker that answers no (it has no such
     /// service) does not. If it can't be reached we say yes for now and ask again
     /// next time: hiding a rule for hardware someone has is worse than showing one they don't.
-    fn has_line_in(&self) -> bool {
+    fn known_line_in(&self) -> bool {
         let mut known = self.line_in.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(k) = *known {
             return k;
@@ -368,6 +368,10 @@ impl Speaker for UpnpSpeaker {
         &self.player
     }
 
+    fn has_line_in(&self) -> bool {
+        self.known_line_in()
+    }
+
     fn read(&self) -> R<State> {
         let master = "<InstanceID>0</InstanceID><Channel>Master</Channel>";
         let zero = "<InstanceID>0</InstanceID>";
@@ -396,7 +400,7 @@ impl Speaker for UpnpSpeaker {
             surrounds: surround.is_some() && has_surrounds,
             height: height.is_some(),
             tv: night.is_some(),
-            line_in: self.has_line_in(),
+            line_in: self.known_line_in(),
         };
         // the home theatre extras are asked only of a speaker that has what they belong to, and believed only inside their range
         if st.caps.surrounds {

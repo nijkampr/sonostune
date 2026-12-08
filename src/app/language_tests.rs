@@ -473,5 +473,10 @@ fn the_line_in_says_everything_in_the_language() {
         assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap()));
         sp.edit(|s| s.caps = crate::domain::Capabilities { line_in: false, ..s.caps });
         assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()));
+        let sp = FakeSpeaker::new();
+        sp.fail_next_plays(1);
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()), "put back and playing");
+        sp.fail_set_media_from(1);
+        assert!(marked(&select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string()), "refused");
     });
 }

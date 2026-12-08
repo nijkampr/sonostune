@@ -1603,7 +1603,6 @@ fn act(room: Option<&str>, action: Action) -> R<String> {
     playback::act_following(&sp, &ours, &rooms, &open, action)
 }
 
-/// Move what plays in the selected room to the room called `to`.
 /// Switch the room to a line-in. Rooms are only looked up when another room's line-in is asked for.
 fn select_line_in(room: Option<&str>, from: Option<&str>) -> R<String> {
     let sp = speaker(room)?;
@@ -1614,6 +1613,7 @@ fn select_line_in(room: Option<&str>, from: Option<&str>) -> R<String> {
     crate::app::line_in::select_line_in(&sp, &rooms, &open, from)
 }
 
+/// Move what plays in the selected room to the room called `to`.
 fn move_music_to(room: Option<&str>, to: &str) -> R<String> {
     let sp = speaker(room)?;
     let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?;
