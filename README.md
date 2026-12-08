@@ -94,6 +94,23 @@ If nothing is found, check these:
 3. **Mac permission.** The first time, macOS asks whether sonostune may find devices on your local network. Click **Allow**. If you missed it: **System Settings > Privacy & Security > Local Network**, and switch on sonostune (or your terminal app).
 4. **Type the address.** The Sonos app shows it under **Settings > System > About My System**, something like `192.168.1.20`. Type it in the window, or run `sonostune use 192.168.1.20`.
 
+### Try it without a speaker
+
+No speaker yet, or you want a screenshot? **Try it without a speaker** on the "nothing found" screen opens the window on a made-up one, and `sonostune --demo` does the same from the command line.
+
+- **Nothing leaves your computer.** The demo never searches the network and never sends anything. A real speaker is never touched.
+- **Nothing is saved.** Changes live in memory and are gone when you close the window or the command ends. Your settings folder stays as it is.
+- **It says so.** The window shows a DEMO line on every screen, and every command prints one.
+- **What is in it.** A soundbar called Demo room with a sub, playing the TV. It has no surround speakers, so nothing for them is shown. Volume, EQ, the switches, profiles, undo, `now` and `measure` work. `measure` shows a made-up result, marked as one: nothing plays and no microphone is used. Playing files, favourites, music servers, groups and the rest say they are not in the demo.
+
+```sh
+sonostune --demo status
+sonostune --demo sub 5
+sonostune --demo measure
+```
+
+To leave the demo, close the window. Start sonostune again without `--demo` for your own speaker.
+
 ---
 
 ### If the speaker is found but sonostune says UPnP is off
@@ -601,6 +618,8 @@ sonostune --json volume | jq .value
 ```json
 {"version":1,"ok":true,"message":"volume -> 20"}
 ```
+
+With `--demo` every answer also has `"demo": true`, right after the version, so a script can never take it for a real speaker.
 
 In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
 

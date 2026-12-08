@@ -2,6 +2,8 @@
 //! button that measures it again. The one control in the app that makes
 //! noise, so it asks first and can always be stopped.
 
+use super::store;
+use crate::app::ports::Device;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -14,8 +16,6 @@ use super::plot;
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, PAPER};
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::mic::CpalMic;
-use crate::adapters::store::FileStore;
-use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
@@ -74,9 +74,27 @@ pub struct Room {
     tz: i64,
 }
 
+/// The demo's measurement: nothing plays and nothing listens. It waits a moment, like a real one would, and then
+/// shows the made-up result.
+fn made_up(sp: &dyn Speaker, change: Change, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> R<crate::domain::measurement::Curve> {
+    log(&msg!("demo-measure-working"));
+    for _ in 0..10 {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(msg!("demo-measure-stopped").into());
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    crate::app::demo::measure(sp, change)
+}
+
+/// The settings folder, which also keeps the measurements.
+fn store_with_curves() -> crate::adapters::store::FileStore {
+    crate::adapters::store::FileStore::open()
+}
+
 impl Room {
     pub fn load() -> Room {
-        Room { curves: FileStore::open().curves(6), tz: crate::adapters::clock::local_offset(), ..Default::default() }
+        Room { curves: if crate::adapters::demo::active() { Vec::new() } else { crate::adapters::store::FileStore::open().curves(6) }, tz: crate::adapters::clock::local_offset(), ..Default::default() }
     }
 
     pub fn running(&self) -> bool {
@@ -155,7 +173,7 @@ impl Room {
 
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
-    pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, loop_end: Option<Receiver<()>>) {
+    pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, loop_end: Option<Receiver<()>>) {
         let o = Opts { force: self.force, ungroup: self.ungroup, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -167,7 +185,7 @@ impl Room {
         let (sp, ctx) = (sp.clone(), ctx.clone());
         thread::spawn(move || {
             let uuid = sp.player().uuid.clone();
-            let guard = match crate::app::auto::measure_exclusive(&FileStore::open(), &uuid, &clean_text(&sp.player().room), loop_end) {
+            let guard = match crate::app::auto::measure_exclusive(&*store(), &uuid, &clean_text(&sp.player().room), loop_end) {
                 Ok(g) => g,
                 Err(e) => {
                     let _ = tx.send(Progress::Done(Err(e.to_string()), false));
@@ -180,8 +198,12 @@ impl Room {
                 let _ = tx2.send(Progress::Log(m.to_string()));
                 c2.request_repaint();
             };
-            let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
-            let r = measure(&*sp, &LocalServer, &FileStore::open(), &mut open, &o, &cancel, &mut log);
+            let r = if crate::adapters::demo::active() {
+                made_up(&*sp, o.change, &cancel, &mut log)
+            } else {
+                let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
+                measure(&*sp, &LocalServer, &store_with_curves(), &mut open, &o, &cancel, &mut log)
+            };
             // the room is free again before the window hears we are done, so its loop can start
             drop(guard);
             let room = clean_text(&sp.player().room);
@@ -196,7 +218,7 @@ impl Room {
         });
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<UpnpSpeaker>, st: &State) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
         let ctx = ui.ctx().clone();
         section(ui, &msg!("window-section-room"), Some(mono(msg!("window-room-what-changed"))));
         self.chart(ui);

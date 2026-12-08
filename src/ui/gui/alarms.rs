@@ -5,6 +5,7 @@
 //! change, and every 15 s), so the window never waits on the network. What is
 //! said about an alarm comes from `domain::alarm`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -13,9 +14,7 @@ use std::time::Duration;
 use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, section, toggle, MUTED, PAPER};
-use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::alarms::{self, Listing};
-use crate::app::ports::Speaker;
 use crate::domain::alarm::{Recurrence, TimeOfDay, DEFAULT_VOLUME};
 use crate::i18n::msg;
 
@@ -43,7 +42,7 @@ pub struct Alarms {
 }
 
 impl Alarms {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>) -> Alarms {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Alarms {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let (msg_tx, msg_rx) = channel();

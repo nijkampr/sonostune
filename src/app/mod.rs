@@ -6,6 +6,8 @@ pub mod clock;
 pub mod alarms;
 pub mod check;
 pub mod coded;
+#[cfg(feature = "measure")]
+pub mod demo;
 pub mod connect;
 pub mod control;
 pub mod fast_volume;

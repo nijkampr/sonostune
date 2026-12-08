@@ -50,6 +50,20 @@ pub fn run(room: Option<String>) -> R<()> {
     run_with(room, native_options())
 }
 
+pub fn run_demo() -> R<()> {
+    crate::adapters::demo::enter();
+    run_with(None, native_options())
+}
+
+/// What the window keeps between steps: the settings folder, or in the demo a memory that is gone when the window closes.
+pub(super) fn store() -> Arc<dyn crate::app::ports::Store> {
+    if crate::adapters::demo::active() {
+        crate::adapters::demo::shared_store()
+    } else {
+        Arc::new(FileStore::open())
+    }
+}
+
 /// The phone's volume key was pressed (the activity calls this from its own thread): positive for up, negative
 /// for down. True when the window took it and the phone's own volume must stay as it is.
 pub fn volume_key(direction: i32) -> bool {
@@ -391,15 +405,19 @@ fn search(ctx: &egui::Context, wanted: Option<String>, list_all: bool) -> Phase 
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     thread::spawn(move || {
-        let store = FileStore::open();
+        let store = store();
         let several = |v: Vec<Player>| {
-            let (list, warning) = rooms::list(&store, v);
+            let (list, warning) = rooms::list(&*store, v);
             Found::Several(list, warning)
         };
-        let found: R<Found> = if list_all {
+        let found: R<Found> = if crate::adapters::demo::active() {
+            // the demo has the one made-up room, and no search
+            let p = crate::adapters::demo::player();
+            Ok(if list_all { Found::Several(rooms::list(&*store, vec![p]).0, None) } else { Found::One(p) })
+        } else if list_all {
             UpnpNetwork.find().and_then(|v| if v.is_empty() { Err(not_found()) } else { Ok(several(v)) })
         } else {
-            connect(&UpnpNetwork, &store, wanted.as_deref()).map(|c| match c {
+            connect(&UpnpNetwork, &*store, wanted.as_deref()).map(|c| match c {
                 Connected::Ready(p) => Found::One(p),
                 Connected::Pick(list) => several(list),
             })
@@ -418,7 +436,7 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
-        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default() }
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: if crate::adapters::demo::active() { Phase::Ready(Box::new(Session::start(&cc.egui_ctx, crate::adapters::demo::player()))) } else { search(&cc.egui_ctx, room, false) }, address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default() }
     }
 }
 
@@ -500,7 +518,7 @@ impl eframe::App for App {
         match checked {
             Some((_, Ok(Some(p)))) => {
                 self.checking = None;
-                self.phase = Phase::Ready(Box::new(Session::start(&ctx, pick(&FileStore::open(), p))));
+                self.phase = Phase::Ready(Box::new(Session::start(&ctx, pick(&*store(), p))));
             }
             Some((id, Ok(None))) | Some((id, Err(std::sync::mpsc::TryRecvError::Disconnected))) => {
                 self.checking = None;
@@ -530,7 +548,12 @@ impl eframe::App for App {
         }
         let mut next = None;
         let mut open_check = false;
-        egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| match &mut self.phase {
+        let mut start_demo = false;
+        egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
+            if crate::adapters::demo::active() {
+                demo_banner(ui);
+            }
+            match &mut self.phase {
             Phase::Searching(_) => {
                 let waiting_for = self.checking.as_ref().map(|(id, _)| id.as_str());
                 if let Some(p) = searching(ui, &self.kept, waiting_for, self.kept_notice.as_deref()) {
@@ -553,13 +576,13 @@ impl eframe::App for App {
             Phase::Pick(list, notice) => {
                 if let Some(choice) = pick_screen(ui, list, notice, &mut open_check) {
                     next = Some(match choice {
-                        Some(p) => Phase::Ready(Box::new(Session::start(&ctx, pick(&FileStore::open(), p)))),
+                        Some(p) => Phase::Ready(Box::new(Session::start(&ctx, pick(&*store(), p)))),
                         None => search(&ctx, None, true),
                     });
                 }
             }
             Phase::Problem(trouble) => {
-                if let Some(wanted) = problem_screen(ui, trouble, &mut self.address, &mut open_check) {
+                if let Some(wanted) = problem_screen(ui, trouble, &mut self.address, &mut open_check, &mut start_demo) {
                     next = Some(search(&ctx, wanted, false));
                 }
             }
@@ -568,7 +591,13 @@ impl eframe::App for App {
                     next = Some(search(&ctx, None, true));
                 }
             }
+            }
         });
+        if start_demo {
+            // from here on nothing opens a network connection, and the speaker is made up
+            crate::adapters::demo::enter();
+            next = Some(Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
+        }
         if open_check {
             next = Some(Phase::Check(check::Page::start(&ctx)));
         }
@@ -598,8 +627,8 @@ fn title(ui: &mut egui::Ui) {
 
 /// The rooms from last time, in the order the person set (pinned first).
 fn kept_rooms() -> Vec<Player> {
-    let store = FileStore::open();
-    rooms::ordered(&store, crate::app::ports::Store::remembered_house(&store))
+    let store = store();
+    rooms::ordered(&*store, crate::app::ports::Store::remembered_house(&*store))
 }
 
 /// The search is running. The rooms kept from last time are shown at once with their addresses: tapping one asks
@@ -660,12 +689,12 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
         });
     }
     if let Some(p) = pin {
-        let store = FileStore::open();
-        match rooms::toggle(&store, &p) {
+        let store = store();
+        match rooms::toggle(&*store, &p) {
             Ok(_) => {
                 *notice = None;
                 let all = std::mem::take(list).into_iter().map(|l| l.player).collect();
-                let (sorted, warning) = rooms::list(&store, all);
+                let (sorted, warning) = rooms::list(&*store, all);
                 *list = sorted;
                 *notice = warning;
             }
@@ -689,7 +718,7 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
 }
 
 /// What to try next: `Some(None)` searches again, `Some(Some(x))` tries that room or address.
-fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, open_check: &mut bool) -> Option<Option<String>> {
+fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, open_check: &mut bool, start_demo: &mut bool) -> Option<Option<String>> {
     title(ui);
     ui.label(mono(trouble.heading()).color(ACCENT));
     ui.add_space(4.0);
@@ -716,7 +745,18 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
             *open_check = true;
         }
     });
+    ui.add_space(14.0);
+    ui.label(mono(msg!("window-try-demo-intro")));
+    if toggle(ui, &msg!("window-try-demo"), false).on_hover_text(msg!("window-try-demo-tip")).clicked() {
+        *start_demo = true;
+    }
     go
+}
+
+/// On every screen of the demo, so nobody takes the made-up speaker for theirs (or a screenshot of it for a real one).
+fn demo_banner(ui: &mut egui::Ui) {
+    ui.label(RichText::new(msg!("window-demo-banner")).color(ACCENT).strong());
+    ui.add_space(10.0);
 }
 
 /// `SONOSTUNE_SHOT=/path.bmp`: draw a few frames, save a screenshot, close.

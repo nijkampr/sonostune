@@ -118,6 +118,7 @@ pub fn lan_ip_toward(speaker: &str) -> R<IpAddr> {
 
 /// Like `lan_ip_toward`, for a speaker address that is already resolved.
 pub fn lan_ip_toward_ip(target: IpAddr, port: u16) -> R<IpAddr> {
+    crate::adapters::demo::refuse()?;
     let s = UdpSocket::bind(if target.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" })?;
     s.connect((target, port))?;
     Ok(s.local_addr()?.ip())
@@ -370,6 +371,7 @@ fn start(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, spe
 }
 
 fn start_waiting(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, speaker: &str, head_wait: Duration) -> R<FileServer> {
+    crate::adapters::demo::refuse()?;
     let ip = lan_ip_toward(speaker)?;
     // only on the network that leads to the speaker, not on every interface
     let listener = TcpListener::bind(SocketAddr::new(ip, 0))

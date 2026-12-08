@@ -1,0 +1,245 @@
+//! `sonostune --demo`: the same commands on a made-up speaker. The speaker and the settings live in memory
+//! (see `adapters::demo`), so nothing is searched, sent or saved. Only the commands listed here run in the
+//! demo; any other one says so, and never falls through to the real speaker.
+
+use super::*;
+use crate::adapters::demo::{DemoNetwork, DemoSpeaker, MemoryStore};
+
+/// What the demo is made of: one speaker and one store, shared by every command of the run.
+pub(super) struct World {
+    pub sp: DemoSpeaker,
+    pub store: MemoryStore,
+}
+
+impl World {
+    pub fn new() -> World {
+        World { sp: DemoSpeaker::new(), store: MemoryStore::new() }
+    }
+}
+
+/// The answer was a JSON object: say in it that this is the demo.
+pub(super) fn mark_json(line: &str) -> String {
+    // the version stays first, as in every answer
+    match line.strip_prefix("{\"version\":1") {
+        Some(rest) => format!("{{\"version\":1,\"demo\":true{rest}"),
+        None => line.to_string(),
+    }
+}
+
+fn not_here() -> Box<dyn std::error::Error + Send + Sync> {
+    Box::new(crate::app::ports::SaidNo(msg!("demo-not-here", command = "sonostune --demo status")))
+}
+
+/// The setting a command is about, and the value it was given, for the commands that show or change one setting.
+fn setting_of(cmd: &Cmd) -> Option<(Setting, Option<String>)> {
+    Some(match cmd {
+        Cmd::Bass { value } => (Setting::Bass, value.clone()),
+        Cmd::Treble { value } => (Setting::Treble, value.clone()),
+        Cmd::Sub { value } => (Setting::Sub, value.clone()),
+        Cmd::Surround { value } => (Setting::Surround, value.clone()),
+        Cmd::Height { value } => (Setting::Height, value.clone()),
+        Cmd::Surrounds { value } => (Setting::SurroundsOn, value.clone()),
+        Cmd::MusicMode { value } => (Setting::MusicMode, value.clone()),
+        Cmd::MusicSurround { value } => (Setting::MusicSurround, value.clone()),
+        Cmd::Delay { value } => (Setting::AudioDelay, value.clone()),
+        Cmd::Crossover { value } => (Setting::Crossover, value.clone()),
+        Cmd::Loudness { value } => (Setting::Loudness, value.clone()),
+        Cmd::Night { value } => (Setting::Night, value.clone()),
+        Cmd::Speech { value } => (Setting::Speech, value.clone()),
+        Cmd::Light { value } => (Setting::Light, value.clone()),
+        Cmd::Lock { value } => (Setting::Lock, value.clone()),
+        Cmd::Trueplay { value } => (Setting::Trueplay, value.clone()),
+        Cmd::TvVolume { value } => (Setting::TvVolume, Some(value.clone())),
+        _ => return None,
+    })
+}
+
+/// A change was made: its sentence, in the way the real command says it.
+fn changed(json: bool, said: &str) {
+    if json {
+        say_line(&mark_json(&json::ok(said)));
+    } else {
+        println!("{}", msg!("cli-undo-hint", said = said, command = "sonostune undo"));
+    }
+}
+
+/// Run one command in the demo. A text run prints as the real commands do; a JSON run prints one line.
+pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
+    let (sp, store) = (&w.sp, &w.store);
+    let paint = Paint::stdout();
+    if let Some((s, value)) = setting_of(&cmd) {
+        let Some(raw) = value else {
+            let st = sp.read()?;
+            if json {
+                say_line(&mark_json(&json::setting(s, &st)));
+            } else {
+                println!("{}", get_line(&st, s));
+            }
+            return Ok(());
+        };
+        let said = control::change(sp, store, s, s.parse(&raw)?, true)?;
+        changed(json, &said);
+        return Ok(());
+    }
+    match cmd {
+        Cmd::Status => {
+            let st = sp.read()?;
+            if json {
+                say_line(&mark_json(&json::status(sp.player(), &st)));
+            } else {
+                show_status(sp.player(), &st, &paint);
+            }
+        }
+        Cmd::Rooms => {
+            let found = DemoNetwork.find()?;
+            let (listed, _) = rooms::list(store, found);
+            if json {
+                say_line(&mark_json(&json::rooms(&listed, Some(sp.player().uuid.as_str()))));
+            } else {
+                let p = sp.player();
+                println!("  {}  {}  ({})", p.room, paint.dim(&p.address), msg!("cli-room-in-use"));
+            }
+        }
+        Cmd::Use { .. } => {
+            let p = sp.player();
+            let said = msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str());
+            if json {
+                say_line(&mark_json(&json::ok(&said)));
+            } else {
+                println!("{said}");
+            }
+        }
+        Cmd::Volume { value, room_only, level_all } => {
+            let Some(raw) = value else {
+                let st = sp.read()?;
+                if json {
+                    say_line(&mark_json(&json::setting(Setting::Volume, &st)));
+                } else {
+                    println!("{}", get_line(&st, Setting::Volume));
+                }
+                return Ok(());
+            };
+            let said = volume::set(sp, store, volume::parse(&raw)?, volume_way(room_only, level_all), true)?;
+            changed(json, &said);
+        }
+        Cmd::Tv => {
+            let said = control::select_tv(sp)?;
+            if json {
+                say_line(&mark_json(&json::ok(&said)));
+            } else {
+                println!("{said}");
+            }
+        }
+        Cmd::Film => changed(json, &control::apply_profile(sp, store, "film")?),
+        Cmd::Music => changed(json, &control::apply_profile(sp, store, "music")?),
+        Cmd::Late => changed(json, &control::apply_profile(sp, store, "late")?),
+        Cmd::Party => changed(json, &control::apply_profile(sp, store, "party")?),
+        Cmd::Profile { name } => changed(json, &control::apply_profile(sp, store, &name)?),
+        Cmd::Save { name } => {
+            let said = control::save_profile(sp, store, &name)?;
+            if json {
+                say_line(&mark_json(&json::ok(&said)));
+            } else {
+                println!("{said}");
+            }
+        }
+        Cmd::Profiles => {
+            let list = control::profiles(store);
+            if json {
+                say_line(&mark_json(&json::profiles(&list)));
+            } else {
+                for (name, saved) in list {
+                    let about = if saved { msg!("cli-profile-saved") } else { profile::about(&name).unwrap_or_default() };
+                    println!("  {name:14} {}", paint.dim(&about));
+                }
+                println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
+            }
+        }
+        Cmd::Undo => {
+            let said = control::undo(sp, store)?;
+            if json {
+                say_line(&mark_json(&json::ok(&said)));
+            } else {
+                println!("{said}");
+            }
+        }
+        Cmd::Now => {
+            let n = playback::now(sp, None)?;
+            if json {
+                say_line(&mark_json(&json::now(sp.player(), &n)));
+            } else {
+                println!();
+                println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
+                for (name, val) in now_lines(&n) {
+                    println!("  {name:9} {val}");
+                }
+                println!();
+            }
+        }
+        Cmd::Pause | Cmd::Resume => {
+            let action = if matches!(cmd, Cmd::Pause) { Action::Pause } else { Action::Resume };
+            let said = playback::act(sp, None, action)?;
+            if json {
+                say_line(&mark_json(&json::ok(&said)));
+            } else {
+                println!("{said}");
+            }
+        }
+        #[cfg(feature = "measure")]
+        Cmd::Measure { setting, values, .. } => {
+            use crate::domain::Change;
+            let change = match setting {
+                None => Change::trueplay(),
+                Some(key) => Change::parse(Setting::from_key(&key).ok_or_else(|| msg!("control-no-setting", key = key.as_str()))?, values.as_deref())?,
+            };
+            let curve = crate::app::demo::measure(sp, change)?;
+            if json {
+                return Err(not_here());
+            }
+            println!();
+            println!("  {}", paint.bold(&msg!("demo-measure-title")));
+            print_curve(&curve, &paint);
+            println!();
+            println!("  {}", msg!("demo-measure-note"));
+            println!();
+        }
+        _ => return Err(not_here()),
+    }
+    Ok(())
+}
+
+/// `sonostune --demo ...`: the whole run, as `main` runs the real one.
+pub(super) fn main(cmd: Option<Cmd>, json: bool) {
+    let w = World::new();
+    let result = match cmd {
+        None | Some(Cmd::Window) if json => Err(Box::new(crate::app::ports::SaidNo(msg!("cli-json-needs-command"))) as Box<dyn std::error::Error + Send + Sync>),
+        None | Some(Cmd::Window) => return open_window_demo(),
+        Some(cmd) => {
+            if !json {
+                println!("{}", msg!("demo-banner"));
+            }
+            run(cmd, json, &w)
+        }
+    };
+    if let Err(e) = result {
+        if json {
+            say_line(&mark_json(&json::error_from(code_of(&*e), &e.to_string())));
+        } else {
+            eprintln!("{}", failure_lines(&*e));
+        }
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_answers_say_they_are_the_demo() {
+        assert_eq!(mark_json("{\"version\":1,\"ok\":true}"), "{\"version\":1,\"demo\":true,\"ok\":true}");
+        assert_eq!(mark_json("{\"version\":1}"), "{\"version\":1,\"demo\":true}");
+        // not one of our answers: left as it is
+        assert_eq!(mark_json("[1]"), "[1]");
+    }
+}

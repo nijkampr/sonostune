@@ -7,6 +7,7 @@
 //! which buttons there are and how far along the bar is all come from
 //! `domain::strip`; this file only draws.
 
+use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -95,7 +96,7 @@ fn open(p: Player) -> Box<dyn Speaker> {
 }
 
 impl Strip {
-    pub fn start(ctx: &egui::Context, sp: Arc<UpnpSpeaker>, live: &Live) -> Strip {
+    pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>, live: &Live) -> Strip {
         let speaker_address = sp.player().address.clone();
         let (now_tx, now_rx) = channel();
         let (act_tx, act_rx) = channel::<Job>();

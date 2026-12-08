@@ -1,0 +1,176 @@
+//! The demo (`sonostune --demo`) runs with no network and leaves nothing behind.
+
+use std::process::{Command, Output};
+use std::time::Duration;
+
+struct Home(std::path::PathBuf);
+
+impl Home {
+    fn new(name: &str) -> Home {
+        let dir = std::env::temp_dir().join(format!("sonostune-demo-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Home(dir)
+    }
+
+    /// Run the program in the demo. English, no colour, and a settings folder we can check is still empty afterwards.
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_sonostune"))
+            .arg("--demo")
+            .args(args)
+            .env("SONOSTUNE_CONFIG", &self.0)
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("LANG", "en_US.UTF-8")
+            .env("LANGUAGE", "en")
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    }
+
+    fn untouched(&self) -> bool {
+        std::fs::read_dir(&self.0).unwrap().next().is_none()
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn status_shows_a_made_up_speaker_and_says_demo() {
+    let home = Home::new("status");
+    let o = home.run(&["status"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let text = out(&o);
+    assert!(text.contains("DEMO"), "{text}");
+    assert!(text.contains("Demo room") && text.contains("192.0.2.10"), "{text}");
+    // the speaker has a sub and no surround speakers: only what it has is shown
+    assert!(text.to_lowercase().contains("sub"), "{text}");
+    assert!(!text.to_lowercase().contains("surrounds"), "{text}");
+    assert!(home.untouched(), "the demo wrote to the settings folder");
+}
+
+#[test]
+fn a_change_is_said_and_kept_in_memory_only() {
+    let home = Home::new("change");
+    let o = home.run(&["sub", "5"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("DEMO") && out(&o).contains("undo"), "{}", out(&o));
+    // a new run starts from the made-up speaker again: nothing was saved
+    let again = home.run(&["sub"]);
+    assert!(out(&again).contains("sub is 3"), "{}", out(&again));
+    assert!(home.untouched(), "the demo wrote to the settings folder");
+}
+
+#[test]
+fn a_setting_the_demo_speaker_does_not_have_says_so() {
+    let home = Home::new("missing");
+    let o = home.run(&["surrounds", "off"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(err(&o).contains("sonostune:"), "{}", err(&o));
+    assert!(home.untouched());
+}
+
+#[test]
+fn volume_profiles_now_and_rooms_work() {
+    let home = Home::new("others");
+    for args in [&["volume", "30"][..], &["film"], &["profiles"], &["now"], &["rooms"], &["use", "Demo room"]] {
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
+        assert!(out(&o).contains("DEMO"), "{args:?}: {}", out(&o));
+    }
+    assert!(home.untouched());
+}
+
+#[test]
+fn the_demo_plays_the_tv_so_it_cannot_be_paused_like_a_real_one() {
+    let home = Home::new("pause");
+    let o = home.run(&["pause"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(err(&o).contains("TV input"), "{}", err(&o));
+}
+
+#[test]
+fn json_says_demo_in_the_answer() {
+    let home = Home::new("json");
+    let o = home.run(&["--json", "status"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let text = out(&o);
+    assert_eq!(text.trim().lines().count(), 1, "{text}");
+    let v: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+    assert_eq!(v["demo"], true, "{text}");
+    assert!(home.untouched());
+}
+
+#[test]
+fn json_errors_say_demo_too() {
+    let home = Home::new("json-error");
+    let o = home.run(&["--json", "check"]);
+    assert_eq!(o.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap();
+    assert_eq!(v["demo"], true);
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn measuring_shows_a_marked_made_up_result_and_plays_nothing() {
+    let home = Home::new("measure");
+    let o = home.run(&["measure"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let text = out(&o);
+    assert!(text.contains("DEMO") && text.contains("MADE-UP"), "{text}");
+    assert!(text.contains("This result is made up") && text.contains("Nothing played"), "{text}");
+    assert!(text.contains("Demo microphone"), "{text}");
+    assert!(home.untouched(), "nothing is saved");
+}
+
+#[test]
+fn a_command_that_is_not_in_the_demo_says_so_and_does_not_search() {
+    let home = Home::new("not-here");
+    for args in [&["play", "song.mp3"][..], &["check"], &["paths"], &["alarm"], &["auto", "list"]] {
+        let started = std::time::Instant::now();
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert!(err(&o).contains("not in the demo") && err(&o).contains("sonostune --demo status"), "{args:?}: {}", err(&o));
+        // a search for speakers waits for answers: this must come back at once
+        assert!(started.elapsed() < Duration::from_secs(5), "{args:?} took {:?}", started.elapsed());
+    }
+    assert!(home.untouched());
+}
+
+/// Once the run is a demo, every door to the network is shut: each of these would otherwise open a socket.
+/// This test file's own process is the demo here, so it only has tests that expect that.
+#[test]
+fn every_way_to_the_network_is_refused_in_the_demo() {
+    use sonostune::app::ports::{Network, Speaker, Web};
+    use sonostune::adapters::upnp::{http, UpnpNetwork, UpnpSpeaker};
+
+    sonostune::adapters::demo::enter();
+    let says_demo = |what: &str, e: Box<dyn std::error::Error + Send + Sync>| {
+        let text = e.to_string();
+        assert!(text.contains("never uses the network"), "{what}: {text}");
+    };
+
+    says_demo("search", UpnpNetwork.find().expect_err("a search must not run"));
+    says_demo("resolve", UpnpNetwork.resolve("192.0.2.77").expect_err("must not connect"));
+    says_demo("get", http::get("192.0.2.77", "/", Duration::from_millis(50)).expect_err("must not connect"));
+    says_demo("speaker", UpnpSpeaker::new(sonostune::adapters::demo::player()).read().expect_err("must not talk to a speaker"));
+    let link = sonostune::domain::link::parse("http://192.0.2.77/radio").unwrap();
+    says_demo("web", sonostune::adapters::web::WebLinks.probe(&link, Duration::from_millis(50)).expect_err("must not fetch"));
+    says_demo("art", sonostune::adapters::art::fetch("http://192.0.2.77:1400/a.jpg", "192.0.2.77".parse().unwrap(), Duration::from_millis(50), 1000).expect_err("must not fetch"));
+    says_demo("file server", sonostune::adapters::fileserver::lan_ip_toward("192.0.2.77").expect_err("must not open a socket"));
+    says_demo("live updates", match sonostune::adapters::upnp::events::Listener::start("127.0.0.1".parse().unwrap(), "127.0.0.1".parse().unwrap()) {
+        Err(e) => e,
+        Ok(_) => panic!("must not listen"),
+    });
+}
