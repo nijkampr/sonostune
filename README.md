@@ -249,7 +249,7 @@ If a note is still there, the last run ended halfway. Then:
 - **The note stays when we can't finish.** That is when it can't be read right now, the speaker can't be reached or something can't be put back. The message starts with "The speaker is not back yet" (the window shows it as a problem), and we try again at the next start. Nothing new starts for that room until the old note is dealt with.
 - **If another sonostune is using the room,** its note is left alone, and `sonostune recover` says so.
 
-**To skip the put-back,** delete the file the message names (`notes/<room id>.json` in your settings folder). That works even when the speaker is off. Or run `sonostune recover --forget --room "Living Room"`, which removes the note, says what it held and leaves the speaker as it is. `sonostune recover` alone looks for the note now and says where things stand. If your computer has no settings folder, no note is kept and we say so; everything is still put back when sonostune ends by itself.
+**To skip the put-back,** delete the file the message names (`notes/<room id>.json` in your settings folder). That works even when the speaker is off. Or run `sonostune recover --forget --room "Living Room"`, which removes the note, says what it held and leaves the speaker as it is. On Mac and Linux the room name in these commands is in single quotes, so a name with a `!`, a `$` or an apostrophe (`'Tom'\''s Den'`) pastes safely. On Windows it is in double quotes, with each `"` inside the name escaped; a name with a `$` or a backtick needs typing by hand in PowerShell. `sonostune recover` alone looks for the note now and says where things stand. If your computer has no settings folder, no note is kept and we say so; everything is still put back when sonostune ends by itself.
 
 **Closing the window.** The window does the same when you press Ctrl-C in the terminal it was started from, when that terminal is closed, and when you quit with Cmd-Q on a Mac. If you close the window while a measurement runs or automatic profiles have changed the sound, it stays open, says it is putting the sound back, and closes by itself. Switching room waits until then. Press close a second time and it asks "The speaker isn't back yet. Close anyway?", with what to check in the Sonos app if you do. Quitting with Cmd-Q can take up to 40 seconds while the sound goes back, and gives up after that. A hard kill (`kill -9`) or a power cut can't put anything back at that moment. Before it changes anything, sonostune writes a small note in your settings folder about what the speaker had and what it set it to, and the next start uses it (see **If sonostune is killed** above).
 
@@ -534,7 +534,24 @@ sonostune auto remove 2                   remove rule 2
 sonostune auto                            follow the rules; Ctrl-C ends it
 ```
 
-A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved). Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
+A rule is a source (`tv`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved), or one of the group actions below. Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
+
+**Rules that group rooms.** A rule can also put rooms together instead of switching a profile. `+join` makes this room join another room's group, and `+lead` makes this room the leader that other rooms join. Separate several rooms with commas.
+
+```bash
+sonostune auto add any 06:55-07:30 +lead Kitchen, Bedroom   at 06:55 group these rooms, so an alarm reaches all of them
+sonostune auto add music +join Living Room                  when music plays, join the Living Room's group
+sonostune auto add tv Film +regroup                         when the TV ends, put the room back in its group
+sonostune auto add tv +regroup                              the same, without switching a profile
+```
+
+When the rule ends, what it grouped is put back, the way a profile is: rooms it moved go back to the group they came from, and this room goes back to the group it was in. A group you changed by hand since is left alone, and sonostune says so. `+join` is not allowed on a `tv` rule, because a room that joins a group loses the TV sound. A room that leads a group of its own can't be moved by `+lead`, and a room name with a comma in it can't be used.
+
+**`+regroup` for the TV.** Sonos takes a soundbar out of its group when the TV starts, and nothing puts it back. A `tv` rule that ends in `+regroup` remembers the group from the last look before the TV started. When the TV has been off for 90 seconds, the room goes back into that group at the volume it had before, if it is still on its own. It does nothing when you stop sonostune with the TV on, because joining a group would take the TV sound away. If another rule takes over within those 90 seconds (music starts, say), the room is not put back either. Write `+regroup` last, like `tv Film +regroup`. If you grouped the room differently in the meantime, it stays as you left it. The room counts as taken out by Sonos when it is alone within 10 seconds of the TV starting, so ungrouping it by hand just before you turn the TV on can still be undone by `+regroup`.
+
+The group is part of the note that is kept for a kill or a power cut. The next start takes apart what a rule grouped, but only while the rooms are still grouped the way the rule left them. The `+regroup` step is not in the note, because Sonos made that change, not sonostune.
+
+Rules that group run on a computer or in the window. The phone's clock rules (below) only switch profiles for now.
 
 **What it does.** It looks when the speaker says the source changed (see [Live updates](#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When the source goes away (the TV turns off, the music stops) and no rule fits for 90 seconds, it puts back what the switches changed. The wait is so a paused film doesn't flip the sound back and forth. If you turn the switch off or remove the rule that is on, the sound goes back at once. It leaves the rest alone: a volume you set with the remote stays, and so does any setting you changed by hand while a rule was on.
 
@@ -652,7 +669,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
 | `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
-| `auto list` | `rules`: a list of `number`, `when`, `between`, `profile`, `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
+| `auto list` | `rules`: a list of `number`, `when`, `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups), `rooms`, `regroup`, `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
 | `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
 

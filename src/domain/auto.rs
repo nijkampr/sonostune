@@ -3,7 +3,7 @@
 //! choice of which rule fits. What to do about it lives in app/auto.rs.
 
 use super::now::Source;
-use crate::i18n::msg;
+use crate::i18n::{list_and, msg};
 use super::profile::{check_name, BUILT_IN};
 use super::state::Capabilities;
 
@@ -95,13 +95,34 @@ pub fn minute_of_day(unix_secs: u64, utc_offset_secs: i64) -> u16 {
     ((unix_secs as i64 + utc_offset_secs).rem_euclid(86_400) / 60) as u16
 }
 
-/// One rule: when this is so, use that profile.
+/// What a rule does when it is in charge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Use a profile (built in, or one you saved).
+    Profile(String),
+    /// This room joins the group of the room with this name.
+    Join(String),
+    /// This room leads, and the rooms with these names join it.
+    Lead(Vec<String>),
+    /// Nothing is switched: the rule is there for `regroup` alone.
+    Nothing,
+}
+
+/// The word that starts a join action in the rules file. A profile name can't hold a plus sign.
+const JOIN: &str = "+join";
+const LEAD: &str = "+lead";
+/// The last word of a TV rule that puts the room back in its group when the TV is off.
+const REGROUP: &str = "+regroup";
+
+/// One rule: when this is so, do that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub trigger: Trigger,
     pub window: Option<Window>,
-    /// A built-in or saved profile.
-    pub profile: String,
+    pub action: Action,
+    /// A TV rule only: Sonos takes the soundbar out of its group when the TV starts, so when the rule ends
+    /// the room goes back into the group it was in, at the volume from before.
+    pub regroup: bool,
 }
 
 /// What a rule looks at: what the speaker is doing, and the time.
@@ -126,14 +147,58 @@ impl Rule {
             Some((w, name)) if w.contains(':') => (Some(Window::parse(w)?), name),
             _ => (None, rest),
         };
-        let profile = name.join(" ");
-        if profile.is_empty() {
-            return Err(msg!("rule-needs-profile"));
+        let (regroup, name) = match name.split_last() {
+            Some((last, before)) if last.eq_ignore_ascii_case(REGROUP) => (true, before),
+            _ => (false, name),
+        };
+        if regroup && trigger != Trigger::Tv {
+            return Err(msg!("rule-regroup-tv-only"));
         }
-        if !BUILT_IN.contains(&profile.to_lowercase().as_str()) {
-            check_name(&profile)?;
+        if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
+            return Err(msg!("rule-regroup-last"));
         }
-        Ok(Rule { trigger, window, profile })
+        let action = match name.split_first() {
+            None if regroup => Action::Nothing,
+            None => return Err(msg!("rule-needs-profile")),
+            Some((w, room)) if w.eq_ignore_ascii_case(JOIN) => {
+                let room = room.join(" ");
+                if room.is_empty() {
+                    return Err(msg!("rule-needs-room"));
+                }
+                if trigger == Trigger::Tv {
+                    return Err(msg!("rule-join-tv"));
+                }
+                Action::Join(room)
+            }
+            Some((w, rooms)) if w.eq_ignore_ascii_case(LEAD) => {
+                let rooms: Vec<String> = rooms.join(" ").split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();
+                if rooms.is_empty() {
+                    return Err(msg!("rule-needs-rooms"));
+                }
+                Action::Lead(rooms)
+            }
+            Some(_) => {
+                let profile = name.join(" ");
+                if !BUILT_IN.contains(&profile.to_lowercase().as_str()) {
+                    check_name(&profile)?;
+                }
+                Action::Profile(profile)
+            }
+        };
+        Ok(Rule { trigger, window, action, regroup })
+    }
+
+    /// The profile this rule switches to, if it switches one.
+    pub fn profile(&self) -> Option<&str> {
+        match &self.action {
+            Action::Profile(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Does this rule group rooms?
+    pub fn groups(&self) -> bool {
+        matches!(self.action, Action::Join(_) | Action::Lead(_))
     }
 
     pub fn parse_line(line: &str) -> Result<Rule, String> {
@@ -141,10 +206,18 @@ impl Rule {
     }
 
     pub fn to_line(&self) -> String {
-        match self.window {
-            Some(w) => format!("{} {} {}", self.trigger.word(), w.text(), self.profile),
-            None => format!("{} {}", self.trigger.word(), self.profile),
+        let mut words = vec![self.trigger.word().to_string()];
+        words.extend(self.window.map(Window::text));
+        match &self.action {
+            Action::Profile(p) => words.push(p.clone()),
+            Action::Join(room) => words.push(format!("{JOIN} {room}")),
+            Action::Lead(rooms) => words.push(format!("{LEAD} {}", rooms.join(", "))),
+            Action::Nothing => {}
         }
+        if self.regroup {
+            words.push(REGROUP.to_string());
+        }
+        words.join(" ")
     }
 
     /// Does this speaker have what the rule listens to?
@@ -177,12 +250,27 @@ impl Rule {
         source && self.window.is_none_or(|w| w.contains(i.minute))
     }
 
+    /// What the rule does, in words that follow "when ..., ".
+    fn does(&self) -> String {
+        let first = match &self.action {
+            Action::Profile(p) => msg!("rule-action-profile", profile = p.as_str()),
+            Action::Join(room) => msg!("rule-action-join", room = room.as_str()),
+            Action::Lead(rooms) => msg!("rule-action-lead", rooms = list_and(rooms)),
+            Action::Nothing => return msg!("rule-action-regroup"),
+        };
+        if self.regroup {
+            msg!("rule-action-and-regroup", action = first)
+        } else {
+            first
+        }
+    }
+
     /// The rule in a sentence.
     pub fn says(&self) -> String {
         let trigger = self.trigger.word();
         match self.window.map(Window::ends) {
-            Some((from, to)) => msg!("rule-says-window", trigger = trigger, from = from, to = to, profile = self.profile.as_str()),
-            None => msg!("rule-says", trigger = trigger, profile = self.profile.as_str()),
+            Some((from, to)) => msg!("rule-says-window", trigger = trigger, from = from, to = to, action = self.does()),
+            None => msg!("rule-says", trigger = trigger, action = self.does()),
         }
     }
 
@@ -304,10 +392,10 @@ mod tests {
 
     #[test]
     fn a_rule_is_read_from_words_and_written_back_the_same() {
-        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), profile: "Late".into() });
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false });
         assert_eq!(rule("music film").window, None);
         assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
-        assert_eq!(rule("tv   22:00-07:00   Movie  night").profile, "Movie night", "names can have spaces");
+        assert_eq!(rule("tv   22:00-07:00   Movie  night").profile(), Some("Movie night"), "names can have spaces");
         assert_eq!(rule("any 6:00-8:30 music").to_line(), "any 06:00-08:30 music");
         for line in ["tv 22:00-07:00 Late", "any film", "line-in 09:00-10:00 Movie night"] {
             assert_eq!(rule(line).to_line(), line);
@@ -329,10 +417,10 @@ mod tests {
         let rules = vec![rule("tv 22:00-07:00 Late"), rule("tv Film"), rule("any Music")];
         let caps = Capabilities::default();
         let tv = Source::Tv;
-        assert_eq!(pick(&rules, &caps, &input(&tv, at(23, 0))).unwrap().profile, "Late");
-        assert_eq!(pick(&rules, &caps, &input(&tv, at(12, 0))).unwrap().profile, "Film");
+        assert_eq!(pick(&rules, &caps, &input(&tv, at(23, 0))).unwrap().profile(), Some("Late"));
+        assert_eq!(pick(&rules, &caps, &input(&tv, at(12, 0))).unwrap().profile(), Some("Film"));
         let spotify = Source::Spotify;
-        assert_eq!(pick(&rules, &caps, &input(&spotify, at(12, 0))).unwrap().profile, "Music");
+        assert_eq!(pick(&rules, &caps, &input(&spotify, at(12, 0))).unwrap().profile(), Some("Music"));
         assert_eq!(pick(&rules[..2], &caps, &input(&spotify, at(12, 0))), None);
     }
 
@@ -373,7 +461,7 @@ mod tests {
         // the TV rule is skipped, so the one after it still gets its turn
         let rules = vec![tv, any];
         let src = Source::Tv;
-        assert_eq!(pick(&rules, &no_tv, &input(&src, 0)).unwrap().profile, "film");
+        assert_eq!(pick(&rules, &no_tv, &input(&src, 0)).unwrap().profile(), Some("film"));
     }
 
     #[test]
@@ -397,5 +485,45 @@ mod tests {
         assert!(f.to_text().contains("nonsense here"), "a line we couldn't read is not thrown away");
         assert_eq!(AutoFile::from_text(""), AutoFile::default());
         assert!(!AutoFile::from_text("switch off\ntv late").on);
+    }
+
+    #[test]
+    fn a_rule_can_join_a_group_or_lead_one_and_is_written_back_the_same() {
+        let join = rule("any 06:55-07:30 +join Living Room");
+        assert_eq!(join.action, Action::Join("Living Room".into()));
+        assert_eq!(join.profile(), None);
+        assert!(join.groups());
+        let lead = rule("any 06:55-07:30 +lead Kitchen,  Living Room , Office");
+        assert_eq!(lead.action, Action::Lead(vec!["Kitchen".into(), "Living Room".into(), "Office".into()]));
+        for line in ["any 06:55-07:30 +join Living Room", "any 06:55-07:30 +lead Kitchen, Living Room, Office", "tv Film +regroup", "tv 22:00-07:00 +lead Kitchen +regroup", "tv +regroup", "music +join Den"] {
+            assert_eq!(rule(line).to_line(), line);
+            assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
+        }
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true });
+    }
+
+    #[test]
+    fn a_rule_that_groups_says_so_in_plain_words() {
+        assert_eq!(rule("any 06:55-07:30 +join Kitchen").says(), "between 06:55 and 07:30, join the group of Kitchen");
+        assert_eq!(rule("any 06:55-07:30 +lead Kitchen, Office").says(), "between 06:55 and 07:30, lead a group with Kitchen and Office");
+        assert_eq!(rule("tv Film +regroup").says(), "when the TV is on, use Film, and put the room back in its group when it ends");
+        assert_eq!(rule("tv +regroup").says(), "when the TV is on, put the room back in its group when it ends");
+    }
+
+    #[test]
+    fn a_rule_that_groups_wrongly_says_what_to_write() {
+        assert!(Rule::parse_line("any +join").unwrap_err().contains("no room to join"));
+        assert!(Rule::parse_line("any 06:00-07:00 +lead , ,").unwrap_err().contains("separated by commas"));
+        assert!(Rule::parse_line("music film +regroup").unwrap_err().contains("only goes with a tv rule"));
+        assert!(Rule::parse_line("tv +join Kitchen").unwrap_err().contains("loses the TV sound"));
+        assert!(Rule::parse_line("tv +regroup Film").unwrap_err().contains("Put +regroup at the end"), "+regroup is the last word");
+    }
+
+    #[test]
+    fn a_rule_that_groups_is_not_a_clock_rule_for_the_phone() {
+        let rules = vec![rule("any 06:55-07:30 +join Kitchen"), rule("any 06:00-08:00 Late")];
+        assert!(!crate::domain::clock::is_clock(&rules[0]));
+        assert_eq!(crate::domain::clock::due(&rules, at(7, 0)).unwrap().profile(), Some("Late"));
+        assert_eq!(crate::domain::clock::edges(&rules), [at(6, 0), at(8, 0)]);
     }
 }
