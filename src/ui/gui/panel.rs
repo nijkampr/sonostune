@@ -1844,9 +1844,9 @@ impl Session {
             ui.label(mono(msg!("window-auto-both-or-empty")));
         });
         ui.horizontal_wrapped(|ui| {
-            for (what, label) in [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead"))] {
-                // a TV can't join a group without losing its sound
-                if what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
+            for (what, label) in [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))] {
+                // a TV can't join a group without losing its sound, and only a TV rule has a group to put back
+                if (what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
                     continue;
                 }
                 if toggle(ui, &label, self.auto_what == what).clicked() {
@@ -1854,7 +1854,7 @@ impl Session {
                 }
             }
         });
-        if self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
+        if (self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (self.auto_what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
             self.auto_what = AutoWhat::Profile;
         }
         if self.auto_what == AutoWhat::Profile {
@@ -1865,7 +1865,7 @@ impl Session {
                     }
                 }
             });
-        } else {
+        } else if self.auto_what != AutoWhat::Nothing {
             ui.add(egui::TextEdit::singleline(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0));
         }
         if self.auto_trigger == Trigger::Tv {
@@ -1876,6 +1876,7 @@ impl Session {
                 AutoWhat::Profile => auto::Choice::Profile(&self.auto_profile),
                 AutoWhat::Join => auto::Choice::Join(&self.auto_rooms),
                 AutoWhat::Lead => auto::Choice::Lead(&self.auto_rooms),
+                AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
             result = Some(auto::add_rule_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup));
@@ -2159,15 +2160,17 @@ fn speech_label(s: Speech) -> String {
     }
 }
 
-/// What an automatic profile rule listens to.
 /// What the new rule in the form does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AutoWhat {
     Profile,
     Join,
     Lead,
+    /// A TV rule that only puts the room back in its group.
+    Nothing,
 }
 
+/// What an automatic profile rule listens to.
 fn trigger_label(t: Trigger) -> String {
     match t {
         Trigger::Tv => msg!("window-trigger-tv"),

@@ -154,6 +154,9 @@ impl Rule {
         if regroup && trigger != Trigger::Tv {
             return Err(msg!("rule-regroup-tv-only"));
         }
+        if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
+            return Err(msg!("rule-regroup-last"));
+        }
         let action = match name.split_first() {
             None if regroup => Action::Nothing,
             None => return Err(msg!("rule-needs-profile")),
@@ -513,7 +516,7 @@ mod tests {
         assert!(Rule::parse_line("any 06:00-07:00 +lead , ,").unwrap_err().contains("separated by commas"));
         assert!(Rule::parse_line("music film +regroup").unwrap_err().contains("only goes with a tv rule"));
         assert!(Rule::parse_line("tv +join Kitchen").unwrap_err().contains("loses the TV sound"));
-        assert!(Rule::parse_line("tv +regroup Film").unwrap_err().contains("won't work as a profile name"), "+regroup is the last word");
+        assert!(Rule::parse_line("tv +regroup Film").unwrap_err().contains("Put +regroup at the end"), "+regroup is the last word");
     }
 
     #[test]

@@ -278,8 +278,9 @@ window-auto-join = join the group of
 window-auto-lead = lead a group with
 # The rooms to type, separated by commas.
 window-auto-room-hint = Kitchen, Office
-window-auto-regroup = put the room back in its group afterwards
+window-auto-regroup = put the room back in the group it was in
 window-auto-regroup-tip = Sonos takes a soundbar out of its group when the TV starts. When the TV is off, the room goes back into the group it was in, at the volume from before.
+window-auto-keep = switch nothing
 window-auto-add = add rule
 window-auto-add-tip = Rules are tried from the top. The first that fits wins.
 
@@ -594,6 +595,7 @@ rule-needs-room = This rule has no room to join. Add the name of one, like: any 
 rule-needs-rooms = This rule has no rooms to group. Add the names, separated by commas, like: any 06:55-07:30 +lead Kitchen, Office
 # +regroup is what to type. It goes with tv rules only.
 rule-regroup-tv-only = +regroup only goes with a tv rule, because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
+rule-regroup-last = Put +regroup at the end of the rule, like: tv Film +regroup
 rule-join-tv = A tv rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
 rule-no-tv = this speaker has no TV input
 rule-no-line-in = this speaker has no line-in
@@ -870,6 +872,7 @@ auto-rule-added = Added rule { $number }: { $rule }. Rules are tried in this ord
 auto-times-both = Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
 auto-pick-profile = Pick a profile for the rule first.
 auto-pick-room = Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
+auto-keep-needs-regroup = A rule that switches nothing is for putting the room back in its group. Tick that box, or pick a profile.
 auto-switch-on = Automatic profiles are on. The rules switch the sound while sonostune is open.
 auto-switch-off = Automatic profiles are off. If a rule had switched the sound, it is put back.
 auto-no-rules = There are no rules to remove.

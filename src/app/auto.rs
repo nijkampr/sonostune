@@ -150,6 +150,8 @@ pub struct Auto {
     seen: Option<Seen>,
     /// The group Sonos took the room out of when the TV rule started.
     pulled: Option<Seen>,
+    /// Since when the room has read as alone with the last group still remembered.
+    alone_since: Option<Duration>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -236,10 +238,21 @@ impl Auto {
                 }
                 Ok(None)
             }
-            (Some(rule), previous) => {
+            (Some(rule), _) => {
                 self.quiet_since = None;
-                // a rule that grouped rooms is over: its group goes back before the next rule starts
-                let gone = previous.is_some_and(|r| r.groups()).then(|| self.put_back_group(sp, Way::Quick, now)).flatten();
+                // a rule that grouped rooms is over: its group goes back before the next rule starts. If it can't be put
+                // back yet, nothing new starts (it would take this group for the room's own and bury the old one);
+                // the undo is tried again every few seconds.
+                let mut gone = None;
+                if self.grouped.is_some() {
+                    if self.retry_at.is_some_and(|t| now < t) {
+                        return Ok(None);
+                    }
+                    gone = self.put_back_group(sp, Way::Quick, now);
+                    if self.grouped.is_some() {
+                        return Ok(gone);
+                    }
+                }
                 if !rule.regroup {
                     self.pulled = None;
                 }
@@ -283,18 +296,23 @@ impl Auto {
     fn watch_group(&mut self, sp: &dyn Speaker, st: &State, chosen: Option<&Rule>, now: Duration) {
         rulegroup::look(sp, st, &mut self.seen);
         if !st.grouped_with.is_empty() {
+            self.alone_since = None;
             return;
         }
+        // Sonos can take the bar out a look before the TV source shows, so the last group stays for a short while
+        let since = *self.alone_since.get_or_insert(now);
+        let recent = now.saturating_sub(since) <= PULL_WINDOW;
         match chosen {
             Some(rule) if rule.regroup => {
                 // out of its group at the start of the rule: Sonos did it. Later it may have been the person.
                 let fresh = self.active.as_ref().is_none_or(|a| a.rule != *rule || now.saturating_sub(a.since) <= PULL_WINDOW);
-                if fresh && self.pulled.is_none() {
+                if fresh && recent && self.pulled.is_none() {
                     self.pulled = self.seen.clone();
                 }
             }
-            // on its own and no TV rule to put it back: whatever we remembered is not true any more
-            _ => self.seen = None,
+            // on its own for long enough and no TV rule to put it back: whatever we remembered is not true any more
+            _ if !recent => self.seen = None,
+            _ => {}
         }
     }
 
@@ -967,6 +985,8 @@ pub enum Choice<'a> {
     Join(&'a str),
     /// Lead a group with these rooms, separated by commas.
     Lead(&'a str),
+    /// Switch nothing: a TV rule that only puts the room back in its group.
+    Nothing,
 }
 
 /// Add a rule from the window's fields: a source, a time window (both times or neither) and a profile.
@@ -987,6 +1007,8 @@ pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &
     match what {
         Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile").into()),
         Choice::Join(r) | Choice::Lead(r) if r.trim().is_empty() => return Err(msg!("auto-pick-room").into()),
+        Choice::Nothing if !regroup => return Err(msg!("auto-keep-needs-regroup").into()),
+        Choice::Nothing => {}
         Choice::Profile(p) => words.push(p.trim()),
         Choice::Join(r) => words.extend(["+join", r.trim()]),
         Choice::Lead(r) => words.extend(["+lead", r.trim()]),
@@ -1925,6 +1947,15 @@ mod tests {
         assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Join("  "), false).unwrap_err().to_string().contains("name of the room"));
         assert!(add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Join("Den"), false).unwrap_err().to_string().contains("loses the TV sound"));
         assert!(add_rule_from_form(&store, Trigger::Any, "", "", Choice::Profile(""), false).unwrap_err().to_string().contains("Pick a profile"));
+    }
+
+    #[test]
+    fn the_form_makes_a_tv_rule_that_only_puts_the_room_back() {
+        let store = MemStore::default();
+        add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, true).unwrap();
+        assert_eq!(store.load_auto().unwrap().rules[0].to_line(), "tv +regroup");
+        let e = add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, false).unwrap_err().to_string();
+        assert!(e.contains("Tick that box"), "{e}");
     }
 
     #[test]

@@ -109,7 +109,7 @@ fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
 }
 
 /// A room name for inside double quotes in a command a person pastes: what a shell would read as more than text is escaped.
-fn in_double_quotes(name: &str) -> String {
+pub(super) fn in_double_quotes(name: &str) -> String {
     name.chars().flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`') { vec!['\\', c] } else { vec![c] }).collect()
 }
 
