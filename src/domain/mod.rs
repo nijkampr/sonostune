@@ -3,6 +3,7 @@
 //! rules and maths, all of it tested without a network.
 
 pub mod auto;
+pub mod change;
 pub mod check;
 pub mod clock;
 pub mod dropoff;
@@ -29,6 +30,7 @@ pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measurement;
 
+pub use change::Change;
 pub use format::{AudioFormat, Family};
 pub use now::{Controls, NowPlaying, Play, Source};
 pub use player::{choose, Choice, Media, Player};
