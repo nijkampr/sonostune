@@ -7,6 +7,7 @@ pub mod coded;
 pub mod connect;
 pub mod control;
 pub mod favourites;
+pub mod find;
 pub mod leader;
 pub mod library;
 pub mod live;

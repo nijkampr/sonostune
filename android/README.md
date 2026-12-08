@@ -31,9 +31,8 @@ Choices made for this spike:
 
 - Works: the library builds and the APK is produced by the android-spike workflow.
 - Not tried yet, so unknown: everything in the list below, on a real phone.
-- Not built on purpose: finding speakers (needs the multicast lock, [#35]),
-  a layout for a phone screen ([#34]), the microphone, picking files.
-  Expect a short search, then a screen headed "no speaker yet" with a message
+- Not built on purpose: a layout for a phone screen ([#34]), the microphone, picking files.
+  Expect a short search (see "Finding speakers" below), then either the speakers or a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.
 - Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on
   Android need [#80] and a service that outlives the window (the spike below) before they are switched on.
@@ -60,6 +59,38 @@ Two limits, both about the speaker:
 [#80]: https://github.com/nijkampr/sonostune/issues/80
 [#82]: https://github.com/nijkampr/sonostune/issues/82
 
+## Finding speakers ([#35])
+
+The window looks for speakers the same way the computer does (an SSDP search, then the room layout from the first speaker that answers), with three things a phone needs on top. The logic is in `src/app/find.rs`, tested without a phone; Java only holds what Android owns.
+
+- **The multicast lock.** Without it Android drops the answers to the search to save battery. `Finder.java` takes a `WifiManager.MulticastLock` (not counting) when a search starts and lets it go when the last search ends. The Rust side counts overlapping searches and calls Java for the first and the last. Every way out lets go: the search finds rooms, finds nothing, fails, or panics (a guard's drop), and the window closes mid-search. That last one is `MainActivity.onDestroy` (`Finder.stop`) and again `windowGone` on the Rust side, because the window's process ends with `_exit`, which runs no drop. Tests: `src/app/find.rs` for each way out against a fake phone, `MulticastGuardTest.java` for the guard.
+- **A second way to look.** When the search finds nothing, `ServiceBrowser.java` browses `_sonos._tcp` with Android's NsdManager for three seconds and hands the addresses to Rust. One address gives the whole house: Rust reads the room layout from it, so a sub or a surround speaker that announces itself is never a room of its own (if no layout comes back from an address, it is skipped). Only addresses on the home network are asked. This needs no permission beyond the ones below.
+- **A message for the cause** when nothing is found (`why_nothing` in `find.rs`, from `Finder.link()`): Wi-Fi switched off, not on Wi-Fi, a VPN, or "might be a guest network or a router that keeps devices apart". The Wi-Fi and the VPN are read from Android; the guest network is a guess, and the message says "might". A speaker that is found but has UPnP switched off ([#81]) gets its own message instead.
+- **Remembered address first.** When no room is asked for, the connect step already tries last time's speaker at its address before any search (`connect` in `src/app/connect.rs`). Remembering every room is [#36].
+- **The settings folder** is the app's own files folder (`android_main` sets `SONOSTUNE_CONFIG`). The store makes it on the first save; a test opens it again as a new process would.
+
+Permissions, and why each is there (the manifest says it too):
+
+- `INTERNET`: every call to a speaker.
+- `ACCESS_NETWORK_STATE`: tell "not on Wi-Fi" and "a VPN is on" apart.
+- `ACCESS_WIFI_STATE`: tell "Wi-Fi is switched off" apart. Read only.
+- `CHANGE_WIFI_MULTICAST_STATE`: the multicast lock.
+- Not asked: `NEARBY_WIFI_DEVICES` (Wi-Fi Aware, Wi-Fi Direct and hotspots, none of which we do; NsdManager does not need it). Android also has a newer local network permission. Unverified: whether it applies to an app that targets 36, and what it asks of apps that target later. Check it when the target version goes up.
+
+What was not checked: the Java and the Android Rust code were written without an SDK or NDK at hand, so they are built by CI only (the `android` job checks the Rust, the `android-spike` workflow builds the APK and runs the Java tests). Whether `getHostAddresses` / `getHost` give an IPv4 address for a Sonos speaker on a real phone is unverified; an IPv6 answer is dropped, so the worst case is a search that falls back to the typed address.
+
+### Check it on a phone (reading only, no sound)
+
+Nothing here changes the speaker. Write each result (pass or fail) on [#35].
+
+1. Install the debug APK on the Wi-Fi the speaker is on. Open the app. Within a few seconds it lists your rooms (one speaker: it opens straight to it). A sub or surround speaker is not listed as a room.
+2. `adb logcat -s sonostune` while you open it: a line "multicast lock held", then "multicast lock released" a few seconds later. A held line with no released line is a fail.
+3. Close the app while it is still searching (press Back, or press Home and swipe the app away from the recent apps). Pass: the log shows "multicast lock released (the window closed)", or no further line at all because Android ended the app's process and freed the lock then. Fail: the lock still shows as held (`adb shell dumpsys wifi | grep -i multicast`) after the app is gone.
+4. Without the lock: `adb shell am force-stop nl.itsrene.tune.debug`, then `adb shell am start -n nl.itsrene.tune.debug/nl.itsrene.tune.MainActivity --ez no_multicast_lock true` (debug builds only). The log says "multicast lock skipped". Note whether the speakers are still found. Then again without the flag. Write down both results and the phone's model: this is how we learn if the lock matters on that phone.
+5. Switch off the router's internet (or unplug its internet cable), keep mobile data on, and open the app. The speakers are still found, because they are on the home network. If they are not, write which phone it is.
+6. Switch Wi-Fi off, open the app: the message says Wi-Fi is switched off. Join no network: "not on Wi-Fi". Switch a VPN on (if you have one): the message names the VPN.
+7. Close the app, and open it again: the last speaker comes back first, with no search.
+
 ## The core without the window ([#82])
 
 The spike for [#5]: can Java call the Rust core when the window is gone? Yes, in code. Not yet run on a phone or an emulator (the emulator run belongs to [#89]).
@@ -68,7 +99,7 @@ The spike for [#5]: can Java call the Rust core when the window is gone? Yes, in
 - `PlayerService.java`: a foreground service with a notification that shows what is playing and has Pause, Refresh and Stop buttons. All calls into Rust run on one worker thread.
 - `NowStatus.java`: reads the JSON and makes the notification text. It has no Android classes, so `./gradlew testDebugUnitTest` runs it on a plain JVM.
 - The Rust side is tested on any computer against the fake speaker: the four `the_bridge_...` tests in `tests/fake_device.rs` include `bridge.rs` and call it.
-- The spike has no search for speakers (that needs the multicast lock, [#35]). You give it the speaker's address once, and it remembers it.
+- The service does not search. You give it the speaker's address once, and it remembers it. The window searches ([#35], below).
 
 What the spike found, and what it decided:
 
@@ -104,6 +135,8 @@ Each line is pass or fail. Write the result on [#33](https://github.com/nijkampr
 9. glow: works or not, and anything that looks wrong. Only glow is built; wgpu is a later comparison.
 
 ## The emulator test
+
+The emulator cannot see the fake speaker by search: its network sits behind a NAT, and multicast does not reach the computer it runs on. So the test keeps the address path. What it does check about searching is that the window's own search, which starts at launch, took the multicast lock and let it go (the app's log lines), which is the only run of the Java and JNI side on a real build.
 
 The android-e2e workflow runs after each push to main, and by hand from the Actions tab (it is not a required check and does not run on pull requests). It builds the debug APK for x86_64, starts the fake speaker from `tests/fake_device.rs` on the runner (the ignored test `serve_for_the_emulator`), boots an emulator and starts the app with the address `10.0.2.2:1400`, which is how the emulator reaches the runner. It then sends the service's Pause action and checks that the fake speaker went from playing to paused. The steps are in `scripts/android-e2e.sh`. When it fails, the run keeps the fake speaker's log and logcat as the `android-e2e-logs` download. Volume is not tested because the bridge has no volume yet; that waits for the full bridge.
 
