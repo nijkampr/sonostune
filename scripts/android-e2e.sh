@@ -381,6 +381,19 @@ done
 echo "ok: the four built-in profiles are on the app icon"
 eq_writes() { grep -c 'asked SetEQ' "$FAKE_LOG" 2>/dev/null; }
 loud() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2>/dev/null; }
+# Anything still on its way from the steps before (a slow widget button, a late read) must have landed before the count is
+# taken: wait until the fake has heard nothing but reads for 3 seconds (the app reads all the time, so only the
+# lines that are not reads count).
+not_reads() { grep -v -E 'asked (Get|Browse)' "$FAKE_LOG" | wc -l | tr -d ' '; }
+settled_for=0
+last=$(not_reads)
+for _ in $(seq 1 60); do
+  sleep 1
+  now=$(not_reads)
+  if [ "$now" = "$last" ]; then settled_for=$((settled_for + 1)); else settled_for=0; last=$now; fi
+  [ "$settled_for" -ge 3 ] && break
+done
+[ "$settled_for" -ge 3 ] || fail "the fake speaker kept hearing changes for a minute before the profile step"
 noise_before=$(loud)
 writes=$(eq_writes)
 adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile film || fail "the shortcut did not start"
