@@ -342,6 +342,12 @@ mic_lines() { adb logcat -d -s sonostune | grep -c "$1"; }
 mic_said() { adb logcat -d -s sonostune | grep -q "$1"; }
 asked_twice() { [ "$(mic_lines 'microphone: asking')" -ge 2 ]; }
 
+# The app was ended by the revoke and the notification's own question comes first on the next start. Answer it, or the
+# system turns the microphone's question down at once (one question at a time).
+adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start after the revoke"
+sleep 10
+tap_id permission_allow_button || echo "no notification question on the screen"
+sleep 3
 # single top: the window may still be open from step 6, and then the ask reaches it as a new intent instead of making a second window
 adb shell am start --activity-single-top -n "$PKG/nl.itsrene.tune.MainActivity" --ez ask_mic true || fail "the app did not start for the microphone check"
 wait_for 60 "the microphone question was asked" mic_said 'microphone: asking'
