@@ -4,7 +4,12 @@
 
 #![cfg(target_os = "android")]
 
+mod bridge;
+
 use android_activity::AndroidApp;
+use jni::errors::ThrowRuntimeExAndDefault;
+use jni::objects::{JClass, JString};
+use jni::EnvUnowned;
 
 #[no_mangle]
 fn android_main(app: AndroidApp) {
@@ -16,4 +21,22 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = sonostune::ui::gui::run_android(app) {
         log::error!("{e}");
     }
+}
+
+// The two calls the foreground service makes (nl.itsrene.tune.Bridge). Each takes the speaker's address
+// and gives back one line of JSON. They do network work: call them off the main thread.
+
+/// Run `call` on the address Java gave, and hand its answer back as a Java string.
+fn answer<'a>(mut env: EnvUnowned<'a>, address: JString<'a>, call: fn(&str) -> String) -> JString<'a> {
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, call(&address.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_now<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::now)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_pause<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
+    answer(env, address, bridge::pause)
 }
