@@ -1,0 +1,866 @@
+//! The demo: a made-up speaker for people who want to see sonostune before they have one (or want a
+//! screenshot). Nothing here opens a socket, reads a settings folder or touches a real speaker: the speaker
+//! and the store live in memory and are gone when the program ends.
+//!
+//! `enter` also closes the real doors. Once a run is in demo mode, every place that would open a network
+//! connection (searching, talking to a speaker, the file server, live updates, web links, album art) calls
+//! `refuse` first and gets a plain "no" instead. A command that was forgotten in the demo then fails
+//! loudly, and never reaches a real speaker.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use crate::app::ports::{AlarmClock, EventService, Events, GroupStep, LockOutcome, Network, QueuePage, QueueSpeaker, Refused, SaidNo, Speaker, Store, Subscription};
+use crate::domain::alarm::{Alarm, AlarmList};
+use crate::domain::auto::AutoFile;
+use crate::domain::clock::ClockFile;
+use crate::domain::note::Note;
+use crate::domain::tracklist::{QueueEntry, TrackInfo};
+use crate::domain::{AudioFormat, Capabilities, Media, NowPlaying, Play, Player, Setting, Sound, Source, Speech, State, Trueplay, Value};
+use crate::i18n::msg;
+use crate::R;
+
+static DEMO: AtomicBool = AtomicBool::new(false);
+
+/// Switch demo mode on for the rest of this run. It can't be switched off again.
+pub fn enter() {
+    DEMO.store(true, Ordering::SeqCst);
+}
+
+/// Is this run a demo?
+pub fn active() -> bool {
+    DEMO.load(Ordering::SeqCst)
+}
+
+/// Called before anything opens a network connection: in a demo it says no, and says what to do.
+pub fn refuse() -> R<()> {
+    if active() {
+        return Err(Box::new(SaidNo(msg!("demo-no-network"))));
+    }
+    Ok(())
+}
+
+/// The one room of the demo. The address is from the range set aside for examples, so it never reaches a real device.
+pub fn player() -> Player {
+    Player::new("192.0.2.10", "RINCON_DEMO000000001400", &msg!("demo-room-name"))
+}
+
+/// What the demo speaker reads as at the start: a soundbar with a sub, tuned, playing the made-up queue.
+/// It has no surround speakers, so nothing for them is shown.
+fn start_state() -> State {
+    State {
+        volume: 22,
+        bass: 2,
+        treble: 0,
+        loudness: true,
+        sub: 3,
+        surround: 0,
+        height: 2,
+        night: false,
+        speech: Speech::Off,
+        light: Some(true),
+        lock: Some(false),
+        trueplay: Trueplay::On,
+        surrounds_on: None,
+        music_mode: None,
+        music_surround: None,
+        audio_delay: Some(0),
+        crossover: None,
+        format: AudioFormat::default(),
+        caps: Capabilities { sub: true, surrounds: false, height: true, tv: true, line_in: false },
+        ..State::default()
+    }
+}
+
+/// The made-up songs in the queue: a title, an artist and an album, each a little over three minutes.
+const SONGS: [(&str, &str, &str, u64); 4] = [
+    ("Evening Drive", "The Lantern Club", "Night Shift", 192),
+    ("Paper Boats", "The Lantern Club", "Night Shift", 245),
+    ("Slow Light", "Marit Okoye", "Small Hours", 168),
+    ("Window Seat", "Marit Okoye", "Small Hours", 221),
+];
+
+fn made_up_queue() -> Vec<QueueEntry> {
+    SONGS
+        .iter()
+        .enumerate()
+        .map(|(i, (title, artist, album, secs))| QueueEntry {
+            uri: format!("x-demo:track-{}", i + 1),
+            info: TrackInfo { title: (*title).into(), artist: (*artist).into(), album: (*album).into(), duration: Some(Duration::from_secs(*secs)) },
+        })
+        .collect()
+}
+
+/// What plays: the TV, or a song of the made-up queue. The position moves while it plays.
+struct Playing {
+    tv: bool,
+    play: Play,
+    /// The song playing, counted from 1; 0 when there is none.
+    current: usize,
+    queue: Vec<QueueEntry>,
+    /// Moves on with every change to the queue, like the speaker's own number.
+    update_id: u64,
+    /// How far in the song was when `since` was set.
+    base: Duration,
+    /// Set while playing.
+    since: Option<Instant>,
+}
+
+impl Playing {
+    fn new() -> Playing {
+        Playing { tv: false, play: Play::Playing, current: 1, queue: made_up_queue(), update_id: 1, base: Duration::ZERO, since: Some(Instant::now()) }
+    }
+
+    fn position(&self) -> Duration {
+        self.base + self.since.map_or(Duration::ZERO, |s| s.elapsed())
+    }
+
+    fn length(&self) -> Option<Duration> {
+        self.current.checked_sub(1).and_then(|i| self.queue.get(i)).and_then(|e| e.info.duration).filter(|d| !d.is_zero())
+    }
+
+    /// A song that has played to its end hands over to the next one (and the last to the first).
+    fn settle(&mut self) {
+        if self.tv || self.play != Play::Playing {
+            return;
+        }
+        while let Some(len) = self.length() {
+            let pos = self.position();
+            if pos < len {
+                break;
+            }
+            self.current = if self.current >= self.queue.len() { 1 } else { self.current + 1 };
+            self.base = pos - len;
+            self.since = Some(Instant::now());
+        }
+    }
+
+    fn set(&mut self, play: Play) {
+        self.settle();
+        match play {
+            Play::Playing => {
+                self.since.get_or_insert_with(Instant::now);
+            }
+            _ => {
+                self.base = if play == Play::Stopped { Duration::ZERO } else { self.position() };
+                self.since = None;
+            }
+        }
+        self.play = play;
+    }
+
+    /// Start song `n` (counted from 1) from the beginning.
+    fn start(&mut self, n: usize) {
+        self.tv = false;
+        self.current = n;
+        self.base = Duration::ZERO;
+        self.since = (self.play == Play::Playing).then(Instant::now);
+    }
+
+    fn moved_on(&mut self) {
+        self.update_id += 1;
+    }
+
+    /// After the queue changed: the song that was playing is found again by its address. When it is gone, the
+    /// one that took its place plays on; with nothing left, nothing plays.
+    fn keep_place(&mut self, was_playing: Option<String>) {
+        let found = was_playing.and_then(|uri| self.queue.iter().position(|e| e.uri == uri)).map(|i| i + 1);
+        self.current = match (found, self.queue.len()) {
+            (_, 0) => 0,
+            (Some(n), _) => n,
+            (None, len) => self.current.clamp(1, len),
+        };
+        if self.queue.is_empty() {
+            self.set(Play::Stopped);
+        }
+    }
+
+    fn playing_uri(&self) -> Option<String> {
+        self.current.checked_sub(1).and_then(|i| self.queue.get(i)).map(|e| e.uri.clone())
+    }
+}
+
+/// A made-up speaker. Every call is answered from memory.
+pub struct DemoSpeaker {
+    player: Player,
+    state: Mutex<State>,
+    playing: Mutex<Playing>,
+    sleep: Mutex<Option<Duration>>,
+    alarms: Mutex<Vec<Alarm>>,
+}
+
+impl Default for DemoSpeaker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DemoSpeaker {
+    pub fn new() -> Self {
+        DemoSpeaker { player: player(), state: Mutex::new(start_state()), playing: Mutex::new(Playing::new()), sleep: Mutex::new(None), alarms: Mutex::new(Vec::new()) }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What plays, brought up to date (a song that ended has handed over).
+    fn playing(&self) -> std::sync::MutexGuard<'_, Playing> {
+        let mut p = self.playing.lock().unwrap_or_else(|e| e.into_inner());
+        p.settle();
+        p
+    }
+
+    fn song(p: &Playing) -> Option<&TrackInfo> {
+        p.current.checked_sub(1).and_then(|i| p.queue.get(i)).map(|e| &e.info)
+    }
+
+    /// Make the demo look as if `seconds` had passed, for a test.
+    #[cfg(test)]
+    fn pass(&self, seconds: u64) {
+        let mut p = self.playing.lock().unwrap();
+        if let Some(s) = p.since.as_mut() {
+            *s -= Duration::from_secs(seconds);
+        }
+    }
+}
+
+fn no(text: String) -> Box<dyn std::error::Error + Send + Sync> {
+    Box::new(SaidNo(text))
+}
+
+impl Speaker for DemoSpeaker {
+    fn player(&self) -> &Player {
+        &self.player
+    }
+    fn read(&self) -> R<State> {
+        let mut st = self.state().clone();
+        let p = self.playing();
+        (st.transport, st.now_is_tv) = (transport_word(p.play).into(), p.tv);
+        st.now = match Self::song(&p) {
+            Some(song) if !p.tv => format!("{} - {}", song.title, song.artist),
+            _ => "TV".into(),
+        };
+        Ok(st)
+    }
+    fn write(&self, setting: Setting, value: Value) -> R<()> {
+        let mut st = self.state();
+        match (setting, value) {
+            (Setting::Volume, Value::Level(v)) => st.volume = v,
+            (Setting::Bass, Value::Level(v)) => st.bass = v,
+            (Setting::Treble, Value::Level(v)) => st.treble = v,
+            (Setting::Sub, Value::Level(v)) => st.sub = v,
+            (Setting::Surround, Value::Level(v)) => st.surround = v,
+            (Setting::Height, Value::Level(v)) => st.height = v,
+            (Setting::AudioDelay, Value::Level(v)) if st.audio_delay.is_some() => st.audio_delay = Some(v),
+            (Setting::Loudness, Value::On(b)) => st.loudness = b,
+            (Setting::Night, Value::On(b)) => st.night = b,
+            (Setting::Light, Value::On(b)) => st.light = Some(b),
+            (Setting::Lock, Value::On(b)) => st.lock = Some(b),
+            (Setting::Speech, Value::Speech(s)) => st.speech = s,
+            (Setting::Trueplay, Value::On(b)) => st.trueplay = if b { Trueplay::On } else { Trueplay::Off },
+            (Setting::TvVolume, Value::TvVolume(_)) => {}
+            // the demo has no surround speakers and no amp: like a real soundbar, it has nothing to write these to
+            (s, _) => return Err(no(msg!("demo-not-on-this-speaker", name = s.name()))),
+        }
+        Ok(())
+    }
+    fn input_format(&self) -> R<AudioFormat> {
+        Ok(self.state().format)
+    }
+    fn media(&self) -> R<Media> {
+        let uri = if self.playing().tv { self.player.tv_uri() } else { self.player.queue_uri() };
+        Ok(Media { uri, meta: String::new() })
+    }
+    /// The demo can switch between the TV and its own queue, and nothing else.
+    fn set_media(&self, media: &Media) -> R<()> {
+        let mut p = self.playing();
+        if media.uri == self.player.tv_uri() {
+            (p.tv, p.play, p.base, p.since) = (true, Play::Stopped, Duration::ZERO, None);
+        } else if media.uri == self.player.queue_uri() {
+            let first = usize::from(!p.queue.is_empty());
+            p.play = Play::Stopped;
+            let n = if p.current == 0 { first } else { p.current };
+            p.start(n);
+        } else {
+            return Err(no(msg!("demo-no-sound")));
+        }
+        Ok(())
+    }
+    fn play_url(&self, _url: &str, _title: &str) -> R<()> {
+        Err(no(msg!("demo-no-sound")))
+    }
+    fn play(&self) -> R<()> {
+        let mut p = self.playing();
+        if !p.tv && p.current == 0 {
+            return Err(no(msg!("demo-nothing-queued")));
+        }
+        p.set(Play::Playing);
+        Ok(())
+    }
+    fn stop(&self) -> R<()> {
+        self.playing().set(Play::Stopped);
+        Ok(())
+    }
+    fn transport(&self) -> R<String> {
+        Ok(transport_word(self.playing().play).into())
+    }
+    fn now_playing(&self) -> R<NowPlaying> {
+        let p = self.playing();
+        let Some(song) = Self::song(&p).filter(|_| !p.tv) else {
+            return Ok(NowPlaying { uri: self.player.tv_uri(), state: p.play, ..Default::default() }.with_source(Source::Tv));
+        };
+        let uri = p.playing_uri().unwrap_or_default();
+        Ok(NowPlaying { title: song.title.clone(), artist: song.artist.clone(), album: song.album.clone(), uri, state: p.play, position: Some(p.position()), duration: song.duration, ..Default::default() }.with_source(Source::Queue))
+    }
+    fn pause(&self) -> R<()> {
+        self.playing().set(Play::Paused);
+        Ok(())
+    }
+    fn next(&self) -> R<()> {
+        let mut p = self.playing();
+        if p.tv || p.queue.is_empty() {
+            return Err(no(msg!("demo-nothing-queued")));
+        }
+        let n = if p.current >= p.queue.len() { 1 } else { p.current + 1 };
+        p.start(n);
+        Ok(())
+    }
+    /// Like the Sonos app: a few seconds in, it starts the song again; at the start it goes to the one before.
+    fn previous(&self) -> R<()> {
+        let mut p = self.playing();
+        if p.tv || p.queue.is_empty() {
+            return Err(no(msg!("demo-nothing-queued")));
+        }
+        let n = if p.position() > Duration::from_secs(3) { p.current } else if p.current <= 1 { p.queue.len() } else { p.current - 1 };
+        p.start(n);
+        Ok(())
+    }
+    fn seek(&self, to: Duration) -> R<()> {
+        let mut p = self.playing();
+        let Some(len) = p.length().filter(|_| !p.tv) else { return Err(no(msg!("demo-nothing-queued"))) };
+        p.base = to.min(len.saturating_sub(Duration::from_secs(1)));
+        p.since = (p.play == Play::Playing).then(Instant::now);
+        Ok(())
+    }
+    fn grouped_with(&self) -> R<Vec<String>> {
+        Ok(Vec::new())
+    }
+    fn coordinator_of(&self, uuid: &str) -> R<String> {
+        Ok(uuid.to_string())
+    }
+    fn layout_rooms(&self) -> R<Vec<Player>> {
+        Ok(vec![self.player.clone()])
+    }
+    fn join(&self, _coordinator_uuid: &str) -> R<()> {
+        Err(no(msg!("demo-one-room")))
+    }
+    fn leave(&self) -> R<()> {
+        Ok(())
+    }
+    fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> {
+        *self.sleep.lock().unwrap_or_else(|e| e.into_inner()) = after;
+        Ok(())
+    }
+    fn sleep_timer(&self) -> R<Option<Duration>> {
+        Ok(*self.sleep.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// Finding the demo room: the one room, with no search.
+pub struct DemoNetwork;
+
+impl Network for DemoNetwork {
+    fn find(&self) -> R<Vec<Player>> {
+        Ok(vec![player()])
+    }
+    fn resolve(&self, _address: &str) -> R<Player> {
+        Ok(player())
+    }
+}
+
+#[derive(Default)]
+struct Kept {
+    undo: BTreeMap<String, Sound>,
+    group_undo: BTreeMap<String, GroupStep>,
+    profiles: BTreeMap<String, Sound>,
+    remembered: Option<Player>,
+    house: Vec<Player>,
+    auto: AutoFile,
+    pins: Vec<String>,
+    key_limit: Option<i64>,
+    notes: BTreeMap<String, Note>,
+    clock: ClockFile,
+}
+
+/// What the demo keeps between steps: the undo step, saved profiles and so on. In memory only, so nothing reaches
+/// the person's real settings folder and a closed demo leaves nothing behind. Share one per run.
+#[derive(Default)]
+pub struct MemoryStore {
+    kept: Mutex<Kept>,
+}
+
+impl MemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Store for MemoryStore {
+    fn save_undo(&self, room: &str, sound: &Sound) -> R<()> {
+        self.kept().undo.insert(room.into(), sound.clone());
+        Ok(())
+    }
+    fn load_undo(&self, room: &str) -> R<Option<Sound>> {
+        Ok(self.kept().undo.get(room).cloned())
+    }
+    fn clear_undo(&self, room: &str) {
+        self.kept().undo.remove(room);
+    }
+    fn save_group_undo(&self, room: &str, step: &GroupStep) -> R<()> {
+        self.kept().group_undo.insert(room.into(), step.clone());
+        Ok(())
+    }
+    fn load_group_undo(&self, room: &str) -> R<Option<GroupStep>> {
+        Ok(self.kept().group_undo.get(room).cloned())
+    }
+    fn clear_group_undo(&self, room: &str) {
+        self.kept().group_undo.remove(room);
+    }
+    fn save_profile(&self, name: &str, sound: &Sound) -> R<()> {
+        self.kept().profiles.insert(name.into(), sound.clone());
+        Ok(())
+    }
+    fn load_profile(&self, name: &str) -> R<Option<Sound>> {
+        Ok(self.kept().profiles.get(name).cloned())
+    }
+    fn saved_profiles(&self) -> Vec<String> {
+        self.kept().profiles.keys().cloned().collect()
+    }
+    fn remember(&self, player: &Player) {
+        self.kept().remembered = Some(player.clone());
+    }
+    fn remembered(&self) -> Option<Player> {
+        self.kept().remembered.clone()
+    }
+    fn remember_house(&self, rooms: &[Player]) {
+        self.kept().house = rooms.to_vec();
+    }
+    fn remembered_house(&self) -> Vec<Player> {
+        let k = self.kept();
+        if k.house.is_empty() { k.remembered.iter().cloned().collect() } else { k.house.clone() }
+    }
+    fn load_auto(&self) -> R<AutoFile> {
+        Ok(self.kept().auto.clone())
+    }
+    fn save_auto(&self, file: &AutoFile) -> R<()> {
+        self.kept().auto = file.clone();
+        Ok(())
+    }
+    /// Nothing else runs in a demo, so the lock is always ours.
+    fn lock_auto(&self, _room: &str) -> R<LockOutcome> {
+        Ok(LockOutcome::Got(Box::new(())))
+    }
+    fn load_pins(&self) -> R<Vec<String>> {
+        Ok(self.kept().pins.clone())
+    }
+    fn save_pins(&self, pinned: &[String]) -> R<()> {
+        self.kept().pins = pinned.to_vec();
+        Ok(())
+    }
+    fn load_key_limit(&self) -> Option<i64> {
+        self.kept().key_limit
+    }
+    fn save_key_limit(&self, limit: Option<i64>) -> R<()> {
+        self.kept().key_limit = limit;
+        Ok(())
+    }
+    fn save_note(&self, note: &Note) -> R<()> {
+        self.kept().notes.insert(note.room.clone(), note.clone());
+        Ok(())
+    }
+    fn load_note(&self, room: &str) -> R<Option<Note>> {
+        Ok(self.kept().notes.get(room).cloned())
+    }
+    fn clear_note(&self, room: &str) -> R<()> {
+        self.kept().notes.remove(room);
+        Ok(())
+    }
+    fn load_clock(&self) -> R<ClockFile> {
+        Ok(self.kept().clock.clone())
+    }
+    fn save_clock(&self, file: &ClockFile) -> R<()> {
+        self.kept().clock = file.clone();
+        Ok(())
+    }
+}
+
+fn transport_word(play: Play) -> &'static str {
+    match play {
+        Play::Playing => "PLAYING",
+        Play::Paused => "PAUSED_PLAYBACK",
+        Play::Busy => "TRANSITIONING",
+        Play::Stopped => "STOPPED",
+    }
+}
+
+/// The queue is the demo's four made-up songs. Songs can be played from, taken out and moved, in memory. Nothing
+/// can be added: there are no files to add.
+impl QueueSpeaker for DemoSpeaker {
+    fn queue_size(&self) -> R<usize> {
+        Ok(self.playing().queue.len())
+    }
+    fn clear_queue(&self) -> R<()> {
+        let mut p = self.playing();
+        p.queue.clear();
+        p.moved_on();
+        p.keep_place(None);
+        Ok(())
+    }
+    fn add_to_queue(&self, _items: &[QueueEntry]) -> R<()> {
+        Err(no(msg!("demo-no-sound")))
+    }
+    fn add_item_to_queue(&self, _item: &Media) -> R<()> {
+        Err(no(msg!("demo-no-sound")))
+    }
+    fn play_queue(&self) -> R<()> {
+        let mut p = self.playing();
+        if p.queue.is_empty() {
+            return Err(no(msg!("demo-nothing-queued")));
+        }
+        p.play = Play::Playing;
+        p.start(1);
+        Ok(())
+    }
+    fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> {
+        let p = self.playing();
+        let tracks = p.queue.iter().skip(start.saturating_sub(1)).take(count).map(|e| e.info.clone()).collect();
+        Ok(QueuePage { tracks, total: p.queue.len(), update_id: p.update_id })
+    }
+    fn current_track(&self) -> R<Option<usize>> {
+        let p = self.playing();
+        Ok(Some(p.current).filter(|n| !p.tv && *n > 0))
+    }
+    fn remove_tracks(&self, first: usize, count: usize, update_id: u64) -> R<()> {
+        let mut p = self.playing();
+        if update_id != p.update_id {
+            return Err(no(msg!("demo-queue-changed")));
+        }
+        if first == 0 || count == 0 || first - 1 + count > p.queue.len() {
+            return Err(no(msg!("demo-no-such-track")));
+        }
+        let was = p.playing_uri();
+        p.queue.drain(first - 1..first - 1 + count);
+        p.moved_on();
+        p.keep_place(was);
+        Ok(())
+    }
+    fn move_tracks(&self, first: usize, count: usize, before: usize, update_id: u64) -> R<()> {
+        let mut p = self.playing();
+        if update_id != p.update_id {
+            return Err(no(msg!("demo-queue-changed")));
+        }
+        let len = p.queue.len();
+        if first == 0 || count == 0 || first - 1 + count > len || before == 0 || before > len + 1 || (first < before && before < first + count) {
+            return Err(no(msg!("demo-no-such-track")));
+        }
+        let was = p.playing_uri();
+        let block: Vec<QueueEntry> = p.queue.drain(first - 1..first - 1 + count).collect();
+        // `before` was counted before the block left
+        let at = if before > first { before - count } else { before } - 1;
+        for (i, e) in block.into_iter().enumerate() {
+            p.queue.insert(at + i, e);
+        }
+        p.moved_on();
+        p.keep_place(was);
+        Ok(())
+    }
+    fn play_track(&self, number: usize) -> R<()> {
+        let mut p = self.playing();
+        if number == 0 || number > p.queue.len() {
+            return Err(no(msg!("demo-no-such-track")));
+        }
+        p.play = Play::Playing;
+        p.start(number);
+        Ok(())
+    }
+    fn save_queue(&self, _name: &str) -> R<()> {
+        Err(no(msg!("demo-no-sound")))
+    }
+    fn add_media_to_queue(&self, _items: &[Media]) -> R<()> {
+        Err(no(msg!("demo-no-sound")))
+    }
+}
+
+/// The alarms of the demo live in this one speaker's memory.
+impl AlarmClock for DemoSpeaker {
+    fn alarms(&self) -> R<AlarmList> {
+        Ok(AlarmList { alarms: self.alarms.lock().unwrap_or_else(|e| e.into_inner()).clone(), unreadable: 0 })
+    }
+    fn rooms(&self) -> R<Vec<Player>> {
+        Ok(vec![self.player.clone()])
+    }
+    fn create(&self, alarm: &Alarm) -> R<String> {
+        let mut all = self.alarms.lock().unwrap_or_else(|e| e.into_inner());
+        let id = (all.iter().filter_map(|a| a.id.parse::<u64>().ok()).max().unwrap_or(0) + 1).to_string();
+        all.push(Alarm { id: id.clone(), ..alarm.clone() });
+        Ok(id)
+    }
+    fn update(&self, alarm: &Alarm) -> R<()> {
+        let mut all = self.alarms.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = all.iter_mut().find(|a| a.id == alarm.id).ok_or_else(|| no(msg!("demo-no-alarm")))?;
+        *slot = alarm.clone();
+        Ok(())
+    }
+    fn destroy(&self, id: &str) -> R<()> {
+        self.alarms.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| a.id != id);
+        Ok(())
+    }
+}
+
+/// The speaker's notices, in the demo: none ever come, so a window reading on a timer is all that runs.
+pub struct DemoEvents;
+
+struct Quiet {
+    changes: Receiver<()>,
+    bodies: Receiver<String>,
+    _keep: (Sender<()>, Sender<String>),
+}
+
+impl Subscription for Quiet {
+    fn changes(&self) -> &Receiver<()> {
+        &self.changes
+    }
+    fn bodies(&self) -> &Receiver<String> {
+        &self.bodies
+    }
+    fn refused(&self) -> Option<Refused> {
+        None
+    }
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(3600)
+    }
+    fn renew(&mut self) -> R<()> {
+        Ok(())
+    }
+    fn shutdown(&mut self) {}
+}
+
+impl Events for DemoEvents {
+    fn subscribe(&self, _services: &[EventService], _cancel: &AtomicBool) -> R<Box<dyn Subscription>> {
+        let ((c_tx, c_rx), (b_tx, b_rx)) = (channel(), channel());
+        Ok(Box::new(Quiet { changes: c_rx, bodies: b_rx, _keep: (c_tx, b_tx) }))
+    }
+}
+
+/// The demo speaker of this run, shared, so a change made in one part of the window is seen in the others
+/// (and is still there after switching rooms and back).
+pub fn shared_speaker() -> Arc<DemoSpeaker> {
+    static SPEAKER: OnceLock<Arc<DemoSpeaker>> = OnceLock::new();
+    SPEAKER.get_or_init(|| Arc::new(DemoSpeaker::new())).clone()
+}
+
+/// The demo's memory for undo steps and profiles, shared the same way.
+pub fn shared_store() -> Arc<MemoryStore> {
+    static STORE: OnceLock<Arc<MemoryStore>> = OnceLock::new();
+    STORE.get_or_init(|| Arc::new(MemoryStore::new())).clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{control, volume};
+    use crate::domain::{Setting, Value};
+
+    #[test]
+    fn it_has_a_sub_and_no_surround_speakers() {
+        let st = DemoSpeaker::new().read().unwrap();
+        assert!(st.supports(Setting::Sub) && st.supports(Setting::Height) && st.supports(Setting::Trueplay));
+        // what a soundbar with no rear speakers does not have is not offered
+        assert!(!st.supports(Setting::SurroundsOn) && !st.supports(Setting::MusicMode) && !st.supports(Setting::Crossover));
+        // it starts on music from its made-up queue; the TV is one command away
+        assert!(!st.now_is_tv && st.now.contains("Evening Drive") && st.transport == "PLAYING" && st.grouped_with.is_empty());
+    }
+
+    #[test]
+    fn a_change_can_be_undone_from_memory() {
+        let (sp, store) = (DemoSpeaker::new(), MemoryStore::new());
+        let before = sp.read().unwrap().sub;
+        control::change(&sp, &store, Setting::Sub, Value::Level(before + 2), true).unwrap();
+        assert_eq!(sp.read().unwrap().sub, before + 2);
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(sp.read().unwrap().sub, before);
+    }
+
+    #[test]
+    fn volume_and_profiles_work() {
+        let (sp, store) = (DemoSpeaker::new(), MemoryStore::new());
+        volume::set(&sp, &store, 40, volume::Way::Group, true).unwrap();
+        assert_eq!(sp.read().unwrap().volume, 40);
+        control::apply_profile(&sp, &store, "late").unwrap();
+        control::save_profile(&sp, &store, "mine").unwrap();
+        assert!(store.saved_profiles().contains(&"mine".to_string()));
+    }
+
+    #[test]
+    fn something_the_demo_speaker_does_not_have_is_refused_and_changes_nothing() {
+        let sp = DemoSpeaker::new();
+        let before = format!("{:?}", sp.read().unwrap());
+        assert!(sp.write(Setting::SurroundsOn, Value::On(true)).is_err());
+        assert!(sp.write(Setting::Crossover, Value::Level(80)).is_err());
+        assert_eq!(format!("{:?}", sp.read().unwrap()), before);
+    }
+
+    #[test]
+    fn it_plays_no_sound() {
+        let sp = DemoSpeaker::new();
+        for result in [sp.play_url("http://example.invalid/a.mp3", "a"), sp.join("RINCON_OTHER"), sp.add_to_queue(&[]), sp.save_queue("x")] {
+            assert!(result.unwrap_err().downcast_ref::<SaidNo>().is_some());
+        }
+    }
+
+    #[test]
+    fn it_starts_playing_a_song_with_a_position_that_moves() {
+        let sp = DemoSpeaker::new();
+        let n = sp.now_playing().unwrap();
+        assert_eq!((n.title.as_str(), n.artist.as_str(), n.album.as_str(), n.source.clone(), n.state), ("Evening Drive", "The Lantern Club", "Night Shift", Source::Queue, Play::Playing));
+        assert!(n.controls.pause && n.controls.next && n.controls.seek && n.duration.is_some());
+        let before = n.position.unwrap();
+        sp.pass(20);
+        assert!(sp.now_playing().unwrap().position.unwrap() >= before + Duration::from_secs(20));
+    }
+
+    #[test]
+    fn pause_holds_the_position_and_play_carries_on() {
+        let sp = DemoSpeaker::new();
+        sp.pass(30);
+        sp.pause().unwrap();
+        let held = sp.now_playing().unwrap();
+        assert_eq!((sp.transport().unwrap().as_str(), held.state), ("PAUSED_PLAYBACK", Play::Paused));
+        sp.pass(50);
+        assert_eq!(sp.now_playing().unwrap().position, held.position, "a paused song stays where it is");
+        sp.play().unwrap();
+        assert_eq!(sp.now_playing().unwrap().state, Play::Playing);
+        assert!(sp.now_playing().unwrap().position.unwrap() >= held.position.unwrap());
+    }
+
+    #[test]
+    fn a_finished_song_hands_over_to_the_next_and_the_last_to_the_first() {
+        let sp = DemoSpeaker::new();
+        sp.pass(200);
+        assert_eq!(sp.now_playing().unwrap().title, "Paper Boats");
+        sp.play_track(4).unwrap();
+        sp.pass(300);
+        assert_eq!(sp.now_playing().unwrap().title, "Evening Drive");
+    }
+
+    #[test]
+    fn next_previous_and_seek_work_on_the_queue() {
+        let sp = DemoSpeaker::new();
+        sp.next().unwrap();
+        assert_eq!(sp.current_track().unwrap(), Some(2));
+        sp.previous().unwrap();
+        assert_eq!(sp.current_track().unwrap(), Some(1));
+        sp.seek(Duration::from_secs(100)).unwrap();
+        assert!(sp.now_playing().unwrap().position.unwrap() >= Duration::from_secs(100));
+        // far in: previous starts the song again; at the start it goes back one (the last, from the first)
+        sp.previous().unwrap();
+        assert_eq!(sp.current_track().unwrap(), Some(1));
+        sp.previous().unwrap();
+        assert_eq!(sp.current_track().unwrap(), Some(4));
+    }
+
+    #[test]
+    fn the_tv_is_one_switch_away_and_back() {
+        let sp = DemoSpeaker::new();
+        control::select_tv(&sp).unwrap();
+        let st = sp.read().unwrap();
+        assert!(st.now_is_tv && st.now == "TV" && sp.now_playing().unwrap().source == Source::Tv);
+        assert!(sp.next().is_err() && sp.current_track().unwrap().is_none());
+        sp.set_media(&Media { uri: sp.player.queue_uri(), meta: String::new() }).unwrap();
+        sp.play().unwrap();
+        assert_eq!(sp.now_playing().unwrap().source, Source::Queue);
+        assert!(sp.set_media(&Media { uri: "http://example.invalid/x".into(), meta: String::new() }).is_err());
+    }
+
+    #[test]
+    fn the_queue_can_be_read_edited_and_kept_in_place() {
+        let sp = DemoSpeaker::new();
+        let page = sp.read_queue(1, 10).unwrap();
+        assert_eq!((page.total, page.tracks[2].title.as_str()), (4, "Slow Light"));
+        sp.play_track(3).unwrap();
+        // take out a song before the one playing: it plays on, now number 2
+        sp.remove_tracks(1, 1, page.update_id).unwrap();
+        assert_eq!((sp.current_track().unwrap(), sp.now_playing().unwrap().title), (Some(2), "Slow Light".to_string()));
+        // the old update id is refused
+        assert!(sp.remove_tracks(1, 1, page.update_id).unwrap_err().downcast_ref::<SaidNo>().is_some());
+        // move the playing song to the front
+        let id = sp.read_queue(1, 10).unwrap().update_id;
+        sp.move_tracks(2, 1, 1, id).unwrap();
+        assert_eq!((sp.current_track().unwrap(), sp.read_queue(1, 1).unwrap().tracks[0].title.clone()), (Some(1), "Slow Light".to_string()));
+        // a place that is not there is refused, and nothing changes
+        let id = sp.read_queue(1, 10).unwrap().update_id;
+        assert!(sp.move_tracks(1, 1, 9, id).is_err() && sp.remove_tracks(4, 1, id).is_err() && sp.play_track(9).is_err());
+        assert_eq!(sp.queue_size().unwrap(), 3);
+        // nothing left: nothing plays
+        sp.clear_queue().unwrap();
+        assert_eq!((sp.queue_size().unwrap(), sp.current_track().unwrap(), sp.transport().unwrap().as_str()), (0, None, "STOPPED"));
+        assert!(sp.play().is_err());
+    }
+
+    #[test]
+    fn the_store_starts_empty_and_each_one_is_its_own() {
+        let (a, b) = (MemoryStore::new(), MemoryStore::new());
+        assert!(a.saved_profiles().is_empty() && a.remembered().is_none() && a.load_undo("x").unwrap().is_none());
+        a.save_pins(&["Demo room".to_string()]).unwrap();
+        assert_eq!(a.load_pins().unwrap(), vec!["Demo room".to_string()]);
+        assert!(b.load_pins().unwrap().is_empty());
+        assert!(a.lock_auto("x").unwrap().got().is_some());
+    }
+
+    #[test]
+    fn alarms_live_in_memory() {
+        let sp = DemoSpeaker::new();
+        assert!(sp.alarms().unwrap().alarms.is_empty());
+        let time = crate::domain::alarm::TimeOfDay::parse_typed("07:30").unwrap();
+        let alarm = Alarm::new(time, &crate::domain::alarm::Recurrence::parse_typed("weekdays").unwrap(), &sp.player.uuid, 20);
+        let id = sp.create(&alarm).unwrap();
+        assert_eq!(sp.alarms().unwrap().alarms.len(), 1);
+        sp.update(&Alarm { id: id.clone(), ..alarm.with_enabled(false) }).unwrap();
+        assert!(!sp.alarms().unwrap().alarms[0].enabled);
+        assert!(sp.update(&Alarm { id: "99".into(), ..alarm.clone() }).is_err());
+        sp.destroy(&id).unwrap();
+        assert!(sp.alarms().unwrap().alarms.is_empty());
+    }
+
+    #[test]
+    fn no_notice_ever_comes_and_the_subscription_stays_open() {
+        let sub = DemoEvents.subscribe(&[EventService::Transport], &AtomicBool::new(false)).unwrap();
+        assert_eq!(sub.changes().try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    }
+
+    #[test]
+    fn what_it_says_comes_from_the_language_file() {
+        crate::i18n::tests::in_language("xx", || {
+            let sp = DemoSpeaker::new();
+            assert!(sp.player().room.starts_with("xx: "), "{}", sp.player().room);
+            let e = sp.write(Setting::SurroundsOn, Value::On(true)).unwrap_err().to_string();
+            assert!(e.starts_with("xx: "), "{e}");
+            assert!(sp.add_to_queue(&[]).unwrap_err().to_string().starts_with("xx: "));
+        });
+    }
+
+    #[test]
+    fn the_doors_are_open_until_a_run_enters_the_demo() {
+        // this test process never enters the demo (tests/demo.rs does, in its own process)
+        assert!(!active());
+        assert!(refuse().is_ok());
+    }
+}
