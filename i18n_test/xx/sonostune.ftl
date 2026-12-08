@@ -3318,3 +3318,6 @@ window-measure-picture = xx: save as picture
 
 # Said when the mouse is over the picture button.
 window-measure-picture-tip = xx: Save this chart as a picture with the date and what was compared. Your room's name and your microphone's name are not in it.
+
+# { $file } is a file that is already there. The picture is not written over it.
+picture-exists = xx: There is already a file at { $file }, and it was left as it is. Pick another name for the picture, or delete that file, and try again.

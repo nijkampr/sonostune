@@ -2333,7 +2333,7 @@ fn measure_cmd(
         let c = crate::app::picture::pick(store, &which)?;
         match picture {
             Some(file) => {
-                crate::ui::picture::save(&c, crate::adapters::clock::local_offset(), &file)?;
+                crate::ui::picture::save(&c, crate::adapters::clock::local_offset(), &file, false)?;
                 println!("{}", msg!("picture-saved", file = file.display().to_string()));
             }
             None => print_curve(&c, paint),

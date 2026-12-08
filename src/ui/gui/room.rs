@@ -484,7 +484,7 @@ impl Room {
                 let c = self.curves[which].clone();
                 let picked = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_file_name(crate::ui::picture::file_name(&c, tz)).save_file();
                 if let Some(path) = picked {
-                    self.picture_note = Some(match crate::ui::picture::save(&c, tz, &path) {
+                    self.picture_note = Some(match crate::ui::picture::save(&c, tz, &path, true) {
                         Ok(()) => msg!("picture-saved", file = path.display().to_string()),
                         Err(e) => e.to_string(),
                     });

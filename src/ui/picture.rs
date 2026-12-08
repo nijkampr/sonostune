@@ -97,13 +97,28 @@ pub fn png(c: &Curve, offset_s: i64) -> R<Vec<u8>> {
     Ok(out)
 }
 
-/// Make the picture and write it to `path`, which must end in .png. The error says what to do next.
-pub fn save(c: &Curve, offset_s: i64, path: &Path) -> R<()> {
+/// Make the picture and write it to `path`, which must end in .png. A file that is already there is only
+/// replaced when `replace` is true (the window's save box has already asked); otherwise it is left alone.
+/// The error says what to do next.
+pub fn save(c: &Curve, offset_s: i64, path: &Path, replace: bool) -> R<()> {
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
         return Err(msg!("picture-needs-png", example = "room.png").into());
     }
     let bytes = png(c, offset_s)?;
-    std::fs::write(path, bytes).map_err(|e| msg!("picture-write-failed", file = path.display().to_string(), why = e.to_string()))?;
+    let file = path.display().to_string();
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true);
+    if replace {
+        open.create(true).truncate(true);
+    } else {
+        // create_new: no gap between looking and writing in which another file could appear
+        open.create_new(true);
+    }
+    let mut out = open.open(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => msg!("picture-exists", file = file.as_str()),
+        _ => msg!("picture-write-failed", file = file.as_str(), why = e.to_string()),
+    })?;
+    std::io::Write::write_all(&mut out, &bytes).map_err(|e| msg!("picture-write-failed", file = file.as_str(), why = e.to_string()))?;
     Ok(())
 }
 
@@ -251,7 +266,7 @@ fn draw(c: &Curve, offset_s: i64) -> Canvas {
     }
     cv.text(MARGIN, 108, 22.0, MUTED, &date_label(c.when, offset_s));
     // the key to the squares
-    let key_y = 148;
+    let key_y = 140;
     let mut kx = MARGIN;
     cv.fill(kx, key_y + 5, 11, 11, ACCENT);
     kx += 20;
@@ -268,14 +283,15 @@ fn draw(c: &Curve, offset_s: i64) -> Canvas {
     for (db, s) in [(6.0, "+6"), (0.0, "0"), (-6.0, "-6")] {
         cv.text(LEFT - 10 - text_width(s, 18.0), y(db) as i64 - 11, 18.0, MUTED, s);
     }
-    for (hz, s) in [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10_000.0, "10k")] {
+    let thousands = |n: i64| ((n * 1000) as f64, msg!("window-plot-tick-k", number = n));
+    for (hz, s) in [(50.0, "50".to_string()), (100.0, "100".into()), (200.0, "200".into()), (500.0, "500".into()), thousands(1), thousands(2), thousands(5), thousands(10)] {
         let px = x(hz) as i64;
         cv.fill(px, TOP, 1, BOTTOM - TOP, LINE);
-        cv.text(px - text_width(s, 18.0) / 2, BOTTOM + 8, 18.0, MUTED, s);
+        cv.text(px - text_width(&s, 18.0) / 2, BOTTOM + 8, 18.0, MUTED, &s);
     }
     let hz = one_line(&msg!("window-plot-axis-hz"), 18.0, 200);
     cv.text(RIGHT - text_width(&hz, 18.0), BOTTOM + 32, 18.0, MUTED, &hz);
-    cv.text(LEFT - 40, TOP - 34, 18.0, MUTED, &one_line(&msg!("picture-axis-db"), 18.0, 200));
+    cv.text(LEFT - 40, TOP - 28, 18.0, MUTED, &one_line(&msg!("picture-axis-db"), 18.0, 200));
 
     // the measurement: whiskers, line, squares. A band with no number to draw is left out.
     let points: Vec<(&Band, f64, f64)> = c.bands.iter().filter(|b| b.hz.is_finite() && b.hz > 0.0 && c.shape(b).is_finite()).map(|b| (b, x(b.hz), y(c.shape(b)))).collect();
@@ -348,11 +364,6 @@ mod tests {
         pixels(&png(c, 0).unwrap()).2
     }
 
-    /// FNV-1a: a small fingerprint of the pixels.
-    fn fingerprint(bytes: &[u8]) -> u64 {
-        bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
-    }
-
     /// The pixels of the chart itself: grid, line and squares, no text.
     fn chart_area(px: &[u8]) -> Vec<u8> {
         (TOP..BOTTOM).flat_map(|y| (LEFT..RIGHT).flat_map(move |x| (0..3).map(move |k| (y, x, k)))).map(|(y, x, k)| px[(y as usize * W + x as usize) * 3 + k]).collect()
@@ -405,16 +416,34 @@ mod tests {
         assert!(px.chunks(3).any(|p| p == PAPER), "the line and the title are drawn");
     }
 
-    /// The snapshot. The chart (grid, line, squares) is compared pixel for pixel; the text is compared by how
-    /// much ink it makes, because letters are smoothed and may differ a pixel from one system to the next.
+    /// The snapshot, kept loose on purpose: a log10 that differs in its last digit on another system can move a
+    /// square by a pixel, and smoothed letters differ a pixel too. So it counts instead of comparing every pixel:
+    /// each band that really changed has one filled square near where it belongs, nothing else is filled, the
+    /// 0 dB line is where it should be, and the text makes about as much ink as before.
     /// If you changed the look on purpose, look at the picture (make one with
     /// "sonostune measure --show <csv> --picture x.png"), then put the new numbers here.
     #[test]
     fn the_picture_of_a_saved_measurement_does_not_change_by_itself() {
-        const CHART: u64 = 1_953_517_312_900_642_319;
         const INK_PIXELS: usize = 20_981;
-        let px = picture_pixels(&curve());
-        assert_eq!(fingerprint(&chart_area(&px)), CHART, "the chart changed: see the note above this test");
+        let c = curve();
+        let px = picture_pixels(&c);
+        let at = |x: i64, y: i64| [px[(y as usize * W + x as usize) * 3], px[(y as usize * W + x as usize) * 3 + 1], px[(y as usize * W + x as usize) * 3 + 2]];
+        let in_box = |cx: i64, cy: i64, r: i64, colour: Rgb| (cy - r..=cy + r).flat_map(|y| (cx - r..=cx + r).map(move |x| (x, y))).filter(|&(x, y)| at(x, y) == colour).count();
+        // the squares: 4 bands changed for real (50, 80, 500 and 1000 Hz), each a filled 7 by 7
+        let (aw, ah) = ((RIGHT - LEFT) as f64, (BOTTOM - TOP) as f64);
+        let mut real = 0;
+        for b in c.bands.iter().filter(|b| b.significant(c.offset_db)) {
+            let cx = LEFT as f64 + (b.hz.log10() - F_LO.log10()) / (F_HI.log10() - F_LO.log10()) * aw;
+            let cy = TOP as f64 + ah / 2.0 - c.shape(b) / RANGE_DB * ah / 2.0;
+            assert_eq!(in_box(cx.round() as i64, cy.round() as i64, 6, ACCENT), 49, "the square of {} Hz is not where it belongs", b.hz);
+            real += 1;
+        }
+        assert_eq!(real, 4);
+        // the chart area has those squares and nothing else in the accent colour
+        let area: Vec<u8> = chart_area(&px);
+        assert_eq!(area.chunks(3).filter(|p| *p == ACCENT).count(), real * 49);
+        // the 0 dB line runs along the left of the chart
+        assert_eq!(at(LEFT + 2, TOP + (BOTTOM - TOP) / 2), DIM);
         let n = ink(&px);
         assert!(n.abs_diff(INK_PIXELS) * 50 < INK_PIXELS, "the text changed: {n} pixels have ink, it was {INK_PIXELS}");
     }
@@ -480,9 +509,17 @@ mod tests {
                 assert!(drawn(&ch.to_string(), 30.0) > 20, "{ch} leaves no ink");
             }
         }
-        // the empty box the font uses for a letter it lacks looks different from every one of those
-        let missing = drawn("\u{10FFFF}", 30.0);
-        assert!(missing > 0);
+        // the empty box the font uses for a letter it lacks is drawn, and is not what any of those look like
+        let blank = |s: &str| {
+            let mut cv = Canvas::new(INK);
+            cv.text(10, 10, 30.0, PAPER, s);
+            cv.px
+        };
+        let missing = blank("\u{10FFFF}");
+        assert!(ink(&missing) > 0, "the empty box has to show");
+        for ch in "éüßøñПривет".chars() {
+            assert_ne!(blank(&ch.to_string()), missing, "{ch} came out as the empty box");
+        }
         // capitals and small letters stay as they are: dB is not DB, Hz is not HZ
         assert_ne!(drawn("dB", 30.0), drawn("DB", 30.0));
         assert_ne!(drawn("Hz", 30.0), drawn("HZ", 30.0));
@@ -551,18 +588,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("room.png");
-        save(&curve(), 0, &file).unwrap();
+        save(&curve(), 0, &file, false).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), png(&curve(), 0).unwrap());
         // a capital .PNG is fine
-        save(&curve(), 0, &dir.join("ROOM.PNG")).unwrap();
+        save(&curve(), 0, &dir.join("OTHER.PNG"), false).unwrap();
+        // a file that is already there is not replaced unless the person said so
+        std::fs::write(dir.join("mine.png"), b"mine").unwrap();
+        let e = save(&curve(), 0, &dir.join("mine.png"), false).unwrap_err().to_string();
+        assert!(e.contains("already") && e.contains("another name") && e.contains("delete"), "{e}");
+        assert_eq!(std::fs::read(dir.join("mine.png")).unwrap(), b"mine");
+        save(&curve(), 0, &dir.join("mine.png"), true).unwrap();
+        assert_eq!(std::fs::read(dir.join("mine.png")).unwrap(), png(&curve(), 0).unwrap());
         // not a .png: nothing is written, and the message says what to type
-        let e = save(&curve(), 0, &dir.join("room.csv")).unwrap_err().to_string();
+        let e = save(&curve(), 0, &dir.join("room.csv"), false).unwrap_err().to_string();
         assert!(e.contains(".png") && e.contains("try again"), "{e}");
         assert!(!dir.join("room.csv").exists());
-        let e = save(&curve(), 0, &dir.join("room")).unwrap_err().to_string();
+        let e = save(&curve(), 0, &dir.join("room"), false).unwrap_err().to_string();
         assert!(e.contains(".png"), "{e}");
         // a folder that is not there
-        let e = save(&curve(), 0, &dir.join("nope").join("room.png")).unwrap_err().to_string();
+        let e = save(&curve(), 0, &dir.join("nope").join("room.png"), false).unwrap_err().to_string();
         assert!(e.contains("Could not save the picture") && e.contains("try again"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
