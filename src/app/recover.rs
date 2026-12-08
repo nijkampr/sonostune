@@ -236,6 +236,7 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
             Outcome { what: What::Auto, restored, theirs, failed, by_hand }
         }
         Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
+        Job::Fade(f) => fade_back(sp, f, &st),
     };
     if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
         let _ = store.save_note(&Note { job: Job::Auto { before: before.clone(), wrote: wrote.clone(), group: Some(left) }, ..note.clone() });
@@ -270,6 +271,7 @@ fn describe(s: Setting, v: Value) -> String {
 enum What {
     Auto,
     Measure,
+    Fade,
 }
 
 /// What a recovery did, for the words and for deciding whether the note can go.
@@ -293,6 +295,7 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
     let mut said = vec![match o.what {
         What::Auto => msg!("recover-ended-auto", room = room),
         What::Measure => msg!("recover-ended-measure", room = room),
+        What::Fade => msg!("recover-ended-fade", room = room),
     }];
     if !o.restored.is_empty() {
         said.push(msg!("recover-put-back", list = o.restored.join(", ")));
@@ -309,6 +312,21 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
     }
     said.extend(clear(store, uuid));
     Recovery::Done(Some(together(said)))
+}
+
+/// A fade that was killed: the volume goes back to what the person had, only while it is still a volume the fade could have set.
+fn fade_back(sp: &dyn Speaker, f: &crate::domain::note::Fade, st: &crate::domain::State) -> Outcome {
+    use crate::domain::note::{plan_fade, FadePlan};
+    let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new() };
+    match plan_fade(f, st.volume) {
+        FadePlan::Fine => {}
+        FadePlan::Write(v) => match retry(|| sp.write(Setting::Volume, Value::Level(v))) {
+            Ok(()) => o.restored.push(describe(Setting::Volume, Value::Level(v))),
+            Err(_) => o.failed.push(describe(Setting::Volume, Value::Level(v))),
+        },
+        FadePlan::Theirs(now) => o.theirs.push(msg!("recover-now", setting = Setting::Volume.name(), value = now.to_string())),
+    }
+    o
 }
 
 #[cfg(feature = "measure")]

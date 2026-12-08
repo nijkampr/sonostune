@@ -14,6 +14,7 @@ pub mod dropoff;
 pub mod control;
 pub mod fast_volume;
 pub mod events;
+pub mod fade;
 pub mod player_guard;
 pub mod favourite;
 pub mod favourites;

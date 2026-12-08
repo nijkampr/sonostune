@@ -289,6 +289,42 @@ fn measuring_and_comparing_speak_the_language() {
 }
 
 #[test]
+fn a_fade_says_what_it_did_in_the_language() {
+    use crate::app::fade::{fade, Opts, Pace};
+    use crate::app::fakes::{FakeSpeaker, MemStore};
+    use crate::domain::fade::Way;
+    use std::time::Duration;
+    struct Quick(bool);
+    impl Pace for Quick {
+        fn wait(&self, _: Duration) -> bool {
+            self.0
+        }
+    }
+    in_language("xx", || {
+        let o = |way| Opts { way, length: Duration::from_secs(300), to: None };
+        for (way, carry_on) in [(Way::In, true), (Way::Out, true), (Way::Out, false)] {
+            let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+            let mut lines = Vec::new();
+            let done = fade(&sp, &store, &o(way), &Quick(carry_on), &mut |l| lines.push(l.to_string())).unwrap();
+            assert!(marked(&done.said), "{}", done.said);
+            assert!(lines.iter().all(|l| marked(l)), "{lines:?}");
+        }
+        assert!(marked(&crate::domain::fade::parse("soon").unwrap_err()));
+        assert!(marked(&crate::domain::fade::parse("0").unwrap_err()));
+        assert!(marked(&crate::domain::fade::parse("9h").unwrap_err()));
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 0);
+        assert!(marked(&fade(&sp, &store, &o(Way::Out), &Quick(true), &mut |_| {}).unwrap_err().to_string()));
+        assert!(marked(&fade(&sp, &store, &o(Way::In), &Quick(true), &mut |_| {}).unwrap_err().to_string()));
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.fail_buttons(true);
+        sp.ignore_stop(true);
+        let done = fade(&sp, &store, &o(Way::Out), &Quick(true), &mut |_| {}).unwrap();
+        assert!(marked(&done.said), "{}", done.said);
+    });
+}
+
+#[test]
 fn the_music_library_says_what_it_did_in_the_language() {
     use crate::app::fakes::{FakeMediaServer, FakeServers};
     use crate::app::library::{pick_server, prepare, servers, start, Started, Target};

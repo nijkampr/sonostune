@@ -3165,3 +3165,54 @@ window-demo-no-music = Favourites and music servers are not in the demo. Your ow
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
+
+## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
+
+# How long a fade takes. 10m, 1h, 1h30m and 90 are what to type: keep them. { $text } is what was typed.
+fade-unreadable = Couldn't read "{ $text }" as a length of time. Use something like 10m, 1h, 1h30m or 90 (minutes).
+fade-too-short = A fade needs at least 1 minute. Use something like 10m, 1h, 1h30m or 90 (minutes).
+fade-too-long = The longest fade is 3 hours. Use something like 10m, 1h, 1h30m or 90 (minutes).
+# { $room } is a room name.
+fade-busy = Another sonostune is already working with { $room }. Wait until it is done, then try again.
+fade-already-quiet = The volume on { $room } is 0, so there is nothing to fade out. Turn the volume up, then try again.
+fade-bad-target = The volume to fade up to must be between 1 and 100. When the volume on { $room } is 0, say how loud it should get, for example with --to 25.
+# { $room } is a room name. { $to } and { $was } are volumes (numbers). { $length } is a time, made by the sleep-left messages.
+fade-start-in = Fading the volume on { $room } up to { $to } over { $length }. Keep sonostune open until it is done. The volume was { $was }; it goes back to that if the fade is stopped.
+fade-start-out = Fading the volume on { $room } down over { $length }, then pausing. Keep sonostune open until it is done. The volume was { $was }; it goes back to that when the fade ends.
+# { $why } is the reason from the computer.
+fade-log-failed = The fade stopped on an error ({ $why }).
+fade-log-note-stays = Couldn't remove the note about the fade ({ $why }). The next start of sonostune will look at it and put things right.
+# { $room } is a room name. { $to } is a volume (a number).
+fade-done-in = The volume on { $room } is now { $to }. The fade is done.
+# { $was } is a volume (a number).
+fade-done-out = { $room } faded out and paused. The volume is back at { $was }, ready for next time.
+fade-done-out-playing = { $room } faded out, but the music is still playing, so the volume stays at 0. Pause the music in the Sonos app, then turn the volume up again.
+fade-stopped = The fade on { $room } was stopped. The volume is back at { $was }.
+# { $now } is a volume (a number), or fade-volume-unknown.
+fade-by-hand = The volume on { $room } was changed while it faded, so the fade stopped and left it at { $now }.
+fade-failed = The fade on { $room } stopped because the speaker didn't answer.
+fade-failed-back = The fade on { $room } stopped because the speaker didn't answer. The volume is back at { $was }.
+fade-internal = Something went wrong inside sonostune, so the fade on { $room } stopped.
+fade-internal-back = Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is back at { $was }.
+# { $now } is the volume now (a number) or fade-volume-unknown. { $was } is the volume it should be. { $command } is a command, shown as it is.
+fade-not-back = The volume on { $room } is { $now }, not { $was }. Check that the speaker is on and on the same Wi-Fi, then run: { $command }
+fade-volume-unknown = unknown
+
+# What a killed fade left. { $room } is a room name.
+recover-ended-fade = Last time a fade of the volume on { $room } ended before it finished (sonostune was closed or the computer lost power).
+# { $before }, { $low } and { $high } are numbers.
+note-bad-fade = it holds volumes outside 0 to 100 or in the wrong order ({ $before }, { $low } and { $high }), so it is not used
+
+# Ctrl-C is a key combination: keep it. { $command } is a command, shown as it is.
+cli-fade-stopping = stopping and putting the volume back, one moment
+cli-fade-waiting = still putting the volume back. Press Ctrl-C once more to quit without that.
+cli-fade-quitting = quitting without putting the volume back. It is put back the next time you start sonostune, or run: { $command }
+# { $why } is the reason from the computer.
+cli-fade-no-ctrlc = Couldn't set up Ctrl-C, so the fade couldn't promise to put the volume back, and didn't start ({ $why }). Try again, or use the window.
+
+# The window's menu. { $time } is a time, made by the sleep-left messages.
+window-fade-out = Fade out over { $time }
+# { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
+window-fade-in = Fade in over { $time }
+window-fade-stop = Stop the fade
+window-fade-menu = fade

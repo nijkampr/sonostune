@@ -8,6 +8,7 @@ pub mod change;
 pub mod check;
 pub mod clock;
 pub mod dropoff;
+pub mod fade;
 pub mod alarm;
 pub mod format;
 pub mod library;

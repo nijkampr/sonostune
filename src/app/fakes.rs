@@ -76,6 +76,8 @@ pub struct FakeSpeaker {
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
     fail_next_reads: AtomicUsize,
+    /// How many of the next reads of one room's volume fail.
+    fail_next_volume_reads: AtomicUsize,
     fail_all_writes: AtomicBool,
     fail_writes_of: Mutex<Vec<Setting>>,
     queue: Mutex<Vec<QueueEntry>>,
@@ -239,6 +241,7 @@ impl FakeSpeaker {
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
             fail_next_reads: AtomicUsize::new(0),
+            fail_next_volume_reads: AtomicUsize::new(0),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
             queue: Mutex::new(Vec::new()),
@@ -531,6 +534,10 @@ impl FakeSpeaker {
     /// The next `n` reads of the whole state fail, then they work again.
     pub fn fail_next_reads(&self, n: usize) {
         self.fail_next_reads.store(n, Ordering::SeqCst);
+    }
+    /// The next `n` reads of a room's volume fail, then they work again.
+    pub fn fail_next_volume_reads(&self, n: usize) {
+        self.fail_next_volume_reads.store(n, Ordering::SeqCst);
     }
     pub fn fail_writes_of(&self, setting: Setting) {
         self.fail_writes_of.lock().unwrap().push(setting);
@@ -945,6 +952,9 @@ impl Speaker for FakeSpeaker {
     }
     fn room_volume(&self, room: &Player) -> R<i64> {
         self.check_upnp()?;
+        if self.fail_next_volume_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return Err("GetVolume failed (HTTP 500)".into());
+        }
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetVolume failed (HTTP 500)".into());
         }

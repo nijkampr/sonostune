@@ -34,7 +34,7 @@ pub fn parse(text: &str) -> Result<Option<Duration>, String> {
 }
 
 /// Minutes in "90", "30m", "1h" or "1h30m". Each unit once, hours first.
-fn minutes(t: &str) -> Option<u64> {
+pub(super) fn minutes(t: &str) -> Option<u64> {
     let digits = |s: &str| -> Option<u64> {
         if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
             return None;

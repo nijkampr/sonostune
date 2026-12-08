@@ -228,6 +228,7 @@ sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune move Kitchen        what plays here goes on in Kitchen and stops here
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune fade out 20m        lower the volume over 20 minutes, then pause; fade in 10m starts quiet and gets louder
 sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
 sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
@@ -485,6 +486,30 @@ sonostune sleep off      cancel it
 ```
 
 The longest is 23 hours and 59 minutes. Setting a new time replaces the old one. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app. In the window, the **sleep** button under the track has a menu: 15, 30, 45, 60 or 90 minutes, or Off. The time left shows beside it.
+
+### Wake up and wind down with a fade
+
+A fade changes the volume slowly, so music can start soft in the morning and fade away at night.
+
+```bash
+sonostune fade out 20m           get quieter over 20 minutes, then pause
+sonostune fade in 10m            start quiet and get louder over 10 minutes, up to the volume the room has now
+sonostune fade in 10m --to 25    the same, up to volume 25
+```
+
+The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in starts the music when it is stopped, and never gets louder than the volume you asked for.
+
+The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **fade** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
+
+The volume ends up where you expect, however the fade ends:
+
+- **Done.** A fade in stays at the volume you asked for. A fade out pauses the music and puts the volume back to what it was, so the next song is not silent. If the music will not pause, the volume stays at 0 and we say so, so a loud volume never meets music that is still playing.
+- **Stopped** (Ctrl-C, or **Stop the fade** in the window). The volume goes back to what it was before the fade, and music that the fade started is paused.
+- **Failed, or a bug.** Same as stopped. If the speaker does not answer, we say what the volume is and what to do.
+- **You turned the volume yourself.** The fade stops and leaves it where you put it.
+- **Killed or a power cut.** The next start puts the volume back, but only while it is still a volume the fade could have set. One you set since is left alone, and we say so.
+
+In the window, the **fade** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in over the same. While a fade runs, the button changes to **Stop the fade**. `--json` prints the answer once the fade is over.
 
 ### Alarms
 

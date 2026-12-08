@@ -71,9 +71,21 @@ pub struct Measure {
     pub group: Option<Layout>,
 }
 
+/// What a fade changed: the volume the person had, and the range the fade moves the volume in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fade {
+    /// The volume before.
+    pub before: i64,
+    /// The quietest and the loudest the fade sets. A volume inside this range may be the fade's own.
+    pub low: i64,
+    pub high: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
     Measure(Box<Measure>),
+    /// A fade up or down.
+    Fade(Fade),
     /// Automatic profiles: the settings they touched with the value before the first switch,
     /// and the value they left in each.
     /// A rule that groups rooms adds what it did to the group.
@@ -147,6 +159,11 @@ enum WireJob {
         fallback: String,
         ours: Option<String>,
         group: Option<WireGroup>,
+    },
+    Fade {
+        before: i64,
+        low: i64,
+        high: i64,
     },
     Auto {
         before: Vec<(String, String)>,
@@ -240,6 +257,7 @@ impl Note {
                 ours: m.ours.clone(),
                 group: m.group.as_ref().map(wire_layout),
             },
+            Job::Fade(f) => WireJob::Fade { before: f.before, low: f.low, high: f.high },
             Job::Auto { before, wrote, group } => WireJob::Auto {
                 before: wire_sound(before),
                 wrote: wire_sound(wrote),
@@ -281,6 +299,13 @@ impl Note {
                 group: group.map(layout),
             }))
             }
+            WireJob::Fade { before, low, high } => {
+                // a hand-edited number is never clamped into something we would then write to the speaker
+                if ![before, low, high].iter().all(|v| (0..=100).contains(v)) || low > high {
+                    return Err(msg!("note-bad-fade", before = before, low = low, high = high));
+                }
+                Job::Fade(Fade { before, low, high })
+            }
             WireJob::Auto { before, wrote, group } => Job::Auto {
                 before: sound(before)?,
                 wrote: sound(wrote)?,
@@ -318,6 +343,7 @@ impl Note {
                 }
                 list_comma(&parts)
             }
+            Job::Fade(f) => msg!("note-held-volume", volume = f.before),
             Job::Auto { before, group, .. } => {
                 let mut parts: Vec<String> = before.iter().map(|&(s, v)| msg!("note-held-setting", name = s.name(), value = v.shown())).collect();
                 if let Some(g) = group {
@@ -364,6 +390,28 @@ pub fn plan_sound(before: &Sound, wrote: &Sound, now: &State) -> SoundPlan {
         }
     }
     plan
+}
+
+/// What to do about a fade that ended halfway.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FadePlan {
+    /// The volume is where the person had it already.
+    Fine,
+    /// The volume is somewhere the fade took it: put it back to this.
+    Write(i64),
+    /// The volume is somewhere the fade would not have set it: someone changed it since. The value found.
+    Theirs(i64),
+}
+
+/// Only a volume inside the range the fade moved in can be the fade's own; any other was set by someone since.
+pub fn plan_fade(f: &Fade, now: i64) -> FadePlan {
+    if now == f.before {
+        FadePlan::Fine
+    } else if (f.low..=f.high).contains(&now) {
+        FadePlan::Write(f.before)
+    } else {
+        FadePlan::Theirs(now)
+    }
 }
 
 /// What to do about a group a rule made, after the run ended halfway.
@@ -493,6 +541,32 @@ mod tests {
         assert_eq!(Note::from_text(&measure.to_text()), Ok(measure));
         let auto = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } };
         assert_eq!(Note::from_text(&auto.to_text()), Ok(auto));
+    }
+
+    #[test]
+    fn a_fade_note_survives_its_text_and_refuses_numbers_that_make_no_sense() {
+        let fade = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Fade(Fade { before: 33, low: 0, high: 33 }) };
+        assert_eq!(Note::from_text(&fade.to_text()), Ok(fade.clone()));
+        assert_eq!(fade.held(), "the volume was 33");
+        let text = fade.to_text();
+        for bad in [text.replace("\"before\": 33", "\"before\": 101"), text.replace("\"low\": 0", "\"low\": -1"), text.replace("\"high\": 33", "\"high\": 255"), text.replace("\"low\": 0", "\"low\": 40")] {
+            let e = Note::from_text(&bad).unwrap_err();
+            assert!(e.contains("outside 0 to 100"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn only_a_volume_the_fade_could_have_set_is_put_back() {
+        let f = Fade { before: 30, low: 0, high: 30 };
+        assert_eq!(plan_fade(&f, 30), FadePlan::Fine);
+        assert_eq!(plan_fade(&f, 12), FadePlan::Write(30));
+        assert_eq!(plan_fade(&f, 0), FadePlan::Write(30));
+        assert_eq!(plan_fade(&f, 31), FadePlan::Theirs(31));
+        // a fade in to a quieter volume than the one before: the volume before is outside the range and is already right
+        let up = Fade { before: 40, low: 0, high: 20 };
+        assert_eq!(plan_fade(&up, 40), FadePlan::Fine);
+        assert_eq!(plan_fade(&up, 15), FadePlan::Write(40));
+        assert_eq!(plan_fade(&up, 25), FadePlan::Theirs(25));
     }
 
     #[test]
