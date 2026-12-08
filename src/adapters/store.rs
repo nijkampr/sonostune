@@ -16,6 +16,7 @@ use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
 use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
+use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::clock::ClockFile;
 use crate::domain::history::{self, Entry as Played};
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
@@ -624,6 +625,32 @@ impl Store for FileStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
             Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
         }
+    }
+
+    fn load_ceilings(&self) -> R<Vec<Ceiling>> {
+        let Ok(path) = self.file("ceilings.txt") else { return Ok(Vec::new()) };
+        let cant = |why: &str| msg!("store-ceilings-cant-read", file = path.display().to_string(), why = why);
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_PAUSED_FILE) {
+            return Err(cant(&msg!("store-reason-too-big")).into());
+        }
+        match fs::read_to_string(&path) {
+            Ok(t) => ceiling::from_text(&t).map_err(|line| msg!("store-ceilings-bad-line", file = path.display().to_string(), number = (line as i64)).into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn save_ceilings(&self, list: &[Ceiling]) -> R<()> {
+        if list.is_empty() {
+            // nothing to keep: take the file away, and there is nothing to do when there is no folder
+            let Ok(path) = self.file("ceilings.txt") else { return Ok(()) };
+            return match fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(msg!("store-cant-save", file = path.display().to_string(), why = e.to_string(), folder = path.parent().unwrap_or(&path).display().to_string()).into()),
+            };
+        }
+        self.write(self.file("ceilings.txt")?, &ceiling::to_text(list))
     }
 
     fn save_note(&self, note: &Note) -> R<()> {
@@ -1425,6 +1452,29 @@ mod tests {
         assert_eq!(store.load_update_told("RINCON_B01400"), None, "another room is not told");
         store.save_update_told("RINCON_B01400", "100.2").unwrap();
         assert_eq!(store.load_update_told("RINCON_A01400").as_deref(), Some("99.9-12345"));
+    }
+
+    #[test]
+    fn ceilings_are_kept_read_back_and_forgotten_and_a_bad_file_says_what_to_do() {
+        let store = temp_store("ceilings");
+        assert!(store.load_ceilings().unwrap().is_empty(), "nothing saved yet is an empty list, not an error");
+        let list = vec![Ceiling { uuid: "RINCON_1".into(), room: "Kids".into(), level: 25 }];
+        store.save_ceilings(&list).unwrap();
+        assert_eq!(store.load_ceilings().unwrap(), list);
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("ceilings.txt")).unwrap(), "25\tRINCON_1\tKids\n");
+        store.save_ceilings(&[]).unwrap();
+        assert!(!store.dir().unwrap().join("ceilings.txt").exists());
+        store.save_ceilings(&[]).unwrap();
+        assert!(tmp_files(store.dir().unwrap()).is_empty());
+        fs::write(store.dir().unwrap().join("ceilings.txt"), vec![b'x'; 70 * 1024]).unwrap();
+        let e = store.load_ceilings().unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt") && e.contains("too big") && e.contains("Delete that file"), "{e}");
+        for bad in ["garbage\n", "0\tRINCON_1\tKids\n", "101\tRINCON_1\tKids\n"] {
+            fs::write(store.dir().unwrap().join("ceilings.txt"), format!("30\tRINCON_2\tDen\n{bad}")).unwrap();
+            let e = store.load_ceilings().unwrap_err().to_string();
+            assert!(e.contains("Line 2") && e.contains("ceilings.txt") && e.contains("delete the file"), "{bad:?}: {e}");
+        }
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]

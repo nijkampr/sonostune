@@ -166,6 +166,13 @@ pub fn measure(
     }
     let before = sp.read()?;
     let room = &sp.player().room;
+    // a measurement raises the volume to its own level: never above the room's ceiling, and said before any noise
+    if let Some(ceiling) = super::ceiling::standing(notes, &sp.player().uuid)? {
+        let volume = measurement_volume(o.vol, before.volume);
+        if volume > ceiling {
+            return Err(msg!("measure-over-ceiling", room = clean_text(room), ceiling = ceiling, volume = volume, command = "sonostune ceiling off").into());
+        }
+    }
     let allowed = if o.null { preflight_null(&before, room, o.force, o.ungroup) } else { preflight(&before, room, o.force, o.ungroup, &o.change) };
     allowed.map_err(|b| b.why)?;
     // the preflight has seen that the speaker has it; reading it is what we put back
@@ -803,6 +810,32 @@ mod tests {
         assert_eq!(sp.state().transport, "PLAYING", "nothing was stopped or started");
         assert_eq!(sp.media().unwrap().uri, uri, "the source was not touched");
         assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn a_room_with_a_ceiling_under_the_measurement_volume_is_refused_before_any_noise() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let uri = sp.media().unwrap().uri;
+        sp.edit(|s| s.volume = 30);
+        let list = crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(20));
+        store.save_ceilings(&list).unwrap();
+        let mut mic = mic;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("ceiling for Fake Room is 20") && e.contains("needs 30") && e.contains("sonostune ceiling off") && e.contains("Nothing was played"), "{e}");
+        assert_untouched(&sp, &store, &uri);
+        assert_eq!(sp.state().volume, 30, "the volume was never raised");
+    }
+
+    #[test]
+    fn a_measurement_is_refused_when_the_ceilings_cannot_be_read() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let uri = sp.media().unwrap().uri;
+        sp.edit(|s| s.volume = 30);
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut mic = mic;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt"), "{e}");
+        assert_untouched(&sp, &store, &uri);
     }
 
     #[test]
