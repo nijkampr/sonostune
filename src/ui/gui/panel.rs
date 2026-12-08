@@ -141,6 +141,52 @@ struct QueueAsk {
     notice: String,
 }
 
+/// Two flags the window and its worker share. A restore never counts as a measurement: its own stopper reads the
+/// measuring flag, so a restore that set it would block itself and roll back.
+#[derive(Clone, Default)]
+struct Busy {
+    measuring: Arc<AtomicBool>,
+    restoring: Arc<AtomicBool>,
+}
+
+/// Clears the restoring flag when dropped, so a worker that panics can't leave it set.
+struct RestoreDone(Arc<AtomicBool>);
+
+impl Drop for RestoreDone {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Busy {
+    /// Every frame: is a measurement running?
+    fn frame(&self, measuring: bool) {
+        self.measuring.store(measuring, Ordering::SeqCst);
+    }
+
+    fn measuring(&self) -> bool {
+        self.measuring.load(Ordering::SeqCst)
+    }
+
+    fn restoring(&self) -> bool {
+        self.restoring.load(Ordering::SeqCst)
+    }
+
+    /// A restore is sent to the worker: its stopper holds still while a measurement runs.
+    fn begin_restore(&self) -> Arc<crate::app::backup::Stopper> {
+        self.restoring.store(true, Ordering::SeqCst);
+        Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()))
+    }
+
+    fn restore_ended(&self) {
+        self.restoring.store(false, Ordering::SeqCst);
+    }
+
+    fn restore_done(&self) -> RestoreDone {
+        RestoreDone(self.restoring.clone())
+    }
+}
+
 /// What the window does with a request to close it (the close button, Cmd-W, a signal).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Close {
@@ -190,23 +236,31 @@ pub fn closing() -> String {
     msg!("window-closing")
 }
 
+/// What is being put back when the window is asked to close, which decides what to check by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waiting {
+    Measuring,
+    Restoring,
+    Sound,
+}
+
 /// What to check by hand when the window closes before the speaker is back.
-fn check_by_hand(measuring: bool) -> String {
-    if measuring {
-        msg!("window-check-measuring")
-    } else {
-        msg!("window-check-sound")
+fn check_by_hand(waiting: Waiting) -> String {
+    match waiting {
+        Waiting::Measuring => msg!("window-check-measuring"),
+        Waiting::Restoring => msg!("window-check-restoring"),
+        Waiting::Sound => msg!("window-check-sound"),
     }
 }
 
 /// The question for the person who asks to close twice while the speaker is being put back:
 /// `Some(true)` close anyway, `Some(false)` keep waiting.
-pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
+pub fn quit_dialog(ui: &mut egui::Ui, waiting: Waiting) -> Option<bool> {
     let mut choice = None;
     egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, ACCENT_DEEP)).corner_radius(2).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(mono(msg!("window-quit-title")).color(ACCENT));
-        ui.add(egui::Label::new(RichText::new(msg!("window-quit-question", check = check_by_hand(measuring))).color(PAPER)).wrap());
+        ui.add(egui::Label::new(RichText::new(msg!("window-quit-question", check = check_by_hand(waiting))).color(PAPER)).wrap());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if toggle(ui, &msg!("window-keep-waiting"), false).clicked() {
@@ -222,9 +276,9 @@ pub fn quit_dialog(ui: &mut egui::Ui, measuring: bool) -> Option<bool> {
 }
 
 /// The person chose to close with the speaker not back: nothing waits any more, and the terminal says what to check.
-pub fn close_anyway(ctx: &egui::Context, measuring: bool) {
+pub fn close_anyway(ctx: &egui::Context, waiting: Waiting) {
     QUIT_ANYWAY.store(true, Ordering::SeqCst);
-    let _ = writeln!(std::io::stderr(), "{}", msg!("window-closed-early", check = check_by_hand(measuring)));
+    let _ = writeln!(std::io::stderr(), "{}", msg!("window-closed-early", check = check_by_hand(waiting)));
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }
 
@@ -266,10 +320,8 @@ pub struct Session {
     cmd_tx: Sender<Cmd>,
     /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
     paused_any: Arc<AtomicBool>,
-    /// Is a measurement running? Kept for the worker, which checks again before it writes a restore.
-    measuring_now: Arc<AtomicBool>,
-    /// Is a restore being written on the worker? Set when it is sent, cleared by the worker when it is done.
-    restoring_now: Arc<AtomicBool>,
+    /// Whether a measurement or a restore runs, shared with the worker.
+    busy: Busy,
     /// Stops that restore (closing the window) and puts back what it wrote.
     restore_stop: Arc<crate::app::backup::Stopper>,
     stop: Arc<AtomicBool>,
@@ -501,8 +553,7 @@ impl Session {
 
         // rooms are waiting to be started again by "resume what I paused": read again on every round of the reader,
         // so a `pause --all` or `resume --all` from the command line shows up too
-        let measuring_now = Arc::new(AtomicBool::new(false));
-        let restoring_now = Arc::new(AtomicBool::new(false));
+        let busy = Busy::default();
         let paused_any = Arc::new(AtomicBool::new(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty())));
         {
             let (sp, stop, ctx, paused_any) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone());
@@ -548,7 +599,7 @@ impl Session {
             });
         }
         {
-            let (sp, ctx, listing, sharing, paused_any, measuring_now, restoring_now) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), measuring_now.clone(), restoring_now.clone());
+            let (sp, ctx, listing, sharing, paused_any, busy) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), busy.clone());
             thread::spawn(move || {
                 let store = FileStore::open();
                 // whatever file is playing; replacing it stops the old one
@@ -659,13 +710,13 @@ impl Session {
                         Cmd::PutBack(players, plan, stop) => {
                             // a measurement may have started since the dialog came up: it owns the room. The stopper
                             // checks again before every step, and closing the window presses it.
-                            let said = if measuring_now.load(Ordering::SeqCst) {
+                            // cleared when this ends, also by a panic
+                            let _done = busy.restore_done();
+                            if busy.measuring() {
                                 Err(msg!("window-restore-measuring").into())
                             } else {
                                 House::new(players).put_back(&plan, &stop)
-                            };
-                            restoring_now.store(false, Ordering::SeqCst);
-                            said
+                            }
                         },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
@@ -730,8 +781,7 @@ impl Session {
             rooms: Vec::new(),
             cmd_tx,
             paused_any,
-            measuring_now,
-            restoring_now,
+            busy,
             restore_stop: Arc::new(crate::app::backup::Stopper::default()),
             stop,
             listing,
@@ -805,7 +855,7 @@ impl Session {
 
     /// Is a restore being written, or put back after a stop?
     fn restoring(&self) -> bool {
-        self.restoring_now.load(Ordering::SeqCst)
+        self.busy.restoring()
     }
 
     /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
@@ -907,9 +957,15 @@ impl Session {
 
     /// The choice shown when closing is asked a second time: keep waiting, or close with the speaker not back.
     fn quit_dialog(&mut self, ui: &mut egui::Ui) {
-        let measuring = self.measuring();
-        match quit_dialog(ui, measuring) {
-            Some(true) => close_anyway(ui.ctx(), measuring),
+        let waiting = if self.measuring() {
+            Waiting::Measuring
+        } else if self.restoring() {
+            Waiting::Restoring
+        } else {
+            Waiting::Sound
+        };
+        match quit_dialog(ui, waiting) {
+            Some(true) => close_anyway(ui.ctx(), waiting),
             Some(false) => self.quit_asked = false,
             None => {}
         }
@@ -1159,7 +1215,8 @@ impl Session {
         }
         let restoring = self.restoring();
         let busy = self.measuring() || restoring;
-        self.measuring_now.store(busy, Ordering::SeqCst);
+        // only a measurement counts here: the restore's own stopper reads this flag, and must not block itself
+        self.busy.frame(self.measuring());
         self.restore_dialog(&ctx, self.measuring() || restoring);
 
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
@@ -2203,11 +2260,10 @@ impl Session {
         });
         if let Some(yes) = answer {
             if let Some(ask) = self.restoring.take().filter(|_| yes) {
-                self.restoring_now.store(true, Ordering::SeqCst);
-                self.restore_stop = Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring_now.clone()));
+                self.restore_stop = self.busy.begin_restore();
                 self.send(Cmd::PutBack(ask.players, ask.plan, self.restore_stop.clone()));
                 if self.broken {
-                    self.restoring_now.store(false, Ordering::SeqCst);
+                    self.busy.restore_ended();
                 }
             }
         }
@@ -2533,6 +2589,35 @@ mod tests {
     }
 
     #[test]
+    fn a_running_restore_never_blocks_itself_but_a_measurement_does() {
+        let busy = Busy::default();
+        let stop = busy.begin_restore();
+        assert!(busy.restoring() && !stop.blocked());
+        // every frame the window says whether a measurement runs: a restore is not one
+        for _ in 0..3 {
+            busy.frame(false);
+            assert!(busy.restoring() && !busy.measuring() && !stop.blocked(), "the restore must not stop itself");
+        }
+        busy.frame(true);
+        assert!(stop.blocked(), "a measurement that started does block it");
+        busy.frame(false);
+        busy.restore_ended();
+        assert!(!busy.restoring());
+    }
+
+    #[test]
+    fn the_restoring_flag_is_cleared_when_the_worker_panics() {
+        let busy = Busy::default();
+        busy.begin_restore();
+        let b = busy.clone();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _done = b.restore_done();
+            panic!("the worker died");
+        }));
+        assert!(caught.is_err() && !busy.restoring());
+    }
+
+    #[test]
     fn closing_while_a_restore_is_written_stops_it_and_waits_for_the_put_back() {
         // (measuring, stopping, sound_pending, closing, quit_anyway, restoring)
         assert_eq!(close_plan(false, false, false, false, false, true), Close::StopRestoring, "stop it: it puts back what it wrote, then the window closes");
@@ -2551,7 +2636,7 @@ mod tests {
         for (m, st, p, c) in [(true, true, true, true), (false, false, true, true), (true, false, false, false)] {
             assert_eq!(close_plan(m, st, p, c, true, false), Close::Now, "the person chose to close anyway");
         }
-        assert!(check_by_hand(true).contains("the sound settings") && check_by_hand(false).contains("bass"));
+        assert!(check_by_hand(Waiting::Measuring).contains("the sound settings") && check_by_hand(Waiting::Sound).contains("bass") && check_by_hand(Waiting::Restoring).contains("backup"));
     }
 
     #[test]
@@ -2659,10 +2744,10 @@ mod tests {
             for text in [msg!("window-volume-down"), msg!("window-volume-up"), msg!("window-keys-limit"), msg!("window-keys-limit-tip"), msg!("window-keys-at-limit", limit = 40)] {
                 assert!(text.starts_with("xx: "), "not from the language file: {text}");
             }
-            assert_eq!(check_by_hand(true), "xx: Check the volume, the sound settings and what was playing in the Sonos app.");
-            assert_eq!(check_by_hand(false), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
+            assert_eq!(check_by_hand(Waiting::Measuring), "xx: Check the volume, the sound settings and what was playing in the Sonos app.");
+            assert_eq!(check_by_hand(Waiting::Sound), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
             assert_eq!(closing(), "xx: Putting the sound back, then this window closes. It can take a few seconds.");
-            assert_eq!(msg!("window-quit-question", check = check_by_hand(true)), "xx: Close anyway? xx: Check the volume, the sound settings and what was playing in the Sonos app.");
+            assert_eq!(msg!("window-quit-question", check = check_by_hand(Waiting::Measuring)), "xx: Close anyway? xx: Check the volume, the sound settings and what was playing in the Sonos app.");
             for (s, word) in [(Setting::Sub, "sub"), (Setting::Bass, "bass"), (Setting::Treble, "treble"), (Setting::Surround, "surround"), (Setting::Height, "height")] {
                 assert_eq!(setting_label(s), format!("xx: {word}"));
             }

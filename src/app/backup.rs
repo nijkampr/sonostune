@@ -614,7 +614,7 @@ impl Stopper {
         Stopper { block: Some(flag), ..Stopper::default() }
     }
 
-    fn blocked(&self) -> bool {
+    pub(crate) fn blocked(&self) -> bool {
         self.block.as_ref().is_some_and(|f| f.load(Ordering::SeqCst))
     }
 

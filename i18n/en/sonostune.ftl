@@ -141,6 +141,7 @@ window-shot-failed = screenshot failed: { $why }
 window-closing = Putting the sound back, then this window closes. It can take a few seconds.
 window-check-measuring = Check the volume, the sound settings and what was playing in the Sonos app.
 window-check-sound = Check the volume, bass, treble and the other sound settings in the Sonos app.
+window-check-restoring = Check the sound settings, groups and alarms of your rooms in the Sonos app, because a backup was being put back.
 window-quit-title = the speaker isn't back yet
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = Close anyway? { $check }
@@ -3206,7 +3207,7 @@ cli-restore-ask = Put these back? Type yes to go ahead:
 cli-restore-cancelled = Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
-cli-restore-stopping = Stopping. What was written is being put back. Press Ctrl-C again before anything is written to leave at once. Once writing has started, it waits until everything is put back.
+cli-restore-stopping = Stopping. What was written is being put back. If you press Ctrl-C again now, it waits until everything is put back, so the rooms are not left half changed.
 cli-restore-still-putting-back = Still putting things back. Please wait: leaving now would leave the rooms half changed.
 cli-backup-and-room = A backup covers every room, so --room can't be used with it. Leave it out.
 
