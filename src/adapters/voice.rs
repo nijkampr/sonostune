@@ -5,6 +5,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::app::ports::Voice;
 use crate::i18n::msg;
@@ -72,23 +74,44 @@ pub fn ways(os: Os, text: &Path, folder: &Path) -> Vec<Way> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Tried {
     Made(PathBuf),
-    /// A program started and failed, or wrote nothing.
+    /// A program started and failed, wrote nothing, or took too long.
     Failed,
+    /// Ctrl-C came while it worked.
+    Stopped,
     /// No program started: there is no voice here.
     Missing,
 }
 
-/// Run the ways in order until one makes a file.
-pub fn try_ways(ways: &[Way]) -> Tried {
+/// The longest a voice program may work on a message.
+pub const LONGEST_VOICE: Duration = Duration::from_secs(30);
+
+/// Run the ways in order until one makes a file. A program that works longer than `longest` is ended.
+pub fn try_ways(ways: &[Way], longest: Duration, stop: &AtomicBool) -> Tried {
     let mut started = false;
     for w in ways {
         let _ = std::fs::remove_file(&w.out);
-        let ran = Command::new(w.program).args(&w.args).envs(w.env.iter().map(|(k, v)| (*k, v))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        if let Ok(s) = ran {
-            started = true;
-            if s.success() && std::fs::metadata(&w.out).is_ok_and(|m| m.len() > 0) {
-                return Tried::Made(w.out.clone());
+        let Ok(mut child) = Command::new(w.program).args(&w.args).envs(w.env.iter().map(|(k, v)| (*k, v))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { continue };
+        started = true;
+        let end = Instant::now() + longest;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break Some(s),
+                Ok(None) if stop.load(Ordering::SeqCst) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Tried::Stopped;
+                }
+                Ok(None) if Instant::now() >= end => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => break None,
             }
+        };
+        if status.is_some_and(|s| s.success()) && std::fs::metadata(&w.out).is_ok_and(|m| m.len() > 0) {
+            return Tried::Made(w.out.clone());
         }
     }
     if started {
@@ -113,12 +136,13 @@ pub fn missing_text(os: Os) -> String {
 pub struct SystemVoice;
 
 impl Voice for SystemVoice {
-    fn speak(&self, text: &str, folder: &Path) -> R<PathBuf> {
+    fn speak(&self, text: &str, folder: &Path, stop: &AtomicBool) -> R<PathBuf> {
         let file = folder.join("text.txt");
         std::fs::write(&file, text)?;
         let os = Os::here();
-        match try_ways(&ways(os, &file, folder)) {
+        match try_ways(&ways(os, &file, folder), LONGEST_VOICE, stop) {
             Tried::Made(out) => Ok(out),
+            Tried::Stopped => Err(msg!("voice-stopped").into()),
             Tried::Failed => Err(msg!("cli-say-failed", command = "sonostune announce message.mp3").into()),
             Tried::Missing => Err(missing_text(os).into()),
         }
@@ -167,13 +191,13 @@ mod tests {
     #[test]
     fn an_unknown_computer_has_no_way() {
         assert!(ways(Os::Other, &text(), Path::new("/tmp/x")).is_empty());
-        assert_eq!(try_ways(&[]), Tried::Missing);
+        assert_eq!(try_ways(&[], LONGEST_VOICE, &AtomicBool::new(false)), Tried::Missing);
     }
 
     #[test]
     fn a_program_that_is_not_there_is_a_missing_voice() {
         let way = Way { program: "sonostune-no-such-voice", args: Vec::new(), env: Vec::new(), out: std::env::temp_dir().join("sonostune-voice-none.wav") };
-        assert_eq!(try_ways(&[way]), Tried::Missing);
+        assert_eq!(try_ways(&[way], LONGEST_VOICE, &AtomicBool::new(false)), Tried::Missing);
     }
 
     #[cfg(unix)]
@@ -181,11 +205,26 @@ mod tests {
     fn a_program_that_fails_or_writes_nothing_is_a_failed_voice_and_the_next_one_is_tried() {
         let out = std::env::temp_dir().join(format!("sonostune-voice-{}.wav", std::process::id()));
         let way = |program: &'static str, args: &[&str]| Way { program, args: args.iter().map(OsString::from).collect(), env: Vec::new(), out: out.clone() };
-        assert_eq!(try_ways(&[way("false", &[])]), Tried::Failed, "it started and said no");
-        assert_eq!(try_ways(&[way("true", &[])]), Tried::Failed, "it said yes and wrote nothing");
-        let made = try_ways(&[way("false", &[]), way("sh", &["-c", &format!("echo sound > {}", out.display())])]);
+        let no = AtomicBool::new(false);
+        assert_eq!(try_ways(&[way("false", &[])], LONGEST_VOICE, &no), Tried::Failed, "it started and said no");
+        assert_eq!(try_ways(&[way("true", &[])], LONGEST_VOICE, &no), Tried::Failed, "it said yes and wrote nothing");
+        let made = try_ways(&[way("false", &[]), way("sh", &["-c", &format!("echo sound > {}", out.display())])], LONGEST_VOICE, &no);
         assert_eq!(made, Tried::Made(out.clone()));
         let _ = std::fs::remove_file(&out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_voice_that_works_too_long_is_ended_and_ctrl_c_cuts_it_off() {
+        let out = std::env::temp_dir().join(format!("sonostune-voice-slow-{}.wav", std::process::id()));
+        let slow = || Way { program: "sleep", args: vec![OsString::from("30")], env: Vec::new(), out: out.clone() };
+        let t0 = Instant::now();
+        assert_eq!(try_ways(&[slow()], Duration::from_millis(100), &AtomicBool::new(false)), Tried::Failed);
+        assert!(t0.elapsed() < Duration::from_secs(5), "it was ended, not waited for");
+        let pressed = AtomicBool::new(true);
+        let t0 = Instant::now();
+        assert_eq!(try_ways(&[slow()], LONGEST_VOICE, &pressed), Tried::Stopped);
+        assert!(t0.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

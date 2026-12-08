@@ -593,7 +593,8 @@ pub trait Tags: Send + Sync {
 pub trait Voice: Send + Sync {
     /// Say `text` into a sound file in `folder`, and say where the file is. A computer with no voice, or a voice
     /// that fails, is an error that says what to do.
-    fn speak(&self, text: &str, folder: &Path) -> R<PathBuf>;
+    /// `stop` is set from outside (Ctrl-C): the voice is cut off and this fails.
+    fn speak(&self, text: &str, folder: &Path, stop: &std::sync::atomic::AtomicBool) -> R<PathBuf>;
 }
 
 /// The local file server.

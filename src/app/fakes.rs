@@ -130,6 +130,8 @@ pub struct FakeSpeaker {
     step_log: Mutex<Vec<String>>,
     /// A volume change panics (a bug in the thread that makes them).
     volume_panics: AtomicBool,
+    /// Only reading a room's volume fails.
+    fail_volume_reads: AtomicBool,
 }
 
 /// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
@@ -276,6 +278,7 @@ impl FakeSpeaker {
             volume_ceiling: Mutex::new(None),
             step_log: Mutex::new(Vec::new()),
             volume_panics: AtomicBool::new(false),
+            fail_volume_reads: AtomicBool::new(false),
         }
     }
     /// No device answers at any address.
@@ -386,6 +389,10 @@ impl FakeSpeaker {
         self.volume_most_running.load(Ordering::SeqCst)
     }
     /// The speaker never goes above this volume, whatever it is told.
+    /// Reading the volume of a room fails; everything else answers.
+    pub fn fail_volume_reads(&self, on: bool) {
+        self.fail_volume_reads.store(on, Ordering::SeqCst);
+    }
     pub fn volume_ceiling(&self, max: i64) {
         *self.volume_ceiling.lock().unwrap() = Some(max);
     }
@@ -953,6 +960,9 @@ impl Speaker for FakeSpeaker {
     }
     fn room_volume(&self, room: &Player) -> R<i64> {
         self.check_upnp()?;
+        if self.fail_volume_reads.load(Ordering::SeqCst) {
+            return Err("GetVolume failed (HTTP 500)".into());
+        }
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetVolume failed (HTTP 500)".into());
         }
@@ -1793,6 +1803,8 @@ impl Speaker for Arc<FakeSpeaker> {
 pub struct FakeVoice {
     said: Mutex<Vec<String>>,
     fail: bool,
+    /// Ctrl-C is pressed while it works.
+    press_stop: bool,
 }
 
 impl FakeVoice {
@@ -1800,13 +1812,21 @@ impl FakeVoice {
     pub fn failing() -> Self {
         FakeVoice { fail: true, ..Default::default() }
     }
+    /// A voice that is still working when the person presses Ctrl-C.
+    pub fn interrupted() -> Self {
+        FakeVoice { press_stop: true, ..Default::default() }
+    }
     pub fn said(&self) -> Vec<String> {
         self.said.lock().unwrap().clone()
     }
 }
 
 impl super::ports::Voice for FakeVoice {
-    fn speak(&self, text: &str, folder: &Path) -> R<PathBuf> {
+    fn speak(&self, text: &str, folder: &Path, stop: &std::sync::atomic::AtomicBool) -> R<PathBuf> {
+        if self.press_stop {
+            stop.store(true, Ordering::SeqCst);
+            return Err("cut off".into());
+        }
         if self.fail {
             return Err("No voice here.".into());
         }

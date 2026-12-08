@@ -3212,7 +3212,7 @@ announce-too-long = xx: The announcement in { $room } ran longer than { $seconds
 announce-internal = xx: Something went wrong inside sonostune while announcing in { $room }. We put the speaker back as well as we could. Check it in the Sonos app.
 
 # { $room } is a room name.
-announce-volume-unread = xx: Couldn't read the volume of { $room }, so it plays the announcement at the volume it has.
+announce-volume-unread = xx: Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
 
 # { $why } is the reason from the computer.
 announce-note-stays = xx: Everything is back, but the note about the announcement could not be removed ({ $why }). It is harmless: the next command clears it.
@@ -3275,3 +3275,17 @@ window-demo-no-music = xx: Favourites and music servers are not in the demo. You
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = xx: The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
+
+# { $room } is a room name and { $level } a volume from 0 to 100.
+announce-volume-failed = xx: Couldn't set the volume of { $room } to { $level }, and it is louder than that now, so nothing was played. Check the room in the Sonos app, then try again.
+
+# { $room } is a room name and { $got } the volume it has now.
+announce-volume-theirs = xx: The volume of { $room } was changed while the announcement played, so we left it at { $got }.
+
+# { $room } is a room name.
+announce-internal-room = xx: Something went wrong while putting { $room } back. Check it in the Sonos app.
+
+# { $room } is a room name.
+announce-leader-missing = xx: Couldn't find the room that leads the group of { $room }, so it did not hear the announcement. Try again in a moment.
+
+voice-stopped = xx: Stopped before the message was ready. Nothing was played.
