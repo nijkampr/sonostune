@@ -6,11 +6,17 @@
 //! against the fake speaker, on any computer. `lib.rs` wraps it for Java.
 //!
 //! The speaker is named by its address (the spike does not search the network, that needs the multicast lock, #35).
+//!
+//! `favourite` is for the home screen widget and the quick settings tile (#40). They have no window and no address
+//! of their own: the favourite room is the room last used, the one the window kept in the settings folder
+//! (`speaker`, see `Store::remembered`). This code only reads that file. The window's process is the only one that writes it.
 
+use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use sonostune::app::coded::code_of;
+use sonostune::app::favourite::{self, Answer, Command};
 use sonostune::app::playback::{self, Action};
-use sonostune::app::ports::{Network, Speaker};
+use sonostune::app::ports::{Network, Speaker, Store};
 use sonostune::ui::json;
 use sonostune::R;
 
@@ -22,6 +28,30 @@ pub fn now(address: &str) -> String {
 /// Pause the speaker at `address` (the person pressed Pause), as the JSON of `sonostune pause --json`.
 pub fn pause(address: &str) -> String {
     on_speaker(address, |sp| Ok(json::ok(&playback::act(sp, None, Action::Pause)?)))
+}
+
+/// One command for the favourite room, as the JSON of the matching command line command. `folder` is the settings folder
+/// (the app's files folder, `sonostune` in it). The commands are the words of `favourite::Command`: `now` (`now --json`),
+/// `status` (`status --json`), and the changes `toggle`, `louder`, `quieter`, `night`, `speech`, which answer with
+/// `{"ok":true,"message":...}` like every change on the command line.
+pub fn favourite(folder: &str, command: &str) -> String {
+    let folder = folder.trim();
+    // no folder is no kept room: the store would look in the current folder
+    let store = FileStore::at(if folder.is_empty() { "/nonexistent-sonostune-folder" } else { folder });
+    favourite_in(&store, command)
+}
+
+/// `favourite`, with the settings folder given as a store.
+pub fn favourite_in(store: &dyn Store, command: &str) -> String {
+    let result = Command::parse(command).ok_or_else(favourite::unknown).and_then(|command| {
+        let sp = UpnpSpeaker::new(favourite::kept(store, &UpnpNetwork)?);
+        Ok(match favourite::run(&sp, store, command)? {
+            Answer::Now(n) => json::now(sp.player(), &n),
+            Answer::Status(st) => json::status(sp.player(), &st),
+            Answer::Done(said) => json::ok(&said),
+        })
+    });
+    result.unwrap_or_else(|e| json::error_from(code_of(&*e), &e.to_string()))
 }
 
 /// Find the speaker, run one use case on it, and turn a failure into the JSON error the command line gives.

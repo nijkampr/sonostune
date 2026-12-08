@@ -449,6 +449,15 @@ A window narrower than 600 points shows one screen at a time instead of the whol
 - While automatic profiles are on, the room screen has a button to switch them off. The rules themselves are made on a computer for now.
 - Playing a file or a folder from this computer, the queue and the rest are not on the phone screens yet.
 
+## A widget and a quick settings tile (Android test build)
+
+The Android test build has a home screen widget and a tile for the quick settings. Both are for your **favourite room**, which is the room you used last in the app. Pick a room in the app once and they follow it from then on.
+
+- **The widget** shows the room's name and what plays, with **Play** or **Pause**, **Quieter** and **Louder** (two points a press). When the room plays the TV it also has **Night sound** and **Speech** switches. Rooms that don't play the TV don't show them. Tap the room's name to read the speaker again.
+- **The tile** plays or pauses the room. It is greyed out when there is nothing to press, for example on the TV input, and says why.
+- Both work after you closed the app. They read the speaker when you add the widget or open the quick settings, and when you tap. They never check on a timer.
+- Before you have picked a room, or when the speaker has moved to another address, they say so and ask you to open sonostune once.
+
 ## Pinning rooms
 
 With several rooms, put the ones you use most at the top.

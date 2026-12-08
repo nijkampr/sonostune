@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::coded::{Code, Coded};
 use super::ports::{Speaker, Store};
 use crate::i18n::msg;
-use crate::domain::{profile, AudioFormat, Media, Setting, Sound, Value};
+use crate::domain::{profile, AudioFormat, Media, Setting, Sound, Speech, Value};
 use crate::R;
 
 /// Keep the sound from before a change as this room's undo step. With no sound (the read failed) or no
@@ -31,6 +31,21 @@ pub fn change(sp: &dyn Speaker, store: &dyn Store, setting: Setting, value: Valu
     }
     sp.write(setting, value)?;
     Ok(setting.describe(value))
+}
+
+/// Flip a switch: night sound on or off, speech enhancement off or on (at the level `speech on` means). For the
+/// widget's buttons. Not undoable, and refused in plain words when the room has no TV input.
+pub fn toggle(sp: &dyn Speaker, store: &dyn Store, setting: Setting) -> R<String> {
+    let st = sp.read()?;
+    if let Some(why) = st.missing(setting) {
+        return Err(why.into());
+    }
+    let next = match st.value(setting) {
+        Some(Value::On(on)) => Value::On(!on),
+        Some(Value::Speech(s)) => Value::Speech(if s == Speech::Off { Speech::High } else { Speech::Off }),
+        _ => return Err(msg!("control-cant-toggle", name = setting.name()).into()),
+    };
+    change(sp, store, setting, next, false)
 }
 
 /// The same, from words a person typed: `sub 4`, `night on`.
@@ -145,6 +160,46 @@ mod tests {
     use crate::app::coded::code_of;
     use crate::app::fakes::{FakeSpeaker, MemStore};
     use crate::domain::{Capabilities, Speech};
+
+    #[test]
+    fn toggle_flips_night_sound_and_speech_enhancement_both_ways_and_keeps_no_undo_step() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        assert!(!sp.state().night);
+        toggle(&sp, &store, Setting::Night).unwrap();
+        assert!(sp.state().night);
+        toggle(&sp, &store, Setting::Night).unwrap();
+        assert!(!sp.state().night);
+        assert_eq!(sp.state().speech, Speech::Off);
+        toggle(&sp, &store, Setting::Speech).unwrap();
+        assert_eq!(sp.state().speech, Speech::High, "the level `speech on` means");
+        sp.edit(|s| s.speech = Speech::Low);
+        toggle(&sp, &store, Setting::Speech).unwrap();
+        assert_eq!(sp.state().speech, Speech::Off, "any level counts as on");
+        assert_eq!(code_of(&*undo(&sp, &store).unwrap_err()), Code::NothingToUndo);
+    }
+
+    #[test]
+    fn toggle_refuses_a_room_without_a_tv_input_and_a_setting_that_is_no_switch() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.caps = Capabilities { tv: false, ..s.caps });
+        let e = toggle(&sp, &store, Setting::Night).unwrap_err().to_string();
+        assert!(!e.is_empty());
+        assert!(!sp.state().night, "nothing was written");
+        assert_eq!(sp.writes().iter().filter(|w| **w == Setting::Speech).count(), 0);
+        assert!(toggle(&sp, &store, Setting::Speech).is_err());
+        sp.edit(|s| s.caps = Capabilities { tv: true, ..s.caps });
+        let e = toggle(&sp, &store, Setting::Bass).unwrap_err().to_string();
+        assert!(e.contains("no on and off switch"), "{e}");
+    }
+
+    #[test]
+    fn toggle_says_so_when_the_speaker_cannot_be_read() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.fail_reads(true);
+        assert!(toggle(&sp, &store, Setting::Night).is_err());
+        sp.fail_reads(false);
+        assert!(!sp.state().night);
+    }
 
     #[test]
     fn a_change_is_undoable_and_undo_puts_everything_back() {

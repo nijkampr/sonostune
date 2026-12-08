@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.IBinder;
@@ -21,6 +22,9 @@ import java.util.concurrent.Executors;
  */
 public class PlayerService extends Service {
     static final String EXTRA_ADDRESS = "address";
+    /** The widget's buttons (#40): one command for the favourite room, in {@link #EXTRA_COMMAND}. */
+    static final String ACTION_FAVOURITE = "nl.itsrene.tune.FAVOURITE";
+    static final String EXTRA_COMMAND = "command";
     private static final String ACTION_PAUSE = "nl.itsrene.tune.PAUSE";
     private static final String ACTION_REFRESH = "nl.itsrene.tune.REFRESH";
     private static final String ACTION_STOP = "nl.itsrene.tune.STOP";
@@ -32,6 +36,8 @@ public class PlayerService extends Service {
     /** Guards `destroyed` and the notification, so nothing is posted after the service is gone. */
     private final Object lock = new Object();
     private boolean destroyed;
+    /** What the notification shows now, so a widget tap that starts the service for a moment can post it again. */
+    private NowStatus last = new NowStatus("", "sonostune", "Asking the speaker...", false, false);
     /**
      * The speaker's address. It comes only from the start intent (the window passes it, and the notification's
      * buttons carry it back), and is kept here in memory only. This process never reads or writes the saved
@@ -49,6 +55,9 @@ public class PlayerService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
+        if (ACTION_FAVOURITE.equals(action)) {
+            return favourite(intent.getStringExtra(EXTRA_COMMAND), startId);
+        }
         String given = intent == null ? null : intent.getStringExtra(EXTRA_ADDRESS);
         // only an address on the home network is used
         String valid = LocalAddress.clean(given);
@@ -75,6 +84,31 @@ public class PlayerService extends Service {
         return START_NOT_STICKY;
     }
 
+    /**
+     * A tap on the widget: press one button for the favourite room and draw the widget again. Android wants the notification
+     * within seconds of the start, so it is posted first. When the notification was not already running (the window did not start
+     * this service), the service ends when the tap is done.
+     */
+    private int favourite(String command, int startId) {
+        final boolean onlyForTheTap = address.isEmpty();
+        ServiceCompat.startForeground(this, NOTIFICATION, build(last), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        final Context app = getApplicationContext();
+        final String word = command == null ? "now" : command;
+        worker.execute(() -> {
+            try {
+                FavouriteWidget.show(app, Favourite.act(app, word));
+            } catch (Throwable t) {
+                // a panic in the Rust library arrives here as an exception: say so, and keep the app alive
+                FavouriteWidget.show(app, FavouriteStatus.unreadable());
+            } finally {
+                if (onlyForTheTap) {
+                    stopSelf(startId);
+                }
+            }
+        });
+        return START_NOT_STICKY;
+    }
+
     private void work(String address, boolean pause) {
         if (address.isEmpty()) {
             show(NowStatus.noAddress());
@@ -94,6 +128,7 @@ public class PlayerService extends Service {
     private void show(NowStatus status) {
         synchronized (lock) {
             if (!destroyed) {
+                last = status;
                 notifications.notify(NOTIFICATION, build(status));
             }
         }

@@ -1,0 +1,36 @@
+package nl.itsrene.tune;
+
+import android.content.Context;
+
+import java.io.File;
+
+/**
+ * The widget's and the tile's way into the Rust library: one command for the favourite room, which is the room last used
+ * (the one the window kept in the settings folder). Reads only: this process never saves the speaker. Every call talks to
+ * the network, so never call these on the main thread.
+ */
+final class Favourite {
+    private Favourite() {}
+
+    /**
+     * The settings folder. The window sets it in android_main to the same place (the app's files folder, then "sonostune"),
+     * but this process never runs that, so it is passed on every call.
+     */
+    static String folder(Context context) {
+        return new File(context.getFilesDir(), "sonostune").getPath();
+    }
+
+    /** What the favourite room plays now; the night sound and speech switches too when it plays the TV. */
+    static FavouriteStatus refresh(Context context) {
+        String folder = folder(context);
+        String now = Bridge.favourite(folder, "now");
+        String status = FavouriteStatus.wantsSound(now) ? Bridge.favourite(folder, "status") : null;
+        return FavouriteStatus.from(now, status);
+    }
+
+    /** Press a button (toggle, louder, quieter, night, speech), then read the state again. */
+    static FavouriteStatus act(Context context, String command) {
+        String done = Bridge.favourite(folder(context), command);
+        return refresh(context).after(done);
+    }
+}

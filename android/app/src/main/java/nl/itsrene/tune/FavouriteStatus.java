@@ -1,0 +1,119 @@
+package nl.itsrene.tune;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * What the home screen widget and the quick settings tile show for the favourite room, made from the library's JSON
+ * (the answers of `now --json`, `status --json` and a change). Every word on screen that is not a fixed label comes
+ * from the library. No Android classes in here, so a plain JVM test can run it.
+ */
+final class FavouriteStatus {
+    static final int TILE_UNAVAILABLE = 0;
+    static final int TILE_INACTIVE = 1;
+    static final int TILE_ACTIVE = 2;
+
+    /** The room's name, or "" when the answer has none. */
+    final String room;
+    /** The first line: the track, or the room when the speaker gave no track. */
+    final String title;
+    /** The second line: the artist and the state, or what the last tap did, or what to do after a problem. */
+    final String text;
+    /** The state could not be read: no room, no answer, or an answer that is not ours. */
+    final boolean failed;
+    /** The room is playing right now. */
+    final boolean playing;
+    /** The play and pause button makes sense: the source has one (the TV input and a line in have none). */
+    final boolean showToggle;
+    /** The room plays the TV, so night sound and speech enhancement are shown. */
+    final boolean showSound;
+    final boolean night;
+    final boolean speech;
+
+    FavouriteStatus(String room, String title, String text, boolean failed, boolean playing, boolean showToggle, boolean showSound, boolean night, boolean speech) {
+        this.room = room;
+        this.title = title;
+        this.text = text;
+        this.failed = failed;
+        this.playing = playing;
+        this.showToggle = showToggle;
+        this.showSound = showSound;
+        this.night = night;
+        this.speech = speech;
+    }
+
+    /** The answer could not be read, or the call failed unexpectedly. */
+    static FavouriteStatus unreadable() {
+        return problem(NowStatus.unreadable());
+    }
+
+    private static FavouriteStatus problem(NowStatus n) {
+        return new FavouriteStatus("", n.title, n.text, true, false, false, false, false, false);
+    }
+
+    /** Whether the answer of `now` says the room plays the TV, which is when the switches are read too (`status`). */
+    static boolean wantsSound(String nowJson) {
+        JSONObject o = parse(nowJson);
+        return o != null && o.optJSONObject("error") == null && "tv".equals(o.optString("source", ""));
+    }
+
+    /** The state from the answer of `now`, and of `status` when it was asked (null when not, or when it failed). */
+    static FavouriteStatus from(String nowJson, String statusJson) {
+        NowStatus now = NowStatus.fromJson(nowJson);
+        JSONObject o = parse(nowJson);
+        if (now.failed || o == null) {
+            return now.failed ? problem(now) : unreadable();
+        }
+        String source = o.optString("source", "");
+        boolean playing = "playing".equals(o.optString("state", ""));
+        // a source with a play and pause button: music from a queue, Spotify, radio, a file or a web address
+        boolean music = "queue".equals(source) || "spotify".equals(source) || "radio".equals(source) || "file".equals(source) || "stream".equals(source);
+        boolean showToggle = now.canPause || (!playing && music);
+        JSONObject st = "tv".equals(source) ? parse(statusJson) : null;
+        boolean showSound = st != null && st.optJSONObject("error") == null && !st.isNull("night_sound") && !st.isNull("speech_enhancement");
+        boolean night = showSound && st.optBoolean("night_sound", false);
+        boolean speech = showSound && !"off".equals(st.optString("speech_enhancement", "off"));
+        return new FavouriteStatus(now.room, now.title, now.text, false, playing, showToggle, showSound, night, speech);
+    }
+
+    /**
+     * The same state after a tap, with what the tap said: the line under the title says what it did, or, when the library
+     * answered with an error, what went wrong and what to do. The state itself is the fresh one, so a refused tap changes no button.
+     */
+    FavouriteStatus after(String changeJson) {
+        JSONObject o = parse(changeJson);
+        if (o == null) {
+            return withText(NowStatus.unreadable().text);
+        }
+        JSONObject error = o.optJSONObject("error");
+        if (error != null) {
+            NowStatus n = NowStatus.fromJson(changeJson);
+            return withText(n.title + " " + n.text);
+        }
+        String said = NowStatus.fromJson(changeJson).title;
+        return o.optBoolean("ok", false) ? withText(said) : this;
+    }
+
+    private FavouriteStatus withText(String text) {
+        return new FavouriteStatus(room, title, text, failed, playing, showToggle, showSound, night, speech);
+    }
+
+    /** What the tile shows: off when the room is not playing, on when it is, greyed out when there is nothing to press. */
+    int tileState() {
+        if (failed || !showToggle) {
+            return TILE_UNAVAILABLE;
+        }
+        return playing ? TILE_ACTIVE : TILE_INACTIVE;
+    }
+
+    private static JSONObject parse(String json) {
+        if (json == null) {
+            return null;
+        }
+        try {
+            return new JSONObject(json);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+}

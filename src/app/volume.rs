@@ -126,6 +126,25 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
     Ok(msg!("volume-group-set", volume = volume, rooms = rooms.as_str()))
 }
 
+/// How far one press of a volume button moves the level, on the 0 to 100 scale.
+pub const STEP: i64 = 2;
+
+/// One press of a volume button: `by` points up (or down when negative) from where the volume is now, for the whole
+/// group when the room plays in one. Stays between 0 and 100. At the top or the bottom nothing is written, and it says so.
+/// Not undoable: a button press is not an edit.
+// TODO(#37, PR #113): once the key limit from fast volume is on main, a step must stop at it too, as the keys do.
+pub fn step(sp: &dyn Speaker, store: &dyn Store, by: i64) -> R<String> {
+    let now = match levels(sp) {
+        Some(l) => l.group,
+        None => sp.read()?.volume,
+    };
+    let to = (now + by).clamp(0, 100);
+    if to == now {
+        return Ok(msg!("volume-step-at-limit", volume = now));
+    }
+    set(sp, store, to, Way::Group, false)
+}
+
 /// Set the volume of one room of the group, from any room of it (the window's slider for each room).
 /// This room's own is the plain change; another room's keeps how loud every room was as this room's undo step.
 pub fn set_room(sp: &dyn Speaker, store: &dyn Store, room: &Player, volume: i64, undoable: bool) -> R<String> {
@@ -211,6 +230,50 @@ mod tests {
 
     fn levels_of(sp: &FakeSpeaker, rooms: &[Player; 3]) -> Vec<i64> {
         rooms.iter().map(|p| sp.volume_of(&p.uuid)).collect()
+    }
+
+    #[test]
+    fn a_step_moves_one_room_up_and_down_and_stops_at_the_ends() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        assert_eq!(sp.state().volume, 12);
+        step(&sp, &store, STEP).unwrap();
+        assert_eq!(sp.state().volume, 12 + STEP);
+        step(&sp, &store, -STEP).unwrap();
+        step(&sp, &store, -STEP).unwrap();
+        assert_eq!(sp.state().volume, 12 - STEP);
+        // the bottom: one short of a full step still goes down to 0, and at 0 nothing is written
+        sp.edit(|s| s.volume = 1);
+        step(&sp, &store, -STEP).unwrap();
+        assert_eq!(sp.state().volume, 0);
+        let writes = sp.writes().iter().filter(|w| **w == Setting::Volume).count();
+        let said = step(&sp, &store, -STEP).unwrap();
+        assert!(said.contains("already 0"), "{said}");
+        assert_eq!(sp.writes().iter().filter(|w| **w == Setting::Volume).count(), writes, "nothing was sent at the bottom");
+        // the top
+        sp.edit(|s| s.volume = 99);
+        step(&sp, &store, STEP).unwrap();
+        assert_eq!(sp.state().volume, 100);
+        let writes = sp.writes().iter().filter(|w| **w == Setting::Volume).count();
+        assert!(step(&sp, &store, STEP).unwrap().contains("already 100"));
+        assert_eq!(sp.writes().iter().filter(|w| **w == Setting::Volume).count(), writes, "nothing was sent at the top");
+    }
+
+    #[test]
+    fn a_step_in_a_group_moves_the_whole_group_and_keeps_the_balance() {
+        let (sp, store, rooms) = trio();
+        step(&sp, &store, 10).unwrap();
+        assert_eq!(sp.group_log(), ["snapshot RINCON_DEN", "set RINCON_DEN 30"], "the group was at 20");
+        assert_eq!(levels_of(&sp, &rooms), [15, 30, 45]);
+    }
+
+    #[test]
+    fn a_step_that_cannot_read_the_volume_changes_nothing_and_leaves_no_undo_step() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.fail_reads(true);
+        assert!(step(&sp, &store, STEP).is_err());
+        sp.fail_reads(false);
+        assert_eq!(sp.state().volume, 12);
+        assert_eq!(code_of(&*control::undo(&sp, &store).unwrap_err()), Code::NothingToUndo);
     }
 
     #[test]

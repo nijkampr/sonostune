@@ -2609,3 +2609,17 @@ window-check-failed = The check did not finish. Choose Back, then try Check my s
 # { $command } is a command to type. Keep it exactly as it is.
 cli-check-tip = Not sure what is wrong? Run { $command } to see what we tried. It makes a report you can copy, with no account details or full addresses in it.
 cli-check-working = Looking at your speakers. This takes a few seconds.
+
+## The phone's widget and quick settings tile (android/src/bridge.rs)
+
+# Said when the widget or the tile is used before a room was ever picked in the app.
+widget-no-speaker = No room picked yet. Open sonostune once and pick a room, then try again.
+
+# The widget sent a command this version doesn't know. A bug, so the advice is to update.
+widget-unknown-command = The widget asked for something sonostune doesn't know. Update sonostune and try again.
+
+# { $volume } is the level, 0 to 100. Said when a volume button is pressed at the top or the bottom.
+volume-step-at-limit = volume is already { $volume }
+
+# { $name } is the name of a setting, for example "volume".
+control-cant-toggle = { $name } has no on and off switch to flip.

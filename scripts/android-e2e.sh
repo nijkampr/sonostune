@@ -176,3 +176,35 @@ cp_logcat logcat-after-return.txt
 grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
 [ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
 echo "PASSED: the app stayed quiet when its window closed and opened again"
+
+# 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
+# folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
+# window writes when a room is picked: address, id and room name, tab separated. Then press the widget's buttons the way
+# the widget does (the player service's FAVOURITE action) and the tile the way the quick settings panel does.
+fake_count() { grep -c -- "$1" "$FAKE_LOG" 2>/dev/null; }
+adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune; printf \"$ADDRESS\tRINCON_FAKE01400\tFake Room\n\" > files/sonostune/speaker'" || fail "could not keep the fake as the room last used"
+widget() { adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.FAVOURITE --es command "$1" || fail "the service did not take the widget's $1"; }
+# the fake is paused since step 4: the widget's play button starts it
+playing=$(fake_count 'TransportState=PLAYING')
+widget toggle
+wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
+fake_said "asked Play" || fail "the fake went to playing without being sent Play"
+widget louder
+wait_for 60 "the widget's Louder reached the fake speaker" fake_said "asked SetVolume"
+widget quieter
+wait_for 60 "the widget's Quieter reached the fake speaker" sh -c "[ \$(grep -c 'asked SetVolume' '$FAKE_LOG') -ge 2 ]"
+echo "ok: the widget's buttons work the fake speaker"
+
+# the tile: the quick settings panel adds it, then a click is the tap. A tile may not start a service, so this is a short background call.
+paused=$(fake_count 'TransportState=PAUSED_PLAYBACK')
+TILE="$PKG/nl.itsrene.tune.FavouriteTile"
+adb shell cmd statusbar add-tile "$TILE" || fail "could not add the tile to the quick settings"
+sleep 3
+adb shell cmd statusbar click-tile "$TILE" || fail "could not tap the tile"
+wait_for 60 "the tile's tap paused the fake speaker" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused ]"
+adb logcat -d -s sonostune > "$OUT/logcat-tile.txt"
+grep 'tile: ' "$OUT/logcat-tile.txt"
+grep -q 'tile: toggle took' "$OUT/logcat-tile.txt" || fail "the tile did not log how long its call took"
+adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on the widget or the tile"
+adb shell cmd statusbar remove-tile "$TILE" > /dev/null 2>&1
+echo "PASSED: the widget's buttons and the tile worked the fake speaker"
