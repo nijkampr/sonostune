@@ -3221,6 +3221,51 @@ atmos-why-not-tv = The speaker is not playing the TV right now, so there is noth
 atmos-why-unknown-format = The TV is sending a format we don't know, so we can't say why there is no Atmos.
 window-hud-why = what to check
 
+## Volume ceiling (src/app/ceiling.rs)
+
+# { $raw } is what the person typed.
+ceiling-bad = '{ $raw }' is not a volume ceiling. Type a number from 1 to 100, or off to take the ceiling away.
+# { $room } is a room name. { $level } is the ceiling. { $command } is a command to type: keep it exactly as it is.
+ceiling-set = The volume in { $room } will not stay above { $level }. This only works while sonostune is running: leave the window open, or run { $command } and leave it running.
+# { $volume } is the volume now. { $level } is the ceiling.
+ceiling-set-above = It is at { $volume } now and comes down to { $level } as soon as sonostune is looking.
+# { $room } is a room name.
+ceiling-off = The ceiling for { $room } is off. The speaker is left as it is.
+ceiling-none-here = { $room } had no ceiling, so nothing changed.
+# { $command } is a command to type: keep it exactly as it is.
+ceiling-none-set = No room has a ceiling. To set one, type { $command }.
+# One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.
+ceiling-item = { $room } at { $level }
+# { $list } is the rooms with their ceilings. { $command } is a command to type: keep it exactly as it is.
+ceiling-list = Ceilings: { $list }. They only work while sonostune is running: leave the window open, or run { $command } and leave it running.
+# { $room } is a room name.
+ceiling-room-missing = Can't find { $room } on the network, so its ceiling is not kept for now. Check that the speaker is on.
+ceiling-cant-see-rooms = Can't see the other rooms, so their ceilings are not kept for now. Check that the speakers are on and on the same network.
+# { $room } is a room name. { $why } is the reason from the speaker.
+ceiling-cant-check = Couldn't keep the ceiling for { $room } ({ $why }). It is tried again in a moment.
+# { $room } is a room name. { $level } is its ceiling.
+ceiling-not-taken = { $room } did not come down to { $level }. It is tried again in a moment. If it keeps happening, check the volume limit in the Sonos app.
+# { $room } is a room name. { $from } is how loud it was, { $to } is what it was turned down to.
+ceiling-pulled = Turned { $room } down from { $from } to { $to }, its ceiling.
+# { $word } is the word that starts the part of a rule, keep it exactly as it is.
+rule-ceiling-value = { $word } needs a volume from 1 to 100, for example { $word } 30.
+# { $level } is the highest volume the rule allows.
+rule-action-ceiling = keep the volume at { $level } or lower
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-ceilings-cant-read = can't read { $file } ({ $why }). The volume ceilings are not kept until it can be read. Delete that file, then set the ceilings again.
+# { $room } is a room name. { $ceiling } is its ceiling. { $volume } is the volume a measurement needs. { $command } is a command to type: keep it exactly as it is.
+measure-over-ceiling = The ceiling for { $room } is { $ceiling }, and a measurement needs { $volume }. Nothing was played. To measure anyway, run { $command }, measure, then set the ceiling again.
+
+# Shown when "sonostune ceiling watch" starts, after the list of ceilings.
+cli-ceiling-intro = Each time a room is turned down it is printed here. Ctrl-C stops it. Stopping changes nothing on the speaker.
+# Shown when "sonostune ceiling watch" is run before any ceiling is set. { $command } is a command to type: keep it exactly as it is.
+cli-ceiling-none-run = No room has a ceiling yet, so there is nothing to keep. Set one first, for example { $command }.
+# Shown when Ctrl-C is pressed during "sonostune ceiling watch".
+cli-ceiling-stopping = stopping
+
+# Window: the switch for a room's volume ceiling, and its hover help.
+window-ceiling = volume ceiling
+window-ceiling-tip = The volume in this room is turned down when it goes above this level, whoever raised it. It only works while sonostune is open or running. Off means no ceiling, and turning it off changes nothing on the speaker.
 ## Back up the whole system and put it back (src/app/backup.rs)
 ## { $command } is a command to type. Keep it exactly as it is.
 
@@ -3430,6 +3475,18 @@ window-demo-no-music = Favourites and music servers are not in the demo. Your ow
 
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
+
+# { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
+ceiling-set-window = The volume in { $room } will not stay above { $level } while this window is open.
+# { $file } is a path. { $number } is a line number in it.
+store-ceilings-bad-line = Line { $number } of { $file } isn't a ceiling. It should be a volume from 1 to 100, the room's id and its name. Fix that line, or delete the file and set the ceilings again.
+# { $why } is the reason the ceilings could not be read, with what to do.
+auto-volume-kept = The volume stays as it is, because the volume ceilings can't be read. { $why }
+# { $room } is a room name.
+cli-ceiling-already-running = Another sonostune is already looking after { $room }, and it keeps the ceilings too. Close it, then try again.
+
+# { $asked } is the volume that was asked for. { $level } is the volume the alarm got. { $room } is a room name.
+alarm-volume-capped = The alarm was asked for volume { $asked }, but { $room } has a volume ceiling of { $level }, so it rings at { $level }.
 
 ## The picture of a measurement
 
