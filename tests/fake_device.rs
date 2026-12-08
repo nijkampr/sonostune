@@ -498,6 +498,10 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             }
             String::new()
         }
+        "DelegateGroupCoordinationTo" => {
+            s.insert("body:DelegateGroupCoordinationTo".into(), body.to_string());
+            String::new()
+        }
         "BecomeCoordinatorOfStandaloneGroup" => {
             s.insert("body:BecomeCoordinatorOfStandaloneGroup".into(), body.to_string());
             if let Some(after) = s.remove("after:leave") {
@@ -1361,6 +1365,20 @@ fn leaving_sends_become_coordinator_and_reads_the_new_layout() {
     assert_eq!(sonostune::app::grouping::ungroup(&sp).unwrap(), "Fake Room now plays on its own.");
     assert!(f.get("body:BecomeCoordinatorOfStandaloneGroup").contains("<InstanceID>0</InstanceID>"));
     assert!(sp.read().unwrap().grouped_with.is_empty(), "the cached layout was dropped");
+}
+
+#[test]
+fn handing_over_the_lead_asks_the_leader_and_leaves_it_out_of_the_group() {
+    use sonostune::app::ports::Speaker;
+    let f = Fake::start();
+    let sp = f.speaker();
+    let me = sp.player().clone();
+    sp.hand_over(&me, "RINCON_A&B<c>").unwrap();
+    let body = f.get("body:DelegateGroupCoordinationTo");
+    assert!(body.contains("<NewCoordinator>RINCON_A&amp;B&lt;c&gt;</NewCoordinator>"), "{body}");
+    assert!(body.contains("<RejoinGroup>0</RejoinGroup>"), "the old leader leaves: {body}");
+    f.set("fail:DelegateGroupCoordinationTo", "1");
+    assert!(sp.hand_over(&me, "RINCON_K").is_err());
 }
 
 #[test]

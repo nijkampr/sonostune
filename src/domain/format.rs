@@ -17,6 +17,16 @@ pub enum Family {
     Other,
 }
 
+/// What a rule can tell apart in the sound the TV sends. A format we don't know, or no sound, is none of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Atmos,
+    /// Five channels or more, without Atmos.
+    Surround,
+    /// Two channels, whatever the codec.
+    Stereo,
+}
+
 impl AudioFormat {
     pub fn code(self) -> i64 {
         self.0
@@ -52,6 +62,18 @@ impl AudioFormat {
         matches!(self.0, 84934721)
     }
 
+    /// For the rules that follow the format. Each code is listed on purpose: a number we don't know matches no rule
+    /// (a rule that was in charge lets go of it after the 90 seconds of grace). 84934658 is "Multichannel PCM 5.1"
+    /// in the speaker's own table (`format-multichannel-pcm`), so it counts as surround.
+    pub fn layout(self) -> Option<Layout> {
+        match self.0 {
+            59 | 61 | 63 => Some(Layout::Atmos),
+            2 | 7 | 33554434 | 33554490 => Some(Layout::Stereo),
+            18 | 84934658 | 84934713 | 84934714 | 84934716 | 84934721 | 118489146 => Some(Layout::Surround),
+            _ => None,
+        }
+    }
+
     pub fn family(self) -> Family {
         match self.0 {
             59 | 61 | 63 => Family::Atmos,
@@ -78,6 +100,9 @@ mod tests {
         assert!(AudioFormat(59).name().to_lowercase().contains("atmos"));
         assert!(!AudioFormat(123_456).name().is_empty());
         assert!(AudioFormat(84934721).is_dts());
+        for (code, layout) in [(59, Some(Layout::Atmos)), (63, Some(Layout::Atmos)), (2, Some(Layout::Stereo)), (33554490, Some(Layout::Stereo)), (18, Some(Layout::Surround)), (84934714, Some(Layout::Surround)), (84934658, Some(Layout::Surround)), (0, None), (22, None), (123_456, None)] {
+            assert_eq!(AudioFormat(code).layout(), layout, "code {code}");
+        }
         for not in [84934713, 84934714, 59, 0, 123_456, 84934722] {
             assert!(!AudioFormat(not).is_dts(), "code {not}");
         }
