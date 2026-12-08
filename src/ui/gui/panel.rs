@@ -1932,10 +1932,10 @@ impl Session {
             result = Some(auto::remove(&self.auto_store, &n));
         }
         // only what this speaker has: no TV choice without a TV input, no line-in without one
-        let options: Vec<Trigger> = [Trigger::Tv, Trigger::Music, Trigger::LineIn, Trigger::Any]
+        let options: Vec<Trigger> = [Trigger::Tv, Trigger::Atmos, Trigger::Surround, Trigger::Stereo, Trigger::Music, Trigger::LineIn, Trigger::Any]
             .into_iter()
             .filter(|t| match t {
-                Trigger::Tv => caps.tv,
+                Trigger::Tv | Trigger::Atmos | Trigger::Surround | Trigger::Stereo => caps.tv,
                 Trigger::LineIn => caps.line_in,
                 _ => true,
             })
@@ -1962,7 +1962,7 @@ impl Session {
         ui.horizontal_wrapped(|ui| {
             for (what, label) in [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))] {
                 // a TV can't join a group without losing its sound
-                if what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
+                if what == AutoWhat::Join && self.auto_trigger.is_tv() {
                     continue;
                 }
                 if toggle(ui, &label, self.auto_what == what).clicked() {
@@ -1974,7 +1974,7 @@ impl Session {
                 }
             }
         });
-        if self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
+        if self.auto_what == AutoWhat::Join && self.auto_trigger.is_tv() {
             self.auto_what = AutoWhat::Profile;
         }
         if self.auto_what == AutoWhat::Profile {
@@ -2317,6 +2317,9 @@ fn trigger_label(t: Trigger) -> String {
         Trigger::Tv => msg!("window-trigger-tv"),
         Trigger::Music => msg!("window-trigger-music"),
         Trigger::LineIn => msg!("window-trigger-line-in"),
+        Trigger::Atmos => msg!("window-trigger-atmos"),
+        Trigger::Surround => msg!("window-trigger-surround"),
+        Trigger::Stereo => msg!("window-trigger-stereo"),
         Trigger::Any => msg!("window-trigger-any"),
     }
 }

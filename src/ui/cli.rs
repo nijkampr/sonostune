@@ -75,7 +75,7 @@ pub struct Cli {
 enum AutoCmd {
     /// Add a rule, for example: auto add tv 22:00-07:00 Late
     Add {
-        /// tv, music, line-in or any; an optional time window like 22:00-07:00; then a profile, +join ROOM, +lead ROOM, ROOM, and/or +light on|off (status light) and +lock on|off (button lock); a tv rule can end with +regroup
+        /// tv, atmos, surround, stereo (what the TV sends), music, line-in or any; an optional time window like 22:00-07:00; then a profile, +join ROOM, +lead ROOM, ROOM, and/or +light on|off (status light) and +lock on|off (button lock); a tv rule can end with +regroup
         #[arg(required = true, num_args = 1.., value_name = "WHEN [HH:MM-HH:MM] PROFILE")]
         rule: Vec<String>,
     },
