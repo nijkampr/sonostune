@@ -88,9 +88,53 @@ pub fn list_and(items: &[String]) -> String {
     }
 }
 
+/// Marks that end a sentence and are followed by a space before the next one: full stop, ! and ?, the Devanagari
+/// danda, the Arabic question mark, the Ethiopic full stop and the ellipsis. `sentence` and the JSON split of
+/// message and advice read this one list.
+pub const SPACED_ENDS: [char; 7] = ['.', '!', '?', '\u{0964}', '\u{061F}', '\u{1362}', '\u{2026}'];
+
+/// Marks that end a sentence where they stand, because the language writes no space after them: the ideographic
+/// full stop and the full-width ! and ?.
+pub const UNSPACED_ENDS: [char; 3] = ['\u{3002}', '\u{FF01}', '\u{FF1F}'];
+
+/// Does this mark end a sentence?
+pub fn ends_sentence(c: char) -> bool {
+    SPACED_ENDS.contains(&c) || UNSPACED_ENDS.contains(&c)
+}
+
+/// A reason that is put in front of more words: itself a whole sentence, so it ends in a sentence mark
+/// (`ends_sentence`) and the next sentence can follow it after a space.
+pub fn sentence(text: &str) -> String {
+    let text = text.trim_end();
+    if text.ends_with(ends_sentence) {
+        text.to_string()
+    } else {
+        format!("{text}.")
+    }
+}
+
+/// Items as a spoken choice: "a", "a or b", "a, b or c". Both joins are messages, so a language can change them.
+pub fn list_or(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => msg!("list-or-two", first = first.as_str(), second = second.as_str()),
+        [rest @ .., last] => msg!("list-or-last", rest = list_comma(rest), last = last.as_str()),
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn a_reason_that_already_ends_in_a_sentence_mark_gets_no_full_stop() {
+        for done in ["Wait.", "Wait!", "Wait?", "Wait\u{2026}", "\u{0930}\u{0941}\u{0915}\u{094B}\u{0964}", "\u{4E0D}\u{884C}\u{3002}", "\u{0644}\u{0645}\u{061F}", "Wait.  "] {
+            assert_eq!(sentence(done), done.trim_end(), "{done}");
+        }
+        assert_eq!(sentence("Wait"), "Wait.");
+        assert!(SPACED_ENDS.iter().chain(UNSPACED_ENDS.iter()).all(|&c| ends_sentence(c)) && !ends_sentence(','));
+    }
     use i18n_embed::AssetsMultiplexor;
     use std::cell::RefCell;
 

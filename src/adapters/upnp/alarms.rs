@@ -9,12 +9,13 @@ use crate::app::alarms::{cant_change, cant_list};
 use crate::app::ports::{AlarmClock, SaidNo, Speaker};
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::Player;
+use crate::i18n::msg;
 use crate::R;
 
 /// The alarms in a ListAlarms reply. The list is XML inside the reply's text,
 /// so it is unescaped once to read it and each field's text once more.
 pub fn parse_list(reply: &str) -> R<AlarmList> {
-    let list = tag(reply, "CurrentAlarmList").ok_or("no <CurrentAlarmList> in the ListAlarms reply")?;
+    let list = tag(reply, "CurrentAlarmList").ok_or_else(|| msg!("upnp-reply-missing", tag = "CurrentAlarmList", action = "ListAlarms"))?;
     let mut out = AlarmList::default();
     for el in alarm_elements(&list) {
         match el.and_then(alarm_of) {

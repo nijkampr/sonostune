@@ -21,18 +21,19 @@ use crate::domain::{Family, Setting, State, Trueplay, Value};
 use crate::i18n::{list_and, msg};
 use crate::R;
 
-pub const MIC_BLOCKED: &str = "We heard only silence from the microphone, so it is probably blocked. \
-On a Mac: System Settings > Privacy & Security > Microphone, then switch on sonostune (or the terminal app \
-you started it from). On Windows: Settings > Privacy & security > Microphone, then allow desktop apps. \
-Then try again.";
+pub fn mic_blocked() -> String {
+    msg!("measure-mic-blocked")
+}
 
 /// The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
-const SHORT_QUIET: &str = "The microphone stopped listening before the quiet part was done, so the result would be meaningless. \
-Check that the microphone is still connected, then try again.";
+fn short_quiet() -> String {
+    msg!("measure-short-quiet")
+}
 
 /// A pass the microphone barely heard: the noise stopped, or the mic did.
-const TOO_QUIET: &str = "The microphone barely heard the test noise in one of the passes, so the result would \
-be meaningless. Check that the speaker is playing and the microphone is not covered, then try again.";
+fn too_quiet() -> String {
+    msg!("measure-too-quiet")
+}
 
 /// The room is grouped and the person didn't say it may leave its group (or it joined one since we looked).
 #[derive(Debug)]
@@ -159,7 +160,7 @@ pub fn measure(
         Ok(mates) => Some(regroup::remember(sp, &mates)?),
         Err(e) => {
             // the sentence for the person stays plain; the cause goes to the log
-            log(&format!("couldn't ask which rooms {room} is grouped with: {e}"));
+            log(&msg!("measure-log-cant-ask-group", room = room.as_str(), why = e.to_string()));
             return Err(msg!("measure-cant-check-group", room = room.as_str()).into());
         }
     };
@@ -192,7 +193,7 @@ pub fn measure(
     // Out of the group first, so the noise plays in this room only. Whatever goes wrong from here on,
     // the group is put back after everything else, so the volume and Trueplay go back on the right player.
     if let Some(l) = &layout {
-        log(&format!("taking {room} out of its group for the measurement"));
+        log(&msg!("measure-log-leaving-group", room = room.as_str()));
         let left = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| regroup::take_out(sp)))
             .unwrap_or_else(|_| Err(msg!("measure-internal-group").into()));
         if let Err(e) = left {
@@ -233,30 +234,30 @@ pub fn measure(
     // read it back rather than trust the write
     let now = sp.media().map(|x| x.uri).unwrap_or_default();
     let stuck = ours.as_deref().is_some_and(|o| now.starts_with(o));
-    let fix = "switch it back in the Sonos app";
-    let label = clean_text(&source_label(&target.uri));
+        let label = clean_text(&source_label(&target.uri));
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
     let source = if let Err(e) = set {
         // the cause is for the log; the person gets plain words
         problems.push(msg!("measure-not-back-source", label = label.as_str()));
-        format!("NOT restored ({e}): {fix}")
+        msg!("measure-source-not-restored", why = e.to_string())
     } else if stuck {
         problems.push(msg!("measure-still-noise", label = label.as_str()));
-        format!("NOT restored (still on {}): {fix}", clean_text(&source_label(&now)))
+        msg!("measure-source-still", label = clean_text(&source_label(&now)))
     } else if now.is_empty() {
-        format!("{label} (unverified: couldn't read it back)")
+        msg!("measure-source-unverified", label = label.as_str())
     } else {
         label.clone()
     };
     let after = sp.read().ok();
-    let mut check = |name: &str, want: String, got: Option<String>, differs: &dyn Fn(&str, &str) -> String| match got {
-        Some(g) if g == want => format!("{name} {want}"),
+    // `what` is the key of the measure-item messages: trueplay or volume
+    let mut check = |what: &str, want: String, got: Option<String>, differs: &dyn Fn(&str, &str) -> String| match got {
+        Some(g) if g == want => msg!("measure-item-ok", what = what, value = want),
         Some(g) => {
             problems.push(differs(&g, &want));
-            format!("{name} NOT restored (is {g}, was {want})")
+            msg!("measure-item-not-restored", what = what, got = g, want = want)
         }
-        None => format!("{name} unverified (couldn't read the speaker)"),
+        None => msg!("measure-item-unverified", what = what),
     };
     let tp = check("trueplay", before.trueplay.word().into(), after.as_ref().map(|a| a.trueplay.word().into()), &|got, want| msg!("measure-trueplay-differs", got = got, want = want));
     let vol = check("volume", before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()), &|got, want| msg!("measure-volume-differs", got = got, want = want));
@@ -265,12 +266,11 @@ pub fn measure(
     }
     // the group last: joining takes on what the other room plays, so nothing after it may touch this room
     let group = layout.as_ref().map(|l| put_group_back(sp, l));
-    let group_said = match &group {
-        None => String::new(),
-        Some(Ok(said)) => format!(", {said}"),
-        Some(Err(_)) => ", group NOT restored".to_string(),
-    };
-    log(&format!("put back: {tp}, {vol}, source {source}{group_said}"));
+    match &group {
+        None => log(&msg!("measure-put-back", trueplay = tp, volume = vol, source = source)),
+        Some(Ok(said)) => log(&msg!("measure-put-back-group", trueplay = tp, volume = vol, source = source, group = said.as_str())),
+        Some(Err(_)) => log(&msg!("measure-put-back-group", trueplay = tp, volume = vol, source = source, group = msg!("measure-group-not-restored"))),
+    }
 
     let by_hand = match group {
         Some(Err(by_hand)) => Some(by_hand),
@@ -280,7 +280,7 @@ pub fn measure(
     // and the next start tries again with what still looks like ours.
     if problems.is_empty() && by_hand.is_none() {
         if let Err(e) = notes.clear_note(&uuid) {
-            log(&format!("Couldn't remove the note about this measurement ({e}). It is looked at again at the next start, and finds nothing to put back."));
+            log(&msg!("measure-log-note-stays", why = e.to_string()));
         }
         let mut c = res?;
         c.file = Some(store.save_curve(&c)?);
@@ -302,9 +302,8 @@ pub fn measure(
         }
         // only the group: the sentence stays as it was (what failed, then how to join again)
         Err(e) => {
-            let why = e.to_string();
-            let why = why.trim_end_matches('.');
-            let said = if problems_empty { msg!("measure-only-group", why = why, fixes = fixes) } else { msg!("measure-also-speaker", why = why, fixes = fixes) };
+            let why = crate::i18n::sentence(&e.to_string());
+            let said = if problems_empty { msg!("measure-only-group", why = why.as_str(), fixes = fixes) } else { msg!("measure-also-speaker", why = why.as_str(), fixes = fixes) };
             NotPutBack { said, curve: None }
         }
     }))
@@ -328,9 +327,9 @@ fn nap(secs: f64, cancel: &AtomicBool) {
 pub fn mic_check(mic: &mut dyn Microphone, secs: f64) -> R<String> {
     let x = mic.capture(secs);
     if x.iter().all(|&s| s == 0.0) {
-        return Err(MIC_BLOCKED.into());
+        return Err(mic_blocked().into());
     }
-    Ok(format!("the microphone works: {} at {} Hz, room noise {:.1} dBFS", mic.name(), mic.rate(), rms_db(&x)))
+    Ok(msg!("measure-mic-works", name = mic.name().to_string(), rate = mic.rate().to_string(), db = format!("{:.1}", rms_db(&x))))
 }
 
 fn run(
@@ -350,17 +349,17 @@ fn run(
         }
     };
     let mut mic = open_mic()?;
-    log(&format!("mic: {} @ {} Hz", mic.name(), mic.rate()));
-    log(&format!("listening to the room for {:.0} s (silence)", o.secs));
+    log(&msg!("measure-log-mic", name = mic.name().to_string(), rate = mic.rate().to_string()));
+    log(&msg!("measure-log-silence", secs = format!("{:.0}", o.secs)));
     let floor = mic.capture_or_stop(o.secs, cancel);
     stopped()?;
     if floor.iter().all(|&s| s == 0.0) {
-        return Err(MIC_BLOCKED.into());
+        return Err(mic_blocked().into());
     }
     if (floor.len() as f64) < 0.8 * o.secs * f64::from(mic.rate()) {
-        return Err(SHORT_QUIET.into());
+        return Err(short_quiet().into());
     }
-    log(&format!("room noise {:.1} dBFS", rms_db(&floor)));
+    log(&msg!("measure-log-noise", db = format!("{:.1}", rms_db(&floor))));
     stopped()?;
 
     let vol = measurement_volume(o.vol, before.volume);
@@ -381,19 +380,19 @@ fn run(
         for setting in [true, false] {
             stopped()?;
             sp.write(Setting::Trueplay, Value::On(setting))?;
-            let (n, word) = (i * 2 + if setting { 1 } else { 2 }, if setting { "on" } else { "off" });
-            let pass = format!("pass {n}/{} trueplay {word:<3}", o.pairs * 2);
+            let (n, state) = (i * 2 + if setting { 1 } else { 2 }, if setting { "is-on" } else { "is-off" });
+            let total = o.pairs * 2;
             // said before listening, so the line always matches what the speaker is doing now
-            log(&format!("pass {n}/{} trueplay {word}, listening", o.pairs * 2));
+            log(&msg!("measure-log-pass", n = n.to_string(), total = total.to_string(), state = state));
             nap(o.settle, cancel);
             stopped()?;
             let seg = mic.capture_or_stop(o.secs, cancel);
             stopped()?;
             let short = (seg.len() as f64) < 0.8 * o.secs * f64::from(mic.rate());
             if short || rms_db(&seg) < rms_db(&floor) + 3.0 {
-                return Err(TOO_QUIET.into());
+                return Err(too_quiet().into());
             }
-            log(&format!("{pass}  heard {:.1} dBFS", rms_db(&seg)));
+            log(&msg!("measure-log-heard", n = n.to_string(), total = total.to_string(), state = state, db = format!("{:.1}", rms_db(&seg))));
             if setting {
                 on.push(seg)
             } else {
@@ -491,7 +490,7 @@ mod tests {
         let ok = mic_check(&mut FakeMic::default(), 0.2).unwrap();
         assert!(ok.contains("Fake Mic") && ok.contains("48000 Hz"), "{ok}");
         let blocked = mic_check(&mut FakeMic { silent: true, ..FakeMic::default() }, 0.2).unwrap_err();
-        assert_eq!(blocked.to_string(), MIC_BLOCKED);
+        assert_eq!(blocked.to_string(), mic_blocked());
     }
 
     #[test]
@@ -1122,7 +1121,7 @@ mod tests {
         let uri = sp.media().unwrap().uri;
         let mut half = || -> R<Box<dyn Microphone>> { Ok(Box::new(HalfMic)) };
         let e = measure(&sp, &host, &store, &mut half, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
-        assert_eq!(e, SHORT_QUIET);
+        assert_eq!(e, short_quiet());
         assert!(e.contains("try again"));
         assert_eq!(sp.state().volume, 12, "the volume is where it was");
         assert!(sp.volumes_written().iter().all(|&v| v == 12), "no noise volume was ever set: {:?}", sp.volumes_written());
@@ -1132,7 +1131,7 @@ mod tests {
 
     #[test]
     fn the_messages_for_a_failed_start_say_what_to_do() {
-        for text in [stopped_text().as_str(), SHORT_QUIET, TOO_QUIET, MIC_BLOCKED] {
+        for text in [stopped_text().as_str(), short_quiet().as_str(), too_quiet().as_str(), mic_blocked().as_str()] {
             assert!(text.to_lowercase().contains("again") || text.contains("Measure again"), "{text}");
         }
     }

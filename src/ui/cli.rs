@@ -19,7 +19,8 @@ use crate::app::library::{self as music, Started as MusicStarted, Target};
 use crate::app::ports::Servers;
 use crate::domain::musicserver::{self, Node, Server};
 use crate::app::coded::{code_of, Code, Coded};
-use crate::app::connect::{connect, connect_once, not_found, Connected, NOT_FOUND};
+use crate::app::connect::{connect, connect_once, not_found, Connected};
+use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
 use crate::app::{auto, control, grouping, rooms};
@@ -459,8 +460,9 @@ pub fn main() {
 /// A speaker that was found with its UPnP switch off is the opposite of "none found", so it gets no address tip.
 fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String {
     let mut s = format!("sonostune: {e}");
-    if e.to_string() == NOT_FOUND {
-        s += "\n\nTo use an address: sonostune use 192.168.1.20";
+    // only when we searched and found nothing: not for an address the person typed that nobody answered at
+    if e.downcast_ref::<crate::app::coded::Searched>().is_some() {
+        s += &format!("\n\n{}", msg!("cli-address-tip", command = "sonostune use 192.168.1.20"));
     }
     s
 }
@@ -475,7 +477,7 @@ fn open_window(room: Option<String>) {
 
 #[cfg(not(feature = "gui"))]
 fn open_window(_room: Option<String>) {
-    eprintln!("This copy of sonostune was built without its window. Try `sonostune status`, or `sonostune --help` for every command.");
+    eprintln!("{}", msg!("cli-no-window", command1 = "sonostune status", command2 = "sonostune --help"));
     std::process::exit(2);
 }
 
@@ -520,10 +522,10 @@ fn recover_cmd(room: Option<&str>, forget: bool) -> R<()> {
     }
     let name = clean_text(&sp.player().room);
     match recover(&sp, &store) {
-        Looked::Nothing => println!("Nothing is waiting to be put back for {name}."),
+        Looked::Nothing => println!("{}", msg!("cli-recover-nothing", name = name.as_str())),
         Looked::Stuck(m) => return Err(m.into()),
         Looked::Said(m) => println!("{m}"),
-        Looked::Busy => return Err("Another sonostune is using this room right now. Wait for it to finish or stop it, then try again.".into()),
+        Looked::Busy => return Err(msg!("cli-recover-busy").into()),
         Looked::LockFailed(m) => return Err(m.into()),
     }
     Ok(())
@@ -539,13 +541,12 @@ fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
 fn pick_message(list: &[Player]) -> String {
     // rooms that share a name can only be told apart by address
     let arg = |p: &Player| if matches!(find_room(list, &p.room), Found::Several(_)) { clean_text(&p.address) } else { p.room_arg() };
-    let mut s = String::from("There's more than one room. Pick the one to control (sonostune remembers it):");
+    let mut s = msg!("cli-pick-head");
     for p in list {
         s += &format!("\n  sonostune use {}", arg(p));
     }
-    s += "\nOr add --room to a single command, for example: sonostune --room ";
-    s += &list.first().map(arg).unwrap_or_else(|| "\"Kitchen\"".into());
-    s += " status";
+    let first = list.first().map(arg).unwrap_or_else(|| "\"Kitchen\"".into());
+    s += &format!("\n{}", msg!("cli-pick-tail", command = format!("sonostune --room {first} status")));
     s
 }
 
@@ -567,33 +568,33 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let width = listed.iter().map(|l| l.player.room.chars().count()).max().unwrap_or(4).max(4);
             for l in &listed {
                 let p = &l.player;
-                let marks: Vec<&str> = [(l.pinned, "pinned"), (last.as_deref() == Some(p.uuid.as_str()), "in use")].iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect();
-                let mark = if marks.is_empty() { String::new() } else { format!("  ({})", marks.join(", ")) };
+                let marks: Vec<String> = [(l.pinned, msg!("cli-room-pinned")), (last.as_deref() == Some(p.uuid.as_str()), msg!("cli-room-in-use"))].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
+                let mark = if marks.is_empty() { String::new() } else { format!("  ({})", list_comma(&marks)) };
                 println!("  {:width$}  {}{}", p.room, paint.dim(&p.address), mark);
             }
             if listed.len() > 1 && last.is_none() {
-                println!("\n  pick one with: sonostune use \"{}\"", listed[0].player.room);
+                println!("\n  {}", msg!("cli-rooms-pick", command = format!("sonostune use \"{}\"", listed[0].player.room)));
             }
             if listed.len() > 1 && !unreadable && !listed.iter().any(|l| l.pinned) {
-                println!("  put the rooms you use most at the top with: sonostune pin \"{}\"", listed[0].player.room);
+                println!("  {}", msg!("cli-rooms-pin", command = format!("sonostune pin \"{}\"", listed[0].player.room)));
             }
         }
         Cmd::Pin { room } => println!("{}", rooms::pin(&store, &found_rooms()?, &room)?),
         Cmd::Unpin { room } => println!("{}", rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
-            Connected::Ready(p) => println!("sonostune now controls {} ({})", p.room, p.address),
+            Connected::Ready(p) => println!("{}", msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
         Cmd::Paths => {
             match (store.dir(), store.curves_dir(), store.tuning_dir()) {
                 (Some(dir), Some(curves), Some(tuning)) => {
-                    println!("  settings     {}", dir.display());
-                    println!("  profiles     {}", dir.join("profiles").display());
-                    println!("  measurements {}", curves.display());
-                    println!("  room tuning  {}", tuning.display());
-                    println!("\n  Everything sonostune keeps is in that one folder. Delete it to start over.");
+                    println!("  {}", msg!("cli-paths-settings", path = dir.display().to_string()));
+                    println!("  {}", msg!("cli-paths-profiles", path = dir.join("profiles").display().to_string()));
+                    println!("  {}", msg!("cli-paths-measurements", path = curves.display().to_string()));
+                    println!("  {}", msg!("cli-paths-tuning", path = tuning.display().to_string()));
+                    println!("\n  {}", msg!("cli-paths-footer"));
                 }
-                _ => println!("  There is no settings folder, because sonostune can't find your home folder. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, and it will keep everything there."),
+                _ => println!("  {}", msg!("cli-paths-none", variable = "SONOSTUNE_CONFIG")),
             }
         }
         Cmd::Status => {
@@ -603,11 +604,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         }
         Cmd::Watch { interval } => {
             let sp = speaker(room)?;
-            println!("watching the TV audio format on {}. Ctrl-C stops it.", sp.player().room);
+            println!("{}", msg!("cli-watch-start", room = sp.player().room.as_str()));
             let t0 = Instant::now();
             control::watch(&sp, Duration::from_secs(interval.max(1)), |f| {
                 let s = t0.elapsed().as_secs();
-                println!("  after {}:{:02}:{:02}  {}", s / 3600, s / 60 % 60, s % 60, f.name());
+                println!("  {}", msg!("cli-watch-line", time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), format = f.name()));
             })?;
         }
 
@@ -634,10 +635,10 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Save { name } => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => {
             for (name, saved) in control::profiles(&store) {
-                let about = if saved { "saved by you".to_string() } else { profile::about(&name).unwrap_or_default() };
+                let about = if saved { msg!("cli-profile-saved") } else { profile::about(&name).unwrap_or_default() };
                 println!("  {name:14} {}", paint.dim(&about));
             }
-            println!("\n  apply one with: sonostune profile <name>    save your own: sonostune save <name>");
+            println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
         }
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
@@ -659,7 +660,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!();
             println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
             if let Some(leader) = leader {
-                println!("  plays together with {leader}");
+                println!("  {}", msg!("cli-plays-with", leader = leader.as_str()));
             }
             for (name, val) in now_lines(&n) {
                 println!("  {name:9} {val}");
@@ -677,7 +678,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Group { other_room } => {
             let sp = speaker(room)?;
             let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
-                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+                .map_err(|_| msg!("cli-cant-see-rooms"))?;
             println!("{}", grouping::group(&sp, &rooms, &other_room)?);
         }
         Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
@@ -685,13 +686,13 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Tuning { action } => match action {
             TuningCmd::Save => {
                 let sp = speaker(room)?;
-                println!("Asking {} for its room tuning. Nothing on the speaker is changed.", clean_text(&sp.player().room));
+                println!("{}", msg!("cli-tuning-asking", room = clean_text(&sp.player().room)));
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 let saved = tuning::save(&sp, &UpnpEvents::new(&sp.player().address), &store, now, FIRST_NOTICE)?;
                 for w in &saved.warnings {
                     println!("{w}");
                 }
-                println!("Saved to {}", saved.path.display());
+                println!("{}", msg!("cli-tuning-saved", file = saved.path.display().to_string()));
                 println!("{}", saved.tuning.summary());
             }
             TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
@@ -733,60 +734,59 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Library { server, path, id, play, add, yes } => library_command(room, server, path, id, play, add, yes)?,
         Cmd::Favourites => {
             let sp = speaker(room)?;
-            print!("{}", library_table(&favourites::favourites(&sp)?, "favourite"));
+            print!("{}", library_table(&favourites::favourites(&sp)?, true));
         }
         Cmd::Playlists => {
             let sp = speaker(room)?;
-            print!("{}", library_table(&favourites::playlists(&sp)?, "playlist"));
+            print!("{}", library_table(&favourites::playlists(&sp)?, false));
         }
         Cmd::Play { favourite: Some(q), yes, .. } => play_library(room, true, &q, yes)?,
         Cmd::Play { playlist: Some(q), yes, .. } => play_library(room, false, &q, yes)?,
         Cmd::Play { file, timing, shuffle, queue, add, yes, .. } => {
-            let file = file.ok_or("Say what to play: a file, a folder, a web link, or --favourite or --playlist with a name.")?;
+            let file = file.ok_or_else(|| msg!("cli-say-what-to-play"))?;
             if link::looks_like_link(&file.to_string_lossy()) {
-                let used: Vec<&str> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n).collect();
+                let used: Vec<String> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n.to_string()).collect();
                 if !used.is_empty() {
-                    let (verb, them) = if used.len() == 1 { ("works", "it") } else { ("work", "them") };
-                    return Err(format!("{} only {verb} with files and folders from this computer. Drop {them}, or play a file instead.", used.join(", ")).into());
+                    return Err(msg!("cli-link-only", flags = list_comma(&used), count = (used.len() as i64)).into());
                 }
                 // checked before the speaker is asked anything
                 let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
                 let (sp, lead) = playing_speaker(room)?;
                 web::start(&sp, &ready)?;
-                println!("{}", lead.playing(&ready.title).unwrap_or_else(|| format!("playing {} on {}", ready.title, sp.player().room)));
-                println!("{}", paint.dim("The speaker plays it from the internet, so you can close this window. To stop it: sonostune pause."));
+                println!("{}", lead.playing(&ready.title).unwrap_or_else(|| msg!("cli-playing-on", title = ready.title.as_str(), room = sp.player().room.as_str())));
+                println!("{}", paint.dim(&msg!("cli-web-hint", command = "sonostune pause")));
                 return Ok(());
             }
             if queue || add {
                 if yes && add {
-                    return Err("--add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.".into());
+                    return Err(msg!("cli-add-no-yes").into());
                 }
                 if timing {
-                    return Err("--timing only works with one song played on its own. Drop --timing, or drop --queue and --add.".into());
+                    return Err(msg!("cli-timing-queue").into());
                 }
                 return queue_list(room, &file, shuffle, if add { Mode::Add } else { Mode::Replace }, yes, &paint);
             }
             if yes {
-                return Err("--yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.".into());
+                return Err(msg!("cli-yes-needs").into());
             }
             if is_list(&file) {
                 if timing {
-                    return Err("--timing only works with one song. Drop --timing, or give a single file.".into());
+                    return Err(msg!("cli-timing-one").into());
                 }
                 return play_list(room, &file, shuffle, &paint);
             }
             if shuffle {
-                return Err("--shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.".into());
+                return Err(msg!("cli-shuffle-needs").into());
             }
             let (sp, lead) = playing_speaker(room)?;
             let served = play_file(&sp, &LocalServer, &file)?;
-            println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| format!("playing {} on {}", name_of(&file), sp.player().room)));
-            println!("{}", paint.dim("Keep this window open while it plays. Ctrl-C stops it."));
+            println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| msg!("cli-playing-on", title = name_of(&file), room = sp.player().room.as_str())));
+            println!("{}", paint.dim(&msg!("cli-keep-open")));
             let hint = crate::app::play::firewall_hint(&*served, crate::app::play::FETCH_WAIT);
             if timing {
                 match served.first_fetch_ms() {
-                    0 => println!("the speaker hadn't asked for the file after 6 seconds"),
-                    ms => println!("the speaker started fetching after {ms} ms"),
+                    0 => println!("{}", msg!("cli-timing-never")),
+                    ms => println!("{}", msg!("cli-timing-ms", ms = ms.to_string())),
                 }
             }
             if let Some(h) = hint {
@@ -798,8 +798,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             // only used to pick the right network; nothing is sent
             let toward = speaker(room).map(|s| s.player().address.clone()).unwrap_or_else(|_| "1.1.1.1".into());
             let srv = start_file_server(&file, &toward)?;
-            println!("sharing {} at {}", name_of(&file), srv.url);
-            println!("{}", paint.dim("Anyone on this network can play that address while this runs. Ctrl-C stops it."));
+            println!("{}", msg!("cli-sharing", name = name_of(&file), url = srv.url.as_str()));
+            println!("{}", paint.dim(&msg!("cli-share-warning")));
             hold(&srv);
         }
         Cmd::Say { text } => say(room, &text.join(" "))?,
@@ -818,7 +818,7 @@ fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(P
     match (before, after) {
         (Some(a), Some(b)) => Ok(Some((a, b))),
         (None, None) => Ok(None),
-        _ => Err("Give two files, the one from before and then the one from after, or none to compare the newest two. Example: sonostune compare before.csv after.csv".into()),
+        _ => Err(msg!("cli-compare-two", example = "sonostune compare before.csv after.csv").into()),
     }
 }
 
@@ -864,13 +864,13 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
     std::panic::set_hook(Box::new(|_| {
         say_line(&json::error(
             Code::Bug,
-            "sonostune stopped because of a bug.",
-            "Run the command again without --json to see more, and report it at https://github.com/nijkampr/sonostune/issues if it keeps happening.",
+            &msg!("cli-bug"),
+            &msg!("cli-bug-advice", url = "https://github.com/nijkampr/sonostune/issues"),
         ));
         std::process::exit(1);
     }));
     let out = match cmd {
-        None => Err(json::error(Code::Usage, "--json needs a command.", "Say what to show, for example: sonostune --json status")),
+        None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
             Some(name) => Err(json::not_for_json(name)),
             None => json_answer(cmd, room).map_err(|e| json::error_from(code_of(&*e), &e.to_string())),
@@ -916,7 +916,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Pin { room } => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
         Cmd::Unpin { room } => json::ok(&rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
-            Connected::Ready(p) => json::ok(&format!("sonostune now controls {} ({})", p.room, p.address)),
+            Connected::Ready(p) => json::ok(&msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
         Cmd::Status => {
@@ -970,7 +970,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Group { other_room } => {
             let sp = speaker(room)?;
             let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
-                .map_err(|_| "Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.")?;
+                .map_err(|_| msg!("cli-cant-see-rooms"))?;
             json::ok(&grouping::group(&sp, &rooms, &other_room)?)
         }
         Cmd::Ungroup => json::ok(&grouping::ungroup(&speaker(room)?)?),
@@ -990,7 +990,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
                 let caps = list_caps(room, &store);
                 json::auto_rules(&file, caps.as_ref())
             }
-            None => return Err("--json doesn't work with auto on its own".into()),
+            None => return Err(msg!("cli-json-not-auto").into()),
         },
         Cmd::Alarm { action } => {
             let sp = speaker(room)?;
@@ -1007,8 +1007,8 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         }
 
         Cmd::Queue { action: None | Some(QueueCmd::List) } => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
-        Cmd::Queue { .. } => return Err("--json doesn't work with that command".into()),
-        Cmd::Library { play: true, .. } | Cmd::Library { add: true, .. } => return Err("--json doesn't work with that command".into()),
+        Cmd::Queue { .. } => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Library { play: true, .. } | Cmd::Library { add: true, .. } => return Err(msg!("cli-json-not-that").into()),
         Cmd::Library { server: None, .. } => json::music_servers(&music::servers(&UpnpServers)?),
         Cmd::Library { server: Some(q), path, id, .. } => {
             let list = music::servers(&UpnpServers)?;
@@ -1020,11 +1020,11 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
-        Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err("--json doesn't work with that command".into()),
+        Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
-        Cmd::Measure { .. } => return Err("--json doesn't work with that command".into()),
+        Cmd::Measure { .. } => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
-        Cmd::Spectrum { .. } => return Err("--json doesn't work with that command".into()),
+        Cmd::Spectrum { .. } => return Err(msg!("cli-json-not-that").into()),
     })
 }
 
@@ -1041,7 +1041,7 @@ fn servers_table(list: &[Server]) -> String {
     for (i, s) in list.iter().enumerate() {
         out += &format!("  {:>n_w$}  {:name_w$}  {}\n", i + 1, clean_text(&s.name), s.address);
     }
-    out += &format!("\n  Look inside one with its number or its name: sonostune library 1  or  sonostune library {}\n", quoted(&clean_text(&list[0].name)));
+    out += &format!("\n  {}\n", msg!("cli-servers-hint", one = "sonostune library 1", two = format!("sonostune library {}", quoted(&clean_text(&list[0].name)))));
     out
 }
 
@@ -1053,38 +1053,38 @@ fn music_table(server: &Server, path: &str, view: &music::View) -> String {
         music::View::Song(t) => {
             let len = t.duration.map(|d| format!("  {}", musicserver::length(d))).unwrap_or_default();
             let by = if t.artist.is_empty() { String::new() } else { format!("  {}", t.artist) };
-            out += &format!("  song  {}{by}{len}\n\n  Play it with: sonostune library {name} {} --play\n  Or put it at the end of the queue: use --add instead of --play.\n", t.title, quoted(path));
+            out += &format!("  {}\n\n  {}\n  {}\n", msg!("cli-music-song", details = format!("{}{by}{len}", t.title)), msg!("cli-music-play-it", command = format!("sonostune library {name} {} --play", quoted(path))), msg!("cli-music-or-add"));
             return out;
         }
         music::View::Folder { title, children, .. } => (title, children),
     };
     if children.nodes.is_empty() {
-        out += &format!("  {} is empty.\n", clean_text(title));
+        out += &format!("  {}\n", msg!("cli-music-empty", title = clean_text(title)));
     }
     let n_w = children.nodes.len().to_string().len();
-    let kind_w = children.nodes.iter().map(|n| n.label().len()).max().unwrap_or(4);
+    let kind_w = children.nodes.iter().map(|n| n.shown().chars().count()).max().unwrap_or(4);
     let title_w = children.nodes.iter().map(|n| clean_text(n.title()).chars().count()).max().unwrap_or(5).min(48);
     for (i, n) in children.nodes.iter().enumerate() {
         let extra = match n {
             Node::Track(t) => [Some(t.artist.clone()).filter(|a| !a.is_empty()), t.duration.map(musicserver::length)].into_iter().flatten().collect::<Vec<_>>().join("  "),
-            Node::Folder(f) => f.count.map(|c| format!("{c} {}", if c == 1 { "item" } else { "items" })).unwrap_or_default(),
+            Node::Folder(f) => f.count.map(|c| msg!("cli-items-count", count = (c as i64))).unwrap_or_default(),
         };
-        out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}  {extra}\n", i + 1, n.label(), clean_text(n.title()));
+        out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}  {extra}\n", i + 1, n.shown(), clean_text(n.title()));
     }
     if children.truncated {
-        out += &format!("\n  Showing the first {} of {}.\n", children.nodes.len(), children.total);
+        out += &format!("\n  {}\n", msg!("cli-music-truncated", shown = (children.nodes.len() as i64), total = (children.total as i64)));
     }
     if children.elsewhere > 0 {
         out += &format!("\n  {}\n", musicserver::elsewhere_note(children.elsewhere, server));
     }
     if children.skipped > 0 {
-        out += &format!("\n  Left out: {} {} that aren't songs (video or pictures).\n", children.skipped, if children.skipped == 1 { "thing" } else { "things" });
+        out += &format!("\n  {}\n", msg!("cli-music-skipped", count = (children.skipped as i64)));
     }
     if !children.nodes.is_empty() {
         let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };
-        out += &format!("\n  Open one with its number or its name: sonostune library {name} {}\n", quoted(&at(1)));
+        out += &format!("\n  {}\n", msg!("cli-music-open", command = format!("sonostune library {name} {}", quoted(&at(1)))));
         if !path.trim_matches('/').is_empty() {
-            out += &format!("  Play all of this: sonostune library {name} {} --play  (or --add to put it at the end of the queue)\n", quoted(path.trim_matches('/')));
+            out += &format!("  {}\n", msg!("cli-music-play-all", command = format!("sonostune library {name} {} --play", quoted(path.trim_matches('/')))));
         }
     }
     out
@@ -1107,7 +1107,7 @@ fn library_command(room: Option<&str>, server: Option<String>, path: Option<Stri
     let target = match (&id, &path) {
         (Some(id), _) => Target::Folder { id: id.clone(), title: id.clone() },
         (None, Some(p)) if !p.trim().trim_matches('/').is_empty() => music::resolve(&*ms, p)?,
-        _ => return Err("Say what to play: a path inside the server, like Music/Beatles/1, or --id with a folder's id. Run sonostune library to look around.".into()),
+        _ => return Err(msg!("cli-library-say-what", command = "sonostune library").into()),
     };
     let what = music::prepare(&*ms, target)?;
     let mode = if play { Mode::Replace } else { Mode::Add };
@@ -1126,7 +1126,7 @@ fn library_command(room: Option<&str>, server: Option<String>, path: Option<Stri
             }
             match music::start(&sp, &what, mode, true)? {
                 MusicStarted::Done(d) => d,
-                MusicStarted::Replaces(_) => return Err("The queue changed while we asked. Run the command again.".into()),
+                MusicStarted::Replaces(_) => return Err(msg!("cli-queue-changed-asking").into()),
             }
         }
     };
@@ -1134,32 +1134,35 @@ fn library_command(room: Option<&str>, server: Option<String>, path: Option<Stri
         (true, Some(group)) => println!("{group}"),
         _ => println!("{}", done.words()),
     }
-    println!("The speaker fetches the songs from {} itself, so you can close sonostune now.", clean_text(&done.from));
+    println!("{}", msg!("cli-fetches", server = clean_text(&done.from)));
     Ok(())
 }
 
 /// The numbered list of favourites or playlists, with a hint on how to play one.
-fn library_table(list: &[Entry], noun: &str) -> String {
+fn library_table(list: &[Entry], favourites: bool) -> String {
+    // the words to type, never translated
+    let noun = if favourites { "favourite" } else { "playlist" };
     if list.is_empty() {
-        return format!("No Sonos {noun}s yet. Add one in the Sonos app, then run sonostune {noun}s again.\n");
+        let command = format!("sonostune {noun}s");
+        return format!("{}\n", if favourites { msg!("cli-no-favourites", command = command) } else { msg!("cli-no-playlists", command = command) });
     }
     let n_w = list.len().to_string().len();
-    let kind_w = list.iter().map(|e| e.kind.label().len()).max().unwrap_or(5);
+    let kind_w = list.iter().map(|e| e.kind.shown().chars().count()).max().unwrap_or(5);
     let title_w = list.iter().map(|e| e.title.chars().count()).max().unwrap_or(5).min(48);
     let mut out = String::new();
     for (i, e) in list.iter().enumerate() {
         let from = if e.service.is_empty() { String::new() } else { format!("  {}", e.service) };
-        out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}{from}\n", i + 1, e.kind.label(), clean_text(&e.title));
+        out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}{from}\n", i + 1, e.kind.shown(), clean_text(&e.title));
     }
     let first = &list[0];
     let name = if first.title.contains(' ') { format!("\"{}\"", first.title) } else { first.title.clone() };
-    out += &format!("\n  Play one with its number or its name: sonostune play --{noun} 1  or  sonostune play --{noun} {name}\n");
+    out += &format!("\n  {}\n", msg!("cli-entries-hint", one = format!("sonostune play --{noun} 1"), two = format!("sonostune play --{noun} {name}")));
     out
 }
 
 /// The answer to "no" to the replace question.
 fn nothing_changed() {
-    println!("Nothing changed.");
+    println!("{}", msg!("cli-nothing-changed"));
 }
 
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
@@ -1180,7 +1183,7 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
         }
         favourites::start(&sp, entry, true)?;
     }
-    println!("{}", lead.playing(&entry.title).unwrap_or_else(|| format!("playing {} on {}", clean_text(&entry.title), sp.player().room)));
+    println!("{}", lead.playing(&entry.title).unwrap_or_else(|| msg!("cli-playing-on", title = clean_text(&entry.title), room = sp.player().room.as_str())));
     Ok(())
 }
 
@@ -1188,24 +1191,25 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
 fn alarm_table(l: &alarms::Listing) -> String {
     let mut out = String::new();
     if l.rows.is_empty() {
-        out += "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n";
+        out += &format!("{}\n{}\n", msg!("cli-alarms-none"), msg!("cli-alarms-add", command = "sonostune alarm add 07:30 --days weekdays"));
     }
     let id_w = l.rows.iter().map(|r| r.alarm.id.chars().count()).max().unwrap_or(1);
     let time_w = l.rows.iter().map(|r| r.alarm.time_words().chars().count()).max().unwrap_or(5);
     let days_w = l.rows.iter().map(|r| r.alarm.days().words().chars().count()).max().unwrap_or(4);
+    let (on, off) = (msg!("cli-alarm-on"), msg!("cli-alarm-off"));
+    let state_w = on.chars().count().max(off.chars().count());
     for r in &l.rows {
         let a = &r.alarm;
-        let volume = a.volume_percent().map(|v| format!(", volume {v}")).unwrap_or_default();
-        let room = r.room.as_ref().map(|n| format!("   in {n}")).unwrap_or_default();
-        let state = if a.enabled { "on " } else { "off" };
-        out += &format!("  {:>id_w$}  {state}  {:time_w$}  {:days_w$}  {}{volume}{room}\n", a.id, a.time_words(), a.days().words(), a.plays());
+        let volume = a.volume_percent().map(|v| msg!("cli-alarm-volume", volume = v.to_string())).unwrap_or_default();
+        let room = r.room.as_ref().map(|n| format!("   {}", msg!("cli-alarm-in", room = n.as_str()))).unwrap_or_default();
+        let state = if a.enabled { &on } else { &off };
+        out += &format!("  {:>id_w$}  {state:state_w$}  {:time_w$}  {:days_w$}  {}{volume}{room}\n", a.id, a.time_words(), a.days().words(), a.plays());
     }
     if l.unreadable > 0 {
-        let (n, them) = if l.unreadable == 1 { ("1 alarm", "it") } else { (&*format!("{} alarms", l.unreadable), "them") };
-        out += &format!("\n  {n} couldn't be read here. Use the Sonos app to see {them}.\n");
+        out += &format!("\n  {}\n", msg!("cli-alarms-unreadable", count = (l.unreadable as i64)));
     }
     if !l.rows.is_empty() {
-        out += "\n  Times are the speaker's own clock. Change one with: sonostune alarm on|off|remove <number>\n";
+        out += &format!("\n  {}\n", msg!("cli-alarms-footer", command = "sonostune alarm on|off|remove <number>"));
     }
     out
 }
@@ -1234,7 +1238,7 @@ fn queue_plan(action: QueueCmd) -> R<QueuePlan> {
         QueueCmd::Save { name, yes } => {
             let name = clean_text(&name.join(" "));
             if name.is_empty() {
-                return Err("Give the playlist a name, like: sonostune queue save \"Friday night\"".into());
+                return Err(msg!("cli-queue-name", example = "sonostune queue save \"Friday night\"").into());
             }
             QueuePlan::Save { name, yes }
         }
@@ -1304,7 +1308,7 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
         QueuePlan::Clear { yes } => {
             let e = queue_edit::emptying(&sp)?;
             if e.tracks == 0 {
-                println!("The queue in {} is already empty.", e.room);
+                println!("{}", msg!("cli-queue-already-empty", room = e.room.as_str()));
             } else if yes || ask(&e.question())? {
                 println!("{}", queue_edit::clear(&sp, &e.room)?);
             } else {
@@ -1317,16 +1321,16 @@ fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
 
 /// The question was answered with no.
 fn declined() {
-    println!("Nothing changed.");
+    println!("{}", msg!("cli-nothing-changed"));
 }
 
 /// The queue as lines of text: the number, a marker on the track that plays, the track and its length.
 fn queue_table(s: &Snapshot) -> String {
     if s.tracks.is_empty() {
-        return format!("The queue in {} is empty.\nPut songs in it with: sonostune play <folder> --queue\n", s.room);
+        return format!("{}\n{}\n", msg!("cli-queue-is-empty", room = s.room.as_str()), msg!("cli-queue-put-songs", command = "sonostune play <folder> --queue"));
     }
     let w = s.tracks.len().to_string().len();
-    let mut out = format!("  Queue in {}: {}\n\n", s.room, pq::tracks(s.tracks.len()));
+    let mut out = format!("  {}\n\n", msg!("cli-queue-head", room = s.room.as_str(), tracks = pq::tracks(s.tracks.len())));
     for (i, t) in s.tracks.iter().enumerate() {
         let mark = if s.current == Some(i + 1) { '>' } else { ' ' };
         let len = pq::length(t);
@@ -1334,18 +1338,18 @@ fn queue_table(s: &Snapshot) -> String {
         out += &format!("{mark} {:>w$}  {}{len}\n", i + 1, pq::label(t));
     }
     if s.current.is_some() {
-        out += "\n  > is playing.";
+        out += &format!("\n  {}", msg!("cli-queue-marker"));
     }
-    out += "\n  Change it with: sonostune queue play <number>, remove <number or 3-5>, move <number> to <place>, clear, save <name>\n";
+    out += &format!("\n  {}\n", msg!("cli-queue-change", command = "sonostune queue play <number>, remove <number or 3-5>, move <number> to <place>, clear, save <name>"));
     out
 }
 
 /// The time `seek` was given, or a sentence on what to type instead.
 fn seek_time(text: &str) -> R<Duration> {
     if text.trim_start().starts_with('-') {
-        return Err("Use a time from the start of the track, like 1:23.".into());
+        return Err(msg!("cli-seek-negative").into());
     }
-    parse_clock(text).ok_or_else(|| format!("Couldn't read \"{text}\" as a time. Use seconds (83) or minutes and seconds (1:23).").into())
+    parse_clock(text).ok_or_else(|| msg!("cli-seek-unreadable", text = text).into())
 }
 
 /// How our own file server's addresses start, as this speaker sees them.
@@ -1370,27 +1374,37 @@ fn open(p: Player) -> Box<dyn Speaker> {
 }
 
 /// What `sonostune now` prints: only what the speaker said and the source allows.
-fn now_lines(n: &NowPlaying) -> Vec<(&'static str, String)> {
-    let mut out = vec![("source", n.source.explained())];
+fn now_lines(n: &NowPlaying) -> Vec<(String, String)> {
+    let label = |name: &str| msg!("cli-label", name = name);
+    let mut out = vec![(label("source"), n.source.explained())];
     for (name, v) in [("title", &n.title), ("artist", &n.artist), ("album", &n.album)] {
         if !v.is_empty() {
-            out.push((name, v.clone()));
+            out.push((label(name), v.clone()));
         }
     }
     match (n.position, n.duration) {
-        (Some(p), Some(d)) => out.push(("time", format!("{} / {}", clock(p), clock(d)))),
-        (Some(p), None) if !p.is_zero() => out.push(("time", clock(p))),
+        (Some(p), Some(d)) => out.push((label("time"), format!("{} / {}", clock(p), clock(d)))),
+        (Some(p), None) if !p.is_zero() => out.push((label("time"), clock(p))),
         _ => {}
     }
-    out.push(("state", n.state.word().to_string()));
+    out.push((label("state"), msg!("cli-play-state", state = n.state.word())));
     let c = n.controls;
     let buttons: Vec<&str> =
         [(c.pause, "pause"), (c.next, "next"), (c.previous, "previous"), (c.seek, "seek")].into_iter().filter(|b| b.0).map(|b| b.1).collect();
-    out.push(("controls", if buttons.is_empty() { "none for this source".into() } else { buttons.join(", ") }));
+    out.push((label("controls"), if buttons.is_empty() { msg!("cli-no-controls") } else { buttons.join(", ") }));
     if let Some(art) = &n.art {
-        out.push(("art", art.clone()));
+        out.push((label("art"), art.clone()));
     }
     out
+}
+
+/// What `get` prints. The fixed key and value, not the words of the language: scripts read this line.
+fn get_line(st: &crate::domain::State, s: Setting) -> String {
+    if let Some(why) = st.missing(s) { return why; }
+    match st.value(s) {
+        Some(v) => msg!("cli-get-value", setting = s.key(), value = v.text()),
+        None => msg!("cli-get-unknown", setting = s.key()),
+    }
 }
 
 /// Show a setting, or change it.
@@ -1398,24 +1412,17 @@ fn setting(room: Option<&str>, store: &FileStore, s: Setting, value: Option<Stri
     let sp = speaker(room)?;
     let Some(raw) = value else {
         let st = sp.read()?;
-        if let Some(why) = st.missing(s) {
-            println!("{why}");
-        } else {
-            match st.value(s) {
-                Some(v) => println!("{} is {}", s.name(), v.text()),
-                None => println!("{}: the speaker doesn't say", s.name()),
-            }
-        }
+        println!("{}", get_line(&st, s));
         return Ok(());
     };
     let msg = control::change(&sp, store, s, s.parse(&raw)?, true)?;
-    println!("{msg}   (sonostune undo puts it back)");
+    println!("{}", msg!("cli-undo-hint", said = msg, command = "sonostune undo"));
     Ok(())
 }
 
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
-    let msg = control::apply_profile(&speaker(room)?, store, name)?;
-    println!("{msg}   (sonostune undo puts it back)");
+    let said = control::apply_profile(&speaker(room)?, store, name)?;
+    println!("{}", msg!("cli-undo-hint", said = said, command = "sonostune undo"));
     Ok(())
 }
 
@@ -1439,14 +1446,14 @@ fn list_caps(room: Option<&str>, store: &FileStore) -> Option<crate::domain::Cap
 fn auto_list(room: Option<&str>, store: &FileStore) -> R<()> {
     let file = store.load_auto()?;
     if file.rules.is_empty() && file.unread.is_empty() {
-        println!("No rules yet. Add one, for example: sonostune auto add tv 22:00-07:00 Late");
+        println!("{}", msg!("cli-auto-none", command = "sonostune auto add tv 22:00-07:00 Late"));
         return Ok(());
     }
     let caps = list_caps(room, store);
     for line in auto::list(&file, caps.as_ref()) {
         println!("  {line}");
     }
-    println!("\n  The first rule that fits wins. Run sonostune auto to use them. Remove one with sonostune auto remove <number>.");
+    println!("\n  {}", msg!("cli-auto-list-footer", run = "sonostune auto", remove = "sonostune auto remove <number>"));
     Ok(())
 }
 
@@ -1475,7 +1482,7 @@ fn stop_signal(stop: &AtomicBool, presses: &std::sync::atomic::AtomicU8) -> Sign
 fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let file = store.load_auto()?;
     if file.rules.is_empty() {
-        return Err("There are no rules yet. Add one first, for example: sonostune auto add tv 22:00-07:00 Late".into());
+        return Err(msg!("cli-auto-none-run", command = "sonostune auto add tv 22:00-07:00 Late").into());
     }
     let sp = speaker(room)?;
     // one loop per room on this computer: held until the sound is back
@@ -1490,20 +1497,20 @@ fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     let presses = std::sync::atomic::AtomicU8::new(0);
     // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): all of them end it the same way
     if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
-        Signal::Stopping => eprintln!("\nstopping and putting the sound back, one moment"),
-        Signal::Waiting => eprintln!("\nstill putting the sound back. Press Ctrl-C once more to quit without that."),
+        Signal::Stopping => eprintln!("\n{}", msg!("cli-auto-stopping")),
+        Signal::Waiting => eprintln!("\n{}", msg!("cli-auto-waiting")),
         Signal::Quit => {
-            eprintln!("\nquitting without putting the sound back");
+            eprintln!("\n{}", msg!("cli-auto-quitting"));
             std::process::exit(130);
         }
     }) {
-        return Err(format!("Couldn't set up Ctrl-C, so automatic profiles couldn't promise to put the sound back, and didn't start ({e}). Try again, or use the window.").into());
+        return Err(msg!("cli-auto-no-ctrlc", why = e.to_string()).into());
     }
-    println!("Automatic profiles for {}. The rules, first to last:", clean_text(&sp.player().room));
+    println!("{}", msg!("cli-auto-header", room = clean_text(&sp.player().room)));
     for line in auto::list(&file, caps.as_ref()) {
         println!("  {line}");
     }
-    println!("Each switch is printed here. Ctrl-C stops it and puts the sound back as it was before the first switch.\n");
+    println!("{}\n", msg!("cli-auto-intro"));
     let wall = LocalWall::new();
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
     let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None };
@@ -1525,13 +1532,17 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
     let found = playlist::load(path, seed)?;
     let (sp, lead) = playing_speaker(room)?;
     let shown = name_of(path);
-    println!("{} to play{}{}", plural(found.tracks.len(), "track"), at(&sp, lead.playing(&shown)), if shuffle { " (shuffled)" } else { "" });
+    let count = found.tracks.len() as i64;
+    let head = match lead.playing(&shown) {
+        Some(together) => msg!("cli-list-to-play-group", count = count, together = together),
+        None => msg!("cli-list-to-play", count = count, room = sp.player().room.as_str()),
+    };
+    println!("{head}{}", if shuffle { format!(" {}", msg!("cli-shuffled")) } else { String::new() });
     if let Some(left) = found.left_out() {
         println!("{left}");
     }
     let (mut list, first) = ListPlayer::start(&sp, &LocalServer, found.tracks, Instant::now())?;
-    let help = "Type n and Enter for the next track, p for the previous one, q to stop. Ctrl-C stops it too. Keep this window open while it plays.";
-    println!("{}", paint.dim(help));
+    println!("{}", paint.dim(&msg!("cli-list-help")));
     let (tx, keys) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -1565,7 +1576,7 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
             Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
             Some(k) if k.is_empty() => Step::Same,
             Some(_) => {
-                println!("{}", paint.dim("Type n for the next track, p for the previous one, q to stop."));
+                println!("{}", paint.dim(&msg!("cli-list-help-short")));
                 Step::Same
             }
         };
@@ -1573,7 +1584,9 @@ fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &Paint) -> R
 }
 
 /// What to say when a question needs a yes and nobody is at the keyboard.
-const NEEDS_YES: &str = "This needs a yes, and there is no one here to ask. Add --yes (or -y). sonostune doesn't read answers from a pipe.";
+fn needs_yes() -> String {
+    msg!("cli-needs-yes")
+}
 
 /// Ask a yes or no question on the terminal. Anything but yes is a no. With no terminal (a script, a
 /// pipe, cron) it is an error instead, so a script never reads "nothing changed" as success.
@@ -1583,7 +1596,7 @@ fn ask(question: &str) -> R<bool> {
 
 fn ask_from(question: &str, terminal: bool, input: &mut dyn std::io::BufRead) -> R<bool> {
     if !terminal {
-        return Err(Coded::boxed(Code::NeedsYes, NEEDS_YES));
+        return Err(Coded::boxed(Code::NeedsYes, needs_yes()));
     }
     print!("{question} ");
     let _ = std::io::stdout().flush();
@@ -1603,7 +1616,7 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
         playlist::load(path, seed)?
     };
     let (sp, lead) = playing_speaker(room)?;
-    println!("{} for the queue in {}{}", plural(found.tracks.len(), "track"), sp.player().room, if shuffle { " (shuffled)" } else { "" });
+    println!("{}{}", msg!("cli-queue-to-load", count = (found.tracks.len() as i64), room = sp.player().room.as_str()), if shuffle { format!(" {}", msg!("cli-shuffled")) } else { String::new() });
     if let Some(line) = lead.queue().or_else(|| lead.playing(&name_of(path))) {
         println!("{line}");
     }
@@ -1618,7 +1631,7 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
     }
     let mut list = queue::load(&sp, &LocalServer, &FileTags, &found.tracks, mode)?;
     println!("{}", list.started());
-    println!("{}", paint.dim(queue::KEEP_OPEN));
+    println!("{}", paint.dim(&queue::keep_open()));
     let (tx, keys) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -1642,7 +1655,7 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
             Some(k) if k == "q" || k == "quit" => list.quit(&sp)?,
             Some(k) if k.is_empty() => QStep::Same,
             Some(_) => {
-                println!("{}", paint.dim("Type q and Enter to stop sharing your songs. Skip tracks in the Sonos app."));
+                println!("{}", paint.dim(&msg!("cli-queue-help")));
                 QStep::Same
             }
         };
@@ -1655,18 +1668,6 @@ fn queue_list(room: Option<&str>, path: &Path, shuffle: bool, mode: Mode, yes: b
     }
 }
 
-/// " on Kitchen", or when a group plays it, the sentence that names the rooms.
-fn at(sp: &UpnpSpeaker, together: Option<String>) -> String {
-    match together {
-        Some(t) => format!(". {t}"),
-        None => format!(" on {}", sp.player().room),
-    }
-}
-
-fn plural(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
-}
-
 /// Keep serving until Ctrl-C.
 fn hold(_served: &dyn Served) -> ! {
     loop {
@@ -1677,7 +1678,7 @@ fn hold(_served: &dyn Served) -> ! {
 /// Speak with macOS `say`, then put the speaker back on what it was playing.
 fn say(room: Option<&str>, text: &str) -> R<()> {
     if text.trim().is_empty() {
-        return Err("say what? Add some words, for example: sonostune say dinner is ready".into());
+        return Err(msg!("cli-say-what", command = "sonostune say dinner is ready").into());
     }
     let tmp = Scratch::new()?;
     let (txt, aiff) = (tmp.0.join("text.txt"), tmp.0.join("speech.aiff"));
@@ -1685,14 +1686,14 @@ fn say(room: Option<&str>, text: &str) -> R<()> {
     let made = std::process::Command::new("say").arg("-o").arg(&aiff).arg("-f").arg(&txt).status();
     match made {
         Ok(s) if s.success() => {}
-        Ok(_) => return Err("macOS couldn't turn that text into speech".into()),
-        Err(_) => return Err("Saying a message only works on a Mac, because it uses the Mac's built-in voice. To get a spoken message from another computer, record it as an audio file and play that with: sonostune play message.mp3".into()),
+        Ok(_) => return Err(msg!("cli-say-failed").into()),
+        Err(_) => return Err(msg!("cli-say-mac-only", command = "sonostune play message.mp3").into()),
     }
     let (sp, lead) = playing_speaker(room)?;
     let before = sp.media().ok();
     let served = play_file(&sp, &LocalServer, &aiff);
     let result = served.map(|served| {
-        println!("{}", lead.speaking().unwrap_or_else(|| format!("speaking on {}", sp.player().room)));
+        println!("{}", lead.speaking().unwrap_or_else(|| msg!("cli-speaking-on", room = sp.player().room.as_str())));
         let t0 = Instant::now();
         let mut started = false;
         while t0.elapsed() < Duration::from_secs(120) {
@@ -1729,7 +1730,7 @@ impl Scratch {
                 return Ok(Scratch(dir));
             }
         }
-        Err("couldn't make a temporary folder".into())
+        Err(msg!("cli-no-temp-folder").into())
     }
 }
 
@@ -1745,7 +1746,7 @@ fn ask_first(yes: bool, at_keyboard: bool) -> R<()> {
     if yes || at_keyboard {
         return Ok(());
     }
-    Err("Measuring plays loud noise, and nobody is here to say that is fine. Add --yes to say it is, then try again.".into())
+    Err(msg!("cli-ask-first").into())
 }
 
 #[cfg(feature = "measure")]
@@ -1774,13 +1775,13 @@ fn measure_cmd(
     use crate::domain::measurement::{measurement_volume, noise_seconds, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
 
     if mic_test {
-        println!("listening for 3 seconds (nothing plays)");
+        println!("{}", msg!("cli-listening-3"));
         println!("{}", mic_check(&mut CpalMic::open()?, 3.0)?);
         return Ok(());
     }
     if let Some(which) = show {
         let c = if which == "last" {
-            store.curves(1).into_iter().next().ok_or("there are no saved measurements yet")?
+            store.curves(1).into_iter().next().ok_or_else(|| msg!("cli-no-saved-measurements"))?
         } else {
             curve_csv::load(Path::new(&which))?
         };
@@ -1788,10 +1789,10 @@ fn measure_cmd(
         return Ok(());
     }
     if !(MIN_SECS..=MAX_SECS).contains(&secs) {
-        return Err(format!("--secs takes {MIN_SECS:.0} to {MAX_SECS:.0} seconds. Pick a number in that range, then try again.").into());
+        return Err(msg!("cli-bad-secs", min = format!("{MIN_SECS:.0}"), max = format!("{MAX_SECS:.0}")).into());
     }
     if !(MIN_PAIRS..=MAX_PAIRS).contains(&pairs) {
-        return Err(format!("--pairs takes {MIN_PAIRS} to {MAX_PAIRS} (the result needs at least {MIN_PAIRS} to check itself). Pick a number in that range, then try again.").into());
+        return Err(msg!("cli-bad-pairs", min = MIN_PAIRS.to_string(), max = MAX_PAIRS.to_string()).into());
     }
     // the noise is never started for nobody: with no one at a keyboard to say it is fine, the person has to say so up front
     ask_first(yes, std::io::stdin().is_terminal())?;
@@ -1801,27 +1802,18 @@ fn measure_cmd(
     let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
     let st = sp.read()?;
     if let Err(b) = preflight(&st, &sp.player().room, force, ungroup) {
-        let hint = if b.can_force { "\n(to measure anyway, add --force)" } else { "" };
+        let hint = if b.can_force { format!("\n{}", msg!("cli-measure-force")) } else { String::new() };
         return Err(format!("{}{hint}", b.why).into());
     }
     let o = Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() };
     let vol = measurement_volume(volume, st.volume);
-    println!("This listens to the quiet room for {secs:.0} seconds, then plays pink noise (a steady hiss) through");
-    println!(
-        "{} for about {:.0} seconds at volume {vol}, switching Trueplay on and off while this computer's microphone listens.",
-        sp.player().room,
-        noise_seconds(&o)
-    );
+    println!("{}", msg!("cli-measure-intro", secs = format!("{secs:.0}"), room = sp.player().room.as_str(), noise = format!("{:.0}", noise_seconds(&o)), vol = vol.to_string()));
     if ungroup && !st.grouped_with.is_empty() {
-        println!(
-            "{} is grouped with {}. It leaves the group for the measurement and joins back at the end, also if you stop it. If it led the group, the other rooms join it again, but the music they played may not come back.",
-            sp.player().room,
-            crate::app::grouping::names(&st.grouped_with)
-        );
+        println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));
     }
-    println!("Volume, Trueplay and the source are put back at the end. Put the computer where you sit and keep the room quiet.");
+    println!("{}", msg!("cli-measure-restores"));
     if !yes && std::io::stdin().is_terminal() {
-        print!("Press Enter to start, or Ctrl-C to cancel: ");
+        print!("{} ", msg!("cli-measure-enter"));
         let _ = std::io::stdout().flush();
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
@@ -1836,9 +1828,9 @@ fn measure_cmd(
         let how = match crate::app::regroup::remember(&sp, &st.grouped_with) {
             Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
             // we can't say who was with whom, so no command that might be wrong
-            Err(_) => "Use the join menu in the window or sonostune group to put the rooms back together.".to_string(),
+            Err(_) => msg!("cli-measure-join-menu", command = "sonostune group"),
         };
-        format!("\n{room} may still be out of its group. {how}")
+        format!("\n{}", msg!("cli-measure-out-of-group", room = room.as_str(), how = how))
     } else {
         String::new()
     };
@@ -1846,15 +1838,15 @@ fn measure_cmd(
     if let Err(e) = ctrlc::set_handler(move || {
         flag.store(true, Ordering::SeqCst);
         match presses.fetch_add(1, Ordering::SeqCst) {
-            0 => eprintln!("\nstopping and putting your settings back, one moment"),
-            1 => eprintln!("\nstill putting your settings back. Press Ctrl-C once more to quit without that."),
+            0 => eprintln!("\n{}", msg!("cli-measure-stopping")),
+            1 => eprintln!("\n{}", msg!("cli-measure-waiting")),
             _ => {
-                eprintln!("\nquitting without putting the settings back{group_hint}");
+                eprintln!("\n{}{group_hint}", msg!("cli-measure-quitting"));
                 std::process::exit(130);
             }
         }
     }) {
-        return Err(format!("Couldn't set up Ctrl-C, so the measurement couldn't promise to put the speaker back, and didn't start ({e}). Try again, or use the window.").into());
+        return Err(msg!("cli-measure-no-ctrlc", why = e.to_string()).into());
     }
     let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
     let c = match measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}")) {
@@ -1909,18 +1901,15 @@ fn bar(v: i64, lo: i64, hi: i64) -> String {
     (0..width).map(|i| if i == pos { '●' } else { '─' }).collect()
 }
 
-fn on_off(b: bool) -> &'static str {
-    if b {
-        "on"
-    } else {
-        "off"
-    }
+fn on_off(b: bool) -> String {
+    msg!("setting-value", value = if b { "on" } else { "off" })
 }
 
 /// Status lines, hiding what this speaker doesn't have.
-fn status_lines(st: &State) -> Vec<(&'static str, String)> {
+fn status_lines(st: &State) -> Vec<(String, String)> {
+    let label = |name: &str| msg!("cli-label", name = name);
     let mut v = Vec::new();
-    v.push(("volume", format!("{:>3}{}", st.volume, if st.mute { "  (muted)" } else { "" })));
+    v.push((label("volume"), format!("{:>3}{}", st.volume, if st.mute { format!("  {}", msg!("cli-muted")) } else { String::new() })));
     let level = |s: Setting, x: i64| {
         let (lo, hi) = match s.kind() {
             crate::domain::Kind::Level { min, max } => (min, max),
@@ -1929,29 +1918,33 @@ fn status_lines(st: &State) -> Vec<(&'static str, String)> {
         let shown = if x == 0 { "0".to_string() } else { format!("{x:+}") };
         format!("{}  {shown}", bar(x, lo, hi))
     };
-    v.push(("bass", level(Setting::Bass, st.bass)));
-    v.push(("treble", level(Setting::Treble, st.treble)));
+    v.push((label("bass"), level(Setting::Bass, st.bass)));
+    v.push((label("treble"), level(Setting::Treble, st.treble)));
     if st.caps.sub {
-        v.push(("sub", level(Setting::Sub, st.sub)));
+        v.push((label("sub"), level(Setting::Sub, st.sub)));
     }
     if st.caps.surrounds {
-        v.push(("surround", level(Setting::Surround, st.surround)));
+        v.push((label("surround"), level(Setting::Surround, st.surround)));
     }
     if st.caps.height {
-        v.push(("height", level(Setting::Height, st.height)));
+        v.push((label("height"), level(Setting::Height, st.height)));
     }
-    v.push(("loudness", on_off(st.loudness).into()));
+    v.push((label("loudness"), on_off(st.loudness)));
     if st.caps.tv {
-        v.push(("night", on_off(st.night).into()));
-        v.push(("speech", st.speech.word().into()));
+        v.push((label("night"), on_off(st.night)));
+        v.push((label("speech"), crate::domain::Value::Speech(st.speech).shown()));
     }
     if let Some(l) = st.light {
-        v.push(("light", on_off(l).into()));
+        v.push((label("light"), on_off(l)));
     }
     if let Some(l) = st.lock {
-        v.push(("lock", on_off(l).into()));
+        v.push((label("lock"), on_off(l)));
     }
-    v.push(("trueplay", st.trueplay.word().into()));
+    v.push((label("trueplay"), match st.trueplay {
+        crate::domain::Trueplay::On => on_off(true),
+        crate::domain::Trueplay::Off => on_off(false),
+        crate::domain::Trueplay::NotTuned => msg!("cli-not-tuned"),
+    }));
     v
 }
 
@@ -1966,19 +1959,22 @@ fn show_status(p: &Player, st: &State, paint: &Paint) {
             Family::Silent => ("2", "QUIET"),
             Family::Other => ("37", "OTHER"),
         };
-        println!("  {:9} {}  {}", "tv input", paint.c(code, &format!("{label:<6}")), st.format.name());
+        println!("  {:9} {}  {}", msg!("cli-label", name = "tv-input"), paint.c(code, &format!("{label:<6}")), st.format.name());
     }
     for (name, val) in status_lines(st) {
         println!("  {name:9} {val}");
     }
     if !st.transport.is_empty() {
-        let now = if st.now.is_empty() { "nothing" } else { st.now.as_str() };
+        let nothing = msg!("cli-nothing");
+        let now = if st.now.is_empty() { nothing.as_str() } else { st.now.as_str() };
         let how = match st.transport.as_str() {
             "PLAYING" => String::new(),
-            "PAUSED_PLAYBACK" => format!("  {}", paint.dim("(paused)")),
-            other => format!("  {}", paint.dim(&format!("({})", other.to_lowercase().replace('_', " ")))),
+            "PAUSED_PLAYBACK" => format!("  {}", paint.dim(&msg!("cli-transport", state = "paused", raw = ""))),
+            "STOPPED" => format!("  {}", paint.dim(&msg!("cli-transport", state = "stopped", raw = ""))),
+            "TRANSITIONING" => format!("  {}", paint.dim(&msg!("cli-transport", state = "transitioning", raw = ""))),
+            other => format!("  {}", paint.dim(&msg!("cli-transport", state = "other", raw = other.to_lowercase().replace('_', " ")))),
         };
-        println!("  {:9} {now}{how}", "playing");
+        println!("  {:9} {now}{how}", msg!("cli-label", name = "playing"));
     }
     println!();
 }
@@ -1993,24 +1989,24 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     let c = compare_saved(store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?;
     let name = |c: &crate::domain::measurement::Curve| match &c.file {
         Some(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-        None => format!("measurement {}", c.when),
+        None => msg!("cli-compare-unnamed", when = c.when.to_string()),
     };
-    let mut s = format!("\n  {}   {}\n\n", paint.bold("WHAT CHANGED BETWEEN TWO MEASUREMENTS"), paint.dim(&which.describe()));
+    let mut s = format!("\n  {}   {}\n\n", paint.bold(&msg!("cli-compare-title")), paint.dim(&which.describe()));
     for skip in &c.skipped {
         s += &format!("  {skip}\n");
     }
     if !c.skipped.is_empty() {
         s += "\n";
     }
-    s += &format!("  before  {}\n  after   {}\n\n", name(&c.before), name(&c.after));
+    s += &format!("  {}\n  {}\n\n", msg!("cli-compare-before", name = name(&c.before)), msg!("cli-compare-after", name = name(&c.after)));
     s += &format!("  {}\n", c.result.summary());
     let changed: Vec<_> = c.result.bands.iter().filter(|b| b.counts).collect();
     if !changed.is_empty() {
         s += "\n";
         for b in changed {
             let hz = if b.hz >= 1000.0 { format!("{:.1}k", b.hz / 1000.0) } else { format!("{:.0}", b.hz) };
-            let way = if b.diff_db > 0.0 { "louder" } else { "quieter" };
-            s += &format!("  {hz:>6} Hz  {:+5.1} dB  {way}  {}\n", b.diff_db, paint.dim(&format!("(wobble ±{:.1})", b.wobble_db)));
+            let way = if b.diff_db > 0.0 { msg!("cli-compare-louder") } else { msg!("cli-compare-quieter") };
+            s += &format!("  {hz:>6} Hz  {:+5.1} dB  {way}  {}\n", b.diff_db, paint.dim(&msg!("cli-compare-wobble", db = format!("{:.1}", b.wobble_db))));
         }
     }
     s += "\n";
@@ -2018,7 +2014,7 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
         s += &format!("  {note}\n");
     }
     if c.before.vol != c.after.vol {
-        s += &format!("  They were measured at volume {} and {}.\n", c.before.vol, c.after.vol);
+        s += &format!("  {}\n", msg!("cli-compare-volumes", before = c.before.vol.to_string(), after = c.after.vol.to_string()));
     }
     // the long explanation is for when it is needed: something is marked, or something couldn't be judged
     let r = &c.result;
@@ -2027,7 +2023,7 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
             s += &format!("  {}\n", paint.dim(&line));
         }
     } else {
-        s += &format!("  {}\n", paint.dim("Run sonostune compare --explain for what the numbers mean."));
+        s += &format!("  {}\n", paint.dim(&msg!("cli-compare-explain", command = "sonostune compare --explain")));
     }
     s += "\n";
     Ok(s)
@@ -2041,8 +2037,8 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
     println!();
     println!(
         "  {}   {}",
-        paint.bold("WHAT TRUEPLAY CHANGED IN YOUR ROOM"),
-        paint.dim(&format!("cut ◀ │ ▶ boost, up to {scale:.0} dB, ~ means within the measurement's own noise"))
+        paint.bold(&msg!("cli-curve-title")),
+        paint.dim(&msg!("cli-curve-legend", db = format!("{scale:.0}")))
     );
     println!();
     for b in c.bands.iter().step_by(2) {
@@ -2060,20 +2056,16 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
         };
         let ci = if b.ci_db.is_finite() { format!("±{:.1}", b.ci_db) } else { String::new() };
         let mark = if sig { " " } else { "~" };
-        let low = if b.snr_db < 6.0 { format!(" {}", paint.dim("too quiet to tell")) } else { String::new() };
+        let low = if b.snr_db < 6.0 { format!(" {}", paint.dim(&msg!("cli-curve-quiet"))) } else { String::new() };
         println!("  {label:>6} Hz {l}│{r} {mark}{d:+5.1} {}{low}", paint.dim(&format!("{ci:>5}")));
     }
     let sig = c.bands.iter().filter(|b| b.significant(c.offset_db)).count();
     println!();
-    println!(
-        "  {sig} of {} bands changed by more than the measurement's own noise (±{:.1} dB, from playing the same setting twice)",
-        c.bands.len(),
-        c.typical_null_db()
-    );
-    println!("  overall level change {:+.1} dB {}", c.offset_db, paint.dim("(left out of the chart so you see the shape)"));
-    println!("  {} pairs of {:.0} s at volume {}, microphone: {} at {} Hz", c.pairs, c.secs, c.vol, c.mic, c.mic_sr);
+    println!("  {}", msg!("cli-curve-summary", changed = (sig as i64), total = (c.bands.len() as i64), db = format!("{:.1}", c.typical_null_db())));
+    println!("  {} {}", msg!("cli-curve-overall", db = format!("{:+.1}", c.offset_db)), paint.dim(&msg!("cli-curve-overall-note")));
+    println!("  {}", msg!("cli-curve-run", pairs = (c.pairs as i64), secs = format!("{:.0}", c.secs), vol = c.vol.to_string(), mic = c.mic.as_str(), rate = c.mic_sr.to_string()));
     if let Some(p) = &c.file {
-        println!("  {}", paint.dim(&format!("the numbers: {}", p.display())));
+        println!("  {}", paint.dim(&msg!("cli-curve-numbers", file = p.display().to_string())));
     }
 }
 
@@ -2081,6 +2073,17 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
 mod tests {
     use super::*;
     use crate::domain::Capabilities;
+
+    #[test]
+    fn get_prints_the_fixed_key_in_every_language() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::ports::Speaker;
+        let st = FakeSpeaker::new().read().unwrap();
+        let en = get_line(&st, Setting::Volume);
+        assert!(en.starts_with("vol is "), "{en}");
+        let xx = crate::i18n::tests::in_language("xx", || get_line(&st, Setting::Volume));
+        assert!(xx.contains("vol is "), "the key is not translated: {xx}");
+    }
 
     #[cfg(feature = "measure")]
     #[test]
@@ -2182,6 +2185,20 @@ mod tests {
     }
 
     #[test]
+    fn the_address_tip_is_for_a_search_that_found_nothing_only() {
+        use crate::app::fakes::FakeNet;
+        let net = FakeNet::new(vec![]);
+        let store = crate::app::fakes::MemStore::default();
+        let searched = connect(&net, &store, None).unwrap_err();
+        assert_eq!(code_of(&*searched), Code::NoSpeaker);
+        assert!(failure_lines(&*searched).contains("To use an address"), "searched and found nothing");
+        let typed = connect(&net, &store, Some("192.0.2.99")).unwrap_err();
+        assert_eq!(code_of(&*typed), Code::NoSpeaker, "the code for a script is the same");
+        let said = failure_lines(&*typed);
+        assert!(!said.contains("To use an address") && said.contains("192.0.2.99"), "a typed address nobody answered at: {said}");
+    }
+
+    #[test]
     fn y_is_short_for_yes_wherever_yes_exists() {
         let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}"));
         assert!(matches!(parse(&["play", "a", "--queue", "-y"]).command, Some(Cmd::Play { yes: true, .. })));
@@ -2238,10 +2255,10 @@ mod tests {
     #[test]
     fn status_hides_hardware_the_speaker_lacks() {
         let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false, line_in: false }, ..Default::default() };
-        let names: Vec<&str> = status_lines(&st).into_iter().map(|(n, _)| n).collect();
-        assert!(names.contains(&"sub"));
-        assert!(!names.contains(&"surround") && !names.contains(&"height"));
-        assert!(!names.contains(&"night"), "night sound is a TV feature");
+        let names: Vec<String> = status_lines(&st).into_iter().map(|(n, _)| n).collect();
+        assert!(names.iter().any(|n| n == "sub"));
+        assert!(!names.iter().any(|n| n == "surround" || n == "height"));
+        assert!(!names.iter().any(|n| n == "night"), "night sound is a TV feature");
     }
 
     #[cfg(feature = "measure")]
@@ -2392,7 +2409,7 @@ mod tests {
         assert_eq!(get("album"), None, "an album the speaker didn't give is not shown");
         let tv = now_lines(&NowPlaying::default().with_source(Source::Tv));
         assert!(tv.iter().any(|(k, v)| *k == "controls" && v == "none for this source"));
-        assert!(!tv.iter().any(|(k, _)| matches!(*k, "title" | "time" | "art")));
+        assert!(!tv.iter().any(|(k, _)| matches!(k.as_str(), "title" | "time" | "art")));
         let radio = now_lines(&NowPlaying { position: Some(s(720)), ..Default::default() }.with_source(Source::Radio));
         assert!(radio.iter().any(|(k, v)| *k == "time" && v == "12:00"), "radio shows how long you've listened");
         assert!(radio.iter().any(|(k, v)| *k == "controls" && v == "pause"));
@@ -2532,17 +2549,22 @@ mod tests {
     fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
         use crate::domain::library::Kind;
         let e = |title: &str, kind, service: &str| Entry { title: title.into(), kind, service: service.into(), ..Default::default() };
-        let t = library_table(&[e("Radio 2", Kind::Radio, "TuneIn"), e("Today's Top Hits", Kind::Playlist, ""), e("Kind of Blue", Kind::Album, "Spotify")], "favourite");
+        let t = library_table(&[e("Radio 2", Kind::Radio, "TuneIn"), e("Today's Top Hits", Kind::Playlist, ""), e("Kind of Blue", Kind::Album, "Spotify")], true);
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(lines[0], "  1  radio     Radio 2           TuneIn");
         assert_eq!(lines[1], "  2  playlist  Today's Top Hits");
         assert_eq!(lines[2], "  3  album     Kind of Blue      Spotify");
         assert!(t.contains("sonostune play --favourite 1") && t.contains("--favourite \"Radio 2\""), "{t}");
-        let none = library_table(&[], "playlist");
+        let none = library_table(&[], false);
+        let none_fav = library_table(&[], true);
+        assert!(none_fav.contains("favourites yet") && none_fav.contains("sonostune favourites") && !none.contains("favourites"), "{none_fav}");
+        crate::i18n::tests::in_language("xx", || {
+            assert!(library_table(&[], true).starts_with("xx: ") && library_table(&[], false).starts_with("xx: "));
+        });
         assert!(none.contains("Sonos app") && none.contains("sonostune playlists"), "{none}");
         // ten or more: the numbers line up on the right
         let many: Vec<Entry> = (0..10).map(|i| e(&format!("S{i}"), Kind::Radio, "")).collect();
-        let t = library_table(&many, "favourite");
+        let t = library_table(&many, true);
         assert!(t.lines().next().unwrap().starts_with("   1  ") && t.lines().nth(9).unwrap().starts_with("  10  "), "{t}");
     }
 

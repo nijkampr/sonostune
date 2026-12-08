@@ -8,6 +8,8 @@
 # the keys as they are and translate only the text after them. The line with * is the one used when no
 # key fits.
 
+## Putting the speaker back after a run was cut short
+
 # Said first in every message about a speaker that is not back. The window shows it as a problem.
 recover-stuck = xx: The speaker is not back yet.
 
@@ -98,6 +100,8 @@ recover-held-unreadable = xx: It couldn't be read ({ $why }), so we don't know w
 # ------------------------------------------------------------------------------------------------
 
 # --- the start of the window and the screens before the speaker is chosen
+
+## The window
 
 # { $why } is the reason from the computer.
 window-cant-open = xx: couldn't open the window: { $why }
@@ -480,12 +484,16 @@ window-month = { $month ->
    *[other] xx: ?
   }
 
+## Joining lists
+
 # How a list of items is joined. { $head } is the items so far and { $tail } the next one: keep the comma or use your language's separator.
 list-comma = xx: { $head }, { $tail }
 # Two items in a spoken list, for example "Mon and Fri".
 list-and-two = xx: { $first } and { $second }
 # The last item of a spoken list of three or more. { $rest } is the items before it, already joined, for example "Mon, Wed" and { $last } is "Fri".
 list-and-last = xx: { $rest } and { $last }
+
+## Domain texts: alarms, rules, libraries, tracks, profiles, sleep, sources and settings
 
 # Alarms typed on the command line or in the window (src/domain/alarm.rs).
 alarm-volume-zero = xx: An alarm at volume 0 would not make a sound. Use a number from 1 to 100.
@@ -718,6 +726,8 @@ setting-value = { $value ->
    *[off] xx: off
   }
 
+## Use cases: automatic profiles and everyday control
+
 # Automatic profiles, the loop that runs them (src/app/auto.rs).
 auto-unreachable = xx: Couldn't reach the speaker, so automatic profiles are waiting. Check that it is on and on the same Wi-Fi. We keep trying.
 # Said first, then the next message.
@@ -725,7 +735,7 @@ auto-rule-gone = xx: That rule is gone.
 auto-no-rule-fits = xx: No rule fits any more.
 auto-off-now = xx: Automatic profiles are off.
 # { $profile } is the name of a profile. { $why } is the reason.
-auto-cant-switch = xx: Can't switch to '{ $profile }': { $why }. Remove that rule, or save a profile with that name.
+auto-cant-switch = xx: Can't switch to '{ $profile }': { $why } Remove that rule, or save a profile with that name.
 auto-switch-failed = xx: Couldn't switch to '{ $profile }': the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
 auto-switched = xx: Switched to '{ $profile }' by itself: { $because }. Undo puts the sound back.
@@ -794,6 +804,8 @@ control-source-tv = xx: source -> TV
 control-write-failed = xx: { $name }: { $why }
 # { $partly } says what went partly wrong, { $failed } lists the settings that failed and { $then } says what to do.
 control-partly = xx: { $partly }: { $failed }. { $then }
+
+## Domain texts: web links, notes about a run and comparisons
 
 # Web links for radio streams (src/domain/link.rs). http:// and https:// are what to type: keep them. .mp3, .aac and .m3u are file endings: keep them.
 link-empty = xx: Paste a link first. It starts with http:// or https://, for example the stream link of a radio station.
@@ -929,6 +941,8 @@ compare-change-between = { $region ->
        *[quieter] xx: Treble from { $from } to { $to } is { $size } dB quieter
       }
   }
+
+## Use cases: alarms, comparing, groups, rooms, connecting, sleep, playing and the queue
 
 # Alarms (src/app/alarms.rs).
 alarm-cant-list = xx: The speaker couldn't say what alarms it has. Check the Sonos app, then try again.
@@ -1115,6 +1129,8 @@ queue-saved = { $count ->
    *[other] xx: Saved the queue in { $room } ({ $count } tracks) as the Sonos playlist "{ $name }". It shows with the other playlists in the Sonos app.
   }
 
+## Measuring
+
 # Measuring what Trueplay changed (src/app/measure.rs).
 measure-stopped = xx: Stopped before the end, so nothing was saved. Measure again whenever you like.
 # { $min } and { $max } are whole numbers of rounds.
@@ -1147,7 +1163,1313 @@ measure-saved-speaker = xx: The measurement is saved, but the speaker is not bac
 measure-saved-group = xx: The measurement is saved, but the group is not back. { $fixes }
 measure-done-speaker = xx: The measurement is done, but the speaker is not back the way it was. { $fixes }
 measure-done-group = xx: The measurement is done, but the group is not back. { $fixes }
-# { $why } is what went wrong with the measurement.
-measure-also-speaker = xx: { $why }. Also, the speaker is not back the way it was. { $fixes }
-measure-only-group = xx: { $why }. { $fixes }
+# { $why } is a whole sentence saying what went wrong with the measurement.
+measure-also-speaker = xx: { $why } Also, the speaker is not back the way it was. { $fixes }
+measure-only-group = xx: { $why } { $fixes }
 measure-no-start = xx: The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.
+
+## Adapters: files, network, microphone, speaker, music servers and web
+
+store-no-folder = xx: sonostune can't find your home folder, so it has nowhere to keep its settings. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, then try again.
+
+# { $folder } is the path of a folder. { $why } is the reason from the computer.
+store-cant-create-folder = xx: can't create the settings folder { $folder }: { $why }
+
+# { $file } and { $folder } are paths. { $why } is the reason from the computer.
+store-cant-save = xx: can't save { $file }: { $why }. Check that you can write to { $folder } and that the disk isn't full, then try again.
+
+# { $file } is a path. { $why } is the reason from the computer.
+store-undo-unreadable = xx: The saved sound to go back to can't be read ({ $file }: { $why }). Delete that file, then change a setting again to start a new undo step.
+
+store-too-many-tunings = xx: there are too many tuning files from the same second. Wait a moment and try again.
+
+# { $file } is a file name or path. { $why } is the reason from the computer. { $command } is a command to type. Keep it exactly as it is.
+store-tuning-cant-read = xx: can't read { $file }: { $why }. Check the file name ({ $command } shows the folder).
+
+# { $file } is a file name or path. { $size } is a number of bytes. { $command } is a command to type. Keep it exactly as it is.
+store-tuning-too-big = xx: { $file } is too big to be a saved tuning ({ $size } bytes). Pick a file made by { $command }.
+
+# { $file } is a file name or path. { $why } is the reason from the computer. { $command } is a command to type. Keep it exactly as it is.
+store-tuning-cant-read-pick = xx: can't read { $file }: { $why }. Pick a file made by { $command }.
+
+# { $file } is a file name or path. { $why } is a sentence saying what is wrong with the file. { $command } is a command to type. Keep it exactly as it is.
+store-tuning-cant-use = xx: can't use { $file }: { $why } Pick a file made by { $command }.
+
+# { $name } is the name of a profile. { $file } is a path. { $why } is the reason from the computer.
+store-profile-cant-read = xx: can't read the profile '{ $name }' ({ $file }: { $why }). Check that you can read that file, then try again.
+
+# { $file } is a path. { $why } is the reason from the computer.
+store-cant-read-file = xx: can't read { $file }: { $why }. Check that you can read that file, then try again.
+
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-pins-cant-read = xx: can't read { $file } ({ $why }). Pins are skipped for now. Delete that file to pin your rooms again, or fix it: it is a plain text file with one room name per line.
+
+# A short reason, used inside other messages.
+store-reason-too-big = xx: it is too big
+
+# A short reason, used inside other messages. { $size } is a number of bytes.
+store-reason-too-big-size = xx: it is too big ({ $size } bytes)
+
+# A short reason, used inside other messages.
+store-reason-not-text = xx: it is not text
+
+# A short reason, used inside other messages.
+store-reason-other-room = xx: it is for another room
+
+# A short reason, used inside other messages. { $room } is the name of a room.
+store-reason-bad-address = xx: it names a room ({ $room }) at an address that isn't on this network
+
+# { $file } is a path. { $why } is a short reason, for example "it is not text".
+store-note-unusable = xx: the note in { $file } can't be used: { $why }
+
+store-note-too-big = xx: the note about what was changed is too big to keep
+
+# { $file } is a path. { $why } is the reason from the computer.
+store-cant-remove = xx: can't remove { $file }: { $why }
+
+# { $file } is a file name. { $why } is the sentence saying what is wrong with it.
+store-skipped = xx: Skipped { $file }: { $why }
+
+# { $file } is a path. { $command1 } and { $command2 } are commands to type. Keep them exactly as they are.
+csv-not-a-file = xx: { $file } isn't a file. Pick a measurement file ({ $command1 } shows the folder), or measure with: { $command2 }
+
+# { $file } is a path. { $why } is the reason from the computer. { $command } is a command to type. Keep it exactly as it is.
+csv-cant-read = xx: can't read the measurement { $file }: { $why }. Check the file name ({ $command } shows the folder), then try again.
+
+# { $file } is a path. { $mb } is a number of megabytes.
+csv-too-big = xx: { $file } is too big to be a sonostune measurement (over { $mb } MB). Pick another file.
+
+# { $file } is a path. { $command } is a command to type. Keep it exactly as it is.
+csv-not-text = xx: { $file } isn't a sonostune measurement file (it isn't a text file). Pick another file, or measure again with: { $command }
+
+# { $file } is a path. { $line } is a line number. { $command } is a command to type. Keep it exactly as it is.
+csv-not-a-number = xx: { $file } has something that isn't a number in line { $line } (the frequency, which must be above 0, or a level). Pick another file, or measure again with: { $command }
+
+# { $file } is a path. { $hz } is a frequency. { $first } and { $line } are line numbers. { $command } is a command to type. Keep it exactly as it is.
+csv-twice = xx: { $file } has the same frequency ({ $hz } Hz) twice, in line { $first } and line { $line }. Pick another file, or measure again with: { $command }
+
+# { $file } is a path. { $max } is a number.
+csv-too-many-bands = xx: { $file } has more than { $max } bands, which no sonostune measurement has. Pick another file.
+
+# { $file } is a path. { $command } is a command to type. Keep it exactly as it is.
+csv-no-bands = xx: { $file } isn't a sonostune measurement: it has no bands in it. Pick another file, or measure again with: { $command }
+
+# { $host } is the address or name of a device.
+net-cant-find = xx: can't find { $host }
+
+# { $file } is a path. { $why } is the reason from the computer.
+lock-cant-open = xx: can't open { $file }: { $why }. Check that you can write to that folder, then try again.
+
+# { $file } is a path. { $why } is the reason from the computer.
+lock-cant-lock = xx: can't lock { $file }: { $why }
+
+mic-none = xx: no microphone found. Plug one in or pick one in your system's sound settings.
+
+# The name shown for a microphone that has no name.
+mic-name-fallback = xx: microphone
+
+# { $name } is the name of the microphone. { $why } is the reason from the computer.
+mic-cant-use = xx: can't use the microphone { $name }: { $why }
+
+# { $name } is the name of the microphone. { $format } is a technical name of the sample format, for example I64.
+mic-format = xx: the microphone { $name } sends { $format } samples, which sonostune can't read. Pick another microphone in your system's sound settings, or set this one to 16-bit or 24-bit audio there, then try again.
+
+# Said once on the error output when the computer's time zone can't be read.
+clock-no-time-zone = xx: sonostune couldn't read this computer's time zone, so times in automatic profiles and measurements use UTC. Check the time zone in your system settings.
+
+# { $why } is the reason from the computer.
+file-cant-random = xx: couldn't get random numbers from the system to make a private address: { $why }
+
+# { $why } is the reason from the computer.
+file-cant-open-port = xx: couldn't open a port to serve the file: { $why }
+
+file-none = xx: there are no files to serve
+
+# { $file } is a path.
+file-missing = xx: can't find the file { $file }
+
+# { $host } is the address or name of a device. { $why } is the reason from the computer.
+net-no-route = xx: this computer has no network route to { $host }: { $why }
+
+# { $tag } is the name of a field and { $action } the name of a request, both from the speaker's own language. Keep them exactly as they are.
+upnp-reply-missing = xx: no <{ $tag }> in the { $action } reply
+
+upnp-no-layout = xx: no room layout in the reply
+
+upnp-address-changed = xx: this computer's address changed
+
+# { $method } is GET, SUBSCRIBE or similar. { $path } is an address on the device. { $code } is a number.
+http-answered = xx: { $method } { $path } answered HTTP { $code }
+
+# { $why } is the reason from the computer.
+discovery-cant-start = xx: couldn't start looking for speakers on this network: { $why }
+
+discovery-cant-start-bare = xx: couldn't start looking for speakers on this network
+
+# { $why } is the reason from the computer.
+events-cant-open-port = xx: couldn't open a port for the speaker's notices: { $why }
+
+calibration-incomplete = xx: this saved tuning doesn't have all three values (ID, coefficients and mode), so nothing is sent
+
+# { $host } is the address or name of a device.
+http-slow = xx: { $host } took too long to answer. Check it is on and on the same network, then try again.
+
+# { $host } is the address or name of a device.
+http-too-much = xx: { $host } sent far more than a speaker should. Check that address is a Sonos speaker, then try again.
+
+# { $host } is the address or name of a device.
+http-cut-off = xx: { $host } stopped answering half way. Check it is on and on the same network, then try again.
+
+http-bad-description = xx: the device's description has an address we can't use. Check the device's settings, then try again.
+
+# Said when the speaker answers no to listing its favourites and playlists.
+speaker-cant-list = xx: The speaker couldn't list its favourites and playlists. Check the Sonos app, then try again.
+
+# Said when the speaker answers no to playing a favourite or a playlist.
+speaker-cant-play = xx: The speaker wouldn't play that. If it comes from a music service, open the Sonos app and check that you are still signed in to it, then try again.
+
+server-find-slow = xx: Looking for music servers took too long. Check that this computer is on your network and the servers are on, then try again.
+
+# { $name } is the name of a music server.
+server-gone = xx: { $name } no longer has that folder. Go back and look again.
+
+# { $name } is the name of a music server.
+server-cant-list = xx: { $name } wouldn't list that. Check that its media sharing is on, then try again.
+
+# The name of a music server that has no name. { $host } is its address.
+server-name-fallback = xx: Music server at { $host }
+
+speaker-button-wrong-state = xx: The speaker can't do that with what's playing right now. Check the Sonos app, then try again.
+
+speaker-button-no = xx: The speaker said no to that button right now. Check the Sonos app, then try again.
+
+speaker-cant-say-playing = xx: The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.
+
+# { $what } is a key the program picks: read, empty, add, play or save. Keep the keys and translate only the text after them. { $why } is the reason the speaker gave.
+speaker-queue-refused = { $what ->
+    [read] xx: The speaker said no to saying what is in its queue ({ $why }). Check the Sonos app, then try again.
+    [empty] xx: The speaker said no to emptying its queue ({ $why }). Check the Sonos app, then try again.
+    [add] xx: The speaker said no to adding songs to its queue ({ $why }). Check the Sonos app, then try again.
+    [play] xx: The speaker said no to playing that track ({ $why }). Check the Sonos app, then try again.
+   *[save] xx: The speaker said no to saving its queue as a playlist ({ $why }). Check the Sonos app, then try again.
+  }
+
+# { $what } is a key the program picks: read, switch, play or save. Keep the keys and translate only the text after them.
+speaker-queue-no = { $what ->
+    [read] xx: The speaker said no to saying what is in its queue. Check the Sonos app, then try again.
+    [switch] xx: The speaker said no to switching to its queue. Check the Sonos app, then try again.
+    [play] xx: The speaker said no to playing that track. Check the Sonos app, then try again.
+   *[save] xx: The speaker said no to saving its queue as a playlist. Check the Sonos app, then try again.
+  }
+
+speaker-queue-edit-no = xx: The speaker said no to that change to its queue. Look at the queue again, then try again. If it keeps failing, check the Sonos app.
+
+# { $why } is a whole sentence. { $code } is the number of the error the speaker gave.
+speaker-error-code = xx: { $why } (the speaker answered with error { $code })
+
+# { $setting } is the name of a setting, for example "sub".
+speaker-no-setting = xx: this speaker has no { $setting } setting
+
+# { $setting } is the name of a setting. { $value } is the value it was asked to take.
+speaker-cant-set = xx: { $setting } can't be set to { $value }
+
+web-stopped = xx: That link stopped answering. Try again, or look for another stream link.
+
+web-old-server = xx: That station uses an old kind of radio server this check can't read yet. Look for another stream link for the station.
+
+# What a web check says when it runs out of time.
+web-slow = xx: That link didn't answer in time. Check that this computer is online, then try again, or look for another stream link.
+
+web-nothing-there = xx: There is nothing at that link (404). Check it is copied whole, or look for the station's current stream link, then try again.
+
+# { $code } is a number, for example 403.
+web-denied = xx: The site wouldn't let us in ({ $code }). Look for a stream link that doesn't need a login, then try again.
+
+# { $code } is a number, for example 500.
+web-site-error = xx: The site answered with an error ({ $code }). Try again in a minute, or look for another stream link.
+
+web-redirect = xx: That link sends us somewhere we can't follow. Try the station's direct stream link.
+
+# { $host } is the name of a web site.
+web-host-not-found = xx: Couldn't find { $host } on the internet. Check the link is copied right and that this computer is online, then try again.
+
+# { $host } is the name of a web site.
+web-not-safe = xx: Couldn't make a safe connection to { $host }. Its security certificate may be wrong or out of date. Try the station's other stream link, or one that starts with http://.
+
+# { $host } is the name of a web site. { $why } is the reason from the computer.
+web-cant-open = xx: Couldn't open { $host }: { $why }. Check the link is right and that this computer is online, then try again.
+
+web-not-sound = xx: That link answered, but not with a sound stream. Look for the station's stream link, or one that ends in .mp3, .aac or .m3u.
+
+web-playlist-too-big = xx: That playlist is far bigger than a list of stations. Look for the station's direct stream link instead.
+
+speaker-cant-list-rooms = xx: this speaker can't list the rooms
+
+speaker-cant-identify = xx: this speaker can't say who answers at an address
+
+speaker-cant-change-rooms = xx: this speaker can't change other rooms
+
+speaker-cant-browse = xx: this speaker can't list its music
+
+# { $host } is the address or name of a device. { $why } is the reason from the computer.
+net-cant-reach = xx: can't reach { $host }: { $why }
+
+# { $host } is the address or name of a device.
+net-not-a-speaker = xx: { $host } doesn't look like a Sonos speaker
+
+## Use cases: music library, playback, playlists and loading the queue
+
+library-no-server = xx: No music server found on this network. If you have a NAS or a media server app, turn on media sharing in its settings (it may be called DLNA, UPnP or media server). Make sure it is on the same network as this computer, then try again.
+
+# { $why } is the reason from the computer.
+library-cant-look = xx: Couldn't look for music servers: { $why }. Check this computer is on your network, then try again.
+
+# { $server } is the name of a music server. { $why } is the reason from the computer.
+library-cant-reach = xx: Couldn't reach { $server }: { $why }. Check it is on and on the same network, then try again.
+
+# { $server } is the name of a music server.
+library-took-too-long = xx: Reading the songs from { $server } took too long. Pick a smaller folder, such as one album, then try again.
+
+# { $title } is the name of a folder. { $why } is a whole sentence.
+library-in-folder = xx: In { $title }: { $why }
+
+# { $title } is the name of a song. { $after } is the rest of the path the person typed.
+library-is-a-song = xx: "{ $title }" is a song, so there is nothing inside it. Leave off "{ $after }".
+
+# { $title } is the name of a folder. { $command } is a command to type. Keep it exactly as it is.
+library-no-songs = xx: There are no songs in "{ $title }" that the speaker can play. Pick another folder: run { $command } to look around.
+
+# { $title } is the name of a folder. { $note } is a whole sentence saying why some songs were left out. { $command } is a command to type. Keep it exactly as it is.
+library-no-songs-elsewhere = xx: There are no songs in "{ $title }" that the speaker can play. { $note } Pick another folder: run { $command } to look around.
+
+# { $title } is the name of a song. { $room } is a room name.
+library-done-playing = xx: Playing { $title } in { $room }.
+
+# { $count } is a whole number of songs. { $title } is the name of a folder. { $room } is a room name.
+library-done-replaced = xx: Put { $count ->
+    [one] { $count } song
+   *[other] { $count } songs
+  } from "{ $title }" in the queue in { $room } and started it.
+
+# { $count } is a whole number of songs. { $title } is the name of a folder. { $room } is a room name.
+library-done-added = xx: Added { $count ->
+    [one] { $count } song
+   *[other] { $count } songs
+  } from "{ $title }" to the end of the queue in { $room }. What was playing carries on.
+
+# { $count } is a whole number.
+library-left-out = xx: Left out: { $count ->
+    [one] { $count } thing
+   *[other] { $count } things
+  } the speaker can't play (video or pictures).
+
+# { $count } is a whole number of songs.
+library-first-songs = xx: That is the first { $count } songs: there are more than the speaker's queue should hold.
+
+# { $title } is the name of a song. { $server } is the name of a music server.
+library-wont-play = xx: The speaker wouldn't play "{ $title }" from { $server }. Check that { $server } is on and that the speaker can reach it, then try again.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+queue-cant-empty = xx: Couldn't empty the queue in { $room }: { $why }
+
+# { $title } is the name of a folder. { $room } is a room name. { $why } is a whole sentence about what went wrong.
+library-queue-emptied = xx: The queue in { $room } was emptied, but "{ $title }" didn't all go in: { $why } Play it again to fill the queue.
+
+# { $title } is the name of a folder. { $room } is a room name. { $why } is a whole sentence about what went wrong.
+library-add-partial = xx: Not every song of "{ $title }" went into the queue in { $room }: { $why } Some may have been added, so check the queue in the Sonos app.
+
+playback-cant-reach = xx: Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.
+
+# { $length } is a length of time, for example 3:45.
+playback-past-end = xx: That is past the end: this track is { $length } long. Try an earlier time.
+
+# { $room } is a room name. { $flag } is a command line option with the room, for example --room "Den". Keep it exactly as it is.
+playback-following = xx: This room is playing what { $room } plays. Use { $flag } to control that room instead.
+
+# { $flag } is a command line option. Keep it exactly as it is.
+playback-following-other = xx: This room is playing what another room plays. Use { $flag } to control that room instead.
+
+playback-nothing = xx: Nothing is playing. Start something first, then try again.
+
+playback-use-tv = xx: Use the TV remote or the Sonos app.
+
+playback-use-line-in = xx: Use the device that plays into the line-in (a cable plugged into the speaker), or the Sonos app.
+
+playback-use-app = xx: Use the Sonos app.
+
+# { $source } is a key the program picks: tv, line-in, radio, file, stream, queue or spotify. Keep the keys and translate only the text after them.
+# { $instead } is a whole sentence.
+playback-no-pause = { $source ->
+    [tv] xx: The TV input
+    [line-in] xx: The line-in
+    [radio] xx: Radio
+    [file] xx: A file from this computer
+    [stream] xx: An internet stream
+    [queue] xx: The queue
+   *[spotify] xx: Spotify
+  } can't be paused or resumed from here. { $instead }
+
+# { $source } is a key the program picks: tv, line-in, radio, file, stream, queue or spotify. Keep the keys and translate only the text after them.
+playback-no-next = { $source ->
+    [tv] xx: The TV input
+    [line-in] xx: The line-in
+    [radio] xx: Radio
+    [file] xx: A file from this computer
+    [stream] xx: An internet stream
+    [queue] xx: The queue
+   *[spotify] xx: Spotify
+  } has no next track.
+
+# { $source } is a key the program picks: tv, line-in, radio, file, stream, queue or spotify. Keep the keys and translate only the text after them.
+playback-no-previous = { $source ->
+    [tv] xx: The TV input
+    [line-in] xx: The line-in
+    [radio] xx: Radio
+    [file] xx: A file from this computer
+    [stream] xx: An internet stream
+    [queue] xx: The queue
+   *[spotify] xx: Spotify
+  } has no previous track.
+
+# { $source } is a key the program picks: tv, line-in, radio, file, stream, queue or spotify. Keep the keys and translate only the text after them.
+playback-no-seek = { $source ->
+    [tv] xx: The TV input
+    [line-in] xx: The line-in
+    [radio] xx: Radio
+    [file] xx: A file from this computer
+    [stream] xx: An internet stream
+    [queue] xx: The queue
+   *[spotify] xx: Spotify
+  } can't jump to a time.
+
+# { $file } is a path. { $why } is the reason from the computer.
+playlist-cant-read = xx: couldn't read the playlist { $file }: { $why }. Check the file is there and try again.
+
+# { $file } is a path.
+playlist-not-a-playlist = xx: { $file } is not a folder or a playlist (.m3u or .m3u8). Give one of those, or use a single file with play.
+
+# { $file } is a path. { $kinds } is a list of file types, for example mp3, flac.
+playlist-no-songs-folder = xx: No songs found in { $file } or the folders inside it. I looked for { $kinds } files. Pick a folder that has some.
+
+# { $file } is a path. { $kinds } is a list of file types, for example mp3, flac.
+playlist-no-songs-list = xx: The playlist { $file } has no songs I can play. Check the paths in it are right: they start from the playlist's own folder, and I play { $kinds } files from this computer.
+
+# { $folder } is a path. { $why } is the reason from the computer.
+playlist-cant-open-folder = xx: couldn't open the folder { $folder }: { $why }. Check it's there and you can read it.
+
+playlist-last-track = xx: This is the last track.
+
+# { $number } is a track number.
+playlist-retrying = xx: The speaker didn't start track { $number }, trying again...
+
+# { $number } and { $staying } are track numbers. { $name } is a file name.
+playlist-missing = xx: Track { $number } ({ $name }) isn't there any more, so it stays on track { $staying }.
+
+# { $number } is the number of the track playing and { $of } how many there are. { $name } is its title.
+playlist-started = xx: playing { $number } of { $of }: { $name }
+
+# { $count } is a whole number of tracks.
+playlist-over-finished = xx: Played { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  }.
+
+# { $count } is a whole number of tracks.
+playlist-over-taken = xx: Something else started playing on the speaker, so the list stopped. Played { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  }.
+
+# { $count } is a whole number of tracks.
+playlist-over-quit = xx: Stopped. Played { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  }.
+
+# { $count } is a whole number of tracks.
+playlist-over-unchecked = xx: Couldn't check the speaker, so it may still be playing. Check the Sonos app. Played { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  }.
+
+# { $why } is the reason from the speaker.
+playlist-cant-start = xx: couldn't start playing: { $why }. Check the speaker is on and on the same network, then try again.
+
+playlist-none-played = xx: none of the tracks could be played. Check the files are still there, then try again.
+
+# { $name } is a file name.
+playlist-none-played-named = xx: none of the tracks could be played ({ $name } could not be read). Check the files are still there, then try again.
+
+# { $count } is the number of tracks that played. { $why } is the reason from the computer.
+playlist-lost = xx: lost touch with the speaker after { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  } ({ $why }). Check it's on and on the same network, then play the list again.
+
+# { $number } is a track number. { $name } is a file name. { $why } is what the speaker said.
+playlist-track-failed = xx: Couldn't start track { $number } ({ $name }). The speaker said: { $why }. Check the Sonos app, then play the list again.
+
+# What the command line says once the queue is on its way.
+load-keep-open = xx: Keep sonostune running while the queue plays. Press q and Enter or Ctrl-C to stop serving.
+
+# { $room } is a room name. { $count } is a whole number of tracks.
+load-replaces = xx: This replaces the queue in { $room } ({ $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  }).
+
+# { $room } is a room name. { $why } is the reason from the computer.
+load-cant-see = xx: Couldn't see what is in the queue in { $room }: { $why }. Check the speaker is on and on the same network, then try again.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+load-cant-check-group = xx: Couldn't check whether { $room } plays together with another room: { $why }. Check the speaker is on and on the same network, then try again.
+
+# { $room } is a room name. { $command } is a command to type. Keep it exactly as it is.
+load-in-group = xx: { $room } plays together with another room, so its queue belongs to the room that leads the group. Pick that room, or take this one out of the group with: { $command }
+
+load-no-songs = xx: There are no songs to put in the queue. Pick a folder or playlist with songs in it.
+
+load-cant-share = xx: Couldn't share every song with the speaker. Try again.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+load-emptied = xx: The queue in { $room } was emptied, but the songs didn't all go in: { $why }. Run the command again to fill it.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+load-partial = xx: Not every song went into the queue in { $room }: { $why }. Some may have been added, so check the queue in the Sonos app.
+
+# { $room } is a room name. { $why } is the reason from the computer.
+load-wont-start = xx: The songs are in the queue in { $room }, but it wouldn't start: { $why }. Check the speaker is on, then run the command again.
+
+# { $count } is a whole number of tracks. { $room } is a room name.
+load-started-replace = xx: Put { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  } in the queue in { $room } and started it.
+
+# { $count } is a whole number of tracks. { $room } is a room name.
+load-started-add = xx: Added { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+  } to the end of the queue in { $room }. What was playing carries on.
+
+# { $why } is the reason from the computer.
+load-lost = xx: lost touch with the speaker ({ $why }). Check it's on and on the same network, then run the command again. The songs won't play until you do.
+
+# { $room } is a room name.
+load-stopped = xx: Stopped sharing your songs. What plays in { $room } was left alone. The songs are still in the queue, but won't play until you run the command again.
+
+# Joined after other messages with a space.
+load-gone = xx: They are still in the queue, but won't play until you run the command again.
+
+# { $room } is a room name. { $gone } is the sentence from load-gone.
+load-over-taken = xx: Something else started playing in { $room }, so we stopped sharing your songs. { $gone }
+
+load-over-unchecked = xx: Stopped sharing your songs. Couldn't check the speaker, so it may still be playing. Check the Sonos app.
+
+# { $gone } is the sentence from load-gone.
+load-over-replace = xx: Stopped the music and stopped sharing your songs. { $gone }
+
+# { $gone } is the sentence from load-gone.
+load-over-add = xx: Stopped sharing your songs. { $gone } What was playing was left alone.
+
+## Tuning and audio formats
+
+# { $url } is a web address. Keep it exactly as it is.
+tuning-report = xx: Please report this at { $url }
+
+# { $count } is a whole number of bytes.
+tuning-size-bytes = { $count ->
+    [one] xx: { $count } byte
+   *[other] xx: { $count } bytes
+  }
+
+# { $count } is a whole number of kilobytes.
+tuning-size-kb = xx: { $count } KB
+
+# { $count } is a whole number of megabytes.
+tuning-size-mb = xx: { $count } MB
+
+tuning-allow-mac = xx: Allow incoming connections for sonostune in System Settings, Network, Firewall, then try again.
+
+tuning-allow-other = xx: A firewall may be blocking the speaker's notices. Allow incoming connections for sonostune, then try again.
+
+# { $why } is the reason from the computer. { $allow } is a whole sentence.
+tuning-cant-ask = xx: couldn't ask the speaker for its notices: { $why }. { $allow }
+
+# { $size } and { $max } are sizes, for example 3 KB. { $report } is a whole sentence.
+tuning-notice-too-big = xx: The speaker sent a notice of { $size }, more than the { $max } we accept. Nothing was saved. { $report }
+
+# { $report } is a whole sentence.
+tuning-notice-not-text = xx: The speaker sent a notice that isn't text we can read. Nothing was saved. { $report }
+
+# { $seconds } is a whole number. { $allow } is a whole sentence.
+tuning-no-notice = xx: The speaker sent no notice within { $seconds ->
+    [one] { $seconds } second
+   *[other] { $seconds } seconds
+  }, so there is nothing to save. { $allow }
+
+tuning-warn-no-tuning = xx: The speaker's notice had no room tuning in it. The room may not be tuned, or this speaker doesn't report it. The names of what it did hold are saved, so we can see what was missing.
+
+# { $part } is a key the program picks: ID, coefficients or mode. Keep the keys and translate only the text after them. Each says the part with its article, for example "the ID".
+tuning-part = { $part ->
+    [ID] xx: the ID
+    [coefficients] xx: the coefficients
+   *[mode] xx: the mode
+  }
+
+tuning-part-none = xx: none of the ID, coefficients or mode
+
+# { $has } and { $lacks } are lists of parts, each with its article, for example "the ID and the mode".
+tuning-warn-incomplete = xx: The speaker reported { $has }, but not { $lacks }. A copy without all three is incomplete.
+
+# { $names } is a list of names from the speaker.
+tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list, and the notice itself is saved whole.
+
+# { $why } is the reason from the computer.
+tuning-warn-no-status = xx: Couldn't ask the speaker for its tuning status ({ $why }). The rest is saved.
+
+# { $why } is the reason from the computer.
+tuning-warn-no-about = xx: Couldn't read the speaker's model and software version ({ $why }). The rest is saved.
+
+# Two items joined, for example "a or b".
+list-or-two = xx: { $first } or { $second }
+
+# Three or more items joined: { $rest } is the items before the last, already joined.
+list-or-last = xx: { $rest } or { $last }
+
+# Said in the line shown after a save.
+tuning-none-reported = xx: none reported
+
+tuning-yes = xx: yes
+
+# { $count } is a whole number.
+tuning-characters = { $count ->
+    [one] xx: { $count } character
+   *[other] xx: { $count } characters
+  }
+
+# { $id }, { $coefficients } and { $mode } are values or the words for none reported.
+tuning-summary = xx: Calibration ID: { $id }. Coefficients: { $coefficients }. Mode: { $mode }.
+
+# { $line } is a line from the file.
+tuning-line-no-equals = xx: a line without an "=" in it: { $line }.
+
+# { $value } is what the file had.
+tuning-time-bad = xx: the saved time is not a number: { $value }.
+
+# { $name } is the name of a value.
+tuning-raw-orphan = xx: a raw value for { $name } with no value before it.
+
+# { $found } and { $wanted } are format numbers.
+tuning-format-other = xx: this file has format { $found }, and this sonostune reads format { $wanted }. Update sonostune and try again.
+
+# { $command } is a command to type. Keep it exactly as it is.
+tuning-format-none = xx: this doesn't look like a file from { $command } (no format line).
+
+# The saved file for a person to read. The lines below it are indented by the program.
+tuning-describe-title = xx: Saved room tuning
+
+# { $value } is a date and time. Keep the spaces so the lines line up.
+tuning-label-saved = xx: saved      { $value }
+
+# { $value } is a room name.
+tuning-label-room = xx: room       { $value }
+
+# { $value } is the speaker model.
+tuning-label-model = xx: model      { $value }
+
+# { $value } is the speaker software version.
+tuning-label-software = xx: software   { $value }
+
+tuning-from-notice = xx: From the speaker's notice
+
+tuning-from-asking = xx: From asking the speaker
+
+# { $title } is the name of a group of values.
+tuning-group-nothing = xx: { $title }: nothing
+
+# { $title } is the name of a group of values.
+tuning-group-head = xx: { $title }:
+
+tuning-describe-footer = xx: The file holds every value in full.
+
+# { $head } is the start of a long value. { $count } is its length in characters.
+tuning-cut = { $head }... ({ $count ->
+    [one] xx: { $count } character
+   *[other] xx: { $count } characters
+  })
+
+format-no-input-connected = xx: No input connected
+
+format-stereo = xx: Stereo
+
+format-no-input = xx: No input
+
+format-no-audio = xx: No audio
+
+format-multichannel-pcm = xx: Multichannel PCM 5.1
+
+# { $code } is the speaker's own number for a format.
+format-unknown = xx: Unknown ({ $code })
+
+## Measurement log lines and files
+
+measure-mic-blocked = xx: We heard only silence from the microphone, so it is probably blocked. On a Mac: System Settings > Privacy & Security > Microphone, then switch on sonostune (or the terminal app you started it from). On Windows: Settings > Privacy & security > Microphone, then allow desktop apps. Then try again.
+
+# The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
+measure-short-quiet = xx: The microphone stopped listening before the quiet part was done, so the result would be meaningless. Check that the microphone is still connected, then try again.
+
+# A pass the microphone barely heard: the noise stopped, or the mic did.
+measure-too-quiet = xx: The microphone barely heard the test noise in one of the passes, so the result would be meaningless. Check that the speaker is playing and the microphone is not covered, then try again.
+
+# { $name } is the name of the microphone. { $rate } is a number of hertz. { $db } is a level in dBFS.
+measure-mic-works = xx: the microphone works: { $name } at { $rate } Hz, room noise { $db } dBFS
+
+# { $room } is a room name. { $why } is the reason from the computer.
+measure-log-cant-ask-group = xx: couldn't ask which rooms { $room } is grouped with: { $why }
+
+# { $room } is a room name.
+measure-log-leaving-group = xx: taking { $room } out of its group for the measurement
+
+# { $why } is the reason from the computer.
+measure-log-note-stays = xx: Couldn't remove the note about this measurement ({ $why }). It is looked at again at the next start, and finds nothing to put back.
+
+# { $name } is the name of the microphone. { $rate } is a number of hertz.
+measure-log-mic = xx: mic: { $name } @ { $rate } Hz
+
+# { $secs } is a number of seconds.
+measure-log-silence = xx: listening to the room for { $secs } s (silence)
+
+# { $db } is a level in dBFS.
+measure-log-noise = xx: room noise { $db } dBFS
+
+# { $state } is a key the program picks: is-on or is-off. Keep the keys. { $n } is the number of this pass and { $total } how many there are.
+measure-log-pass = xx: pass { $n }/{ $total } trueplay { $state ->
+    [is-on] on
+   *[is-off] off
+  }, listening
+
+# { $state } is a key the program picks: is-on or is-off. Keep the keys. { $db } is a level in dBFS.
+measure-log-heard = xx: pass { $n }/{ $total } trueplay { $state ->
+    [is-on] on{ " " }
+   *[is-off] off
+  }  heard { $db } dBFS
+
+# { $what } is a key the program picks: trueplay or volume. Keep the keys. { $value } is the value.
+measure-item-ok = { $what ->
+    [trueplay] xx: trueplay { $value }
+   *[volume] xx: volume { $value }
+  }
+
+# { $what } is a key the program picks: trueplay or volume. Keep the keys. { $got } and { $want } are values.
+measure-item-not-restored = { $what ->
+    [trueplay] xx: trueplay NOT restored (is { $got }, was { $want })
+   *[volume] xx: volume NOT restored (is { $got }, was { $want })
+  }
+
+# { $what } is a key the program picks: trueplay or volume. Keep the keys.
+measure-item-unverified = { $what ->
+    [trueplay] xx: trueplay unverified (couldn't read the speaker)
+   *[volume] xx: volume unverified (couldn't read the speaker)
+  }
+
+# { $why } is the reason from the computer.
+measure-source-not-restored = xx: NOT restored ({ $why }): switch it back in the Sonos app
+
+# { $label } is the name of a source.
+measure-source-still = xx: NOT restored (still on { $label }): switch it back in the Sonos app
+
+# { $label } is the name of a source.
+measure-source-unverified = xx: { $label } (unverified: couldn't read it back)
+
+# The line in the log after everything is put back. { $trueplay } and { $volume } are short phrases made by the measure-item messages. { $source } says what was playing.
+measure-put-back = xx: put back: { $trueplay }, { $volume }, source { $source }
+
+# As measure-put-back, with { $group } saying what happened to the group.
+measure-put-back-group = xx: put back: { $trueplay }, { $volume }, source { $source }, { $group }
+
+measure-group-not-restored = xx: group NOT restored
+
+## JSON errors
+
+# Said in --json output.
+json-cant-write = xx: Couldn't write the answer as JSON.
+
+# Said in --json output. Keep --json as it is.
+json-run-again = xx: Run the command again without --json.
+
+# Said in --json output when the command line can't be read.
+json-cant-read-command = xx: Couldn't read that command.
+
+# Said in --json output. Keep the commands and --help as they are.
+json-see-help = xx: Run sonostune --help to see the commands, or sonostune COMMAND --help for one of them.
+
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused = xx: --json doesn't work with { $command }.
+
+# { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
+json-refused-advice = xx: { $command } keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
+
+# Said in --json output when the speaker does not report a setting.
+json-speaker-no-say = xx: The speaker doesn't say.
+
+## Spectrum
+
+spectrum-no-audio = xx: there is no audio in that file. Try an MP3, FLAC, WAV or M4A file.
+
+spectrum-cant-read = xx: couldn't read any audio from that file. Try an MP3, FLAC, WAV or M4A file.
+
+spectrum-too-short = xx: that file is too short to show a spectrum
+
+# { $file } is a path. { $rate } is a number of hertz, { $secs } a number of seconds and { $bands } a number of bands.
+spectrum-header = xx: spectrum of { $file }: { $rate } Hz, the first { $secs } s, { $bands } bands
+
+## The command line
+
+# Said when nothing answers on the network. The lines that start with { "  * " } are a list: keep each as its own line. { "  * " } is a bullet with two spaces before it.
+connect-none-found = xx: We could not find a Sonos speaker on this network.
+    { "  * " }Is the speaker plugged in and on?
+    { "  * " }Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
+    { "  * " }Does sonostune have permission to look around your network? On a Mac, this is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
+    { "  * " }Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall (with ufw: sudo ufw allow from 192.168.1.0/24, using your own network).
+    { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System.
+    Then try again.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-address-tip = xx: To use an address: { $command }
+
+# { $command1 } and { $command2 } are commands to type. Keep them exactly as they are.
+cli-no-window = xx: This copy of sonostune was built without its window. Try `{ $command1 }`, or `{ $command2 }` for every command.
+
+# { $name } is a room name.
+cli-recover-nothing = xx: Nothing is waiting to be put back for { $name }.
+
+cli-recover-busy = xx: Another sonostune is using this room right now. Wait for it to finish or stop it, then try again.
+
+# Said when there is more than one room. The lines after it are commands.
+cli-pick-head = xx: There's more than one room. Pick the one to control (sonostune remembers it):
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-pick-tail = xx: Or add --room to a single command, for example: { $command }
+
+# Shown after a room in the list of rooms.
+cli-room-pinned = xx: pinned
+
+# Shown after a room in the list of rooms.
+cli-room-in-use = xx: in use
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-rooms-pick = xx: pick one with: { $command }
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-rooms-pin = xx: put the rooms you use most at the top with: { $command }
+
+# { $room } is a room name. { $address } is its address.
+cli-now-controls = xx: sonostune now controls { $room } ({ $address })
+
+# { $path } is a folder. Keep the spaces so the lines line up.
+cli-paths-settings = xx: settings     { $path }
+
+# { $path } is a folder. Keep the spaces so the lines line up.
+cli-paths-profiles = xx: profiles     { $path }
+
+# { $path } is a folder. Keep the spaces so the lines line up.
+cli-paths-measurements = xx: measurements { $path }
+
+# { $path } is a folder. Keep the spaces so the lines line up.
+cli-paths-tuning = xx: room tuning  { $path }
+
+cli-paths-footer = xx: Everything sonostune keeps is in that one folder. Delete it to start over.
+
+# { $variable } is the name of an environment variable. Keep it exactly as it is.
+cli-paths-none = xx: There is no settings folder, because sonostune can't find your home folder. Set the { $variable } environment variable to a folder you can write to, and it will keep everything there.
+
+# { $room } is a room name.
+cli-watch-start = xx: watching the TV audio format on { $room }. Ctrl-C stops it.
+
+# { $time } is how long it has been, for example 0:00:05. { $format } is the name of an audio format.
+cli-watch-line = xx: after { $time }  { $format }
+
+# Said next to a profile you saved yourself.
+cli-profile-saved = xx: saved by you
+
+# { $apply } and { $save } are commands to type. Keep them exactly as they are.
+cli-profiles-hint = xx: apply one with: { $apply }    save your own: { $save }
+
+# { $leader } is a room name.
+cli-plays-with = xx: plays together with { $leader }
+
+cli-cant-see-rooms = xx: Couldn't see the other rooms. Check that the speaker is on and on the same Wi-Fi, then try again.
+
+# { $room } is a room name.
+cli-tuning-asking = xx: Asking { $room } for its room tuning. Nothing on the speaker is changed.
+
+# { $file } is a path.
+cli-tuning-saved = xx: Saved to { $file }
+
+# { $title } is the name of what plays. { $room } is a room name.
+cli-playing-on = xx: playing { $title } on { $room }
+
+# { $room } is a room name.
+cli-speaking-on = xx: speaking on { $room }
+
+# --favourite and --playlist are options: keep them as they are.
+cli-say-what-to-play = xx: Say what to play: a file, a folder, a web link, or --favourite or --playlist with a name.
+
+# { $flags } is a list of command line options, for example --queue, --add. Keep them as they are. { $count } is how many.
+cli-link-only = { $flags } only { $count ->
+    [one] xx: works
+   *[other] xx: work
+  } with files and folders from this computer. Drop { $count ->
+    [one] xx: it
+   *[other] xx: them
+  }, or play a file instead.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-web-hint = xx: The speaker plays it from the internet, so you can close this window. To stop it: { $command }.
+
+# --add, --yes and --queue are options: keep them as they are.
+cli-add-no-yes = xx: --add never asks, so --yes isn't needed. Drop --yes, or use --queue to replace the queue.
+
+# --timing, --queue and --add are options: keep them as they are.
+cli-timing-queue = xx: --timing only works with one song played on its own. Drop --timing, or drop --queue and --add.
+
+# Options are kept as they are.
+cli-yes-needs = xx: --yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.
+
+# Options are kept as they are.
+cli-timing-one = xx: --timing only works with one song. Drop --timing, or give a single file.
+
+# Options are kept as they are.
+cli-shuffle-needs = xx: --shuffle needs a folder or a playlist (.m3u or .m3u8). Give one of those, or drop --shuffle to play this one file.
+
+cli-keep-open = xx: Keep this window open while it plays. Ctrl-C stops it.
+
+cli-timing-never = xx: the speaker hadn't asked for the file after 6 seconds
+
+# { $ms } is a number of milliseconds.
+cli-timing-ms = xx: the speaker started fetching after { $ms } ms
+
+# { $name } is a file name. { $url } is a web address.
+cli-sharing = xx: sharing { $name } at { $url }
+
+cli-share-warning = xx: Anyone on this network can play that address while this runs. Ctrl-C stops it.
+
+# { $example } is a command to type. Keep it exactly as it is.
+cli-compare-two = xx: Give two files, the one from before and then the one from after, or none to compare the newest two. Example: { $example }
+
+# Said in --json output after a bug.
+cli-bug = xx: sonostune stopped because of a bug.
+
+# { $url } is a web address. Keep it exactly as it is.
+cli-bug-advice = xx: Run the command again without --json to see more, and report it at { $url } if it keeps happening.
+
+# Said in --json output. Keep --json as it is.
+cli-json-needs-command = xx: --json needs a command.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-json-needs-command-advice = xx: Say what to show, for example: { $command }
+
+# Keep --json as it is.
+cli-json-not-that = xx: --json doesn't work with that command
+
+# Keep --json and auto as they are.
+cli-json-not-auto = xx: --json doesn't work with auto on its own
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-album = xx: album
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-artist = xx: artist
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-playlist = xx: playlist
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-genre = xx: genre
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-folder = xx: folder
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-radio = xx: radio
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-song = xx: song
+
+# What kind of thing a row in a list is. The English word is also used as a value in --json output, which never changes.
+kind-music = xx: music
+
+# { $one } and { $two } are commands to type. Keep them exactly as they are.
+cli-servers-hint = xx: Look inside one with its number or its name: { $one }  or  { $two }
+
+# { $details } is the title, then the artist and the length, apart by two spaces.
+cli-music-song = xx: song  { $details }
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-music-play-it = xx: Play it with: { $command }
+
+# Keep --add and --play as they are.
+cli-music-or-add = xx: Or put it at the end of the queue: use --add instead of --play.
+
+# { $title } is the name of a folder.
+cli-music-empty = xx: { $title } is empty.
+
+# { $count } is a whole number.
+cli-items-count = { $count ->
+    [one] xx: { $count } item
+   *[other] xx: { $count } items
+  }
+
+# { $shown } and { $total } are whole numbers.
+cli-music-truncated = xx: Showing the first { $shown } of { $total }.
+
+# { $count } is a whole number.
+cli-music-skipped = xx: Left out: { $count ->
+    [one] { $count } thing
+   *[other] { $count } things
+  } that aren't songs (video or pictures).
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-music-open = xx: Open one with its number or its name: { $command }
+
+# { $command } is a command to type. Keep it exactly as it is. --add is an option.
+cli-music-play-all = xx: Play all of this: { $command }  (or --add to put it at the end of the queue)
+
+# { $command } is a command to type. Keep it exactly as it is. --id is an option.
+cli-library-say-what = xx: Say what to play: a path inside the server, like Music/Beatles/1, or --id with a folder's id. Run { $command } to look around.
+
+cli-queue-changed-asking = xx: The queue changed while we asked. Run the command again.
+
+# { $server } is the name of a music server.
+cli-fetches = xx: The speaker fetches the songs from { $server } itself, so you can close sonostune now.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-no-favourites = xx: No Sonos favourites yet. Add one in the Sonos app, then run { $command } again.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-no-playlists = xx: No Sonos playlists yet. Add one in the Sonos app, then run { $command } again.
+
+# { $one } and { $two } are commands to type. Keep them exactly as they are.
+cli-entries-hint = xx: Play one with its number or its name: { $one }  or  { $two }
+
+# The answer to "no" to a question.
+cli-nothing-changed = xx: Nothing changed.
+
+cli-alarms-none = xx: No alarms.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-alarms-add = xx: Add one with: { $command }
+
+# Shown in the list of alarms for an alarm that is on. Keep it short.
+cli-alarm-on = xx: on
+
+# Shown in the list of alarms for an alarm that is off. Keep it short.
+cli-alarm-off = xx: off
+
+# { $volume } is a number from 0 to 100. Starts with a comma, because it follows what the alarm plays.
+cli-alarm-volume = xx: , volume { $volume }
+
+# { $room } is a room name.
+cli-alarm-in = xx: in { $room }
+
+# { $count } is a whole number of alarms.
+cli-alarms-unreadable = { $count ->
+    [one] xx: 1 alarm couldn't be read here. Use the Sonos app to see it.
+   *[other] xx: { $count } alarms couldn't be read here. Use the Sonos app to see them.
+  }
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-alarms-footer = xx: Times are the speaker's own clock. Change one with: { $command }
+
+# { $example } is a command to type. Keep it exactly as it is.
+cli-queue-name = xx: Give the playlist a name, like: { $example }
+
+# { $room } is a room name.
+cli-queue-already-empty = xx: The queue in { $room } is already empty.
+
+# { $room } is a room name.
+cli-queue-is-empty = xx: The queue in { $room } is empty.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-queue-put-songs = xx: Put songs in it with: { $command }
+
+# { $room } is a room name. { $tracks } is a number of tracks, for example 12 tracks.
+cli-queue-head = xx: Queue in { $room }: { $tracks }
+
+# The marker ">" is put before the track that plays.
+cli-queue-marker = xx: > is playing.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-queue-change = xx: Change it with: { $command }
+
+cli-seek-negative = xx: Use a time from the start of the track, like 1:23.
+
+# { $text } is what the person typed.
+cli-seek-unreadable = xx: Couldn't read "{ $text }" as a time. Use seconds (83) or minutes and seconds (1:23).
+
+# Said after the number of tracks when the list is played in random order.
+cli-shuffled = xx: (shuffled)
+
+# { $count } is a whole number of tracks. { $room } is a room name.
+cli-list-to-play = { $count ->
+    [one] xx: 1 track
+   *[other] xx: { $count } tracks
+  } to play on { $room }
+
+# { $count } is a whole number of tracks. { $together } is a whole sentence naming the rooms that play.
+cli-list-to-play-group = { $count ->
+    [one] xx: 1 track
+   *[other] xx: { $count } tracks
+  } to play. { $together }
+
+# { $count } is a whole number of tracks. { $room } is a room name.
+cli-queue-to-load = { $count ->
+    [one] xx: 1 track
+   *[other] xx: { $count } tracks
+  } for the queue in { $room }
+
+# n, p and q are keys the person types: keep them. Ctrl-C is a key combination: keep it.
+cli-list-help = xx: Type n and Enter for the next track, p for the previous one, q to stop. Ctrl-C stops it too. Keep this window open while it plays.
+
+# n, p and q are keys the person types: keep them.
+cli-list-help-short = xx: Type n for the next track, p for the previous one, q to stop.
+
+# q is a key the person types: keep it.
+cli-queue-help = xx: Type q and Enter to stop sharing your songs. Skip tracks in the Sonos app.
+
+# --yes and -y are options: keep them as they are.
+cli-needs-yes = xx: This needs a yes, and there is no one here to ask. Add --yes (or -y). sonostune doesn't read answers from a pipe.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-say-what = xx: say what? Add some words, for example: { $command }
+
+cli-say-failed = xx: macOS couldn't turn that text into speech
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-say-mac-only = xx: Saying a message only works on a Mac, because it uses the Mac's built-in voice. To get a spoken message from another computer, record it as an audio file and play that with: { $command }
+
+cli-no-temp-folder = xx: couldn't make a temporary folder
+
+# --yes is an option: keep it as it is.
+cli-ask-first = xx: Measuring plays loud noise, and nobody is here to say that is fine. Add --yes to say it is, then try again.
+
+cli-listening-3 = xx: listening for 3 seconds (nothing plays)
+
+cli-no-saved-measurements = xx: there are no saved measurements yet
+
+# --secs is an option: keep it. { $min } and { $max } are numbers.
+cli-bad-secs = xx: --secs takes { $min } to { $max } seconds. Pick a number in that range, then try again.
+
+# --pairs is an option: keep it. { $min } and { $max } are numbers.
+cli-bad-pairs = xx: --pairs takes { $min } to { $max } (the result needs at least { $min } to check itself). Pick a number in that range, then try again.
+
+# --force is an option: keep it.
+cli-measure-force = xx: (to measure anyway, add --force)
+
+# Said on two lines. { $secs } and { $noise } are numbers of seconds. { $room } is a room name. { $vol } is a volume.
+cli-measure-intro = xx: This listens to the quiet room for { $secs } seconds, then plays pink noise (a steady hiss) through
+    { $room } for about { $noise } seconds at volume { $vol }, switching Trueplay on and off while this computer's microphone listens.
+
+# { $room } is a room name. { $names } is a list of room names.
+cli-measure-grouped = xx: { $room } is grouped with { $names }. It leaves the group for the measurement and joins back at the end, also if you stop it. If it led the group, the other rooms join it again, but the music they played may not come back.
+
+cli-measure-restores = xx: Volume, Trueplay and the source are put back at the end. Put the computer where you sit and keep the room quiet.
+
+# Ctrl-C is a key combination: keep it. A space is added after it.
+cli-measure-enter = xx: Press Enter to start, or Ctrl-C to cancel:
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-measure-join-menu = xx: Use the join menu in the window or { $command } to put the rooms back together.
+
+# { $room } is a room name. { $how } is a whole sentence saying how to join it again.
+cli-measure-out-of-group = xx: { $room } may still be out of its group. { $how }
+
+cli-measure-stopping = xx: stopping and putting your settings back, one moment
+
+# Ctrl-C is a key combination: keep it.
+cli-measure-waiting = xx: still putting your settings back. Press Ctrl-C once more to quit without that.
+
+cli-measure-quitting = xx: quitting without putting the settings back
+
+# { $why } is the reason from the computer.
+cli-measure-no-ctrlc = xx: Couldn't set up Ctrl-C, so the measurement couldn't promise to put the speaker back, and didn't start ({ $why }). Try again, or use the window.
+
+# { $why } is the reason from the computer.
+cli-auto-no-ctrlc = xx: Couldn't set up Ctrl-C, so automatic profiles couldn't promise to put the sound back, and didn't start ({ $why }). Try again, or use the window.
+
+cli-auto-stopping = xx: stopping and putting the sound back, one moment
+
+# Ctrl-C is a key combination: keep it.
+cli-auto-waiting = xx: still putting the sound back. Press Ctrl-C once more to quit without that.
+
+cli-auto-quitting = xx: quitting without putting the sound back
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-auto-none = xx: No rules yet. Add one, for example: { $command }
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-auto-none-run = xx: There are no rules yet. Add one first, for example: { $command }
+
+# { $run } and { $remove } are commands to type. Keep them exactly as they are.
+cli-auto-list-footer = xx: The first rule that fits wins. Run { $run } to use them. Remove one with { $remove }.
+
+# { $room } is a room name.
+cli-auto-header = xx: Automatic profiles for { $room }. The rules, first to last:
+
+# Ctrl-C is a key combination: keep it.
+cli-auto-intro = xx: Each switch is printed here. Ctrl-C stops it and puts the sound back as it was before the first switch.
+
+# { $setting } is the fixed word for a setting, for example sub. { $value } is its value, for example on or 4. Neither changes with the language.
+cli-get-value = xx: { $setting } is { $value }
+
+# { $setting } is the fixed word for a setting, for example sub.
+cli-get-unknown = xx: { $setting }: the speaker doesn't say
+
+# { $said } is a whole sentence. { $command } is a command to type. Keep it exactly as it is.
+cli-undo-hint = xx: { $said }   ({ $command } puts it back)
+
+# A short label on the left of the lines of the status and now screens. { $name } is a key the program picks: volume, bass, treble, sub, surround, height, loudness, night, speech, light, lock, trueplay, tv-input, playing, source, title, artist, album, time, state, controls or art. Keep the keys and translate only the text after them. Keep each label under 10 characters if you can.
+cli-label = { $name ->
+    [volume] xx: volume
+    [bass] xx: bass
+    [treble] xx: treble
+    [sub] xx: sub
+    [surround] xx: surround
+    [height] xx: height
+    [loudness] xx: loudness
+    [night] xx: night
+    [speech] xx: speech
+    [light] xx: light
+    [lock] xx: lock
+    [trueplay] xx: trueplay
+    [tv-input] xx: tv input
+    [playing] xx: playing
+    [source] xx: source
+    [title] xx: title
+    [artist] xx: artist
+    [album] xx: album
+    [time] xx: time
+    [state] xx: state
+    [controls] xx: controls
+   *[art] xx: art
+  }
+
+# Shown after the volume when the speaker is muted.
+cli-muted = xx: (muted)
+
+# Shown as what is playing when nothing is.
+cli-nothing = xx: nothing
+
+# Shown after what is playing. { $state } is a key the program picks: paused, stopped or transitioning. Keep the keys and translate only the text after them. { $raw } is the speaker's own word for any other state.
+cli-transport = { $state ->
+    [paused] xx: (paused)
+    [stopped] xx: (stopped)
+    [transitioning] xx: (transitioning)
+   *[other] xx: ({ $raw })
+  }
+
+# Shown after "state" on the now screen. { $state } is a key the program picks: playing, paused, stopped or starting. Keep the keys and translate only the text after them.
+cli-play-state = { $state ->
+    [playing] xx: playing
+    [paused] xx: paused
+    [stopped] xx: stopped
+   *[starting] xx: starting
+  }
+
+# Shown after "controls" on the now screen when no button works.
+cli-no-controls = xx: none for this source
+
+# The title of the compare screen. Said in capital letters.
+cli-compare-title = xx: WHAT CHANGED BETWEEN TWO MEASUREMENTS
+
+# { $when } is a number from the measurement file.
+cli-compare-unnamed = xx: measurement { $when }
+
+# { $name } is a file name. Keep the spaces so the lines line up.
+cli-compare-before = xx: before  { $name }
+
+# { $name } is a file name. Keep the spaces so the lines line up.
+cli-compare-after = xx: after   { $name }
+
+# Said after a band that got louder.
+cli-compare-louder = xx: louder
+
+# Said after a band that got quieter.
+cli-compare-quieter = xx: quieter
+
+# { $db } is a number of decibels.
+cli-compare-wobble = xx: (wobble ±{ $db })
+
+# { $before } and { $after } are volumes.
+cli-compare-volumes = xx: They were measured at volume { $before } and { $after }.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-compare-explain = xx: Run { $command } for what the numbers mean.
+
+# The title of the chart. Said in capital letters.
+cli-curve-title = xx: WHAT TRUEPLAY CHANGED IN YOUR ROOM
+
+# { $db } is a number of decibels. The signs ◀ │ ▶ and ~ are drawn in the chart: keep them.
+cli-curve-legend = xx: cut ◀ │ ▶ boost, up to { $db } dB, ~ means within the measurement's own noise
+
+# Said after a band the microphone barely heard.
+cli-curve-quiet = xx: too quiet to tell
+
+# { $changed } and { $total } are numbers of bands. { $db } is a number of decibels.
+cli-curve-summary = xx: { $changed } of { $total } bands changed by more than the measurement's own noise (±{ $db } dB, from playing the same setting twice)
+
+# { $db } is a number of decibels with a sign.
+cli-curve-overall = xx: overall level change { $db } dB
+
+cli-curve-overall-note = xx: (left out of the chart so you see the shape)
+
+# { $pairs } is a number of pairs. { $secs } is a number of seconds. { $vol } is a volume. { $mic } is the name of the microphone. { $rate } is a number of hertz.
+cli-curve-run = { $pairs ->
+    [one] xx: 1 pair
+   *[other] xx: { $pairs } pairs
+  } of { $secs } s at volume { $vol }, microphone: { $mic } at { $rate } Hz
+
+# { $file } is a path.
+cli-curve-numbers = xx: the numbers: { $file }
+
+# Shown as the Trueplay state on the status screen when the room has no tuning.
+cli-not-tuned = xx: not tuned
+
+## More short texts for the use cases and adapters
+
+# { $room } is a room name.
+playback-paused = xx: paused { $room }
+
+# { $room } is a room name.
+playback-resumed = xx: playing on { $room }
+
+# { $room } is a room name.
+playback-next = xx: next track on { $room }
+
+# { $room } is a room name.
+playback-previous = xx: previous track on { $room }
+
+# { $time } is a time, for example 1:23. { $room } is a room name.
+playback-seeked = xx: jumped to { $time } on { $room }
+
+# { $said } is a short answer without a full stop. { $room } is a room name.
+playback-with-leader = xx: { $said }. { $room } plays together with it.
+
+events-closed = xx: closed while subscribing
+
+events-no-id = xx: the speaker gave no subscription id
+
+events-slow = xx: the speaker took too long to answer
+
+speaker-not-in-layout = xx: this speaker is not in the room layout
+
+speaker-other-not-in-layout = xx: that speaker is not in the room layout
+
+# The name shown for a folder or song that has no name.
+server-no-name = xx: (no name)
+
+file-too-many-headers = xx: too many headers
+
+# { $why } is the reason from the computer.
+mic-error = xx: microphone error: { $why }

@@ -7,6 +7,7 @@ use crate::app::ports::SaidNo;
 use super::xml::tag;
 use crate::domain::now::{art_url, parse_clock};
 use crate::domain::{NowPlaying, Play, Source};
+use crate::i18n::msg;
 
 /// "http://192.168.1.20:1400", the speaker's own web address, for art that is
 /// given as a path on the speaker.
@@ -62,8 +63,8 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
 pub fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     let Some(s) = e.downcast_ref::<SoapError>() else { return e };
     Box::new(SaidNo(match s.upnp {
-        Some(701 | 711 | 712 | 713 | 714 | 715) => "The speaker can't do that with what's playing right now. Check the Sonos app, then try again.".into(),
-        _ => "The speaker said no to that button right now. Check the Sonos app, then try again.".into(),
+        Some(701 | 711 | 712 | 713 | 714 | 715) => msg!("speaker-button-wrong-state"),
+        _ => msg!("speaker-button-no"),
     }))
 }
 
@@ -88,7 +89,7 @@ pub fn plain_read(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::e
     if e.downcast_ref::<SoapError>().is_none() {
         return e;
     }
-    Box::new(SaidNo("The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.".into()))
+    Box::new(SaidNo(msg!("speaker-cant-say-playing")))
 }
 
 #[cfg(test)]

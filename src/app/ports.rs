@@ -8,6 +8,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use crate::domain::auto::AutoFile;
+use crate::i18n::msg;
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
 use crate::domain::musicserver::{Listing, Server};
@@ -62,12 +63,12 @@ pub trait Speaker: Send + Sync {
     /// Every room's main player, from the room layout this speaker reports,
     /// asked fresh. Much quicker than searching the network. Fails when it can't tell.
     fn layout_rooms(&self) -> R<Vec<Player>> {
-        Err("this speaker can't list the rooms".into())
+        Err(msg!("speaker-cant-list-rooms").into())
     }
     /// The unit id of the device that answers at `address`, read fresh from its own description. Before a room is
     /// joined at an address from an old note, this says whether that address still belongs to the room we remember.
     fn identify(&self, _address: &str) -> R<String> {
-        Err("this speaker can't say who answers at an address".into())
+        Err(msg!("speaker-cant-identify").into())
     }
     /// Make this room play together with the group led by `coordinator_uuid`.
     fn join(&self, coordinator_uuid: &str) -> R<()>;
@@ -76,7 +77,7 @@ pub trait Speaker: Send + Sync {
     /// Make another room (any speaker answers for it) play together with the group led by
     /// `coordinator_uuid`. Used to put a group back together after this room led it.
     fn join_room(&self, _room: &Player, _coordinator_uuid: &str) -> R<()> {
-        Err("this speaker can't change other rooms".into())
+        Err(msg!("speaker-cant-change-rooms").into())
     }
     /// Stop the music after this long; None cancels the timer.
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
@@ -85,7 +86,7 @@ pub trait Speaker: Send + Sync {
     /// A list the speaker keeps itself, one page at a time: "FV:2" (the Sonos
     /// favourites), "SQ:" (the Sonos playlists) or "Q:0" (the queue).
     fn browse(&self, _id: &str, _start: usize, _count: usize) -> R<Page> {
-        Err("this speaker can't list its music".into())
+        Err(msg!("speaker-cant-browse").into())
     }
     /// Point the speaker at something and start it. A refusal is put in plain words.
     fn play_media(&self, item: &Media) -> R<()> {
@@ -196,7 +197,7 @@ impl Unreachable {
 
 impl std::fmt::Display for Unreachable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "can't reach {}: {}", self.host, self.why)
+        write!(f, "{}", msg!("net-cant-reach", host = self.host.as_str(), why = self.why.as_str()))
     }
 }
 
@@ -208,7 +209,7 @@ pub struct NotASpeaker(pub String);
 
 impl std::fmt::Display for NotASpeaker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} doesn't look like a Sonos speaker", self.0)
+        write!(f, "{}", msg!("net-not-a-speaker", host = self.0.as_str()))
     }
 }
 
@@ -321,7 +322,9 @@ pub struct WebPage {
 }
 
 /// What a web check says when it runs out of time.
-pub const SLOW: &str = "That link didn't answer in time. Check that this computer is online, then try again, or look for another stream link.";
+pub fn slow() -> String {
+    msg!("web-slow")
+}
 
 /// Looking at web links before they are sent to a speaker. Read-only. Each call ends by itself
 /// within `within`, which is what is left of the time for the whole check.

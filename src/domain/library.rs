@@ -18,6 +18,18 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The word for a person, in the language. `label` is the fixed English word (`--json` shows it).
+    pub fn shown(self) -> String {
+        match self {
+            Kind::Radio => msg!("kind-radio"),
+            Kind::Playlist => msg!("kind-playlist"),
+            Kind::Album => msg!("kind-album"),
+            Kind::Artist => msg!("kind-artist"),
+            Kind::Song => msg!("kind-song"),
+            Kind::Music => msg!("kind-music"),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Kind::Radio => "radio",

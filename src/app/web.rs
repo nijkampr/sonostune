@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::ports::{Speaker, Web, SLOW};
+use super::ports::{slow, Speaker, Web};
 use crate::domain::link::{self, Content, Link, Shape};
 use crate::R;
 
@@ -29,7 +29,7 @@ pub fn prepare(web: &dyn Web, input: &str) -> R<Ready> {
 fn left(end: Instant) -> R<Duration> {
     let left = end.saturating_duration_since(Instant::now());
     if left < Duration::from_millis(50) {
-        return Err(SLOW.into());
+        return Err(slow().into());
     }
     Ok(left)
 }
@@ -94,7 +94,7 @@ mod tests {
             .slow("http://s.example:9000/jazz", Duration::from_millis(400));
         let t = Instant::now();
         let e = prepare_within(&web, "http://s.example/jazz.pls", Duration::from_millis(500)).unwrap_err().to_string();
-        assert_eq!(e, SLOW);
+        assert_eq!(e, slow());
         assert!(t.elapsed() < Duration::from_millis(700), "{:?}", t.elapsed());
         // each call was given only what was left, never the whole time again
         let given = web.given();
@@ -112,7 +112,7 @@ mod tests {
             .text("http://s.example/listen", "http://s.example/jazz\n")
             .probing("http://s.example/jazz", audio());
         let e = prepare_within(&web, "http://s.example/listen", Duration::from_millis(100)).unwrap_err().to_string();
-        assert_eq!(e, SLOW);
+        assert_eq!(e, slow());
         assert_eq!(web.asked(), ["probe http://s.example/listen"], "the playlist was not read: no time was left");
     }
 

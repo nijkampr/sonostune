@@ -18,10 +18,13 @@ use std::path::PathBuf;
 use super::playlist::Ending;
 use super::ports::{MediaHost, QueueSpeaker, ServedList, Tags};
 use crate::domain::tracklist::QueueEntry;
+use crate::i18n::msg;
 use crate::R;
 
 /// What the command line says once the queue is on its way.
-pub const KEEP_OPEN: &str = "Keep sonostune running while the queue plays. Press q and Enter or Ctrl-C to stop serving.";
+pub fn keep_open() -> String {
+    msg!("load-keep-open")
+}
 
 /// A speaker showing another source this many polls after we started it may
 /// just be slow to update; after that it is a takeover.
@@ -49,12 +52,12 @@ pub struct Replacing {
 impl Replacing {
     /// "This replaces the queue in Kitchen (12 tracks)."
     pub fn notice(&self) -> String {
-        format!("This replaces the queue in {} ({} {}).", self.room, self.tracks, if self.tracks == 1 { "track" } else { "tracks" })
+        msg!("load-replaces", room = self.room.as_str(), count = (self.tracks as i64))
     }
 
     /// The notice and the question for the command line.
     pub fn question(&self) -> String {
-        format!("{} Go on? [y/N]", self.notice())
+        format!("{} {}", self.notice(), msg!("queue-go-on"))
     }
 }
 
@@ -70,7 +73,7 @@ pub fn prepare(sp: &dyn QueueSpeaker, mode: Mode, assume_yes: bool) -> R<Option<
         return Ok(None);
     }
     let room = &sp.player().room;
-    let n = sp.queue_size().map_err(|e| format!("Couldn't see what is in the queue in {room}: {e}. Check the speaker is on and on the same network, then try again."))?;
+    let n = sp.queue_size().map_err(|e| msg!("load-cant-see", room = room.as_str(), why = e.to_string()))?;
     Ok((n > 0).then(|| Replacing { room: room.clone(), tracks: n }))
 }
 
@@ -84,9 +87,9 @@ pub fn answered_yes(answer: &str) -> bool {
 /// would take it out of the group.
 fn check_room(sp: &dyn QueueSpeaker) -> R<()> {
     let p = sp.player();
-    let leader = sp.coordinator_of(&p.uuid).map_err(|e| format!("Couldn't check whether {} plays together with another room: {e}. Check the speaker is on and on the same network, then try again.", p.room))?;
+    let leader = sp.coordinator_of(&p.uuid).map_err(|e| msg!("load-cant-check-group", room = p.room.as_str(), why = e.to_string()))?;
     if leader != p.uuid {
-        return Err(format!("{} plays together with another room, so its queue belongs to the room that leads the group. Pick that room, or take this one out of the group with: sonostune ungroup", p.room).into());
+        return Err(msg!("load-in-group", room = p.room.as_str(), command = "sonostune ungroup").into());
     }
     Ok(())
 }
@@ -125,24 +128,24 @@ impl QStep {
 pub fn load(sp: &dyn QueueSpeaker, host: &dyn MediaHost, tags: &dyn Tags, tracks: &[PathBuf], mode: Mode) -> R<QueuePlayer> {
     let room = sp.player().room.clone();
     if tracks.is_empty() {
-        return Err("There are no songs to put in the queue. Pick a folder or playlist with songs in it.".into());
+        return Err(msg!("load-no-songs").into());
     }
     check_room(sp)?;
     // nothing on the speaker is touched until the files can be served
     let served = host.serve_list(tracks, &sp.player().address)?;
     if served.urls().len() != tracks.len() {
-        return Err("Couldn't share every song with the speaker. Try again.".into());
+        return Err(msg!("load-cant-share").into());
     }
     let entries: Vec<QueueEntry> = tracks.iter().zip(served.urls()).map(|(file, url)| QueueEntry { uri: url.clone(), info: tags.read(file) }).collect();
     if mode == Mode::Replace {
-        sp.clear_queue().map_err(|e| format!("Couldn't empty the queue in {room}: {e}"))?;
+        sp.clear_queue().map_err(|e| msg!("queue-cant-empty", room = room.as_str(), why = e.to_string()))?;
     }
     sp.add_to_queue(&entries).map_err(|e| match mode {
-        Mode::Replace => format!("The queue in {room} was emptied, but the songs didn't all go in: {e}. Run the command again to fill it."),
-        Mode::Add => format!("Not every song went into the queue in {room}: {e}. Some may have been added, so check the queue in the Sonos app."),
+        Mode::Replace => msg!("load-emptied", room = room.as_str(), why = e.to_string()),
+        Mode::Add => msg!("load-partial", room = room.as_str(), why = e.to_string()),
     })?;
     if mode == Mode::Replace {
-        sp.play_queue().map_err(|e| format!("The songs are in the queue in {room}, but it wouldn't start: {e}. Check the speaker is on, then run the command again."))?;
+        sp.play_queue().map_err(|e| msg!("load-wont-start", room = room.as_str(), why = e.to_string()))?;
     }
     Ok(QueuePlayer { served: Some(served), mode, room, queue_uri: sp.player().queue_uri(), tracks: tracks.len(), seen: false, away: 0, failures: 0 })
 }
@@ -150,10 +153,10 @@ pub fn load(sp: &dyn QueueSpeaker, host: &dyn MediaHost, tags: &dyn Tags, tracks
 impl QueuePlayer {
     /// What was done, for a person.
     pub fn started(&self) -> String {
-        let n = format!("{} {}", self.tracks, if self.tracks == 1 { "track" } else { "tracks" });
+        let count = self.tracks as i64;
         match self.mode {
-            Mode::Replace => format!("Put {n} in the queue in {} and started it.", self.room),
-            Mode::Add => format!("Added {n} to the end of the queue in {}. What was playing carries on.", self.room),
+            Mode::Replace => msg!("load-started-replace", count = count, room = self.room.as_str()),
+            Mode::Add => msg!("load-started-add", count = count, room = self.room.as_str()),
         }
     }
 
@@ -178,7 +181,7 @@ impl QueuePlayer {
             Err(e) => {
                 self.failures += 1;
                 if self.failures >= GIVE_UP_AFTER {
-                    return Err(format!("lost touch with the speaker ({e}). Check it's on and on the same network, then run the command again. The songs won't play until you do.").into());
+                    return Err(msg!("load-lost", why = e.to_string()).into());
                 }
                 return Ok(QStep::Same);
             }
@@ -215,18 +218,18 @@ impl QueuePlayer {
     /// Stop serving and leave the speaker as it is: the music is not stopped.
     pub fn stop_sharing(&mut self) -> String {
         self.served = None;
-        format!("Stopped sharing your songs. What plays in {} was left alone. The songs are still in the queue, but won't play until you run the command again.", self.room)
+        msg!("load-stopped", room = self.room.as_str())
     }
 
     /// What to tell a person about a step, if anything.
     pub fn say(&self, step: &QStep) -> Option<String> {
         let QStep::Over(ending) = step else { return None };
-        let gone = "They are still in the queue, but won't play until you run the command again.";
+        let gone = msg!("load-gone");
         Some(match (ending, self.mode) {
-            (Ending::TakenOver, _) => format!("Something else started playing in {}, so we stopped sharing your songs. {gone}", self.room),
-            (Ending::QuitUnchecked, _) => "Stopped sharing your songs. Couldn't check the speaker, so it may still be playing. Check the Sonos app.".into(),
-            (_, Mode::Replace) => format!("Stopped the music and stopped sharing your songs. {gone}"),
-            (_, Mode::Add) => format!("Stopped sharing your songs. {gone} What was playing was left alone."),
+            (Ending::TakenOver, _) => msg!("load-over-taken", room = self.room.as_str(), gone = gone),
+            (Ending::QuitUnchecked, _) => msg!("load-over-unchecked"),
+            (_, Mode::Replace) => msg!("load-over-replace", gone = gone),
+            (_, Mode::Add) => msg!("load-over-add", gone = gone),
         })
     }
 }

@@ -8,6 +8,7 @@ use super::http::SoapError;
 use super::xml::{attr, tag, tag_raw};
 use crate::app::ports::SaidNo;
 use crate::domain::library::{classify, Entry, Page};
+use crate::i18n::msg;
 use crate::R;
 
 /// What we ask the speaker to include for each entry.
@@ -19,19 +20,23 @@ const HEADER: &str = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" x
 xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">";
 
 /// What a person is told when the speaker answers no to listing its music.
-pub const CANT_LIST: &str = "The speaker couldn't list its favourites and playlists. Check the Sonos app, then try again.";
+pub fn cant_list() -> String {
+    msg!("speaker-cant-list")
+}
 /// What a person is told when the speaker answers no to playing one.
-pub const CANT_PLAY: &str = "The speaker wouldn't play that. If it comes from a music service, open the Sonos app and check that you are still signed in to it, then try again.";
+pub fn cant_play() -> String {
+    msg!("speaker-cant-play")
+}
 
 /// A listing the speaker turned down: it answered, so it is a no with a next step.
 /// Not being able to reach it stays as it is.
 pub fn plain_list(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
-    say(e, CANT_LIST)
+    say(e, &cant_list())
 }
 
 /// The same for starting something or changing the queue.
 pub fn plain_play(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
-    say(e, CANT_PLAY)
+    say(e, &cant_play())
 }
 
 fn say(e: Box<dyn std::error::Error + Send + Sync>, words: &str) -> Box<dyn std::error::Error + Send + Sync> {
@@ -43,7 +48,7 @@ fn say(e: Box<dyn std::error::Error + Send + Sync>, words: &str) -> Box<dyn std:
 
 /// The body of a Browse answer as a page of entries.
 pub fn page(body: &str) -> R<Page> {
-    let didl = tag(body, "Result").ok_or("no <Result> in the Browse reply")?;
+    let didl = tag(body, "Result").ok_or_else(|| msg!("upnp-reply-missing", tag = "Result", action = "Browse"))?;
     let entries = entries(&didl);
     let number = |name: &str| tag(body, name).and_then(|v| v.trim().parse::<usize>().ok());
     Ok(Page { returned: number("NumberReturned").unwrap_or(entries.len()), total: number("TotalMatches").unwrap_or(entries.len()), entries })
