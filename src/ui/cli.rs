@@ -2207,6 +2207,7 @@ mod stack_guard {
     /// generated code for the command list takes a stack frame that grows with every command (close to 1 MB
     /// at the moment), so this fails well before the 8 MB runs out, on every OS. If it fails, split the
     /// command list (flatten groups of commands into their own enums) before you raise the number.
+    // Only means something in debug builds (CI runs debug): a release build shares stack slots and uses far less.
     #[test]
     fn building_and_parsing_the_command_line_fits_in_half_the_windows_stack() {
         let ok = std::thread::Builder::new()
