@@ -63,6 +63,8 @@ pub struct FakeSpeaker {
     break_volume: Mutex<Option<(String, bool)>>,
     /// When the broken volume set has happened, reading volumes fails too.
     reads_fail_after_break: AtomicBool,
+    /// The next answers of `coordinator_of`, one for each call, before it answers from the real layout again.
+    scripted: Mutex<std::collections::VecDeque<String>>,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -226,6 +228,7 @@ impl FakeSpeaker {
             ignore_stop: AtomicBool::new(false),
             break_volume: Mutex::new(None),
             reads_fail_after_break: AtomicBool::new(false),
+            scripted: Mutex::new(std::collections::VecDeque::new()),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -488,6 +491,10 @@ impl FakeSpeaker {
     /// The next volume set on this room applies, and then fails, or panics when `panic`.
     pub fn break_volume_once(&self, uuid: &str, panic: bool) {
         *self.break_volume.lock().unwrap() = Some((uuid.into(), panic));
+    }
+    /// The next calls of `coordinator_of` answer these, in order, whoever is asked.
+    pub fn script_coordinators(&self, answers: &[&str]) {
+        *self.scripted.lock().unwrap() = answers.iter().map(|a| a.to_string()).collect();
     }
     /// After the broken volume set, reading volumes fails.
     pub fn fail_reads_after_break(&self) {
@@ -848,6 +855,9 @@ impl Speaker for FakeSpeaker {
         }
         if self.fail_coordinator.load(Ordering::SeqCst) || self.layout_gone.load(Ordering::SeqCst) {
             return Err("that speaker is not in the room layout".into());
+        }
+        if let Some(a) = self.scripted.lock().unwrap().pop_front() {
+            return Ok(a);
         }
         if let Some((old, left)) = self.stale.lock().unwrap().as_mut().filter(|(_, left)| *left > 0) {
             *left -= 1;
@@ -1905,6 +1915,70 @@ impl super::auto::Wake for FakeWake {
         }
         std::thread::sleep(Duration::from_millis(1));
         true
+    }
+}
+
+/// A survey where speakers stop answering and come back while a test runs: for the watch for drop-offs.
+pub struct FlakySurvey {
+    inner: FakeSurvey,
+    /// Addresses that do not answer now.
+    down: Mutex<Vec<String>>,
+    /// Addresses where some other device answers now.
+    taken_over: Mutex<Vec<String>>,
+    links: Mutex<BTreeMap<String, crate::domain::dropoff::Link>>,
+    describes: AtomicUsize,
+}
+
+impl FlakySurvey {
+    pub fn new(inner: FakeSurvey) -> Self {
+        FlakySurvey { inner, down: Mutex::default(), taken_over: Mutex::default(), links: Mutex::default(), describes: AtomicUsize::new(0) }
+    }
+
+    fn set(list: &Mutex<Vec<String>>, address: &str, on: bool) {
+        let mut list = list.lock().unwrap();
+        list.retain(|a| a != address);
+        if on {
+            list.push(address.to_string());
+        }
+    }
+
+    pub fn set_down(&self, address: &str, down: bool) {
+        Self::set(&self.down, address, down);
+    }
+
+    pub fn set_taken_over(&self, address: &str, on: bool) {
+        Self::set(&self.taken_over, address, on);
+    }
+
+    pub fn set_link(&self, address: &str, link: crate::domain::dropoff::Link) {
+        self.links.lock().unwrap().insert(address.to_string(), link);
+    }
+
+    /// How many descriptions were asked for.
+    pub fn describes(&self) -> usize {
+        self.describes.load(Ordering::SeqCst)
+    }
+}
+
+impl Survey for FlakySurvey {
+    fn search(&self) -> Searched {
+        self.inner.search()
+    }
+    fn describe(&self, address: &str) -> R<Described> {
+        self.describes.fetch_add(1, Ordering::SeqCst);
+        if self.down.lock().unwrap().iter().any(|a| a == address) {
+            return Err(self.inner.failure(address));
+        }
+        if self.taken_over.lock().unwrap().iter().any(|a| a == address) {
+            return Ok(Described { unit: "RINCON_SOMETHING_ELSE".into(), ..Described::default() });
+        }
+        self.inner.describe(address)
+    }
+    fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing> {
+        self.inner.pairing(address, unit)
+    }
+    fn link(&self, address: &str) -> crate::domain::dropoff::Link {
+        self.links.lock().unwrap().get(address).copied().unwrap_or_default()
     }
 }
 

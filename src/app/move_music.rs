@@ -27,13 +27,15 @@ pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, ta
 #[derive(Clone, Copy)]
 struct Settle {
     every: Duration,
+    /// How long between two readings that must agree before a volume is put back.
+    apart: Duration,
     /// How many times the layout is read, the first at once.
     tries: usize,
 }
 
 impl Default for Settle {
     fn default() -> Self {
-        Settle { every: Duration::from_millis(300), tries: 17 }
+        Settle { every: Duration::from_millis(300), apart: Duration::from_millis(600), tries: 17 }
     }
 }
 
@@ -267,15 +269,18 @@ impl Undo<'_> {
         all
     }
 
-    /// Does the layout show the other room on its own, with the music back at this room? It takes a moment to say.
+    /// Does the layout show the other room on its own, with the music back at this room? One reading can be
+    /// stale, so two in a row, `apart` apart, must agree.
     fn shows_alone(&self) -> bool {
+        let mut agreed = 0;
         for i in 0..self.wait.tries.max(1) {
             let alone = self.sp.coordinator_of(&self.to.uuid).is_ok_and(|c| c == self.to.uuid) && self.sp.coordinator_of(&self.me.uuid).is_ok_and(|c| c == self.me.uuid);
-            if alone {
+            agreed = if alone { agreed + 1 } else { 0 };
+            if agreed >= 2 {
                 return true;
             }
             if i + 1 < self.wait.tries {
-                std::thread::sleep(self.wait.every);
+                std::thread::sleep(if alone { self.wait.apart } else { self.wait.every });
             }
         }
         false
@@ -322,8 +327,17 @@ mod tests {
         Box::new(other)
     }
 
+    fn fast(tries: usize) -> Settle {
+        Settle { every: Duration::from_millis(1), apart: Duration::from_millis(2), tries }
+    }
+
+    /// An undo for the other room (Kitchen) that was lowered from `restore`, in the state a test puts it in.
+    fn undo_for<'a>(sp: &'a FakeSpeaker, me: &'a Player, to: &'a Player, restore: Option<i64>, joined: bool, handed: bool) -> Undo<'a> {
+        Undo { sp, me, to, was_with_us: false, restore_volume: restore, wait: fast(3), joined, handed, armed: true }
+    }
+
     fn go(sp: &FakeSpeaker, to: &str) -> R<String> {
-        move_with(sp, &rooms(), &|_| None, &quiet, to, Settle { every: Duration::from_millis(1), tries: 17 })
+        move_with(sp, &rooms(), &|_| None, &quiet, to, fast(17))
     }
 
     /// A room that is set to this source and not playing.
@@ -715,7 +729,7 @@ mod tests {
         sp.join_room(&k, ME).unwrap();
         sp.hand_over(&me, "RINCON_K").unwrap();
         sp.fail_hand_over(true);
-        let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us: false, restore_volume: Some(80), wait: Settle { every: Duration::from_millis(1), tries: 3 }, joined: true, handed: true, armed: true };
+        let mut undo = undo_for(&sp, &me, &k, Some(80), true, true);
         assert!(!undo.put_back());
         assert_eq!(sp.volume_of("RINCON_K"), 20, "Kitchen leads and plays: it keeps this room's volume");
         assert_eq!(undo.restore_volume, Some(80));
@@ -751,6 +765,25 @@ mod tests {
         assert!(!e.contains("turned down"), "{e}");
     }
 
+    #[test]
+    fn one_stale_alone_reading_is_not_enough_to_restore_the_old_volume() {
+        let (me, k) = (house(Source::Queue).player().clone(), kitchen());
+        // alone, then not alone, then alone: never two in a row
+        let sp = house(Source::Queue);
+        sp.set_room_volume(&k, 20).unwrap();
+        sp.script_coordinators(&["RINCON_K", ME, ME, ME]);
+        let mut undo = undo_for(&sp, &me, &k, Some(80), false, false);
+        assert!(!undo.put_back());
+        assert_eq!(sp.volume_of("RINCON_K"), 20, "not restored on one reading");
+        assert_eq!(undo.restore_volume, Some(80));
+        // two in a row: restored
+        let sp = house(Source::Queue);
+        sp.set_room_volume(&k, 20).unwrap();
+        let mut undo = undo_for(&sp, &me, &k, Some(80), false, false);
+        assert!(undo.put_back());
+        assert_eq!(sp.volume_of("RINCON_K"), 80);
+    }
+
     /// The put-back after the lead was handed over: the lead goes back, and so does a room that was in the group.
     #[test]
     fn handing_the_lead_back_restores_both_rooms() {
@@ -759,7 +792,7 @@ mod tests {
             let (me, k) = (sp.player().clone(), kitchen());
             sp.join_room(&k, ME).unwrap();
             sp.hand_over(&me, "RINCON_K").unwrap();
-            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), wait: Settle { every: Duration::from_millis(1), tries: 3 }, joined: true, handed: true, armed: true };
+            let mut undo = Undo { sp: &sp, me: &me, to: &k, was_with_us, restore_volume: (!was_with_us).then_some(10), wait: fast(3), joined: true, handed: true, armed: true };
             assert!(undo.put_back());
             assert_eq!(lead_of(&sp, ME), ME);
             assert_eq!(lead_of(&sp, "RINCON_K"), if was_with_us { ME.to_string() } else { "RINCON_K".to_string() });

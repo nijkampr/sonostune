@@ -125,6 +125,21 @@ When nothing is found, the report says what we tried: how many network connectio
 
 `sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
 
+### Does a speaker keep dropping off?
+
+Run `sonostune check --watch` and leave it for a day. It asks every speaker for its description every 30 seconds (`--interval 60` for slower, 5 seconds is the least) and writes one line when a speaker stops answering and one when it is back, with both times and how long it was gone:
+
+```
+Kitchen stopped answering at 2026-12-08 14:02:10.
+Kitchen is back at 2026-12-08 14:05:40. It was gone from 2026-12-08 14:02:10, for 3 minutes 30 seconds.
+```
+
+A speaker counts as gone after it misses two answers in a row, so one lost answer is not a drop. When you press Ctrl-C you get a summary with every gap, which you can copy like the check report. Press Ctrl-C a second time to quit at once, without the summary. It has no network addresses, serial numbers or account details in it, and the times are the clock on this computer. To keep the lines in a file, run `sonostune check --watch > drops.txt`.
+
+It only reads, so nothing changes and nothing plays. A sub or a surround speaker is watched too, under its room name and model. If this computer sleeps, the summary says so. A gap that was open when it went to sleep ends where we last looked and is marked, and answers missed in the minute or two after waking are not counted. A sleep shorter than one and a half times the interval plus 5 seconds (50 seconds with the 30 second default) may not be noticed, and then the speakers can look gone for that long, because the Wi-Fi may need that long to come back. Speakers that did not answer when the watch started are named in the first lines (with the last part of their address hidden), and are not watched.
+
+**Reading the result.** One speaker dropping alone points at that speaker or its Wi-Fi spot. All your speakers dropping at the same moment (every one of them, not just two) points at this computer or the router, not at the speakers, and the summary says so when it sees it. `--interval` is 5 to 3600 seconds: less than 5 becomes 5 and more than 3600 becomes 3600. Two limits for now. We don't yet know whether a speaker is on Wi-Fi or a cable, so the lines don't say. And a speaker that the router gives a new address shows as gone until you start the watch again.
+
 ### If sonostune can't find your speaker
 
 - Run [`sonostune check`](#check-my-system-and-copy-a-report). It shows what we tried and what to look at next.
@@ -157,6 +172,7 @@ sonostune rooms               the rooms we can see, pinned ones first
 sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
 sonostune check               what we can see on your network, as a report you can copy
+sonostune check --watch       write down when a speaker stops answering and when it is back (Ctrl-C stops it)
 sonostune --room Kitchen ...  one command for another room
 
 sonostune volume 20           0 to 100 (rooms that play together: the whole group)
@@ -533,7 +549,7 @@ We say no, and change nothing, when:
 - If the layout never shows the move, we put the rooms back and say: "The move didn't go through in time, so sonostune put the rooms back. If the music moved anyway, check Kitchen first."
 - If the layout can't be read, we don't guess and put nothing back. The message says the speakers didn't say whether it worked, and to look at Kitchen first, then this room, in the Sonos app.
 - If putting back fails, the message says to look at Kitchen first, then this room.
-- Kitchen gets its old volume back only when it is out of the group again. Until then it stays turned down, and the message says "Kitchen was turned down so it can't be louder than" this room.
+- Kitchen gets its old volume back only when it is out of the group again, and two layout readings in a row say so. Until then it stays turned down, and the message says "Kitchen was turned down so it can't be louder than" this room.
 - Rooms that played together with this room keep playing, now with Kitchen.
 
 Not tested on a real speaker yet: the speaker's own hand-over of the lead.
@@ -618,7 +634,17 @@ When the rule ends, what it grouped is put back, the way a profile is: rooms it 
 
 The group is part of the note that is kept for a kill or a power cut. The next start takes apart what a rule grouped, but only while the rooms are still grouped the way the rule left them. The `+regroup` step is not in the note, because Sonos made that change, not sonostune.
 
-Rules that group run on a computer or in the window. The phone's clock rules (below) only switch profiles for now.
+**The status light and the button lock.** A rule can also set the status light and lock the buttons while it is in charge. Write `+light on|off` and `+lock on|off` after the profile, or on their own. They go last, before `+regroup`, and a rule can have both.
+
+```bash
+sonostune auto add any 22:00-07:00 +light off          the light is off at night
+sonostune auto add any 17:00-20:00 +lock on            the buttons are locked while the kids are up
+sonostune auto add tv 22:00-07:00 Late +light off      a profile and the light together
+```
+
+When the rule ends, the light and the lock go back to what they were, the same way a profile's settings do: when no rule fits any more, when you switch automatic profiles off, when you stop sonostune, and when it fails. They are in the note for a kill or a power cut too, and the next start puts one back only while it still has the value the rule gave it. If you changed the light or the lock yourself in the meantime, it stays as you left it, and sonostune says so. Rules are tried in order and the first that fits wins, but a light or lock set by one rule stays as it is when the next rule takes over, and goes back only when no rule is in charge any more, or when you stop. A speaker that has no status light or no button lock leaves them out, and a rule that only sets them says it changed nothing. They can't go in the same rule as `+join` or `+lead`: make a second rule. In the window, the rule form shows them only for a speaker that has them.
+
+Rules that group run on a computer or in the window. The phone's clock rules (below) switch profiles, the status light and the button lock, and don't group.
 
 **What it does.** It looks when the speaker says the source changed (see [Live updates](#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When the source goes away (the TV turns off, the music stops) and no rule fits for 90 seconds, it puts back what the switches changed. The wait is so a paused film doesn't flip the sound back and forth. If you turn the switch off or remove the rule that is on, the sound goes back at once. It leaves the rest alone: a volume you set with the remote stays, and so does any setting you changed by hand while a rule was on.
 
@@ -644,7 +670,7 @@ tv Film
 
 ### On an Android phone, with the app closed
 
-A rule with a time and no source (`any 21:00-23:00 Late`) is a **clock rule**. On the Android test build it runs with the app closed: Android wakes sonostune at 21:00, the profile goes on, and at 23:00 the sound is put back, with the same note as above, so a phone that is switched off or killed in between is put right the next time the app opens. The room screen has a **Clock rules** part to add and remove them.
+A rule with a time and no source (`any 21:00-23:00 Late`, or `any 22:00-07:00 +light off`) is a **clock rule**. On the Android test build it runs with the app closed: Android wakes sonostune at 21:00, the profile goes on, and at 23:00 the sound is put back, with the same note as above, so a phone that is switched off or killed in between is put right the next time the app opens. The room screen has a **Clock rules** part to add and remove them.
 
 - **This works while the phone is at home.** The phone has to reach the speaker on your Wi-Fi. A computer running `sonostune auto` is the other way: it also follows the TV and music.
 - **Only the speaker you used last.** The rules go to the room the app remembers.
@@ -721,9 +747,9 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `check --watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
 
-**Commands that keep running.** `watch`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
+**Commands that keep running.** `watch`, `check --watch`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
 **Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
 
@@ -744,7 +770,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
 | `queue` | `room` (the leader when grouped), `update_id`, `current`, and `tracks`: a list of `number`, `title`, `artist`, `album`, `duration_s` |
 | `alarm`, `alarm list` | `alarms`: a list of `id`, `enabled`, `time`, `days`, `volume`, `plays`, `room`, `this_room`, and `unreadable` |
-| `auto list` | `rules`: a list of `number`, `when`, `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups), `rooms`, `regroup`, `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
+| `auto list` | `rules`: a list of `number`, `when`, `between`, `action` (`profile`, `join`, `lead` or `nothing`), `profile` (null for a rule that groups, or one that only sets the light or the lock), `rooms`, `regroup`, `light` and `lock` (true, false, or null when the rule leaves it alone), `description`, `never_fires`, and `unreadable_lines`. It doesn't search for speakers. `never_fires` is filled in only when it can ask the speaker you used last (or the address you gave with `--room`) and that speaker answers; otherwise it is `null` |
 | `sleep` (no time) | `active`, `seconds_left` |
 | `compare` | `compared`, `before`, `after`, `before_volume`, `after_volume`, `summary`, `note`, `overall_db`, `level_corrected`, `bands_judged`, `bands_too_quiet`, `bands_without_wobble`, `bands_in_one_file`, `bands`, `skipped_files` |
 

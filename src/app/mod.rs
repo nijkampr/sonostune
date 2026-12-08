@@ -8,6 +8,7 @@ pub mod atmos;
 pub mod check;
 pub mod coded;
 pub mod connect;
+pub mod dropoff;
 pub mod control;
 pub mod fast_volume;
 pub mod player_guard;
