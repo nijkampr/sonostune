@@ -3,7 +3,7 @@
 //! for as long as it runs. The system lets go of it when the program ends, however
 //! it ends (a crash, a kill, a power cut), so no lock is ever left behind.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
 
 use std::collections::HashSet;
@@ -37,8 +37,9 @@ impl Drop for RoomLock {
 /// Take the lock for room `uuid` in `dir`, or say who holds it.
 pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    super::store::make_root(dir);
     let folder = dir.join("locks");
-    fs::create_dir_all(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
+    super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
     let path = folder.join(format!("auto-{safe}.lock"));
     let file = OpenOptions::new()
         .read(true)
@@ -65,6 +66,7 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::path::PathBuf;
 
@@ -122,6 +124,18 @@ mod tests {
         fs::create_dir_all(d.join("locks")).unwrap();
         fs::write(d.join("locks/auto-RINCON_A.lock"), "12345").unwrap();
         assert!(take(&d, "RINCON_A").unwrap().got().is_some(), "nothing holds it, so it is free");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_lock_folders_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("private");
+        let _lock = take(&d, "RINCON_A").unwrap().got().unwrap();
+        for p in [&d, &d.join("locks")] {
+            assert_eq!(fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o700, "{}", p.display());
+        }
         let _ = fs::remove_dir_all(&d);
     }
 

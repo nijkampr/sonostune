@@ -4,6 +4,9 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Safer
+
+- **A tighter settings folder and address checks.** The settings folder and the folders in it are now made for you alone to open (on Mac and Linux), and an older, more open settings folder of yours is closed the next time sonostune starts. Half-written copies that a crashed run left behind are cleaned up when sonostune next saves. Web links to more kinds of addresses that are not on the internet (multicast, reserved and test ranges, and the old site-local range) are now refused like addresses on your own network. Album art is only fetched from the speaker's own port.
 ### Before you upgrade
 
 - **`sonostune get` prints the setting's fixed name.** It said "volume is 20" and now says "vol is 20", the same word you type in `sonostune set`. It never changes with the language, so scripts can read it.
