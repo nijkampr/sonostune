@@ -212,6 +212,49 @@ impl Writing {
     }
 }
 
+/// The phone's tag writer state, kept for a short while: the window asks on every repaint, and each ask is a call into Java.
+/// A write or a cancel clears it, so the window never draws the answer of the one before.
+pub struct StateCache {
+    last: std::sync::Mutex<Option<(std::time::Instant, i32)>>,
+}
+
+impl StateCache {
+    /// How long an answer is kept.
+    pub const KEEP: std::time::Duration = std::time::Duration::from_secs(1);
+
+    pub fn new() -> StateCache {
+        StateCache { last: std::sync::Mutex::new(None) }
+    }
+
+    /// The kept answer when it is younger than [`Self::KEEP`], else the answer of `read`.
+    pub fn get(&self, read: impl FnOnce() -> i32) -> i32 {
+        self.get_at(std::time::Instant::now(), read)
+    }
+
+    fn get_at(&self, now: std::time::Instant, read: impl FnOnce() -> i32) -> i32 {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, code)) = *last {
+            if now.checked_duration_since(at).is_some_and(|age| age < Self::KEEP) {
+                return code;
+            }
+        }
+        let code = read();
+        *last = Some((now, code));
+        code
+    }
+
+    /// Forget the kept answer: the next ask reads again.
+    pub fn clear(&self) {
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+impl Default for StateCache {
+    fn default() -> StateCache {
+        StateCache::new()
+    }
+}
+
 /// What the phone is, behind the tag writer.
 pub trait Phone: Send + Sync {
     /// Start waiting for a tag to write this link to (and the app's own record, so the phone opens sonostune for it).
@@ -256,6 +299,27 @@ mod tests {
         store.remember(&den);
         store.save_profile("my tv", &vec![(Setting::Sub, Value::Level(-2))]).unwrap();
         (store, FakeNet::new(vec![den, living]))
+    }
+
+    #[test]
+    fn the_phone_is_asked_once_a_second_and_a_clear_asks_again() {
+        use std::time::{Duration, Instant};
+        let cache = StateCache::new();
+        let t0 = Instant::now();
+        let asked = std::cell::Cell::new(0);
+        let ask = |code: i32| {
+            asked.set(asked.get() + 1);
+            code
+        };
+        assert_eq!(cache.get_at(t0, || ask(1)), 1);
+        assert_eq!(cache.get_at(t0 + Duration::from_millis(999), || ask(2)), 1, "a repaint inside the second reuses the answer");
+        assert_eq!(cache.get_at(t0 + StateCache::KEEP, || ask(2)), 2, "after the second it asks again");
+        assert_eq!(cache.get_at(t0 + StateCache::KEEP + Duration::from_millis(10), || ask(3)), 2);
+        cache.clear();
+        assert_eq!(cache.get_at(t0 + StateCache::KEEP + Duration::from_millis(20), || ask(3)), 3, "a clear asks at once");
+        assert_eq!(asked.get(), 3);
+        // a clock that went back is never trusted
+        assert_eq!(cache.get_at(t0, || ask(9)), 9);
     }
 
     #[test]

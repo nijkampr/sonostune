@@ -52,8 +52,13 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowCreated<'a>(mut env: En
 
 /// MainActivity calls this with the phone's text size setting, when it opens and when the setting changes. The window follows it.
 #[no_mangle]
-pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>, scale: f32) {
-    sonostune::ui::gui::set_text_scale(scale);
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_textScale<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, scale: f32) {
+    // through with_env, so a panic throws in Java instead of aborting the process
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        sonostune::ui::gui::set_text_scale(scale);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// Another app shared something (#41), passed on by MainActivity: a file ("file", with the content address) or a text. It is only kept,
@@ -69,17 +74,25 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_shared<'a>(mut env: EnvUnowne
 
 /// MainActivity.onDestroy calls this, so the Rust side knows to stop (winit does not pass the event on).
 #[no_mangle]
-pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {
-    sonostune::ui::gui::activity_destroyed();
-    // a search that is still running must not keep the multicast lock
-    sonostune::app::find::release_all();
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        sonostune::ui::gui::activity_destroyed();
+        // a search that is still running must not keep the multicast lock
+        sonostune::app::find::release_all();
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// MainActivity.onResume calls this when the person came back from the settings with the home network now allowed: a window
 /// that said it found nothing looks again.
 #[no_mangle]
-pub extern "system" fn Java_nl_itsrene_tune_Bridge_lookAgain<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {
-    sonostune::ui::gui::look_again();
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_lookAgain<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        sonostune::ui::gui::look_again();
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// MainActivity.onStop calls this (#38): the window is off the screen, so any measurement stops and puts the speaker back.
@@ -95,8 +108,9 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowStopped<'a>(env: EnvUno
 /// own thread, so it only counts the press and wakes the window; nothing here touches the network. True when the
 /// window took the key, and Java then keeps the phone's own volume from changing.
 #[no_mangle]
-pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKey<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>, direction: jni::sys::jint) -> jni::sys::jboolean {
-    sonostune::ui::gui::volume_key(direction)
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKey<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, direction: jni::sys::jint) -> jni::sys::jboolean {
+    // a panic throws in Java (which then lets the phone take the key) instead of aborting the process
+    env.with_env(|_env| -> jni::errors::Result<_> { Ok(sonostune::ui::gui::volume_key(direction)) }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
 // The two calls the foreground service makes (nl.itsrene.tune.Bridge). Each takes the speaker's address

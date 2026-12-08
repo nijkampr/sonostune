@@ -40,6 +40,24 @@ final class Shortcuts {
         return name.isEmpty() ? name : name.substring(0, 1).toUpperCase(Locale.ROOT) + name.substring(1);
     }
 
+    /** The longest part of a shortcut's id that comes from the profile's name. */
+    static final int ID_NAME_MAX = 40;
+
+    /**
+     * The shortcut's id for a profile. The name part is cut at {@link #ID_NAME_MAX} characters (never between the halves of one
+     * character); a cut name gets a short number from the whole name after it, so two long names with the same start stay two shortcuts.
+     */
+    static String id(String name) {
+        if (name.length() <= ID_NAME_MAX) {
+            return "profile-" + name;
+        }
+        int end = ID_NAME_MAX;
+        if (Character.isHighSurrogate(name.charAt(end - 1))) {
+            end--;
+        }
+        return "profile-" + name.substring(0, end) + "-" + Integer.toHexString(name.hashCode());
+    }
+
     private static final java.util.concurrent.ExecutorService WORKER = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     /** {@link #publish} off the main thread, one after the other. */
@@ -60,7 +78,7 @@ final class Shortcuts {
             for (int i = 0; i < names.size(); i++) {
                 String name = names.get(i);
                 Intent intent = new Intent(ProfileActivity.ACTION).setClass(context, ProfileActivity.class).putExtra(ProfileActivity.EXTRA_PROFILE, name);
-                shortcuts.add(new ShortcutInfo.Builder(context, "profile-" + name)
+                shortcuts.add(new ShortcutInfo.Builder(context, id(name))
                     .setShortLabel(label(name))
                     .setLongLabel(context.getString(R.string.shortcut_long, label(name)))
                     .setIcon(Icon.createWithResource(context, R.drawable.ic_tile))

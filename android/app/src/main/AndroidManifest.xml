@@ -35,6 +35,7 @@
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="false"
+        android:name=".App"
         android:hasCode="true"
         android:label="@string/app_name"
         android:theme="@style/Theme.AppCompat.NoActionBar">
@@ -144,10 +145,11 @@
             android:exported="false"
             android:process=":player" />
 
-        <!-- Sets the alarm again after a restart, an update, a change of time or time zone, or a change of the alarms access. Only sets the alarm. -->
+        <!-- Not exported: every action here is a system broadcast (boot, update of this app, time, time zone, the alarms access), and the system
+             delivers those to a receiver that is not exported; the system is the only sender, so no other app can call it. Sets the alarm again after a restart, an update, a change of time or time zone, or a change of the alarms access. Only sets the alarm. -->
         <receiver
             android:name=".ClockWatcher"
-            android:exported="true"
+            android:exported="false"
             android:process=":player">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

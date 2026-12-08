@@ -21,6 +21,19 @@
     <string name="notifications_allow">Allow</string>
     <string name="notifications_no">Not now</string>
     <string name="notifications_declined">No lock screen player and no volume keys for the speaker. You can switch notifications on for sonostune in the phone\'s settings.</string>
+    <!-- What the notification, the widget and the tile say when the library gave no words (NowTexts). -->
+    <string name="now_no_address_title">No speaker yet</string>
+    <string name="now_no_address_text">Open sonostune and pick a speaker, then try again.</string>
+    <string name="now_no_network_title">Can\'t reach your speakers</string>
+    <string name="now_no_network_text">Allow Nearby devices (local network) for sonostune in the phone\'s settings, then open sonostune.</string>
+    <string name="now_unreadable_title">Couldn\'t read the speaker\'s answer</string>
+    <string name="now_unreadable_text">Press Refresh. If it keeps happening, update sonostune.</string>
+    <string name="now_timed_out_title">The speaker didn\'t answer</string>
+    <string name="now_timed_out_text">Check that it is on and on your Wi-Fi, then tap here to try again.</string>
+    <string name="now_error_fallback">Something went wrong.</string>
+    <string name="now_error_todo_fallback">Try again.</string>
+    <string name="now_done">Done.</string>
+    <string name="now_nothing">Nothing to show</string>
     <!-- The home screen widget and the quick settings tile (#40). Fixed labels only: every other word comes from the Rust library. -->
     <string name="widget_label">sonostune room</string>
     <string name="widget_description">Play, pause and volume for the room you used last.</string>
