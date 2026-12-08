@@ -4,6 +4,7 @@
 pub mod auto;
 pub mod clock;
 pub mod alarms;
+pub mod announce;
 pub mod atmos;
 pub mod ceiling;
 pub mod backup;
@@ -55,6 +56,8 @@ pub mod compare;
 pub mod measure;
 #[cfg(feature = "measure")]
 pub mod picture;
+#[cfg(feature = "measure")]
+pub mod seats;
 #[cfg(feature = "measure")]
 pub mod update_notice;
 
