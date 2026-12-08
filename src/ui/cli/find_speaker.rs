@@ -1,0 +1,123 @@
+//! Finding the room to talk to, and the commands that only look at the network.
+
+use super::*;
+
+/// Look at the speakers and report. Reads only: nothing changes and nothing plays.
+pub(super) fn run_check() -> crate::domain::check::Report {
+    crate::app::check::check(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT)
+}
+
+/// `check --watch`: look at every speaker every little while until Ctrl-C, and write down the ones that stop answering.
+/// Reads only: nothing changes and nothing plays. The lines go to the screen as they happen, the summary at the end.
+pub(super) fn check_watch(interval: u64) -> R<()> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP: the first ends the watch with its summary, a second leaves at once
+    if let Err(e) = ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        if presses.fetch_add(1, Ordering::SeqCst) > 0 {
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("dropoff-no-ctrlc", why = e.to_string()).into());
+    }
+    let every = Duration::from_secs(crate::domain::dropoff::clamp_every(interval));
+    use crate::app::dropoff::Told;
+    let summary = crate::app::dropoff::watch(
+        &crate::adapters::upnp::UpnpSurvey,
+        &SystemClock::new(),
+        every,
+        &mut |by| {
+            let until = Instant::now() + by;
+            while !stop.load(Ordering::SeqCst) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(200).min(until.saturating_duration_since(Instant::now())));
+            }
+            !stop.load(Ordering::SeqCst)
+        },
+        // a closed pipe must not end the watch. The offset from UTC is read again for every line: summer time can start in a long run
+        &mut |told| {
+            let line = match told {
+                Told::Started { count, missed } => {
+                    let start = msg!("dropoff-start", count = (*count as i64), every = (every.as_secs() as i64), zone = crate::domain::dropoff::zone(crate::adapters::clock::local_offset()));
+                    if missed.is_empty() { start } else { format!("{start}\n{}", msg!("dropoff-not-watched", count = (missed.len() as i64), list = list_comma(missed))) }
+                }
+                Told::Change(change) => crate::domain::dropoff::change_text(change, crate::adapters::clock::local_offset()),
+            };
+            let _ = writeln!(std::io::stdout(), "{line}");
+            let _ = std::io::stdout().flush();
+        },
+    )?;
+    // a closed pipe is not worth an error: the summary was asked for and the person is gone
+    let _ = writeln!(std::io::stdout(), "\n{}", summary.text(crate::adapters::clock::local_offset()));
+    Ok(())
+}
+
+/// Every room on the network, or what to check when there are none.
+pub(super) fn found_rooms() -> R<Vec<Player>> {
+    let found = UpnpNetwork.find()?;
+    if found.is_empty() {
+        return Err(not_found());
+    }
+    Ok(found)
+}
+
+/// The speaker to control, or a sentence on what to do about it.
+pub(super) fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
+    let sp = speaker_without_recovery(room)?;
+    // a run that was killed halfway left a note: put the speaker back first. Said on stderr, so --json stays clean.
+    use crate::app::recover::Looked;
+    if let Looked::Said(said) | Looked::Stuck(said) | Looked::LockFailed(said) = crate::app::recover::recover(&sp, &FileStore::open()) {
+        eprintln!("{said}");
+    }
+    Ok(sp)
+}
+
+/// The room, found the same way, without looking for a note (`recover --forget` throws the note away unread).
+pub(super) fn speaker_without_recovery(room: Option<&str>) -> R<UpnpSpeaker> {
+    let store = FileStore::open();
+    match connect_once(&UpnpNetwork, &store, room)? {
+        Connected::Ready(p) => Ok(UpnpSpeaker::new(p)),
+        Connected::Pick(list) => Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
+    }
+}
+
+/// `recover`: the start of any command already puts the speaker back, so this says where things stand; with
+/// `--forget` it throws the note away instead.
+pub(super) fn recover_cmd(room: Option<&str>, forget: bool) -> R<()> {
+    use crate::app::recover::{recover, Looked};
+    let store = FileStore::open();
+    let sp = speaker_without_recovery(room)?;
+    if forget {
+        println!("{}", crate::app::recover::forget(sp.player(), &store)?);
+        return Ok(());
+    }
+    let name = clean_text(&sp.player().room);
+    match recover(&sp, &store) {
+        Looked::Nothing => println!("{}", msg!("cli-recover-nothing", name = name.as_str())),
+        Looked::Stuck(m) => return Err(m.into()),
+        Looked::Said(m) => println!("{m}"),
+        Looked::Busy => return Err(msg!("cli-recover-busy").into()),
+        Looked::LockFailed(m) => return Err(m.into()),
+    }
+    Ok(())
+}
+
+/// The speaker to ask to play something directly: the room that leads the
+/// group when the room we picked plays together with others (asking a member
+/// takes it out of the group), and the line to say when a group plays it.
+pub(super) fn playing_speaker(room: Option<&str>) -> R<(UpnpSpeaker, Lead)> {
+    leading(&UpnpNetwork, speaker(room)?)
+}
+
+pub(super) fn pick_message(list: &[Player]) -> String {
+    // rooms that share a name can only be told apart by address
+    let arg = |p: &Player| if matches!(find_room(list, &p.room), Found::Several(_)) { clean_text(&p.address) } else { p.room_arg() };
+    let mut s = msg!("cli-pick-head");
+    for p in list {
+        s += &format!("\n  sonostune use {}", arg(p));
+    }
+    let first = list.first().map(arg).unwrap_or_else(|| "\"Kitchen\"".into());
+    s += &format!("\n{}", msg!("cli-pick-tail", command = format!("sonostune --room {first} status")));
+    s
+}
