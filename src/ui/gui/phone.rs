@@ -81,6 +81,9 @@ pub enum Part {
     /// The button that opens [Screen::Sound].
     SoundButton,
     Profiles,
+    /// The switch for automatic profiles, shown while they are on or running: they change the speaker by themselves,
+    /// so the phone must be able to turn them off.
+    Automatic,
     Undo,
     /// The way back to [Screen::Room].
     Back,
@@ -94,16 +97,32 @@ pub enum Part {
 
 /// What a phone screen shows. Playing a file or a folder from this computer, the folder queue and the web
 /// link are not here on purpose: a phone has no files to play from (#34).
-pub fn parts(screen: Screen, measuring: bool) -> &'static [Part] {
+pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
     use Part::*;
     // a measurement can start on a computer and the window then be made narrow: it must stay stoppable
-    if measuring {
+    if running.measuring {
         return &[Measurement, Status];
     }
-    match screen {
-        Screen::Room => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status],
-        Screen::Sound => &[Back, Eq, Modes, Status],
+    match (screen, running.automatic) {
+        (Screen::Room, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status],
+        (Screen::Room, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Undo, Status],
+        (Screen::Sound, _) => &[Back, Eq, Modes, Status],
     }
+}
+
+/// What the window is doing to the speaker right now, which the phone screens must leave a way to stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Running {
+    /// A measurement is on.
+    pub measuring: bool,
+    /// Automatic profiles are switched on, or their loop is still running.
+    pub automatic: bool,
+}
+
+/// The width of a box that shares a row with something else, so it never spills over a narrow screen: what is
+/// left after `reserve`, at least 120 when there is room for that, and never more than the row.
+pub fn field_width(available: f32, reserve: f32) -> f32 {
+    (available - reserve).max(120.0).min(available.max(0.0))
 }
 
 /// Which sound sliders this speaker has. No sub, no sub slider; no surrounds, no surround slider.
@@ -201,17 +220,46 @@ mod tests {
     #[test]
     fn the_room_screen_has_what_the_issue_lists_and_nothing_from_this_computer() {
         use Part::*;
-        assert_eq!(parts(Screen::Room, false), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status]);
+        let idle = Running::default();
+        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Undo, Status]);
         // sound is one tap from now playing, and back is one tap from sound
-        assert!(parts(Screen::Room, false).contains(&SoundButton));
-        assert_eq!(parts(Screen::Sound, false), [Back, Eq, Modes, Status]);
+        assert!(parts(Screen::Room, idle).contains(&SoundButton));
+        assert_eq!(parts(Screen::Sound, idle), [Back, Eq, Modes, Status]);
+    }
+
+    #[test]
+    fn automatic_profiles_can_be_switched_off_while_they_are_on() {
+        use Part::*;
+        let auto = Running { measuring: false, automatic: true };
+        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Undo, Status]);
+        // off: no switch on the phone, nothing to stop
+        assert!(!parts(Screen::Room, Running::default()).contains(&Automatic));
+        // the sound screen is only sound
+        assert!(!parts(Screen::Sound, auto).contains(&Automatic));
+    }
+
+    #[test]
+    fn a_box_sharing_a_row_fits_the_narrowest_screen() {
+        // 360 dp at the largest text size is about 180 points, less the margins
+        for available in [136.0, 200.0, 400.0] {
+            let w = field_width(available, 90.0);
+            assert!(w <= available, "{w} in {available}");
+        }
+        assert_eq!(field_width(136.0, 90.0), 120.0);
+        assert_eq!(field_width(100.0, 90.0), 100.0, "no room for 120: the row, not more");
+        assert_eq!(field_width(400.0, 90.0), 310.0);
+        assert_eq!(field_width(-5.0, 90.0), 0.0);
     }
 
     #[test]
     fn a_measurement_in_a_narrow_window_stays_in_reach() {
         use Part::*;
-        assert_eq!(parts(Screen::Room, true), [Measurement, Status]);
-        assert_eq!(parts(Screen::Sound, true), [Measurement, Status]);
+        // also with automatic profiles on: the measurement takes the room over from them
+        for automatic in [false, true] {
+            let r = Running { measuring: true, automatic };
+            assert_eq!(parts(Screen::Room, r), [Measurement, Status]);
+            assert_eq!(parts(Screen::Sound, r), [Measurement, Status]);
+        }
     }
 
     #[test]

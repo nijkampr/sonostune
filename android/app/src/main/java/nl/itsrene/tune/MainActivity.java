@@ -26,7 +26,7 @@ public class MainActivity extends GameActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // before the Rust side starts: its search asks for the lock, the announcements and the network state
         Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
-        // before the Rust side starts: the window's first frame is already drawn at the phone's text size
+        // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();

@@ -955,7 +955,8 @@ impl Session {
 
     /// One screen of the room on a phone. What is on it comes from `phone::parts`.
     fn phone_parts(&mut self, ui: &mut egui::Ui, busy: bool) {
-        for part in phone::parts(self.nav.screen(), self.measuring()) {
+        let running = phone::Running { measuring: self.measuring(), automatic: self.auto_file.on || self.autopilot.is_some() };
+        for part in phone::parts(self.nav.screen(), running) {
             match part {
                 Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
                 Part::NowPlaying => ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui)).response,
@@ -972,6 +973,7 @@ impl Session {
                     ui.response()
                 }
                 Part::Profiles => ui.add_enabled_ui(!busy, |ui| self.profiles(ui)).response,
+                Part::Automatic => ui.add_enabled_ui(!busy, |ui| self.phone_automatic(ui)).response,
                 Part::Undo => {
                     ui.add_space(10.0);
                     if phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip")).clicked() {
@@ -1000,6 +1002,22 @@ impl Session {
                     ui.response()
                 }
             };
+        }
+    }
+
+    /// Only the switch of automatic profiles (the rules are made on a computer for now): it says whether they follow
+    /// the speaker, and turns them off or on.
+    fn phone_automatic(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-auto"), None);
+        let on = self.auto_file.on && !self.auto_refused;
+        ui.label(mono(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }));
+        let label = if on { msg!("window-phone-auto-off") } else { msg!("window-phone-auto-on") };
+        if phone::wide_button(ui, &label).on_hover_text(msg!("window-auto-switch-tip")).clicked() {
+            // pressing it is a new try, here
+            self.auto_refused = false;
+            let result = auto::set_switch(&self.auto_store, !on);
+            self.status = Some(Status::action(result.map_err(|e| e.to_string())));
+            self.sync_auto(ui.ctx(), true);
         }
     }
 
@@ -1257,11 +1275,12 @@ impl Session {
         if let Some(n) = apply {
             self.send(Cmd::Profile(n));
         }
-        ui.horizontal(|ui| {
+        // wraps, so the button drops under the box when the screen is narrow
+        ui.horizontal_wrapped(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.new_name)
                     .hint_text(msg!("window-profiles-name-hint"))
-                    .desired_width((ui.available_width() - 90.0).max(120.0)),
+                    .desired_width(phone::field_width(ui.available_width(), 90.0)),
             );
             let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (toggle(ui, &msg!("window-profiles-save"), false).clicked() || entered) && !self.new_name.trim().is_empty() {

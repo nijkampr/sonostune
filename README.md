@@ -446,6 +446,7 @@ A window narrower than 600 points shows one screen at a time instead of the whol
 - **Sound** is one tap from there. It has bass, treble and the rest, and **back** returns to the room. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
 - Every button and slider is at least 48 points tall, so a thumb can hit it. On a phone the text follows the text size you set in the phone's settings.
 - Turning the phone keeps you on the screen you were on.
+- While automatic profiles are on, the room screen has a button to switch them off. The rules themselves are made on a computer for now.
 - Playing a file or a folder from this computer, the queue and the rest are not on the phone screens yet.
 
 ## Pinning rooms

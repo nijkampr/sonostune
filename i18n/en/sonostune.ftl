@@ -164,6 +164,9 @@ window-phone-sound = sound
 window-phone-sound-tip = Bass, treble and the other sound settings of this room.
 # The phone's button from the sound settings back to the room. Short: it is a label.
 window-phone-back = back
+# The phone's buttons for the switch of automatic profiles (they change the sound by themselves). Short: they are labels.
+window-phone-auto-off = switch automatic profiles off
+window-phone-auto-on = switch automatic profiles on
 # { $rooms } is the names of the other rooms, separated by commas, for example "Kitchen, Den".
 window-plays-together = plays together with { $rooms }
 window-leave-group = leave group
