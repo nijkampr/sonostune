@@ -46,6 +46,13 @@ pub struct FakeSpeaker {
     ignore_hand_over: AtomicBool,
     /// Handing the lead over panics (a bug somewhere in the middle of a move).
     panic_hand_over: AtomicBool,
+    /// After a hand-over the layout shows the old groups for this many reads.
+    layout_lag: AtomicUsize,
+    /// The layout as it was before the hand-over, and how many reads still show it.
+    stale: Mutex<Option<(BTreeMap<String, String>, usize)>>,
+    /// After a hand-over the layout can't be read any more.
+    layout_gone_after_hand_over: AtomicBool,
+    layout_gone: AtomicBool,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -200,6 +207,10 @@ impl FakeSpeaker {
             fail_hand_over: AtomicBool::new(false),
             ignore_hand_over: AtomicBool::new(false),
             panic_hand_over: AtomicBool::new(false),
+            layout_lag: AtomicUsize::new(0),
+            stale: Mutex::new(None),
+            layout_gone_after_hand_over: AtomicBool::new(false),
+            layout_gone: AtomicBool::new(false),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -441,6 +452,14 @@ impl FakeSpeaker {
     /// Handing the lead over says yes and does nothing.
     pub fn ignore_hand_over(&self, on: bool) {
         self.ignore_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// After a hand-over the layout shows the old groups for this many reads.
+    pub fn lag_layout(&self, reads: usize) {
+        self.layout_lag.store(reads, Ordering::SeqCst)
+    }
+    /// After a hand-over the layout can't be read.
+    pub fn lose_layout_after_hand_over(&self, on: bool) {
+        self.layout_gone_after_hand_over.store(on, Ordering::SeqCst)
     }
     /// Handing the lead over panics.
     pub fn panic_hand_over(&self, on: bool) {
@@ -788,8 +807,12 @@ impl Speaker for FakeSpeaker {
         if self.fail_group_check.load(Ordering::SeqCst) {
             return Err("GetZoneGroupState failed (HTTP 500)".into());
         }
-        if self.fail_coordinator.load(Ordering::SeqCst) {
+        if self.fail_coordinator.load(Ordering::SeqCst) || self.layout_gone.load(Ordering::SeqCst) {
             return Err("that speaker is not in the room layout".into());
+        }
+        if let Some((old, left)) = self.stale.lock().unwrap().as_mut().filter(|(_, left)| *left > 0) {
+            *left -= 1;
+            return Ok(old.get(uuid).cloned().unwrap_or_else(|| uuid.to_string()));
         }
         Ok(self.coordinators.lock().unwrap().get(uuid).cloned().unwrap_or_else(|| uuid.to_string()))
     }
@@ -843,6 +866,11 @@ impl Speaker for FakeSpeaker {
         {
             // the new leader leads what the old one led, and the old one is on its own
             let mut c = self.coordinators.lock().unwrap();
+            let lag = self.layout_lag.load(Ordering::SeqCst);
+            if lag > 0 {
+                *self.stale.lock().unwrap() = Some((c.clone(), lag));
+            }
+            self.layout_gone.store(self.layout_gone_after_hand_over.load(Ordering::SeqCst), Ordering::SeqCst);
             for who in c.values_mut().filter(|who| **who == lead.uuid) {
                 *who = new_lead_uuid.to_string();
             }

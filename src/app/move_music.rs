@@ -14,11 +14,64 @@ use crate::domain::player::{find_room, Found};
 use crate::domain::{Play, Player, Source};
 use crate::i18n::{list_comma, msg};
 use crate::R;
+use std::time::Duration;
 
 use super::connect::several_called;
 
 /// Move what the room of `sp` plays to the room called `target`. `rooms` is every room on the network.
 pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str) -> R<String> {
+    move_with(sp, rooms, ours, open, target, Settle::default())
+}
+
+/// How long to wait for the speakers' layout to show the hand-over: they take a moment to report it.
+#[derive(Clone, Copy)]
+struct Settle {
+    every: Duration,
+    /// How many times the layout is read, the first at once.
+    tries: usize,
+}
+
+impl Default for Settle {
+    fn default() -> Self {
+        Settle { every: Duration::from_millis(300), tries: 17 }
+    }
+}
+
+/// What the layout says after the hand-over.
+enum Look {
+    /// The other room leads and this room is on its own.
+    Led,
+    /// The other room still follows this room: nothing happened.
+    Old,
+    /// It can't be read, or it says something we didn't expect. Why.
+    Unknown(String),
+}
+
+fn look(sp: &dyn Speaker, me: &Player, to: &Player) -> Look {
+    match (sp.coordinator_of(&to.uuid), sp.coordinator_of(&me.uuid)) {
+        (Ok(t), Ok(m)) if t == to.uuid && m == me.uuid => Look::Led,
+        (Ok(t), Ok(m)) if t != to.uuid && m == me.uuid => Look::Old,
+        (Err(e), _) | (_, Err(e)) => Look::Unknown(e.to_string()),
+        _ => Look::Unknown(msg!("move-layout-odd")),
+    }
+}
+
+/// Read the layout until it shows the hand-over, or the tries are used up. The last reading counts.
+fn settle(sp: &dyn Speaker, me: &Player, to: &Player, wait: Settle, tries: usize) -> Look {
+    let mut last = Look::Old;
+    for i in 0..tries {
+        last = look(sp, me, to);
+        if matches!(last, Look::Led) {
+            break;
+        }
+        if i + 1 < tries {
+            std::thread::sleep(wait.every);
+        }
+    }
+    last
+}
+
+fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, wait: Settle) -> R<String> {
     let me = sp.player();
     let mine = clean_text(&me.room);
     let others: Vec<Player> = rooms.iter().filter(|p| p.uuid != me.uuid && p.room != me.room).cloned().collect();
@@ -55,7 +108,6 @@ pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, ta
         Source::Tv => return Err(msg!("move-tv", room = mine.as_str()).into()),
         Source::LineIn => return Err(msg!("move-line-in", room = mine.as_str()).into()),
         Source::Nothing => return Err(msg!("move-nothing", room = mine.as_str()).into()),
-        Source::Following(_) => return Err(cant()),
         _ => {}
     }
 
@@ -68,6 +120,10 @@ pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, ta
             return Err(msg!("move-target-grouped", other = theirs.as_str(), command = command).into());
         }
         let busy = playback::now(&*open(to.clone()), None).map_err(|_| cant_theirs())?;
+        // joining takes away what the room plays, and the sound of a TV or a line-in does not come back by itself
+        if matches!(busy.source, Source::Tv | Source::LineIn) {
+            return Err(msg!("move-target-tv", other = theirs.as_str()).into());
+        }
         if matches!(busy.state, Play::Playing | Play::Busy) {
             return Err(msg!("move-target-busy", other = theirs.as_str()).into());
         }
@@ -85,35 +141,51 @@ pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, ta
         }
     };
 
-    // the other room is silent while it is alone, so its volume is set before anything can be heard
-    if let Err(e) = sp.set_room_volume(&to, volume) {
-        return Err(fail(&mut undo, e.to_string()));
-    }
-    undo.volume_set = true;
     if !was_with_us {
+        // it may have joined even when the speaker says it didn't
+        undo.joined = true;
         if let Err(e) = sp.join_room(&to, &me.uuid) {
-            // it may have joined after all
-            undo.joined = true;
             return Err(fail(&mut undo, e.to_string()));
         }
-        undo.joined = true;
     }
     let handed = sp.hand_over(me, &to.uuid);
-    // trust the layout, not the answer: a refusal may have come after the lead moved
-    let leads = sp.coordinator_of(&to.uuid).is_ok_and(|c| c == to.uuid);
-    undo.handed = leads;
+    // trust the layout, not the answer: it takes a moment to show the change, and a refusal may have come after it
+    let seen = settle(sp, me, &to, wait, if handed.is_ok() { wait.tries } else { 1 });
+    match seen {
+        Look::Led => undo.handed = true,
+        Look::Unknown(why) => {
+            // we can't tell where things stand: putting back could make it worse
+            undo.armed = false;
+            return Err(msg!("move-unknown", room = mine.as_str(), other = theirs.as_str(), why = why).into());
+        }
+        Look::Old => {}
+    }
     if let Err(e) = handed {
         return Err(fail(&mut undo, e.to_string()));
     }
-    let alone = sp.coordinator_of(&me.uuid).is_ok_and(|c| c == me.uuid);
-    if !(leads && alone) {
+    if !undo.handed {
         return Err(fail(&mut undo, msg!("move-not-confirmed")));
     }
     undo.armed = false;
 
+    // the other room has the music: now it gets this room's volume (a room that was in the group keeps its own)
+    let mut now_at = their_volume;
+    let mut unset = None;
+    if !was_with_us {
+        match sp.set_room_volume(&to, volume) {
+            Ok(()) => now_at = volume,
+            Err(e) => unset = Some(e.to_string()),
+        }
+    }
     // this room is on its own now: make sure it is quiet
     let _ = sp.stop();
-    let said = msg!("move-done", room = mine.as_str(), other = theirs.as_str(), volume = volume);
+    let said = match unset {
+        None => msg!("move-done", room = mine.as_str(), other = theirs.as_str(), volume = now_at),
+        Some(why) => {
+            let command = format!("sonostune --room \"{theirs}\" volume {volume}");
+            msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
+        }
+    };
     Ok(if mates.is_empty() { said } else { format!("{said} {}", msg!("move-done-with", rooms = names(&mates), other = theirs.as_str())) })
 }
 
@@ -209,7 +281,16 @@ mod tests {
     }
 
     fn go(sp: &FakeSpeaker, to: &str) -> R<String> {
-        move_music(sp, &rooms(), &|_| None, &quiet, to)
+        move_with(sp, &rooms(), &|_| None, &quiet, to, Settle { every: Duration::from_millis(1), tries: 17 })
+    }
+
+    /// A room that is set to this source and not playing.
+    fn on(source: Source) -> impl Fn(Player) -> Box<dyn Speaker> {
+        move |player| {
+            let other = FakeSpeaker::with_player(player);
+            other.set_now(NowPlaying { source: source.clone(), state: Play::Stopped, ..NowPlaying::default() });
+            Box::new(other)
+        }
     }
 
     fn kitchen() -> Player {
@@ -400,12 +481,80 @@ mod tests {
     }
 
     #[test]
-    fn a_volume_that_will_not_set_stops_the_move_and_changes_no_group() {
+    fn a_volume_that_will_not_set_after_the_move_says_so_and_the_music_stays() {
         let sp = house(Source::Queue);
         sp.fail_volume_of("RINCON_K");
+        let said = go(&sp, "Kitchen").unwrap();
+        assert!(said.contains("The music moved from Fake Room to Kitchen") && said.contains("volume didn't change") && said.contains("plays at volume 10"), "{said}");
+        assert!(said.contains("sonostune --room \"Kitchen\" volume 30"), "{said}");
+        assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K");
+    }
+
+    #[test]
+    fn the_volume_is_set_only_after_the_hand_over_is_confirmed() {
+        // the hand-over is refused: the volume was never touched, so it can't be wrong
+        let sp = house(Source::Queue);
+        sp.fail_hand_over(true);
+        let _ = go(&sp, "Kitchen");
+        assert_eq!(sp.volume_of("RINCON_K"), 10);
+        // a layout that never confirms: same
+        let sp = house(Source::Queue);
+        sp.ignore_hand_over(true);
+        let _ = go(&sp, "Kitchen");
+        assert_eq!(sp.volume_of("RINCON_K"), 10);
+        // a room that was in the group keeps its own volume
+        let sp = house(Source::Queue);
+        sp.join_room(&kitchen(), ME).unwrap();
+        let said = go(&sp, "Kitchen").unwrap();
+        assert!(said.contains("at volume 10"), "{said}");
+        assert_eq!(sp.volume_of("RINCON_K"), 10);
+    }
+
+    #[test]
+    fn a_layout_that_is_slow_to_show_the_hand_over_is_waited_for() {
+        let sp = house(Source::Queue);
+        // two reads of the layout per look: the third look is the first that shows it
+        sp.lag_layout(4);
+        let said = go(&sp, "Kitchen").unwrap();
+        assert!(said.starts_with("The music moved"), "{said}");
+        assert_eq!(sp.volume_of("RINCON_K"), 30);
+        assert!(!sp.changes().iter().any(|c| c.ends_with("leaves")), "nothing was put back: {:?}", sp.changes());
+        // one that never shows it in time is a hand-over that didn't happen
+        let sp = house(Source::Queue);
+        sp.lag_layout(1000);
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
         assert!(e.ends_with("Both rooms are as they were."), "{e}");
-        assert!(sp.changes().is_empty());
+        assert_eq!(sp.volume_of("RINCON_K"), 10);
+    }
+
+    #[test]
+    fn a_layout_that_can_not_be_read_is_not_put_back_blindly() {
+        let sp = house(Source::Queue);
+        sp.lose_layout_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("didn't say whether it worked") && e.contains("look at Kitchen first, ") && e.contains("then at Fake Room"), "{e}");
+        assert!(!e.contains("as they were"), "{e}");
+        assert_eq!(sp.changes(), ["RINCON_K joins RINCON_FAKE01400", "RINCON_FAKE01400 hands over to RINCON_K"], "nothing was undone");
+        assert_eq!(sp.volume_of("RINCON_K"), 10, "its volume was never touched");
+    }
+
+    #[test]
+    fn a_room_set_to_the_tv_or_a_line_in_is_not_joined_even_when_it_is_stopped() {
+        for source in [Source::Tv, Source::LineIn] {
+            let sp = house(Source::Queue);
+            let e = move_with(&sp, &rooms(), &|_| None, &on(source), "Kitchen", Settle::default()).unwrap_err().to_string();
+            assert!(e.contains("Kitchen is set to the TV or a line-in") && e.contains("Nothing was changed"), "{e}");
+            assert!(sp.changes().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_failed_put_back_says_which_room_to_look_at_first() {
+        let sp = house(Source::Queue);
+        sp.fail_hand_over(true);
+        sp.fail_leave_room(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("look at Kitchen first") && e.contains("then at Fake Room"), "{e}");
     }
 
     /// The put-back after the lead was handed over: the lead goes back, and so does a room that was in the group.
