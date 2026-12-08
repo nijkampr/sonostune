@@ -223,6 +223,13 @@ enum Cmd {
     TvVolume { value: String },
     /// Switch the speaker back to the TV
     Tv,
+    /// Play the line-in (a cable plugged into the speaker), or with --from another room's line-in
+    #[command(name = "line-in", alias = "linein")]
+    LineIn {
+        /// The room whose line-in to play here, for example "Shed". Without it, this room's own.
+        #[arg(long, value_name = "ROOM")]
+        from: Option<String>,
+    },
 
     /// Film profile: more sub and height
     Film,
@@ -840,6 +847,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Trueplay { value } => setting(room, &store, Setting::Trueplay, value)?,
         Cmd::TvVolume { value } => setting(room, &store, Setting::TvVolume, Some(value))?,
         Cmd::Tv => println!("{}", control::select_tv(&speaker(room)?)?),
+        Cmd::LineIn { from } => println!("{}", select_line_in(room, from.as_deref())?),
 
         Cmd::Film => apply(room, &store, "film")?,
         Cmd::Music => apply(room, &store, "music")?,
@@ -1194,6 +1202,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Trueplay { value } => json_setting(room, &store, Setting::Trueplay, value)?,
         Cmd::TvVolume { value } => json_setting(room, &store, Setting::TvVolume, Some(value))?,
         Cmd::Tv => json::ok(&control::select_tv(&speaker(room)?)?),
+        Cmd::LineIn { from } => json::ok(&select_line_in(room, from.as_deref())?),
 
         Cmd::Film => json::ok(&control::apply_profile(&speaker(room)?, &store, "film")?),
         Cmd::Music => json::ok(&control::apply_profile(&speaker(room)?, &store, "music")?),
@@ -1668,6 +1677,16 @@ fn act(room: Option<&str>, action: Action) -> R<String> {
     let sp = speaker(room)?;
     let rooms = || UpnpNetwork.find().unwrap_or_default();
     playback::act_following(&sp, &ours, &rooms, &open, action)
+}
+
+/// Switch the room to a line-in. Rooms are only looked up when another room's line-in is asked for.
+fn select_line_in(room: Option<&str>, from: Option<&str>) -> R<String> {
+    let sp = speaker(room)?;
+    let rooms = match from {
+        Some(_) => crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?,
+        None => Vec::new(),
+    };
+    crate::app::line_in::select_line_in(&sp, &rooms, &open, from)
 }
 
 /// Move what plays in the selected room to the room called `to`.
@@ -2699,7 +2718,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
+            &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
