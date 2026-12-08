@@ -1,6 +1,7 @@
 //! What a person touches: the command line and the window. Both call the
 //! same use cases in `app`.
 
+pub mod backup;
 pub mod cli;
 pub mod everywhere;
 pub mod json;

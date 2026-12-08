@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore, BackupFiles};
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::note::Note;
@@ -1170,6 +1170,35 @@ impl MemStore {
     #[cfg(feature = "measure")]
     pub fn curve_count(&self) -> usize {
         self.curves.lock().unwrap().len()
+    }
+}
+
+/// Backup files kept in memory, by path.
+#[derive(Default)]
+pub struct MemFiles {
+    files: Mutex<BTreeMap<PathBuf, String>>,
+}
+
+impl MemFiles {
+    pub fn put(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().insert(path.into(), text.into());
+    }
+    pub fn get(&self, path: &str) -> Option<String> {
+        self.files.lock().unwrap().get(Path::new(path)).cloned()
+    }
+}
+
+impl BackupFiles for MemFiles {
+    fn write_new(&self, path: &Path, text: &str) -> R<()> {
+        let mut files = self.files.lock().unwrap();
+        if files.contains_key(path) {
+            return Err(crate::i18n::msg!("backup-file-exists", file = path.display().to_string()).into());
+        }
+        files.insert(path.into(), text.into());
+        Ok(())
+    }
+    fn read(&self, path: &Path) -> R<String> {
+        self.files.lock().unwrap().get(path).cloned().ok_or_else(|| crate::i18n::msg!("backup-cant-read", file = path.display().to_string(), why = "no such file").into())
     }
 }
 

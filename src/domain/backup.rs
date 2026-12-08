@@ -1,0 +1,578 @@
+//! A backup of the whole system as plain text (#122): what sonostune can read of every room, the saved profiles,
+//! the alarms, the pinned rooms and the automatic rules. The file is made of sections, one "key = value" per line:
+//!
+//! ~~~text
+//! sonostune-backup 1
+//! created = 1765187000
+//! [room]
+//! id = RINCON_000E58FE3AEA01400
+//! name = Living room
+//! model = Sonos Arc Ultra
+//! has = sub surrounds height tv
+//! group = alone
+//! set vol = 33
+//! [profile]
+//! name = evening
+//! set bass = 2
+//! [alarm]
+//! room = RINCON_000E58FE3AEA01400
+//! start = 07:00:00
+//! ...
+//! [pins]
+//! pin = Living room
+//! [rules]
+//! switch = on
+//! rule = tv 22:00-07:00 late
+//! end
+//! ~~~
+//!
+//! The first line says the version, the last line is "end" so a file that was cut short is noticed. A key this
+//! version doesn't know is ignored, so a later version can add keys without breaking this one. Nothing from the
+//! speaker's account goes in: no alarm descriptors, no service ids, no tokens. Trueplay tuning is not in it either,
+//! because it can't be written back.
+
+use super::alarm::{Recurrence, TimeOfDay};
+use super::auto::AutoFile;
+use super::now::clean_text;
+use super::profile::{check_name, Sound};
+use super::setting::{Setting, Value};
+use crate::i18n::msg;
+
+/// The first word of the file.
+pub const MAGIC: &str = "sonostune-backup";
+/// The version of this format.
+pub const VERSION: u32 = 1;
+/// A real backup is a few tens of kilobytes. A file bigger than this is not one.
+pub const MAX_BYTES: usize = 1024 * 1024;
+
+const MAX_ROOMS: usize = 64;
+const MAX_ALARMS: usize = 500;
+const MAX_PROFILES: usize = 200;
+const MAX_PINS: usize = 100;
+const MAX_RULES: usize = 500;
+const MAX_TEXT: usize = 120;
+
+/// What hardware a room had, so a restore can tell a room that lost its sub from another speaker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Has {
+    pub sub: bool,
+    pub surrounds: bool,
+    pub height: bool,
+    pub tv: bool,
+    /// A Sonos Amp (it has a crossover).
+    pub amp: bool,
+}
+
+impl Has {
+    const WORDS: [&'static str; 5] = ["sub", "surrounds", "height", "tv", "amp"];
+
+    fn flags(self) -> [bool; 5] {
+        [self.sub, self.surrounds, self.height, self.tv, self.amp]
+    }
+
+    fn text(self) -> String {
+        Has::WORDS.iter().zip(self.flags()).filter(|(_, on)| *on).map(|(w, _)| *w).collect::<Vec<_>>().join(" ")
+    }
+
+    fn parse(text: &str) -> Has {
+        let has = |w: &str| text.split_whitespace().any(|t| t == w);
+        Has { sub: has("sub"), surrounds: has("surrounds"), height: has("height"), tv: has("tv"), amp: has("amp") }
+    }
+}
+
+/// How a room was grouped when the backup was made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Grouping {
+    /// The layout could not be read: a restore leaves this room's group alone.
+    Unknown,
+    /// On its own, or leading a group (the rooms that follow it say so).
+    Alone,
+    /// Playing together with the group led by the room with this id.
+    Follows(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomEntry {
+    /// The unit id, which a factory reset keeps. Rooms are matched by it, never by name.
+    pub id: String,
+    pub name: String,
+    /// The model name; empty when it could not be read.
+    pub model: String,
+    pub has: Has,
+    pub settings: Sound,
+    pub group: Grouping,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlarmEntry {
+    /// The id of the room it rings in.
+    pub room: String,
+    pub start: String,
+    pub duration: String,
+    pub recurrence: String,
+    pub enabled: bool,
+    pub play_mode: String,
+    pub volume: String,
+    pub include_linked: String,
+    /// Plays the Sonos chime. Any other music is not kept (its description can hold account data): the alarm is
+    /// put back with the chime, and the person sets the music again in the Sonos app.
+    pub chime: bool,
+    /// What it played, in words, for the person reading the preview.
+    pub plays: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RulesEntry {
+    pub on: bool,
+    pub lines: Vec<String>,
+}
+
+impl RulesEntry {
+    pub fn of(file: &AutoFile) -> RulesEntry {
+        let mut lines: Vec<String> = file.rules.iter().map(|r| r.to_line()).collect();
+        lines.extend(file.unread.iter().cloned());
+        RulesEntry { on: file.on, lines }
+    }
+
+    pub fn file(&self) -> AutoFile {
+        let mut f = AutoFile::from_text(&self.lines.join("\n"));
+        f.on = self.on;
+        f
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Backup {
+    /// Seconds since 1970 when it was made.
+    pub created: u64,
+    pub rooms: Vec<RoomEntry>,
+    pub profiles: Vec<(String, Sound)>,
+    pub alarms: Vec<AlarmEntry>,
+    pub pins: Vec<String>,
+    pub rules: Option<RulesEntry>,
+}
+
+/// A line value with nothing in it that could break a line or a file: no control characters, bounded.
+fn plain(s: &str) -> String {
+    clean_text(s).chars().take(MAX_TEXT).collect()
+}
+
+/// The text of the file.
+pub fn encode(b: &Backup) -> String {
+    let mut t = format!("{MAGIC} {VERSION}\ncreated = {}\n", b.created);
+    let sets = |t: &mut String, sound: &Sound| {
+        for (s, v) in sound.iter().filter(|(s, _)| *s != Setting::TvVolume) {
+            t.push_str(&format!("set {} = {}\n", s.key(), v.text()));
+        }
+    };
+    for r in &b.rooms {
+        t.push_str(&format!("\n[room]\nid = {}\nname = {}\nmodel = {}\nhas = {}\n", plain(&r.id), plain(&r.name), plain(&r.model), r.has.text()));
+        t.push_str(&match &r.group {
+            Grouping::Unknown => "group = unknown\n".to_string(),
+            Grouping::Alone => "group = alone\n".to_string(),
+            Grouping::Follows(lead) => format!("group = {}\n", plain(lead)),
+        });
+        sets(&mut t, &r.settings);
+    }
+    for (name, sound) in &b.profiles {
+        t.push_str(&format!("\n[profile]\nname = {}\n", plain(name)));
+        sets(&mut t, sound);
+    }
+    for a in &b.alarms {
+        t.push_str(&format!(
+            "\n[alarm]\nroom = {}\nstart = {}\nduration = {}\nrecurrence = {}\nenabled = {}\nplay mode = {}\nvolume = {}\ninclude linked = {}\nchime = {}\nplays = {}\n",
+            plain(&a.room), plain(&a.start), plain(&a.duration), plain(&a.recurrence), if a.enabled { "on" } else { "off" },
+            plain(&a.play_mode), plain(&a.volume), plain(&a.include_linked), if a.chime { "yes" } else { "no" }, plain(&a.plays)
+        ));
+    }
+    if !b.pins.is_empty() {
+        t.push_str("\n[pins]\n");
+        for p in &b.pins {
+            t.push_str(&format!("pin = {}\n", plain(p)));
+        }
+    }
+    if let Some(r) = &b.rules {
+        t.push_str(&format!("\n[rules]\nswitch = {}\n", if r.on { "on" } else { "off" }));
+        for l in &r.lines {
+            t.push_str(&format!("rule = {}\n", plain(l)));
+        }
+    }
+    t.push_str("\nend\n");
+    t
+}
+
+enum Section {
+    Header,
+    Room(RoomEntry),
+    Profile(Option<String>, Sound),
+    Alarm(AlarmEntry),
+    Pins,
+    Rules,
+    /// A section this version doesn't know: skipped.
+    Other,
+}
+
+/// The command that makes a backup.
+pub const COMMAND: &str = "sonostune backup";
+
+fn not_ours() -> String {
+    msg!("backup-not-ours", command = COMMAND)
+}
+
+/// Read the text of a backup. A file that isn't one, one from a newer version, one that was cut short and one with
+/// a line that makes no sense each give a message that says what to do. Nothing is written anywhere.
+pub fn decode(text: &str) -> Result<Backup, String> {
+    if text.len() > MAX_BYTES {
+        return Err(msg!("backup-too-big"));
+    }
+    let mut lines = text.trim_start_matches('\u{feff}').lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty() && !l.starts_with('#'));
+    let (_, first) = lines.next().ok_or_else(not_ours)?;
+    let version = match first.strip_prefix(MAGIC).map(str::trim) {
+        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => v.parse::<u32>().unwrap_or(u32::MAX),
+        _ => return Err(not_ours()),
+    };
+    if version > VERSION {
+        return Err(msg!("backup-newer"));
+    }
+    if version == 0 {
+        return Err(not_ours());
+    }
+    let mut b = Backup::default();
+    let mut section = Section::Header;
+    let mut ended = false;
+    for (n, line) in lines {
+        let bad = || msg!("backup-damaged-line", line = (n as i64));
+        if ended {
+            return Err(bad());
+        }
+        if line == "end" {
+            close(&mut b, std::mem::replace(&mut section, Section::Other)).map_err(|_| bad())?;
+            ended = true;
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            close(&mut b, std::mem::replace(&mut section, Section::Other)).map_err(|_| bad())?;
+            section = match name.trim() {
+                "room" => Section::Room(RoomEntry { id: String::new(), name: String::new(), model: String::new(), has: Has::default(), settings: Vec::new(), group: Grouping::Alone }),
+                "profile" => Section::Profile(None, Vec::new()),
+                "alarm" => Section::Alarm(AlarmEntry { room: String::new(), start: String::new(), duration: String::new(), recurrence: String::new(), enabled: true, play_mode: "NORMAL".into(), volume: "20".into(), include_linked: "0".into(), chime: false, plays: String::new() }),
+                "pins" => Section::Pins,
+                "rules" => {
+                    b.rules = Some(RulesEntry::default());
+                    Section::Rules
+                }
+                _ => Section::Other,
+            };
+            continue;
+        }
+        let (key, value) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or_else(bad)?;
+        if value.chars().count() > MAX_TEXT {
+            return Err(bad());
+        }
+        match &mut section {
+            Section::Header => {
+                if key == "created" {
+                    b.created = value.parse().map_err(|_| bad())?;
+                }
+            }
+            Section::Room(r) => match key {
+                "id" => r.id = value.into(),
+                "name" => r.name = value.into(),
+                "model" => r.model = value.into(),
+                "has" => r.has = Has::parse(value),
+                "group" => {
+                    r.group = match value {
+                        "unknown" => Grouping::Unknown,
+                        "alone" => Grouping::Alone,
+                        lead if !lead.is_empty() => Grouping::Follows(lead.into()),
+                        _ => return Err(bad()),
+                    }
+                }
+                _ => setting_line(key, value, &mut r.settings).map_err(|_| bad())?,
+            },
+            Section::Profile(name, sound) => match key {
+                "name" => *name = Some(value.into()),
+                _ => setting_line(key, value, sound).map_err(|_| bad())?,
+            },
+            Section::Alarm(a) => match key {
+                "room" => a.room = value.into(),
+                "start" => a.start = value.into(),
+                "duration" => a.duration = value.into(),
+                "recurrence" => a.recurrence = value.into(),
+                "enabled" => a.enabled = value == "on",
+                "play mode" => a.play_mode = value.into(),
+                "volume" => a.volume = value.into(),
+                "include linked" => a.include_linked = value.into(),
+                "chime" => a.chime = value == "yes",
+                "plays" => a.plays = value.into(),
+                _ => {}
+            },
+            Section::Pins => {
+                if key == "pin" {
+                    if b.pins.len() >= MAX_PINS || value.is_empty() {
+                        return Err(bad());
+                    }
+                    b.pins.push(value.into());
+                }
+            }
+            Section::Rules => {
+                let rules = b.rules.get_or_insert_with(RulesEntry::default);
+                match key {
+                    "switch" => rules.on = value == "on",
+                    "rule" => {
+                        if rules.lines.len() >= MAX_RULES {
+                            return Err(bad());
+                        }
+                        rules.lines.push(value.into());
+                    }
+                    _ => {}
+                }
+            }
+            Section::Other => {}
+        }
+    }
+    if !ended {
+        return Err(msg!("backup-cut-short"));
+    }
+    Ok(b)
+}
+
+/// A "set key = value" line. A setting this version doesn't know is skipped; a value that makes no sense is an error.
+fn setting_line(key: &str, value: &str, into: &mut Sound) -> Result<(), ()> {
+    let Some(k) = key.strip_prefix("set ") else { return Ok(()) };
+    let Some(s) = Setting::from_key(k).filter(|s| *s != Setting::TvVolume) else { return Ok(()) };
+    let v: Value = s.parse(value).map_err(|_| ())?;
+    if !into.iter().any(|(have, _)| *have == s) {
+        into.push((s, v));
+    }
+    Ok(())
+}
+
+/// Finish a section: check it holds what it must, and keep it.
+fn close(b: &mut Backup, section: Section) -> Result<(), ()> {
+    match section {
+        Section::Room(r) => {
+            if r.id.is_empty() || r.name.is_empty() || b.rooms.len() >= MAX_ROOMS || b.rooms.iter().any(|o| o.id == r.id) {
+                return Err(());
+            }
+            b.rooms.push(r);
+        }
+        Section::Profile(name, sound) => {
+            let name = name.ok_or(())?;
+            if check_name(&name).is_err() || b.profiles.len() >= MAX_PROFILES || b.profiles.iter().any(|(n, _)| *n == name) {
+                return Err(());
+            }
+            b.profiles.push((name, sound));
+        }
+        Section::Alarm(a) => {
+            // the speaker's own words, and only the characters they use: they go back to the speaker as they are
+            let word = |s: &str| !s.is_empty() && s.len() <= 24 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b':' | b',' | b'-'));
+            let ok = !a.room.is_empty()
+                && TimeOfDay::parse(&a.start).is_some()
+                && TimeOfDay::parse(&a.duration).is_some()
+                && word(&a.recurrence)
+                && !matches!(Recurrence::from_speaker(&a.recurrence), Recurrence::Other(_))
+                && word(&a.play_mode)
+                && a.volume.parse::<u8>().is_ok_and(|v| v <= 100)
+                && matches!(a.include_linked.as_str(), "0" | "1");
+            if !ok || b.alarms.len() >= MAX_ALARMS {
+                return Err(());
+            }
+            b.alarms.push(a);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::setting::Speech;
+
+    fn small() -> Backup {
+        Backup {
+            created: 1_765_187_000,
+            rooms: vec![
+                RoomEntry {
+                    id: "RINCON_L".into(),
+                    name: "Living room".into(),
+                    model: "Sonos Arc".into(),
+                    has: Has { sub: true, surrounds: false, height: true, tv: true, amp: false },
+                    settings: vec![(Setting::Volume, Value::Level(33)), (Setting::Sub, Value::Level(2)), (Setting::Speech, Value::Speech(Speech::High)), (Setting::Night, Value::On(true))],
+                    group: Grouping::Alone,
+                },
+                RoomEntry { id: "RINCON_K".into(), name: "Kitchen".into(), model: String::new(), has: Has::default(), settings: vec![(Setting::Bass, Value::Level(-1))], group: Grouping::Follows("RINCON_L".into()) },
+            ],
+            profiles: vec![("evening".into(), vec![(Setting::Bass, Value::Level(2))])],
+            alarms: vec![AlarmEntry { room: "RINCON_L".into(), start: "07:30:00".into(), duration: "01:00:00".into(), recurrence: "WEEKDAYS".into(), enabled: true, play_mode: "NORMAL".into(), volume: "25".into(), include_linked: "0".into(), chime: true, plays: String::new() }],
+            pins: vec!["Kitchen".into()],
+            rules: Some(RulesEntry { on: true, lines: vec!["tv 22:00-07:00 late".into()] }),
+        }
+    }
+
+    /// The file as people see it, so a change to the format shows up here and in the version.
+    const SNAPSHOT: &str = "sonostune-backup 1
+created = 1765187000
+
+[room]
+id = RINCON_L
+name = Living room
+model = Sonos Arc
+has = sub height tv
+group = alone
+set vol = 33
+set sub = 2
+set speech = high
+set night = on
+
+[room]
+id = RINCON_K
+name = Kitchen
+model = 
+has = 
+group = RINCON_L
+set bass = -1
+
+[profile]
+name = evening
+set bass = 2
+
+[alarm]
+room = RINCON_L
+start = 07:30:00
+duration = 01:00:00
+recurrence = WEEKDAYS
+enabled = on
+play mode = NORMAL
+volume = 25
+include linked = 0
+chime = yes
+plays = 
+
+[pins]
+pin = Kitchen
+
+[rules]
+switch = on
+rule = tv 22:00-07:00 late
+
+end
+";
+
+    #[test]
+    fn the_file_looks_like_this() {
+        assert_eq!(encode(&small()), SNAPSHOT);
+    }
+
+    #[test]
+    fn the_file_reads_back_as_it_was_written() {
+        assert_eq!(decode(SNAPSHOT).unwrap(), small());
+        // a file that went through Windows: a mark at the start and CRLF line ends
+        assert_eq!(decode(&format!("\u{feff}{}", SNAPSHOT.replace('\n', "\r\n"))).unwrap(), small());
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_backup_says_what_to_do() {
+        for text in ["", "hello", "sonostune1:abc", "sonostune-backup", "sonostune-backup x", "sonostune-backup 0\nend\n", "{\"rooms\": []}"] {
+            let e = decode(text).unwrap_err();
+            assert!(e.contains("isn't a sonostune backup") && e.contains("sonostune backup"), "{text:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_newer_file_asks_for_an_update() {
+        let e = decode("sonostune-backup 2\nfuture = yes\nend\n").unwrap_err();
+        assert!(e.contains("newer sonostune") && e.contains("Update"), "{e}");
+        assert!(decode("sonostune-backup 99999999999999\nend\n").unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn a_file_cut_short_is_noticed() {
+        let cut = SNAPSHOT.replace("\nend\n", "\n");
+        let e = decode(&cut).unwrap_err();
+        assert!(e.contains("cut short") && e.contains("another copy"), "{e}");
+        // cut in the middle of a line too
+        assert!(decode(&SNAPSHOT[..SNAPSHOT.len() / 2]).is_err());
+        for n in (0..SNAPSHOT.len()).step_by(7) {
+            if SNAPSHOT.is_char_boundary(n) && n < SNAPSHOT.len() - 5 {
+                assert!(decode(&SNAPSHOT[..n]).is_err(), "cut at {n} was read as a whole backup");
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_line_is_named_by_its_number() {
+        for (from, to) in [
+            ("set vol = 33", "set vol = loud"),
+            ("start = 07:30:00", "start = soon"),
+            ("volume = 25", "volume = 250"),
+            ("recurrence = WEEKDAYS", "recurrence = SOMETIMES"),
+            ("name = evening", "name = ../evil"),
+            ("name = evening", "name = film"),
+            ("include linked = 0", "include linked = 5"),
+            ("created = 1765187000", "created = yesterday"),
+            ("group = alone", "group = "),
+            ("pin = Kitchen", "pin = "),
+            ("set sub = 2", "this line has no equals sign"),
+        ] {
+            let text = SNAPSHOT.replacen(from, to, 1);
+            let e = decode(&text).unwrap_err();
+            assert!(e.contains("damaged near line") && e.contains("another copy"), "{to}: {e}");
+        }
+        // the number is right
+        let e = decode(&SNAPSHOT.replacen("set vol = 33", "set vol = loud", 1)).unwrap_err();
+        assert!(e.contains("line 10"), "{e}");
+    }
+
+    #[test]
+    fn a_room_twice_a_room_with_no_id_or_anything_after_the_end_is_damaged() {
+        assert!(decode(&SNAPSHOT.replacen("id = RINCON_K", "id = RINCON_L", 1)).is_err());
+        assert!(decode(&SNAPSHOT.replacen("id = RINCON_K\n", "", 1)).is_err());
+        assert!(decode(&format!("{SNAPSHOT}[room]\nid = X\n")).is_err());
+        assert!(decode(&SNAPSHOT.replacen("name = evening", "name = evening\nname = evening", 1)).is_ok(), "a repeated key is the last one");
+    }
+
+    #[test]
+    fn a_file_that_is_too_big_is_refused_before_it_is_read() {
+        let big = format!("{SNAPSHOT}{}", "# padding\n".repeat(MAX_BYTES / 10));
+        assert!(decode(&big).unwrap_err().contains("too big"));
+        let many = "sonostune-backup 1\n[room]\nid = A\nname = A\nend\n";
+        assert!(decode(many).is_ok());
+        let mut rooms = String::from("sonostune-backup 1\n");
+        for i in 0..=MAX_ROOMS {
+            rooms.push_str(&format!("[room]\nid = R{i}\nname = N{i}\n"));
+        }
+        rooms.push_str("end\n");
+        assert!(decode(&rooms).is_err(), "more rooms than a house has");
+    }
+
+    #[test]
+    fn what_a_later_version_may_add_is_ignored() {
+        let text = SNAPSHOT.replacen("[pins]", "[scenes]\nname = movie\n\n[pins]", 1).replacen("group = alone", "group = alone\nfavourite colour = red\nset sparkle = 9", 1);
+        assert_eq!(decode(&text).unwrap(), small());
+    }
+
+    #[test]
+    fn the_volume_in_a_hand_edited_file_stays_in_range() {
+        let text = SNAPSHOT.replacen("set vol = 33", "set vol = 400", 1);
+        assert_eq!(decode(&text).unwrap().rooms[0].settings[0], (Setting::Volume, Value::Level(100)));
+    }
+
+    #[test]
+    fn names_with_line_breaks_or_marks_cannot_break_the_file() {
+        let mut b = small();
+        b.rooms[0].name = "Living\nroom\u{202e}[room]".into();
+        b.pins = vec!["a\r\nend".into()];
+        let again = decode(&encode(&b)).unwrap();
+        assert_eq!(again.rooms[0].name, "Livingroom[room]");
+        assert_eq!(again.pins, ["aend"]);
+        assert_eq!(again.rooms.len(), 2);
+    }
+
+    #[test]
+    fn nothing_but_the_chime_is_ever_written_as_an_alarm_program() {
+        let text = encode(&small());
+        assert!(!text.contains("program") && !text.contains("meta") && !text.contains("uri"));
+    }
+}

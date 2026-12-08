@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
-use crate::app::ports::{GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
+use crate::app::ports::{BackupFiles, GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::clock::ClockFile;
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
@@ -259,6 +259,42 @@ impl TuningStore for FileStore {
         }
         let text = fs::read_to_string(path).map_err(|e| msg!("store-tuning-cant-read-pick", file = name.as_str(), why = e.to_string(), command = "sonostune tuning save"))?;
         Tuning::from_text(&text).map_err(|e| msg!("store-tuning-cant-use", file = name.as_str(), why = e, command = "sonostune tuning save").into())
+    }
+}
+
+/// Backup files, on the disk, wherever the person chose.
+pub struct BackupDisk;
+
+/// More than a backup can be: a file bigger than this is not one.
+const MAX_BACKUP_FILE: u64 = crate::domain::backup::MAX_BYTES as u64;
+
+impl BackupFiles for BackupDisk {
+    fn write_new(&self, path: &Path, text: &str) -> R<()> {
+        use std::io::Write;
+        let file = path.display().to_string();
+        let mut f = match fs::OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(msg!("backup-file-exists", file = file.as_str()).into()),
+            Err(e) => return Err(msg!("backup-cant-write", file = file.as_str(), why = e.to_string()).into()),
+        };
+        // a file that is only half there is worse than none: take it away when the write fails
+        if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
+            drop(f);
+            let _ = fs::remove_file(path);
+            return Err(msg!("backup-cant-write", file = file.as_str(), why = e.to_string()).into());
+        }
+        Ok(())
+    }
+
+    fn read(&self, path: &Path) -> R<String> {
+        let file = path.display().to_string();
+        let cant = |e: std::io::Error| msg!("backup-cant-read", file = file.as_str(), why = e.to_string());
+        if fs::metadata(path).map_err(cant)?.len() > MAX_BACKUP_FILE {
+            return Err(msg!("backup-too-big").into());
+        }
+        // not text at all (a picture, a zip) is not a backup either
+        let bytes = fs::read(path).map_err(cant)?;
+        String::from_utf8(bytes).map_err(|_| msg!("backup-not-ours", command = crate::domain::backup::COMMAND).into())
     }
 }
 
@@ -977,6 +1013,31 @@ mod tests {
     fn some_tuning(at: u64) -> Tuning {
         // MADE UP values
         Tuning { saved_unix: at, room: "Den".into(), event: vec![crate::domain::tuning::Field { name: "RoomCalibrationID".into(), value: "MADE-UP".into(), raw: "MADE-UP".into() }], ..Tuning::default() }
+    }
+
+    #[test]
+    fn a_backup_file_is_new_never_replaced_and_read_whole() {
+        let s = temp_store("backup-file");
+        let dir = s.dir().unwrap();
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join("one.txt");
+        BackupDisk.write_new(&path, "sonostune-backup 1\nend\n").unwrap();
+        assert_eq!(BackupDisk.read(&path).unwrap(), "sonostune-backup 1\nend\n");
+        let e = BackupDisk.write_new(&path, "other").unwrap_err().to_string();
+        assert!(e.contains("There is already a file called") && e.contains("Pick another name"), "{e}");
+        assert_eq!(BackupDisk.read(&path).unwrap(), "sonostune-backup 1\nend\n", "the first one is untouched");
+        // a folder that isn't there says what to do, and leaves nothing behind
+        let e = BackupDisk.write_new(&dir.join("no-such-folder").join("x.txt"), "x").unwrap_err().to_string();
+        assert!(e.contains("Couldn't write") && e.contains("Check that the folder exists"), "{e}");
+        assert!(BackupDisk.read(&dir.join("missing.txt")).unwrap_err().to_string().contains("Couldn't read"));
+        // too big, and not text
+        let big = dir.join("big.txt");
+        fs::write(&big, vec![b'a'; MAX_BACKUP_FILE as usize + 1]).unwrap();
+        assert!(BackupDisk.read(&big).unwrap_err().to_string().contains("too big"));
+        let bin = dir.join("bin.dat");
+        fs::write(&bin, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        assert!(BackupDisk.read(&bin).unwrap_err().to_string().contains("isn't a sonostune backup"));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

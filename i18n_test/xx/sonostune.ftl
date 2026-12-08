@@ -2904,3 +2904,76 @@ atmos-why-cant-tell = xx: We can't tell whether this speaker plays Atmos. Check 
 atmos-why-not-tv = xx: The speaker is not playing the TV right now, so there is nothing to explain. Switch it to the TV, then try again.
 atmos-why-unknown-format = xx: The TV is sending a format we don't know, so we can't say why there is no Atmos.
 window-hud-why = xx: what to check
+
+## Back up the whole system and put it back (src/app/backup.rs)
+## { $command } is a command to type. Keep it exactly as it is.
+
+backup-not-ours = xx: That file isn't a sonostune backup. Pick the file that { $command } made, or make a new backup with it.
+backup-newer = xx: That backup was made by a newer sonostune. Update sonostune, then try again.
+backup-too-big = xx: That file is too big to be a sonostune backup. Pick the right file, or make a new backup.
+backup-damaged-line = xx: That backup file is damaged near line { $line }. Use another copy of it, or make a new backup.
+backup-cut-short = xx: That backup file was cut short. Use another copy of it, or make a new backup.
+backup-file-exists = xx: There is already a file called { $file }. Pick another name, or delete that file first.
+backup-cant-write = xx: Couldn't write { $file } ({ $why }). Check that the folder exists and that you can write in it, then try again.
+backup-cant-read = xx: Couldn't read { $file } ({ $why }). Check the name, then try again.
+backup-no-rooms = xx: No room could be read, so there is nothing to back up. Check that the speakers are on and on this network, then try again.
+backup-room-unread = xx: { $room } could not be read, so it is not in the backup. Check that it is on, then make the backup again.
+backup-groups-unread = xx: The groups could not be read, so they are not in the backup. A restore leaves groups as they are.
+backup-profile-unread = xx: The profile '{ $name }' could not be read, so it is not in the backup.
+backup-alarms-odd = xx: Alarms that could not be read, or that have a schedule sonostune doesn't know, are left out of the backup: { $count }.
+backup-alarms-unread = xx: The alarms could not be read, so they are not in the backup.
+backup-pins-unread = xx: The pinned rooms could not be read, so they are not in the backup.
+backup-rules-unread = xx: The automatic rules could not be read, so they are not in the backup.
+backup-saved = xx: Saved { $file }: { $rooms } rooms, { $profiles } profiles and { $alarms } alarms. Put it back with: { $command }
+backup-some-missing = xx: The backup was saved, but not everything could be read (see above). Fix that, then make a new backup.
+
+backup-line-set = xx: { $room }: { $name } from { $from } to { $to }
+backup-line-alarm = xx: Add the alarm: { $summary }
+backup-line-alarm-chime = xx: Add the alarm: { $summary }. It played { $plays }, which a backup doesn't keep, so it will play the Sonos chime. Set its music again in the Sonos app.
+backup-line-profile-add = xx: Add the profile '{ $name }'
+backup-line-profile-replace = xx: Replace the profile '{ $name }' with the saved one
+backup-line-pins = xx: Pinned rooms become: { $rooms }
+backup-none = xx: none
+backup-line-rules = xx: Automatic rules: put back { $count } (you have { $old } now)
+backup-line-join = xx: { $room } joins { $lead }
+backup-line-leave = xx: { $room } leaves its group and plays on its own
+backup-left-out = xx: { $room }: left out, because this room doesn't have them: { $settings }.
+backup-skip-gone = xx: { $room }: not on the network now, so nothing is put back there. Switch it on, then run restore again.
+backup-skip-replaced = xx: { $room }: a room with this name is there, but it is a different speaker, so nothing is put back there.
+backup-skip-model = xx: { $room }: the backup is of a { $was }, but it is a { $now } now, so nothing is put back there.
+backup-skip-unreadable = xx: { $room }: could not be read, so nothing is put back there. Check that it is on, then run restore again.
+backup-alarms-present = xx: Alarms that are already there are left alone: { $count }.
+backup-alarm-unplaced = xx: The alarm at { $time } in { $room } is not put back, because that room is not.
+backup-nothing-to-change = xx: Everything is already as it is in the backup. Nothing to change.
+backup-no-tuning = xx: Trueplay tuning is not part of a backup, because it can't be written back. If a room needs it, run Trueplay again in the Sonos app.
+backup-plays-unknown = xx: other music
+backup-alarms-unchecked = xx: The alarms could not be checked, so none are put back. Try again in a moment.
+backup-profile-unchecked = xx: The profile '{ $name }' could not be checked, so it is left alone.
+backup-pins-unchecked = xx: The pinned rooms could not be checked, so they are left alone.
+backup-rules-unchecked = xx: The automatic rules could not be checked, so they are left alone.
+backup-groups-unchecked = xx: { $room }: its group could not be checked, so it is left alone.
+backup-group-lead-missing = xx: { $room }: the room it played with is not put back, so its group is left alone.
+
+backup-restored = xx: Done. Changes written: { $count }.
+backup-room-changed = xx: The rooms are not the ones the preview was made for. Run restore again to see what it would do now.
+backup-step-failed = xx: { $step } failed ({ $why })
+backup-failed = xx: Stopped halfway: { $step }.
+backup-failed-put-back = xx: Written, then put back as they were: { $steps }.
+backup-failed-stuck = xx: Written and not put back, so check these by hand: { $steps }.
+backup-failed-not-done = xx: Not tried: { $steps }.
+backup-failed-next = xx: Fix the problem, then run { $command } again. What is already right is left alone.
+backup-and-more = xx: and { $count } more
+
+cli-restore-ask = xx: Put these back? Type yes to go ahead:
+cli-restore-cancelled = xx: Nothing was changed.
+cli-backup-and-room = xx: A backup covers every room, so --room can't be used with it. Leave it out.
+
+window-backup = xx: Back up
+window-backup-tip = xx: Save every room's settings, your profiles, alarms, pinned rooms and automatic rules in one file, in a folder you pick
+window-put-back = xx: Put back
+window-put-back-tip = xx: Put a backup file back. You see what would change first, and nothing changes until you say yes.
+window-backup-title = xx: Pick the folder for the backup
+window-put-back-title = xx: Pick a backup file
+window-restore-title = xx: Put this back?
+window-restore-yes = xx: Put back
+window-restore-no = xx: Cancel

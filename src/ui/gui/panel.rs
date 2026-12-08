@@ -47,8 +47,10 @@ use crate::app::play::play_file;
 use crate::app::web;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
+use crate::app::backup::Plan;
 use crate::app::pause_all;
 use crate::app::ports::{Served, Speaker, Store};
+use crate::ui::backup::{new_file_in, read as read_backup, House};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
 use crate::domain::setting::MusicMode;
@@ -64,7 +66,15 @@ pub enum Leave {
     SwitchRoom,
 }
 
+// the backup buttons need a file picker, which a phone does not have yet
+#[cfg_attr(target_os = "android", allow(dead_code))]
 enum Cmd {
+    /// Back up every room into a new file in this folder.
+    BackUp(PathBuf),
+    /// Read this backup file and show what putting it back would change. Nothing is written.
+    PlanRestore(PathBuf),
+    /// Write a plan the person agreed to, for the rooms it was made with.
+    PutBack(Vec<Player>, Plan),
     /// The change, and whether to keep an undo step first.
     Set(Setting, Value, bool),
     Profile(String),
@@ -100,6 +110,25 @@ fn everywhere(sp: &UpnpSpeaker, which: pause_all::Which) -> Result<String, Box<d
     let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
     let report = crate::ui::everywhere::run(found, which);
     if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
+}
+
+/// What putting a backup back would change, waiting for a yes.
+struct RestoreAsk {
+    /// The rooms the plan was made for, in the order it needs them.
+    players: Vec<Player>,
+    plan: Plan,
+    /// The preview, made once.
+    text: String,
+}
+
+/// Read a backup file and the rooms, and give the preview to the window to ask about. Nothing is written.
+fn plan_restore(sp: &UpnpSpeaker, path: &std::path::Path, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let saved = read_backup(path)?;
+    let players = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
+    let plan = House::new(players.clone()).plan(&saved)?;
+    let text = plan.text();
+    let _ = ask.send(RestoreAsk { players, plan, text });
+    Ok(String::new())
 }
 
 /// Replacing the queue needs a yes first; this is what the dialog shows.
@@ -232,6 +261,9 @@ pub struct Session {
     /// The worker asks here before it replaces a queue; the dialog answers with a command.
     ask_rx: Receiver<QueueAsk>,
     asking: Option<QueueAsk>,
+    /// The worker shows what a restore would change here; the dialog answers with a command.
+    restore_rx: Receiver<RestoreAsk>,
+    restoring: Option<RestoreAsk>,
     status: Option<Status>,
     strip: Strip,
     alarms: Alarms,
@@ -378,6 +410,7 @@ impl Session {
         let listing = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicUsize::new(0));
         let (ask_tx, ask_rx) = channel::<QueueAsk>();
+        let (restore_tx, restore_rx) = channel::<RestoreAsk>();
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
@@ -595,6 +628,11 @@ impl Session {
                         }
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
                         Cmd::Import(text, name) => share::import(Some(&*sp), &store, &text, Some(&name)),
+                        Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
+                            .map_err(|_| msg!("window-cant-see-rooms").into())
+                            .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
+                        Cmd::PlanRestore(path) => plan_restore(&sp, &path, &restore_tx),
+                        Cmd::PutBack(players, plan) => House::new(players).put_back(&plan),
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &store))
@@ -660,6 +698,8 @@ impl Session {
             sharing,
             ask_rx,
             asking: None,
+            restore_rx,
+            restoring: None,
             status: None,
             strip,
             alarms,
@@ -1054,6 +1094,10 @@ impl Session {
             self.asking = Some(ask);
         }
         self.replace_dialog(&ctx);
+        while let Ok(ask) = self.restore_rx.try_recv() {
+            self.restoring = Some(ask);
+        }
+        self.restore_dialog(&ctx);
 
         let busy = self.measuring();
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
@@ -2030,6 +2074,32 @@ impl Session {
         }
     }
 
+    /// What a restore would change, and the question. Nothing is written until the answer is yes.
+    fn restore_dialog(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &self.restoring else { return };
+        let mut answer = None;
+        egui::Window::new(msg!("window-restore-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).max_width(520.0).show(ui, |ui| {
+                ui.add(egui::Label::new(ask.text.as_str()).wrap());
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                // a restore that has nothing to write has nothing to agree to
+                if ui.add_enabled(!ask.plan.is_empty(), egui::Button::new(msg!("window-restore-yes"))).clicked() {
+                    answer = Some(true);
+                }
+                if toggle(ui, &msg!("window-restore-no"), false).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = answer {
+            if let Some(ask) = self.restoring.take().filter(|_| yes) {
+                self.send(Cmd::PutBack(ask.players, ask.plan));
+            }
+        }
+    }
+
     fn footer(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.0);
         hairline(ui);
@@ -2088,6 +2158,24 @@ impl Session {
                 }
             }
         });
+        #[cfg(not(target_os = "android"))]
+        {
+            let busy = self.measuring();
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    if toggle(ui, &msg!("window-backup"), false).on_hover_text(msg!("window-backup-tip")).clicked() {
+                        if let Some(folder) = rfd::FileDialog::new().set_title(msg!("window-backup-title")).pick_folder() {
+                            self.send(Cmd::BackUp(folder));
+                        }
+                    }
+                    if toggle(ui, &msg!("window-put-back"), false).on_hover_text(msg!("window-put-back-tip")).clicked() {
+                        if let Some(file) = rfd::FileDialog::new().set_title(msg!("window-put-back-title")).pick_file() {
+                            self.send(Cmd::PlanRestore(file));
+                        }
+                    }
+                });
+            });
+        }
         if self.sharing.load(Ordering::SeqCst) > 0 {
             ui.add_space(6.0);
             ui.horizontal(|ui| {

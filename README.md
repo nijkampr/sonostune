@@ -182,6 +182,8 @@ sonostune profiles            list them
 sonostune export evening      the profile as a short text to send to someone
 sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
+sonostune backup              save every room, profile, alarm, pin and rule in one file (see below)
+sonostune restore             put that file back, after showing what would change
 
 sonostune status --why        on a speaker that plays Atmos: why the TV is not sending it
 sonostune watch               print each change of the TV audio format
@@ -272,6 +274,64 @@ sonostune compare --explain            also explain what the numbers mean (it do
 ```
 
 It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other band changed enough to count." A **band** is a slice of the sound, from low to high. **dB** says how loud: 6 dB is clearly audible. The **wobble** is how much a measurement differs from itself when nothing changes. A band is marked when the difference is bigger than the wobble of both measurements together (the same wobble that decides whether Trueplay changed a band). A smaller difference can still be real, we just can't tell. The summary also says how many bands were too quiet to judge, had no noise check, or were in only one of the two files. **With this many bands, one or two can be marked by chance: trust a change that shows up in neighbouring bands, or again in a new measurement.** **For a fair comparison, measure from the same seat, with the microphone at the same spot and height, both times.** Moving the microphone changes the result more than most things you would test. If one measurement was louder overall, because of the volume or where the microphone stood, that is left out so you see the room and not the knob. Comparing only reads saved files: it never plays a sound and never touches the speaker. Files from sonostune 0.1.1 work too. In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
+
+---
+
+## Back up and put back
+
+Updates and factory resets can wipe your setup. One file keeps what sonostune can read of it, and one command puts it back.
+
+```bash
+sonostune backup                 writes sonostune-backup.txt in this folder
+sonostune backup house.txt       or a name you choose
+sonostune restore house.txt      shows what would change, asks, then writes it
+sonostune restore house.txt --yes   for scripts: no question
+```
+
+**What is in it:** for every room, all the settings it has (including the home theatre ones), its group, the profiles you saved, your alarms, your pinned rooms and your automatic rules. A backup never replaces a file that is already there: pick another name or delete the old one.
+
+**What is not in it:**
+
+- **Trueplay tuning.** It can't be written back, so it is not saved. The Trueplay switch is, for a room that is tuned. If a room needs a tuning again, run Trueplay in the Sonos app.
+- **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
+- **Anything from your account:** no tokens, no service details.
+
+**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **Back up** asks for a folder and **Put back** asks for the file, then shows the same list with **Put back** and **Cancel**.
+
+- **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
+- **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
+- **A room that lost its sub** (or its surrounds) gets everything it has. The settings it doesn't have are named as left out.
+- **Alarms that are already there** are left alone, so putting a backup back twice never rings twice. Alarms you have now and the backup doesn't are never deleted.
+- **A backup of a house that was grouped** puts the groups back too: rooms join the room that led them, and a room that played alone leaves its group.
+
+**If it stops halfway** (a speaker says no, or can't be reached), nothing after that step is tried and what was written is put back as it was: settings, alarms, pinned rooms and rules. The answer lists what was written and put back, what could not be put back (a new profile can't be removed, and groups are left as they are, because joining or leaving can start sound) and what was not tried. Run `restore` again once the problem is fixed: what is already right is left alone. Each room's sound from before is also kept, so `sonostune undo` works for it too.
+
+**The file** is plain text, so you can read it. The first line is `sonostune-backup 1` (the version) and the last line is `end`: a file that was cut short is noticed, and a file from a newer sonostune says to update. A damaged line is named by its number. Sections start with `[room]`, `[profile]`, `[alarm]`, `[pins]` and `[rules]`, with one `key = value` per line, and settings are `set vol = 33`. A key this version doesn't know is ignored. It holds each room's id and name, so share it with care.
+
+```text
+sonostune-backup 1
+created = 1765187000
+
+[room]
+id = RINCON_000E58FE3AEA01400
+name = Living room
+model = Sonos Arc
+has = sub height tv
+group = alone
+set vol = 33
+set sub = 2
+
+[alarm]
+room = RINCON_000E58FE3AEA01400
+start = 07:30:00
+recurrence = WEEKDAYS
+volume = 25
+chime = yes
+...
+end
+```
+
+`restore` asks a question, so `--json` refuses it (`backup` answers). A backup covers every room, so neither works with `--room`.
 
 ---
 
@@ -687,7 +747,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
 
 **Commands that keep running.** `watch`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
