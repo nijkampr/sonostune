@@ -260,7 +260,20 @@ sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
-`sonostune --help` and `sonostune <command> --help` explain the rest.
+`sonostune --help` lists every command under a heading (Sound, Profiles, Measure, Play, Rooms, Rules and timers, Help), and `sonostune <command> --help` explains the rest.
+
+### Only on the command line
+
+The window does not have these yet. They work in a terminal, and `--json` works with the ones that answer once.
+
+- **`blind`:** a blind listening test of a setting ([more](#a-blind-listening-test)).
+- **`sub-helper`:** finds the flattest sub level ([more](#what-did-trueplay-change)).
+- **`seats`:** the measured seats side by side ([more](#measure-more-than-one-seat)).
+- **`say` and `announce`:** speak or play a sound through the speaker and put the music back.
+- **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open.
+- **`sleep 45m --fade 5m`:** the fade before the sleep timer ends. The window's **Fade...** button has `fade`, not this.
+- **`spectrum`:** a scrolling spectrum of a file in the terminal. It is only in a build with the `spectrum` feature.
+- **`tuning`:** keeps a copy of the room tuning the speaker reports.
 
 ---
 
@@ -785,7 +798,7 @@ In another app, open the share menu and pick sonostune to send an audio file or 
 Switch the sound without opening the app.
 
 - **The app icon.** Long-press the sonostune icon. The menu lists **Film**, **Music**, **Late**, **Party** and the profiles you saved. Pick one and it is applied to your **favourite room**, the room you used last. A short message says what happened, also when the app is closed. The list is made when the app opens and again when it leaves the screen, so a profile you just saved is on the menu once you close or leave the app. Before you have picked a room, the message says to open sonostune once.
-- **An NFC tag.** In the app's profiles part, **Write a profile to an NFC tag** lists your profiles. Pick one, then hold the back of the phone against a blank tag until the app says it is done. Tap the tag later and the room switches to that profile, even when sonostune is closed. If the tag is too small the app says so (a tag with about 100 bytes of room works, for example an NTAG215), and a locked tag is not written. A tag that already holds something else is not overwritten: the app says so, and you use a blank tag or one you wrote with sonostune. A room or profile name that is too long for a tag is refused with a message to use a shorter one. The section does not show on a phone without NFC, and says so when NFC is switched off.
+- **An NFC tag.** In the app's profiles part, **Write a profile to an NFC tag** lists your profiles. Pick one, then hold the back of the phone against a blank tag until the app says it is done. Tap the tag later and the room switches to that profile, even when sonostune is closed. The longest link we allow needs a tag with room for about 250 bytes, and a usual profile about 90. An NTAG215 (about 500 bytes) holds any of them. An NTAG213 (about 140 bytes) holds only short room and profile names. If the tag is too small the app says so, and a locked tag is not written. A tag that already holds something else is not overwritten: the app says so, and you use a blank tag or one you wrote with sonostune. A room or profile name that is too long for a tag is refused with a message to use a shorter one. The section does not show on a phone without NFC, and says so when NFC is switched off.
 - **What is on the tag.** Only the room's name and the profile's name, and a record that makes the phone open sonostune. No address, no account, nothing about the speaker.
 - **What is checked.** The tag must be one sonostune wrote, the profile must exist on this phone, and the room must be one the app already knows. The speaker's address always comes from the app's own list, never from the tag. If the room does not answer, or another speaker has its address now, you get a short message and nothing changes. The phone can't prove a tag was really tapped: an app that handled a real tag could send a forged tap. So the protection is that strict check, the profile existing and the room being known. The worst a forged tap can do is apply a profile you made to a room of yours.
 - Both only change settings. Nothing plays, and the change can be undone from the app like any profile.
@@ -1250,11 +1263,36 @@ $ sonostune --json compare
 - **Measure what any setting changes.** `sonostune measure --setting loudness`, or `--setting sub --values 0,4` for two levels of a setting, and a setting picker in the window ([#85](https://github.com/nijkampr/sonostune/issues/85)). The setting goes back in every case, also after a kill.
 - **Safer on the network.** The file server only answers the speaker, with one time limit for each request. Searching uses every network connection and only trusts addresses on your own network. Album art only comes from the speaker. An answer that is cut off is an error, and the "can't find a speaker" message has Mac, Windows and Linux steps ([#72](https://github.com/nijkampr/sonostune/issues/72)).
 - **Say so when UPnP is switched off.** A speaker that is found but has the UPnP switch off gets its own message in the window and on the command line, with its own `upnp_off` code in `--json`. The README explains the switch and what Sonos advises ([#81](https://github.com/nijkampr/sonostune/issues/81)).
+- **Volume ceiling.** `ceiling 40` sets the highest volume of a room, and sonostune turns the volume down to it while it runs ([#124](https://github.com/nijkampr/sonostune/issues/124)).
+- **A history of what played.** A list you can search, export and clear, off until you turn it on ([#138](https://github.com/nijkampr/sonostune/issues/138)).
+- **Say and announce.** Speak or play a sound through the speaker, then put the music back ([#166](https://github.com/nijkampr/sonostune/issues/166)).
+- **Line-in.** Play a room's line-in, or another room's ([#164](https://github.com/nijkampr/sonostune/issues/164)).
+- **Fades.** `fade in` and `fade out` to wake up and wind down ([#132](https://github.com/nijkampr/sonostune/issues/132)), and fades for the sleep timer and for alarms ([#178](https://github.com/nijkampr/sonostune/issues/178)).
+- **A profile for a while.** `--for 2h` puts the sound back when the time is up ([#134](https://github.com/nijkampr/sonostune/issues/134)).
+- **A blind listening test.** Switch a setting at random and pick the better one ([#130](https://github.com/nijkampr/sonostune/issues/130)).
+- **A sub helper.** Tries the sub at a few levels and says which is flattest ([#127](https://github.com/nijkampr/sonostune/issues/127)).
+- **A suggestion from a measurement.** One small thing to try, and `undo` takes it back ([#129](https://github.com/nijkampr/sonostune/issues/129)).
+- **A seat map.** Measure more than one seat and compare them ([#174](https://github.com/nijkampr/sonostune/issues/174)).
+- **A measurement as a picture.** Save the chart to share ([#131](https://github.com/nijkampr/sonostune/issues/131)).
+- **Tell me when an update changed the sound.** The speaker's software version is kept with each measurement ([#125](https://github.com/nijkampr/sonostune/issues/125)).
+- **Back up the whole system and put it back.** `backup` and `restore` ([#122](https://github.com/nijkampr/sonostune/issues/122)).
+- **Share a profile.** `export` and `import` turn a profile into a short text ([#148](https://github.com/nijkampr/sonostune/issues/148)).
+- **Rules.** Rules can group rooms ([#151](https://github.com/nijkampr/sonostune/issues/151)), follow the sound format of the TV ([#123](https://github.com/nijkampr/sonostune/issues/123)) and switch the status light and the button lock ([#137](https://github.com/nijkampr/sonostune/issues/137)).
+- **Move the music to another room.** `move Kitchen` ([#135](https://github.com/nijkampr/sonostune/issues/135)).
+- **Check my system.** A report you can copy, and `check --watch` for speakers that drop off ([#107](https://github.com/nijkampr/sonostune/issues/107), [#149](https://github.com/nijkampr/sonostune/issues/149)).
+- **Try it without a speaker.** `--demo` and a button in the window ([#154](https://github.com/nijkampr/sonostune/issues/154)).
+- **More home theatre settings.** Surround speakers, music at the back, delay and crossover ([#87](https://github.com/nijkampr/sonostune/issues/87)).
+- **Why is there no Atmos?** The window and `status --why` say what to check ([#147](https://github.com/nijkampr/sonostune/issues/147)).
+- **Group rooms and fast volume.** The window remembers every room ([#36](https://github.com/nijkampr/sonostune/issues/36)), keeps up with a fast drag ([#37](https://github.com/nijkampr/sonostune/issues/37)) and has a layout for a phone ([#34](https://github.com/nijkampr/sonostune/issues/34)).
+- **Messages that can be translated.** Every text comes from one language file; only English exists so far ([#96](https://github.com/nijkampr/sonostune/issues/96)).
+- **Safer files and links.** Files are private and capped, and a web link can't lead to your own network ([#74](https://github.com/nijkampr/sonostune/issues/74)).
+- **A start that fits on Windows.** More stack for the program at start ([#155](https://github.com/nijkampr/sonostune/issues/155)).
+- **An Android test build.** It finds speakers, shows a lock screen player, has a widget and a tile, runs clock rules, applies profiles from the app icon and from NFC tags, takes shared audio and measures with the phone's microphone ([#33](https://github.com/nijkampr/sonostune/issues/33), [#38](https://github.com/nijkampr/sonostune/issues/38), [#39](https://github.com/nijkampr/sonostune/issues/39), [#40](https://github.com/nijkampr/sonostune/issues/40), [#41](https://github.com/nijkampr/sonostune/issues/41), [#88](https://github.com/nijkampr/sonostune/issues/88), [#145](https://github.com/nijkampr/sonostune/issues/145)). There is no phone app to install yet.
 
 **Next**
 
 - **Phase two: our own room tuning, favourites and streaming search** ([#51](https://github.com/nijkampr/sonostune/issues/51)). `tuning save` only reads and keeps what the speaker reports today. The next step is to learn from real files what they hold.
-- **An Android app** with the settings, the controls and measuring from your own seat with the phone's microphone ([#5](https://github.com/nijkampr/sonostune/issues/5)). A test build that only opens the window is there to try ([#33](https://github.com/nijkampr/sonostune/issues/33), see `android/README.md`). No iPhone version: Apple charges a yearly fee for that.
+- **An Android app you can install** ([#5](https://github.com/nijkampr/sonostune/issues/5)). The test build does a lot already (see Done), but there is still no phone app to install: it is for trying things out (see `android/README.md`). No iPhone version: Apple charges a yearly fee for that.
 
 **Known limitations**
 
@@ -1300,7 +1338,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 
 ### Releases
 
-Push a tag like `v0.1.0` and `.github/workflows/release.yml` builds the Mac app, the Windows and Linux downloads, and attaches them to a GitHub release.
+A release is a tag `vX.Y.Z` on a commit that is on `main`. The version in `Cargo.toml` must be `X.Y.Z`, and `CHANGELOG.md` must have a `## X.Y.Z` section: the release stops before it builds anything if the tag and the version differ, if the section is missing or empty, or if the tag is not on `main`. Then `.github/workflows/release.yml` builds the Mac app (one app for both kinds of Mac, signed only ad hoc), the Windows zip and the Linux tarball, and publishes them with `SHA256SUMS.txt`, a signed proof of where they were built, and the changelog section as the release notes. `AGENTS.md` has the steps.
 
 ### Testing
 

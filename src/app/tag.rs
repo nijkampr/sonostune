@@ -20,7 +20,7 @@ use crate::R;
 
 /// What every link starts with. The scheme and the host are ours; Android hands the tag to the app by them.
 const PREFIX: &str = "sonostune://profile?";
-/// The most a link may hold, in characters. A tag is small (about 140 bytes) and a longer text is not one of ours.
+/// The most a link may hold, in characters. A tag is small: the longest link needs about 250 bytes on it (the record that opens the app comes with it), and a longer text is not one of ours.
 const MAX_LINK: usize = 200;
 /// The longest room name taken from a tag, in characters. Longer than any room name a speaker has.
 const MAX_ROOM: usize = 64;
