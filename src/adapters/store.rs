@@ -688,7 +688,8 @@ impl Store for FileStore {
 impl crate::app::ports::CurveStore for FileStore {
     fn save_curve(&self, c: &crate::domain::measurement::Curve) -> R<PathBuf> {
         let path = self.sub("curves")?.join(format!("{}-{}.csv", c.change.setting.key(), c.when));
-        self.write(path.clone(), &curve_csv::to_csv(c))?;
+        // it names the room (its unit id): only the owner reads it, like the history
+        self.write_private(path.clone(), &curve_csv::to_csv(c))?;
         Ok(path)
     }
 
@@ -698,6 +699,15 @@ impl crate::app::ports::CurveStore for FileStore {
             .unwrap_or_default();
         curve_csv::newest_first(&mut files);
         files.iter().filter_map(|p| curve_csv::load(p).ok()).take(max).collect()
+    }
+
+    fn newest_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool) -> Option<crate::domain::measurement::Curve> {
+        let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
+            .unwrap_or_default();
+        curve_csv::newest_first(&mut files);
+        // one file at a time, newest first: it stops at the first that fits, and never parses 100 files for it
+        files.iter().filter_map(|p| curve_csv::load(p).ok()).find(|c| keep(c))
     }
 
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
@@ -1284,6 +1294,24 @@ mod tests {
         let e = save_new_file(&store.dir().unwrap().join("no-such-folder").join("x.csv"), "x").unwrap_err().to_string();
         assert!(e.contains("x.csv") && e.contains("folder you can write to"), "{e}");
         let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[cfg(all(feature = "measure", unix))]
+    #[test]
+    fn a_measurement_file_is_private_because_it_names_the_room() {
+        use crate::app::ports::CurveStore;
+        use std::os::unix::fs::PermissionsExt;
+        let store = temp_store("curve-private");
+        let band = crate::domain::measurement::Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
+        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), file: None };
+        let path = store.save_curve(&c).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(store.load_curve(&path).unwrap().room, "RINCON_A01400");
+        // the newest one that fits is found past newer ones that do not
+        store.save_curve(&crate::domain::measurement::Curve { when: 8, room: "RINCON_B01400".into(), ..c.clone() }).unwrap();
+        let found = store.newest_where(&|x| x.room == "RINCON_A01400").unwrap();
+        assert_eq!(found.when, 7);
+        assert!(store.newest_where(&|x| x.room == "RINCON_C01400").is_none());
     }
 
     #[test]

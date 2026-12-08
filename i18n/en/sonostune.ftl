@@ -1182,9 +1182,9 @@ cli-measure-update = The speaker's software changed from { $before } to { $after
 
 # Buttons under the message about a software update. The first opens the measure box (nothing plays yet), the second hides the message for this update.
 window-update-measure = measure again
-window-update-dismiss = not now
+window-update-dismiss = ignore this update
 
-# Said under the software update message when the choice "not now" could not be kept, so the message may come back. { $why } is the reason, ending in a full stop or not.
+# Said under the software update message when the choice "ignore this update" could not be kept, so the message may come back. { $why } is the reason, ending in a full stop or not.
 update-dismiss-failed = Could not remember that you don't want this message, so it may show again. { $why }
 
 # Putting rooms together (src/app/grouping.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.

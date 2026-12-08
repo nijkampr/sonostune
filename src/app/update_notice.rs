@@ -37,7 +37,7 @@ impl Update {
 pub fn check(sp: &dyn Speaker, curves: &dyn CurveStore, store: &dyn Store) -> Option<Update> {
     let now = sp.software()?;
     let room = sp.player().uuid.as_str();
-    let last = curves.curves(100).into_iter().filter(|c| c.change.is_trueplay() && c.room == room).map(|c| c.software).find(|s| !s.trim().is_empty())?;
+    let last = curves.newest_where(&|c| c.change.is_trueplay() && c.room == room && !c.software.trim().is_empty())?.software;
     if software_same(&last, &now) || software_is_older(&now, &last) || store.load_update_told(room).is_some_and(|told| software_same(&told, &now)) {
         return None;
     }
