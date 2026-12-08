@@ -16,12 +16,15 @@ use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::TrackInfo;
 use crate::domain::Player;
+use crate::i18n::msg;
 use crate::R;
 
 /// What a person is told when the queue is not the one they looked at.
-pub const CHANGED: &str = "The queue changed in the Sonos app. Run sonostune queue to look again, then retry.";
+pub fn changed_text() -> String {
+    msg!("queue-changed")
+}
 
-/// The queue is not the one the person looked at. It prints as [CHANGED]; callers that need to know it
+/// The queue is not the one the person looked at. It prints as [changed_text]; callers that need to know it
 /// was this ask for the type ([is_changed]) and never compare the words. Its JSON `error.code` is
 /// what it was before it had a type (see `coded::code_of`).
 #[derive(Debug)]
@@ -32,7 +35,7 @@ pub struct QueueChanged {
 
 impl std::fmt::Display for QueueChanged {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(CHANGED)
+        f.write_str(&changed_text())
     }
 }
 
@@ -44,7 +47,9 @@ pub fn is_changed(e: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// What a person is told when the speaker gives the queue no version number to check an edit against.
-const NO_VERSION: &str = "The speaker doesn't say which version of its queue this is, so sonostune can't check that the queue hasn't changed. Make this change in the Sonos app.";
+fn no_version() -> String {
+    msg!("queue-no-version")
+}
 
 /// How many tracks are asked for at a time.
 const PAGE: usize = 100;
@@ -65,10 +70,10 @@ impl Snapshot {
     /// The track a person means, or a sentence on what is wrong with the number.
     fn check(&self, n: usize) -> R<()> {
         if self.tracks.is_empty() {
-            return Err(format!("The queue in {} is empty. Put songs in it first.", self.room).into());
+            return Err(msg!("queue-is-empty", room = self.room.as_str()).into());
         }
         if n == 0 || n > self.tracks.len() {
-            return Err(format!("There is no track {n} in the queue in {}. It has {}. Look at the queue for the numbers.", self.room, pq::tracks(self.tracks.len())).into());
+            return Err(msg!("queue-no-track", number = (n as i64), room = self.room.as_str(), count = (self.tracks.len() as i64)).into());
         }
         Ok(())
     }
@@ -79,13 +84,13 @@ impl Snapshot {
         // read from one room's queue, edited on another's (the group changed in between): the number would mean nothing there
         same_room(sp, &self.room)?;
         if self.update_id == 0 {
-            return Err(Box::new(SaidNo(NO_VERSION.into())));
+            return Err(Box::new(SaidNo(no_version())));
         }
         Ok(())
     }
 
     fn named(&self, n: usize) -> String {
-        format!("track {n} (\"{}\")", pq::label(&self.tracks[n - 1]))
+        msg!("queue-track-named", number = (n as i64), title = pq::label(&self.tracks[n - 1]))
     }
 }
 
@@ -119,7 +124,7 @@ fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Err
     if e.downcast_ref::<SaidNo>().is_some() {
         return e;
     }
-    "Couldn't reach the speaker. Check that it is on and on the same Wi-Fi, then try again.".into()
+    msg!("speaker-no-wifi").into()
 }
 
 /// A change the speaker turned down. When the queue is not the state we
@@ -160,7 +165,7 @@ fn read_once(sp: &dyn QueueSpeaker) -> R<Snapshot> {
         }
     };
     if tracks.len() < total {
-        return Err(format!("Couldn't read the whole queue in {room}: got {} of {total} tracks. Try again.", tracks.len()).into());
+        return Err(msg!("queue-read-partial", room = room.as_str(), got = (tracks.len() as i64), total = (total as i64)).into());
     }
     tracks.truncate(total);
     // not knowing what plays is not a reason to hide the list
@@ -182,7 +187,7 @@ pub fn play(sp: &dyn QueueSpeaker, snap: &Snapshot, n: usize) -> R<String> {
         return Err(Box::new(QueueChanged { refused: true }));
     }
     sp.play_track(n).map_err(plain)?;
-    Ok(format!("Playing {} from the queue in {}.", snap.named(n), snap.room))
+    Ok(msg!("queue-playing", track = snap.named(n), room = snap.room.as_str()))
 }
 
 /// Take these tracks out. The rest close up, so the numbers after them move down.
@@ -192,9 +197,9 @@ pub fn remove(sp: &dyn QueueSpeaker, snap: &Snapshot, block: Block) -> R<String>
     snap.editable(sp)?;
     sp.remove_tracks(block.first, block.count(), snap.update_id).map_err(|e| refused(sp, snap.update_id, e))?;
     Ok(if block.count() == 1 {
-        format!("Removed {} from the queue in {}.", snap.named(block.first), snap.room)
+        msg!("queue-removed-one", track = snap.named(block.first), room = snap.room.as_str())
     } else {
-        format!("Removed tracks {} to {} ({}) from the queue in {}.", block.first, block.last, pq::tracks(block.count()), snap.room)
+        msg!("queue-removed-many", first = (block.first as i64), last = (block.last as i64), count = (block.count() as i64), room = snap.room.as_str())
     })
 }
 
@@ -204,10 +209,10 @@ pub fn move_track(sp: &dyn QueueSpeaker, snap: &Snapshot, from: usize, to: usize
     snap.check(to)?;
     snap.editable(sp)?;
     let Some(before) = pq::insert_before(from, to) else {
-        return Ok(format!("Track {from} is already in place {to}. Nothing changed."));
+        return Ok(msg!("queue-already-there", from = (from as i64), to = (to as i64)));
     };
     sp.move_tracks(from, 1, before, snap.update_id).map_err(|e| refused(sp, snap.update_id, e))?;
-    Ok(format!("Moved {} to place {to} in the queue in {}.", snap.named(from), snap.room))
+    Ok(msg!("queue-moved", track = snap.named(from), to = (to as i64), room = snap.room.as_str()))
 }
 
 /// What taking these tracks out would do, to show before it is done: the
@@ -216,26 +221,26 @@ pub fn remove_question(snap: &Snapshot, block: Block) -> R<String> {
     snap.check(block.first)?;
     snap.check(block.last)?;
     let mut out = if block.count() == 1 {
-        format!("This takes {} out of the queue in {}.", snap.named(block.first), snap.room)
+        msg!("queue-ask-remove-one", track = snap.named(block.first), room = snap.room.as_str())
     } else {
-        format!("This takes {} out of the queue in {}:", pq::tracks(block.count()), snap.room)
+        msg!("queue-ask-remove-many", count = (block.count() as i64), room = snap.room.as_str())
     };
     if block.count() > 1 {
         for n in (block.first..=block.last).take(10) {
-            out += &format!("\n  {n}  {}", pq::label(&snap.tracks[n - 1]));
+            out += &format!("\n  {}", msg!("queue-ask-line", number = (n as i64), title = pq::label(&snap.tracks[n - 1])));
         }
         if block.count() > 10 {
-            out += &format!("\n  and {} more", block.count() - 10);
+            out += &format!("\n  {}", msg!("queue-ask-more", count = ((block.count() - 10) as i64)));
         }
     }
-    Ok(format!("{out}\nThey can't be put back. Go on? [y/N]"))
+    Ok(format!("{out}\n{} {}", msg!("queue-ask-no-undo"), msg!("queue-go-on")))
 }
 
 /// What moving a track would do, to show before it is done.
 pub fn move_question(snap: &Snapshot, from: usize, to: usize) -> R<String> {
     snap.check(from)?;
     snap.check(to)?;
-    Ok(format!("This moves {} to place {to} in the queue in {}. Go on? [y/N]", snap.named(from), snap.room))
+    Ok(format!("{} {}", msg!("queue-ask-move", track = snap.named(from), to = (to as i64), room = snap.room.as_str()), msg!("queue-go-on")))
 }
 
 /// With --yes a person can say which track they mean: if the track at `n` is
@@ -247,7 +252,7 @@ pub fn expect(snap: &Snapshot, n: usize, title: &str) -> R<()> {
     if want == t.title.to_lowercase() || want == pq::label(t).to_lowercase() {
         return Ok(());
     }
-    Err(format!("Track {n} is \"{}\", not \"{}\", so nothing was changed. Run sonostune queue to look again.", pq::label(t), clean_text(title)).into())
+    Err(msg!("queue-expect", number = (n as i64), title = pq::label(t), said = clean_text(title)).into())
 }
 
 /// What emptying the queue would throw away. It can't be put back.
@@ -260,12 +265,12 @@ pub struct Emptying {
 impl Emptying {
     /// "This empties the queue in Kitchen (12 tracks). It can't be put back."
     pub fn notice(&self) -> String {
-        format!("This empties the queue in {} ({}). It can't be put back.", self.room, pq::tracks(self.tracks))
+        msg!("queue-ask-empty", room = self.room.as_str(), count = (self.tracks as i64))
     }
 
     /// The notice and the question for the command line.
     pub fn question(&self) -> String {
-        format!("{} Go on? [y/N]", self.notice())
+        format!("{} {}", self.notice(), msg!("queue-go-on"))
     }
 }
 
@@ -280,7 +285,7 @@ pub fn clear(sp: &dyn QueueSpeaker, asked_about: &str) -> R<String> {
     same_room(sp, asked_about)?;
     let room = clean_text(&sp.player().room);
     sp.clear_queue().map_err(plain)?;
-    Ok(format!("Emptied the queue in {room}."))
+    Ok(msg!("queue-emptied", room = room.as_str()))
 }
 
 /// How a save went: done, or the name is taken and a person should say if a second one is wanted.
@@ -300,7 +305,7 @@ pub fn save_checked(sp: &dyn QueueSpeaker, room: &str, name: &str, agreed: bool)
     if !agreed && !name.is_empty() {
         let taken = favourites::playlists(sp).is_ok_and(|l| l.iter().any(|e| clean_text(&e.title).to_lowercase() == name.to_lowercase()));
         if taken {
-            return Ok(Saved::NameTaken(format!("There is already a Sonos playlist called \"{name}\". Saving makes a second one with the same name. Go on? [y/N]")));
+            return Ok(Saved::NameTaken(format!("{} {}", msg!("window-queue-name-taken", name = name.as_str()), msg!("queue-go-on"))));
         }
     }
     save(sp, &name).map(Saved::Done)
@@ -310,14 +315,14 @@ pub fn save_checked(sp: &dyn QueueSpeaker, room: &str, name: &str, agreed: bool)
 pub fn save(sp: &dyn QueueSpeaker, name: &str) -> R<String> {
     let (room, name) = (clean_text(&sp.player().room), clean_text(name));
     if name.is_empty() {
-        return Err("Give the playlist a name.".into());
+        return Err(msg!("queue-name-needed").into());
     }
     let n = sp.queue_size().map_err(plain)?;
     if n == 0 {
-        return Err(format!("The queue in {room} is empty, so there is nothing to save. Put songs in it first.").into());
+        return Err(msg!("queue-save-empty", room = room.as_str()).into());
     }
     sp.save_queue(&name).map_err(plain)?;
-    Ok(format!("Saved the queue in {room} ({}) as the Sonos playlist \"{name}\". It shows with the other playlists in the Sonos app.", pq::tracks(n)))
+    Ok(msg!("queue-saved", room = room.as_str(), count = (n as i64), name = name.as_str()))
 }
 
 #[cfg(test)]
@@ -474,7 +479,7 @@ mod tests {
         sp.change_queue_elsewhere(); // "Old 0" goes in the Sonos app: the numbers all shift
         let before = titles(&sp);
         for e in [remove(&sp, &s, block("2")).unwrap_err(), move_track(&sp, &s, 3, 1).unwrap_err()] {
-            assert_eq!(e.to_string(), CHANGED);
+            assert_eq!(e.to_string(), changed_text());
             assert!(is_changed(&*e));
         }
         assert_eq!(titles(&sp), before, "the wrong track did not go");
@@ -503,7 +508,7 @@ mod tests {
         let s = read(&sp).unwrap();
         move_track(&sp, &s, 2, 1).unwrap();
         // the first snapshot is out of date now: the window reads again after its own edit
-        assert_eq!(move_track(&sp, &s, 3, 2).unwrap_err().to_string(), CHANGED);
+        assert_eq!(move_track(&sp, &s, 3, 2).unwrap_err().to_string(), changed_text());
         let s = read(&sp).unwrap();
         move_track(&sp, &s, 3, 2).unwrap();
     }
@@ -597,10 +602,10 @@ mod tests {
         assert_eq!(a.queue_update_id(), b.queue_update_id());
         let from_living = read(&a).unwrap();
         for e in [remove(&b, &from_living, block("2")).unwrap_err(), move_track(&b, &from_living, 3, 1).unwrap_err()] {
-            assert_eq!(e.to_string(), CHANGED);
+            assert_eq!(e.to_string(), changed_text());
             assert!(is_changed(&*e));
         }
-        assert_eq!(play(&b, &from_living, 2).unwrap_err().to_string(), CHANGED);
+        assert_eq!(play(&b, &from_living, 2).unwrap_err().to_string(), changed_text());
         assert!(b.queue_log().is_empty() && a.queue_log().is_empty());
         assert_eq!(b.queue().len(), 4);
     }
@@ -612,10 +617,10 @@ mod tests {
         b.fill_queue(3);
         // the person was asked about Living Room; the group changed and the work now lands on Kitchen
         let e = clear(&b, "Living Room").unwrap_err();
-        assert_eq!(e.to_string(), CHANGED);
+        assert_eq!(e.to_string(), changed_text());
         assert!(is_changed(&*e));
         for agreed in [false, true] {
-            assert_eq!(save_checked(&b, "Living Room", "Mix", agreed).unwrap_err().to_string(), CHANGED);
+            assert_eq!(save_checked(&b, "Living Room", "Mix", agreed).unwrap_err().to_string(), changed_text());
         }
         assert!(save_checked(&b, "Living Room", "", false).is_err(), "even an empty name says the queue changed first");
         assert!(a.queue_log().is_empty() && b.queue_log().is_empty(), "no call was made");

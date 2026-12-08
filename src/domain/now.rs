@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use crate::i18n::msg;
+
 /// Where the sound comes from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Source {
@@ -69,16 +71,21 @@ impl Source {
     }
 
     /// A short name for a person to read.
-    pub fn word(&self) -> &'static str {
+    pub fn word(&self) -> String {
+        msg!("source-word", source = self.key())
+    }
+
+    /// The fixed key the messages choose their words by. Never shown.
+    pub fn key(&self) -> &'static str {
         match self {
-            Source::Tv => "TV",
+            Source::Tv => "tv",
             Source::LineIn => "line-in",
             Source::Queue => "queue",
-            Source::Spotify => "Spotify",
+            Source::Spotify => "spotify",
             Source::Radio => "radio",
-            Source::File => "a file from this computer",
-            Source::Stream => "an internet stream",
-            Source::Following(_) => "another room",
+            Source::File => "file",
+            Source::Stream => "stream",
+            Source::Following(_) => "following",
             Source::Nothing => "nothing",
         }
     }
@@ -86,10 +93,7 @@ impl Source {
     /// Like `word`, with the words a person might not know explained. For text
     /// that says what is playing, not for a label inside another sentence.
     pub fn explained(&self) -> String {
-        match self {
-            Source::LineIn => "the line-in (a cable plugged into the speaker)".into(),
-            other => other.word().into(),
-        }
+        msg!("source-explained", source = self.key(), label = self.word())
     }
 
     /// What can be done with this source.

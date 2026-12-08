@@ -2,6 +2,8 @@
 //! playlists. We only list them and hand them back to the speaker the way it
 //! gave them to us; no account and no streaming service is involved.
 
+use crate::i18n::{list_comma, msg};
+
 /// What a favourite or playlist is, in a word a person knows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -110,9 +112,9 @@ fn how(uri: &str, kind: Kind) -> How {
 
 /// Pick one entry by its number in the list (starting at 1) or by its name.
 /// A name matches in full first (ignoring capitals), then as part of a name;
-/// it has to match exactly one. `noun` is "favourite" or "playlist", for the messages.
+/// it has to match exactly one. `noun` is "favourite" or "playlist", a key the messages choose their words by.
 pub fn pick<'a>(list: &'a [Entry], noun: &str, query: &str) -> Result<&'a Entry, String> {
-    pick_by(list, |e| &e.title, noun, query, format!("There are no Sonos {noun}s yet. Add one in the Sonos app, then try again."), format!("Run sonostune {noun}s to see the list."))
+    pick_by(list, |e| &e.title, noun, query, msg!("pick-empty", noun = noun), msg!("library-see-list", command = format!("sonostune {noun}s")))
 }
 
 /// The same for any list of named things. `empty` is the sentence for an empty list and
@@ -132,21 +134,21 @@ pub fn pick_index<T>(list: &[T], name: impl Fn(&T) -> &str, noun: &str, query: &
             return Ok(n - 1);
         }
         if !list.iter().any(|e| name(e).trim().eq_ignore_ascii_case(q)) {
-            return Err(format!("There is no {noun} number {n}. You have {}. {see}", list.len()));
+            return Err(msg!("pick-no-number", noun = noun, number = (n as i64), count = (list.len() as i64), see = see));
         }
     }
     let low = q.to_lowercase();
     if low.is_empty() {
-        return Err(format!("Say which {noun}, by its number or its name. {see}"));
+        return Err(msg!("pick-say-which", noun = noun, see = see));
     }
     let exact: Vec<usize> = (0..list.len()).filter(|&i| name(&list[i]).trim().to_lowercase() == low).collect();
     let found = if exact.is_empty() { (0..list.len()).filter(|&i| name(&list[i]).to_lowercase().contains(&low)).collect() } else { exact };
     match found.as_slice() {
-        [] => Err(format!("No {noun} is called \"{q}\". {see}")),
+        [] => Err(msg!("pick-none-called", noun = noun, query = q, see = see)),
         [i] => Ok(*i),
         many => {
             let names: Vec<String> = many.iter().take(6).map(|&i| format!("{}) {}", i + 1, name(&list[i]))).collect();
-            Err(format!("More than one {noun} matches \"{q}\": {}. Use its number or more of its name.", names.join(", ")))
+            Err(msg!("pick-several", noun = noun, query = q, names = list_comma(&names)))
         }
     }
 }

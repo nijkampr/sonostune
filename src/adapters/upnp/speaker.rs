@@ -118,15 +118,17 @@ impl UpnpSpeaker {
         self.call(RENDER, "SetEQ", &format!("<InstanceID>0</InstanceID><EQType>{eqtype}</EQType><DesiredValue>{v}</DesiredValue>"))
     }
 
-    fn now_text(&self) -> R<String> {
+    /// What plays in words, and whether that is the bare TV input.
+    fn now_text(&self) -> R<(String, bool)> {
         let b = self.call(AVT, "GetPositionInfo", "<InstanceID>0</InstanceID>")?;
         let meta = tag(&b, "TrackMetaData").unwrap_or_default();
         let title = clean_text(&tag(&meta, "dc:title").unwrap_or_default());
         let artist = clean_text(&tag(&meta, "dc:creator").or_else(|| tag(&meta, "r:streamContent")).unwrap_or_default());
+        let uri = tag(&b, "TrackURI").unwrap_or_default();
         Ok(match (title.is_empty(), artist.is_empty()) {
-            (false, false) => format!("{artist} · {title}"),
-            (false, true) => title,
-            _ => clean_text(&source_label(&tag(&b, "TrackURI").unwrap_or_default())),
+            (false, false) => (format!("{artist} · {title}"), false),
+            (false, true) => (title, false),
+            _ => (clean_text(&source_label(&uri)), crate::domain::player::is_tv(&uri)),
         })
     }
 }
@@ -358,7 +360,7 @@ impl Speaker for UpnpSpeaker {
         st.lock = on_off(self.call(DEVICE, "GetButtonLockState", ""), "CurrentButtonLockState");
         st.grouped_with = layout.mates.unwrap_or_default();
         st.transport = self.transport().unwrap_or_default();
-        st.now = self.now_text().unwrap_or_default();
+        (st.now, st.now_is_tv) = self.now_text().unwrap_or_default();
         Ok(st)
     }
 

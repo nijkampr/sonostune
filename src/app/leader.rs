@@ -7,6 +7,7 @@ use super::grouping::names;
 use super::ports::{Network, Speaker};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
+use crate::i18n::msg;
 use crate::R;
 
 /// Who to ask to play, and who plays with it.
@@ -29,14 +30,18 @@ impl Lead {
             return None;
         }
         let what = clean_text(what);
-        let what = if what.is_empty() { String::new() } else { format!(" {what}") };
-        Some(format!("Playing{what} in {}.", names(&self.rooms)))
+        Some(if what.is_empty() { msg!("leader-playing", rooms = names(&self.rooms)) } else { msg!("leader-playing-what", what = what, rooms = names(&self.rooms)) })
+    }
+
+    /// "Speaking in Living Room and Kitchen." None for a room on its own.
+    pub fn speaking(&self) -> Option<String> {
+        (!self.rooms.is_empty()).then(|| msg!("leader-speaking", rooms = names(&self.rooms)))
     }
 
     /// For a queue, when the room we picked is a member: it has no queue of its own, so say whose is used.
     /// "Using Kitchen's queue, because Living Room plays together with Kitchen." None for a leader or a room on its own.
     pub fn queue(&self) -> Option<String> {
-        self.follows.then(|| format!("Using {0}'s queue, because {1} plays together with {0}.", self.rooms[0], self.picked))
+        self.follows.then(|| msg!("leader-queue", lead = self.rooms[0].as_str(), room = self.picked.as_str()))
     }
 }
 
@@ -48,7 +53,7 @@ impl Lead {
 pub fn lead(net: &dyn Network, sp: &dyn Speaker) -> R<Lead> {
     let me = sp.player();
     let mine = clean_text(&me.room);
-    let cant = |e: &dyn std::fmt::Display| format!("Couldn't check whether {mine} plays together with another room: {e}. Check the speaker is on and on the same network, then try again.");
+    let cant = |e: &dyn std::fmt::Display| msg!("leader-cant-check", room = mine.as_str(), why = e.to_string());
     let leader = sp.coordinator_of(&me.uuid).map_err(|e| cant(&*e))?;
     if leader == me.uuid {
         // a room that can't say who is with it still plays; it just says less
@@ -56,7 +61,7 @@ pub fn lead(net: &dyn Network, sp: &dyn Speaker) -> R<Lead> {
         let rooms = if mates.is_empty() { Vec::new() } else { room_list(std::iter::once(me.room.clone()).chain(mates)) };
         return Ok(Lead { player: me.clone(), rooms, follows: false, picked: mine });
     }
-    let lost = || format!("Couldn't find the room that leads the group {mine} is in. Check the other speakers are on and on the same Wi-Fi, then try again.");
+    let lost = || msg!("leader-lost", room = mine.as_str());
     let from_layout = sp.layout_rooms().ok().and_then(|r| r.into_iter().find(|p| p.uuid == leader));
     let player = match from_layout {
         Some(p) => p,

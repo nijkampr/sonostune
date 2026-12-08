@@ -46,11 +46,11 @@ fn prepare_within(web: &dyn Web, input: &str, total: Duration) -> R<Ready> {
         let probe = web.probe(&link, left(end)?)?;
         match probe.content_type.as_deref().map(link::content_of).transpose()? {
             Some(Content::Playlist) if hop == 0 => link = inside(web, &link, end)?,
-            Some(Content::Playlist) => return Err("That playlist points to another playlist. Open it and look for a link that ends in .mp3 or .aac, or the station's stream link.".into()),
+            Some(Content::Playlist) => return Err(crate::i18n::msg!("link-playlist-of-playlists").into()),
             _ => return Ok(Ready { uri: link.speaker_uri(), title: link.title(probe.station.as_deref()), live: link.is_live() }),
         }
     }
-    Err("That playlist points to another playlist. Open it and look for a link that ends in .mp3 or .aac, or the station's stream link.".into())
+    Err(crate::i18n::msg!("link-playlist-of-playlists").into())
 }
 
 /// The stream in a playlist. A "playlist" the server says is a web page (or a picture) is not read as one.

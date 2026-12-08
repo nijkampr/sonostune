@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use super::now::clean_text;
+use crate::i18n::{list_comma, msg};
 
 /// The file types a speaker plays from this computer.
 pub const AUDIO_EXTENSIONS: &[&str] = &["flac", "mp3", "wav", "m4a", "aac", "aiff", "aif", "ogg"];
@@ -41,24 +42,24 @@ impl Listing {
     pub fn left_out(&self) -> Option<String> {
         let mut parts = Vec::new();
         if self.missing > 0 {
-            parts.push(format!("{} not found", self.missing));
+            parts.push(msg!("tracklist-missing", count = (self.missing as i64)));
         }
         if self.unsupported > 0 {
-            parts.push(format!("{} not a song file", self.unsupported));
+            parts.push(msg!("tracklist-unsupported", count = (self.unsupported as i64)));
         }
         if self.unreadable > 0 {
-            parts.push(format!("{} {} that couldn't be opened", self.unreadable, if self.unreadable == 1 { "folder" } else { "folders" }));
+            parts.push(msg!("tracklist-unreadable", count = (self.unreadable as i64)));
         }
         if self.linked > 0 {
-            parts.push(format!("{} linked {} not opened", self.linked, if self.linked == 1 { "folder" } else { "folders" }));
+            parts.push(msg!("tracklist-linked", count = (self.linked as i64)));
         }
         if self.web > 0 {
-            parts.push(format!("{} web {}", self.web, if self.web == 1 { "address" } else { "addresses" }));
+            parts.push(msg!("tracklist-web", count = (self.web as i64)));
         }
         if parts.is_empty() {
             None
         } else {
-            Some(format!("Left out: {}.", parts.join(", ")))
+            Some(msg!("tracklist-left-out", list = list_comma(&parts)))
         }
     }
 }

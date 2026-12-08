@@ -105,6 +105,7 @@ impl FakeSpeaker {
             trueplay: Trueplay::On,
             transport: "PLAYING".into(),
             now: "TV".into(),
+            now_is_tv: true,
             ..Default::default()
         };
         let tv = player.tv_uri();
@@ -333,7 +334,7 @@ impl FakeSpeaker {
     fn alarm_change_allowed(&self) -> R<()> {
         self.alarms_reachable()?;
         if self.refuse_alarm_changes.load(Ordering::SeqCst) || self.refuse_alarms.load(Ordering::SeqCst) {
-            return Err(Box::new(super::ports::SaidNo(super::alarms::CANT_CHANGE.into())));
+            return Err(Box::new(super::ports::SaidNo(super::alarms::cant_change())));
         }
         Ok(())
     }
@@ -576,7 +577,7 @@ impl Speaker for FakeSpeaker {
     }
     fn sleep_timer(&self) -> R<Option<Duration>> {
         if self.refuse_sleep.load(Ordering::SeqCst) {
-            return Err(Box::new(super::ports::SaidNo(super::sleep::CANT_SAY.into())));
+            return Err(Box::new(super::ports::SaidNo(super::sleep::cant_say())));
         }
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetRemainingSleepTimerDuration failed (HTTP 500)".into());
@@ -768,7 +769,7 @@ impl AlarmClock for FakeSpeaker {
     fn alarms(&self) -> R<crate::domain::alarm::AlarmList> {
         self.alarms_reachable()?;
         if self.refuse_alarms.load(Ordering::SeqCst) {
-            return Err(Box::new(super::ports::SaidNo(super::alarms::CANT_LIST.into())));
+            return Err(Box::new(super::ports::SaidNo(super::alarms::cant_list())));
         }
         Ok(crate::domain::alarm::AlarmList { alarms: self.stored_alarms(), unreadable: *self.alarm_unreadable.lock().unwrap() })
     }

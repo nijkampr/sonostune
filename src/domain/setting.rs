@@ -2,6 +2,8 @@
 //! range, and the hardware each one needs. Clamping, the command-line help,
 //! the sliders and what gets hidden all read from here.
 
+use crate::i18n::msg;
+
 /// One setting on the speaker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Setting {
@@ -99,22 +101,8 @@ impl Setting {
     }
 
     /// The name people say.
-    pub fn name(self) -> &'static str {
-        match self {
-            Setting::Volume => "volume",
-            Setting::Bass => "bass",
-            Setting::Treble => "treble",
-            Setting::Loudness => "loudness",
-            Setting::Sub => "sub",
-            Setting::Surround => "surround",
-            Setting::Height => "height",
-            Setting::Night => "night sound",
-            Setting::Speech => "speech enhancement",
-            Setting::Light => "status light",
-            Setting::Lock => "touch lock",
-            Setting::Trueplay => "trueplay",
-            Setting::TvVolume => "fixed TV volume",
-        }
+    pub fn name(self) -> String {
+        msg!("setting-name", setting = self.key())
     }
 
     pub fn kind(self) -> Kind {
@@ -157,42 +145,51 @@ impl Setting {
             Kind::Level { min, max } => t
                 .parse::<i64>()
                 .map(|v| Value::Level(v.clamp(min, max)))
-                .map_err(|_| format!("{} wants a number from {min} to {max}, got '{raw}'", self.name())),
-            Kind::Switch => switch(&t).map(Value::On).ok_or_else(|| format!("{} is on or off, got '{raw}'", self.name())),
+                .map_err(|_| msg!("setting-level-bad", name = self.name(), min = min, max = max, raw = raw)),
+            Kind::Switch => switch(&t).map(Value::On).ok_or_else(|| msg!("setting-switch-bad", name = self.name(), raw = raw)),
             Kind::Speech => Speech::parse(&t)
                 .map(Value::Speech)
-                .ok_or_else(|| format!("speech enhancement is off | low | med | high | max, got '{raw}'")),
+                .ok_or_else(|| msg!("setting-speech-bad", raw = raw)),
             Kind::TvVolume => match t.as_str() {
                 "off" | "variable" | "none" => Ok(Value::TvVolume(None)),
                 _ => t
                     .parse::<i64>()
                     .map(|v| Value::TvVolume(Some(v.clamp(0, 100))))
-                    .map_err(|_| format!("fixed TV volume wants a number from 0 to 100, or off, got '{raw}'")),
+                    .map_err(|_| msg!("setting-tvvolume-bad", raw = raw)),
             },
         }
     }
 
     /// A one-line report of a change: `sub -> +4`.
     pub fn describe(self, v: Value) -> String {
-        let shown = match (self, v) {
+        msg!("setting-describe", name = self.name(), value = self.shown(v))
+    }
+
+    /// A value for a person to read: a level of a setting other than the volume has its sign (+4).
+    pub fn shown(self, v: Value) -> String {
+        match (self, v) {
             (Setting::Volume, Value::Level(n)) => n.to_string(),
             (_, Value::Level(n)) => format!("{n:+}"),
-            (_, other) => other.text(),
-        };
-        format!("{} -> {shown}", self.name())
+            (_, other) => other.shown(),
+        }
+    }
+
+    /// "sub to +4": for a list of what to set by hand.
+    pub fn set_to(self, v: Value) -> String {
+        msg!("setting-set-to", name = self.name(), value = self.shown(v))
     }
 
     /// The sentence for when a speaker lacks the hardware for this setting.
     pub fn missing_hardware(self) -> Option<String> {
         let why = match self.needs() {
             Needs::Nothing => return None,
-            Needs::Sub => "this speaker has no sub connected",
-            Needs::Surrounds => "this speaker has no surround speakers connected",
-            Needs::Height => "this speaker has no height (up-firing) speakers",
-            Needs::Tv => "this speaker has no TV input",
-            Needs::Tuning => NOT_TUNED,
+            Needs::Sub => msg!("setting-needs-sub"),
+            Needs::Surrounds => msg!("setting-needs-surrounds"),
+            Needs::Height => msg!("setting-needs-height"),
+            Needs::Tv => msg!("setting-needs-tv"),
+            Needs::Tuning => not_tuned(),
         };
-        Some(why.to_string())
+        Some(why)
     }
 }
 
@@ -262,11 +259,22 @@ impl Value {
             Value::TvVolume(Some(n)) => n.to_string(),
         }
     }
+
+    /// The same for a person to read: the words on and off are in their language.
+    pub fn shown(self) -> String {
+        match self {
+            Value::On(b) => msg!("setting-value", value = if b { "on" } else { "off" }),
+            Value::Speech(s) => msg!("setting-value", value = s.word()),
+            Value::TvVolume(None) => msg!("setting-value", value = "off"),
+            other => other.text(),
+        }
+    }
 }
 
 /// What we say when a room has never been tuned.
-pub const NOT_TUNED: &str = "This room has no Trueplay tuning yet. Tune it in the Sonos app first \
-(Settings > System > the room > Trueplay). Trueplay tuning needs an iPhone or iPad.";
+pub fn not_tuned() -> String {
+    msg!("setting-not-tuned")
+}
 
 #[cfg(test)]
 mod tests {

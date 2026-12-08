@@ -278,8 +278,8 @@ mod tests {
         let changed: Box<dyn std::error::Error + Send + Sync> = Box::new(queue_edit::QueueChanged { refused: true });
         assert_eq!(in_words(changed), "The queue changed in the Sonos app. The list is up to date now. Try again.");
         // the very same words from another kind of error are not taken for it
-        let lookalike: Box<dyn std::error::Error + Send + Sync> = queue_edit::CHANGED.into();
-        assert_eq!(in_words(lookalike), queue_edit::CHANGED);
+        let lookalike: Box<dyn std::error::Error + Send + Sync> = queue_edit::changed_text().into();
+        assert_eq!(in_words(lookalike), queue_edit::changed_text());
         in_language("xx", || {
             let changed: Box<dyn std::error::Error + Send + Sync> = Box::new(queue_edit::QueueChanged { refused: false });
             assert_eq!(in_words(changed), "xx: The queue changed in the Sonos app. The list is up to date now. Try again.");

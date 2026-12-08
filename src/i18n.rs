@@ -71,6 +71,23 @@ macro_rules! msg {
 }
 pub(crate) use msg;
 
+/// Items one after another with the language's separator: "a, b, c". The separator is a message, so a language can change it.
+pub fn list_comma(items: &[String]) -> String {
+    let mut items = items.iter();
+    let first = items.next().cloned().unwrap_or_default();
+    items.fold(first, |head, tail| msg!("list-comma", head = head, tail = tail.as_str()))
+}
+
+/// Items as a spoken list: "a", "a and b", "a, b and c". Both joins are messages, so a language can change them.
+pub fn list_and(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => msg!("list-and-two", first = first.as_str(), second = second.as_str()),
+        [rest @ .., last] => msg!("list-and-last", rest = list_comma(rest), last = last.as_str()),
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -193,15 +210,15 @@ pub mod tests {
     }
 
     #[test]
-    fn every_window_message_in_the_made_up_language_is_marked() {
+    fn every_message_in_the_made_up_language_is_marked() {
         let made_up = String::from_utf8(MadeUp::get("xx/sonostune.ftl").unwrap().data.to_vec()).unwrap();
         // a message is its first line and the lines that go on under it
         let mut messages: Vec<Vec<&str>> = Vec::new();
         for line in made_up.lines() {
-            if line.starts_with("window-") {
+            if !line.starts_with([' ', '#']) && line.contains(" =") {
                 messages.push(vec![line]);
             } else if line.starts_with(' ') {
-                if let Some(last) = messages.last_mut().filter(|m| m.first().is_some_and(|f| f.starts_with("window-"))) {
+                if let Some(last) = messages.last_mut().filter(|m| !m.is_empty()) {
                     last.push(line);
                 }
             } else {
@@ -210,7 +227,7 @@ pub mod tests {
             }
         }
         let messages: Vec<String> = messages.into_iter().filter(|m| !m.is_empty()).map(|m| m.join("\n")).collect();
-        assert!(messages.len() > 100, "only {} window messages found", messages.len());
+        assert!(messages.len() > 400, "only {} messages found", messages.len());
         for m in messages {
             assert!(m.contains("xx: "), "not marked in the made-up language: {m}");
         }

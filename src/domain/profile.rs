@@ -2,6 +2,7 @@
 //! else is saved by the user from the speaker's current sound.
 
 use super::setting::{Setting, Speech, Value};
+use crate::i18n::msg;
 
 pub type Sound = Vec<(Setting, Value)>;
 
@@ -31,14 +32,8 @@ pub fn built_in(name: &str) -> Option<Sound> {
 }
 
 /// What a built-in profile is for, in a few words.
-pub fn about(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "film" => "more sub and height for films",
-        "music" => "close to flat, a little sub",
-        "late" => "night sound and clearer speech, for late evenings",
-        "party" => "more sub and bass",
-        _ => return None,
-    })
+pub fn about(name: &str) -> Option<String> {
+    BUILT_IN.iter().find(|b| **b == name).map(|&key| msg!("profile-about", profile = key))
 }
 
 /// A name that is safe as a file name on every system and can't be mistaken
@@ -46,10 +41,10 @@ pub fn about(name: &str) -> Option<&'static str> {
 pub fn check_name(name: &str) -> Result<(), String> {
     let ok_chars = name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '));
     if name.trim().is_empty() || name.len() > 40 || !ok_chars || name.starts_with(' ') || name.ends_with(' ') {
-        return Err(format!("'{name}' won't work as a profile name: use up to 40 characters, which can be the letters A to Z (no accents), digits, spaces, - or _. Pick another name."));
+        return Err(msg!("profile-name-bad", name = name));
     }
     if BUILT_IN.contains(&name.to_lowercase().as_str()) {
-        return Err(format!("'{name}' is a built-in profile; pick another name"));
+        return Err(msg!("profile-name-built-in", name = name));
     }
     Ok(())
 }

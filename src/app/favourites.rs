@@ -11,6 +11,7 @@ use super::queue::{self, Mode, Replacing};
 use crate::domain::library::{Entry, How};
 use crate::domain::now::clean_text;
 use crate::domain::Media;
+use crate::i18n::msg;
 use crate::R;
 
 /// Where the speaker keeps the favourites.
@@ -78,9 +79,9 @@ pub fn start(sp: &dyn QueueSpeaker, entry: &Entry, agreed: bool) -> R<Started> {
             sp.clear_queue()?;
             // from here the old queue is gone: whatever fails, say so and what to do
             sp.add_item_to_queue(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() })
-                .map_err(|e| format!("The queue in {room} was emptied, but \"{name}\" didn't go in: {} Play it again to fill the queue.", sentence(&*e)))?;
+                .map_err(|e| msg!("favourite-queue-emptied", room = room.as_str(), title = name.as_str(), why = sentence(&*e)))?;
             sp.play_queue().map_err(|e| {
-                format!("\"{name}\" is in the queue in {room}, but it wouldn't start: {} Check the speaker is on, then play it again.", sentence(&*e))
+                msg!("favourite-wont-start", title = name.as_str(), room = room.as_str(), why = sentence(&*e))
             })?;
         }
     }

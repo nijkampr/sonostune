@@ -219,7 +219,7 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
                     Err(_) => failed.push((s, v)),
                 }
             }
-            let theirs = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.text())).collect();
+            let theirs = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
             Outcome { what: What::Auto, restored, theirs, failed: failed.iter().map(|&(s, v)| describe(s, v)).collect(), by_hand: Vec::new() }
         }
         Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
@@ -247,7 +247,7 @@ pub fn forget(player: &Player, store: &dyn Store) -> R<String> {
 }
 
 fn describe(s: Setting, v: Value) -> String {
-    s.describe(v).replacen(" -> ", " to ", 1)
+    s.set_to(v)
 }
 
 /// Which kind of run left the note.
@@ -552,7 +552,7 @@ mod tests {
             // put back, and told so
             sp.fail_reads(false);
             let Looked::Said(m) = recover(&sp, &store) else { panic!() };
-            assert!(m.starts_with("xx: Last time automatic profiles for Fake Room ended") && m.contains("xx: Put back: sub to +4"), "{m}");
+            assert!(m.starts_with("xx: Last time automatic profiles for Fake Room ended") && m.contains("xx: Put back: xx: xx: sub to +4"), "{m}");
             assert_eq!((sp.state().sub, store.note_count()), (4, 0));
             // a note too old, with a plural that Fluent makes
             store.save_note(&aged(auto_note(), STALE_AFTER + 60)).unwrap();
