@@ -1500,6 +1500,15 @@ impl MemStore {
     pub fn put_note_text(&self, room: &str, text: &str) {
         self.notes.lock().unwrap().insert(room.into(), text.into());
     }
+    /// What a phone leaves while a clock rule's profile is on: the clock file says the room holds it, and the room's note
+    /// (young) says what it changed. No lock is held, as with the phone between two looks.
+    pub fn hold_by_clock(&self, room: &str) {
+        use crate::domain::note::Job;
+        let rule = crate::domain::auto::Rule::parse_line("any 21:00-23:00 late").unwrap();
+        *self.clock.lock().unwrap() = crate::domain::clock::ClockFile { holding: Some(crate::domain::clock::Held { room: room.into(), rule, until: u64::MAX / 2 }), missed: Vec::new() };
+        let job = Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None };
+        self.save_note(&Note { room: room.into(), name: "Fake Room".into(), since: super::recover::unix_now(), job }).unwrap();
+    }
     pub fn note_count(&self) -> usize {
         self.notes.lock().unwrap().len()
     }

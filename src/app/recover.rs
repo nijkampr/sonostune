@@ -95,6 +95,19 @@ pub fn refuse_no_note(why: &str) -> String {
     msg!("recover-refuse-no-note", why = why)
 }
 
+/// Is the note of this room the profile of a clock rule that is on right now (the phone keeps it on for hours, and
+/// keeps no lock meanwhile)? A job that changes the speaker must not start then: a room has one note, so the job would
+/// have to put the rule's profile back first, and the speaker would be left without it. Says so; nothing is changed.
+/// A note older than `STALE_AFTER` is not the rule's any more: `recover_locked` deals with it.
+pub fn held_by_clock(sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+    let uuid = &sp.player().uuid;
+    store.load_clock().ok()?.holding.filter(|h| h.room == *uuid)?;
+    match store.load_note(uuid) {
+        Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) && note.age(unix_now()).is_ok_and(|a| a <= STALE_AFTER) => Some(msg!("recover-clock-holds", room = clean_text(&sp.player().room))),
+        _ => None,
+    }
+}
+
 /// Whole messages, one after the other.
 fn together(parts: impl IntoIterator<Item = String>) -> String {
     parts.into_iter().collect::<Vec<_>>().join(" ")

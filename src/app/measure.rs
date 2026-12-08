@@ -162,6 +162,10 @@ pub fn measure(
 ) -> R<Curve> {
     check_opts(o)?;
     let notes: &dyn Store = store;
+    // a clock rule's profile that is on stays on: this would have to put it back first
+    if let Some(said) = recover::held_by_clock(sp, notes) {
+        return Err(said.into());
+    }
     // a note from a run that died comes first: its speaker is put back before we look at it again
     match recover::recover_locked(sp, notes) {
         Recovery::Nothing | Recovery::Done(None) => {}
@@ -1666,6 +1670,18 @@ mod tests {
         store.put_note_text(ME, &d.note.replace(ME, "RINCON_SOMEONE_ELSE"));
         assert!(said(recover::recover_locked(&sp, &store)).contains("another room"));
         assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn a_clock_rules_profile_that_is_on_is_not_put_back_by_a_measurement() {
+        let (sp, store) = (tuned_off(60), MemStore::default());
+        sp.edit(|s| s.sub = 0);
+        store.hold_by_clock(ME);
+        let mut m = mic;
+        let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("A profile from a clock rule is on Fake Room") && e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no noise, no change");
+        assert_eq!((sp.state().sub, store.note_count()), (0, 1), "the rule's profile and its note stay");
     }
 
     #[test]

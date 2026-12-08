@@ -58,6 +58,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
+- **Nothing starts without a note to put things back.** A measurement, a fade or an announcement now stops before it changes anything when sonostune can't save the note that lets the next start put the speaker back, and says to check that the settings folder can be written to. Before, they went ahead and only said so.
+- **Restoring a backup and moving music are safer.** A restore now takes the lock of every room it writes to, stops when one of them is busy or when a measurement, a fade, an announcement or a rule has left a note there, and never sets a volume above the room's ceiling. Moving music takes both rooms' locks and stops if either is busy.
+- **Putting things back after a stop is more careful.** A volume put back from a note never goes above the room's ceiling. A fade note that is more than 6 hours old no longer pauses your music or writes a volume: it says so and leaves things as they are. A profile held for hours keeps its note fresh, so a late kill is still put back. A clock rule's profile that is on is no longer undone by starting a measurement, a blind test, a fade or an announcement: those say to wait until the rule's time is over.
+- **A soft alarm that was stopped stays stopped.** If the alarm is stopped between the moment sonostune sees it ring and the start of the climb, the climb does not start the music again.
+- **The sub helper keeps an undo step.** Picking a sub level now keeps the level from before, so `sonostune undo` brings it back. After a failed switch to the line-in, a TV input is played again so the TV sound comes back.
 - **No panic when the output is cut off.** `sonostune status | head -1` printed an error message about a broken pipe. It now ends quietly, and still puts back anything it had changed.
 - **Plurals in the tuning and curve messages.** "1 characters", "1 bytes", "1 seconds" and "1 pairs" now read as singular. The warning about a tuning with a gap lists its parts as "the ID, the coefficients or the mode".
 - **The tip about typing an address shows only when we searched and found nothing.** If you typed an address and nothing answered there, the message says that and no longer tells you to type an address.

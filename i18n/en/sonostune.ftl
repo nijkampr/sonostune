@@ -18,6 +18,9 @@ recover-no-note = Couldn't keep a note of what the speaker had ({ $why }), so if
 # { $room } is a room name. { $age } is how long ago, for example "7 hours".
 recover-fade-old = A fade on { $room } was cut short { $age } ago. That is too long ago to know what is yours now, so the music and the volume were left as they are. Check them in the Sonos app.
 
+# { $room } is a room name. Said when a clock rule has switched a profile on in the room, and a measurement, a fade, an announcement or a blind test would have to undo it.
+recover-clock-holds = A profile from a clock rule is on { $room } right now, so nothing was started and nothing was changed. Wait until the rule's time is over, then try again.
+
 # { $why } is the reason from the computer, for example "disk full".
 recover-refuse-no-note = We couldn't save the note that lets sonostune put your speaker back after a crash ({ $why }). So we didn't start, and nothing was changed. Check that the settings folder can be written to, then try again.
 

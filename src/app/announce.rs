@@ -179,6 +179,11 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
             return r;
         }
     };
+    // a clock rule's profile that is on stays on: this would have to put it back first
+    if let Some(said) = recover::held_by_clock(sp, store) {
+        r.failed.push(said);
+        return r;
+    }
     // a note from a run that died comes first: its speaker is put back before we look at it again
     match recover::recover_locked(sp, store) {
         Recovery::Nothing | Recovery::Done(None) => {}
@@ -678,6 +683,18 @@ mod tests {
         assert!(r.failed[0].contains("Couldn't share the sound") && r.failed[0].contains("try again"), "{}", r.failed[0]);
         assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.queue_log().is_empty());
         assert_eq!((sp.state().volume, store.note_count()), (20, 0));
+    }
+
+    #[test]
+    fn a_clock_rules_profile_that_is_on_is_not_put_back_by_an_announcement() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        store.hold_by_clock(&sp.player().uuid);
+        let song = song("clockrule.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("A profile from a clock rule is on") && r.failed[0].contains("nothing was changed"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.queue_log().is_empty());
+        assert_eq!((sp.state().volume, store.note_count()), (20, 1));
     }
 
     #[test]

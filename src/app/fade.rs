@@ -148,6 +148,10 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         LockOutcome::Got(l) => l,
         _ => return Err(msg!("fade-busy", room = room.as_str()).into()),
     };
+    // a clock rule's profile that is on stays on: this would have to put it back first
+    if let Some(said) = recover::held_by_clock(sp, store) {
+        return Err(said.into());
+    }
     // a note from a run that died comes first: its volume is put back before we look at it again
     match recover::recover_locked(sp, store) {
         Recovery::Nothing | Recovery::Done(None) => {}
@@ -439,6 +443,22 @@ mod tests {
             assert!(sp.volumes_written().is_empty() && sp.actions().is_empty(), "{way:?}");
             assert_eq!(sp.state().volume, 30);
         }
+    }
+
+    #[test]
+    fn a_clock_rules_profile_that_is_on_is_not_put_back_by_a_fade() {
+        let (sp, store) = room(30, true);
+        sp.edit(|s| s.sub = 0);
+        store.hold_by_clock(&sp.player().uuid);
+        let e = fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("A profile from a clock rule is on Fake Room") && e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
+        assert_eq!((sp.state().sub, sp.state().volume, store.note_count()), (0, 30, 1), "the rule's profile and its note stay");
+        // a note that is not a clock rule's (a killed fade) is still put back first, as before
+        let (sp, store) = room(30, true);
+        store.hold_by_clock("RINCON_OTHER_ROOM");
+        store.clear_note("RINCON_OTHER_ROOM").unwrap();
+        assert!(fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).is_ok());
     }
 
     #[test]

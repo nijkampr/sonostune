@@ -148,6 +148,10 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
         LockOutcome::HeldHere => return Err(msg!("blind-busy-here").into()),
         LockOutcome::HeldElsewhere => return Err(msg!("blind-busy-elsewhere", room = room.as_str()).into()),
     };
+    // a clock rule's profile that is on stays on: this would have to put it back first
+    if let Some(said) = recover::held_by_clock(sp, store) {
+        return Err(said.into());
+    }
     // a note from a run that died comes first: its setting is put back before we look at it again
     match recover::recover_locked(sp, store) {
         Recovery::Nothing | Recovery::Done(None) => {}
@@ -560,6 +564,19 @@ mod tests {
         assert!(j.heard.iter().all(|(r, _, _)| *r == 1), "nothing was played for round 2");
         assert!(sp.state().loudness);
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_clock_rules_profile_that_is_on_is_not_put_back_by_a_blind_test() {
+        let (sp, store) = (playing(), MemStore::default());
+        store.hold_by_clock(&sp.player().uuid);
+        let c = loudness();
+        let mut j = script(&sp, c, 1, 3);
+        let e = run(&sp, &store, &opts(c, 3, 1), &mut j).unwrap_err().to_string();
+        assert!(e.contains("A profile from a clock rule is on") && e.contains("nothing was changed"), "{e}");
+        assert!(sp.writes().is_empty());
+        assert!(j.started.is_none() && j.heard.is_empty());
+        assert_eq!(store.note_count(), 1);
     }
 
     #[test]
