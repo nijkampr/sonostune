@@ -2472,3 +2472,77 @@ file-too-many-headers = too many headers
 
 # { $why } is the reason from the computer.
 mic-error = microphone error: { $why }
+
+## Check my system
+
+# The report from "Check my system". It is shown to the person first and copied only when they choose. { $version } is the version of sonostune and { $system } is the kind of computer, for example macos, windows or linux.
+check-intro = This report was made by sonostune { $version } on { $system }. It leaves out account details, serial numbers, hardware ids and the last part of every network address.
+# { $count } is how many speakers were found. Keep the keys one and other.
+check-count = { $count ->
+    [one] We see one speaker.
+   *[other] We see { $count } speakers.
+  }
+check-none-seen = We see no speakers.
+# The name shown for a speaker that answered the search but would not describe itself.
+check-room-unknown = A speaker we could not read
+# { $model } is the speaker's model, for example Sonos Arc.
+check-model = Model: { $model }
+# { $software } is the speaker's software version.
+check-software = Software version: { $software }
+# { $address } is the speaker's network address with its last part hidden, for example 192.168.1.x.
+check-address = Address: { $address }
+# Put in the place of an address or an id that is left out of the report.
+check-address-hidden = (hidden)
+check-id-hidden = (hidden)
+check-control-yes = Takes commands: yes.
+check-control-upnp-off = Takes commands: no. Its UPnP setting is off, so it turns every command away. The README says what that setting is and where to switch it on.
+check-control-no = Takes commands: no. It did not answer. Check that it is on and on the same network as this computer, then run the check again.
+check-reach-yes = Can send to this computer: yes. Live updates and notices can get through.
+check-reach-no = Can send to this computer: no. A firewall on this computer may be blocking it. Allow sonostune in your firewall, then run the check again.
+check-reach-failed = Can send to this computer: we could not check. Run the check again.
+check-reach-not-checked = Can send to this computer: not checked, because it does not take commands.
+check-pair-stereo = Part of a stereo pair.
+check-pair-sub = Has a sub.
+check-pair-surrounds = Has surround speakers.
+# { $rooms } is the names of the other rooms in the same group, for example "Kitchen and Den".
+check-pair-group = Plays together with { $rooms }.
+check-file-server = Playing a file from this computer was not tried, because that makes a sound on the speaker. To try it, play a file with sonostune when you are ready for the noise.
+check-tried-heading = What we tried:
+check-tried-search = We asked every device on the network which ones are Sonos speakers, and listened for 3 seconds.
+# { $count } is how many network connections of this computer we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
+check-tried-sources = { $count ->
+    [one] We asked from { $count } network connection on this computer: { $sources }.
+   *[other] We asked from { $count } network connections on this computer: { $sources }.
+  }
+check-tried-sources-unknown = We could not read the list of network connections on this computer, so we asked from the ones the system picked.
+check-tried-failed = The search could not start on this computer. Check that sonostune is allowed to use the network, then run the check again.
+check-tried-nothing-answered = No Sonos speaker answered.
+# { $count } is how many Sonos speakers answered the search but could not be used. Keep the keys one and other.
+check-tried-answered = { $count ->
+    [one] One Sonos speaker answered, but we could not use it.
+   *[other] { $count } Sonos speakers answered, but we could not use them.
+  }
+check-vpn = A VPN may be on. A VPN keeps this computer apart from the speakers. Turn it off and run the check again.
+check-hints-heading = What to check:
+# The five hints that follow are list items. The part { "  * " } is a bullet with two spaces before it: keep it at the start.
+check-hint-on = { "  * " }Is the speaker plugged in and on?
+check-hint-network = { "  * " }Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
+check-hint-mac = { "  * " }On a Mac, does sonostune have permission to look around your network? This is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
+check-hint-firewall = { "  * " }Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
+check-hint-address = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System.
+
+# The title of the window page that shows the report.
+window-check-title = Check my system
+window-check-working = Looking at your speakers. This takes a few seconds.
+window-check-hint = This is what would be copied. Nothing leaves this computer until you choose Copy report.
+window-check-copy = Copy report
+window-check-copied = Copied. Paste it where you are asking for help.
+window-check-back = Back
+window-check-open = Check my system
+window-check-open-tip = See what sonostune can find, and copy a report to ask for help.
+# Shown when the check could not finish, for example because its thread stopped.
+window-check-failed = The check did not finish. Close it and try again.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-check-tip = Not sure what is wrong? Run { $command } to see what we tried. It makes a report you can copy, with no account details or full addresses in it.
+cli-check-working = Looking at your speakers. This takes a few seconds.

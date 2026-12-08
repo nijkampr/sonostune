@@ -11,9 +11,11 @@ pub mod mediaserver;
 pub mod now;
 pub mod queue;
 pub mod speaker;
+pub mod survey;
 pub mod xml;
 
 pub use discovery::UpnpNetwork;
 pub use events::UpnpEvents;
 pub use mediaserver::UpnpServers;
 pub use speaker::{leading, UpnpSpeaker};
+pub use survey::UpnpSurvey;

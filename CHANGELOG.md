@@ -6,6 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
+- **Check my system, and copy a report.** `sonostune check` (and **Check my system** in the window, on the problem page and in the room list) lists every speaker we can see: room, model, software version, how it is set up, whether it takes commands, whether its UPnP setting is off and whether it can reach your computer. When nothing is found it says what we tried and what to check next. The window shows the report first and copies it only when you click **Copy report**. It leaves out tokens, notices, serial numbers and hardware ids, and hides the last part of every network address. It only reads: nothing changes and nothing plays. `--json` gives the same report. The "no speaker found" message now points to it.
 - **A clear message when the speaker's UPnP switch is off.** If the Sonos app has UPnP switched off (Account > Privacy & Security > UPnP), the speaker still shows up but turns away every command. Before, that ended as "GetVolume failed (HTTP 403)". Now the window and the command line say the speaker was found, that its UPnP setting is off, where to switch it on, and that Sonos advises leaving it off for security. Scripts get a new error code, `upnp_off`. The README has a section on what the switch is and what you give up.
 
 ### Better

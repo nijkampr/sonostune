@@ -43,6 +43,8 @@ sudo apt install libasound2 libgtk-3-0 libxkbcommon0
 
 ### Checking your download
 
+**Why the downloads are safe to run.** Every file on a release page is built by GitHub from the released code, not on someone's computer. GitHub signs a proof of that for each file, and the release lists a fingerprint for each one. The two checks below let you confirm that what you downloaded is that file, whole and untouched. The Mac app is only signed ad hoc, which is why the first start asks you to confirm it.
+
 From 0.2.0 on, every release has a `SHA256SUMS.txt` next to the files. It lists a fingerprint for each download, so you can check that yours arrived whole. Each file also comes with a signed proof that GitHub built it from the released code. This check needs the [GitHub command line](https://cli.github.com) (`gh`), installed and signed in (run `gh auth login` once). Use your own file's name in this command:
 
 `gh attestation verify sonostune-linux-x86_64.tar.gz --repo nijkampr/sonostune`
@@ -103,8 +105,26 @@ If nothing is found, check these:
 
 **What to do.** Switch UPnP on in the Sonos app, use sonostune, and switch it off again afterwards if you prefer. That choice is yours. sonostune never changes the switch, and can't: it has no way in while it is off.
 
+### Check my system, and copy a report
+
+Not sure what is wrong? Run `sonostune check`, or choose **Check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
+
+- the room name, model and software version
+- how it is set up: a stereo pair, a sub, surround speakers, the rooms it plays together with (only what applies is shown)
+- whether it takes commands, and whether its UPnP setting is off
+- whether it can reach this computer. We ask the speaker to send us one notice, wait a few seconds and say goodbye. That is how live updates work too, so a firewall on this computer shows up here.
+
+When nothing is found, the report says what we tried: how many network connections we searched from, whether a VPN may be on, and what to check next.
+
+**Nothing changes and nothing plays.** The check only reads. It does not try playing a file from this computer, because that makes a sound on the speaker. The report says so.
+
+**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address or an id is hidden too. In the window the report is shown first, and it is copied only when you click **Copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
+
+`sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](#for-scripts-and-home-automation)).
+
 ### If sonostune can't find your speaker
 
+- Run [`sonostune check`](#check-my-system-and-copy-a-report). It shows what we tried and what to look at next.
 - Check the speaker is on, and that this computer is on the same Wi-Fi or cable network. A guest network or a VPN keeps them apart.
 - On a Mac, check the privacy permission: System Settings > Privacy & Security > Local Network must allow sonostune (or the terminal app you started it from).
 - Check your firewall. On Windows, choose **Allow** when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
@@ -133,6 +153,7 @@ sonostune status              everything at once
 sonostune rooms               the rooms we can see, pinned ones first
 sonostune pin Kitchen         put a room at the top of the list (unpin takes it off)
 sonostune use Kitchen         control this room from now on (a name or an address)
+sonostune check               what we can see on your network, as a report you can copy
 sonostune --room Kitchen ...  one command for another room
 
 sonostune volume 20           0 to 100
@@ -549,6 +570,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 
 | Command | What you get |
 | --- | --- |
+| `check` | `sonostune`, `system`, `speakers` (`room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) and `text` (the same report as plain text) |
 | `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
 | `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `transport`, `now_playing` |
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message` |

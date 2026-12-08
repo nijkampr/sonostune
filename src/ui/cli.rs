@@ -99,6 +99,8 @@ enum Cmd {
     Unpin { room: String },
     /// Show where sonostune keeps its settings, profiles and measurements
     Paths,
+    /// Check what sonostune can see on your network, and make a report you can copy to ask for help. Changes nothing and makes no sound
+    Check,
     /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
     Watch {
         /// Seconds between checks
@@ -456,6 +458,11 @@ pub fn main() {
     }
 }
 
+/// Look at the speakers and report. Reads only: nothing changes and nothing plays.
+fn run_check() -> crate::domain::check::Report {
+    crate::app::check::check(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT)
+}
+
 /// What a failed command says on screen: the message, and a way to name the speaker when none was found.
 /// A speaker that was found with its UPnP switch off is the opposite of "none found", so it gets no address tip.
 fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String {
@@ -463,6 +470,10 @@ fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String 
     // only when we searched and found nothing: not for an address the person typed that nobody answered at
     if e.downcast_ref::<crate::app::coded::Searched>().is_some() {
         s += &format!("\n\n{}", msg!("cli-address-tip", command = "sonostune use 192.168.1.20"));
+    }
+    // nothing answered: the check shows what we tried (it is not for a speaker that was found with UPnP off)
+    if code_of(e) == Code::NoSpeaker {
+        s += &format!("\n\n{}", msg!("cli-check-tip", command = "sonostune check"));
     }
     s
 }
@@ -585,6 +596,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Connected::Ready(p) => println!("{}", msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
+        Cmd::Check => {
+            // on stderr, so `sonostune check > report.txt` holds only the report
+            eprintln!("{}", msg!("cli-check-working"));
+            println!("{}", run_check().text());
+        }
         Cmd::Paths => {
             match (store.dir(), store.curves_dir(), store.tuning_dir()) {
                 (Some(dir), Some(curves), Some(tuning)) => {
@@ -913,6 +929,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let (listed, _) = rooms::list(&store, found);
             json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
         }
+        Cmd::Check => json::check(&run_check()),
         Cmd::Pin { room } => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
         Cmd::Unpin { room } => json::ok(&rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
@@ -2099,7 +2116,7 @@ mod tests {
     #[test]
     fn every_command_is_answered_in_json_or_refused_by_name() {
         let answered: &[&[&str]] = &[
-            &["rooms"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
+            &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
             &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
@@ -2182,6 +2199,22 @@ mod tests {
         assert!(store.remembered().is_none(), "nothing is remembered about a speaker we can't use");
         // and the plain "none found" still has its tip
         assert!(failure_lines(&*not_found()).contains("To use an address"));
+    }
+
+    #[test]
+    fn nothing_found_points_to_the_check_and_a_speaker_with_upnp_off_does_not() {
+        use crate::app::fakes::FakeNet;
+        let store = crate::app::fakes::MemStore::default();
+        let searched = connect(&FakeNet::new(vec![]), &store, None).unwrap_err();
+        let typed = connect(&FakeNet::new(vec![]), &store, Some("192.0.2.99")).unwrap_err();
+        for e in [searched, typed] {
+            let said = failure_lines(&*e);
+            assert!(said.contains("Run sonostune check to see what we tried"), "{said}");
+            assert!(!said.contains(['\u{2014}', '\u{2013}']));
+        }
+        let p = crate::domain::Player::new("192.0.2.49", "RINCON_FAKE", "Living Room");
+        let off = connect(&FakeNet::with_upnp_off(vec![p]), &store, None).unwrap_err();
+        assert!(!failure_lines(&*off).contains("sonostune check"), "found, so not a search that found nothing");
     }
 
     #[test]

@@ -3079,3 +3079,107 @@ fn serve_for_the_emulator() {
     }
     println!("fake speaker: time is up, stopping");
 }
+
+/// "Check my system" against the fake speaker, with the real adapter. The search itself is never run here: it would send
+/// out a broadcast on whatever network this computer is on, so the survey is the real one except for where it looks.
+mod system_check {
+    use super::*;
+    use sonostune::adapters::upnp::UpnpSurvey;
+    use sonostune::app::check::check;
+    use sonostune::app::coded::{code_of, Code};
+    use sonostune::app::ports::{Described, Searched, Survey};
+    use sonostune::app::upnp_off::is_off;
+    use sonostune::domain::check::{Control, Pairing, Reach};
+
+    /// The real survey, told where to look instead of searching.
+    struct At(String);
+
+    impl Survey for At {
+        fn search(&self) -> Searched {
+            Searched { addresses: vec![self.0.clone()], sources: vec!["127.0.0.1".into()], sources_known: true, ..Searched::default() }
+        }
+        fn describe(&self, address: &str) -> sonostune::R<Described> {
+            UpnpSurvey.describe(address)
+        }
+        fn pairing(&self, address: &str, unit: &str) -> sonostune::R<Pairing> {
+            UpnpSurvey.pairing(address, unit)
+        }
+    }
+
+    fn events(address: &str) -> Box<dyn Events> {
+        Box::new(UpnpEvents::new(address))
+    }
+
+    #[test]
+    fn it_reads_the_description_and_how_the_room_is_set_up() {
+        let f = Fake::start();
+        let d = UpnpSurvey.describe(&f.addr).unwrap();
+        assert_eq!((d.room.as_str(), d.model.as_str(), d.software.as_str(), d.unit.as_str()), ("Fake Room", "Made Up Bar", "99.9-12345", "RINCON_FAKE01400"));
+        // the fake's room has a sub and two surrounds
+        let p = UpnpSurvey.pairing(&f.addr, &d.unit).unwrap();
+        assert_eq!(p, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: true, group: vec![] });
+        assert!(UpnpSurvey.pairing(&f.addr, "RINCON_SUB").unwrap().satellite, "the sub is part of the room");
+        assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn a_notice_that_arrives_means_the_speaker_can_reach_us_and_the_subscription_is_let_go() {
+        let f = Fake::start();
+        let report = thread::scope(|s| {
+            s.spawn(|| {
+                while f.live_subs() == 0 {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                f.notify();
+            });
+            check(&At(f.addr.clone()), &events, Duration::from_secs(10))
+        });
+        assert_eq!(report.speakers.len(), 1);
+        let s = &report.speakers[0];
+        assert_eq!((s.control, s.reach), (Control::Answers, Reach::Yes));
+        assert!(s.pairing.sub && s.pairing.surrounds);
+        assert_eq!(f.subs("SUBSCRIBE").len(), 1, "one subscription, for the track and the source");
+        assert_eq!(f.subs("UNSUBSCRIBE").len(), 1, "and it is let go of");
+        assert_eq!(f.live_subs(), 0);
+        let text = report.text();
+        assert!(text.contains("127.0.0.x") && text.contains("Made Up Bar") && text.contains("Has a sub."), "{text}");
+        let port = f.addr.rsplit(':').next().unwrap();
+        assert!(!text.contains(&f.addr) && !text.contains(&format!(":{port}")) && !text.contains("RINCON"), "{text}");
+        assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn no_notice_is_said_to_be_a_firewall_and_the_subscription_is_still_let_go() {
+        let f = Fake::start();
+        let report = check(&At(f.addr.clone()), &events, Duration::from_millis(400));
+        assert_eq!(report.speakers[0].reach, Reach::No);
+        assert!(report.text().contains("A firewall on this computer may be blocking it"));
+        assert_eq!(f.subs("UNSUBSCRIBE").len(), 1);
+    }
+
+    #[test]
+    fn a_speaker_with_upnp_off_describes_itself_says_so_and_is_never_asked_to_subscribe() {
+        let f = Fake::start();
+        f.upnp_off();
+        let d = UpnpSurvey.describe(&f.addr).unwrap();
+        assert_eq!(d.room, "Fake Room", "the description still answers");
+        let e = UpnpSurvey.pairing(&f.addr, &d.unit).unwrap_err();
+        assert!(is_off(&*e) && code_of(&*e) == Code::UpnpOff, "{e}");
+        let report = check(&At(f.addr.clone()), &events, Duration::from_secs(1));
+        let s = &report.speakers[0];
+        assert_eq!((s.control, s.reach), (Control::UpnpOff, Reach::NotChecked));
+        assert!(f.subs("SUBSCRIBE").is_empty(), "a 403 would read as a firewall problem");
+        assert!(report.text().contains("Takes commands: no. Its UPnP setting is off"));
+    }
+
+    #[test]
+    fn an_address_nobody_answers_at_is_listed_with_what_to_do() {
+        // a port that was free a moment ago and has nothing on it now
+        let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let nowhere = unused.local_addr().unwrap().to_string();
+        drop(unused);
+        let report = check(&At(nowhere), &events, Duration::from_secs(1));
+        assert_eq!(report.speakers[0].control, Control::NoAnswer);
+        assert!(report.text().contains("Takes commands: no. It did not answer."));
+    }
+}
