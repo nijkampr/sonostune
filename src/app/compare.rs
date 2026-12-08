@@ -35,6 +35,10 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
             }
         }
     };
+    // the maths compares "Trueplay on" with "Trueplay off": for another setting the labels and the corrections would be wrong
+    if let Some(other) = [&before, &after].into_iter().find(|c| !c.change.is_trueplay()) {
+        return Err(msg!("compare-only-trueplay", name = other.change.setting.name(), command = "sonostune measure --show last").into());
+    }
     Ok(Compared { skipped, ..compare_curves(before, after, which) })
 }
 
@@ -65,8 +69,22 @@ mod tests {
             mic: "Fake Mic".into(),
             mic_sr: 48_000,
             when,
+            change: crate::domain::Change::trueplay(),
             file: None,
         }
+    }
+
+    #[test]
+    fn a_measurement_of_another_setting_is_not_compared_with_a_trueplay_one() {
+        let store = MemStore::default();
+        store.save_curve(&curve(1, 0.0)).unwrap();
+        let other = Curve { change: crate::domain::Change::levels(crate::domain::Setting::Sub, 0, 4).unwrap(), ..curve(2, 0.0) };
+        store.save_curve(&other).unwrap();
+        let e = compare_saved(&store, None, Which::TrueplayOn).err().expect("refused").to_string();
+        assert!(e.contains("only works on Trueplay") && e.contains("sub") && e.contains("measure --show last"), "{e}");
+        store.save_curve(&curve(3, 0.0)).unwrap();
+        store.save_curve(&curve(4, 0.0)).unwrap();
+        assert!(compare_saved(&store, None, Which::TrueplayOn).is_ok(), "the newest two are Trueplay again");
     }
 
     #[test]

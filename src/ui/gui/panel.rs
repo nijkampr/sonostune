@@ -2116,7 +2116,7 @@ mod tests {
         for (m, st, p, c) in [(true, true, true, true), (false, false, true, true), (true, false, false, false)] {
             assert_eq!(close_plan(m, st, p, c, true), Close::Now, "the person chose to close anyway");
         }
-        assert!(check_by_hand(true).contains("Trueplay") && check_by_hand(false).contains("bass"));
+        assert!(check_by_hand(true).contains("the sound settings") && check_by_hand(false).contains("bass"));
     }
 
     #[test]
@@ -2224,10 +2224,10 @@ mod tests {
             for text in [msg!("window-volume-down"), msg!("window-volume-up"), msg!("window-keys-limit"), msg!("window-keys-limit-tip"), msg!("window-keys-at-limit", limit = 40)] {
                 assert!(text.starts_with("xx: "), "not from the language file: {text}");
             }
-            assert_eq!(check_by_hand(true), "xx: Check the volume, Trueplay and what was playing in the Sonos app.");
+            assert_eq!(check_by_hand(true), "xx: Check the volume, the sound settings and what was playing in the Sonos app.");
             assert_eq!(check_by_hand(false), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
             assert_eq!(closing(), "xx: Putting the sound back, then this window closes. It can take a few seconds.");
-            assert_eq!(msg!("window-quit-question", check = check_by_hand(true)), "xx: Close anyway? xx: Check the volume, Trueplay and what was playing in the Sonos app.");
+            assert_eq!(msg!("window-quit-question", check = check_by_hand(true)), "xx: Close anyway? xx: Check the volume, the sound settings and what was playing in the Sonos app.");
             for (s, word) in [(Setting::Sub, "sub"), (Setting::Bass, "bass"), (Setting::Treble, "treble"), (Setting::Surround, "surround"), (Setting::Height, "height")] {
                 assert_eq!(setting_label(s), format!("xx: {word}"));
             }

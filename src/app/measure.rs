@@ -1,5 +1,5 @@
 //! Measuring the room as a use case: get the speaker ready, play pink noise,
-//! switch Trueplay on and off underneath it, and always put everything back,
+//! switch a setting (Trueplay unless another is named) between two values underneath it, and always put everything back,
 //! including after a failure halfway.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,9 +15,10 @@ use crate::domain::measurement::{
     Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS, WAV_SR,
 };
 use crate::domain::note::{Job, Layout, Measure, Note};
+use crate::domain::Change;
 use crate::domain::now::clean_text;
 use crate::domain::player::source_label;
-use crate::domain::{Family, Setting, State, Trueplay, Value};
+use crate::domain::{Family, Setting, State, Value};
 use crate::i18n::{list_and, msg};
 use crate::R;
 
@@ -80,6 +81,9 @@ fn check_opts(o: &Opts) -> Result<(), String> {
     if !(0.0..=MAX_SECS).contains(&o.settle) || !(0.0..=MAX_SECS).contains(&o.lead) {
         return Err(msg!("measure-bad-waits", max = format!("{MAX_SECS:.0}")));
     }
+    if let Some(why) = o.change.problem() {
+        return Err(why);
+    }
     Ok(())
 }
 
@@ -101,14 +105,15 @@ fn grouped_why(room: &str, mates: &[String]) -> String {
 /// Don't play noise over something someone is listening to, or measure
 /// something that isn't there. `room` is the name of the room being measured. A grouped room
 /// is only measured when the person said `ungroup`: the noise would play in rooms nobody chose.
-pub fn preflight(st: &State, room: &str, force: bool, ungroup: bool) -> Result<(), Blocked> {
+pub fn preflight(st: &State, room: &str, force: bool, ungroup: bool, change: &Change) -> Result<(), Blocked> {
     let hard = |why: &str| Err(Blocked { why: why.into(), can_force: false, can_ungroup: false });
     // not even --force gets past this
     if !st.grouped_with.is_empty() && !ungroup {
         return Err(Blocked { why: grouped_why(room, &st.grouped_with), can_force: false, can_ungroup: true });
     }
-    if st.trueplay == Trueplay::NotTuned {
-        return hard(&crate::domain::setting::not_tuned());
+    // a room never tuned has no Trueplay to switch; it can still measure anything else
+    if let Some(why) = change.refuse(st) {
+        return hard(&why);
     }
     if st.mute {
         return hard(&msg!("measure-muted"));
@@ -152,7 +157,10 @@ pub fn measure(
     }
     let before = sp.read()?;
     let room = &sp.player().room;
-    preflight(&before, room, o.force, o.ungroup).map_err(|b| b.why)?;
+    preflight(&before, room, o.force, o.ungroup, &o.change).map_err(|b| b.why)?;
+    // the preflight has seen that the speaker has it; reading it is what we put back
+    let setting = o.change.setting;
+    let was = before.value(setting).ok_or_else(|| msg!("measure-cant-read-setting", name = setting.name()))?;
     // the state above can be 30 seconds old, so ask again before any noise
     let layout = match sp.grouped_with() {
         Ok(mates) if mates.is_empty() => None,
@@ -176,7 +184,8 @@ pub fn measure(
         job: Job::Measure(Box::new(Measure {
             volume: before.volume,
             set_volume: measurement_volume(o.vol, before.volume),
-            trueplay: before.trueplay == Trueplay::On,
+            change: o.change,
+            was,
             media: None,
             fallback: fallback.clone(),
             ours: ours.clone(),
@@ -225,7 +234,7 @@ pub fn measure(
     // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
     let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
-    let _ = retry(|| sp.write(Setting::Trueplay, Value::On(before.trueplay == Trueplay::On)));
+    let _ = retry(|| sp.write(setting, was));
     let target = restore_target(prev, ours.as_deref(), fallback);
     let set = retry(|| sp.set_media(&target));
     if set.is_ok() && needs_play(&target.uri) {
@@ -250,8 +259,8 @@ pub fn measure(
         label.clone()
     };
     let after = sp.read().ok();
-    // `what` is the key of the measure-item messages: trueplay or volume
-    let mut check = |what: &str, want: String, got: Option<String>, differs: &dyn Fn(&str, &str) -> String| match got {
+    // `what` is the name of the setting, for the measure-item messages
+    let mut check = |what: String, want: String, got: Option<String>, differs: &dyn Fn(&str, &str) -> String| match got {
         Some(g) if g == want => msg!("measure-item-ok", what = what, value = want),
         Some(g) => {
             problems.push(differs(&g, &want));
@@ -259,17 +268,18 @@ pub fn measure(
         }
         None => msg!("measure-item-unverified", what = what),
     };
-    let tp = check("trueplay", before.trueplay.word().into(), after.as_ref().map(|a| a.trueplay.word().into()), &|got, want| msg!("measure-trueplay-differs", got = got, want = want));
-    let vol = check("volume", before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()), &|got, want| msg!("measure-volume-differs", got = got, want = want));
+    let shown = |s: Setting, v: Value| s.shown(v);
+    let tp = check(setting.name(), shown(setting, was), after.as_ref().and_then(|a| a.value(setting)).map(|v| shown(setting, v)), &|got, want| msg!("measure-setting-differs", name = setting.name(), got = got, want = want));
+    let vol = check(Setting::Volume.name(), before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()), &|got, want| msg!("measure-volume-differs", got = got, want = want));
     if after.is_none() {
-        problems.push(msg!("measure-cant-read-after"));
+        problems.push(msg!("measure-cant-read-after", name = setting.name()));
     }
     // the group last: joining takes on what the other room plays, so nothing after it may touch this room
     let group = layout.as_ref().map(|l| put_group_back(sp, l));
     match &group {
-        None => log(&msg!("measure-put-back", trueplay = tp, volume = vol, source = source)),
-        Some(Ok(said)) => log(&msg!("measure-put-back-group", trueplay = tp, volume = vol, source = source, group = said.as_str())),
-        Some(Err(_)) => log(&msg!("measure-put-back-group", trueplay = tp, volume = vol, source = source, group = msg!("measure-group-not-restored"))),
+        None => log(&msg!("measure-put-back", setting = tp, volume = vol, source = source)),
+        Some(Ok(said)) => log(&msg!("measure-put-back-group", setting = tp, volume = vol, source = source, group = said.as_str())),
+        Some(Err(_)) => log(&msg!("measure-put-back-group", setting = tp, volume = vol, source = source, group = msg!("measure-group-not-restored"))),
     }
 
     let by_hand = match group {
@@ -364,7 +374,8 @@ fn run(
 
     let vol = measurement_volume(o.vol, before.volume);
     sp.write(Setting::Volume, Value::Level(vol))?;
-    sp.write(Setting::Trueplay, Value::On(true))?;
+    let change = o.change;
+    sp.write(change.setting, change.second)?;
     // generous slack: the speaker may take a while to start and buffer
     let total = noise_seconds(o) + 15.0;
     let wav = wav_bytes(&pink((total * WAV_SR as f64) as usize, WAV_SR), WAV_SR);
@@ -379,11 +390,11 @@ fn run(
     for i in 0..o.pairs {
         for setting in [true, false] {
             stopped()?;
-            sp.write(Setting::Trueplay, Value::On(setting))?;
-            let (n, state) = (i * 2 + if setting { 1 } else { 2 }, if setting { "is-on" } else { "is-off" });
+            sp.write(change.setting, change.at(setting))?;
+            let (n, state) = (i * 2 + if setting { 1 } else { 2 }, change.shown(change.at(setting)));
             let total = o.pairs * 2;
             // said before listening, so the line always matches what the speaker is doing now
-            log(&msg!("measure-log-pass", n = n.to_string(), total = total.to_string(), state = state));
+            log(&msg!("measure-log-pass", n = n.to_string(), total = total.to_string(), name = change.setting.name(), state = state.as_str()));
             nap(o.settle, cancel);
             stopped()?;
             let seg = mic.capture_or_stop(o.secs, cancel);
@@ -392,7 +403,7 @@ fn run(
             if short || rms_db(&seg) < rms_db(&floor) + 3.0 {
                 return Err(too_quiet().into());
             }
-            log(&msg!("measure-log-heard", n = n.to_string(), total = total.to_string(), state = state, db = format!("{:.1}", rms_db(&seg))));
+            log(&msg!("measure-log-heard", n = n.to_string(), total = total.to_string(), name = change.setting.name(), state = state.as_str(), db = format!("{:.1}", rms_db(&seg))));
             if setting {
                 on.push(seg)
             } else {
@@ -415,6 +426,7 @@ fn run(
         mic: mic.name().to_string(),
         mic_sr: mic.rate(),
         when,
+        change,
         file: None,
     })
 }
@@ -435,7 +447,7 @@ mod tests {
     use super::*;
     use crate::app::fakes::{FakeHost, FakeMic, FakeSpeaker, MemStore};
     use crate::app::ports::Speaker;
-    use crate::domain::{AudioFormat, Capabilities};
+    use crate::domain::{AudioFormat, Capabilities, Trueplay};
 
     fn quick() -> Opts {
         Opts { secs: 3.0, pairs: 2, settle: 0.0, lead: 0.0, ..Opts::default() }
@@ -552,18 +564,18 @@ mod tests {
     fn preflight_refuses_what_it_should() {
         let ok = State { trueplay: Trueplay::On, ..Default::default() };
         let room = "Living Room";
-        assert!(preflight(&ok, room, false, false).is_ok());
+        assert!(preflight(&ok, room, false, false, &Change::trueplay()).is_ok());
         let untuned = State { trueplay: Trueplay::NotTuned, ..ok.clone() };
-        assert!(!preflight(&untuned, room, true, false).unwrap_err().can_force, "--force can't measure what isn't there");
+        assert!(!preflight(&untuned, room, true, false, &Change::trueplay()).unwrap_err().can_force, "--force can't measure what isn't there");
         let muted = State { mute: true, ..ok.clone() };
-        assert!(preflight(&muted, room, true, false).unwrap_err().why.contains("muted"));
+        assert!(preflight(&muted, room, true, false, &Change::trueplay()).unwrap_err().why.contains("muted"));
         let tv_on = State { format: AudioFormat(59), ..ok.clone() };
-        assert!(preflight(&tv_on, room, false, false).unwrap_err().can_force);
-        assert!(preflight(&tv_on, room, true, false).is_ok());
+        assert!(preflight(&tv_on, room, false, false, &Change::trueplay()).unwrap_err().can_force);
+        assert!(preflight(&tv_on, room, true, false, &Change::trueplay()).is_ok());
         let music = State { transport: "PLAYING".into(), now: "Some Artist · Some Song".into(), ..ok.clone() };
-        assert!(preflight(&music, room, false, false).unwrap_err().why.contains("Some Song"));
+        assert!(preflight(&music, room, false, false, &Change::trueplay()).unwrap_err().why.contains("Some Song"));
         let tv_idle = State { transport: "PLAYING".into(), now: "TV".into(), now_is_tv: true, ..ok };
-        assert!(preflight(&tv_idle, room, false, false).is_ok());
+        assert!(preflight(&tv_idle, room, false, false, &Change::trueplay()).is_ok());
     }
 
     fn names(n: &[&str]) -> Vec<String> {
@@ -575,13 +587,13 @@ mod tests {
         let room = "Living Room";
         let grouped = |n: &[&str]| State { trueplay: Trueplay::On, grouped_with: names(n), ..Default::default() };
         for force in [false, true] {
-            let b = preflight(&grouped(&["Kitchen"]), room, force, false).unwrap_err();
+            let b = preflight(&grouped(&["Kitchen"]), room, force, false, &Change::trueplay()).unwrap_err();
             assert!(!b.can_force, "--force can't play noise in other people's rooms");
             assert_eq!(b.why, "Living Room is grouped with Kitchen. Add --ungroup to take it out of the group for the measurement and put it back after, or run sonostune ungroup first. Then try again.");
         }
-        assert!(preflight(&grouped(&["Kitchen", "Office"]), room, false, false).unwrap_err().why.contains("grouped with Kitchen and Office."));
-        assert!(preflight(&grouped(&["Kitchen", "Office", "Den"]), room, false, false).unwrap_err().why.contains("grouped with Kitchen, Office and Den."));
-        assert!(preflight(&grouped(&[]), room, false, false).is_ok());
+        assert!(preflight(&grouped(&["Kitchen", "Office"]), room, false, false, &Change::trueplay()).unwrap_err().why.contains("grouped with Kitchen and Office."));
+        assert!(preflight(&grouped(&["Kitchen", "Office", "Den"]), room, false, false, &Change::trueplay()).unwrap_err().why.contains("grouped with Kitchen, Office and Den."));
+        assert!(preflight(&grouped(&[]), room, false, false, &Change::trueplay()).is_ok());
     }
 
     /// Refused, and the speaker never heard from us: nothing written, nothing played.
@@ -906,14 +918,14 @@ mod tests {
     #[test]
     fn saying_ungroup_lifts_only_the_group_refusal() {
         let grouped = State { trueplay: Trueplay::On, grouped_with: names(&["Kitchen"]), ..Default::default() };
-        let b = preflight(&grouped, "Living Room", true, false).unwrap_err();
+        let b = preflight(&grouped, "Living Room", true, false, &Change::trueplay()).unwrap_err();
         assert!(b.can_ungroup && !b.can_force);
         assert!(b.why.contains("--ungroup"), "{}", b.why);
-        assert!(preflight(&grouped, "Living Room", false, true).is_ok());
+        assert!(preflight(&grouped, "Living Room", false, true, &Change::trueplay()).is_ok());
         let muted = State { mute: true, ..grouped.clone() };
-        assert!(preflight(&muted, "Living Room", true, true).unwrap_err().why.contains("muted"));
+        assert!(preflight(&muted, "Living Room", true, true, &Change::trueplay()).unwrap_err().why.contains("muted"));
         let untuned = State { trueplay: Trueplay::NotTuned, ..grouped };
-        assert!(!preflight(&untuned, "Living Room", true, true).unwrap_err().can_ungroup);
+        assert!(!preflight(&untuned, "Living Room", true, true, &Change::trueplay()).unwrap_err().can_ungroup);
     }
 
     #[test]
@@ -991,7 +1003,7 @@ mod tests {
         // pass 2 is Trueplay on, so the speaker is left on when it was off
         let (r, _) = run_breaking(&sp, "pass 1/", &quick(), &|| sp.fail_writes_of(Setting::Trueplay));
         let said = r.unwrap_err().to_string();
-        assert!(said.contains("Trueplay is "), "{said}");
+        assert!(said.contains("The trueplay setting is "), "{said}");
         assert!(said.contains("Set it back to off."), "{said}");
     }
 
@@ -1164,6 +1176,7 @@ mod tests {
         base.edit(|s| {
             s.volume = d.state.volume;
             s.trueplay = d.state.trueplay;
+            (s.loudness, s.night, s.sub, s.surround, s.height, s.bass, s.treble) = (d.state.loudness, d.state.night, d.state.sub, d.state.surround, d.state.height, d.state.bass, d.state.treble);
         });
         base.set_media(&d.media).unwrap();
         let store = MemStore::default();
@@ -1217,7 +1230,7 @@ mod tests {
         let (dead, store) = left_behind(&d, FakeSpeaker::new());
         assert_ne!(dead.media().unwrap().uri, dead.player().tv_uri(), "still on the noise");
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("Last time the measurement of Fake Room ended") && m.contains("volume 60") && m.contains("Trueplay off"), "{m}");
+        assert!(m.contains("Last time the measurement of Fake Room ended") && m.contains("volume 60") && m.contains("trueplay off"), "{m}");
         let st = dead.state();
         assert_eq!((st.volume, st.trueplay), (60, Trueplay::Off));
         assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri(), "back on the TV input");
@@ -1232,7 +1245,7 @@ mod tests {
         // the volume was put back, then the process ended: Trueplay and the source were not
         dead.edit(|s| s.volume = 60);
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(!m.contains("volume") && m.contains("Trueplay off") && m.contains("the source"), "{m}");
+        assert!(!m.contains("volume") && m.contains("trueplay off") && m.contains("the source"), "{m}");
         assert_eq!((dead.state().volume, dead.state().trueplay), (60, Trueplay::Off));
         assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
         assert_eq!(store.note_count(), 0);
@@ -1264,7 +1277,7 @@ mod tests {
         });
         dead.set_media(&crate::domain::Media { uri: "x-sonos-spotify:track".into(), meta: String::new() }).unwrap();
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("Left alone") && m.contains("the volume is 55") && m.contains("Trueplay is on"), "{m}");
+        assert!(m.contains("Left alone") && m.contains("the volume is 55") && m.contains("trueplay is on"), "{m}");
         assert!(!m.contains("Put back"), "{m}");
         assert!(dead.writes().is_empty(), "nothing was written");
         assert_eq!(dead.media().unwrap().uri, "x-sonos-spotify:track");
@@ -1277,7 +1290,7 @@ mod tests {
         let (dead, store) = left_behind(&d, FakeSpeaker::new());
         dead.edit(|s| s.volume = 55);
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("the volume is 55") && m.contains("Trueplay off") && m.contains("the source"), "still on our noise: {m}");
+        assert!(m.contains("the volume is 55") && m.contains("trueplay off") && m.contains("the source"), "still on our noise: {m}");
         assert_eq!(dead.state().volume, 55);
         assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
     }
@@ -1475,4 +1488,233 @@ mod tests {
         assert!(dead.changes() == ["leave"], "none of the members joined, not even Kitchen: {:?}", dead.changes());
     }
 
+    // ---- measuring a setting other than Trueplay
+
+    fn loudness() -> Change {
+        Change::parse(Setting::Loudness, None).unwrap()
+    }
+
+    fn sub_0_to_4() -> Change {
+        Change::parse(Setting::Sub, Some("0,4")).unwrap()
+    }
+
+    /// A speaker that is not tuned (so Trueplay can't be switched), with loudness off and the sub at +2.
+    fn untuned(volume: i64) -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.volume = volume;
+            s.trueplay = Trueplay::NotTuned;
+            s.loudness = false;
+            s.sub = 2;
+            s.format = AudioFormat(0);
+            s.transport = "STOPPED".into();
+        });
+        sp
+    }
+
+    fn of(change: Change) -> Opts {
+        Opts { change, ..quick() }
+    }
+
+    #[test]
+    fn a_switch_is_measured_in_a_room_that_was_never_tuned_and_trueplay_is_never_touched() {
+        let (sp, store, host) = (untuned(60), MemStore::default(), FakeHost::default());
+        let mut lines = Vec::new();
+        let c = measure(&sp, &host, &store, &mut mic, &of(loudness()), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(c.change, loudness());
+        assert!(!sp.writes().contains(&Setting::Trueplay), "Trueplay was not written: {:?}", sp.writes());
+        // before the first pass, then on and off in each of the two pairs, then back to what it was
+        assert_eq!(sp.values_written(Setting::Loudness), [true, true, false, true, false, false].map(Value::On));
+        assert!(lines.iter().any(|l| l.starts_with("pass 1/4 loudness on, listening")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("pass 2/4 loudness off, listening")), "{lines:?}");
+        assert!(lines.last().unwrap().contains("loudness off") && lines.last().unwrap().contains("volume 60"), "{lines:?}");
+        assert_eq!((sp.state().volume, sp.state().loudness, sp.state().trueplay), (60, false, Trueplay::NotTuned));
+        assert!(c.file.is_some() && store.curve_count() == 1 && store.note_count() == 0);
+    }
+
+    #[test]
+    fn two_values_of_a_level_are_measured_and_the_level_goes_back() {
+        let (sp, store, host) = (untuned(60), MemStore::default(), FakeHost::default());
+        let mut lines = Vec::new();
+        let c = measure(&sp, &host, &store, &mut mic, &of(sub_0_to_4()), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(c.change, sub_0_to_4());
+        assert_eq!(sp.values_written(Setting::Sub), [4, 4, 0, 4, 0, 2].map(Value::Level));
+        assert!(lines.iter().any(|l| l.starts_with("pass 1/4 sub +4, listening")) && lines.iter().any(|l| l.starts_with("pass 2/4 sub +0, listening")), "{lines:?}");
+        assert!(lines.last().unwrap().contains("sub +2"), "{lines:?}");
+        assert_eq!(sp.state().sub, 2);
+    }
+
+    /// One run of a setting, ending in the given way. The speaker must be as it was, and no note left.
+    fn way_out(way: &str, change: Change) -> (FakeSpeaker, MemStore) {
+        let sp = untuned(60);
+        let host = FakeHost { fail: way == "failed", ..FakeHost::default() };
+        let store = MemStore::default();
+        let cancel = AtomicBool::new(false);
+        let mut boom = || -> R<Box<dyn Microphone>> { panic!("a bug") };
+        let mut quiet = mic;
+        let m: &mut dyn FnMut() -> R<Box<dyn Microphone>> = if way == "crashed" { &mut boom } else { &mut quiet };
+        let _ = measure(&sp, &host, &store, m, &of(change), &cancel, &mut |l| {
+            if way == "stopped" && l.starts_with("pass 1/") {
+                assert_eq!(store.note_count(), 1, "the note is there while the speaker is changed");
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+        (sp, store)
+    }
+
+    #[test]
+    fn the_measured_setting_goes_back_when_the_run_finishes() {
+        for change in [loudness(), sub_0_to_4()] {
+            let (sp, store) = way_out("finished", change);
+            assert_eq!((sp.state().loudness, sp.state().sub, sp.state().volume), (false, 2, 60), "{change:?}");
+            assert_eq!(store.note_count(), 0);
+            assert_eq!(store.curve_count(), 1);
+        }
+    }
+
+    #[test]
+    fn the_measured_setting_goes_back_when_the_run_is_stopped() {
+        for change in [loudness(), sub_0_to_4()] {
+            let (sp, store) = way_out("stopped", change);
+            assert_eq!((sp.state().loudness, sp.state().sub, sp.state().volume), (false, 2, 60), "{change:?}");
+            assert_eq!((store.note_count(), store.curve_count()), (0, 0));
+        }
+    }
+
+    #[test]
+    fn the_measured_setting_goes_back_when_the_run_fails() {
+        for change in [loudness(), sub_0_to_4()] {
+            let (sp, store) = way_out("failed", change);
+            assert_eq!((sp.state().loudness, sp.state().sub, sp.state().volume), (false, 2, 60), "{change:?}");
+            assert_eq!((store.note_count(), store.curve_count()), (0, 0));
+        }
+    }
+
+    #[test]
+    fn the_measured_setting_goes_back_when_the_run_panics() {
+        for change in [loudness(), sub_0_to_4()] {
+            let (sp, store) = way_out("crashed", change);
+            assert_eq!((sp.state().loudness, sp.state().sub, sp.state().volume), (false, 2, 60), "{change:?}");
+            assert_eq!(store.note_count(), 0);
+        }
+        // and a panic after the setting was switched, in the middle of the passes
+        let sp = untuned(60);
+        let store = MemStore::default();
+        let mut mic = mic;
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            measure(&sp, &FakeHost::default(), &store, &mut mic, &of(loudness()), &AtomicBool::new(false), &mut |l| {
+                if l.starts_with("pass 2/") {
+                    panic!("a bug in the log");
+                }
+            })
+        }));
+        assert!(r.is_ok(), "the use case catches it itself");
+        assert_eq!((sp.state().loudness, store.note_count()), (false, 0));
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_put_back_says_so_and_the_next_start_does_it() {
+        for (change, field) in [(loudness(), Setting::Loudness), (sub_0_to_4(), Setting::Sub)] {
+            let sp = untuned(60);
+            let (r, store) = run_breaking(&sp, "pass 1/", &of(change), &|| sp.fail_writes_of(field));
+            let said = r.unwrap_err().to_string();
+            assert!(said.contains(&format!("The {} setting is", field.name())) && said.contains("Set it back to"), "{said}");
+            assert_eq!(store.note_count(), 1, "the note stays, so the next start can try again");
+            sp.clear_write_failures();
+            // the volume and the source are back, so nobody can tell the setting from a choice: it is said, not changed
+            let m = said_by(recover::recover_locked(&sp, &store));
+            assert!(m.contains("Left alone") && m.contains(&format!("{} is", field.name())), "{m}");
+            assert_eq!(store.note_count(), 0, "the person has been told");
+        }
+    }
+
+    #[test]
+    fn a_setting_and_a_volume_that_cannot_be_put_back_are_put_back_by_the_next_start() {
+        let sp = untuned(60);
+        let (r, store) = run_breaking(&sp, "pass 1/", &of(loudness()), &|| {
+            sp.fail_writes_of(Setting::Loudness);
+            sp.fail_writes_of(Setting::Volume);
+        });
+        assert!(r.is_err() && store.note_count() == 1);
+        assert_eq!((sp.state().loudness, sp.state().volume), (true, 40), "both are still ours");
+        sp.clear_write_failures();
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(m.contains("Put back") && m.contains("loudness off") && m.contains("volume 60"), "{m}");
+        assert_eq!((sp.state().loudness, sp.state().volume, store.note_count()), (false, 60, 0));
+    }
+
+    fn said_by(r: Recovery) -> String {
+        said(r)
+    }
+
+    #[test]
+    fn a_killed_run_of_another_setting_is_put_back_at_the_next_start() {
+        for (change, name) in [(loudness(), "loudness off"), (sub_0_to_4(), "sub +2")] {
+            let d = die_in_first_pass(&untuned(60), &of(change));
+            assert!(d.state.loudness || d.state.sub != 2, "it was switched when it died");
+            let (dead, store) = left_behind(&d, untuned(60));
+            let m = said(recover::recover_locked(&dead, &store));
+            assert!(m.contains("Put back") && m.contains(name) && m.contains("volume 60") && !m.contains("trueplay"), "{m}");
+            assert_eq!((dead.state().loudness, dead.state().sub, dead.state().volume), (false, 2, 60));
+            assert_eq!(dead.media().unwrap().uri, dead.player().tv_uri());
+            assert_eq!(store.note_count(), 0);
+            assert!(!dead.writes().contains(&Setting::Trueplay));
+        }
+    }
+
+    #[test]
+    fn a_setting_someone_changed_since_is_left_alone_after_a_kill() {
+        // the noise is gone and the volume is back: loudness being on is somebody's choice now
+        let d = die_in_first_pass(&untuned(60), &of(loudness()));
+        let (dead, store) = left_behind(&d, untuned(60));
+        dead.edit(|s| s.volume = 60);
+        dead.set_media(&crate::domain::Media { uri: dead.player().tv_uri(), meta: String::new() }).unwrap();
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("Left alone") && m.contains("loudness is on, and it was off"), "{m}");
+        assert!(dead.state().loudness && !dead.writes().contains(&Setting::Loudness));
+        // a level moved to a value that is neither of the two is left alone even while the noise plays
+        let d = die_in_first_pass(&untuned(60), &of(sub_0_to_4()));
+        let (dead, store) = left_behind(&d, untuned(60));
+        dead.edit(|s| s.sub = 9);
+        let m = said(recover::recover_locked(&dead, &store));
+        assert!(m.contains("sub is +9, and it was +2"), "{m}");
+        assert_eq!(dead.state().sub, 9);
+        assert_eq!(dead.state().volume, 60, "the rest still went back");
+    }
+
+    #[test]
+    fn a_setting_the_speaker_lacks_is_refused_before_anything_is_touched() {
+        let sp = untuned(60);
+        sp.edit(|s| s.caps = Capabilities { sub: false, tv: false, ..s.caps });
+        for (change, words) in [(sub_0_to_4(), "no sub"), (Change::parse(Setting::Night, None).unwrap(), "no TV input")] {
+            let (host, store) = (FakeHost::default(), MemStore::default());
+            let e = measure(&sp, &host, &store, &mut mic, &of(change), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains(words) && e.contains("Pick another setting"), "{e}");
+            assert!(sp.writes().is_empty() && store.note_count() == 0 && store.curve_count() == 0);
+        }
+    }
+
+    #[test]
+    fn values_outside_the_range_or_the_same_are_refused_before_anything_is_touched() {
+        let sp = untuned(60);
+        let level = |a, b| Change { setting: Setting::Sub, first: Value::Level(a), second: Value::Level(b) };
+        for (change, words) in [(level(0, 16), "-15 to 15"), (level(-16, 0), "-15 to 15"), (level(3, 3), "same")] {
+            let (host, store) = (FakeHost::default(), MemStore::default());
+            let e = measure(&sp, &host, &store, &mut mic, &of(change), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains(words), "{e}");
+            assert!(sp.writes().is_empty() && store.note_count() == 0);
+        }
+        let volume = Change { setting: Setting::Volume, first: Value::Level(10), second: Value::Level(20) };
+        let e = measure(&sp, &FakeHost::default(), &MemStore::default(), &mut mic, &of(volume), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("can't be measured"), "{e}");
+        assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn trueplay_is_still_refused_in_a_room_that_was_never_tuned() {
+        let sp = untuned(60);
+        let e = measure(&sp, &FakeHost::default(), &MemStore::default(), &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("Sonos app"), "{e}");
+        assert!(sp.writes().is_empty());
+    }
 }

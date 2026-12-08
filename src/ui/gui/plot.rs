@@ -86,13 +86,22 @@ pub fn curve(ui: &mut egui::Ui, cur: &Curve, ghosts: &[&Curve], height: f32) -> 
             painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, txt, label, if real { ACCENT } else { PAPER });
         }
         None => {
-            painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, msg!("window-plot-title").to_uppercase(), label.clone(), MUTED);
+            painter.text(pos2(a.left(), r.top()), Align2::LEFT_TOP, legend(cur).to_uppercase(), label.clone(), MUTED);
             let noise = painter.text(pos2(a.right(), r.top()), Align2::RIGHT_TOP, msg!("window-plot-noise").to_uppercase(), label.clone(), MUTED);
             let real = painter.text(pos2(noise.left() - 14.0, r.top()), Align2::RIGHT_TOP, msg!("window-plot-real").to_uppercase(), label.clone(), MUTED);
             painter.text(pos2(real.left() - 6.0, r.top()), Align2::RIGHT_TOP, "■", label, ACCENT);
         }
     }
     resp
+}
+
+/// What the chart shows the difference of: Trueplay on against off, or the second value of a setting against the first.
+fn legend(c: &Curve) -> String {
+    if c.change.is_trueplay() {
+        msg!("window-plot-title")
+    } else {
+        msg!("window-plot-title-change", name = c.change.setting.name(), first = c.change.shown(c.change.first), second = c.change.shown(c.change.second))
+    }
 }
 
 /// Two measurements of the same room on one chart: the older one faint, the

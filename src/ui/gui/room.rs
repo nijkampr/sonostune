@@ -20,9 +20,10 @@ use crate::app::measure::{measure, preflight};
 use crate::app::ports::{CurveStore, Microphone, Speaker};
 use crate::app::compare::compare_curves;
 use crate::domain::compare::{wobble_lines, Comparison, Which};
+use crate::domain::change::measurable_settings;
 use crate::domain::measurement::{measurement_volume, noise_seconds, Curve, Opts};
 use crate::domain::now::clean_text;
-use crate::domain::State;
+use crate::domain::{Change, Kind, Setting, State, Value};
 use crate::i18n::msg;
 use crate::R;
 
@@ -54,6 +55,13 @@ pub struct Room {
     /// The comparison on screen, with what it was made from (choice, newest, older), so it is made once.
     shown: Option<((usize, bool, u64, u64), Comparison)>,
     confirm: bool,
+    /// The setting to switch; none until a person picks one (Trueplay when the room has it).
+    pick: Option<Setting>,
+    /// The two values for a level, and the setting they were made for.
+    levels: (i64, i64),
+    seeded: Option<Setting>,
+    /// What the box on screen would measure, when its values make sense. Read when "play the noise" is pressed.
+    chosen: Option<Change>,
     force: bool,
     ungroup: bool,
     running: Option<(Instant, f64)>,
@@ -148,7 +156,7 @@ impl Room {
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
     pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<UpnpSpeaker>, loop_end: Option<Receiver<()>>) {
-        let o = Opts { force: self.force, ungroup: self.ungroup, ..Opts::default() };
+        let o = Opts { force: self.force, ungroup: self.ungroup, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.rx = Some(rx);
@@ -222,7 +230,24 @@ impl Room {
         }
 
         let o = Opts::default();
-        let blocked = preflight(st, &sp.player().room, self.force, self.ungroup).err();
+        let options = picks(st);
+        let setting = chosen_setting(self.pick, &options);
+        if self.seeded != Some(setting) {
+            self.seeded = Some(setting);
+            if let (Kind::Level { min, max }, Some(Value::Level(was))) = (setting.kind(), st.value(setting)) {
+                self.levels = default_pair(was, min, max);
+            }
+        }
+        let change = match setting.kind() {
+            _ if setting == Setting::Trueplay => Ok(Change::trueplay()),
+            Kind::Level { .. } => Change::levels(setting, self.levels.0, self.levels.1),
+            _ => Change::parse(setting, None),
+        };
+        self.chosen = change.as_ref().ok().copied();
+        let blocked = match &change {
+            Ok(c) => preflight(st, &sp.player().room, self.force, self.ungroup, c).err(),
+            Err(why) => Some(crate::app::measure::Blocked { why: why.clone(), can_force: false, can_ungroup: false }),
+        };
         let vol = measurement_volume(None, st.volume);
         egui::Frame::new()
             .fill(INK_2)
@@ -238,6 +263,25 @@ impl Room {
                     )
                     .wrap(),
                 );
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(mono(msg!("window-measure-pick")));
+                    for s in &options {
+                        if toggle(ui, &s.name(), setting == *s).clicked() {
+                            self.pick = Some(*s);
+                        }
+                    }
+                });
+                if let Kind::Level { min, max } = setting.kind() {
+                    if setting != Setting::Trueplay {
+                        ui.horizontal(|ui| {
+                            ui.label(mono(msg!("window-measure-pick-first")));
+                            ui.add(egui::DragValue::new(&mut self.levels.0).range(min..=max));
+                            ui.label(mono(msg!("window-measure-pick-second")));
+                            ui.add(egui::DragValue::new(&mut self.levels.1).range(min..=max));
+                        });
+                    }
+                }
                 if !st.grouped_with.is_empty() {
                     ui.add_space(4.0);
                     ui.add(
@@ -269,13 +313,17 @@ impl Room {
 
     /// Pick an older run to draw next to the newest one. Reads what is already loaded: nothing plays.
     fn compare(&mut self, ui: &mut egui::Ui) {
+        // the maths compares Trueplay on with Trueplay off: another setting is looked at on its own
+        if !self.curves[0].change.is_trueplay() {
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-compare-title")));
             ui.add_space(4.0);
             if toggle(ui, &msg!("window-compare-none"), self.against.is_none()).clicked() {
                 self.against = None;
             }
-            for i in 1..self.curves.len() {
+            for i in (1..self.curves.len()).filter(|&i| self.curves[i].change.is_trueplay()) {
                 let label = plot::when_label(self.curves[i].when, self.tz);
                 if toggle(ui, &label, self.against == Some(i)).clicked() {
                     self.against = Some(i);
@@ -283,7 +331,7 @@ impl Room {
             }
         });
         // the list is rebuilt after every measurement (which also resets this), but never trust an index
-        if self.against.is_some_and(|i| i == 0 || i >= self.curves.len()) {
+        if self.against.is_some_and(|i| i == 0 || i >= self.curves.len() || !self.curves[i].change.is_trueplay()) {
             self.against = None;
         }
         let Some(old) = self.against.and_then(|i| self.curves.get(i)) else { return };
@@ -311,7 +359,7 @@ impl Room {
             );
             return;
         };
-        let ghosts: Vec<&Curve> = self.curves.iter().enumerate().filter(|(i, _)| *i != self.sel).map(|(_, c)| c).take(3).collect();
+        let ghosts: Vec<&Curve> = self.curves.iter().enumerate().filter(|(i, other)| *i != self.sel && other.change == c.change).map(|(_, c)| c).take(3).collect();
         plot::curve(ui, c, &ghosts, 210.0);
         ui.label(mono_sized(chart_summary(c), 10.0));
         if let Some(line) = extremes_line(plot::extremes(c)) {
@@ -331,6 +379,23 @@ impl Room {
             self.compare(ui);
         }
     }
+}
+
+/// What the picker offers: any setting a measurement can switch that this speaker has and tells us the value of.
+/// New settings with a level or a switch show up here without a change.
+fn picks(st: &State) -> Vec<Setting> {
+    measurable_settings().into_iter().filter(|&s| st.supports(s) && st.value(s).is_some()).collect()
+}
+
+/// The picked setting if the speaker still offers it; else Trueplay when the room has it, else the first one.
+fn chosen_setting(pick: Option<Setting>, options: &[Setting]) -> Setting {
+    pick.filter(|s| options.contains(s)).or_else(|| options.contains(&Setting::Trueplay).then_some(Setting::Trueplay)).or_else(|| options.first().copied()).unwrap_or(Setting::Trueplay)
+}
+
+/// Two values to start from for a level: where it is now, and four steps up (down when that is past the top).
+fn default_pair(was: i64, min: i64, max: i64) -> (i64, i64) {
+    let other = if was + 4 <= max { was + 4 } else { (was - 4).max(min) };
+    (was, other)
 }
 
 /// How many bands really changed in this run, and how it was measured.
@@ -436,7 +501,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), file: None }
     }
 
     #[test]
@@ -467,10 +532,35 @@ mod tests {
     #[test]
     fn the_rooms_words_come_out_in_the_chosen_language() {
         in_language("xx", || {
-            assert_eq!(lost(), "xx: The measurement stopped unexpectedly. Check the volume and Trueplay in the Sonos app and put them back if they changed. Then try again.");
+            assert_eq!(lost(), "xx: The measurement stopped unexpectedly. Check the volume and the sound settings in the Sonos app and put them back if they changed. Then try again.");
             assert_eq!(msg!("window-measuring", elapsed = "4", total = "60", log = "pass 1/6"), "xx: measuring, 4 of about 60 s: pass 1/6");
             assert_eq!(msg!("window-measure-grouped-now", room = "Den"), "xx: Den is in a group now. Tick the box to take it out of the group for the measurement, then try again.");
             assert!(msg!("window-measure-explain", quiet = "6", noise = "30", volume = 25).starts_with("xx: First 6 seconds"));
         });
+    }
+    #[test]
+    fn the_picker_offers_what_the_speaker_has_and_a_new_level_or_switch_without_a_change() {
+        use crate::domain::{Capabilities, Trueplay};
+        let bar = State { caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true }, trueplay: Trueplay::NotTuned, ..State::default() };
+        let keys = |st: &State| picks(st).iter().map(|s| s.key()).collect::<Vec<_>>();
+        assert_eq!(keys(&bar), ["bass", "treble", "loudness", "night"], "no sub, no height, and a room never tuned has no Trueplay to pick");
+        let full = State { trueplay: Trueplay::On, ..State::default() };
+        assert_eq!(keys(&full), ["bass", "treble", "loudness", "sub", "surround", "height", "night", "trueplay"]);
+        assert_eq!(chosen_setting(None, &picks(&full)), Setting::Trueplay);
+        assert_eq!(chosen_setting(Some(Setting::Sub), &picks(&full)), Setting::Sub);
+        assert_eq!(chosen_setting(Some(Setting::Sub), &picks(&bar)), Setting::Bass, "a pick the speaker lost falls back to what it has");
+        assert_eq!(chosen_setting(None, &[]), Setting::Trueplay);
+    }
+
+    #[test]
+    fn two_levels_to_start_from_stay_inside_the_range() {
+        assert_eq!(default_pair(2, -15, 15), (2, 6));
+        assert_eq!(default_pair(13, -15, 15), (13, 9));
+        assert_eq!(default_pair(-14, -15, 15), (-14, -10));
+        assert_eq!(default_pair(2, 0, 3), (2, 0), "never outside a short range");
+        for was in -10..=10 {
+            let (a, b) = default_pair(was, -10, 10);
+            assert!(Change::levels(Setting::Bass, a, b).is_ok(), "{was}");
+        }
     }
 }

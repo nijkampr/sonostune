@@ -87,16 +87,6 @@ pub fn no_note(why: &str) -> String {
     msg!("recover-no-note", why = why)
 }
 
-/// The key a message picks its words by for a switch. A fixed key, never a word a person reads, so a translation
-/// can't be handed English.
-fn on_off(on: bool) -> &'static str {
-    if on {
-        "is-on"
-    } else {
-        "is-off"
-    }
-}
-
 /// Whole messages, one after the other.
 fn together(parts: impl IntoIterator<Item = String>) -> String {
     parts.into_iter().collect::<Vec<_>>().join(" ")
@@ -324,8 +314,9 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
     if let Some(v) = plan.volume {
         step(msg!("recover-item-volume", level = v), retry(|| sp.write(Setting::Volume, Value::Level(v))));
     }
-    if let Some(on) = plan.trueplay {
-        step(msg!("recover-item-trueplay", state = on_off(on)), retry(|| sp.write(Setting::Trueplay, Value::On(on))));
+    if let Some(v) = plan.setting {
+        let setting = m.change.setting;
+        step(msg!("recover-item-setting", name = setting.name(), value = setting.shown(v)), retry(|| sp.write(setting, v)));
     }
     if plan.source {
         let target = restore_target(m.media.clone(), m.ours.as_deref(), m.fallback.clone());
@@ -371,7 +362,7 @@ fn unconfirmed(sp: &dyn Speaker, layout: &crate::domain::note::Layout) -> Option
 #[cfg(not(feature = "measure"))]
 fn measure_back(_sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, _st: &crate::domain::State, _uri: &str, _age: u64) -> Outcome {
     // this build can't measure, so it can't know how a measurement is put back: say what the speaker had
-    let hand = msg!("recover-cannot-measure", room = room, volume = m.volume, trueplay = on_off(m.trueplay));
+    let hand = msg!("recover-cannot-measure", room = room, volume = m.volume, name = m.change.setting.name(), value = m.change.shown(m.was));
     Outcome { what: What::Measure, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: vec![hand] }
 }
 
@@ -436,10 +427,10 @@ mod tests {
     fn a_measurement_note_in_a_build_that_cannot_measure_says_what_the_speaker_had() {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        let m = Measure { volume: 33, set_volume: 20, trueplay: true, media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
-        assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");
+        assert!(said.contains("volume was 33") && said.contains("trueplay was on"), "{said}");
         assert!(sp.writes().is_empty());
     }
 
