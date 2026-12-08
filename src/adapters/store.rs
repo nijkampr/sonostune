@@ -696,6 +696,7 @@ impl Store for FileStore {
                 None => Vec::new(),
             },
             Job::Announce(a) => a.volumes.iter().map(|r| &r.room).collect(),
+            Job::Fade(_) => Vec::new(),
             Job::Auto { .. } => Vec::new(),
         };
         if let Some(p) = players.iter().find(|p| !is_local_address(&p.address) || p.uuid.is_empty()) {

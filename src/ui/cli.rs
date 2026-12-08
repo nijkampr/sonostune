@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use crate::adapters::fileserver::{start_file_server, LocalServer};
 use crate::adapters::store::FileStore;
@@ -384,6 +384,18 @@ enum Cmd {
         /// Remove the note and put nothing back: the speaker stays as it is now
         #[arg(long)]
         forget: bool,
+    },
+    /// Change the volume slowly: "in" starts quiet and gets louder (waking up), "out" gets quieter and then pauses (winding down).
+    /// Give the length: 10m, 1h, 1h30m or 90 (minutes). Keep this open until it is done; Ctrl-C stops it and puts the volume back
+    Fade {
+        #[arg(value_enum)]
+        way: FadeWay,
+        // a minus sign stays a value, so our own message can explain it
+        #[arg(allow_negative_numbers = true)]
+        time: String,
+        /// For "in": how loud it gets to, 1 to 100. Without it, the volume the room has now
+        #[arg(long)]
+        to: Option<i64>,
     },
     /// A highest volume for a room: "ceiling 40" sets it, "ceiling off" takes it away, "ceiling" shows them, and "ceiling watch" keeps them (it stays running). Only works while sonostune runs. It only ever turns a volume down
     Ceiling {
@@ -992,6 +1004,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
         },
+        Cmd::Fade { way, time, to } => println!("{}", fade_cmd(room, way, &time, to, &store, false)?),
         Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
             Some(w) if w.eq_ignore_ascii_case("watch") => ceiling_watch(room, &store)?,
             Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
@@ -1329,6 +1342,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         }
         Cmd::Ungroup => json::ok(&grouping::ungroup(&speaker(room)?)?),
         Cmd::Move { to_room } => json::ok(&move_music_to(room, &to_room)?),
+        Cmd::Fade { way, time, to } => json::ok(&fade_cmd(room, way, &time, to, &store, true)?),
         Cmd::Ceiling { level } => match level.as_deref().map(str::trim) {
             Some(w) if w.eq_ignore_ascii_case("watch") => return Err(msg!("cli-json-not-that").into()),
             Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
@@ -2174,6 +2188,43 @@ fn history_record(room: Option<&str>) -> R<()> {
 /// A line on stderr. A closed stderr is nobody's problem here: no panic, and the run goes on.
 fn say_err(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// Which way `fade` goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FadeWay {
+    In,
+    Out,
+}
+
+/// `fade`: change the volume slowly, in the foreground, until it is done or Ctrl-C. The volume is put back on every
+/// way out. Progress goes to stdout (stderr in JSON mode, which has the answer alone on stdout).
+fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<i64>, store: &FileStore, json: bool) -> R<String> {
+    use crate::app::fade::{fade, Opts, Waiting};
+    use crate::domain::fade::{self as plan, Way};
+    let length = plan::parse(time)?;
+    let sp = speaker(room)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    let command = format!("sonostune recover --room {}", crate::app::regroup::shell_word(&sp.player().room));
+    // without this handler a Ctrl-C would end the program with the volume half way: don't start then
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => say_err(&msg!("cli-fade-stopping")),
+        Signal::Waiting => say_err(&msg!("cli-fade-waiting")),
+        Signal::Quit => {
+            say_err(&msg!("cli-fade-quitting", command = command.as_str()));
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("cli-fade-no-ctrlc", why = e.to_string()).into());
+    }
+    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
+    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    if done.trouble {
+        return Err(done.said.into());
+    }
+    Ok(done.said)
 }
 
 /// `auto`: follow the rules in the foreground until Ctrl-C.
@@ -3047,7 +3098,7 @@ mod tests {
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
             &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
             #[cfg(feature = "measure")]
