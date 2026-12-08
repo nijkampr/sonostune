@@ -2203,6 +2203,54 @@ cli-watch-start = watching the TV audio format on { $room }. Ctrl-C stops it.
 # { $time } is how long it has been, for example 0:00:05. { $format } is the name of an audio format.
 cli-watch-line = after { $time }  { $format }
 
+# { $room } is a room name.
+cli-events-start = watching { $room } for changes. Ctrl-C stops it.
+
+# { $time } is how long it has been, for example 0:00:05. { $what } says what changed.
+cli-events-line = after { $time }  { $what }
+
+cli-events-stopping = stopping, one moment
+
+cli-events-quitting = quitting at once
+
+# { $value } is a number from 0 to 100.
+cli-events-volume = volume { $value }
+
+cli-events-muted = muted
+
+cli-events-unmuted = sound back on
+
+# { $state } is a key the program picks: playing, paused, stopped or starting. Keep the keys and translate only the text after them.
+cli-events-state = { $state ->
+    [playing] now playing
+    [paused] paused
+    [stopped] stopped
+   *[starting] starting
+  }
+
+# { $track } is the title and the artist of the track, for example "Song - Band".
+cli-events-track = track: { $track }
+
+cli-events-track-none = no track
+
+# { $source } is the name of a source of sound, for example TV or radio.
+cli-events-source = source: { $source }
+
+# { $rooms } is a list of room names.
+cli-events-group = plays together with { $rooms }
+
+cli-events-group-none = plays on its own
+
+# { $format } is the name of an audio format.
+cli-events-format = TV audio format: { $format }
+
+
+# { $what } says how one thing is when it starts, for example "volume 20".
+cli-events-initial = now: { $what }
+
+events-unreachable = The speaker has stopped answering. sonostune keeps trying and will say when it is back. Check that the speaker is on and on the same network.
+events-reachable = The speaker answers again.
+
 # Said next to a profile you saved yourself.
 cli-profile-saved = saved by you
 
