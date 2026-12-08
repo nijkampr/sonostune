@@ -172,7 +172,7 @@ jobs:
   # builds, nothing more: no APK. cargo-ndk points the C compiler at the NDK that
   # the runner image already has. Not in ci-ok on purpose: it needs the NDK and a
   # downloaded tool, and a hiccup there should not block a merge. Make it
-  # required once it has proven steady (#89).
+  # required once it has proven steady (noted on #89, the Android emulator test).
   android:
     name: check the Android build
     needs: changes

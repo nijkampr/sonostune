@@ -66,9 +66,9 @@ Each line is pass or fail. Write the result on [#33](https://github.com/nijkampr
    logged in to GitHub for that, and the download is deleted after 14 days. Unzip it.
 3. Install it with `adb`, a small tool that talks to the phone over a cable. If you have not used it before:
    1. Install Android's "platform-tools" on the computer: download them from
-      https://developer.android.com/tools/releases/platform-tools, unzip, and run `adb` from that folder.
-   2. On the phone, open Settings > About phone and tap **Build number** 7 times. This switches on Developer options.
-   3. In Settings > System > Developer options, switch on **USB debugging**.
+      https://developer.android.com/tools/releases/platform-tools, unzip, and run it from that folder. On a Mac or Linux that means typing `./adb` instead of `adb` in the steps below.
+   2. On the phone, open Settings > About phone and tap **Build number** 7 times. This switches on Developer options. On a Samsung phone, Build number is under About phone > Software information.
+   3. In Settings > System > Developer options, switch on **USB debugging**. On a Samsung phone, Developer options is at the bottom of the main Settings list.
    4. Connect the phone with a cable and accept the "Allow USB debugging?" prompt on the phone.
    5. `adb devices` should list the phone. Then run `adb install app-debug.apk`.
       If an older sonostune debug build is on the phone, uninstall it first (`adb uninstall nl.itsrene.tune.debug`),
