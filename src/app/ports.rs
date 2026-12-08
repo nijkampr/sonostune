@@ -363,6 +363,14 @@ pub trait RoomTuning: Send + Sync {
     fn calibration_status(&self) -> R<Vec<Field>>;
 }
 
+/// Where a backup of the whole system is kept: a file anywhere the person chooses.
+pub trait BackupFiles: Send + Sync {
+    /// Write a new file. One that is already there is never replaced; the error says so and what to do.
+    fn write_new(&self, path: &Path, text: &str) -> R<()>;
+    /// Read a file whole. A file that is too big to be a backup, or can't be read, gives a sentence that says what to do.
+    fn read(&self, path: &Path) -> R<String>;
+}
+
 /// Where saved room tunings are kept.
 pub trait TuningStore: Send + Sync {
     /// Save one in a new file (never over an older one), and say where it went.

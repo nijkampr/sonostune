@@ -562,8 +562,8 @@ impl eframe::App for App {
         if self.leftover_waiting {
             ui.label(RichText::new(panel::closing()).color(ACCENT));
             if self.leftover_quit_asked {
-                match panel::quit_dialog(ui, false) {
-                    Some(true) => panel::close_anyway(&ctx, false),
+                match panel::quit_dialog(ui, panel::Waiting::Sound) {
+                    Some(true) => panel::close_anyway(&ctx, panel::Waiting::Sound),
                     Some(false) => self.leftover_quit_asked = false,
                     None => {}
                 }
