@@ -350,6 +350,7 @@ mod tests {
             file: Some("/home/rene/measurements/room.csv".into()),
             software: String::new(),
             room: String::new(),
+            seat: String::new(),
         }
     }
 

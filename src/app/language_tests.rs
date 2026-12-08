@@ -54,9 +54,22 @@ fn the_update_notice_and_the_compare_note_say_everything_in_the_language() {
         let cli = u.cli_text("sonostune compare");
         assert!(marked(&cli) && cli.contains("sonostune compare"), "{cli}");
         let band = Band { hz: 100.0, on_db: -20.0, off_db: -20.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
-        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), file: None };
+        let curve = |software: &str| Curve { bands: vec![band.clone()], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), software: software.into(), room: String::new(), seat: String::new(), file: None };
         let note = software_note(&curve("98.1"), &curve("99.9")).unwrap();
         assert!(marked(&note), "{note}");
+    });
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn the_seat_messages_say_everything_in_the_language() {
+    use crate::domain::compare::Which;
+    in_language("xx", || {
+        let store = MemStore::default();
+        let e = crate::app::seats::seats(&store, Which::TrueplayOn).err().unwrap().to_string();
+        assert!(marked(&e) && e.contains("sonostune measure --seat"), "{e}");
+        let bad = crate::domain::seats::clean_name(" ").unwrap_err();
+        assert!(marked(&bad), "{bad}");
     });
 }
 
