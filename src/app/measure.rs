@@ -106,13 +106,22 @@ fn grouped_why(room: &str, mates: &[String]) -> String {
 /// something that isn't there. `room` is the name of the room being measured. A grouped room
 /// is only measured when the person said `ungroup`: the noise would play in rooms nobody chose.
 pub fn preflight(st: &State, room: &str, force: bool, ungroup: bool, change: &Change) -> Result<(), Blocked> {
+    preflight_with(st, room, force, ungroup, change.refuse(st))
+}
+
+/// [preflight] for a test without a change: nothing is switched, so a room that was never tuned may do it too.
+pub fn preflight_null(st: &State, room: &str, force: bool, ungroup: bool) -> Result<(), Blocked> {
+    preflight_with(st, room, force, ungroup, None)
+}
+
+fn preflight_with(st: &State, room: &str, force: bool, ungroup: bool, refused: Option<String>) -> Result<(), Blocked> {
     let hard = |why: &str| Err(Blocked { why: why.into(), can_force: false, can_ungroup: false });
     // not even --force gets past this
     if !st.grouped_with.is_empty() && !ungroup {
         return Err(Blocked { why: grouped_why(room, &st.grouped_with), can_force: false, can_ungroup: true });
     }
     // a room never tuned has no Trueplay to switch; it can still measure anything else
-    if let Some(why) = change.refuse(st) {
+    if let Some(why) = refused {
         return hard(&why);
     }
     if st.mute {
@@ -157,10 +166,18 @@ pub fn measure(
     }
     let before = sp.read()?;
     let room = &sp.player().room;
-    preflight(&before, room, o.force, o.ungroup, &o.change).map_err(|b| b.why)?;
+    let allowed = if o.null { preflight_null(&before, room, o.force, o.ungroup) } else { preflight(&before, room, o.force, o.ungroup, &o.change) };
+    allowed.map_err(|b| b.why)?;
     // the preflight has seen that the speaker has it; reading it is what we put back
     let setting = o.change.setting;
-    let was = before.value(setting).ok_or_else(|| msg!("measure-cant-read-setting", name = setting.name()))?;
+    // A test without a change never writes the setting, so it may run where the setting can't be read (Trueplay in a room
+    // that was never tuned). The note then holds the first value as a placeholder, marked null: recovery never writes
+    // the setting for a null note, and never names it either.
+    let was = match before.value(setting) {
+        Some(v) => v,
+        None if o.null => o.change.first,
+        None => return Err(msg!("measure-cant-read-setting", name = setting.name()).into()),
+    };
     // the state above can be 30 seconds old, so ask again before any noise
     let layout = match sp.grouped_with() {
         Ok(mates) if mates.is_empty() => None,
@@ -172,6 +189,10 @@ pub fn measure(
             return Err(msg!("measure-cant-check-group", room = room.as_str()).into());
         }
     };
+    // a stop that came while waiting for the room's lock: nothing has been changed yet, and nothing is
+    if cancel.load(Ordering::SeqCst) {
+        return Err(stopped_text().into());
+    }
     // Written before the first change, taken away once everything is back. If this process is killed in
     // between, the next start puts back what it finds still ours.
     let uuid = sp.player().uuid.clone();
@@ -186,6 +207,7 @@ pub fn measure(
             set_volume: measurement_volume(o.vol, before.volume),
             change: o.change,
             was,
+            null: o.null,
             media: None,
             fallback: fallback.clone(),
             ours: ours.clone(),
@@ -234,7 +256,10 @@ pub fn measure(
     // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
     let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
-    let _ = retry(|| sp.write(setting, was));
+    // a test without a change wrote nothing to it, so there is nothing to write back
+    if !o.null {
+        let _ = retry(|| sp.write(setting, was));
+    }
     let target = restore_target(prev, ours.as_deref(), fallback);
     let set = retry(|| sp.set_media(&target));
     if set.is_ok() && needs_play(&target.uri) {
@@ -293,7 +318,10 @@ pub fn measure(
             log(&msg!("measure-log-note-stays", why = e.to_string()));
         }
         let mut c = res?;
-        c.file = Some(store.save_curve(&c)?);
+        // a null test is a check of the method: it is not a measurement of the room, so it is not kept
+        if !o.null {
+            c.file = Some(store.save_curve(&c)?);
+        }
         return Ok(c);
     }
     // something is not back: say what, with the way to fix it, and keep the result
@@ -301,7 +329,7 @@ pub fn measure(
     let fixes = problems.into_iter().chain(by_hand).collect::<Vec<_>>().join(" ");
     Err(Box::new(match res {
         Ok(mut c) => {
-            c.file = store.save_curve(&c).ok();
+            c.file = if o.null { None } else { store.save_curve(&c).ok() };
             let said = match (c.file.is_some(), problems_empty) {
                 (true, true) => msg!("measure-saved-group", fixes = fixes),
                 (true, false) => msg!("measure-saved-speaker", fixes = fixes),
@@ -330,6 +358,14 @@ fn nap(secs: f64, cancel: &AtomicBool) {
     let end = Instant::now() + Duration::from_secs_f64(secs);
     while Instant::now() < end && !cancel.load(Ordering::SeqCst) {
         sleep(Duration::from_millis(50).min(end.saturating_duration_since(Instant::now())));
+    }
+}
+
+/// What a test without a change says: between which frequencies a result can be trusted.
+pub fn null_verdict(c: &Curve) -> String {
+    match c.trusted() {
+        Some(t) => msg!("measure-null-trusted", from = format!("{:.0}", t.from_hz), to = format!("{:.0}", t.to_hz), db = format!("{:.1}", t.max_null_db)),
+        None => msg!("measure-null-none"),
     }
 }
 
@@ -375,14 +411,18 @@ fn run(
     let vol = measurement_volume(o.vol, before.volume);
     sp.write(Setting::Volume, Value::Level(vol))?;
     let change = o.change;
-    sp.write(change.setting, change.second)?;
+    // the null test changes nothing but the volume, so what the passes show is the method alone
+    if !o.null {
+        sp.write(change.setting, change.second)?;
+    }
     // generous slack: the speaker may take a while to start and buffer
     let total = noise_seconds(o) + 15.0;
     let wav = wav_bytes(&pink((total * WAV_SR as f64) as usize, WAV_SR), WAV_SR);
     let served = host.serve_bytes("pink.wav", wav, &sp.player().address)?;
     sp.play_url(served.url(), "sonostune test noise")?;
-    if !wait_playing(sp, Duration::from_secs(8)) {
-        return Err(msg!("measure-no-start").into());
+    if !wait_playing(sp, start_wait()) {
+        // the speaker never asked for the noise: it can't reach this device (a guest network, or a router that keeps devices apart)
+        return Err(if served.first_fetch_ms() == 0 { msg!("measure-cant-reach") } else { msg!("measure-no-start") }.into());
     }
     nap(o.lead, cancel);
 
@@ -390,8 +430,10 @@ fn run(
     for i in 0..o.pairs {
         for setting in [true, false] {
             stopped()?;
-            sp.write(change.setting, change.at(setting))?;
-            let (n, state) = (i * 2 + if setting { 1 } else { 2 }, change.shown(change.at(setting)));
+            if !o.null {
+                sp.write(change.setting, change.at(setting))?;
+            }
+            let (n, state) = (i * 2 + if setting { 1 } else { 2 }, if o.null { msg!("measure-shown-same") } else { change.shown(change.at(setting)) });
             let total = o.pairs * 2;
             // said before listening, so the line always matches what the speaker is doing now
             log(&msg!("measure-log-pass", n = n.to_string(), total = total.to_string(), name = change.setting.name(), state = state.as_str()));
@@ -429,6 +471,15 @@ fn run(
         change,
         file: None,
     })
+}
+
+/// How long the speaker has to start playing the noise.
+fn start_wait() -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(300)
+    } else {
+        Duration::from_secs(8)
+    }
 }
 
 fn wait_playing(sp: &dyn Speaker, limit: Duration) -> bool {
@@ -553,6 +604,102 @@ mod tests {
     }
 
     #[test]
+    fn a_test_without_a_change_changes_nothing_on_the_speaker_but_the_volume_and_saves_nothing() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.volume = 30;
+            s.trueplay = Trueplay::Off;
+        });
+        let mut lines = Vec::new();
+        let c = measure(&sp, &host, &store, &mut mic, &Opts { null: true, ..quick() }, &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(sp.values_written(Setting::Trueplay).is_empty(), "nothing was switched, so nothing is written back: {:?}", sp.values_written(Setting::Trueplay));
+        assert!(lines.iter().any(|l| l.starts_with("pass 1/4") && l.contains("as it is")), "{lines:?}");
+        assert_eq!((sp.state().volume, sp.state().trueplay), (30, Trueplay::Off));
+        assert!(c.file.is_none() && store.curve_count() == 0, "a check of the method is not a measurement of the room");
+        assert_eq!(store.note_count(), 0);
+        assert!(!c.bands.is_empty() && c.bands.iter().all(|b| b.diff_db.is_finite()), "there is something to read the answer from");
+        let said = null_verdict(&c);
+        assert!((said.contains(" Hz to ") && said.contains("repeated steadily")) || said.contains("did not agree"), "{said}");
+    }
+
+    #[test]
+    fn a_test_without_a_change_is_put_back_on_every_way_out() {
+        for way in ["stopped", "failed", "crashed"] {
+            let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+            sp.edit(|s| {
+                s.volume = 25;
+                s.trueplay = Trueplay::On;
+            });
+            let host = FakeHost { fail: way == "failed", ..FakeHost::default() };
+            let cancel = AtomicBool::new(false);
+            let mut boom = || -> R<Box<dyn Microphone>> { panic!("a bug in the microphone code") };
+            let mut quiet = mic;
+            let m: &mut dyn FnMut() -> R<Box<dyn Microphone>> = if way == "crashed" { &mut boom } else { &mut quiet };
+            let _ = measure(&sp, &host, &store, m, &Opts { null: true, ..quick() }, &cancel, &mut |l| {
+                if way == "stopped" && l.starts_with("pass 1/") {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            });
+            assert_eq!((sp.state().volume, sp.state().trueplay), (25, Trueplay::On), "{way}");
+            assert_eq!(store.note_count(), 0, "{way}");
+            assert_eq!(store.curve_count(), 0, "{way}");
+        }
+    }
+
+    #[test]
+    fn leaving_the_screen_mid_measurement_puts_everything_back() {
+        use crate::app::leave::Registry;
+        let reg: &'static Registry = Box::leak(Box::new(Registry::new()));
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.volume = 33;
+            s.trueplay = Trueplay::On;
+        });
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let running = reg.register(&cancel);
+        let mut left = None;
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &cancel, &mut |l| {
+            if l.starts_with("pass 2/") {
+                // onStop: the window goes off the screen while the noise plays
+                left = Some(reg.leave(Duration::ZERO));
+            }
+        })
+        .unwrap_err();
+        drop(running);
+        assert_eq!(left.map(|l| l.stopped), Some(1));
+        assert_eq!(e.to_string(), stopped_text());
+        assert_eq!((sp.state().volume, sp.state().trueplay), (33, Trueplay::On));
+        assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri(), "back on the TV input, not on the noise");
+        assert_eq!((store.note_count(), store.curve_count()), (0, 0));
+        assert_eq!(reg.running(), 0);
+    }
+
+    #[test]
+    fn a_speaker_that_never_asks_for_the_noise_gets_the_plain_message_about_the_network() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let host = FakeHost { unreachable: true, ..FakeHost::default() };
+        sp.stays_stopped(true);
+        sp.edit(|s| {
+            s.volume = 22;
+            s.transport = "STOPPED".into();
+        });
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("can't reach this device") && e.contains("guest network") && e.contains("try again"), "{e}");
+        assert!(!e.contains("firewall"), "{e}");
+        assert_eq!(sp.state().volume, 22, "put back");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_speaker_that_fetched_the_noise_but_never_played_it_keeps_the_old_message() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.stays_stopped(true);
+        sp.edit(|s| s.transport = "STOPPED".into());
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("never started playing the test noise"), "{e}");
+    }
+
+    #[test]
     fn a_silent_mic_is_explained() {
         let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
         let mut silent = || -> R<Box<dyn Microphone>> { Ok(Box::new(FakeMic { silent: true, ..FakeMic::default() })) };
@@ -602,6 +749,51 @@ mod tests {
         assert_eq!(sp.state().transport, "PLAYING", "nothing was stopped or started");
         assert_eq!(sp.media().unwrap().uri, uri, "the source was not touched");
         assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn a_test_without_a_change_may_run_in_a_room_that_was_never_tuned_and_a_measurement_may_not() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.trueplay = Trueplay::NotTuned;
+            s.volume = 30;
+        });
+        let o = Opts { change: Change::levels(Setting::Sub, 0, 4).unwrap(), ..quick() };
+        let null = measure(&sp, &host, &store, &mut mic, &Opts { null: true, ..o }, &AtomicBool::new(false), &mut |_| {});
+        assert!(null.is_ok(), "{:?}", null.err().map(|e| e.to_string()));
+        assert_eq!(sp.state().volume, 30);
+        let st = sp.state();
+        assert!(preflight(&st, "Room", false, false, &Change::trueplay()).is_err(), "a measurement of Trueplay still needs a tuned room");
+        assert!(preflight_null(&st, "Room", false, false).is_ok());
+    }
+
+    #[test]
+    fn a_test_without_a_change_runs_with_the_default_setting_in_a_room_that_was_never_tuned() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.trueplay = Trueplay::NotTuned;
+            s.volume = 30;
+        });
+        let c = measure(&sp, &host, &store, &mut mic, &Opts { null: true, ..quick() }, &AtomicBool::new(false), &mut |_| {});
+        assert!(c.is_ok(), "{:?}", c.err().map(|e| e.to_string()));
+        assert_eq!((sp.state().volume, sp.state().trueplay), (30, Trueplay::NotTuned));
+        assert!(sp.values_written(Setting::Trueplay).is_empty(), "Trueplay was never written");
+        assert_eq!(store.note_count(), 0);
+        // and a measurement of Trueplay in that room is still refused
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("no Trueplay tuning") && e.contains("Tune it in the Sonos app"), "{e}");
+    }
+
+    #[test]
+    fn a_stop_that_came_before_the_room_left_its_group_changes_nothing() {
+        let (sp, store, host) = (follower(), MemStore::default(), FakeHost::default());
+        let uri = sp.media().unwrap().uri;
+        let mut mic = mic;
+        let e = measure(&sp, &host, &store, &mut mic, &ungrouping(), &AtomicBool::new(true), &mut |_| {}).unwrap_err().to_string();
+        assert_eq!(e, stopped_text());
+        assert_untouched(&sp, &store, &uri);
+        assert_eq!(store.note_count(), 0, "no note for a run that never started");
+        assert!(sp.changes().is_empty(), "the room never left its group: {:?}", sp.changes());
     }
 
     #[test]

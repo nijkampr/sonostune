@@ -20,11 +20,16 @@ pub struct CpalMic {
 
 impl CpalMic {
     pub fn open() -> R<CpalMic> {
+        CpalMic::open_named(None)
+    }
+
+    /// `name`: what to call the microphone, when the system's own name for it says nothing (a phone's default input is just "default").
+    pub fn open_named(name: Option<String>) -> R<CpalMic> {
         let host = cpal::default_host();
         let dev = host
             .default_input_device()
             .ok_or_else(|| msg!("mic-none"))?;
-        let name = dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| msg!("mic-name-fallback"));
+        let name = name.unwrap_or_else(|| dev.description().map(|d| d.name().to_string()).unwrap_or_else(|_| msg!("mic-name-fallback")));
         let cfg = dev.default_input_config().map_err(|e| msg!("mic-cant-use", name = name.as_str(), why = e.to_string()))?;
         let rate = cfg.sample_rate();
         let ch = (cfg.channels() as usize).max(1);

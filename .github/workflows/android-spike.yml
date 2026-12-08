@@ -55,7 +55,8 @@ jobs:
         # without debug symbols the APK is a fraction of the size
         env:
           CARGO_PROFILE_DEV_STRIP: symbols
-        run: cargo ndk -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
+        # API 26 is the app's minSdk, and the first with AAudio, which the microphone (cpal) links
+        run: cargo ndk -P 26 -t arm64-v8a -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
       - name: Java tests
         working-directory: android
         run: ./gradlew --no-daemon testDebugUnitTest
