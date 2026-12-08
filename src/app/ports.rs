@@ -180,6 +180,40 @@ impl std::fmt::Display for SaidNo {
 
 impl std::error::Error for SaidNo {}
 
+/// Nothing answered at the address: the connection was refused or timed out. Found by type, never by its text,
+/// so a translation can't change what the program does with it.
+#[derive(Debug)]
+pub struct Unreachable {
+    pub host: String,
+    pub why: String,
+}
+
+impl Unreachable {
+    pub fn boxed(host: &str, why: &str) -> Box<dyn std::error::Error + Send + Sync> {
+        Box::new(Unreachable { host: host.into(), why: why.into() })
+    }
+}
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "can't reach {}: {}", self.host, self.why)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+/// Something answered at the address, but it is not a Sonos speaker.
+#[derive(Debug)]
+pub struct NotASpeaker(pub String);
+
+impl std::fmt::Display for NotASpeaker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} doesn't look like a Sonos speaker", self.0)
+    }
+}
+
+impl std::error::Error for NotASpeaker {}
+
 /// The answer when the loop for a room asks for its lock.
 pub enum LockOutcome {
     /// Ours; dropping this lets go of it.

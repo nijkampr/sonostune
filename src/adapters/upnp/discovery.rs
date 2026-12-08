@@ -276,7 +276,7 @@ fn describe_within(address: &str, total: Duration) -> R<Player> {
     let body = get_within(address, "/xml/device_description.xml", Duration::from_millis(1500), total)?;
     let uuid = tag(&body, "UDN").unwrap_or_default().replace("uuid:", "");
     if uuid.is_empty() {
-        return Err(format!("{address} doesn't look like a Sonos speaker").into());
+        return Err(crate::app::ports::NotASpeaker(address.to_string()).into());
     }
     // a name that is nothing but hidden characters is no name: the next one, then the address
     let named = |t: &str| tag(&body, t).filter(|s| !clean_text(s).is_empty());

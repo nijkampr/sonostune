@@ -1,0 +1,6 @@
+# The words people read live in one Fluent file per language (see src/i18n.rs).
+# English is the language every message must exist in.
+fallback_language = "en"
+
+[fluent]
+assets_dir = "i18n"

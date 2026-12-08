@@ -1,7 +1,7 @@
 //! Finding the speaker to control.
 
 use super::coded::{Code, Coded};
-use super::ports::{Network, Store};
+use super::ports::{Network, NotASpeaker, Store};
 use super::rooms;
 use super::upnp_off::is_off;
 use crate::domain::player::{choose, looks_like_address, Choice};
@@ -54,7 +54,7 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
     };
     if let Some(w) = wanted.filter(|w| looks_like_address(w)) {
         // found, but its UPnP switch is off: that is its own message, not "no speaker answered"
-        let p = net.resolve(w).map_err(|e| if is_off(&*e) { e } else { Coded::boxed(Code::NoSpeaker, no_answer(w, &e.to_string())) })?;
+        let p = net.resolve(w).map_err(|e| if is_off(&*e) { e } else { Coded::boxed(Code::NoSpeaker, no_answer(w, &*e)) })?;
         remember(&p);
         return Ok(Connected::Ready(p));
     }
@@ -97,8 +97,8 @@ fn find_speaker(net: &dyn Network, store: &dyn Store, wanted: Option<&str>, make
 }
 
 /// What to say when the address someone gave doesn't answer.
-fn no_answer(address: &str, why: &str) -> String {
-    if why.contains("doesn't look like a Sonos speaker") {
+fn no_answer(address: &str, why: &(dyn std::error::Error + 'static)) -> String {
+    if why.downcast_ref::<NotASpeaker>().is_some() {
         format!("{address} answered, but it isn't a Sonos speaker. Check the address in the Sonos app under Settings > System > About My System, then try again.")
     } else {
         format!("no Sonos speaker answered at {address}. Check the speaker is on and on the same network as this computer, and that the address is right (the Sonos app shows it under Settings > System > About My System), then try again. If it keeps failing, allow sonostune in your firewall.")
@@ -286,6 +286,21 @@ mod tests {
     }
 
     #[test]
+    fn the_kind_of_error_decides_not_its_words() {
+        struct Words;
+        impl Network for Words {
+            fn find(&self) -> R<Vec<Player>> {
+                Ok(vec![])
+            }
+            fn resolve(&self, a: &str) -> R<Player> {
+                Err(format!("{a} doesn't look like a Sonos speaker").into())
+            }
+        }
+        let e = connect(&Words, &MemStore::default(), Some("192.0.2.5")).unwrap_err().to_string();
+        assert!(e.contains("no Sonos speaker answered at 192.0.2.5") && !e.contains("isn't a Sonos speaker"), "{e}");
+    }
+
+    #[test]
     fn an_address_that_is_not_a_speaker_says_so() {
         struct NotSonos;
         impl Network for NotSonos {
@@ -293,7 +308,7 @@ mod tests {
                 Ok(vec![])
             }
             fn resolve(&self, a: &str) -> R<Player> {
-                Err(format!("{a} doesn't look like a Sonos speaker").into())
+                Err(NotASpeaker(a.to_string()).into())
             }
         }
         let e = connect(&NotSonos, &MemStore::default(), Some("192.0.2.5")).unwrap_err().to_string();
