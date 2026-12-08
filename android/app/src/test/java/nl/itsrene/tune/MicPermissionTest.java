@@ -61,6 +61,12 @@ public class MicPermissionTest {
     }
 
     @Test
+    public void anEmptyAnswerIsNotANo() {
+        assertFalse(MicPermission.isAnswer(0));
+        assertTrue(MicPermission.isAnswer(1));
+    }
+
+    @Test
     public void theNumbersAreTheOnesTheRustSideReads() {
         assertEquals(0, MicPermission.GRANTED);
         assertEquals(1, MicPermission.NOT_ASKED);

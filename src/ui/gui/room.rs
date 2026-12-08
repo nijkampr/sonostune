@@ -66,6 +66,8 @@ pub struct Room {
     chosen: Option<Change>,
     force: bool,
     ungroup: bool,
+    /// The phone's microphone as last read: when, whether it may be used, and its name.
+    mic_cache: Option<(Instant, crate::app::phone_mic::Access, String)>,
     /// "test without a change" was pressed instead of "play the noise".
     null_run: bool,
     /// What the test without a change found, until the run is over.
@@ -274,7 +276,11 @@ impl Room {
         let vol = measurement_volume(None, st.volume);
         // on a phone the microphone needs the person's yes first, and is named before anything plays
         let phone = crate::app::phone_mic::phone();
-        let mic_step = phone.map(|p| crate::app::phone_mic::next(p.access()));
+        // asked at most every 300 ms: each ask crosses into Java, and the window draws far more often than that
+        let (access, mic_name) = self.mic_now(phone);
+        let mic_step = phone.map(|_| crate::app::phone_mic::next(access));
+        // nothing is switched in a test without a change, so a room that was never tuned may run it
+        let blocked_null = crate::app::measure::preflight_null(st, &sp.player().room, self.force, self.ungroup).err();
         let mic_ready = mic_step.as_ref().is_none_or(|n| *n == crate::app::phone_mic::Next::Ready);
         if !mic_ready {
             // the answer comes from the phone's own screen: look again soon
@@ -299,10 +305,9 @@ impl Room {
                     )
                     .wrap(),
                 );
-                if let Some(p) = phone {
+                if phone.is_some() {
                     ui.add_space(4.0);
-                    let name = crate::app::phone_mic::input_name(p.input().as_deref());
-                    ui.add(egui::Label::new(RichText::new(msg!("window-measure-mic", name = name)).color(PAPER)).wrap());
+                    ui.add(egui::Label::new(RichText::new(msg!("window-measure-mic", name = mic_name.as_str())).color(PAPER)).wrap());
                 }
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
@@ -365,7 +370,8 @@ impl Room {
                         self.null_run = false;
                         self.wanted = true;
                     }
-                    if ui.add_enabled_ui(go, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.clicked() {
+                    let go_null = blocked_null.is_none() && mic_ready;
+                    if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.clicked() {
                         self.null_run = true;
                         self.wanted = true;
                     }
@@ -374,6 +380,19 @@ impl Room {
                     }
                 });
             });
+    }
+
+    /// What the phone says about the microphone, and its name, read again only when 300 ms old.
+    fn mic_now(&mut self, phone: Option<&std::sync::Arc<dyn crate::app::phone_mic::PhoneMic>>) -> (crate::app::phone_mic::Access, String) {
+        let Some(p) = phone else { return (crate::app::phone_mic::Access::Granted, String::new()) };
+        if let Some((at, access, name)) = &self.mic_cache {
+            if at.elapsed() < Duration::from_millis(300) {
+                return (*access, name.clone());
+            }
+        }
+        let (access, name) = (p.access(), crate::app::phone_mic::input_name(p.input().as_deref()));
+        self.mic_cache = Some((Instant::now(), access, name.clone()));
+        (access, name)
     }
 
     /// Pick an older run to draw next to the newest one. Reads what is already loaded: nothing plays.

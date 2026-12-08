@@ -184,8 +184,12 @@ public class MainActivity extends GameActivity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == MicAccess.REQUEST) {
-            // the microphone's answer: nothing to start
-            MicAccess.answered(this, grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+            // the microphone's answer: nothing to start. An empty one was turned down unseen: not a no.
+            if (MicPermission.isAnswer(grantResults.length)) {
+                MicAccess.answered(this, grantResults[0] == PackageManager.PERMISSION_GRANTED);
+            } else {
+                MicAccess.interrupted();
+            }
             return;
         }
         if (grantResults.length > 0 && grantResults[0] != PackageManager.PERMISSION_GRANTED) {

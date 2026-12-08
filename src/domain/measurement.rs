@@ -52,10 +52,23 @@ pub struct Band {
 
 /// The most the same-setting passes may differ (RMS, dB) in a band we trust.
 pub const TRUSTED_NULL_DB: f64 = 1.0;
+/// In a run with no change, the most the "on" passes may differ from the "off" ones (dB, the broadband offset taken
+/// out) in a band we trust. A plain limit, not a significance test: with some fifty bands, a test flags one or two by
+/// chance, and a chance flag must not take a stretch of bands out of the answer.
+pub const TRUSTED_SHAPE_DB: f64 = 1.0;
 /// The top of the range the "trusted from" answer looks at. The bands above it are the microphone's own business.
 pub const TRUSTED_CEILING_HZ: f64 = 10_000.0;
 /// Fewer trusted bands than this (about half an octave) is not an answer.
 const TRUSTED_MIN_BANDS: usize = 3;
+
+/// What a run with no change vouches for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trusted {
+    /// The lowest frequency of the trusted stretch.
+    pub from_hz: f64,
+    /// The largest difference between repeats (dB) over the bands of the stretch only.
+    pub max_null_db: f64,
+}
 
 impl Band {
     /// Heard well above the room noise, and the repeats agree: this band can be read.
@@ -94,20 +107,25 @@ impl Curve {
     pub fn shape(&self, b: &Band) -> f64 {
         b.diff_db - self.offset_db
     }
-    /// For a run with no change (the null test): the lowest frequency from which every band up to 10 kHz can be
-    /// trusted, that is heard well above the room noise, repeats within a dB and shows no change where there was none.
-    /// None when there is no such stretch (a few bands wide at least).
-    pub fn trusted_from(&self) -> Option<f64> {
-        let mut from = None;
-        let mut count = 0;
-        for b in self.bands.iter().rev().filter(|b| b.hz <= TRUSTED_CEILING_HZ) {
-            if !(b.steady() && !b.significant(self.offset_db)) {
-                break;
-            }
-            from = Some(b.hz);
-            count += 1;
+    /// For a run with no change (the null test): the stretch of bands that can be trusted. A band is steady when it is heard
+    /// well above the room noise, its repeats agree, and "on" and "off" show no change beyond a dB where there was none.
+    /// The stretch is the run of steady bands (up to 10 kHz) that ends at the highest steady band, so a top band the
+    /// microphone has rolled off does not spoil it. None when that run is shorter than a few bands.
+    pub fn trusted(&self) -> Option<Trusted> {
+        let steady = |b: &Band| b.steady() && (b.diff_db - self.offset_db).abs() <= TRUSTED_SHAPE_DB;
+        let bands: Vec<&Band> = self.bands.iter().filter(|b| b.hz <= TRUSTED_CEILING_HZ).collect();
+        let top = bands.iter().rposition(|b| steady(b))?;
+        let start = bands[..=top].iter().rposition(|b| !steady(b)).map_or(0, |i| i + 1);
+        let run = &bands[start..=top];
+        if run.len() < TRUSTED_MIN_BANDS {
+            return None;
         }
-        from.filter(|_| count >= TRUSTED_MIN_BANDS)
+        Some(Trusted { from_hz: run[0].hz, max_null_db: run.iter().map(|b| b.null_db).fold(0.0, f64::max) })
+    }
+
+    /// The lowest frequency of [Curve::trusted].
+    pub fn trusted_from(&self) -> Option<f64> {
+        self.trusted().map(|t| t.from_hz)
     }
 
     /// Median null-test error across bands with usable signal.
@@ -590,5 +608,30 @@ mod tests {
         let hz = [250.0, 500.0, 1000.0, 2000.0, 4000.0];
         let bands = hz.iter().map(|&h| flat_band(h, 25.0, 0.3, if h < 1000.0 { 3.0 } else { 0.0 })).collect();
         assert_eq!(curve_of(bands).trusted_from(), Some(1000.0));
+    }
+
+    #[test]
+    fn a_small_difference_that_a_test_would_flag_by_chance_does_not_break_the_stretch() {
+        // 8 kHz is 0.6 dB off with a tight interval: significant() would call it a change, a limit of a dB does not
+        let hz = [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 6300.0, 8000.0, 10_000.0];
+        let bands: Vec<Band> = hz.iter().map(|&h| flat_band(h, 25.0, 0.3, if h == 8000.0 { 0.6 } else { 0.0 })).collect();
+        assert!(bands[7].significant(0.0), "this is the kind of band the old test broke on");
+        assert_eq!(curve_of(bands).trusted_from(), Some(125.0));
+    }
+
+    #[test]
+    fn a_top_band_the_microphone_rolled_off_does_not_make_the_answer_none() {
+        let hz = [125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 10_000.0];
+        let bands = hz.iter().map(|&h| if h == 10_000.0 { flat_band(h, 2.0, 4.0, 0.0) } else { flat_band(h, 25.0, 0.3, 0.0) }).collect();
+        assert_eq!(curve_of(bands).trusted_from(), Some(125.0), "the stretch ends at the highest steady band");
+    }
+
+    #[test]
+    fn the_noise_figure_is_the_largest_over_the_trusted_bands_only() {
+        let hz = [63.0, 125.0, 250.0, 500.0, 1000.0];
+        // 63 Hz is unsteady with a big null, and must not be the figure; 500 Hz is the largest of the stretch
+        let bands = hz.iter().map(|&h| match h as u32 { 63 => flat_band(h, 25.0, 3.0, 0.0), 500 => flat_band(h, 25.0, 0.9, 0.0), _ => flat_band(h, 25.0, 0.2, 0.0) }).collect();
+        let t = curve_of(bands).trusted().unwrap();
+        assert_eq!((t.from_hz, t.max_null_db), (125.0, 0.9));
     }
 }

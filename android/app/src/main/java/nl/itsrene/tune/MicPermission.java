@@ -37,6 +37,11 @@ final class MicPermission {
         return state == NOT_ASKED || state == DENIED_ONCE;
     }
 
+    /** An answer with no result in it (the question was cancelled or turned down unseen) is not a no. */
+    static boolean isAnswer(int resultCount) {
+        return resultCount > 0;
+    }
+
     /**
      * The number of no's after an answer. A yes starts the count again (the person may take it back in the settings and
      * be asked again later). A no counts one; and when the system says it will not ask again ({@code canAskAgain} false,

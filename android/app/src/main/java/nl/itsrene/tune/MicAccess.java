@@ -26,7 +26,7 @@ final class MicAccess {
 
     private static MainActivity activity;
     /** In memory only: a question the system dropped (the process ended) must not leave this stuck. */
-    private static boolean asking;
+    private static volatile boolean asking;
 
     static void attach(MainActivity a) {
         activity = a;
@@ -70,6 +70,12 @@ final class MicAccess {
                 a.requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST);
             }
         });
+    }
+
+    /** The question was turned down without an answer (an empty result: another question was up, or it was cancelled). It is not a no. */
+    static void interrupted() {
+        asking = false;
+        Log.i(TAG, "microphone: the question got no answer, not counted");
     }
 
     /** The system's answer to the question (from MainActivity.onRequestPermissionsResult). */

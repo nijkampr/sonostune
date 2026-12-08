@@ -487,7 +487,7 @@ window-measure-null = xx: test without a change
 window-measure-null-tip = xx: Plays the same noise but changes nothing. It shows from which frequency up a measurement here can be trusted. Nothing is saved.
 # { $name } is what the microphone is called.
 window-measure-mic = xx: Microphone: { $name }. Putting in or taking out a headset changes it.
-window-measure-explain-phone = xx: First { $quiet } seconds of listening to the quiet room, then about { $noise } seconds of pink noise (a steady hiss) at volume { $volume }. Hold the phone where you sit and keep sonostune on the screen: if you leave it, the noise stops and your speaker is put back. Trueplay switches on and off underneath; volume, Trueplay and what was playing go back afterwards.
+window-measure-explain-phone = xx: First { $quiet } seconds of listening to the quiet room, then about { $noise } seconds of pink noise (a steady hiss) at volume { $volume }. Hold the phone where you sit and keep sonostune on the screen: if you leave it, the noise stops and your speaker is put back. The setting you picked is switched underneath; the volume, that setting and what was playing go back afterwards.
 window-compare-title = xx: compare newest with
 window-compare-none = xx: none
 window-compare-room-only = xx: the room itself (Trueplay off)
@@ -1368,8 +1368,8 @@ measure-only-group = xx: { $why } { $fixes }
 measure-no-start = xx: The speaker never started playing the test noise. Check that it is on and on the same network as this device, that your firewall lets sonostune share files, then try again.
 measure-cant-reach = xx: The speaker never asked for the test noise, so it can't reach this device. This often happens on a guest network, or when the router keeps devices apart from each other (look for "client isolation" or "AP isolation" in its settings). Join the same Wi-Fi network as the speaker, switch that setting off if there is one, then try again.
 measure-shown-same = xx: as it is
-# { $hz } is a number of hertz, { $db } a number of decibels.
-measure-null-trusted = xx: Nothing was changed, and the passes agreed within { $db } dB from { $hz } Hz up. In a real measurement, a change from { $hz } Hz up can be trusted. Below that, this microphone and this room are too noisy to tell.
+# { $hz } is a number of hertz. { $db } is the largest difference between repeats over the trusted bands, in decibels.
+measure-null-trusted = xx: Nothing was changed, and the passes repeated steadily from { $hz } Hz up, within { $db } dB. In a real measurement, a change of more than that from { $hz } Hz up can be trusted. Below that, this microphone and this room are too noisy to tell. The phone may also smooth some changes out before sonostune hears them, so a small change can go unseen.
 measure-null-none = xx: The passes did not agree well enough anywhere to trust a result. Hold the phone where you sit, make the room quieter, and try again.
 
 ## Adapters: files, network, microphone, speaker, music servers and web
