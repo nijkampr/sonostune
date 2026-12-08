@@ -19,6 +19,7 @@ pub mod control;
 pub mod fast_volume;
 pub mod events;
 pub mod fade;
+pub mod lease;
 pub mod soft;
 pub mod player_guard;
 pub mod favourite;

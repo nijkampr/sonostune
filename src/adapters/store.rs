@@ -627,8 +627,24 @@ impl Store for FileStore {
         self.write(self.file("clock.txt")?, &file.to_text())
     }
 
-    fn lock_auto(&self, room: &str) -> R<LockOutcome> {
+    fn lock_raw(&self, room: &str) -> R<LockOutcome> {
         super::lock::take(self.dir.as_deref().ok_or_else(no_folder)?, room)
+    }
+
+    fn ask_for_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        super::lock::ask(self.dir.as_deref().ok_or_else(no_folder)?, room)
+    }
+
+    fn room_asked(&self, room: &str) -> bool {
+        self.dir.as_deref().is_some_and(|d| super::lock::asked(d, room))
+    }
+
+    fn lend_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        super::lock::lend(self.dir.as_deref().ok_or_else(no_folder)?, room)
+    }
+
+    fn room_lent(&self, room: &str) -> bool {
+        self.dir.as_deref().is_some_and(|d| super::lock::lent(d, room))
     }
 
     fn auto_version(&self) -> u64 {

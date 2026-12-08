@@ -143,17 +143,21 @@ fn may_play(sp: &dyn Speaker) -> bool {
 pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log: &mut dyn FnMut(&str)) -> R<Done> {
     let uuid = sp.player().uuid.clone();
     let room = clean_text(&sp.player().room);
-    // one run at a time per room: the lock is held until the volume is back
-    let _lock = match store.lock_auto(&uuid)? {
+    // one run at a time per room: the lock is held until the volume is back. A loop that holds the room (the automatic
+    // profiles, the ceilings) lets go of it for us, and takes it back when we are done.
+    let (taken, lent) = super::lease::take_room(store, &uuid)?;
+    let _lock = match taken {
         LockOutcome::Got(l) => l,
-        _ => return Err(msg!("fade-busy", room = room.as_str()).into()),
+        LockOutcome::HeldHere => return Err(msg!("fade-busy-here", room = room.as_str()).into()),
+        LockOutcome::HeldElsewhere => return Err(msg!("fade-busy", room = room.as_str()).into()),
     };
     // a clock rule's profile that is on stays on: this would have to put it back first
     if let Some(said) = recover::held_by_clock(sp, store) {
         return Err(said.into());
     }
-    // a note from a run that died comes first: its volume is put back before we look at it again
-    match recover::recover_locked(sp, store) {
+    // a note from a run that died comes first: its volume is put back before we look at it again. When a loop lent us
+    // the room, its own note is not a dead run's and is left alone; a note of a job that died on this room is ours to put back.
+    match recover::recover_for_job(sp, store, lent) {
         Recovery::Nothing | Recovery::Done(None) => {}
         Recovery::Done(Some(said)) => log(&said),
         Recovery::Pending(said) => return Err(said.into()),
@@ -201,7 +205,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     // between, the next start puts back what it finds still ours.
     let note = Note { room: uuid.clone(), name: room.clone(), since: recover::unix_now(), job: Job::Fade(Fade { before: was, low, high, started: start_music, restore }) };
     // without the note a kill could leave the volume changed, so nothing is changed
-    if let Err(e) = store.save_note(&note) {
+    if let Err(e) = store.save_note_for(lent, &note) {
         return Err(recover::refuse_no_note(&e.to_string()).into());
     }
 
@@ -314,7 +318,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     }
     // the note goes once the volume is where it should be; otherwise it stays, and the next start tries again
     if settled && !music_left {
-        if let Err(e) = store.clear_note(&uuid) {
+        if let Err(e) = store.clear_note_for(lent, &uuid) {
             log(&msg!("fade-log-note-stays", why = e.to_string()));
         }
     }
@@ -895,8 +899,12 @@ mod tests {
         }
         let held = store2.lock_auto(&sp2.player().uuid).unwrap().got().unwrap();
         let e = fade(&sp2, &store2, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("Another sonostune"), "{e}");
+        assert!(e.contains("busy") && e.contains("this sonostune") && e.contains("try again"), "something here that does not make room: {e}");
         drop(held);
+        store2.foreign.lock().unwrap().push(sp2.player().uuid.clone());
+        let e = fade(&sp2, &store2, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("Another sonostune") && e.contains("try again"), "{e}");
+        store2.foreign.lock().unwrap().clear();
         sp2.fail_reads(true);
         let e = fade(&sp2, &store2, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
         assert_eq!(e, msg!("speaker-no-wifi"));

@@ -506,7 +506,7 @@ mod tests {
     #[test]
     fn another_sonostune_holding_the_room_means_no_fade_and_the_timer_still_stops_the_music() {
         let (sp, store) = room(30, Play::Playing);
-        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        store.foreign.lock().unwrap().push(sp.player().uuid.clone()); // another sonostune holds the room and never makes room
         let hook = |n: usize| {
             if n == 1 {
                 pass(&sp);
@@ -516,7 +516,6 @@ mod tests {
         let f = run(&sp, &store, &script(&hook, &quiet));
         assert!(f.said.contains("did not start") && f.said.contains("still stops the music") && f.said.contains("Another sonostune"), "{}", f.said);
         assert!(sp.volumes_written().is_empty());
-        drop(held);
     }
 
     #[test]

@@ -483,7 +483,7 @@ impl Store for MemoryStore {
         Ok(())
     }
     /// Nothing else runs in a demo, so the lock is always ours.
-    fn lock_auto(&self, _room: &str) -> R<LockOutcome> {
+    fn lock_raw(&self, _room: &str) -> R<LockOutcome> {
         Ok(LockOutcome::Got(Box::new(())))
     }
     fn load_pins(&self) -> R<Vec<String>> {

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::auto::{Wake, FAST};
+use super::lease::{Lease, Lent};
 use super::ports::{Speaker, Store};
 use super::recover::Told;
 use crate::domain::ceiling::{self, Ceiling};
@@ -148,11 +149,23 @@ impl Guard {
 }
 
 /// Keep the ceilings until `stop` is set, saying what happens. Nothing is changed on the speaker except a volume
-/// that is above its ceiling, so there is nothing to put back on the way out.
-pub fn run(sp: &dyn Speaker, store: &dyn Store, stop: &AtomicBool, tick: Duration, wake: &mut dyn Wake, say: &mut dyn FnMut(Told)) {
+/// that is above its ceiling, so there is nothing to put back on the way out. With a `lease` the room is let go of
+/// for a job that asks for it (a fade, an announcement), and nothing is looked at meanwhile.
+pub fn run(sp: &dyn Speaker, store: &dyn Store, stop: &AtomicBool, tick: Duration, wake: &mut dyn Wake, lease: Option<&Lease>, say: &mut dyn FnMut(Told)) {
     let mut guard = Guard::default();
+    let mut dead_job = super::lease::DeadJob::default();
     let (mut notice, mut last) = (true, None::<Instant>);
     while !stop.load(Ordering::SeqCst) {
+        match lease.map(|l| l.make_room(stop)) {
+            Some(Lent::Back) => {
+                // a job that died while it had the room left a note of its own: it is put back first
+                dead_job.look(sp, store, true, say);
+                notice = true;
+            }
+            Some(Lent::Lost) => return,
+            _ => {}
+        }
+        dead_job.look(sp, store, false, say);
         if notice || last.is_none_or(|t| t.elapsed() >= wake.every(FAST)) {
             last = Some(Instant::now());
             for m in guard.look(sp, store, None) {
@@ -370,7 +383,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let looks = AtomicUsize::new(0);
         let mut told: Vec<String> = Vec::new();
-        run(&sp, &store, &stop, Duration::from_millis(1), &mut crate::app::fakes::FakeWake::default(), &mut |m| {
+        run(&sp, &store, &stop, Duration::from_millis(1), &mut crate::app::fakes::FakeWake::default(), None, &mut |m| {
             told.push(m.text().to_string());
             // the speaker gets louder by itself again, then we stop
             if looks.fetch_add(1, Ordering::SeqCst) == 0 {
