@@ -9,6 +9,7 @@
 
 use crate::app::ports::Device;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,8 +27,9 @@ use crate::app::history::Recorder;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{MediaHost, Speaker};
 use crate::app::recover::unix_now;
+use crate::app::{fade, sleep};
+use crate::domain::fade as fading;
 use crate::domain::history::Heard;
-use crate::app::sleep;
 use crate::domain::sleep as when;
 use crate::domain::strip;
 use crate::domain::{NowPlaying, Player, Source};
@@ -52,6 +54,46 @@ enum SleepAnswer {
     Failed,
 }
 
+/// What a fade says while it runs and when it ends.
+enum FadeNote {
+    Said(String),
+    Ended(Result<String, String>),
+}
+
+/// A fade that is running: the way to stop it, where it says how it goes, when it should end and its thread.
+struct RunningFade {
+    stop: Arc<AtomicBool>,
+    rx: Receiver<FadeNote>,
+    ends: Instant,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl RunningFade {
+    /// Stop it and wait until the volume is back: closing the window must not leave it half way.
+    fn end(mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Strip {
+    /// Stop a fade that runs and wait until the volume is back. The window's exit path calls this (see `Session::shut_down`):
+    /// the window may end the process without dropping the strip.
+    pub fn end_fade(&mut self) {
+        if let Some(f) = self.fade.take() {
+            f.end();
+        }
+    }
+}
+
+impl Drop for Strip {
+    fn drop(&mut self) {
+        self.end_fade();
+    }
+}
+
 pub struct Strip {
     /// The reading worker crashed and this was said.
     ended: bool,
@@ -71,6 +113,11 @@ pub struct Strip {
     /// The source the speaker refused a timer for; the button is hidden while it plays.
     sleep_refused: Option<Source>,
     msg_rx: Receiver<Result<String, String>>,
+    sp: Arc<dyn Device>,
+    /// A fade that is running: the way to stop it, and where it says how it ended.
+    fade: Option<RunningFade>,
+    /// Things to say that did not come from a worker (a fade the demo cannot run).
+    notices: Vec<Result<String, String>>,
     /// Where the bar is while it is dragged.
     drag: Option<f32>,
     /// Which track the drag belongs to.
@@ -101,6 +148,7 @@ fn open(p: Player) -> Box<dyn Speaker> {
 impl Strip {
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>, live: &Live) -> Strip {
         let speaker_address = sp.player().address.clone();
+        let device = sp.clone();
         let (now_tx, now_rx) = channel();
         let (act_tx, act_rx) = channel::<Job>();
         let (sleep_tx, sleep_rx) = channel();
@@ -182,6 +230,9 @@ impl Strip {
             sleep_asked: None,
             sleep_refused: None,
             msg_rx,
+            sp: device,
+            fade: None,
+            notices: Vec::new(),
             drag: None,
             track: Default::default(),
             art,
@@ -219,6 +270,20 @@ impl Strip {
         }
         self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
         let mut said: Vec<_> = self.msg_rx.try_iter().collect();
+        said.append(&mut self.notices);
+        let mut ended = false;
+        for note in self.fade.iter().flat_map(|f| f.rx.try_iter()) {
+            match note {
+                FadeNote::Said(s) => said.push(Ok(s)),
+                FadeNote::Ended(r) => {
+                    said.push(r);
+                    ended = true;
+                }
+            }
+        }
+        if ended {
+            self.fade = None;
+        }
         if crashed {
             said.push(Err(super::worker_gone()));
         }
@@ -250,6 +315,7 @@ impl Strip {
         let b = strip::buttons(&n);
         let mut press = None;
         let mut sleeping = None;
+        let mut fade_pick = None;
         self.sleep_refused = strip::still_refused(self.sleep_refused.take(), &n.source);
         let sleep_button = self.sleep_refused.is_none();
         egui::Frame::new().fill(INK_2).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2).inner_margin(egui::Margin::same(12)).show(ui, |ui| {
@@ -285,6 +351,7 @@ impl Strip {
                         press = Some(Action::Next);
                     }
                     sleeping = self.sleep_menu(ui, sleep_button);
+                    fade_pick = self.fade_menu(ui);
                 });
         });
         ui.add_space(4.0);
@@ -295,6 +362,15 @@ impl Strip {
             // shown once the speaker accepts it
             self.sleep_asked = Some(n.source.clone());
             let _ = self.act_tx.send(Job::Sleep(after));
+        }
+        match fade_pick {
+            Some(Some((way, minutes))) => self.start_fade(ui.ctx(), way, Duration::from_secs(minutes * 60)),
+            Some(None) => {
+                if let Some(f) = &self.fade {
+                    f.stop.store(true, Ordering::SeqCst);
+                }
+            }
+            None => {}
         }
         if n.state == crate::domain::Play::Playing && n.duration.is_some() {
             // the bar moves between reads
@@ -333,6 +409,78 @@ impl Strip {
             ui.label(mono_sized(msg!("window-sleep-left", time = when::left(left)), 11.5));
         }
         chosen
+    }
+
+    /// The fade button: a menu of lengths to fade the volume out or in over, or the time left and a way to stop the fade
+    /// that runs. Returns what was chosen (Some(None) is stop).
+    fn fade_menu(&self, ui: &mut egui::Ui) -> Option<Option<(fading::Way, u64)>> {
+        let mut chosen = None;
+        if let Some(f) = &self.fade {
+            let left = f.ends.saturating_duration_since(Instant::now());
+            ui.label(mono_sized(msg!("window-fade-left", time = when::left(left)), 11.5)).on_hover_text(msg!("window-fade-stop-hover"));
+            if ui.button(mono_sized(msg!("window-fade-stop"), 11.5).color(ACCENT)).on_hover_text(msg!("window-fade-stop-hover")).clicked() {
+                chosen = Some(None);
+            }
+            // the time left counts down
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            return chosen;
+        }
+        ui.menu_button(mono_sized(msg!("window-fade-menu"), 11.5).color(PAPER), |ui| {
+            for m in fading::MENU_MINUTES {
+                if ui.button(msg!("window-fade-out", time = when::menu_label(m))).clicked() {
+                    chosen = Some(Some((fading::Way::Out, m)));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            // a fade in on music that plays is always refused: greyed out, with the reason on hover
+            let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
+            for m in fading::MENU_MINUTES {
+                let item = ui.add_enabled(!playing, egui::Button::new(msg!("window-fade-in", time = when::menu_label(m)))).on_disabled_hover_text(msg!("window-fade-in-hover"));
+                if item.clicked() {
+                    chosen = Some(Some((fading::Way::In, m)));
+                    ui.close();
+                }
+            }
+        });
+        chosen
+    }
+
+    /// Fade the volume out and pause, or in up to the volume it has now, on a thread of its own: the window stays
+    /// usable, and the fade puts the volume back on every way out (the same use case as the command line).
+    fn start_fade(&mut self, ctx: &egui::Context, way: fading::Way, length: Duration) {
+        if self.fade.is_some() {
+            return;
+        }
+        let (tx, rx) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let ends = Instant::now() + length;
+        // the demo has no speaker to fade and must not wait or keep a note
+        if crate::adapters::demo::active() {
+            // a plain notice: nothing runs, so the strip does not count as fading
+            self.notices.push(Ok(msg!("window-fade-demo")));
+            return;
+        }
+        let (sp, ctx, flag) = (self.sp.clone(), ctx.clone(), stop.clone());
+        let thread = thread::spawn(move || {
+            let store = super::store();
+            let o = fade::Opts { way, length, to: None };
+            let said = tx.clone();
+            let res = fade::fade(&*sp, &*store, &o, &fade::Waiting(&flag), &mut |m| {
+                let _ = said.send(FadeNote::Said(m.to_string()));
+                ctx.request_repaint();
+            })
+            .map_err(|e| match e.downcast_ref::<fade::Refused>() {
+                // the window has no --to: it says its own thing, chosen by the kind of refusal
+                Some(fade::Refused::InPlaying { room, .. }) => msg!("window-fade-in-playing", room = room.as_str()),
+                Some(fade::Refused::BadTarget { room }) => msg!("window-fade-bad-target", room = room.as_str()),
+                None => e.to_string(),
+            })
+            .and_then(|d| if d.trouble { Err(d.said) } else { Ok(d.said) });
+            let _ = tx.send(FadeNote::Ended(res));
+            ctx.request_repaint();
+        });
+        self.fade = Some(RunningFade { stop, rx, ends, thread: Some(thread) });
     }
 
     fn picture(&self, ui: &mut egui::Ui) {
@@ -439,5 +587,28 @@ impl ArtCache {
                 let _ = self.ask.send(url.clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ending_a_fade_stops_it_and_waits_until_it_is_done() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let (flag, finished) = (stop.clone(), done.clone());
+        // a stand-in for the fade: it runs until it is told to stop, then takes a moment to put the volume back
+        let thread = thread::spawn(move || {
+            while !flag.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(100));
+            finished.store(true, Ordering::SeqCst);
+        });
+        let (_tx, rx) = channel();
+        RunningFade { stop, rx, ends: Instant::now(), thread: Some(thread) }.end();
+        assert!(done.load(Ordering::SeqCst), "end() returned before the volume was back");
     }
 }

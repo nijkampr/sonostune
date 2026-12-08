@@ -71,6 +71,8 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
                     }
                 }
                 Job::Measure(_) => problems.push(msg!("backup-room-measuring", room = name.as_str())),
+                // a fade moves the volume on purpose, so what it reads now is temporary too
+                Job::Fade(_) => problems.push(msg!("backup-room-fading", room = name.as_str())),
                 // an announcement has raised the volume and may have changed the source for a moment
                 Job::Announce(_) => problems.push(msg!("backup-room-announcing", room = name.as_str())),
             }

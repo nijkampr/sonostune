@@ -63,7 +63,7 @@ mod tests {
 
     fn curve(when: u64, software: &str, room: &str, change: crate::domain::Change) -> Curve {
         let band = Band { hz: 100.0, on_db: -20.0, off_db: -20.0, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change, software: software.into(), room: room.into(), file: None }
+        Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change, software: software.into(), room: room.into(), seat: String::new(), file: None }
     }
 
     const ROOM: &str = "RINCON_FAKE01400";

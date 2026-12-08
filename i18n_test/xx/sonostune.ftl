@@ -62,6 +62,8 @@ recover-failed = xx: Couldn't put back: { $list }. Set that by hand in the Sonos
 
 # { $setting } is the name of a setting, for example "sub". { $value } is its value, for example "+4".
 recover-now = xx: { $setting } is { $value } now
+# Said in the list of what was put back or couldn't be: the fade started the music, so it is paused again.
+recover-item-pause = xx: pausing the music
 # { $level } is a number.
 recover-item-volume = xx: volume { $level }
 
@@ -3459,6 +3461,9 @@ backup-failed-not-done = xx: Not tried: { $steps }.
 backup-failed-next = xx: Fix the problem, then run { $command } again. What is already right is left alone.
 backup-and-more = xx: and { $count } more
 backup-room-measuring = xx: { $room } is being measured, so what it reads now may be temporary. Make the backup again when the measurement has ended.
+# { $room } is a room name. Said when a backup is made while a fade of the volume runs in that room.
+backup-room-fading = xx: The volume on { $room } is being faded, so what it reads now is temporary. Make the backup again when the fade has ended.
+
 # { $room } is a room name.
 backup-room-announcing = xx: { $room } is playing an announcement, so its volume and source may be temporary. Make the backup again when the announcement has ended.
 # A heading over the automatic rules you have now, which a restore replaces. The rule lines follow it.
@@ -3592,6 +3597,120 @@ window-demo-no-music = xx: Favourites and music servers are not in the demo. You
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = xx: The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
 
+# --- what another app shared (the phone's share menu)
+
+# Said when something was shared that is not an audio file or a link.
+incoming-nothing = xx: sonostune can play audio files and links to audio, like a radio stream. Share one of those and try again.
+# Said when shared text has no web link in it.
+incoming-no-link = xx: There is no web link in what you shared. sonostune plays audio files and links to audio, like a radio stream. Share one of those and try again.
+# { $site } is the name of a website, for example open.spotify.com.
+incoming-service = xx: Links from { $site } open a page or an app, not a sound that sonostune can send to the speaker. sonostune plays audio files and direct links to audio, like a radio stream. Open that music in the Sonos app instead, or share one of those.
+# The name given to a shared audio file that came without a name.
+incoming-file-name = xx: shared audio
+incoming-file-gone = xx: sonostune can't read that file any more. Share it again from the other app and try again.
+# Said when reading a shared file failed half way, after the song that was playing from this phone was let go.
+incoming-read-failed = xx: sonostune couldn't finish reading that file, so the song that was playing from this phone may stop. Share the file again and try again.
+# { $mb } is a whole number of megabytes.
+incoming-too-big = xx: That file is too big to play this way. The most sonostune takes is { $mb } MB. Share a smaller file, or play it from the Sonos app.
+incoming-title = xx: Play what you shared?
+# { $what } is the name of a file, or the website of a link. { $room } is the name of a room.
+incoming-question = xx: Play { $what } in { $room }?
+incoming-play = xx: play here
+incoming-other-room = xx: choose another room
+# { $what } is the name of a file, or the website of a link.
+incoming-pick = xx: You shared { $what }. Pick the room to play it in.
+
+## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
+
+# How long a fade takes. 10m, 1h, 1h30m and 90 are what to type: keep them. { $text } is what was typed.
+fade-unreadable = xx: Couldn't read "{ $text }" as a length of time. Use something like 10m, 1h, 1h30m or 90 (minutes).
+fade-too-short = xx: A fade needs at least 1 minute. Use something like 10m, 1h, 1h30m or 90 (minutes).
+fade-too-long = xx: The longest fade is 3 hours. Use something like 10m, 1h, 1h30m or 90 (minutes).
+# { $room } is a room name.
+fade-busy = xx: Another sonostune is already working with { $room }. Wait until it is done, then try again.
+fade-already-quiet = xx: The volume on { $room } is 0, so there is nothing to fade out. Turn the volume up, then try again.
+# { $room } is a room name. Said when a fade out is asked for and no music plays.
+fade-nothing-playing = xx: Nothing is playing on { $room }, so there is nothing to fade out. Start the music, then try again.
+fade-bad-target = xx: The volume to fade up to must be between 1 and 100. When the volume on { $room } is 0, say how loud it should get, for example with --to 25.
+# { $room } is a room name. { $was } and { $to } are volumes (numbers).
+fade-in-playing = xx: Music is already playing on { $room } at volume { $was }, which is not quieter than { $to }. A fade in is for starting quietly. Pause the music first, or give a louder volume with --to.
+# { $room } is a room name. { $to } and { $was } are volumes (numbers). { $length } is a time, made by the sleep-left messages.
+fade-start-in = xx: Fading the volume on { $room } up to { $to } over { $length }. Keep sonostune open until it is done. The volume was { $was }; it goes back to that if the fade is stopped.
+# { $room } is a room name. { $from } and { $to } are volumes (numbers). { $length } is a time, made by the sleep-left messages.
+fade-start-in-playing = xx: Fading the volume on { $room } up from { $from } to { $to } over { $length }. Keep sonostune open until it is done. If the fade is stopped, the volume stays where it got to.
+# { $room } is a room name. { $length } is a time, made by the sleep-left messages. { $was } is a volume (a number).
+fade-start-out = xx: Fading the volume on { $room } down over { $length }, then pausing. Keep sonostune open until it is done. The volume was { $was }; it goes back to that when the fade ends.
+# Said when the speaker stopped answering. The reason from the speaker is not shown. The end of the fade says what to do.
+fade-log-failed = xx: The fade ran into a problem and is stopping.
+fade-log-note-stays = xx: Couldn't remove the note about the fade ({ $why }). The next start of sonostune will look at it and put things right.
+# { $room } is a room name. { $to } is a volume (a number).
+fade-done-in = xx: The volume on { $room } is now { $to }. The fade is done.
+# { $room } is a room name. { $was } is a volume (a number).
+fade-done-out = xx: { $room } faded out and paused. The volume is back at { $was }, ready for next time.
+# { $room } is a room name.
+fade-done-out-playing = xx: { $room } faded out, but the music might still be playing, so the volume stays at 0. Pause the music in the Sonos app, then turn the volume up again.
+# { $room } is a room name. { $was } is a volume (a number).
+fade-stopped = xx: The fade on { $room } was stopped. The volume is back at { $was }.
+# { $room } is a room name. { $now } is a volume (a number).
+fade-stopped-left = xx: The fade on { $room } was stopped. The volume is left at { $now }, where the fade got to.
+# { $room } is a room name. { $now } is a volume (a number), or fade-volume-unknown.
+fade-by-hand = xx: The volume on { $room } was changed while it faded, so the fade stopped and left it at { $now }.
+# { $room } is a room name.
+fade-failed = xx: The fade on { $room } stopped because the speaker didn't answer.
+# { $room } is a room name. { $was } is a volume (a number).
+fade-failed-back = xx: The fade on { $room } stopped because the speaker didn't answer. The volume is back at { $was }.
+# { $room } is a room name. { $now } is a volume (a number).
+fade-failed-left = xx: The fade on { $room } stopped because the speaker didn't answer. The volume is left at { $now }, where the fade got to.
+# { $room } is a room name.
+fade-internal = xx: Something went wrong inside sonostune, so the fade on { $room } stopped. Try again, and if it happens again, restart sonostune.
+# { $room } is a room name. { $was } is a volume (a number).
+fade-internal-back = xx: Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is back at { $was }. Try again, and if it happens again, restart sonostune.
+# { $room } is a room name. { $now } is a volume (a number).
+fade-internal-left = xx: Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is left at { $now }, where the fade got to. Try again, and if it happens again, restart sonostune.
+# { $room } is a room name. { $now } is the volume now (a number) or fade-volume-unknown. { $was } is the volume it should be. { $command } is a command, shown as it is.
+fade-not-back = xx: The volume on { $room } is { $now }, not { $was }. Check that the speaker is on and on the same Wi-Fi, then run: { $command }
+# { $room } is a room name. { $now } is a volume (a number) or fade-volume-unknown. { $command } is a command, shown as it is.
+fade-music-left = xx: The fade on { $room } stopped, but the music might still be playing, so the volume is left at { $now }. Pause the music in the Sonos app, then run: { $command }
+# { $room } is a room name. Said after a fade out that could not pause the music, when the volume was turned by hand.
+fade-pause-music = xx: The music on { $room } might still be playing. Pause it in the Sonos app.
+# A volume that could not be read.
+fade-volume-unknown = xx: unknown
+
+# What a killed fade left. { $room } is a room name.
+recover-ended-fade = xx: Last time a fade of the volume on { $room } ended before it finished (sonostune was closed or the computer lost power).
+# { $before }, { $low } and { $high } are numbers.
+note-bad-fade = xx: it holds volumes outside 0 to 100 or in the wrong order ({ $before }, { $low } and { $high }), so it is not used
+
+# Said when Ctrl-C is pressed during a fade. Ctrl-C is a key combination: keep it.
+cli-fade-stopping = xx: stopping and putting the volume back, one moment
+# Said on the second Ctrl-C. Ctrl-C is a key combination: keep it.
+cli-fade-waiting = xx: still putting the volume back. Press Ctrl-C once more to quit without that.
+# Said on the third Ctrl-C. { $command } is a command, shown as it is.
+cli-fade-quitting = xx: quitting without putting the volume back. It is put back the next time you start sonostune, or run: { $command }
+# { $why } is the reason from the computer.
+cli-fade-no-ctrlc = xx: Couldn't set up Ctrl-C, so the fade couldn't promise to put the volume back, and didn't start ({ $why }). Try again, or use the window.
+
+# The window's menu. { $time } is a time, made by the sleep-left messages.
+window-fade-out = xx: Fade out over { $time }
+# { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
+window-fade-in = xx: Fade in to the volume the room has now, over { $time }
+# Shown when the fade in menu is greyed out because music is playing.
+window-fade-in-hover = xx: A fade in is for starting quietly. Pause the music first.
+# { $room } is a room name. Said in the window when a fade in is asked for while music plays.
+window-fade-in-playing = xx: Music is already playing on { $room }. A fade in is for starting quietly. Pause the music first, then try again.
+# { $room } is a room name. Said in the window when there is no volume to fade up to.
+window-fade-bad-target = xx: The volume on { $room } is 0, so there is nothing to fade up to. Turn the volume up, then try again.
+# The button that stops a fade that runs. It puts the volume back.
+window-fade-stop = xx: Stop the fade
+# { $time } is a time, made by the sleep-left messages. Shown while a fade runs, beside the stop button.
+window-fade-left = xx: { $time } left
+# Shown when the pointer rests on the fade's time left or its stop button.
+window-fade-stop-hover = xx: Closing the window stops the fade and puts the volume back.
+# Said when the window or a command can't run a fade in the demo.
+window-fade-demo = xx: Fades are not in the demo. Start sonostune without --demo to try one.
+# The button under the track that opens the menu of fades. The three dots mean a menu follows: keep them.
+window-fade-menu = xx: Fade...
+
 # { $room } is a room name and { $level } a volume from 0 to 100.
 announce-volume-failed = xx: Couldn't set the volume of { $room } to { $level }, and it is louder than that now, so nothing was played. Check the room in the Sonos app, then try again.
 
@@ -3711,3 +3830,51 @@ subfit-set-failed = xx: Could not set the sub to { $level }. Set it yourself wit
 
 # { $now } is a sub level like +4: what the speaker said it is at.
 subfit-set-reads-other = xx: the speaker says it is at { $now }
+
+## Seats: measuring more than one seat and comparing them
+
+# { $max } is a whole number of characters. { $command } is a command to type. Keep it exactly as it is.
+seat-bad-name = xx: A seat name needs between 1 and { $max } characters. Pick a short name, for example: { $command }
+
+# { $skips } is lines about files that were skipped, each ending with a new line, or nothing. { $count } is a whole number of seats. { $command } is a command to type. Keep it exactly as it is.
+seats-need-two = { $count ->
+    [one] xx: { $skips }There is { $count } seat measured, and a comparison needs two. Move the microphone to the next seat and run: { $command }
+   *[other] xx: { $skips }There are { $count } seats measured, and a comparison needs two. Move the microphone to the next seat and run: { $command }
+  }
+
+# { $count } is a whole number of seats.
+seats-other-room = { $count ->
+    [one] xx: { $count } seat was measured in another room and is left out.
+   *[other] xx: { $count } seats were measured in another room and are left out.
+  }
+
+seats-none-differ = xx: The seats sound alike. No band differs by more than the measurements' own wobble, so we can't tell the seats apart.
+seats-cant-judge = xx: These files are from an older version and have no noise check, so nothing could be judged. Measure the seats again to compare them.
+
+# { $count } is a whole number of bands.
+seats-too-quiet = { $count ->
+    [one] xx: { $count } band was too quiet to judge in at least one pair of seats. Measure again with the room as quiet as you can.
+   *[other] xx: { $count } bands were too quiet to judge in at least one pair of seats. Measure again with the room as quiet as you can.
+  }
+
+# { $from } and { $to } are frequencies in Hz, as numbers. { $louder } and { $quieter } are seat names. { $db } is a number of dB.
+seats-widest = xx: The seats differ most between { $from } and { $to } Hz: { $louder } is { $db } dB louder than { $quieter } there.
+# { $hz } is a frequency in Hz, as a number. { $louder } and { $quieter } are seat names. { $db } is a number of dB.
+seats-widest-one = xx: The seats differ most around { $hz } Hz: { $louder } is { $db } dB louder than { $quieter } there.
+
+# The title of the seat screen. Said in capital letters.
+cli-seats-title = xx: THE SEATS, SIDE BY SIDE
+# { $name } is the name of a seat. { $vol } is the volume, a number. { $file } is the name of the saved file.
+cli-seats-line = xx: { $name } was measured at volume { $vol } ({ $file }).
+# Above the table of bands. The levels are in dB, with the overall loudness of each seat taken out.
+cli-seats-table = xx: Only the bands where the seats differ by more than the wobble are listed. Levels are in dB.
+# { $seat } is the name of a seat.
+cli-measure-seat = xx: Put the microphone at { $seat }, where you would sit. The result is saved under that name.
+# { $seat } is the name of a seat. { $next } and { $compare } are commands to type. Keep them exactly as they are.
+cli-measure-seat-saved = xx: Saved as the seat { $seat }. For another seat, move the microphone and run { $next }. To compare the seats, run { $compare }.
+
+# Said when the seats were not all measured with the same microphone.
+seats-different-mic = xx: These seats were not measured with the same microphone, so a difference between them may come from the microphone and not from the seat. Measure the seats again with one microphone.
+# Said when the seats were measured with different speaker software.
+seats-different-software = xx: These seats were measured with different speaker software, so a difference between them may come from an update and not from the seat. Measure the seats again to be sure.
+seats-no-bands = xx: These seats have no bands in common, so there is nothing to compare. Measure the seats again with the same settings.
