@@ -97,17 +97,20 @@ impl UpnpSpeaker {
     /// Does this speaker have a line-in? A speaker that answers no (it has no such
     /// service) does not. If it can't be reached we say yes for now and ask again
     /// next time: hiding a rule for hardware someone has is worse than showing one they don't.
-    fn has_line_in(&self) -> bool {
+    fn line_in_answer(&self) -> Option<bool> {
         let mut known = self.line_in.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(k) = *known {
-            return k;
+        if known.is_some() {
+            return *known;
         }
         match self.call(AUDIO_IN, "GetAudioInputAttributes", "") {
             Ok(_) => *known = Some(true),
             Err(e) if soap_error(e.as_ref()).is_some() => *known = Some(false),
-            Err(_) => return true,
+            Err(_) => return None,
         }
-        known.unwrap_or(true)
+        *known
+    }
+    fn known_line_in(&self) -> bool {
+        self.line_in_answer().unwrap_or(true)
     }
 
     /// The model name from the description, for a Sonos Amp (the only one with a crossover setting) and for
@@ -342,12 +345,16 @@ impl QueueSpeaker for UpnpSpeaker {
         self.call(AVT, "ReorderTracksInQueue", &queue::move_args(first, count, before, update_id)).map(|_| ()).map_err(edit_refused)
     }
 
-    fn play_track(&self, number: usize) -> R<()> {
+    fn queue_to_track(&self, number: usize) -> R<()> {
         let queue_uri = self.player.queue_uri();
         if self.media()?.uri != queue_uri {
             self.set_media(&Media { uri: queue_uri, meta: String::new() }).map_err(|e| queue_said_no("switch", e))?;
         }
-        self.call(AVT, "Seek", &queue::seek_args(number)).map_err(|e| queue_said_no("play", e))?;
+        self.call(AVT, "Seek", &queue::seek_args(number)).map(|_| ()).map_err(|e| queue_said_no("play", e))
+    }
+
+    fn play_track(&self, number: usize) -> R<()> {
+        self.queue_to_track(number)?;
         self.play()
     }
 
@@ -371,6 +378,10 @@ impl Speaker for UpnpSpeaker {
     fn software(&self) -> Option<String> {
         // the one read the description is used for: only the version is kept, never the rest of it
         crate::app::ports::RoomTuning::about(self).ok().map(|a| crate::domain::check::scrub(&a.software)).filter(|s| !s.is_empty())
+    }
+
+    fn has_line_in(&self) -> Option<bool> {
+        self.line_in_answer()
     }
 
     fn read(&self) -> R<State> {
@@ -401,7 +412,7 @@ impl Speaker for UpnpSpeaker {
             surrounds: surround.is_some() && has_surrounds,
             height: height.is_some(),
             tv: night.is_some(),
-            line_in: self.has_line_in(),
+            line_in: self.known_line_in(),
         };
         // the home theatre extras are asked only of a speaker that has what they belong to, and believed only inside their range
         if st.caps.surrounds {
