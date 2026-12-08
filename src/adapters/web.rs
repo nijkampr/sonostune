@@ -87,7 +87,7 @@ fn local_ip(ip: std::net::IpAddr) -> bool {
             return true;
         }
     }
-    ip.is_unspecified() || crate::adapters::upnp::http::is_local_ip(ip)
+    ip.is_unspecified() || crate::adapters::upnp::http::is_not_public_ip(ip)
 }
 
 /// Whether the person's own link already lives here: an address on this network, `localhost`, or a short name of
@@ -200,7 +200,7 @@ fn redirect_allowed(from: &Link, to: &Link) -> bool {
 
 fn on_this_network(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    let local = |ip| ip == std::net::IpAddr::from([0, 0, 0, 0]) || crate::adapters::upnp::http::is_local_ip(ip);
+    let local = |ip| ip == std::net::IpAddr::from([0, 0, 0, 0]) || crate::adapters::upnp::http::is_not_public_ip(ip);
     host == "localhost"
         || host.ends_with(".localhost")
         || host.parse::<std::net::IpAddr>().is_ok_and(local)
@@ -596,6 +596,15 @@ mod tests {
         assert!(is_blocked(&resolve(&mixed, "mixed.example").unwrap_err()));
         // a name that does not exist is still the old error, not a refusal
         assert!(!is_blocked(&resolve(&guard(false), "nowhere.example").unwrap_err()));
+    }
+
+    #[test]
+    fn addresses_set_aside_for_other_uses_are_not_the_internet_either() {
+        for host in ["224.0.0.1", "255.255.255.255", "240.0.0.1", "192.0.0.9", "198.18.0.1", "[fec0::1]", "[ff02::1]", "[64:ff9b:1::1]", "[2002:c0a8:0101::]"] {
+            assert!(on_this_network(host.trim_matches(['[', ']'])), "{host}");
+            assert!(local_ip(host.trim_matches(['[', ']']).parse().unwrap()), "{host}");
+        }
+        assert!(!on_this_network("8.8.8.8") && !on_this_network("2002:0808:0808::1"));
     }
 
     #[test]

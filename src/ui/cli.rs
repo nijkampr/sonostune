@@ -53,6 +53,7 @@ use crate::R;
 use super::json;
 
 mod args;
+mod help;
 mod find_speaker;
 mod dispatch;
 mod json_mode;
@@ -93,7 +94,7 @@ pub fn main() {
     // with --json even a command line we can't read is answered in JSON; help and the version are not errors
     // (what follows a lone "--" is a value, not a flag)
     let json_asked = std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--json");
-    let cli = match Cli::try_parse() {
+    let cli = match help::try_parse() {
         Ok(cli) => cli,
         Err(e) if json_asked && e.use_stderr() => {
             say_line(&json::usage_error(&e.to_string()));
@@ -186,6 +187,7 @@ mod stack_guard {
             .spawn(|| {
                 let mut cmd = Cli::command();
                 cmd.build();
+                help::command().build();
                 assert!(Cli::try_parse_from(["sonostune", "volume", "5"]).is_ok());
                 assert!(Cli::try_parse_from(["sonostune", "--json", "alarm", "add", "07:30"]).is_ok());
                 assert!(Cli::try_parse_from(["sonostune", "bogus"]).is_err());
