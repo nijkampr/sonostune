@@ -35,9 +35,13 @@ impl Opts {
 
 /// The person at the other end: a keyboard in the terminal, a script in a test.
 pub trait Judge {
-    /// One round. Call \`hear\` with A, then B (as often as the person wants), then say what they preferred.
+    /// One round. Call `hear` with A, then B (as often as the person wants), then say what they preferred.
     /// None: they want to stop.
     fn judge(&mut self, round: usize, rounds: usize, hear: &mut dyn FnMut(Label) -> R<()>) -> R<Option<Answer>>;
+    /// The test begins: nothing has been changed yet. Say what it will do. `was` is what the setting is now, and where it goes back to.
+    fn start(&mut self, change: &Change, was: Value, room: &str, rounds: usize);
+    /// The music stopped before this round. Say so and wait. True once it plays again, false to stop the test.
+    fn silent(&mut self, round: usize) -> R<bool>;
     /// The test is over and the setting is still on the last value heard. Show the reveal and, when there is a winner,
     /// say whether to keep it. Always false when they stopped early.
     fn finish(&mut self, outcome: &Outcome) -> R<bool>;
@@ -54,7 +58,7 @@ pub struct Outcome {
     /// The value with more votes. None for a tie, for no difference heard, and for a test that was stopped.
     pub winner: Option<Value>,
     pub stopped: bool,
-    /// The winner stays on the speaker. False: the setting is back to \`was\`.
+    /// The winner stays on the speaker. False: the setting is back to `was`.
     pub kept: bool,
 }
 
@@ -71,16 +75,17 @@ pub fn check_rounds(rounds: usize) -> Result<(), String> {
 /// before the speaker is asked anything, with what to type instead.
 pub fn parse(setting: Setting, values: &[String]) -> Result<Change, String> {
     let name = setting.name();
-    let keys: Vec<String> = measurable_settings().iter().map(|s| s.key().to_string()).collect();
+    let names: Vec<String> = measurable_settings().iter().map(|s| s.name()).collect();
+    let not_able = || msg!("blind-not-able", name = name.as_str(), list = list_comma(&names), command = "sonostune blind loudness", help = "sonostune blind --help");
     let command = |a: &str, b: &str| format!("sonostune blind {} {a} {b}", setting.key());
     match setting.kind() {
-        _ if !crate::domain::change::measurable(setting) => Err(msg!("blind-not-able", name = name, list = list_comma(&keys))),
-        Kind::Switch if !values.is_empty() => Err(msg!("blind-values-for-switch", name = name)),
+        _ if !crate::domain::change::measurable(setting) => Err(not_able()),
+        Kind::Switch if !values.is_empty() => Err(msg!("blind-values-for-switch", name = name.as_str())),
         Kind::Switch => Ok(Change { setting, first: Value::On(false), second: Value::On(true) }),
         Kind::Level { min, max } => {
             let example = if min <= 0 && max >= 4 { command("0", "4") } else { command(&min.to_string(), &max.to_string()) };
             if values.is_empty() {
-                return Err(msg!("blind-values-needed", name = name, min = min, max = max, command = example));
+                return Err(msg!("blind-values-needed", name = name.as_str(), min = min, max = max, command = example));
             }
             let numbers: Vec<Option<i64>> = values.iter().map(|t| t.trim().parse::<i64>().ok()).collect();
             match numbers[..] {
@@ -88,7 +93,7 @@ pub fn parse(setting: Setting, values: &[String]) -> Result<Change, String> {
                 _ => Err(msg!("blind-values-two", raw = values.join(" "), command = example)),
             }
         }
-        _ => Err(msg!("blind-not-able", name = name, list = list_comma(&keys))),
+        _ => Err(not_able()),
     }
 }
 
@@ -129,7 +134,7 @@ fn value_of(change: &Change, a_is_second: bool, label: Label) -> Value {
     }
 }
 
-/// Run the test. \`log\` gets short lines about the room, never a value before the reveal.
+/// Run the test. `log` gets short lines about the room, never a value before the reveal.
 pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool, judge: &mut dyn Judge, log: &mut dyn FnMut(&str)) -> R<Outcome> {
     check_rounds(o.rounds)?;
     if let Some(why) = o.change.problem() {
@@ -163,9 +168,11 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
         since: recover::unix_now(),
         job: Job::Auto { before: vec![(setting, was)], wrote: vec![(setting, o.change.first), (setting, o.change.second)], group: None },
     };
+    // without the note a kill could leave the setting switched, so nothing is changed
     if let Err(e) = store.save_note(&note) {
-        log(&recover::no_note(&e.to_string()));
+        return Err(msg!("blind-no-note", why = e.to_string()).into());
     }
+    judge.start(&o.change, was, &room, o.rounds);
 
     let order = plan(o.rounds, o.seed);
     let mut done: Vec<Round> = Vec::new();
@@ -174,10 +181,20 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
     let mut outcome: Option<Outcome> = None;
     // whatever happens inside, including a bug that panics, we get here and put the setting back
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> R<()> {
-        for (i, &a_second) in order.iter().enumerate() {
-            if cancel.load(Ordering::SeqCst) {
-                stopped = true;
-                break;
+        'rounds: for (i, &a_second) in order.iter().enumerate() {
+            // never a round in silence: if the music stopped, wait for the person
+            loop {
+                if cancel.load(Ordering::SeqCst) {
+                    stopped = true;
+                    break 'rounds;
+                }
+                if is_playing(&sp.read()?) {
+                    break;
+                }
+                if !judge.silent(i + 1)? {
+                    stopped = true;
+                    break 'rounds;
+                }
             }
             let said = judge.judge(i + 1, o.rounds, &mut |label| sp.write(setting, value_of(&o.change, a_second, label)))?;
             match said {
@@ -188,13 +205,18 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
                 }
             }
         }
-        stopped |= cancel.load(Ordering::SeqCst) && done.len() < o.rounds;
+        // a Ctrl-C after the last answer still stops the test: no reveal, no winner, nothing kept
+        stopped |= cancel.load(Ordering::SeqCst);
         let tally = Tally::of(&done, o.change.first);
         let winner = if stopped { None } else { tally.winner().map(|w| if w == Which::First { o.change.first } else { o.change.second }) };
-        let out = Outcome { change: o.change, was, rounds: done.clone(), tally, winner, stopped, kept: false };
+        let mut out = Outcome { change: o.change, was, rounds: done.clone(), tally, winner, stopped, kept: false };
         // a Ctrl-C leaves the reveal to whoever called us: they are not at the keyboard to answer
         if !done.is_empty() && !cancel.load(Ordering::SeqCst) {
             kept = judge.finish(&out)? && winner.is_some() && !stopped;
+            // a Ctrl-C while the question was open stops the test: the winner is not kept
+            if cancel.load(Ordering::SeqCst) {
+                (kept, out.stopped, out.winner) = (false, true, None);
+            }
         }
         outcome = Some(out);
         Ok(())
@@ -289,17 +311,27 @@ mod tests {
         /// Prefer this value in every round; None: no difference.
         likes: Option<Value>,
         keep: bool,
-        /// Answers to give instead of \`likes\`; None in the list stops.
+        /// Answers to give instead of `likes`; None in the list stops.
         scripted: Option<VecDeque<Option<Answer>>>,
         panic_in_round: Option<usize>,
         cancel_in_round: Option<(usize, std::sync::Arc<AtomicBool>)>,
         break_writes_at_finish: bool,
         finished: Option<Outcome>,
         heard: Vec<(usize, Label, Value)>,
+        started: Option<(Value, String, usize)>,
+        /// The music stops after this round's answer.
+        stop_music_after: Option<usize>,
+        /// What the person does when told the music stopped: start it again (true) or stop the test.
+        resume_music: bool,
+        silent_calls: Vec<usize>,
+        /// Ctrl-C comes right after this round's answer.
+        cancel_after_round: Option<(usize, std::sync::Arc<AtomicBool>)>,
+        /// Ctrl-C comes while the question about keeping is open.
+        cancel_in_finish: Option<std::sync::Arc<AtomicBool>>,
     }
 
     fn script(sp: &std::sync::Arc<FakeSpeaker>, change: Change, seed: u64, rounds: usize) -> Script {
-        Script { seed, rounds, change, sp: sp.clone(), likes: None, keep: false, scripted: None, panic_in_round: None, cancel_in_round: None, break_writes_at_finish: false, finished: None, heard: vec![] }
+        Script { seed, rounds, change, sp: sp.clone(), likes: None, keep: false, scripted: None, panic_in_round: None, cancel_in_round: None, break_writes_at_finish: false, finished: None, heard: vec![], started: None, stop_music_after: None, resume_music: true, silent_calls: vec![], cancel_after_round: None, cancel_in_finish: None }
     }
 
     impl Judge for Script {
@@ -323,6 +355,14 @@ mod tests {
                     return Ok(None);
                 }
             }
+            if self.stop_music_after == Some(round) {
+                self.sp.edit(|s| s.transport = "STOPPED".into());
+            }
+            if let Some((r, flag)) = &self.cancel_after_round {
+                if *r == round {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
             if let Some(list) = &mut self.scripted {
                 return Ok(list.pop_front().flatten());
             }
@@ -332,8 +372,21 @@ mod tests {
                 None => Answer::Same,
             }))
         }
+        fn start(&mut self, _change: &Change, was: Value, room: &str, rounds: usize) {
+            self.started = Some((was, room.to_string(), rounds));
+        }
+        fn silent(&mut self, round: usize) -> R<bool> {
+            self.silent_calls.push(round);
+            if self.resume_music {
+                self.sp.edit(|s| s.transport = "PLAYING".into());
+            }
+            Ok(self.resume_music)
+        }
         fn finish(&mut self, outcome: &Outcome) -> R<bool> {
             self.finished = Some(outcome.clone());
+            if let Some(flag) = &self.cancel_in_finish {
+                flag.store(true, Ordering::SeqCst);
+            }
             if self.break_writes_at_finish {
                 self.sp.fail_all_writes(true);
             }
@@ -386,6 +439,7 @@ mod tests {
         let text = reveal(&out).join("\n");
         assert!(text.contains("Round 1") && text.contains("Votes for off: 5") && text.contains("You preferred loudness at off"), "{text}");
         assert_eq!(closing(&out), "loudness is back to on.");
+        assert_eq!(j.started, Some((Value::On(true), "Fake Room".to_string(), 5)), "told what it will do before the first change");
     }
 
     #[test]
@@ -481,6 +535,77 @@ mod tests {
         assert!(e.contains("Nothing was changed"), "{e}");
         assert!(sp.writes().is_empty());
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn music_that_stops_pauses_the_test_and_never_runs_a_round_in_silence() {
+        let (sp, store) = (playing(), MemStore::default());
+        let c = loudness();
+        let mut j = script(&sp, c, 4, 3);
+        j.stop_music_after = Some(1);
+        let out = run(&sp, &store, &opts(c, 3, 4), &mut j).unwrap();
+        assert_eq!(j.silent_calls, vec![2], "asked once, before round 2");
+        assert_eq!(out.rounds.len(), 3, "carried on once the music was back");
+        assert!(sp.state().loudness);
+        assert_eq!(store.note_count(), 0);
+        // the person would rather stop than start the music again
+        let (sp, store) = (playing(), MemStore::default());
+        let mut j = script(&sp, c, 4, 3);
+        j.stop_music_after = Some(1);
+        j.resume_music = false;
+        j.keep = true;
+        let out = run(&sp, &store, &opts(c, 3, 4), &mut j).unwrap();
+        assert!(out.stopped && !out.kept);
+        assert_eq!(out.rounds.len(), 1);
+        assert!(j.heard.iter().all(|(r, _, _)| *r == 1), "nothing was played for round 2");
+        assert!(sp.state().loudness);
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn without_a_note_the_test_does_not_start() {
+        let (sp, store) = (playing(), MemStore::default());
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        let c = loudness();
+        let mut j = script(&sp, c, 1, 3);
+        let e = run(&sp, &store, &opts(c, 3, 1), &mut j).unwrap_err().to_string();
+        assert!(e.contains("nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty());
+        assert!(j.started.is_none() && j.heard.is_empty());
+    }
+
+    #[test]
+    fn a_ctrl_c_after_the_last_answer_is_a_stop_and_keeps_nothing() {
+        let (sp, store) = (playing(), MemStore::default());
+        let c = loudness();
+        let flag = std::sync::Arc::new(AtomicBool::new(false));
+        let mut j = script(&sp, c, 6, 3);
+        j.likes = Some(Value::On(false));
+        j.keep = true;
+        j.cancel_after_round = Some((3, flag.clone()));
+        let out = blind(&*sp, &store, &opts(c, 3, 6), &flag, &mut j, &mut |_| {}).unwrap();
+        assert!(out.stopped && !out.kept);
+        assert_eq!(out.winner, None);
+        assert_eq!(out.rounds.len(), 3);
+        assert!(j.finished.is_none(), "no question after a Ctrl-C");
+        assert!(sp.state().loudness, "put back");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_ctrl_c_while_the_keep_question_is_open_keeps_nothing() {
+        let (sp, store) = (playing(), MemStore::default());
+        let c = loudness();
+        let flag = std::sync::Arc::new(AtomicBool::new(false));
+        let mut j = script(&sp, c, 6, 3);
+        j.likes = Some(Value::On(false));
+        j.keep = true;
+        j.cancel_in_finish = Some(flag.clone());
+        let out = blind(&*sp, &store, &opts(c, 3, 6), &flag, &mut j, &mut |_| {}).unwrap();
+        assert!(out.stopped && !out.kept && out.winner.is_none());
+        assert!(sp.state().loudness);
+        assert_eq!(store.note_count(), 0);
+        assert!(store.load_undo(&sp.player().uuid).unwrap().is_none(), "nothing was kept, so no undo step");
     }
 
     #[test]
@@ -623,6 +748,7 @@ mod tests {
         assert_eq!(parse(Setting::Sub, &v(&["-3", "2"])).unwrap().first, Value::Level(-3));
         let e = parse(Setting::Volume, &[]).unwrap_err();
         assert!(e.contains("can't be compared") && e.contains("loudness") && e.contains("try again"), "{e}");
+        assert!(e.contains("sonostune blind loudness") && e.contains("sonostune blind --help"), "the way to type it is in the message: {e}");
         let e = parse(Setting::Loudness, &v(&["0", "4"])).unwrap_err();
         assert!(e.contains("on or off") && e.contains("Leave them out"), "{e}");
         let e = parse(Setting::Sub, &[]).unwrap_err();

@@ -4339,3 +4339,56 @@ fn levels_read_the_group_and_each_room_from_the_speakers() {
     assert_eq!(l.group, 20);
     assert_eq!(l.rooms.iter().map(|(p, v)| (p.room.as_str(), *v)).collect::<Vec<_>>(), [("Kitchen", 10), ("Den", 20), ("Living", 30)]);
 }
+
+/// `blind --json` through the real program, with scripted answers on stdin, against the fake speaker.
+/// With three rounds the second value is A in exactly one of them, so answering "a" every time gives the first value
+/// two votes to one, whatever the random order was.
+#[test]
+fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winner() {
+    use std::process::{Command, Stdio};
+    let fake = Fake::start();
+    let home = std::env::temp_dir().join(format!("sonostune-blind-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec!["--room", fake.addr.as_str(), "--json", "blind", "loudness", "--rounds", "3"];
+        args.extend_from_slice(extra);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune"))
+            .args(&args)
+            .env("SONOSTUNE_CONFIG", &home)
+            .env_remove("NO_COLOR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Enter after A, Enter after B, then the answer, three times
+        child.stdin.take().unwrap().write_all(b"\n\na\n\n\na\n\n\na\n").unwrap();
+        child.wait_with_output().unwrap()
+    };
+    assert_eq!(fake.get("Loudness"), "1");
+
+    // no --keep: a script has no one to ask, so the setting is back to what it was
+    let out = run(&[]);
+    let stdout = String::from_utf8(out.stdout.clone()).unwrap();
+    assert!(out.status.success(), "{stdout} {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout.lines().count(), 1, "only the result on stdout: {stdout:?}");
+    let v: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!((v["setting"].as_str(), v["kept"].as_bool(), v["stopped"].as_bool()), (Some("loudness"), Some(false), Some(false)));
+    assert_eq!(v["rounds"].as_array().unwrap().len(), 3);
+    assert_eq!(v["tally"]["first"], 2);
+    assert_eq!(v["tally"]["second"], 1);
+    assert_eq!(v["winner"], false);
+    assert_eq!(v["was"], true);
+    let questions = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(questions.contains("Round 1 of 3") && questions.contains("Which sounded better?"), "{questions}");
+    assert_eq!(fake.get("Loudness"), "1", "back to on");
+
+    // --keep: the winner (off) stays
+    let out = run(&["--keep"]);
+    let v: serde_json::Value = serde_json::from_str(&String::from_utf8(out.stdout.clone()).unwrap()).unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!((v["kept"].as_bool(), v["winner"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(fake.get("Loudness"), "0", "the winner was kept");
+    let _ = std::fs::remove_dir_all(&home);
+}

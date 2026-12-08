@@ -259,7 +259,9 @@ enum Cmd {
     },
     /// Put back the sound from before the last change
     Undo,
-    /// A blind listening test: sonostune switches a setting between two values at random while your own music plays, you say which you like better, and at the end it tells you which was which. Plays nothing itself
+    /// A blind listening test of a setting. Your own music keeps playing and sonostune plays nothing.
+    /// It switches the setting between two values at random and you say which you like better.
+    /// At the end it tells you which was which.
     Blind {
         /// The setting: trueplay, loudness, night, bass, treble, sub, surround or height
         setting: String,
@@ -2522,18 +2524,11 @@ fn blind_cmd(room: Option<&str>, store: &FileStore, setting: &str, values: &[Str
     use crate::domain::blind::Label;
     use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 
-    // what to compare and how long is read before the speaker is asked anything
+    // what to compare and how long is read before the speaker is asked anything. The speaker is read once, by the use case.
     let setting = Setting::from_key(setting).ok_or_else(|| msg!("control-no-setting", key = setting))?;
     let change = blind::parse(setting, values)?;
     blind::check_rounds(rounds)?;
     let sp = speaker(room)?;
-    let room_name = clean_text(&sp.player().room);
-    // told before anything is changed, and before the questions: no music, no test
-    let st = sp.read()?;
-    blind::preflight(&st, &room_name, &change)?;
-    let say = |line: &str| blind_say(json, line);
-    say(&msg!("cli-blind-intro", name = setting.name(), room = room_name.as_str(), rounds = (rounds as i64)));
-    say(&msg!("cli-blind-restores", name = setting.name(), value = st.value(setting).map(|v| setting.shown(v)).unwrap_or_default()));
 
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
@@ -2590,8 +2585,10 @@ fn blind_cmd(room: Option<&str>, store: &FileStore, setting: &str, values: &[Str
                 for (label, name) in [(Label::A, "A"), (Label::B, "B")] {
                     hear(label)?;
                     blind_say(self.json, &msg!("cli-blind-listen", label = name));
-                    if self.line().is_none() {
-                        return Ok(None);
+                    // q stops here too, not only at the question
+                    match self.line() {
+                        Some(l) if !l.trim().eq_ignore_ascii_case("q") => {}
+                        _ => return Ok(None),
                     }
                 }
                 loop {
@@ -2607,6 +2604,17 @@ fn blind_cmd(room: Option<&str>, store: &FileStore, setting: &str, values: &[Str
                     }
                 }
             }
+        }
+
+        fn start(&mut self, change: &crate::domain::Change, was: crate::domain::Value, room: &str, rounds: usize) {
+            let s = change.setting;
+            blind_say(self.json, &msg!("cli-blind-intro", name = s.name(), room = room, rounds = (rounds as i64)));
+            blind_say(self.json, &msg!("cli-blind-restores", name = s.name(), value = s.shown(was)));
+        }
+
+        fn silent(&mut self, _round: usize) -> R<bool> {
+            blind_say(self.json, &msg!("cli-blind-silent"));
+            Ok(self.line().is_some_and(|l| !l.trim().eq_ignore_ascii_case("q")))
         }
 
         fn finish(&mut self, out: &blind::Outcome) -> R<bool> {
@@ -2962,8 +2970,6 @@ mod tests {
         assert!(e.contains("--yes") && e.contains("try again"), "{e}");
     }
 
-    /// Every command is on one side: answered in JSON, or refused by name. json_answer names the refused ones
-    /// too, so a new command doesn't compile until it is put on a side; this keeps the two lists agreeing.
     #[test]
     fn blind_takes_a_setting_two_levels_and_a_number_of_rounds() {
         let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
@@ -2975,6 +2981,8 @@ mod tests {
         assert!(parse(&["blind", "sub", "1", "2", "3"]).is_err(), "two values at most");
     }
 
+    /// Every command is on one side: answered in JSON, or refused by name. json_answer names the refused ones
+    /// too, so a new command doesn't compile until it is put on a side; this keeps the two lists agreeing.
     #[test]
     fn every_command_is_answered_in_json_or_refused_by_name() {
         let answered: &[&[&str]] = &[

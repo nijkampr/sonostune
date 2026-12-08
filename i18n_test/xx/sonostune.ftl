@@ -3438,8 +3438,8 @@ demo-no-backup = xx: The demo has no real rooms, so there is nothing to back up 
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = xx: The number of rounds goes from { $min } to { $max }. Pick a number in that range, then try again.
-# { $name } is the name of a setting. { $list } is the words you type for the settings that can be compared. Keep the words.
-blind-not-able = xx: { $name } can't be compared this way. These can: { $list }. Pick one of them, then try again.
+# { $name } is the name of a setting. { $list } is a list of the names of the settings that can be compared. { $command } and { $help } are commands to copy.
+blind-not-able = xx: { $name } can't be compared this way. These can: { $list }. Pick one of them, for example { $command }. The words to type are in { $help }. Then try again.
 # { $name } is a setting that is on or off.
 blind-values-for-switch = xx: { $name } is on or off, so there are no two values to give. Leave them out, then try again.
 # { $name } is a setting with levels. { $min } and { $max } are its lowest and highest level. { $command } is a command to copy.
@@ -3492,7 +3492,7 @@ cli-blind-restores = xx: { $name } goes back to { $value } when you are done, un
 # { $round } and { $rounds } are numbers.
 cli-blind-round = xx: Round { $round } of { $rounds }
 # { $label } is the letter A or B.
-cli-blind-listen = xx: Listen to { $label }, then press Enter.
+cli-blind-listen = xx: Listen to { $label }, then press Enter. Type q to stop.
 # The letters are what you type. Keep them.
 cli-blind-pick = xx: Which sounded better? Type a or b. Type s if you heard no difference, r to hear them again, or q to stop.
 # The letters are what you type. Keep them.
@@ -3505,3 +3505,8 @@ cli-blind-waiting = xx: still putting your setting back. Press Ctrl-C once more 
 cli-blind-quitting = xx: quitting without putting the setting back. Run sonostune recover to put it back.
 # { $why } is the reason from the computer.
 cli-blind-no-ctrlc = xx: Couldn't set up Ctrl-C, so the test couldn't promise to put your setting back, and didn't start ({ $why }). Try again.
+
+## Blind listening test, review fixes (#130)
+# { $why } is the reason from the computer.
+blind-no-note = xx: We couldn't save the note that lets sonostune put your setting back after a crash ({ $why }). So we didn't start, and nothing was changed. Check that the settings folder can be written to, then try again.
+cli-blind-silent = xx: The music stopped, so the test is paused. Start your music again, then press Enter to carry on, or type q to stop.

@@ -938,12 +938,13 @@ pub fn sleep(left: Option<Duration>) -> String {
 
 // ------------------------------------------------------------------ blind
 
-/// A value as a script reads it: on or off is true or false, a level is its number.
+/// A value as a script reads it: on or off is true or false, a level is its number. A test only holds switches and
+/// levels (`Change::problem` refuses the rest), so anything else is null, never a translated word.
 fn plain(v: Value) -> serde_json::Value {
     match v {
         Value::On(b) => serde_json::Value::Bool(b),
         Value::Level(n) => n.into(),
-        other => serde_json::Value::String(other.shown()),
+        _ => serde_json::Value::Null,
     }
 }
 
