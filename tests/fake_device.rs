@@ -1118,8 +1118,8 @@ mod measuring {
     use std::sync::atomic::AtomicBool;
 
     use sonostune::app::measure::measure;
-    use sonostune::app::ports::{CurveStore, MediaHost, Microphone, Served};
-    use sonostune::domain::measurement::{Curve, Opts};
+    use sonostune::app::ports::{MediaHost, Microphone, Served};
+    use sonostune::domain::measurement::Opts;
 
     /// Nothing may be served, recorded or saved when a measurement is refused.
     struct Never;
@@ -1137,22 +1137,16 @@ mod measuring {
             None
         }
     }
-    impl CurveStore for Never {
-        fn save_curve(&self, _: &Curve) -> sonostune::R<PathBuf> {
-            panic!("nothing should be saved")
-        }
-        fn curves(&self, _: usize) -> Vec<Curve> {
-            Vec::new()
-        }
-        fn load_curve(&self, _: &std::path::Path) -> sonostune::R<Curve> {
-            panic!("nothing should be loaded")
-        }
-    }
 
     fn try_measure(sp: &UpnpSpeaker, force: bool) -> String {
         let mut no_mic = || -> sonostune::R<Box<dyn Microphone>> { panic!("the microphone should stay closed") };
         let o = Opts { secs: 3.0, pairs: 2, force, ..Opts::default() };
-        measure(sp, &Never, &Never, &mut no_mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string()
+        static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let st = store(&format!("refused-{}", RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let said = measure(sp, &Never, &*st, &mut no_mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        let dir = st.dir().unwrap();
+        assert!(!dir.join("notes").exists() && !dir.join("curves").exists(), "a refused measurement keeps no note and saves nothing");
+        said
     }
 
     #[test]

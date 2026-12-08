@@ -2,6 +2,13 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
+## Unreleased
+
+### Fixed
+
+- **The speaker is put back after a kill or a power cut.** Before a measurement (also with `--ungroup`) or an automatic profile switch changes your speaker, sonostune now writes a small note in the settings folder: what the speaker had, and what it set it to. When everything is back, the note is removed. If sonostune was killed halfway, the next start of any command or the window for that room reads the note and puts back only what still looks like ours. A volume you turned since, a source you started, a group you changed: left alone, and we say what we found. A note that is broken is reported and removed, and nothing is changed. If the speaker can't be reached, the note stays and nothing new starts for that room until it is dealt with.
+- **Automatic profiles remember the real "before" sound after a kill.** Before, a restart took the switched sound as the new "before", so the original sound was lost. Now the first thing a new run does is put the old sound back.
+
 ## 0.3.0 (2026-12-08)
 
 ### Before you upgrade

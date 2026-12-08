@@ -293,6 +293,16 @@ impl Session {
         } else {
             (None, after)
         };
+        // a run that was killed left a note: put the speaker back now, off the window's thread (the loop does it itself when it runs)
+        if autopilot.is_none() {
+            let (sp, say, ctx) = (sp.clone(), status_tx.clone(), ctx.clone());
+            thread::spawn(move || {
+                if let Some(m) = crate::app::recover::recover(&*sp, &FileStore::open()) {
+                    let _ = say.send(Ok(m));
+                    ctx.request_repaint();
+                }
+            });
+        }
 
         {
             let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());

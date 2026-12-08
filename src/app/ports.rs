@@ -11,6 +11,7 @@ use crate::domain::auto::AutoFile;
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::library::Page;
 use crate::domain::musicserver::{Listing, Server};
+use crate::domain::note::Note;
 use crate::domain::link::Link;
 use crate::domain::tuning::{Field, Tuning};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
@@ -324,6 +325,15 @@ pub trait Store: Send + Sync {
     /// An unreadable file is an error that says what to do; callers can carry on without pins.
     fn load_pins(&self) -> R<Vec<String>>;
     fn save_pins(&self, pinned: &[String]) -> R<()>;
+    /// Keep the note for a room (a Sonos unit id): what a use case is about to change on the speaker and
+    /// what it set it to, so the next start can put it back if this run is killed. Fails when there is
+    /// nowhere to keep it, with a sentence that says what to do.
+    fn save_note(&self, note: &Note) -> R<()>;
+    /// The note for a room, None when there is none. A note that is there but can't be used (too big,
+    /// unreadable, garbled, for another room) is an error that says why; the caller reports it and clears it.
+    fn load_note(&self, room: &str) -> R<Option<Note>>;
+    /// Take the note away. Safe when there is none.
+    fn clear_note(&self, room: &str);
     /// Changes whenever the rules file does, so it is read again only then.
     fn auto_version(&self) -> u64 {
         0

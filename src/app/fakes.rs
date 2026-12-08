@@ -12,6 +12,7 @@ use super::live::Clock;
 use super::ports::{MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
+use crate::domain::note::Note;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
@@ -822,6 +823,10 @@ pub struct MemStore {
     remembered: Mutex<Option<Player>>,
     auto: Mutex<AutoFile>,
     pins: Mutex<Vec<String>>,
+    /// The notes as text, by room, the way the real folder keeps them.
+    notes: Mutex<BTreeMap<String, String>>,
+    /// Keeping a note fails while this is set (no settings folder).
+    pub fail_note_saves: AtomicBool,
     /// Reading the pinned rooms fails while this is set.
     pub fail_pin_loads: AtomicBool,
     /// Saving the pinned rooms fails while this is set.
@@ -841,6 +846,18 @@ pub struct MemStore {
 }
 
 impl MemStore {
+    /// The note kept for a room, as text.
+    pub fn note_text(&self, room: &str) -> Option<String> {
+        self.notes.lock().unwrap().get(room).cloned()
+    }
+    /// Put a note in as text, as a dead run (or a bad disk) would have left it.
+    #[cfg(feature = "measure")]
+    pub fn put_note_text(&self, room: &str, text: &str) {
+        self.notes.lock().unwrap().insert(room.into(), text.into());
+    }
+    pub fn note_count(&self) -> usize {
+        self.notes.lock().unwrap().len()
+    }
     #[cfg(feature = "measure")]
     pub fn curve_count(&self) -> usize {
         self.curves.lock().unwrap().len()
@@ -911,6 +928,27 @@ impl Store for MemStore {
             }
         }
         Ok(LockOutcome::Got(Box::new(Guard(self.locks.clone(), room.to_string()))))
+    }
+    fn save_note(&self, note: &Note) -> R<()> {
+        if self.fail_note_saves.load(Ordering::SeqCst) {
+            return Err(crate::adapters::store::NO_FOLDER.into());
+        }
+        self.notes.lock().unwrap().insert(note.room.clone(), note.to_text());
+        Ok(())
+    }
+    fn load_note(&self, room: &str) -> R<Option<Note>> {
+        let Some(text) = self.notes.lock().unwrap().get(room).cloned() else { return Ok(None) };
+        if text.len() as u64 > crate::domain::note::MAX_NOTE {
+            return Err("the note is too big".into());
+        }
+        let note = Note::from_text(&text)?;
+        if note.room != room {
+            return Err("the note is for another room".into());
+        }
+        Ok(Some(note))
+    }
+    fn clear_note(&self, room: &str) {
+        self.notes.lock().unwrap().remove(room);
     }
     fn auto_version(&self) -> u64 {
         self.auto_saves.load(Ordering::SeqCst)

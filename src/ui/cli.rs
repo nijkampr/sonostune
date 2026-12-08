@@ -477,7 +477,14 @@ fn found_rooms() -> R<Vec<Player>> {
 fn speaker(room: Option<&str>) -> R<UpnpSpeaker> {
     let store = FileStore::open();
     match connect_once(&UpnpNetwork, &store, room)? {
-        Connected::Ready(p) => Ok(UpnpSpeaker::new(p)),
+        Connected::Ready(p) => {
+            let sp = UpnpSpeaker::new(p);
+            // a run that was killed halfway left a note: put the speaker back first. Said on stderr, so --json stays clean.
+            if let Some(said) = crate::app::recover::recover(&sp, &store) {
+                eprintln!("{said}");
+            }
+            Ok(sp)
+        }
         Connected::Pick(list) => Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
     }
 }

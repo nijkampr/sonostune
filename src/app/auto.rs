@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use super::control;
 use super::live::{Clock, Pace, SystemClock, Watcher};
 use super::ports::{LockOutcome, Speaker, Store};
+use super::recover::{self, Recovery};
 use crate::domain::auto::{pick, AutoFile, Input, Rule, Trigger};
+use crate::domain::note::{Job, Note};
 use crate::domain::now::{clean_text, Play};
 use crate::domain::{Capabilities, Family, Setting, Sound, State};
 use crate::R;
@@ -122,6 +124,10 @@ pub struct Auto {
     undo_kept: bool,
     /// What is left to put back, as last said, and when to try again.
     left_said: Vec<Setting>,
+    /// A final try left things not put back: the note keeps these (what they were, what we left in them).
+    leftover: Option<(Sound, Sound)>,
+    /// The person was told once that no note can be kept.
+    note_warned: bool,
     retry_at: Option<Duration>,
 }
 
@@ -152,7 +158,7 @@ impl Auto {
         };
         // something could not be put back last time: try again, and never start over with a new snapshot
         if self.active.is_none() && self.before.is_some() && self.retry_at.is_none_or(|t| now >= t) {
-            if let Some(m) = self.put_back(sp, None, Some(&st), Way::Quick, now) {
+            if let Some(m) = self.put_back(sp, store, false, Some(&st), Way::Quick, now) {
                 return Ok(Some(m));
             }
         }
@@ -181,7 +187,7 @@ impl Auto {
                 if !removed && now.saturating_sub(since) < GRACE {
                     return Ok(None);
                 }
-                let said = self.put_back(sp, Some(store), Some(&st), Way::Quick, now);
+                let said = self.put_back(sp, store, true, Some(&st), Way::Quick, now);
                 Ok(said.map(|m| format!("{} {m}", if removed { "That rule is gone." } else { "No rule fits any more." })))
             }
             (None, None) => {
@@ -206,6 +212,8 @@ impl Auto {
         // the sound from now is the undo step, and what we go back to if this is the first switch
         let snapshot = st.sound();
         let _ = store.save_undo(&sp.player().uuid, &snapshot);
+        // the note comes before the first write: if we are killed from here on, the next start knows what to put back
+        let warned = self.note_before_switch(sp, store, &snapshot, &profile);
         let (mut written, mut failed): (Sound, Vec<&str>) = (Vec::new(), Vec::new());
         for &(s, v) in &profile {
             match sp.write(s, v) {
@@ -215,6 +223,7 @@ impl Auto {
         }
         if written.is_empty() && !profile.is_empty() {
             // nothing changed, so nothing to put back; said once, then not tried again until the rule changes
+            self.sync_note(sp, store);
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true });
             return Err(format!("Couldn't switch to '{}': the speaker didn't take it. Check that it is on and on the same Wi-Fi.", rule.profile).into());
         }
@@ -235,14 +244,67 @@ impl Auto {
             before.wrote.push((s, v));
         }
         self.active = Some(Active { rule: rule.clone(), left, held: false });
+        // what we really left in each setting is what the next start compares with
+        let warned = self.sync_note(sp, store).or(warned);
         let problem = if failed.is_empty() { String::new() } else { format!(" Couldn't set {}.", failed.join(", ")) };
-        Ok(Some(format!("Switched to '{}' by itself: {}. Undo puts the sound back.{problem}", rule.profile, rule.because())))
+        let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
+        Ok(Some(format!("Switched to '{}' by itself: {}. Undo puts the sound back.{problem}{no_note}", rule.profile, rule.because())))
+    }
+
+    /// Keep the note for what the switches have changed, or take it away when nothing is left to put back.
+    /// Says once if it can't be kept.
+    fn sync_note(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+        let uuid = sp.player().uuid.clone();
+        let job = match (&self.leftover.take(), &self.before) {
+            (Some((before, wrote)), _) => Job::Auto { before: before.clone(), wrote: wrote.clone() },
+            (None, Some(b)) => Job::Auto { before: b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), wrote: b.wrote.clone() },
+            (None, None) => {
+                store.clear_note(&uuid);
+                return None;
+            }
+        };
+        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), job })
+    }
+
+    /// The note as it must be before a switch writes: the settings it is about to write join the ones
+    /// already touched, with the value we plan to leave in each.
+    fn note_before_switch(&mut self, sp: &dyn Speaker, store: &dyn Store, snapshot: &Sound, profile: &Sound) -> Option<String> {
+        let (base, mut touched, mut wrote) = match &self.before {
+            Some(b) => (&b.sound, b.touched.clone(), b.wrote.clone()),
+            None => (snapshot, Vec::new(), Vec::new()),
+        };
+        for &(s, v) in profile {
+            if !touched.contains(&s) {
+                touched.push(s);
+            }
+            wrote.retain(|(w, _)| *w != s);
+            wrote.push((s, v));
+        }
+        let before: Sound = base.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
+        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), job: Job::Auto { before, wrote } })
+    }
+
+    fn keep(&mut self, store: &dyn Store, note: Note) -> Option<String> {
+        match store.save_note(&note) {
+            Ok(()) => None,
+            Err(e) => (!std::mem::replace(&mut self.note_warned, true)).then(|| recover::no_note(&e.to_string())),
+        }
     }
 
     /// Put back what the automatic switches changed. `undo`: also keep the sound from just
     /// before this as the undo step (not on the way out, when nothing is left to undo to).
     /// What can't be put back stays in `before` for the next try, unless this is the way out.
-    fn put_back(&mut self, sp: &dyn Speaker, undo: Option<&dyn Store>, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
+    fn put_back(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
+        let had = self.before.is_some();
+        let said = self.put_back_inner(sp, store, undo, seen, way, now);
+        // the note follows what is left: gone when everything is back, kept (and cut down) when not
+        if had {
+            self.sync_note(sp, store);
+        }
+        said
+    }
+
+    fn put_back_inner(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
         self.active = None;
         self.quiet_since = None;
         self.before.as_ref()?;
@@ -271,13 +333,15 @@ impl Auto {
             // we can't tell what is theirs, so we write nothing over it
             let before = self.before.take()?;
             let old: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s)).copied().collect();
+            // the note stays: the next start reads the speaker and puts back what still looks like ours
+            self.leftover = Some((old.clone(), before.wrote.clone()));
             return Some(format!(
                 "Couldn't read the speaker to check what you changed by hand, so {} not put back. {}",
                 names_of(&old),
                 set_by_hand(&old)
             ));
         };
-        if let (Some(store), false) = (undo, self.undo_kept) {
+        if let (true, false) = (undo, self.undo_kept) {
             let _ = store.save_undo(&sp.player().uuid, &current.sound());
             self.undo_kept = true;
         }
@@ -294,6 +358,9 @@ impl Auto {
             }
         }
         let keys: Vec<Setting> = left.iter().map(|(s, _)| *s).collect();
+        if way == Way::Final && !left.is_empty() {
+            self.leftover = Some((left.clone(), before.wrote.iter().filter(|(s, _)| keys.contains(s)).copied().collect()));
+        }
         if left.is_empty() || way == Way::Final {
             self.before = None;
             self.undo_kept = false;
@@ -319,8 +386,8 @@ impl Auto {
     }
 
     /// The way out: put the sound back as it was before the first switch, if there was one.
-    pub fn finish(&mut self, sp: &dyn Speaker) -> Option<String> {
-        self.put_back(sp, None, None, Way::Final, Duration::ZERO)
+    pub fn finish(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+        self.put_back(sp, store, false, None, Way::Final, Duration::ZERO)
     }
 
     /// The switch was turned off: put the sound back at once.
@@ -328,7 +395,7 @@ impl Auto {
         if self.retry_at.is_some_and(|t| now < t) {
             return None;
         }
-        self.put_back(sp, Some(store), None, Way::Quick, now).map(|m| format!("Automatic profiles are off. {m}"))
+        self.put_back(sp, store, true, None, Way::Quick, now).map(|m| format!("Automatic profiles are off. {m}"))
     }
 }
 
@@ -364,7 +431,7 @@ pub struct Env<'a> {
 pub fn run(env: &Env, wake: &mut dyn Wake, say: &mut dyn FnMut(String)) -> R<()> {
     let mut auto = Auto::default();
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watch(env, &mut auto, wake, say)));
-    if let Some(m) = auto.finish(env.sp) {
+    if let Some(m) = auto.finish(env.sp, env.store) {
         say(m);
     }
     res.unwrap_or_else(|_| Err("sonostune hit an internal error. The sound was put back; start automatic profiles again.".into()))
@@ -377,9 +444,31 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(St
     let (mut last_minute, mut last_look) = (None, Instant::now());
     let (mut told, mut told_file): (Option<String>, Option<String>) = (None, None);
     let mut notice = true;
+    // A note from a loop that died comes first. Until its speaker is put back, nothing new is switched
+    // (that would bury the note), and it is tried again every few seconds.
+    let (mut recovered, mut try_again, mut told_note): (bool, Option<Instant>, Option<String>) = (false, None, None);
     while !env.stop.load(Ordering::SeqCst) {
         if let Some(s) = env.switched {
             s.store(auto.switched(), Ordering::SeqCst);
+        }
+        if !recovered {
+            if try_again.is_none_or(|t| Instant::now() >= t) {
+                match recover::recover_locked(env.sp, env.store) {
+                    Recovery::Nothing | Recovery::Done(None) => recovered = true,
+                    Recovery::Done(Some(m)) => {
+                        recovered = true;
+                        say(m);
+                    }
+                    Recovery::Pending(m) => {
+                        once(&mut told_note, m, say);
+                        try_again = Some(Instant::now() + RETRY);
+                    }
+                }
+            }
+            if !recovered {
+                notice = wake.wait(env.tick);
+                continue;
+            }
         }
         // read again only when the file changed, so a rule added elsewhere counts at once
         let version = env.store.auto_version();
@@ -919,7 +1008,7 @@ mod tests {
         assert_eq!(auto.tick(&sp, &store, &r, MIN, at(1)).unwrap(), None, "not again every look");
         assert!(sp.writes().is_empty());
         assert!(!auto.switched());
-        assert_eq!(auto.finish(&sp), None);
+        assert_eq!(auto.finish(&sp, &store), None);
     }
 
     #[test]
@@ -990,12 +1079,12 @@ mod tests {
         assert!(!auto.switched(), "no write went through, so there is nothing to put back");
         assert_eq!(auto.tick(&sp, &store, &r, MIN, at(1)).unwrap(), None, "not tried again every look");
         sp.fail_all_writes(false);
-        assert_eq!(auto.finish(&sp), None);
+        assert_eq!(auto.finish(&sp, &store), None);
         assert!(sp.writes().is_empty());
         // the speaker is fine again and another rule applies: now it works, with a fresh snapshot
         sp.edit(|s| s.sub = 7);
         assert!(auto.tick(&sp, &store, &rules(&["tv party"]), MIN, at(2)).unwrap().is_some());
-        auto.finish(&sp).unwrap();
+        auto.finish(&sp, &store).unwrap();
         assert_eq!(sp.state().sub, 7);
     }
 
@@ -1007,7 +1096,7 @@ mod tests {
         let said = auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap().unwrap();
         assert!(said.contains("Couldn't set height"), "{said}");
         assert!(auto.switched());
-        auto.finish(&sp).unwrap();
+        auto.finish(&sp, &store).unwrap();
         assert_eq!((sp.state().sub, sp.state().height), (4, 2));
         assert!(!sp.writes().iter().skip_while(|s| **s != Setting::Height).skip(1).any(|s| *s == Setting::Height), "height was never written");
     }
@@ -1048,7 +1137,7 @@ mod tests {
         // the TV rule fits again before the retry is due: the first sound (sub 4) is still what comes back
         assert!(auto.tick(&sp, &store, &rules(&["tv party"]), MIN, at(2)).unwrap().unwrap().contains("'party'"));
         assert_eq!(sp.state().sub, 9);
-        auto.finish(&sp).unwrap();
+        auto.finish(&sp, &store).unwrap();
         assert_eq!(sp.state().sub, 4, "not film's 5, which was never the person's sound");
     }
 
@@ -1058,7 +1147,7 @@ mod tests {
         let mut auto = Auto::default();
         auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
         sp.fail_next_reads(2);
-        let said = auto.finish(&sp).unwrap();
+        let said = auto.finish(&sp, &store).unwrap();
         assert!(said.starts_with("Put the sound back"), "the third try read it: {said}");
         assert_eq!(sp.state().sub, 4);
 
@@ -1066,7 +1155,7 @@ mod tests {
         auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(10)).unwrap();
         let writes = sp.writes().len();
         sp.fail_reads(true);
-        let said = auto.finish(&sp).unwrap();
+        let said = auto.finish(&sp, &store).unwrap();
         sp.fail_reads(false);
         assert!(said.contains("Couldn't read the speaker") && said.contains("not put back") && said.contains("by hand, or run sonostune undo"), "{said}");
         assert!(said.contains("sub to +4") && !said.contains("keep trying"), "{said}");
@@ -1150,12 +1239,12 @@ mod tests {
         auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
         sp.fail_writes_of(Setting::Sub);
         sp.fail_writes_of(Setting::Height);
-        let said = auto.finish(&sp).unwrap();
+        let said = auto.finish(&sp, &store).unwrap();
         assert!(said.starts_with("Couldn't put back the sound: sub, height were not put back."), "{said}");
         assert!(said.ends_with("Set sub to +4, height to +2 by hand, or run sonostune undo."), "{said}");
         assert!(!said.contains("keep trying"), "{said}");
         assert!(!auto.switched(), "nothing is kept for later: this is the end");
-        assert_eq!(auto.finish(&sp), None);
+        assert_eq!(auto.finish(&sp, &store), None);
     }
 
     #[test]
@@ -1164,14 +1253,14 @@ mod tests {
         let mut auto = Auto::default();
         auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
         sp.edit(|s| s.sub = -3);
-        auto.finish(&sp).unwrap();
+        auto.finish(&sp, &store).unwrap();
         assert_eq!((sp.state().sub, sp.state().height), (-3, 2));
     }
 
     #[test]
     fn leaving_without_a_switch_writes_nothing() {
         let (sp, _) = rig();
-        assert_eq!(Auto::default().finish(&sp), None);
+        assert_eq!(Auto::default().finish(&sp, &MemStore::default()), None);
         assert!(sp.writes().is_empty());
     }
 
@@ -1694,4 +1783,184 @@ mod tests {
         assert!(!handle.is_done(), "still running");
         handle.done = None; // nothing to wait for when this test ends
     }
+
+    // ---- a loop that is killed: the note, and the next start
+
+    const ME: &str = "RINCON_FAKE01400";
+
+    fn sound_of(sp: &FakeSpeaker) -> Sound {
+        sp.state().sound()
+    }
+
+    #[test]
+    fn a_switch_keeps_a_note_and_every_way_back_takes_it_away() {
+        let r = rules(&["tv film"]);
+        for way in ["no rule fits", "switched off", "the way out"] {
+            let (sp, store) = rig();
+            let mut auto = Auto::default();
+            auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+            match store.load_note(ME).unwrap().expect("a note after the switch").job {
+                Job::Auto { before, wrote } => {
+                    assert!(before.contains(&(Setting::Sub, crate::domain::Value::Level(4))), "the sound from before: {before:?}");
+                    assert!(wrote.contains(&(Setting::Sub, crate::domain::Value::Level(5))), "what we left in it: {wrote:?}");
+                    assert!(!before.iter().any(|(s, _)| *s == Setting::Volume), "only what a switch touched");
+                }
+                other => panic!("{other:?}"),
+            }
+            match way {
+                "no rule fits" => {
+                    tv_off(&sp);
+                    auto.tick(&sp, &store, &r, MIN, at(1)).unwrap();
+                    auto.tick(&sp, &store, &r, MIN, at(1) + GRACE).unwrap();
+                }
+                "switched off" => {
+                    auto.stand_down(&sp, &store, at(5)).unwrap();
+                }
+                _ => {
+                    auto.finish(&sp, &store).unwrap();
+                }
+            }
+            assert_eq!(sp.state().sub, 4, "{way}");
+            assert_eq!(store.note_count(), 0, "{way}");
+        }
+    }
+
+    #[test]
+    fn a_switch_that_wrote_nothing_leaves_no_note() {
+        let (sp, store) = rig();
+        sp.fail_all_writes(true);
+        assert!(Auto::default().tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).is_err());
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_stopped_loop_that_could_not_put_everything_back_keeps_the_note() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        sp.fail_writes_of(Setting::Sub);
+        let said = auto.finish(&sp, &store).unwrap();
+        assert!(said.starts_with("Couldn't put back the sound: sub was"), "{said}");
+        let kept = store.load_note(ME).unwrap().expect("what is left is still noted");
+        match kept.job {
+            Job::Auto { before, .. } => assert_eq!(before, vec![(Setting::Sub, crate::domain::Value::Level(4))]),
+            other => panic!("{other:?}"),
+        }
+        // the next start, with the speaker answering again
+        sp.clear_write_failures();
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(m.contains("Put back: sub"), "{m}");
+        assert_eq!(sp.state().sub, 4);
+        assert_eq!(store.note_count(), 0);
+    }
+
+    fn said_by(r: Recovery) -> String {
+        match r {
+            Recovery::Done(Some(m)) => m,
+            other => panic!("expected a message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_kill_between_two_switches_keeps_the_sound_from_before_the_first() {
+        let (sp, store) = rig();
+        let start = sound_of(&sp);
+        let r = rules(&["tv 22:00-07:00 late", "tv film"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap(); // film
+        auto.tick(&sp, &store, &r, 23 * 60, at(60)).unwrap(); // late
+        drop(auto); // killed: nothing was put back, and the loop's own memory is gone
+        assert_eq!((sp.state().sub, sp.state().night), (0, true));
+
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(m.starts_with("Last time automatic profiles for Fake Room ended before it finished") && m.contains("Put back:"), "{m}");
+        assert_eq!(sound_of(&sp), start, "the sound from before the first switch, not the one from before the second");
+        assert_eq!(store.note_count(), 0);
+        // undo goes to the sound we found, like any other going back
+        assert_eq!(store.load_undo(ME).unwrap().unwrap().iter().find(|(s, _)| *s == Setting::Night).unwrap().1, crate::domain::Value::On(true));
+
+        // the next loop starts from the restored sound: its "before" is the real one
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        assert_eq!(sp.state().sub, 5);
+        auto.finish(&sp, &store).unwrap();
+        assert_eq!(sound_of(&sp), start);
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn what_was_changed_by_hand_while_the_loop_was_dead_is_left_alone_and_reported() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv late"]), MIN, at(0)).unwrap();
+        drop(auto);
+        sp.edit(|s| s.sub = -3); // the person turned the sub down
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(m.contains("Left alone, because it changed since: sub is -3"), "{m}");
+        assert_eq!(sp.state().sub, -3);
+        assert!(!sp.state().night, "the rest went back");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_loop_that_starts_after_a_kill_puts_the_old_sound_back_before_it_switches() {
+        let (sp, store) = rig();
+        with_rules(&store, &["tv film"]);
+        let start = sound_of(&sp);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        drop(auto);
+        let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+        let mut said = Vec::new();
+        run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            if m.starts_with("Switched") {
+                stop.store(true, Ordering::SeqCst);
+            }
+            said.push(m);
+        })
+        .unwrap();
+        assert!(said[0].starts_with("Last time automatic profiles"), "{said:?}");
+        assert!(said[1].starts_with("Switched"), "{said:?}");
+        assert_eq!(sound_of(&sp), start, "the way out put back the real sound, not the film one");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_loop_that_cannot_reach_the_speaker_after_a_kill_switches_nothing_and_keeps_the_note() {
+        let (sp, store) = rig();
+        with_rules(&store, &["tv film"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        drop(auto);
+        let (note, writes) = (store.note_text(ME).unwrap(), sp.writes().len());
+        sp.fail_reads(true);
+        let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+        let mut said = Vec::new();
+        run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            said.push(m);
+            stop.store(true, Ordering::SeqCst);
+        })
+        .unwrap();
+        assert!(said[0].contains("couldn't reach the speaker to put things back"), "{said:?}");
+        assert_eq!(sp.writes().len(), writes, "nothing was written");
+        assert_eq!(store.note_text(ME), Some(note), "the note is untouched");
+    }
+
+    #[test]
+    fn a_loop_does_not_touch_a_note_another_sonostune_is_working_on() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        drop(auto);
+        store.foreign.lock().unwrap().push(ME.to_string());
+        assert_eq!(recover::recover(&sp, &store), None, "its lock is held elsewhere");
+        assert_eq!(sp.state().sub, 5);
+        assert_eq!(store.note_count(), 1);
+        // and once nobody holds it, the next start does the job
+        store.foreign.lock().unwrap().clear();
+        assert!(recover::recover(&sp, &store).unwrap().contains("Put back"));
+        assert_eq!(sp.state().sub, 4);
+        assert!(store.lock_auto(ME).unwrap().got().is_some(), "the lock was let go again");
+    }
+
 }
