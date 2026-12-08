@@ -146,6 +146,15 @@ fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: b
         Some(rule) => {
             let fresh = |n: &crate::domain::note::Note| n.age(now).is_ok_and(|a| a <= STALE_AFTER);
             if held.as_ref().is_some_and(|h| h.rule == rule) && matches!(&note, Ok(Some(n)) if fresh(n)) {
+                // still the same rule: nothing is written to the speaker, but its end is worked out again, so a day
+                // whose end was missed cannot leave the old end behind for the retries to count from
+                let until = clock::ends_at(&rule, minute, now);
+                if file.holding.as_ref().is_some_and(|h| h.until != until) {
+                    file.holding = Some(Held { room: uuid, rule, until });
+                    if let Err(e) = store.save_clock(&file) {
+                        return Outcome::Problem(msg!("clock-cant-keep", why = e.to_string()));
+                    }
+                }
                 return Outcome::Nothing;
             }
             // our own earlier switch, young enough to trust: carry on from its "before"
@@ -245,7 +254,7 @@ pub fn holds(store: &dyn Store, room: &str, minute: u16) -> bool {
 pub fn retry_wanted(store: &dyn Store, minute: u16, now: u64) -> bool {
     let (Ok(file), Ok(auto)) = (store.load_clock(), store.load_auto()) else { return false };
     let Some(h) = file.holding.clone() else { return false };
-    !in_charge(&auto.rules, &h.rule, minute) && matches!(store.load_note(&h.room), Ok(Some(_))) && now < clock::retry_until(&h)
+    !in_charge(&auto.rules, &h.rule, minute) && matches!(store.load_note(&h.room), Ok(Some(_))) && now < clock::retry_until(&h, now)
 }
 
 /// A rule that did not run, for the window to show.
@@ -640,6 +649,37 @@ mod tests {
         store.save_clock(&gone).unwrap();
         assert!(!retry_wanted(&store, at(3, 15), over + 26 * 3600), "no miss at all, and still no retries");
         assert!(store.load_clock().unwrap().holding.is_some(), "the profile is still held: the window puts it back when it opens");
+    }
+
+    #[test]
+    fn a_missed_day_does_not_leave_the_old_end_for_the_retries_to_count_from() {
+        // real time: the note is dated by the real clock
+        let day1 = now() / 60 * 60;
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        apply_due(&sp, &store, at(21, 0), day1);
+        assert_eq!(store.load_clock().unwrap().holding.unwrap().until, day1 + 7200);
+        // the end on day 1 never ran. Day 2's start edge comes a little less than a day later: the rule is still held
+        // and its note is still young enough, so nothing is written, but the end is worked out again
+        let day2 = day1 + 86_400 - 600;
+        let writes = sp.writes().len();
+        assert_eq!(apply_due(&sp, &store, at(21, 0), day2), Outcome::Nothing);
+        assert_eq!(sp.writes().len(), writes);
+        let held = store.load_clock().unwrap().holding.unwrap();
+        assert_eq!(held.until, day2 + 7200, "day 2's end, not day 1's");
+        // day 2's end: the speaker cannot be reached. The retries run for four hours after day 2's end, and stop
+        sp.fail_reads(true);
+        let end2 = day2 + 7200;
+        assert!(matches!(apply_due(&sp, &store, at(23, 0), end2), Outcome::Away(_)));
+        let n = tries(&store, at(23, 15), end2, |t| {
+            assert!(matches!(apply_due(&sp, &store, at(23, 15), t), Outcome::Away(_)));
+        });
+        assert_eq!(n, (clock::RETRY_FOR / 900) as usize);
+        assert!(!retry_wanted(&store, at(23, 15), end2 + clock::RETRY_FOR));
+        // a held end more than a day ahead (a damaged file) is not believed: no retries
+        let mut far = store.load_clock().unwrap();
+        far.holding.as_mut().unwrap().until = u64::MAX;
+        store.save_clock(&far).unwrap();
+        assert!(!retry_wanted(&store, at(23, 15), end2 + 900));
     }
 
     #[test]

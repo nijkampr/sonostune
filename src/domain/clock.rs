@@ -89,14 +89,20 @@ pub struct Held {
 /// When the rule's window ends, for a switch made at `minute` (inside the window) at Unix time `now`. Within an hour
 /// of the truth if the clocks change in between, which the retry limit does not mind.
 pub fn ends_at(rule: &Rule, minute: u16, now: u64) -> u64 {
+    debug_assert!(rule.window.is_some(), "a clock rule has a window");
     let Some(w) = rule.window else { return now };
     let ahead = (u64::from(w.to) + 1440 - u64::from(minute)) % 1440;
     now - now % 60 + ahead * 60
 }
 
-/// Should the phone still try to put the sound back? Only while a profile is held past its end, for [RETRY_FOR] after
-/// that end, whatever else happened to the files.
-pub fn retry_until(held: &Held) -> u64 {
+/// Until when the phone may try to put the sound back: [RETRY_FOR] after the end of the held profile, whatever else
+/// happened to the files. An end more than a day ahead of `now` cannot be ours (a rule's time is under a day long):
+/// the file is damaged or was written by a clock that was wrong. It is not believed, and gives no retries at all,
+/// since clamping it would keep them going for ever (each look would move the clamp on).
+pub fn retry_until(held: &Held, now: u64) -> u64 {
+    if held.until > now.saturating_add(24 * 60 * 60) {
+        return 0;
+    }
     held.until.saturating_add(RETRY_FOR)
 }
 
@@ -304,7 +310,11 @@ missed 5 1260 later start any 21:00-23:00 late\nmissed 5 1260 away start any lat
         assert_eq!(ends_at(&night, at(23, 0), t), t + 8 * 3600, "across midnight");
         assert_eq!(ends_at(&night, at(6, 0), t), t + 3600);
         let held = Held { room: "R".into(), rule: r, until: 100 };
-        assert_eq!(retry_until(&held), 100 + RETRY_FOR);
+        assert_eq!(retry_until(&held, 50), 100 + RETRY_FOR);
+        let far = Held { until: u64::MAX, ..held.clone() };
+        assert_eq!(retry_until(&far, 1_000), 0, "an end more than a day ahead is not believed");
+        let edge = Held { until: 1_000 + 86_400, ..held.clone() };
+        assert_eq!(retry_until(&edge, 1_000), 1_000 + 86_400 + RETRY_FOR, "a day ahead is a rule that ends tomorrow");
     }
 
     #[test]
