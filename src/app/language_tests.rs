@@ -748,6 +748,28 @@ fn the_history_says_everything_in_the_language() {
 }
 
 #[test]
+fn a_profile_for_a_while_says_everything_in_the_language() {
+    use crate::app::fakes::{FakeClock, FakeWake};
+    use crate::app::hold::{run, Env};
+    use crate::app::recover::Told;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+    in_language("xx", || {
+        let (sp, store, clock, stop) = (FakeSpeaker::new(), MemStore::default(), FakeClock::default(), AtomicBool::new(false));
+        let env = Env { sp: &sp, store: &store, clock: &clock, stop: &stop, tick: Duration::from_millis(250), switched: None };
+        let mut said = Vec::new();
+        run(&env, "late", Duration::from_secs(600), &mut FakeWake::advancing(&clock, Duration::from_secs(60)), &mut |t: Told| said.push(t)).unwrap();
+        assert_eq!(said.len(), 2);
+        for t in &said {
+            assert!(marked(t.text()), "not in the language: {}", t.text());
+        }
+        assert!(marked(&crate::domain::hold::parse("soon").unwrap_err()));
+        assert!(marked(&crate::domain::hold::parse("0").unwrap_err()));
+        assert!(marked(&crate::domain::hold::parse("13h").unwrap_err()));
+    });
+}
+
+#[test]
 fn what_another_app_shared_says_everything_in_the_language() {
     use crate::app::incoming::{accept, play, read_file, Files, Inbox};
     use crate::app::fakes::{FakeHost, FakeWeb};
