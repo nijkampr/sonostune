@@ -283,7 +283,7 @@ window-auto-regroup-tip = Sonos takes a soundbar out of its group when the TV st
 window-auto-keep = no profile
 # The status light and the button lock a rule can set. The choices are leave it, or set it.
 window-auto-light = status light
-window-auto-lock = buttons
+window-auto-lock = button lock
 window-auto-leave = leave
 window-auto-light-on = on
 window-auto-light-off = off
@@ -651,6 +651,11 @@ rule-action-light-on = turn the status light on
 rule-action-light-off = turn the status light off
 rule-action-lock-on = lock the buttons
 rule-action-lock-off = unlock the buttons
+# What a rule did, after the rule came into charge. Lower case: they are joined into one sentence, and the first letter is made a capital.
+rule-did-light-on = turned the status light on
+rule-did-light-off = turned the status light off
+rule-did-lock-on = locked the buttons
+rule-did-lock-off = unlocked the buttons
 
 # Picking a favourite, playlist, server or item by number or name (src/domain/library.rs). { $noun } is a key the program picks: favourite, playlist, server or item. Keep the keys and translate only the text after them.
 # { $command } is a command to type, for example sonostune playlists.
@@ -837,8 +842,8 @@ auto-switch-failed = Couldn't switch to '{ $profile }': the speaker didn't take 
 auto-set-failed = Couldn't change the status light or the buttons: the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
 auto-switched = Switched to '{ $profile }' by itself: { $because }. Undo puts the sound back.
-# { $list } is what was set, for example "light to off, lock to on". { $because } is why the rule is in charge, made by the rule-because messages.
-auto-set-switches = Set { $list } by itself: { $because }. Undo puts it back.
+# { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
+auto-set-switches = { $list } by itself: { $because }. Undo puts it back.
 auto-nothing-to-set = This speaker has no status light or button lock the rule can set, so it changed nothing.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = Couldn't set { $list }.
@@ -892,7 +897,7 @@ auto-rule-exists = That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = Added rule { $number }: { $rule }. Rules are tried in this order, and the first that fits wins.
 auto-times-both = Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
-auto-pick-profile = Pick a profile for the rule first.
+auto-pick-profile = Pick a profile for the rule first, or choose 'no profile' to set only the status light or the button lock.
 auto-pick-room = Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
 # { $checkbox } is the label of the box in the window.
 auto-keep-needs-regroup = A rule with no profile has to do something else. Set the status light or the buttons, tick '{ $checkbox }' for a TV rule, or pick a profile.

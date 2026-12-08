@@ -1967,8 +1967,8 @@ impl Session {
                 }
                 if toggle(ui, &label, self.auto_what == what).clicked() {
                     self.auto_what = what;
-                    // a TV rule with no profile is most often for putting the room back
-                    if what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv {
+                    // a TV rule with no profile and no light or lock is for putting the room back
+                    if what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv && self.auto_light.is_none() && self.auto_lock.is_none() {
                         self.auto_regroup = true;
                     }
                 }
@@ -2018,7 +2018,7 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            result = Some(auto::add_rule_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, (self.auto_light, self.auto_lock)));
+            result = Some(auto::add_rule_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();

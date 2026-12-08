@@ -228,6 +228,17 @@ impl Rule {
         Ok(Rule { trigger, window, action, regroup, light, lock })
     }
 
+    /// What was done, in the past tense, for the light or the lock set to `v`: "turned the status light off".
+    pub fn did(s: Setting, v: Value) -> Option<String> {
+        Some(match (s, v) {
+            (Setting::Light, Value::On(true)) => msg!("rule-did-light-on"),
+            (Setting::Light, Value::On(false)) => msg!("rule-did-light-off"),
+            (Setting::Lock, Value::On(true)) => msg!("rule-did-lock-on"),
+            (Setting::Lock, Value::On(false)) => msg!("rule-did-lock-off"),
+            _ => return None,
+        })
+    }
+
     /// The status light and the button lock this rule sets, as settings.
     pub fn switches(&self) -> Vec<(Setting, Value)> {
         [(Setting::Light, self.light), (Setting::Lock, self.lock)].into_iter().filter_map(|(s, on)| Some((s, Value::On(on?)))).collect()
