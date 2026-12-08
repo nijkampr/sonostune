@@ -73,6 +73,7 @@ fn a_group_volume_says_what_it_did_in_the_language() {
         assert!(marked(&crate::i18n::msg!("window-volume-this-room-only")));
         assert!(marked(&crate::i18n::msg!("volume-undo-room-moved", room = "B")));
         assert!(marked(&crate::i18n::msg!("volume-undo-cant-see-group")));
+        assert!(marked(&crate::i18n::msg!("volume-undo-partly", rooms = "B")) && marked(&crate::i18n::msg!("volume-undo-partly-none")));
         assert!(marked(&crate::i18n::msg!("volume-undo-left-group", room = "B")));
     });
 }

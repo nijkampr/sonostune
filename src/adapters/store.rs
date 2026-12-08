@@ -253,6 +253,9 @@ impl Store for FileStore {
         let mut volumes = Vec::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             if let Some(uuid) = line.strip_prefix("lead:") {
+                if lead.is_some() {
+                    return Err(unreadable_undo(&path, "it names the lead twice"));
+                }
                 lead = Some(uuid.trim().to_string()).filter(|u| !u.is_empty());
                 continue;
             }
@@ -1022,7 +1025,7 @@ mod tests {
         assert_eq!(s.load_group_undo("RINCON_D").unwrap(), None, "another room has none");
         s.clear_group_undo("RINCON_K");
         assert_eq!(s.load_group_undo("RINCON_K").unwrap(), None);
-        for bad in ["lead:RINCON_D\nRINCON_K=loud\n", "lead:RINCON_D\nRINCON_K=101\n", "lead:RINCON_D\nno equals sign\n", "lead:RINCON_D\n=5\n", "lead:RINCON_D\n", "RINCON_K=10\n", "lead:\nRINCON_K=10\n", "\n"] {
+        for bad in ["lead:RINCON_D\nRINCON_K=loud\n", "lead:RINCON_D\nRINCON_K=101\n", "lead:RINCON_D\nno equals sign\n", "lead:RINCON_D\n=5\n", "lead:RINCON_D\n", "lead:RINCON_D\nlead:RINCON_K\nRINCON_K=10\n", "RINCON_K=10\n", "lead:\nRINCON_K=10\n", "\n"] {
             fs::write(s.dir().unwrap().join("undo-group").join("RINCON_K.kv"), bad).unwrap();
             let e = s.load_group_undo("RINCON_K").unwrap_err();
             assert_eq!(crate::app::coded::code_of(&*e), Code::UndoUnreadable, "{bad:?}");

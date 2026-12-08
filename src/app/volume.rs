@@ -136,36 +136,58 @@ pub fn set_room(sp: &dyn Speaker, store: &dyn Store, room: &Player, volume: i64,
     let group = group_of(sp);
     let before = group.as_ref().and_then(|g| undoable.then(|| read_levels(sp, g)));
     sp.set_room_volume(room, volume)?;
-    if let Some(g) = &group {
-        keep_levels(sp, store, &g.lead, before);
+    match &group {
+        Some(g) => keep_levels(sp, store, &g.lead, before),
+        // a change the group step doesn't cover: the step before it would undo the wrong thing
+        None if undoable => {
+            store.clear_undo(&sp.player().uuid);
+            store.clear_group_undo(&sp.player().uuid);
+        }
+        None => {}
     }
     Ok(msg!("volume-room-set", volume = volume, room = clean_text(&room.room)))
 }
 
-/// Put every room back to the volumes of a group step. Only rooms that the lead of that step still leads are touched,
-/// and none when this room is not one of them or the layout can't say: a room someone moved to another group, or took
-/// out, is left alone and said so. When we can't tell who leads whom, nothing is changed.
+/// Put every room back to the volumes of a group step. Who leads whom is decided first, for every room, before
+/// anything is written: if the layout can't say, nothing is changed. Only rooms that the lead of that step still leads are
+/// touched, and none when this room is not one of them. A room someone moved to another group, or took out, is left alone
+/// and said so. If a write fails partway, the message says which rooms were put back and which were not.
 pub fn undo_group(sp: &dyn Speaker, step: &GroupStep) -> R<String> {
     let me = sp.player();
+    let cant_tell = || Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-group"));
     let rooms = sp.layout_rooms().map_err(|_| Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-rooms")))?;
-    let led_by_then = |p: &Player| -> R<bool> { Ok(sp.coordinator_of(&p.uuid).map_err(|_| Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-group")))? == step.lead) };
+    let led_by_then = |p: &Player| -> R<bool> { Ok(sp.coordinator_of(&p.uuid).map_err(|_| cant_tell())? == step.lead) };
     if !led_by_then(me)? {
         return Err(Coded::boxed(Code::Failed, msg!("volume-undo-left-group", room = clean_text(&me.room))));
     }
-    let mut failed = Vec::new();
+    // decide everything first
+    enum Plan<'a> {
+        Set(&'a Player, i64),
+        Left(&'a Player),
+        Gone,
+    }
+    let mut plan = Vec::new();
     for (uuid, volume) in &step.volumes {
-        let room = rooms.iter().find(|p| p.uuid == *uuid).or(Some(me).filter(|m| m.uuid == *uuid));
-        match room {
-            Some(p) if !led_by_then(p)? => failed.push(msg!("volume-undo-room-moved", room = clean_text(&p.room))),
-            Some(p) => {
-                if let Err(e) = sp.set_room_volume(p, *volume) {
-                    failed.push(msg!("control-write-failed", name = clean_text(&p.room), why = e.to_string()));
-                }
-            }
-            None => failed.push(msg!("volume-undo-room-gone")),
+        plan.push(match rooms.iter().find(|p| p.uuid == *uuid).or(Some(me).filter(|m| m.uuid == *uuid)) {
+            Some(p) if !led_by_then(p)? => Plan::Left(p),
+            Some(p) => Plan::Set(p, *volume),
+            None => Plan::Gone,
+        });
+    }
+    // then write
+    let (mut done, mut failed) = (Vec::new(), Vec::new());
+    for p in plan {
+        match p {
+            Plan::Set(p, volume) => match sp.set_room_volume(p, volume) {
+                Ok(()) => done.push(p.clone()),
+                Err(e) => failed.push(msg!("control-write-failed", name = clean_text(&p.room), why = e.to_string())),
+            },
+            Plan::Left(p) => failed.push(msg!("volume-undo-room-moved", room = clean_text(&p.room))),
+            Plan::Gone => failed.push(msg!("volume-undo-room-gone")),
         }
     }
-    finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)
+    let partly = if done.is_empty() { msg!("volume-undo-partly-none") } else { msg!("volume-undo-partly", rooms = names(&done)) };
+    finish(msg!("control-undone"), partly, msg!("control-undo-then"), &failed)
 }
 
 #[cfg(test)]
@@ -343,6 +365,41 @@ mod tests {
         assert_eq!(code_of(&*e), Code::PartlyDone);
         assert!(e.to_string().contains("Living") && e.to_string().contains("isn't in the group any more"), "{e}");
         assert_eq!(levels_of(&sp, &rooms), [10, 20, 60], "Kitchen and Den are back, Living stays where it is");
+    }
+
+    #[test]
+    fn a_room_set_when_the_group_cannot_be_seen_leaves_no_stale_step() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        sp.fail_group_check(true);
+        set_room(&sp, &store, &rooms[2], 5, true).unwrap();
+        sp.fail_group_check(false);
+        let e = control::undo(&sp, &store).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NothingToUndo, "the group step is not the last change any more");
+        assert_eq!(levels_of(&sp, &rooms), [20, 40, 5]);
+    }
+
+    #[test]
+    fn undo_writes_nothing_when_the_layout_cannot_be_read() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        sp.no_layout();
+        let e = control::undo(&sp, &store).unwrap_err();
+        assert!(e.to_string().contains("were not put back") && e.to_string().contains("run sonostune undo again"), "{e}");
+        assert_eq!(levels_of(&sp, &rooms), [20, 40, 60]);
+    }
+
+    #[test]
+    fn a_write_that_fails_partway_says_who_was_put_back_and_who_was_not() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        sp.fail_volume_of(&rooms[2].uuid);
+        let e = control::undo(&sp, &store).unwrap_err();
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+        let text = e.to_string();
+        assert!(text.contains("put back: Kitchen and Den") && text.contains("Living"), "{text}");
+        assert!(!text.contains("no volumes were put back"), "{text}");
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 60]);
     }
 
     #[test]
