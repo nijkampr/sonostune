@@ -136,16 +136,18 @@ fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: b
             return Outcome::Problem(said(e.to_string(), warn));
         }
     };
-    if sp.read().is_err() {
+    let Ok(seen) = sp.read() else {
         let warn = keep(&mut file, Why::Away);
         return Outcome::Away(said(msg!("clock-away"), warn));
-    }
+    };
     // read again under the lock: what was there a moment ago may be gone
     let note = store.load_note(&uuid);
     match due {
         Some(rule) => {
             let fresh = |n: &crate::domain::note::Note| n.age(now).is_ok_and(|a| a <= STALE_AFTER);
-            if held.as_ref().is_some_and(|h| h.rule == rule) && matches!(&note, Ok(Some(n)) if fresh(n)) {
+            // a rule that changes nothing here has no note, and was said once when it started: it is not applied again
+            let nothing = super::auto::changes_nothing(&rule, &seen);
+            if held.as_ref().is_some_and(|h| h.rule == rule) && (nothing || matches!(&note, Ok(Some(n)) if fresh(n))) {
                 // still the same rule: nothing is written to the speaker, but its end is worked out again, so a day
                 // whose end was missed cannot leave the old end behind for the retries to count from
                 let until = clock::ends_at(&rule, minute, now);
@@ -360,6 +362,33 @@ mod tests {
         assert!(store.note_text(&room(&sp)).is_some(), "the note that lets a dead phone put it back");
         assert_eq!(store.load_clock().unwrap().holding.unwrap().rule.profile(), Some("late"));
         assert_ne!(sp.state().sound(), before);
+    }
+
+    #[test]
+    fn a_clock_rule_for_the_light_switches_it_at_the_start_and_puts_it_back_at_the_end() {
+        let (sp, store) = rig(&["any 22:00-07:00 +light off +lock on"]);
+        sp.edit(|s| s.light = Some(true));
+        let out = apply_due(&sp, &store, at(22, 0), now());
+        assert!(matches!(&out, Outcome::Switched(m) if m.starts_with("Turned the status light off and locked the buttons by itself")), "{out:?}");
+        assert_eq!((sp.state().light, sp.state().lock), (Some(false), Some(true)));
+        assert!(store.note_text(&room(&sp)).is_some(), "the note that lets a dead phone put it back");
+        let out = apply_due(&sp, &store, at(7, 0), now());
+        assert!(matches!(out, Outcome::PutBack(_)), "{out:?}");
+        assert_eq!((sp.state().light, sp.state().lock), (Some(true), Some(false)));
+        assert!(store.note_text(&room(&sp)).is_none());
+    }
+
+    #[test]
+    fn a_held_rule_that_changes_nothing_is_said_once_and_not_on_every_wake() {
+        let (sp, store) = rig(&["any 22:00-07:00 +light off"]);
+        sp.edit(|s| s.light = None);
+        let out = apply_due(&sp, &store, at(22, 0), now());
+        assert!(matches!(&out, Outcome::Switched(m) if m.contains("changed nothing")), "{out:?}");
+        for minute in [at(22, 15), at(22, 30), at(3, 0)] {
+            assert!(matches!(apply_due(&sp, &store, minute, now()), Outcome::Nothing), "said again at {minute}");
+        }
+        assert!(sp.writes().is_empty());
+        assert!(matches!(apply_due(&sp, &store, at(7, 0), now()), Outcome::PutBack(_)));
     }
 
     #[test]

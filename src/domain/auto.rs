@@ -5,6 +5,7 @@
 use super::now::Source;
 use crate::i18n::{list_and, msg};
 use super::profile::{check_name, BUILT_IN};
+use super::setting::{Setting, Value};
 use super::state::Capabilities;
 
 /// What a rule listens to.
@@ -113,6 +114,9 @@ const JOIN: &str = "+join";
 const LEAD: &str = "+lead";
 /// The last word of a TV rule that puts the room back in its group when the TV is off.
 const REGROUP: &str = "+regroup";
+/// "+light off" and "+lock on" end a rule too: the status light and the button lock while the rule is in charge.
+const LIGHT: &str = "+light";
+const LOCK: &str = "+lock";
 
 /// One rule: when this is so, do that.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +127,10 @@ pub struct Rule {
     /// A TV rule only: Sonos takes the soundbar out of its group when the TV starts, so when the rule ends
     /// the room goes back into the group it was in, at the volume from before.
     pub regroup: bool,
+    /// The status light while this rule is in charge: on or off. None leaves it alone.
+    pub light: Option<bool>,
+    /// The button lock while this rule is in charge: on (locked) or off. None leaves it alone.
+    pub lock: Option<bool>,
 }
 
 /// What a rule looks at: what the speaker is doing, and the time.
@@ -147,18 +155,47 @@ impl Rule {
             Some((w, name)) if w.contains(':') => (Some(Window::parse(w)?), name),
             _ => (None, rest),
         };
-        let (regroup, name) = match name.split_last() {
-            Some((last, before)) if last.eq_ignore_ascii_case(REGROUP) => (true, before),
-            _ => (false, name),
-        };
+        // +regroup, +light on|off and +lock on|off end the rule, in any order
+        let (mut regroup, mut light, mut lock) = (false, None, None);
+        let mut name = name;
+        loop {
+            let is = |w: &str, key: &str| w.eq_ignore_ascii_case(key);
+            match name {
+                [before @ .., last] if is(last, REGROUP) => {
+                    if std::mem::replace(&mut regroup, true) {
+                        return Err(msg!("rule-extras-twice", word = REGROUP));
+                    }
+                    name = before;
+                }
+                [before @ .., key, value] if is(key, LIGHT) || is(key, LOCK) => {
+                    let (slot, word) = if is(key, LIGHT) { (&mut light, LIGHT) } else { (&mut lock, LOCK) };
+                    let on = match value.to_lowercase().as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return Err(msg!("rule-switch-value", word = word)),
+                    };
+                    if slot.replace(on).is_some() {
+                        return Err(msg!("rule-extras-twice", word = word));
+                    }
+                    name = before;
+                }
+                [.., last] if is(last, LIGHT) => return Err(msg!("rule-switch-value", word = LIGHT)),
+                [.., last] if is(last, LOCK) => return Err(msg!("rule-switch-value", word = LOCK)),
+                _ => break,
+            }
+        }
         if regroup && trigger != Trigger::Tv {
             return Err(msg!("rule-regroup-tv-only"));
         }
         if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
             return Err(msg!("rule-regroup-last"));
         }
+        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK)) {
+            return Err(msg!("rule-extras-last"));
+        }
+        let sets = light.is_some() || lock.is_some();
         let action = match name.split_first() {
-            None if regroup => Action::Nothing,
+            None if regroup || sets => Action::Nothing,
             None => return Err(msg!("rule-needs-profile")),
             Some((w, room)) if w.eq_ignore_ascii_case(JOIN) => {
                 let room = room.join(" ");
@@ -185,7 +222,26 @@ impl Rule {
                 Action::Profile(profile)
             }
         };
-        Ok(Rule { trigger, window, action, regroup })
+        if sets && matches!(action, Action::Join(_) | Action::Lead(_)) {
+            return Err(msg!("rule-extras-no-group"));
+        }
+        Ok(Rule { trigger, window, action, regroup, light, lock })
+    }
+
+    /// What was done, in the past tense, for the light or the lock set to `v`: "turned the status light off".
+    pub fn did(s: Setting, v: Value) -> Option<String> {
+        Some(match (s, v) {
+            (Setting::Light, Value::On(true)) => msg!("rule-did-light-on"),
+            (Setting::Light, Value::On(false)) => msg!("rule-did-light-off"),
+            (Setting::Lock, Value::On(true)) => msg!("rule-did-lock-on"),
+            (Setting::Lock, Value::On(false)) => msg!("rule-did-lock-off"),
+            _ => return None,
+        })
+    }
+
+    /// The status light and the button lock this rule sets, as settings.
+    pub fn switches(&self) -> Vec<(Setting, Value)> {
+        [(Setting::Light, self.light), (Setting::Lock, self.lock)].into_iter().filter_map(|(s, on)| Some((s, Value::On(on?)))).collect()
     }
 
     /// The profile this rule switches to, if it switches one.
@@ -213,6 +269,11 @@ impl Rule {
             Action::Join(room) => words.push(format!("{JOIN} {room}")),
             Action::Lead(rooms) => words.push(format!("{LEAD} {}", rooms.join(", "))),
             Action::Nothing => {}
+        }
+        for (key, on) in [(LIGHT, self.light), (LOCK, self.lock)] {
+            if let Some(on) = on {
+                words.push(format!("{key} {}", if on { "on" } else { "off" }));
+            }
         }
         if self.regroup {
             words.push(REGROUP.to_string());
@@ -252,16 +313,26 @@ impl Rule {
 
     /// What the rule does, in words that follow "when ..., ".
     fn does(&self) -> String {
-        let first = match &self.action {
-            Action::Profile(p) => msg!("rule-action-profile", profile = p.as_str()),
-            Action::Join(room) => msg!("rule-action-join", room = room.as_str()),
-            Action::Lead(rooms) => msg!("rule-action-lead", rooms = list_and(rooms)),
-            Action::Nothing => return msg!("rule-action-regroup"),
+        let mut parts = match &self.action {
+            Action::Profile(p) => vec![msg!("rule-action-profile", profile = p.as_str())],
+            Action::Join(room) => vec![msg!("rule-action-join", room = room.as_str())],
+            Action::Lead(rooms) => vec![msg!("rule-action-lead", rooms = list_and(rooms))],
+            Action::Nothing => Vec::new(),
         };
-        if self.regroup {
-            msg!("rule-action-and-regroup", action = first)
-        } else {
-            first
+        match self.light {
+            Some(true) => parts.push(msg!("rule-action-light-on")),
+            Some(false) => parts.push(msg!("rule-action-light-off")),
+            None => {}
+        }
+        match self.lock {
+            Some(true) => parts.push(msg!("rule-action-lock-on")),
+            Some(false) => parts.push(msg!("rule-action-lock-off")),
+            None => {}
+        }
+        match (parts.is_empty(), self.regroup) {
+            (true, _) => msg!("rule-action-regroup"),
+            (false, true) => msg!("rule-action-and-regroup", action = list_and(&parts)),
+            (false, false) => list_and(&parts),
         }
     }
 
@@ -392,7 +463,7 @@ mod tests {
 
     #[test]
     fn a_rule_is_read_from_words_and_written_back_the_same() {
-        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false });
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None });
         assert_eq!(rule("music film").window, None);
         assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
         assert_eq!(rule("tv   22:00-07:00   Movie  night").profile(), Some("Movie night"), "names can have spaces");
@@ -499,7 +570,7 @@ mod tests {
             assert_eq!(rule(line).to_line(), line);
             assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
         }
-        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true });
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None });
     }
 
     #[test]
@@ -525,5 +596,60 @@ mod tests {
         assert!(!crate::domain::clock::is_clock(&rules[0]));
         assert_eq!(crate::domain::clock::due(&rules, at(7, 0)).unwrap().profile(), Some("Late"));
         assert_eq!(crate::domain::clock::edges(&rules), [at(6, 0), at(8, 0)]);
+    }
+
+    #[test]
+    fn a_rule_can_set_the_light_and_the_lock_and_is_written_back_the_same() {
+        let r = rule("any 22:00-07:00 +light off");
+        assert_eq!((r.action.clone(), r.light, r.lock), (Action::Nothing, Some(false), None));
+        assert!(r.switches() == [(Setting::Light, Value::On(false))]);
+        for line in ["any 22:00-07:00 +light off", "any +lock on", "tv 22:00-07:00 Late +light off +lock on", "any 06:55-07:30 Film +lock off", "tv +light on +regroup", "tv Film +lock on +regroup"] {
+            assert_eq!(rule(line).to_line(), line, "{line}");
+        }
+        // any order, any case; it is written back in one order
+        assert_eq!(rule("tv Late +LOCK On +light OFF").to_line(), "tv Late +light off +lock on");
+        assert_eq!(rule("tv +regroup +light off").to_line(), "tv +light off +regroup");
+        assert_eq!(rule("any Late +light off").profile(), Some("Late"));
+        assert!(rule("any Late").switches().is_empty());
+    }
+
+    #[test]
+    fn light_and_lock_words_are_checked_with_a_sentence_that_says_what_to_type() {
+        for (line, says) in [
+            ("any +light", "+light needs on or off"),
+            ("any +light dim", "+light needs on or off"),
+            ("any +lock", "+lock needs on or off"),
+            ("any Late +lock maybe", "+lock needs on or off"),
+            ("any +light on +light off", "+light is in this rule twice"),
+            ("any +lock on Late +lock off", "at the end"),
+            ("any +lock off +lock on", "+lock is in this rule twice"),
+            ("any +light off Late", "at the end"),
+            ("any +join Kitchen +light off", "same rule as"),
+            ("any +lead Kitchen, Office +lock on", "same rule as"),
+            ("music +regroup +light off", "only goes with a tv rule"),
+        ] {
+            let e = Rule::parse_line(line).unwrap_err();
+            assert!(e.contains(says), "{line}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_rule_with_light_and_lock_says_so_in_plain_words() {
+        assert_eq!(rule("any 22:00-07:00 +light off").says(), "between 22:00 and 07:00, turn the status light off");
+        assert_eq!(rule("any +lock on").says(), "always, lock the buttons");
+        assert_eq!(rule("any +lock off").says(), "always, unlock the buttons");
+        assert_eq!(rule("tv Late +light off +lock on").says(), "when the TV is on, use Late, turn the status light off and lock the buttons");
+        assert_eq!(rule("tv Late +light on +regroup").says(), "when the TV is on, use Late and turn the status light on, and put the room back in its group when it ends");
+    }
+
+    #[test]
+    fn rules_files_written_before_light_and_lock_read_the_same() {
+        let f = AutoFile::from_text("switch on\ntv 22:00-07:00 Late\nany +regroup junk\nany Film\n");
+        assert_eq!(f.rules.len(), 2);
+        assert_eq!(f.unread, ["any +regroup junk"]);
+        assert!(f.rules.iter().all(|r| r.light.is_none() && r.lock.is_none()));
+        let again = AutoFile::from_text(&AutoFile { rules: vec![rule("any 22:00-07:00 +light off +lock on")], ..f }.to_text());
+        assert_eq!(again.rules[0].light, Some(false));
+        assert_eq!(again.rules[0].lock, Some(true));
     }
 }
