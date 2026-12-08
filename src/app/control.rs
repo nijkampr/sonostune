@@ -144,6 +144,7 @@ mod tests {
     use super::*;
     use crate::app::coded::code_of;
     use crate::app::fakes::{FakeSpeaker, MemStore};
+    use crate::domain::setting::MusicMode;
     use crate::domain::{Capabilities, Speech};
 
     #[test]
@@ -164,6 +165,76 @@ mod tests {
         assert!(e.contains("no sub"), "{e}");
         assert_eq!(sp.state().sub, 4, "nothing was written");
         assert!(change_text(&sp, &store, "subwoofer", "5", true).unwrap_err().to_string().contains("no setting"));
+    }
+
+    #[test]
+    fn the_home_theatre_settings_change_and_undo_like_the_others() {
+        let (sp, store) = (FakeSpeaker::new().amp(), MemStore::default());
+        assert_eq!(change_text(&sp, &store, "surrounds", "off", true).unwrap(), "surround speakers -> off");
+        change_text(&sp, &store, "musicmode", "full", false).unwrap();
+        change_text(&sp, &store, "musicsurround", "-4", false).unwrap();
+        change_text(&sp, &store, "delay", "3", false).unwrap();
+        change_text(&sp, &store, "crossover", "100", false).unwrap();
+        let st = sp.state();
+        assert_eq!((st.surrounds_on, st.music_mode, st.music_surround, st.audio_delay, st.crossover), (Some(false), Some(MusicMode::Full), Some(-4), Some(3), Some(100)));
+        undo(&sp, &store).unwrap();
+        let st = sp.state();
+        assert_eq!((st.surrounds_on, st.music_mode, st.music_surround, st.audio_delay, st.crossover), (Some(true), Some(MusicMode::Ambient), Some(0), Some(0), Some(80)));
+    }
+
+    #[test]
+    fn numbers_outside_the_range_are_pulled_in_before_they_reach_the_speaker() {
+        let (sp, store) = (FakeSpeaker::new().amp(), MemStore::default());
+        change_text(&sp, &store, "delay", "9", true).unwrap();
+        change_text(&sp, &store, "crossover", "10", true).unwrap();
+        change_text(&sp, &store, "musicsurround", "-40", true).unwrap();
+        let st = sp.state();
+        assert_eq!((st.audio_delay, st.crossover, st.music_surround), (Some(5), Some(50), Some(-15)));
+        assert!(change_text(&sp, &store, "musicmode", "loud", true).is_err());
+        assert_eq!(sp.state().music_mode, Some(MusicMode::Ambient));
+    }
+
+    #[test]
+    fn surround_settings_are_refused_where_there_are_no_surrounds_and_nothing_is_written() {
+        let (sp, store) = (FakeSpeaker::new().without_surrounds_or_sub(), MemStore::default());
+        for (key, raw) in [("surrounds", "off"), ("musicmode", "full"), ("musicsurround", "3")] {
+            let e = change_text(&sp, &store, key, raw, true).unwrap_err().to_string();
+            assert!(e.contains("no surround speakers"), "{key}: {e}");
+        }
+        assert!(sp.writes().is_empty(), "nothing was written");
+        // the TV level has always been refused the same way
+        assert!(change_text(&sp, &store, "surround", "3", true).unwrap_err().to_string().contains("no surround speakers"));
+    }
+
+    #[test]
+    fn the_crossover_is_refused_on_anything_but_an_amp() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let e = change_text(&sp, &store, "crossover", "80", true).unwrap_err().to_string();
+        assert!(e.contains("Sonos Amp"), "{e}");
+        assert!(sp.writes().is_empty());
+        assert_eq!(sp.state().crossover, None);
+    }
+
+    #[test]
+    fn a_saved_profile_carries_the_extras_and_skips_them_on_a_speaker_without() {
+        let (sp, store) = (FakeSpeaker::new().amp(), MemStore::default());
+        change_text(&sp, &store, "musicsurround", "5", false).unwrap();
+        change_text(&sp, &store, "crossover", "60", false).unwrap();
+        change_text(&sp, &store, "surrounds", "off", false).unwrap();
+        save_profile(&sp, &store, "all in").unwrap();
+        // the same profile on a bar with no surrounds and no Amp: the rest still applies, the extras are skipped
+        let bar = FakeSpeaker::new().without_surrounds_or_sub();
+        let said = apply_profile(&bar, &store, "all in").unwrap();
+        assert!(said.contains("applied"), "{said}");
+        assert!(!bar.writes().iter().any(|s| matches!(s, Setting::SurroundsOn | Setting::MusicSurround | Setting::Crossover | Setting::MusicMode)), "{:?}", bar.writes());
+        assert!(bar.writes().contains(&Setting::AudioDelay), "a bar has the delay");
+        // and back on the first one it all comes back
+        change_text(&sp, &store, "musicsurround", "-1", false).unwrap();
+        change_text(&sp, &store, "crossover", "100", false).unwrap();
+        change_text(&sp, &store, "surrounds", "on", false).unwrap();
+        apply_profile(&sp, &store, "all in").unwrap();
+        let st = sp.state();
+        assert_eq!((st.surrounds_on, st.music_surround, st.crossover), (Some(false), Some(5), Some(60)));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! A speaker's state as read in one go, and what hardware it has.
 
 use super::format::AudioFormat;
-use super::setting::{Needs, Setting, Speech, Value};
+use crate::i18n::msg;
+use super::setting::{MusicMode, Needs, Setting, Speech, Value};
 
 /// Optional hardware. Controls for hardware a speaker lacks are hidden, and
 /// changing them is refused with a plain sentence.
@@ -57,6 +58,14 @@ pub struct State {
     pub light: Option<bool>,
     pub lock: Option<bool>,
     pub trueplay: Trueplay,
+    /// The settings below are None when this speaker has no such thing, or said a number outside what Sonos allows
+    /// (a speaker answering a call is not proof it has the setting). Then the window hides them and nothing writes them.
+    pub surrounds_on: Option<bool>,
+    pub music_mode: Option<MusicMode>,
+    pub music_surround: Option<i64>,
+    pub audio_delay: Option<i64>,
+    /// A Sonos Amp only.
+    pub crossover: Option<i64>,
     pub format: AudioFormat,
     /// PLAYING, STOPPED, PAUSED_PLAYBACK, ...
     pub transport: String,
@@ -73,22 +82,44 @@ pub struct State {
 impl State {
     /// Does this speaker have what `s` needs?
     pub fn supports(&self, s: Setting) -> bool {
+        self.has_hardware(s) && (!Self::read_per_speaker(s) || self.value(s).is_some())
+    }
+
+    fn has_hardware(&self, s: Setting) -> bool {
         match s.needs() {
             Needs::Nothing => true,
             Needs::Sub => self.caps.sub,
             Needs::Surrounds => self.caps.surrounds,
             Needs::Height => self.caps.height,
             Needs::Tv => self.caps.tv,
+            Needs::Amp => self.crossover.is_some(),
             Needs::Tuning => self.trueplay != Trueplay::NotTuned,
         }
+    }
+
+    /// The settings that only count when the speaker told us a value inside the range.
+    fn read_per_speaker(s: Setting) -> bool {
+        matches!(s, Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround | Setting::AudioDelay | Setting::Crossover)
     }
 
     /// Why `s` can't be changed on this speaker, if it can't.
     pub fn missing(&self, s: Setting) -> Option<String> {
         if self.supports(s) {
             None
+        } else if self.has_hardware(s) {
+            Some(msg!("setting-not-said", name = s.name()))
         } else {
             s.missing_hardware()
+        }
+    }
+
+    /// The number behind one of the levels the speaker may not have, to move a slider on. None when it isn't there.
+    pub fn level_mut(&mut self, s: Setting) -> Option<&mut i64> {
+        match s {
+            Setting::MusicSurround => self.music_surround.as_mut(),
+            Setting::AudioDelay => self.audio_delay.as_mut(),
+            Setting::Crossover => self.crossover.as_mut(),
+            _ => None,
         }
     }
 
@@ -113,6 +144,11 @@ impl State {
             },
             // the speaker only tells us this per source; we never read it
             Setting::TvVolume => return None,
+            Setting::SurroundsOn => Value::On(self.surrounds_on?),
+            Setting::MusicMode => Value::MusicMode(self.music_mode?),
+            Setting::MusicSurround => Value::Level(self.music_surround?),
+            Setting::AudioDelay => Value::Level(self.audio_delay?),
+            Setting::Crossover => Value::Level(self.crossover?),
         })
     }
 
@@ -148,6 +184,52 @@ mod tests {
         assert!(st.missing(Setting::Trueplay).unwrap().contains("Sonos app"));
         assert_eq!(st.missing(Setting::Volume), None);
         assert_eq!(st.missing(Setting::Night), None);
+    }
+
+    #[test]
+    fn the_home_theatre_extras_need_the_hardware_and_a_value() {
+        let full = State { surrounds_on: Some(true), music_mode: Some(MusicMode::Full), music_surround: Some(2), audio_delay: Some(1), ..Default::default() };
+        for s in [Setting::SurroundsOn, Setting::MusicMode, Setting::MusicSurround, Setting::AudioDelay] {
+            assert!(full.supports(s), "{s:?}");
+            assert_eq!(full.missing(s), None);
+        }
+        assert_eq!(full.value(Setting::MusicMode), Some(Value::MusicMode(MusicMode::Full)));
+        // a room without surrounds hides all three, with the reason
+        let none = State { caps: Capabilities { surrounds: false, ..Capabilities::default() }, ..full.clone() };
+        for s in [Setting::SurroundsOn, Setting::MusicMode, Setting::MusicSurround] {
+            assert!(!none.supports(s));
+            assert!(none.missing(s).unwrap().contains("no surround speakers"));
+        }
+        // surrounds that answered with nothing usable are hidden too, with a different reason
+        let unsaid = State { music_surround: None, ..full.clone() };
+        assert!(!unsaid.supports(Setting::MusicSurround));
+        let why = unsaid.missing(Setting::MusicSurround).unwrap();
+        assert!(why.contains("music surround") && why.contains("Try again"), "{why}");
+        assert!(unsaid.supports(Setting::SurroundsOn));
+        // the crossover is for an Amp: no value, no crossover
+        assert!(!full.supports(Setting::Crossover) && full.missing(Setting::Crossover).unwrap().contains("Sonos Amp"));
+        let amp = State { crossover: Some(80), ..full.clone() };
+        assert!(amp.supports(Setting::Crossover));
+        // a delay needs a TV input as well as a value
+        let no_tv = State { caps: Capabilities { tv: false, ..Capabilities::default() }, ..full.clone() };
+        assert!(!no_tv.supports(Setting::AudioDelay));
+    }
+
+    #[test]
+    fn the_sound_keeps_the_home_theatre_extras_only_where_they_are() {
+        let full = State { surrounds_on: Some(false), music_mode: Some(MusicMode::Ambient), music_surround: Some(-2), audio_delay: Some(3), crossover: Some(70), ..Default::default() };
+        let sound = full.sound();
+        for (s, v) in [
+            (Setting::SurroundsOn, Value::On(false)),
+            (Setting::MusicMode, Value::MusicMode(MusicMode::Ambient)),
+            (Setting::MusicSurround, Value::Level(-2)),
+            (Setting::AudioDelay, Value::Level(3)),
+            (Setting::Crossover, Value::Level(70)),
+        ] {
+            assert!(sound.contains(&(s, v)), "{s:?} is saved");
+        }
+        let bare = bar_without_extras().sound();
+        assert!(bare.iter().all(|(s, _)| !matches!(s, Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround | Setting::AudioDelay | Setting::Crossover)));
     }
 
     #[test]

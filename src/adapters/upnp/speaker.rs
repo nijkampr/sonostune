@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::discovery::{coordinator_of, group_mates, rooms_in, satellites, topology};
-use super::http::{soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, GROUP_RENDER, RENDER};
+use super::http::{get, soap, soap_error, Service, AUDIO_IN, AVT, DEVICE, DIRECTORY, GROUP_RENDER, RENDER};
 use super::library;
 use super::queue;
 use super::now::{base_url, now_playing, plain as plain_button, plain_read, plain_sleep, plain_sleep_read};
@@ -16,6 +16,7 @@ use crate::domain::library::Page;
 use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
+use crate::domain::setting::MusicMode;
 use crate::domain::sleep;
 use crate::domain::*;
 use crate::i18n::msg;
@@ -28,6 +29,8 @@ pub struct UpnpSpeaker {
     wired: Mutex<Option<(Instant, Layout)>>,
     /// Whether the speaker has a line-in: asked once, the answer does not change.
     line_in: Mutex<Option<bool>>,
+    /// Whether this is a Sonos Amp (the only one with a crossover setting): asked once, the answer does not change.
+    amp: Mutex<Option<bool>>,
 }
 
 /// What we take from the room layout: the satellites and the other rooms in
@@ -60,7 +63,7 @@ pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)>
 
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None) }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), amp: Mutex::new(None) }
     }
 
     /// The room layout, from the cache when it's recent.
@@ -93,6 +96,34 @@ impl UpnpSpeaker {
             Err(_) => return true,
         }
         known.unwrap_or(true)
+    }
+
+    /// Is this a Sonos Amp? The model name in the description says so. A speaker that can't be asked right now
+    /// is not one for now (the crossover stays hidden) and is asked again next time.
+    fn is_amp(&self) -> bool {
+        let mut known = self.amp.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(k) = *known {
+            return k;
+        }
+        match get(&self.player.address, "/xml/device_description.xml", Duration::from_millis(1500)) {
+            Ok(body) => {
+                let amp = tag(&body, "modelName").is_some_and(|m| m.trim().to_lowercase().ends_with("sonos amp"));
+                *known = Some(amp);
+                amp
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// One of the GetEQ settings that is only believed inside the range Sonos allows for it.
+    /// Any answer from the speaker that says no (a UPnP fault of any kind) counts as "not there": one odd answer
+    /// to an extra must not stop the whole read. A connection that fails is still an error.
+    fn eq_in_range(&self, eqtype: &str, s: Setting) -> R<Option<i64>> {
+        match self.eq(eqtype) {
+            Ok(v) => Ok(v.filter(|n| s.in_range(*n))),
+            Err(e) if soap_error(e.as_ref()).is_some() => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// The layout is out of date once the group changes.
@@ -336,7 +367,6 @@ impl Speaker for UpnpSpeaker {
         st.height = height.unwrap_or(0);
         st.night = night == Some(1);
         st.speech = Speech::from_device(speech_on, dialog);
-
         // a sub or surrounds count when they're really there; the room layout
         // says so. Without a layout, a setting that answers is enough.
         let layout = self.layout();
@@ -348,6 +378,18 @@ impl Speaker for UpnpSpeaker {
             tv: night.is_some(),
             line_in: self.has_line_in(),
         };
+        // the home theatre extras are asked only of a speaker that has what they belong to, and believed only inside their range
+        if st.caps.surrounds {
+            st.surrounds_on = self.eq_in_range("SurroundEnable", Setting::SurroundsOn)?.map(|n| n == 1);
+            st.music_mode = self.eq_in_range("SurroundMode", Setting::MusicMode)?.and_then(MusicMode::from_device);
+            st.music_surround = self.eq_in_range("MusicSurroundLevel", Setting::MusicSurround)?;
+        }
+        if st.caps.tv {
+            st.audio_delay = self.eq_in_range("AudioDelay", Setting::AudioDelay)?;
+        }
+        if self.is_amp() {
+            st.crossover = self.eq_in_range("SubCrossover", Setting::Crossover)?;
+        }
 
         if let Ok(b) = self.call(RENDER, "GetRoomCalibrationStatus", zero) {
             let avail = tag(&b, "RoomCalibrationAvailable").is_some_and(|v| v.trim() == "1");
@@ -393,6 +435,11 @@ impl Speaker for UpnpSpeaker {
             (Setting::Surround, Value::Level(v)) => self.set_eq("SurroundLevel", v),
             (Setting::Height, Value::Level(v)) => self.set_eq("HeightChannelLevel", v),
             (Setting::Night, Value::On(b)) => self.set_eq("NightMode", b as i64),
+            (Setting::SurroundsOn, Value::On(b)) => self.set_eq("SurroundEnable", b as i64),
+            (Setting::MusicMode, Value::MusicMode(m)) => self.set_eq("SurroundMode", m.device()),
+            (Setting::MusicSurround, Value::Level(v)) => self.set_eq("MusicSurroundLevel", v),
+            (Setting::AudioDelay, Value::Level(v)) => self.set_eq("AudioDelay", v),
+            (Setting::Crossover, Value::Level(v)) => self.set_eq("SubCrossover", v),
             (Setting::Speech, Value::Speech(s)) => match s.dialog_level() {
                 None => self.set_eq("SpeechEnhanceEnabled", 0),
                 Some(level) => self.set_eq("DialogLevel", level).and_then(|_| self.set_eq("SpeechEnhanceEnabled", 1)),

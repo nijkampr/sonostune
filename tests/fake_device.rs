@@ -35,6 +35,7 @@ use sonostune::domain::playqueue::parse_block;
 use sonostune::app::sleep;
 use sonostune::domain::tracklist::TrackInfo;
 use sonostune::app::ports::{AlarmClock, EventService, Events, Network, Speaker, Subscription, Tags};
+use sonostune::domain::setting::MusicMode;
 use sonostune::domain::{Controls, Family, Play, Player, Source, Speech, Trueplay};
 
 type Store = Arc<Mutex<HashMap<String, String>>>;
@@ -210,6 +211,10 @@ fn defaults() -> HashMap<String, String> {
         ("Loudness", "1"),
         ("SubGain", "4"),
         ("SurroundLevel", "0"),
+        ("SurroundEnable", "1"),
+        ("SurroundMode", "0"),
+        ("MusicSurroundLevel", "0"),
+        ("AudioDelay", "0"),
         ("HeightChannelLevel", "2"),
         ("NightMode", "0"),
         ("SpeechEnhanceEnabled", "0"),
@@ -360,8 +365,11 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
 
     let (code, xml) = if line.starts_with("GET /xml/device_description.xml") {
         // which unit answers can be changed: a test can ask the sub (or any other unit of the room) instead of the main one
-        let udn = store.lock().unwrap().get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into());
-        (200, format!("<root><device><roomName>Fake Room</roomName><modelName>Made Up Bar</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
+        let (udn, model) = {
+            let s = store.lock().unwrap();
+            (s.get("UDN").cloned().unwrap_or_else(|| "RINCON_FAKE01400".into()), s.get("Model").cloned().unwrap_or_else(|| "Made Up Bar".into()))
+        };
+        (200, format!("<root><device><roomName>Fake Room</roomName><modelName>{model}</modelName><softwareVersion>99.9-12345</softwareVersion><UDN>uuid:{udn}</UDN></device></root>"))
     } else if store.lock().unwrap().contains_key(&format!("fail:{action}")) {
         // a flaky moment: HTTP 500 with no UPnP errorCode (not "I don't have that knob")
         (500, "<s:Envelope><s:Body>busy</s:Body></s:Envelope>".to_string())
@@ -767,6 +775,78 @@ fn hardware_that_is_not_there_is_hidden_and_refused() {
     let e = control::change_text(&sp, &*store("hidden"), "sub", "5", true).unwrap_err().to_string();
     assert!(e.contains("no sub"), "{e}");
     assert_eq!(f.get("SubGain"), "4", "nothing written");
+}
+
+#[test]
+fn the_home_theatre_settings_are_read_and_written_by_the_names_sonos_uses() {
+    let f = Fake::start();
+    let (sp, st) = (f.speaker(), store("home-theatre"));
+    let s = sp.read().unwrap();
+    assert_eq!((s.surrounds_on, s.music_mode, s.music_surround, s.audio_delay, s.crossover), (Some(true), Some(MusicMode::Ambient), Some(0), Some(0), None));
+    control::change_text(&sp, &*st, "surrounds", "off", true).unwrap();
+    set(&sp, &st, "musicmode", "full");
+    set(&sp, &st, "musicsurround", "-6");
+    set(&sp, &st, "delay", "4");
+    assert_eq!((f.get("SurroundEnable"), f.get("SurroundMode"), f.get("MusicSurroundLevel"), f.get("AudioDelay")), ("0".into(), "1".into(), "-6".into(), "4".into()));
+    let s = sp.read().unwrap();
+    assert_eq!((s.surrounds_on, s.music_mode, s.music_surround, s.audio_delay), (Some(false), Some(MusicMode::Full), Some(-6), Some(4)));
+    // and undo puts every one back
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!((f.get("SurroundEnable"), f.get("SurroundMode"), f.get("MusicSurroundLevel"), f.get("AudioDelay")), ("1".into(), "0".into(), "0".into(), "0".into()));
+}
+
+#[test]
+fn a_room_without_surrounds_hides_and_refuses_the_surround_extras() {
+    let f = Fake::start();
+    f.set("Layout", &layout(&f.addr, false)); // no sub, no surrounds in the room, though the speaker still answers
+    let sp = f.speaker();
+    let s = sp.read().unwrap();
+    assert_eq!((s.surrounds_on, s.music_mode, s.music_surround), (None, None, None));
+    assert_eq!(s.audio_delay, Some(0), "a soundbar still has the delay");
+    for (key, raw) in [("surrounds", "off"), ("musicmode", "full"), ("musicsurround", "5")] {
+        let e = control::change_text(&sp, &*store("no-surrounds"), key, raw, true).unwrap_err().to_string();
+        assert!(e.contains("no surround speakers"), "{key}: {e}");
+    }
+    assert_eq!((f.get("SurroundEnable"), f.get("SurroundMode"), f.get("MusicSurroundLevel")), ("1".into(), "0".into(), "0".into()), "nothing written");
+}
+
+#[test]
+fn a_speaker_that_answers_with_a_number_out_of_range_does_not_get_the_control() {
+    let f = Fake::start();
+    f.set("AudioDelay", "9");
+    f.set("MusicSurroundLevel", "40");
+    f.set("SurroundMode", "7");
+    let s = f.speaker().read().unwrap();
+    assert_eq!((s.audio_delay, s.music_surround, s.music_mode), (None, None, None));
+    assert_eq!(s.surrounds_on, Some(true), "the others still show");
+    assert!(!s.supports(sonostune::domain::Setting::AudioDelay));
+    let e = control::change_text(&f.speaker(), &*store("out-of-range"), "delay", "2", true).unwrap_err().to_string();
+    assert!(e.contains("TV audio delay") && e.contains("Try again"), "{e}");
+    assert_eq!(f.get("AudioDelay"), "9", "nothing written");
+}
+
+#[test]
+fn the_crossover_is_only_for_a_sonos_amp_that_says_a_value_in_range() {
+    // a bar that happens to answer SubCrossover is still not an Amp
+    let f = Fake::start();
+    f.set("SubCrossover", "80");
+    assert_eq!(f.speaker().read().unwrap().crossover, None);
+    // an Amp
+    let amp = Fake::start();
+    amp.set("Model", "Sonos Amp");
+    amp.set("SubCrossover", "80");
+    let (sp, st) = (amp.speaker(), store("amp"));
+    assert_eq!(sp.read().unwrap().crossover, Some(80));
+    set(&sp, &st, "crossover", "95");
+    assert_eq!(amp.get("SubCrossover"), "95");
+    assert_eq!(sp.read().unwrap().crossover, Some(95));
+    // an Amp that says something SoCo says is not possible
+    amp.set("SubCrossover", "300");
+    assert_eq!(amp.speaker().read().unwrap().crossover, None);
+    // an Amp without the setting
+    let bare = Fake::start();
+    bare.set("Model", "Sonos Amp");
+    assert_eq!(bare.speaker().read().unwrap().crossover, None);
 }
 
 #[test]
