@@ -86,6 +86,20 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_now<'a>(env: EnvUnowned<'a>, 
     answer(env, address, bridge::now)
 }
 
+/// The clock rules (#88). The alarm's job in the service's process calls these, with the settings folder
+/// (that process never ran `android_main`). Off the main thread: they read files, and the second talks to the speaker.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_clockEdges<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, dir: JString<'a>, minute: i32) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::clock_edges(&dir.to_string(), minute)) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_clockApply<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, dir: JString<'a>, minute: i32) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::clock_apply(&dir.to_string(), minute)) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
 #[no_mangle]
 pub extern "system" fn Java_nl_itsrene_tune_Bridge_pause<'a>(env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>) -> JString<'a> {
     answer(env, address, bridge::pause)

@@ -16,6 +16,7 @@ use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
 use crate::app::ports::{GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
+use crate::domain::clock::ClockFile;
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
 use crate::domain::tuning::{self, Tuning};
 use crate::domain::{profile, rooms, Player, Setting, Sound};
@@ -227,6 +228,8 @@ fn unreadable_undo(path: &Path, why: &str) -> Box<dyn std::error::Error + Send +
 
 /// A list of pinned rooms is a few lines. Anything much bigger is not one.
 const MAX_PINS_FILE: u64 = 1024 * 1024;
+/// The most the clock rules' file may hold (bytes): twenty misses are a few kilobytes.
+const MAX_CLOCK_FILE: u64 = 64 * 1024;
 
 /// A saved tuning is a few kilobytes. Anything much bigger is not one.
 const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
@@ -364,6 +367,25 @@ impl Store for FileStore {
             // not read as "no rules": the next save would wipe the real ones
             Err(e) => Err(msg!("store-cant-read-file", file = path.display().to_string(), why = e.to_string()).into()),
         }
+    }
+
+    fn load_clock(&self) -> R<ClockFile> {
+        let Ok(path) = self.file("clock.txt") else { return Ok(ClockFile::default()) };
+        let cant = |why: &str| msg!("store-cant-read-file", file = path.display().to_string(), why = why);
+        // the size first, so a huge file is never read into memory
+        if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_CLOCK_FILE) {
+            return Err(cant(&msg!("store-reason-too-big")).into());
+        }
+        match fs::read(&path) {
+            // strict: a line that is not exactly ours is left out (see ClockFile::from_text)
+            Ok(bytes) => Ok(ClockFile::from_text(&String::from_utf8_lossy(&bytes))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ClockFile::default()),
+            Err(e) => Err(cant(&e.to_string()).into()),
+        }
+    }
+
+    fn save_clock(&self, file: &ClockFile) -> R<()> {
+        self.write(self.file("clock.txt")?, &file.to_text())
     }
 
     fn lock_auto(&self, room: &str) -> R<LockOutcome> {

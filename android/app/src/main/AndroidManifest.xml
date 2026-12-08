@@ -16,6 +16,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Clock rules (#88): ClockAlarm sets an alarm for the minute a rule starts or ends. SCHEDULE_EXACT_ALARM is the
+         "Alarms & reminders" access the person gives; without it the alarm is set the inexact way and can be late.
+         (USE_EXACT_ALARM is for alarm clock and calendar apps, which this is not.) -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- ClockWatcher: set the alarm again after the phone starts (the system forgets alarms when it is off). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -42,5 +48,25 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback"
             android:process=":player" />
+
+        <!-- The clock rules' alarm goes off here (#88). In the service's process, which closing the window does not end. Not exported: only our own alarm calls it. -->
+        <receiver
+            android:name=".ClockReceiver"
+            android:exported="false"
+            android:process=":player" />
+
+        <!-- Sets the alarm again after a restart, an update, a change of time or time zone, or a change of the alarms access. Only sets the alarm. -->
+        <receiver
+            android:name=".ClockWatcher"
+            android:exported="true"
+            android:process=":player">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

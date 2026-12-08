@@ -373,3 +373,30 @@ fn the_windows_words_about_kept_rooms_come_out_in_the_language() {
         assert!(marked(&gone) && gone.contains("Den"), "{gone}");
     });
 }
+
+#[test]
+fn the_clock_rules_say_everything_in_the_language() {
+    use crate::app::clock::{apply_due, apply_missed, away, missed, skip};
+    use crate::domain::auto::{AutoFile, Rule};
+    use crate::app::ports::Store;
+    in_language("xx", || {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_auto(&AutoFile { on: false, rules: vec![Rule::parse_line("any 21:00-23:00 late").unwrap()], unread: Vec::new() }).unwrap();
+        sp.fail_reads(true);
+        assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "out of reach");
+        let waiting = missed(&store, 21 * 60 + 10, 1_800_000_100);
+        assert!(marked(&waiting[0].text), "{}", waiting[0].text);
+        sp.fail_reads(false);
+        assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "switched");
+        assert!(marked(&apply_due(&sp, &store, 12 * 60, 1_800_000_000).message()), "put back");
+        assert!(marked(&apply_due(&sp, &store, 12 * 60, 1_800_000_000).message()), "nothing to do");
+        assert!(marked(&apply_missed(&sp, &store, 23 * 60 + 30, 1_800_000_200, waiting[0].at, waiting[0].minute).message()), "past");
+        assert!(marked(&away(&store, 21 * 60, 1_800_000_300).message()));
+        assert!(marked(&skip(&store, 1, 1).unwrap()));
+        store.foreign.lock().unwrap().push(sp.player().uuid.clone());
+        assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "busy");
+        assert!(missed(&store, 21 * 60, 1_800_000_400).iter().all(|w| marked(&w.text)));
+        store.fail_clock.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(marked(&apply_due(&sp, &store, 21 * 60, 1_800_000_000).message()), "can't read");
+    });
+}

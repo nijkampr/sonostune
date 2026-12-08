@@ -255,7 +255,56 @@ grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashe
 [ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
 echo "PASSED: the app stayed quiet when its window closed and opened again"
 
-# 7. Not a check, a question for Android 13 and newer (#39): is the media notification shown when the notification
+# 7. A clock rule with the app closed (#88). The settings folder gets a rule that holds the whole day and the fake
+# as the remembered speaker, then the alarm's receiver is fired by hand for a minute inside the rule and then one
+# outside it. The fake must be written to (the profile), then written to again (the sound put back). The receiver
+# is not exported: `adb root` may call it. A debug build takes the minute as given (as_given), so the test does not
+# depend on the emulator's clock.
+echo "clock rules: writing a rule and the remembered speaker into the app's folder"
+tmp_file=$(mktemp)
+printf 'switch off\nany 00:00-23:59 late\n' > "$tmp_file"
+adb push "$tmp_file" /data/local/tmp/e2e-auto.txt > /dev/null || fail "could not push the rules"
+printf '10.0.2.2:1400\tRINCON_FAKE01400\tFake Room\n' > "$tmp_file"
+adb push "$tmp_file" /data/local/tmp/e2e-speaker > /dev/null || fail "could not push the speaker"
+adb shell chmod 644 /data/local/tmp/e2e-auto.txt /data/local/tmp/e2e-speaker
+adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune && cp /data/local/tmp/e2e-auto.txt files/sonostune/auto.txt && cp /data/local/tmp/e2e-speaker files/sonostune/speaker'" || fail "could not write into the app's folder"
+app_file() { adb shell "run-as $PKG cat files/sonostune/$1" 2>/dev/null | tr -d '\r'; }
+sets() { grep -c 'asked SetEQ' "$FAKE_LOG" 2>/dev/null; }
+more_sets() { [ "$(sets)" -gt "$1" ]; }
+holding() { app_file clock.txt | grep -q '^holding RINCON_FAKE01400 [0-9][0-9]* any 00:00-23:59 late'; }
+not_holding() { ! holding; }
+has_note() { adb shell "run-as $PKG ls files/sonostune/notes" 2>/dev/null | grep -q RINCON_FAKE01400; }
+no_note() { ! has_note; }
+fire() { adb shell am broadcast -n "$PKG/nl.itsrene.tune.ClockReceiver" -a nl.itsrene.tune.CLOCK_FIRE --ei minute "$1" --ez as_given true; }
+
+mark_logcat
+before=$(sets)
+fire 600 || fail "could not fire the clock alarm"
+wait_for 60 "the clock rule switched the fake speaker" more_sets "$before"
+wait_for 20 "the clock file says the rule's profile is on" holding
+wait_for 20 "a note was kept for putting it back" has_note
+# the job set the next alarm before it ran
+adb shell dumpsys alarm > "$OUT/alarms.txt" 2>&1
+grep -q 'tag=.*nl.itsrene.tune.CLOCK_FIRE' "$OUT/alarms.txt" || fail "no alarm for the next clock rule time was set"
+echo "ok: the next alarm is set"
+
+# the same rule again changes nothing
+after=$(sets)
+fire 700 || fail "could not fire the clock alarm again"
+sleep 8
+[ "$(sets)" -eq "$after" ] || fail "the same rule wrote to the speaker a second time"
+echo "ok: the same rule wrote nothing more"
+
+# a minute outside the rule (the end of 00:00-23:59 is 23:59): the sound is put back
+fire 1439 || fail "could not fire the clock alarm at the end"
+wait_for 60 "the sound was put back" more_sets "$after"
+wait_for 20 "the clock file holds nothing any more" not_holding
+wait_for 20 "the note is gone" no_note
+since_mark > "$OUT/logcat-clock.txt"
+grep -q 'FATAL EXCEPTION' "$OUT/logcat-clock.txt" && fail "the app crashed during the clock rule"
+echo "PASSED: a clock rule switched the fake speaker with the app closed and put it back"
+
+# 8. Not a check, a question for Android 13 and newer (#39): is the media notification shown when the notification
 # permission is taken away? The answer decides what the app tells the person. Taking the permission away ends the
 # app's processes, so this comes last. It only writes what it sees; it never fails the run.
 adb shell pm revoke "$PKG" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1

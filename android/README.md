@@ -104,6 +104,8 @@ Two limits, both about the speaker:
 [#35]: https://github.com/nijkampr/sonostune/issues/35
 [#80]: https://github.com/nijkampr/sonostune/issues/80
 [#82]: https://github.com/nijkampr/sonostune/issues/82
+[#88]: https://github.com/nijkampr/sonostune/issues/88
+[#22]: https://github.com/nijkampr/sonostune/issues/22
 
 ## Finding speakers ([#35])
 
@@ -169,6 +171,37 @@ What the spike found, and what it decided:
 - **A quick-settings tile.** A tile can't start a foreground service from the background. A tap on a tile may do a short background call, and Pause is that: one request, over in a moment. The spike does not have a tile. What to check on the phone: does a short call from a tap finish before Android stops the process? If it does not, the tile opens the notification's service from a visible activity instead.
 - **The Back key.** On Android 16 with target 36, the Back key no longer reaches the app unless the app has a Back callback. So `MainActivity` will register one and ask Rust whether a screen can go back. The spike leaves Back to the system (the manifest line above).
 - **Pause is the person's own action.** The only change this spike makes to a speaker is the Pause the person presses.
+
+## Clock rules with the app closed ([#88])
+
+A clock rule is a rule of [#22] with a time and no source (`any 21:00-23:00 Late`). Rules for the TV or music need something watching the speaker, and nothing does that with the app closed, so they are left out. The decisions are in Rust (`src/domain/clock.rs`, `src/app/clock.rs`, tested against the fake speaker and a fake clock); Java only sets alarms.
+
+- **Two edges per rule.** At the start, `apply_due` switches the profile through the same code as automatic profiles, so the note is written before the first change. At the end it puts back through `recover_locked`, which writes only over what still looks like ours. What a person changed by hand stays theirs. Two rules in a row keep the sound from before the first one.
+- **What carries state between alarms** is the note and `clock.txt` in the settings folder: which rule's profile is on, and the misses (at most 20, none older than a day, read strictly). The window does not put back a clock profile while its time is on (`clock::holds`); it does when the time is over.
+- **The room's lock** is taken for each look. If another sonostune (or the window's own automatic loop) holds it, the rule is skipped and kept as a miss. The speaker must be the one the window remembered (same unit id); another speaker at that address is never written to.
+- **Never applied late by itself.** A speaker out of reach or a busy room is a miss. The window lists the misses: **Apply now** only while the rule is still in charge, **Skip** or **Got it** otherwise. A missed end needs no miss: the note puts the sound back at the next open.
+- **An end that could not run** is kept as a miss of its own (not listed for the person). While a profile is held past its end, or its rule was taken out, `clock_edges` says `"retry": true` and the alarm also comes every 15 minutes (inexact), for four hours; the first success puts the sound back and ends it. The four hours are counted from the end of the rule, which is kept with the profile in `clock.txt` (`holding <room> <end> <rule>`) when it is switched on. Nothing else moves it (not a failed try, not a miss that is kept or forgotten, not an early return), so the retries always stop. The miss for an end is only there to tell the person; ends and starts have separate limits. `retry_wanted` only reads. A rule taken out while it is on counts its four hours from the end it had. The window does the same when it opens (`put_back_if_over`), and when a held rule is removed. A rule that is edited counts as a new rule: it is started again from the same "before" sound.
+- **Revoking the access:** the alarm is set the inexact way when the access is not there at the time it is set (when the window opens, on every alarm, after every change of the access). Android clears an app's alarms when the access is revoked, so until the app is opened (or another alarm path runs) there is none. The phone checklist below has a step for it.
+- **`ClockSchedule.java`** (plain JVM, `ClockScheduleTest`): the next moment from the edge minutes Rust gives (`Bridge.clockEdges`), summer time included, exact or not, which minute to apply when an alarm comes late or a little early, and when to ask for the access.
+- **`ClockAlarm.java`**: sets one alarm for the next edge (`setExactAndAllowWhileIdle` with the "Alarms & reminders" access, `setAndAllowWhileIdle` without). The next alarm is set before the job runs, so a job that is cut short never breaks the chain.
+- **`ClockReceiver`** (alarm) and **`ClockWatcher`** (restart, app update, time or time zone change, change of the access) run in the `:player` process, so closing the window does not end them. They pass the settings folder (`files/sonostune`) to Rust, because `android_main` never ran in that process.
+- **The question for the access** is shown the first time a clock rule is made, with the reason, before the settings page (`SCHEDULE_EXACT_ALARM`, not `USE_EXACT_ALARM`, which is for alarm clocks). "Not now" leaves rules running up to an hour late, and the Clock rules part says so.
+
+Not verified (needs a phone): that an inexact alarm really arrives within an hour on every phone (doze can delay it); that the receiver's job finishes within the system's limit on a slow network (the system is told it is done after 9 seconds; a job cut off is safe because the note is kept before any change); that the question appears in the right place on every phone.
+
+### Check clock rules on a phone
+
+Write pass or fail for each step on [#88]. This changes the speaker: say before you start.
+
+1. Open the app, find the speaker (it is remembered), and open **Clock rules** on the room screen. Add a rule for about 5 minutes from now, to 10 minutes later (for example 21:00 to 21:10, **Late**).
+2. The first time, the question for "Alarms & reminders" appears with the reason. Allow it. (To see the other path, say **Not now**: the screen must say rules can run up to an hour late.)
+3. Close the app (swipe it away) and lock the phone. At 21:00, within a few minutes, the speaker switches to Late. Write down how late it was.
+4. At 21:10 the sound is back as it was.
+5. Switch Wi-Fi off before the start time, wait until after it, then switch it on and open the app. The missed rule is listed, nothing was applied. **Skip** removes it. (Try **Apply now** while the rule's time is still on.)
+6. Restart the phone with a rule ahead and check that it still fires. Change the phone's time zone, and check that the next alarm follows the new local time (`adb shell dumpsys alarm | grep nl.itsrene.tune`).
+7. Take the access away (Settings > Apps > sonostune > Alarms & reminders) while a rule is ahead, open the app, and check with `adb shell dumpsys alarm | grep nl.itsrene.tune` that an alarm is set again (it will be inexact).
+8. Switch Wi-Fi off before a rule's end time and on again later: the sound is put back within a quarter of an hour of the Wi-Fi coming back. Take a rule out while its profile is on: the sound goes back at once.
+9. Turn the phone off for the start time and on again after: nothing is applied late.
 
 ## Check the notification on a phone
 

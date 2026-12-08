@@ -11,6 +11,7 @@ use std::time::Duration;
 use jni::objects::{JClass, JObject, JString};
 use jni::refs::Global;
 use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
+use sonostune::app::clock::Alarms;
 use sonostune::app::find::{Link, Phone};
 use sonostune::R;
 
@@ -52,6 +53,11 @@ pub fn register(env: &mut Env, bridge: &JClass) {
         Ok(phone) => sonostune::app::find::install(std::sync::Arc::new(phone)),
         Err(e) => log::warn!("the phone's help with searching is not available: {e}"),
     }
+    // the clock rules ask the phone for alarms (#88)
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::clock::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's help with clock rules is not available: {e}"),
+    }
 }
 
 impl Phone for AndroidPhone {
@@ -91,5 +97,16 @@ impl Phone for AndroidPhone {
     fn link(&self) -> Link {
         let code = self.call("network state", |env, bridge| env.call_static_method(bridge, jni_str!("link"), jni_sig!("()I"), &[])?.i());
         code.map_or(Link::Unknown, Link::from_code)
+    }
+}
+
+impl Alarms for AndroidPhone {
+    fn rules_changed(&self) {
+        self.call("clock rules changed", |env, bridge| env.call_static_method(bridge, jni_str!("clockRulesChanged"), jni_sig!("()V"), &[]).map(|_| ()));
+    }
+
+    fn may_be_late(&self) -> bool {
+        // when the phone can't say, nothing is claimed
+        self.call("clock precision", |env, bridge| env.call_static_method(bridge, jni_str!("clockMayBeLate"), jni_sig!("()Z"), &[])?.z()).unwrap_or(false)
     }
 }
