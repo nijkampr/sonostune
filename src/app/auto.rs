@@ -823,6 +823,7 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
     let mut notice = true;
     // the volume ceilings: kept whether or not the rules are switched on
     let mut guard = ceiling::Guard::default();
+    let mut dead_job = super::lease::DeadJob::default();
     let mut last_guard: Option<Instant> = None;
     // A note from a loop that died comes first. Until its speaker is put back, nothing new is switched
     // (that would bury the note), and it is tried again every few seconds.
@@ -833,11 +834,7 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
                 Lent::No => {}
                 Lent::Back => {
                     // a job that died while it had the room left a note of its own: it is put back first
-                    match recover::recover_jobs(env.sp, env.store) {
-                        Recovery::Nothing | Recovery::Done(None) => {}
-                        Recovery::Done(Some(m)) => say(Told::News(m)),
-                        Recovery::Pending(m) => say(Told::Stuck(m)),
-                    }
+                    dead_job.look(env.sp, env.store, true, say);
                     // our note was never touched, but is kept again in case it could not be written before. The sound
                     // we switched stays what it was: it was the job's starting point.
                     if let Some(m) = auto.keep_note(env.sp, env.store) {
@@ -848,6 +845,8 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
                 Lent::Lost => return Ok(()),
             }
         }
+        // a job that died on the room and could not be put back yet (the speaker did not answer) is tried again
+        dead_job.look(env.sp, env.store, false, say);
         if let Some(s) = env.switched {
             s.store(auto.switched(), Ordering::SeqCst);
         }

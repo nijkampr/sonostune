@@ -18,6 +18,8 @@ recover-no-note = xx: Couldn't keep a note of what the speaker had ({ $why }), s
 
 # { $file } is the path of the note file. { $command } is a command to type, for example sonostune recover --forget --room "Den". Keep it exactly as it is.
 recover-way-out-file = xx: To skip the put-back, delete { $file }. That works even when the speaker is off. Or run: { $command }. Either one leaves the speaker as it is now.
+# { $file } and { $other } are the paths of the two note files (the room's own and a job's). { $command } is a command to type. Keep it exactly as it is.
+recover-way-out-files = xx: To skip the put-back, delete { $file } and { $other }. That works even when the speaker is off. Or run: { $command }, which removes both. Either one leaves the speaker as it is now.
 # { $command } is a command to type. Keep it exactly as it is.
 recover-way-out-command = xx: To skip the put-back, run: { $command }. It leaves the speaker as it is now.
 

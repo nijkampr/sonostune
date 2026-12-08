@@ -80,7 +80,18 @@ impl<'a> Lease<'a> {
             return Lent::No;
         }
         // the loop says it is alive and waiting before it lets go: a note in the room's main slot is its own
-        let lent_marker = self.store.lend_room(&self.uuid).ok().flatten();
+        // (a look at the marker by someone else holds it for a moment: asked again a few times)
+        let mut lent_marker = None;
+        for _ in 0..200 {
+            match self.store.lend_room(&self.uuid) {
+                Ok(Some(m)) => {
+                    lent_marker = Some(m);
+                    break;
+                }
+                Ok(None) => sleep(Duration::from_millis(1)),
+                Err(_) => break,
+            }
+        }
         drop(self.held().take());
         let mut stopped: Option<Instant> = None;
         loop {
@@ -124,6 +135,50 @@ impl<'a> Lease<'a> {
             }
             sleep(POLL);
         }
+    }
+}
+
+/// How long a loop waits before it tries again to put back a job that died on its room, when the speaker did not answer.
+pub const RETRY: Duration = Duration::from_secs(5);
+
+/// A job that died while it had the room left a note: the loop puts back what it changed when it gets the room
+/// back, and tries again every few seconds while the speaker does not answer.
+#[derive(Default)]
+pub struct DeadJob {
+    retry_at: Option<Instant>,
+    told: Option<String>,
+}
+
+impl DeadJob {
+    /// `now`: the room was just given back, look at once. Otherwise only when an earlier try is due again.
+    pub fn look(&mut self, sp: &dyn super::ports::Speaker, store: &dyn Store, now: bool, say: &mut dyn FnMut(super::recover::Told)) {
+        use super::recover::{recover_jobs, Recovery, Told};
+        if !now && self.retry_at.is_none_or(|t| Instant::now() < t) {
+            return;
+        }
+        match recover_jobs(sp, store) {
+            Recovery::Nothing | Recovery::Done(None) => {
+                self.retry_at = None;
+                self.told = None;
+            }
+            Recovery::Done(Some(m)) => {
+                self.retry_at = None;
+                self.told = None;
+                say(Told::News(m));
+            }
+            Recovery::Pending(m) => {
+                self.retry_at = Some(Instant::now() + RETRY);
+                if self.told.as_ref() != Some(&m) {
+                    self.told = Some(m.clone());
+                    say(Told::Stuck(m));
+                }
+            }
+        }
+    }
+
+    /// Is a try due again? (For a test.)
+    pub fn waiting(&self) -> bool {
+        self.retry_at.is_some()
     }
 }
 
@@ -202,6 +257,69 @@ mod tests {
         }
         assert_eq!(lease.holding(), !seen.contains(&Lent::Lost));
         seen
+    }
+
+    #[test]
+    fn a_look_at_the_lent_marker_at_the_same_moment_does_not_lose_it() {
+        let store = MemStore::default();
+        store.lend_collisions.store(5, Ordering::SeqCst);
+        let lease = Lease::new(&store, ROOM, lock(&store));
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let _stops = Stops(&stop);
+            let looped = s.spawn(|| {
+                let mut seen = Vec::new();
+                while !stop.load(Ordering::SeqCst) {
+                    match lease.make_room(&stop) {
+                        Lent::No => sleep(Duration::from_millis(2)),
+                        other => seen.push(other),
+                    }
+                }
+                seen
+            });
+            let (got, lent) = take_room_within(&store, ROOM, Duration::from_secs(5)).unwrap();
+            // the marker is there although the first tries collided with a look at it
+            assert!(lent, "the marker was set in spite of the collisions");
+            drop(got);
+            let until = Instant::now() + Duration::from_secs(5);
+            while !store.lock_held(ROOM) && Instant::now() < until {
+                sleep(Duration::from_millis(1));
+            }
+            stop.store(true, Ordering::SeqCst);
+            assert_eq!(looped.join().unwrap(), [Lent::Back]);
+        });
+        assert!(!store.room_lent(ROOM), "the marker goes when the loop has the room again");
+    }
+
+    #[test]
+    fn a_job_that_died_and_could_not_be_put_back_is_tried_again_and_said_once() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::ports::Speaker;
+        use crate::app::recover::Told;
+        use crate::domain::note::{Fade, Job, Note};
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let uuid = sp.player().uuid.clone();
+        sp.edit(|s| s.volume = 0);
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        store.save_note_for(true, &Note { room: uuid.clone(), name: "Fake Room".into(), since: crate::app::recover::unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30, started: false, restore: true }) }).unwrap();
+        let (mut dead, mut said) = (DeadJob::default(), Vec::new());
+        dead.look(&sp, &store, false, &mut |t: Told| said.push(t));
+        assert!(said.is_empty() && !dead.waiting(), "nothing to look at until the room was given back");
+        sp.fail_reads(true);
+        dead.look(&sp, &store, true, &mut |t: Told| said.push(t));
+        assert!(matches!(said.as_slice(), [Told::Stuck(_)]) && dead.waiting(), "said as a problem, and to be tried again");
+        dead.look(&sp, &store, false, &mut |t: Told| said.push(t));
+        assert_eq!(said.len(), 1, "not before it is due");
+        dead.retry_at = Some(Instant::now());
+        dead.look(&sp, &store, false, &mut |t: Told| said.push(t));
+        assert_eq!(said.len(), 1, "the same trouble is not said twice");
+        assert_eq!(sp.state().volume, 0);
+        sp.fail_reads(false);
+        dead.retry_at = Some(Instant::now());
+        dead.look(&sp, &store, false, &mut |t: Told| said.push(t));
+        assert_eq!(sp.state().volume, 30, "put back on the next pass once the speaker answers");
+        assert!(matches!(said.last(), Some(Told::News(_))) && !dead.waiting());
+        assert!(store.note_text(&crate::app::ports::job_slot(&uuid)).is_none());
     }
 
     #[test]

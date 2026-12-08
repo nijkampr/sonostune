@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use super::auto::{Wake, FAST};
 use super::lease::{Lease, Lent};
 use super::ports::{Speaker, Store};
-use super::recover::{Recovery, Told};
+use super::recover::Told;
 use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::now::clean_text;
 use crate::domain::{Player, Setting, Sound, Value};
@@ -153,21 +153,19 @@ impl Guard {
 /// for a job that asks for it (a fade, an announcement), and nothing is looked at meanwhile.
 pub fn run(sp: &dyn Speaker, store: &dyn Store, stop: &AtomicBool, tick: Duration, wake: &mut dyn Wake, lease: Option<&Lease>, say: &mut dyn FnMut(Told)) {
     let mut guard = Guard::default();
+    let mut dead_job = super::lease::DeadJob::default();
     let (mut notice, mut last) = (true, None::<Instant>);
     while !stop.load(Ordering::SeqCst) {
         match lease.map(|l| l.make_room(stop)) {
             Some(Lent::Back) => {
                 // a job that died while it had the room left a note of its own: it is put back first
-                match super::recover::recover_jobs(sp, store) {
-                    Recovery::Nothing | Recovery::Done(None) => {}
-                    Recovery::Done(Some(m)) => say(Told::News(m)),
-                    Recovery::Pending(m) => say(Told::Stuck(m)),
-                }
+                dead_job.look(sp, store, true, say);
                 notice = true;
             }
             Some(Lent::Lost) => return,
             _ => {}
         }
+        dead_job.look(sp, store, false, say);
         if notice || last.is_none_or(|t| t.elapsed() >= wake.every(FAST)) {
             last = Some(Instant::now());
             for m in guard.look(sp, store, None) {

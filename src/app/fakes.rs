@@ -1469,6 +1469,8 @@ pub struct MemStore {
     locks: Arc<Mutex<Vec<String>>>,
     /// Rooms a job is asking for, one asker per room, like the real folder.
     asks: Arc<Mutex<Vec<String>>>,
+    /// The next this many tries to say a loop waits find the marker taken (a look at it by someone else).
+    pub lend_collisions: std::sync::atomic::AtomicUsize,
     /// Rooms whose loop waits for a job that has them.
     lent: Arc<Mutex<Vec<String>>>,
     /// Rooms another sonostune is pretending to hold.
@@ -1637,6 +1639,12 @@ impl Store for MemStore {
         self.asks.lock().unwrap().iter().any(|r| r == room)
     }
     fn lend_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        // someone looking at the marker at the same moment holds it: the first few tries find it taken
+        let collisions = self.lend_collisions.load(Ordering::SeqCst);
+        if collisions > 0 {
+            self.lend_collisions.store(collisions - 1, Ordering::SeqCst);
+            return Ok(None);
+        }
         let mut lent = self.lent.lock().unwrap();
         if lent.iter().any(|r| r == room) {
             return Ok(None);
