@@ -3597,6 +3597,29 @@ window-demo-no-music = Favourites and music servers are not in the demo. Your ow
 # Said in the demo when pausing every room is asked for: the demo has one room.
 demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
 
+# --- what another app shared (the phone's share menu)
+
+# Said when something was shared that is not an audio file or a link.
+incoming-nothing = sonostune can play audio files and links to audio, like a radio stream. Share one of those and try again.
+# Said when shared text has no web link in it.
+incoming-no-link = There is no web link in what you shared. sonostune plays audio files and links to audio, like a radio stream. Share one of those and try again.
+# { $site } is the name of a website, for example open.spotify.com.
+incoming-service = Links from { $site } open a page or an app, not a sound that sonostune can send to the speaker. sonostune plays audio files and direct links to audio, like a radio stream. Open that music in the Sonos app instead, or share one of those.
+# The name given to a shared audio file that came without a name.
+incoming-file-name = shared audio
+incoming-file-gone = sonostune can't read that file any more. Share it again from the other app and try again.
+# Said when reading a shared file failed half way, after the song that was playing from this phone was let go.
+incoming-read-failed = sonostune couldn't finish reading that file, so the song that was playing from this phone may stop. Share the file again and try again.
+# { $mb } is a whole number of megabytes.
+incoming-too-big = That file is too big to play this way. The most sonostune takes is { $mb } MB. Share a smaller file, or play it from the Sonos app.
+incoming-title = Play what you shared?
+# { $what } is the name of a file, or the website of a link. { $room } is the name of a room.
+incoming-question = Play { $what } in { $room }?
+incoming-play = play here
+incoming-other-room = choose another room
+# { $what } is the name of a file, or the website of a link.
+incoming-pick = You shared { $what }. Pick the room to play it in.
+
 ## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
 
 # How long a fade takes. 10m, 1h, 1h30m and 90 are what to type: keep them. { $text } is what was typed.
