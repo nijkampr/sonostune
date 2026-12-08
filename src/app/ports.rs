@@ -117,6 +117,12 @@ pub trait Speaker: Send + Sync {
     fn leave_room(&self, _room: &Player) -> R<()> {
         Err(msg!("speaker-cant-change-rooms").into())
     }
+    /// Hand the lead of the group led by `lead` to the room with main unit `new_lead_uuid`, which is in that group.
+    /// The music, the place in it and the queue go along, the room that led leaves the group and plays on its own,
+    /// and the rest of the group follows the new leader. Any speaker answers for it.
+    fn hand_over(&self, _lead: &Player, _new_lead_uuid: &str) -> R<()> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
     /// Stop the music after this long; None cancels the timer.
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()>;
     /// How long is left on the sleep timer; None when none is set.
