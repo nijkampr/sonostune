@@ -13,7 +13,7 @@ What it does:
   - Trueplay on or off
   - the volume the speaker jumps to when the TV turns on
 - **Undo.** Every change keeps the sound from before it, so one click or `sonostune undo` puts it back. Each room has its own undo step. A volume change to a group of rooms keeps how loud every room was, and undo puts them all back.
-- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now.
+- **Profiles.** Four starting points (`film`, `music`, `late`, `party`) and your own, saved from whatever the speaker sounds like right now. A profile can be shared as a short text (see "Sharing a profile").
 - **The TV audio format, live.** Dolby Atmos, Dolby or PCM (plain uncompressed sound), straight from the speaker. The Sonos app doesn't show this. On a speaker that plays Atmos, when the TV sends something lesser, the window says why in one line and lists what to check (the TV's sound output setting, the HDMI port and cable, the app, the content), and `sonostune status --why` prints the same. It shows only while the speaker plays the TV. A speaker counts as an Atmos speaker when it answers a height level or is a known Atmos model (Arc, Arc SL, Arc Ultra, Beam (Gen 2), Era 300). Nothing shows when the TV already sends Atmos, for a format we don't know, or on a speaker without Atmos. `status --why` says in one sentence when it can't tell whether the speaker plays Atmos, or when the TV is not the source.
 - **What Trueplay changed.** Sonos never shows the correction Trueplay applies. We measure it with your computer's microphone, draw it, and show which parts are real and which are measurement noise.
 - **Play a file from this computer** on the speaker. It starts quickly because we serve it the way Sonos likes it.
@@ -179,6 +179,8 @@ sonostune film                a profile; also music, late and party
 sonostune save evening        save the current sound as a profile
 sonostune profile evening     apply it
 sonostune profiles            list them
+sonostune export evening      the profile as a short text to send to someone
+sonostune import <text>       save a profile from that text (--name to call it something else)
 sonostune undo                put back the sound from before the last change
 
 sonostune status --why        on a speaker that plays Atmos: why the TV is not sending it
@@ -554,7 +556,24 @@ The window shows the group in the volume section: the big slider is the whole gr
 
 Next to the slider are **-** and **+** buttons: one tap moves the volume by 1. The speaker does the adding, so a tap goes from where the volume is now, not from what the window last saw. In a group they move the whole group and keep the balance.
 
-On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. Keys with the screen off are not covered yet ([#39](https://github.com/nijkampr/sonostune/issues/39)).
+On Android, while the window is open, the phone's volume keys move the speaker instead of the phone. A **limit the volume keys** switch under the slider (off by default) sets the highest level the keys can reach, so presses in a pocket do not get loud. The **-** and **+** buttons keep to it too. The speaker's own level decides, not what the window shows: if it is already at or above the limit, a press up does nothing (it never makes the speaker quieter) and says so. In a group, no room goes above the limit: the group stops where its loudest room reaches it. Going down always works, and the slider ignores the limit. With the window closed or the screen off, the keys are the media notification's job (see "Lock screen player" in `android/README.md`): they move the speaker while it plays, and keep to the same limit.
+
+On Android the test build also shows a media notification with the song and the play, next and previous buttons, on the lock screen too. **Privacy:** the song, the artist and the room name are readable on the lock screen without unlocking the phone, and so are the buttons. Anyone holding the phone can pause, skip or change the volume. To get rid of it, switch notifications off for sonostune in the phone's settings. **Hide player** only hides it until you open the app again. The notification, and the volume keys for the speaker, need the notification permission: the app asks when you first pick a speaker, and says why. If you say **Not now**, or say no in Android's own box, it asks once more the next time you open the app, and then not again. Without it there is no lock screen player and the volume keys stay the phone's own. The keys are the speaker's only while it plays. **Battery:** while the speaker plays and the screen is on, the phone asks it one small question every 15 seconds. With the screen off it asks once every 5 minutes, and a button press or a volume key is one request. Nothing stays awake in between, and the notification goes away after 15 minutes without music or when you press **Hide player**. A Play key that comes from a headset, a car or a Bluetooth connect only resumes the speaker if you used the app or a notification button in the last 5 minutes. On Android 8 (the oldest we build for) the lock screen's Play button cannot be told from a headset's, so it is held back the same way; the notification's own buttons always work there. This is an estimate from how often it asks, not a measurement on a phone.
+
+## Sharing a profile
+
+A profile can travel as a short text, for the same sound on two computers or phones, or to give a tuning to a friend with the same speakers.
+
+```
+sonostune export evening
+sonostune import sonostune1:...
+```
+
+`export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If the room you used last answers within two seconds (or the one you name with `--room`), it also says which settings the profile sets there and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). It never searches the network for this, and the whole check is given up on after two seconds: with no room that answers, it saves the profile and says the room couldn't be checked. A `--room` that matches no room you have used says so. The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
+
+In the window, the **profiles** part has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
+
+The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
 
 ## Switching profiles by itself
 
@@ -706,6 +725,8 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
+| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:` |
+| `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
 | `library` | `servers`: a list of `number`, `name`, `address`, `id` |
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
