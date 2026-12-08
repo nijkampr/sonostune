@@ -768,10 +768,10 @@ mod tests {
     #[test]
     fn one_stale_alone_reading_is_not_enough_to_restore_the_old_volume() {
         let (me, k) = (house(Source::Queue).player().clone(), kitchen());
-        // alone, then not alone, then alone: never two in a row
+        // alone, then not alone (the second room is asked and answers ME, so the first call short-circuits), then alone: never two in a row
         let sp = house(Source::Queue);
         sp.set_room_volume(&k, 20).unwrap();
-        sp.script_coordinators(&["RINCON_K", ME, ME, ME]);
+        sp.script_coordinators(&["RINCON_K", ME, ME]);
         let mut undo = undo_for(&sp, &me, &k, Some(80), false, false);
         assert!(!undo.put_back());
         assert_eq!(sp.volume_of("RINCON_K"), 20, "not restored on one reading");
