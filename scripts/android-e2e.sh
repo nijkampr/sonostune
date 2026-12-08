@@ -93,16 +93,34 @@ echo "PASSED: the app paused the fake speaker"
 LOOP_LINE='after GameActivity was destroyed'
 # a few of these lines are normal: the last event loop turn can run once more as the activity goes. A loop is thousands.
 LOOP_LIMIT=20
-cp_logcat() { adb logcat -d > "$OUT/$1" 2>&1; }
-window_events() { adb logcat -d | grep -c "$1"; }
-cp_logcat logcat-before-leaving.txt
-adb logcat -c
+# logcat since the mark: logcat is not cleared, so a failure still has all of it
+mark_logcat() { MARK=$(adb logcat -d | wc -l); }
+since_mark() { adb logcat -d | tail -n +"$((MARK + 1))"; }
+window_events() { since_mark | grep -c "$1"; }
+destroyed() { since_mark | grep -q APP_CMD_DESTROY; }
+top_activity() { adb shell dumpsys activity activities | grep -i 'topResumedActivity\|mResumedActivity' | head -n 2; }
+cp_logcat() { since_mark > "$OUT/$1" 2>&1; }
+
+mark_logcat
+echo "on top before leaving:"; top_activity
+adb shell cmd activity help 2>&1 | grep -i -B1 -A2 finish | head -n 20
+# 1st try: Home, with "Don't keep activities" on
 adb shell settings put global always_finish_activities 1
 adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
-wait_for 30 "the system closed the window" sh -c "adb logcat -d | grep -q APP_CMD_DESTROY"
+for _ in $(seq 1 15); do destroyed && break; sleep 1; done
+adb shell settings put global always_finish_activities 0
+if ! destroyed; then
+  echo "Home alone did not close the window; on top now:"; top_activity
+  # 2nd try: bring the app back and press Back, which finishes a window that has nothing behind it
+  adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" > /dev/null
+  sleep 5
+  adb shell input keyevent KEYCODE_BACK
+  for _ in $(seq 1 15); do destroyed && break; sleep 1; done
+fi
+destroyed || fail "the system did not close the window"
+echo "ok: the system closed the window"
 echo "waiting 20 seconds to see whether the Rust side keeps calling the closed window"
 sleep 20
-adb shell settings put global always_finish_activities 0
 loops=$(window_events "$LOOP_LINE")
 echo "lines saying '$LOOP_LINE': $loops (limit $LOOP_LIMIT)"
 cp_logcat logcat-after-leaving.txt
@@ -111,9 +129,9 @@ grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-leaving.txt" && fail "the app crash
 echo "ok: the Rust side stayed quiet after the window closed"
 
 # 6. come back: the app must open its window again (the notification's service lives on in its own process)
-adb logcat -c
+mark_logcat
 adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again"
-wait_for 60 "the window opened again" sh -c "adb logcat -d | grep -q APP_CMD_INIT_WINDOW"
+wait_for 60 "the window opened again" sh -c 'adb logcat -d | tail -n +'"$((MARK + 1))"' | grep -q APP_CMD_INIT_WINDOW'
 sleep 5
 cp_logcat logcat-after-return.txt
 grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
