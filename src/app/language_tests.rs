@@ -125,7 +125,7 @@ fn alarms_say_what_they_did_in_the_language() {
     use crate::domain::alarm::{Recurrence, TimeOfDay};
     in_language("xx", || {
         let sp = FakeSpeaker::new();
-        let said = add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Once, 20).unwrap();
+        let said = add(&sp, sp.player(), TimeOfDay { hour: 7, minute: 30 }, &Recurrence::Once, 20, None).unwrap();
         assert!(marked(&said) && said.contains(" xx: It rings once."), "{said}");
         assert!(marked(&set_enabled(&sp, "1", false).unwrap()));
         assert!(marked(&set_enabled(&sp, "1", false).unwrap()), "already off");
