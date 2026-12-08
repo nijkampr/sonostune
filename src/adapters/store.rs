@@ -143,6 +143,13 @@ impl FileStore {
         }
     }
 
+    /// Make the settings folder, with our marker, when it is not there yet (see `make_root`).
+    fn mark_root(&self) {
+        if let Some(d) = &self.dir {
+            make_root(d);
+        }
+    }
+
     /// A path inside the settings folder. Every use of the folder goes through
     /// here, so nothing can forget there may be none.
     fn file(&self, name: &str) -> R<PathBuf> {
@@ -152,6 +159,7 @@ impl FileStore {
     #[cfg(feature = "measure")]
     fn sub(&self, name: &str) -> R<PathBuf> {
         let d = self.file(name)?;
+        self.mark_root();
         make_private_dir(&d).map_err(|e| msg!("store-cant-create-folder", folder = d.display().to_string(), why = e.to_string()))?;
         Ok(d)
     }
@@ -160,6 +168,7 @@ impl FileStore {
     /// a saved profile empty or cut short. The copy has a name no other thread or running copy shares, is created
     /// new (never into a file that is there) and is the owner's alone to read, like the history and the curves.
     fn write(&self, path: PathBuf, text: &str) -> R<()> {
+        self.mark_root();
         sweep_tmp(path.parent());
         write_swapped(&path, text, || unique_tmp(&path)).map_err(|e| {
             let folder = path.parent().unwrap_or(&path).display();
@@ -207,15 +216,22 @@ pub(super) fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     make.create(dir)
 }
 
-/// What we keep in the settings folder: a folder holding one of these is one sonostune made.
-const OWN_NAMES: [&str; 18] = [
-    "auto.txt", "ceilings.txt", "clock.txt", "curves", "history-on", "history.txt", "house", "key_limit.txt", "locks", "notes", "paused.txt",
-    "pinned.txt", "profiles", "soft_alarms.txt", "speaker", "tuning", "undo", "undo-group",
-];
+/// The small file sonostune puts in a settings folder it makes. A folder with it is ours to close to others; a folder
+/// without it (a home folder that `SONOSTUNE_CONFIG` points at, a shared one) is never changed.
+const MARKER: &str = ".sonostune";
+
+/// Make the settings folder when it is not there yet, with the marker in it. A folder that is already there is never
+/// marked: we did not make it, and it may be a person's own.
+pub(super) fn make_root(dir: &Path) {
+    if dir.exists() || make_private_dir(dir).is_err() {
+        return;
+    }
+    let _ = write_new_private(&dir.join(MARKER), "This folder holds sonostune's settings.\n");
+}
 
 /// A settings folder that is already there, ours and open to others (an older version made it with the system's
 /// default), is closed to everyone but the owner. Only a folder sonostune made: the default settings folder (`is_default`),
-/// or one that holds our own files, so a `SONOSTUNE_CONFIG` that points at a home or shared folder is never changed.
+/// or one with our marker, so a `SONOSTUNE_CONFIG` that points at a home or shared folder is never changed.
 /// A link, a folder that is someone else's and a folder that is not there are left alone too. Nothing here may fail
 /// the program: when it cannot be done, the folder stays as it was.
 fn tighten_root(dir: &Path, is_default: bool) {
@@ -223,7 +239,7 @@ fn tighten_root(dir: &Path, is_default: bool) {
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let Ok(m) = fs::symlink_metadata(dir) else { return };
-        if !is_default && !OWN_NAMES.iter().any(|n| dir.join(n).exists()) {
+        if !is_default && !dir.join(MARKER).is_file() {
             return;
         }
         // SAFETY: geteuid has no arguments and cannot fail
@@ -408,6 +424,7 @@ const MAX_TUNING_FILE: u64 = 16 * 1024 * 1024;
 impl TuningStore for FileStore {
     fn save_tuning(&self, t: &Tuning) -> R<PathBuf> {
         let dir = self.tuning_dir().ok_or_else(no_folder)?;
+        self.mark_root();
         let stamp = tuning::stamp(t.saved_unix);
         let (text, folder) = (t.to_text(), dir.display().to_string());
         let cant = |path: &Path, why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = folder.as_str());
@@ -737,6 +754,7 @@ impl Store for FileStore {
 
     fn append_history(&self, entry: &Played) -> R<()> {
         let path = self.file("history.txt")?;
+        self.mark_root();
         let cant = |why: String| msg!("store-cant-save", file = path.display().to_string(), why = why, folder = path.parent().unwrap_or(&path).display().to_string());
         let line = history::to_text(std::slice::from_ref(entry));
         let add = || -> std::io::Result<u64> {
@@ -2422,6 +2440,24 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn a_settings_folder_we_make_gets_the_marker_and_one_that_was_there_does_not() {
+        let store = temp_store("marker");
+        let root = store.dir().unwrap().to_path_buf();
+        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert!(root.join(MARKER).is_file(), "made by us, so marked");
+        let _ = fs::remove_dir_all(&root);
+        // a folder that was already there (someone's home) is not marked by saving in it
+        fs::create_dir_all(&root).unwrap();
+        store.save_profile("a", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert!(!root.join(MARKER).exists());
+        let _ = fs::remove_dir_all(&root);
+        // the first thing played makes it too
+        store.append_history(&played(1, "One")).unwrap();
+        assert!(root.join(MARKER).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_older_open_settings_folder_of_ours_is_closed_at_start() {
@@ -2439,9 +2475,14 @@ mod tests {
         // the default folder is ours even when it is empty
         tighten_root(&d, true);
         assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
-        // one that holds a file of ours is closed
+        // one with the marker is closed
         fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        // a folder that only has a "notes" folder in it, as a home folder may, is still not ours
+        fs::create_dir_all(d.join("notes")).unwrap();
         fs::write(d.join("history.txt"), "x").unwrap();
+        tighten_root(&d, false);
+        assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o755, "our file names are no sign");
+        fs::write(d.join(MARKER), "x").unwrap();
         let _ = FileStore::at(&d);
         assert_eq!(fs::metadata(&d).unwrap().permissions().mode() & 0o777, 0o700);
         // already tighter: left as it is
@@ -2456,7 +2497,7 @@ mod tests {
         let link = std::env::temp_dir().join(format!("sonostune-store-tighten-link-{}", std::process::id()));
         let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        fs::write(target.join("history.txt"), "x").unwrap();
+        fs::write(target.join(MARKER), "x").unwrap();
         let _ = FileStore::at(&link);
         tighten_root(&link, true);
         assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755, "the folder behind a link is not ours to change");

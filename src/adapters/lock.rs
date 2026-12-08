@@ -37,6 +37,7 @@ impl Drop for RoomLock {
 /// Take the lock for room `uuid` in `dir`, or say who holds it.
 pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
     let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    super::store::make_root(dir);
     let folder = dir.join("locks");
     super::store::make_private_dir(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
     let path = folder.join(format!("auto-{safe}.lock"));
