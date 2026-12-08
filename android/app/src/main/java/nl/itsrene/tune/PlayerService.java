@@ -134,6 +134,7 @@ public class PlayerService extends Service {
             @Override
             public void onPause() {
                 if (!PlayerRules.mayAct(speakerFromApp)) {
+                    Log.i(TAG, "a media key from outside was ignored: the app has not named the speaker yet");
                     return;
                 }
                 touchFromSystemUi();
@@ -143,6 +144,7 @@ public class PlayerService extends Service {
             @Override
             public void onSkipToNext() {
                 if (!PlayerRules.mayAct(speakerFromApp)) {
+                    Log.i(TAG, "a media key from outside was ignored: the app has not named the speaker yet");
                     return;
                 }
                 touchFromSystemUi();
@@ -152,6 +154,7 @@ public class PlayerService extends Service {
             @Override
             public void onSkipToPrevious() {
                 if (!PlayerRules.mayAct(speakerFromApp)) {
+                    Log.i(TAG, "a media key from outside was ignored: the app has not named the speaker yet");
                     return;
                 }
                 touchFromSystemUi();
@@ -338,7 +341,11 @@ public class PlayerService extends Service {
     /** The phone's volume key: only counted here (this runs on the main thread), the worker sends it. */
     private void keyPressed(int direction) {
         // only while the session has the keys (the speaker plays); a press that was already on its way when that ended is dropped
-        if (direction == 0 || !remote || !PlayerRules.mayAct(speakerFromApp)) {
+        if (direction == 0 || !remote) {
+            return;
+        }
+        if (!PlayerRules.mayAct(speakerFromApp)) {
+            Log.i(TAG, "a volume key was ignored: the app has not named the speaker yet");
             return;
         }
         presses.addAndGet(direction);
