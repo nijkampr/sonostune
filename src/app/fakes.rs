@@ -91,6 +91,17 @@ pub struct FakeSpeaker {
     queue_current: AtomicUsize,
     refuse_edits: AtomicBool,
     fail_media: AtomicBool,
+    /// From this call of `set_media` on (counted from 1) it is refused; 0 means never.
+    fail_set_media_from: AtomicUsize,
+    set_media_calls: AtomicUsize,
+    /// How many of the next presses of play are refused.
+    fail_plays: AtomicUsize,
+    /// Asking the transport state fails.
+    fail_transport: AtomicBool,
+    /// Going to a track of the queue (without playing) is refused.
+    fail_to_track: AtomicBool,
+    /// Play panics.
+    panic_plays: AtomicBool,
     alarms: Mutex<Vec<crate::domain::alarm::Alarm>>,
     alarm_rooms: Mutex<Vec<Player>>,
     alarm_unreadable: Mutex<usize>,
@@ -252,6 +263,12 @@ impl FakeSpeaker {
             queue_current: AtomicUsize::new(0),
             refuse_edits: AtomicBool::new(false),
             fail_media: AtomicBool::new(false),
+            fail_set_media_from: AtomicUsize::new(0),
+            set_media_calls: AtomicUsize::new(0),
+            fail_plays: AtomicUsize::new(0),
+            fail_transport: AtomicBool::new(false),
+            fail_to_track: AtomicBool::new(false),
+            panic_plays: AtomicBool::new(false),
             alarms: Mutex::new(Vec::new()),
             alarm_rooms: Mutex::new(Vec::new()),
             alarm_unreadable: Mutex::new(0),
@@ -308,6 +325,24 @@ impl FakeSpeaker {
     /// Asking what is loaded fails, like a speaker that stopped answering.
     pub fn fail_media(&self, on: bool) {
         self.fail_media.store(on, Ordering::SeqCst)
+    }
+    /// The speaker refuses to switch source from this call on (counted from 1, from now). 0 lifts it.
+    pub fn fail_set_media_from(&self, nth: usize) {
+        self.set_media_calls.store(0, Ordering::SeqCst);
+        self.fail_set_media_from.store(nth, Ordering::SeqCst)
+    }
+    pub fn fail_transport(&self, on: bool) {
+        self.fail_transport.store(on, Ordering::SeqCst)
+    }
+    pub fn fail_to_track(&self, on: bool) {
+        self.fail_to_track.store(on, Ordering::SeqCst)
+    }
+    pub fn panic_on_play(&self, on: bool) {
+        self.panic_plays.store(on, Ordering::SeqCst)
+    }
+    /// The next `n` presses of play are refused, then it works again.
+    pub fn fail_next_plays(&self, n: usize) {
+        self.fail_plays.store(n, Ordering::SeqCst)
     }
     /// The speaker's number for the queue as it is now.
     pub fn queue_update_id(&self) -> u64 {
@@ -778,6 +813,11 @@ impl Speaker for FakeSpeaker {
         Ok(self.media.lock().unwrap().clone())
     }
     fn set_media(&self, media: &Media) -> R<()> {
+        let nth = self.set_media_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = self.fail_set_media_from.load(Ordering::SeqCst);
+        if from != 0 && nth >= from {
+            return Err(Box::new(super::ports::SaidNo("The speaker said no to that source right now.".into())));
+        }
         *self.media.lock().unwrap() = media.clone();
         self.edit(|s| s.transport = "STOPPED".into());
         Ok(())
@@ -792,6 +832,13 @@ impl Speaker for FakeSpeaker {
     }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
+        if self.panic_plays.load(Ordering::SeqCst) {
+            panic!("the speaker's play call blew up");
+        }
+        if self.fail_plays.load(Ordering::SeqCst) > 0 {
+            self.fail_plays.fetch_sub(1, Ordering::SeqCst);
+            return Err(Box::new(super::ports::SaidNo("The speaker said no to that button right now. Check the Sonos app, then try again.".into())));
+        }
         if self.stays_stopped.load(Ordering::SeqCst) {
             self.actions.lock().unwrap().push("play".into());
             return Ok(());
@@ -809,6 +856,9 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn transport(&self) -> R<String> {
+        if self.fail_transport.load(Ordering::SeqCst) {
+            return Err("GetTransportInfo failed (HTTP 500)".into());
+        }
         Ok(self.state().transport)
     }
     fn now_playing(&self) -> R<NowPlaying> {
@@ -1157,14 +1207,18 @@ impl QueueSpeaker for FakeSpeaker {
         self.queue_log.lock().unwrap().push(format!("move {first}+{count} before {before}"));
         Ok(())
     }
-    fn play_track(&self, number: usize) -> R<()> {
-        if number == 0 || number > self.queue.lock().unwrap().len() {
+    fn queue_to_track(&self, number: usize) -> R<()> {
+        if self.fail_to_track.load(Ordering::SeqCst) || number == 0 || number > self.queue.lock().unwrap().len() {
             return Err(Box::new(super::ports::SaidNo("no such track".into())));
         }
         if self.media()?.uri != self.player.queue_uri() {
             self.set_media(&Media { uri: self.player.queue_uri(), meta: String::new() })?;
         }
         self.queue_current.store(number, Ordering::SeqCst);
+        Ok(())
+    }
+    fn play_track(&self, number: usize) -> R<()> {
+        self.queue_to_track(number)?;
         self.queue_log.lock().unwrap().push(format!("play track {number}"));
         self.play()
     }
@@ -1794,6 +1848,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn input_format(&self) -> R<AudioFormat> { (**self).input_format() }
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
+    fn has_line_in(&self) -> Option<bool> { (**self).has_line_in() }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
     fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
     fn play(&self) -> R<()> { (**self).play() }
