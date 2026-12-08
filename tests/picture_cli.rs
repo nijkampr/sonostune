@@ -99,6 +99,13 @@ fn a_name_that_is_not_png_is_refused_and_a_picture_needs_show() {
     let o = home.run(&["measure", "--show", csv.to_str().unwrap(), "--picture", home.0.join("x.jpg").to_str().unwrap()]);
     assert!(!o.status.success());
     assert!(say(&o).contains(".png"), "{}", say(&o));
+    // the microphone test never goes with a saved measurement: --picture can't open the microphone
+    for args in [&["measure", "--mic-test", "--show", "last"][..], &["measure", "--mic-test", "--show", "last", "--picture", "x.png"][..], &["measure", "--mic-test", "--picture", "x.png"][..]] {
+        let o = home.run(args);
+        assert!(!o.status.success(), "{args:?}");
+        assert!(say(&o).contains("cannot be used with"), "{args:?}: {}", say(&o));
+        assert!(!say(&o).contains("listening"), "{args:?}: the microphone was opened");
+    }
     // --picture alone would start measuring: clap refuses before anything happens
     let o = home.run(&["measure", "--picture", home.0.join("x.png").to_str().unwrap()]);
     assert!(!o.status.success());

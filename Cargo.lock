@@ -3846,6 +3846,7 @@ dependencies = [
 name = "sonostune"
 version = "0.3.0"
 dependencies = [
+ "ab_glyph",
  "android-activity",
  "clap",
  "cpal",

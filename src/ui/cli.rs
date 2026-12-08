@@ -275,7 +275,7 @@ enum Cmd {
         #[arg(long, short)]
         yes: bool,
         /// Only check the microphone; nothing plays
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["show", "picture"])]
         mic_test: bool,
         /// Show a saved measurement instead ("last", or the path of a .csv)
         #[arg(long, value_name = "WHICH")]
