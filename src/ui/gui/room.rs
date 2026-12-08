@@ -910,7 +910,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), seat: String::new(), file: None }
     }
 
     #[test]
@@ -971,7 +971,7 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned()), software: String::new(), room: here().uuid, file: None }
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned()), software: String::new(), room: here().uuid, seat: String::new(), file: None }
     }
 
     fn here() -> Player {

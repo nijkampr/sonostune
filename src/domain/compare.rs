@@ -61,7 +61,7 @@ pub fn software_is_older(now: &str, last: &str) -> bool {
 /// A difference smaller than this is never worth mentioning.
 const MIN_DIFF_DB: f64 = 0.5;
 /// Quieter than this above the room noise and a band can't be trusted.
-const MIN_SNR_DB: f64 = 6.0;
+pub const MIN_SNR_DB: f64 = 6.0;
 
 /// What to compare.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +73,7 @@ pub enum Which {
 }
 
 impl Which {
-    fn level(self, b: &Band) -> f64 {
+    pub fn level(self, b: &Band) -> f64 {
         room_db(b.hz, match self {
             Which::TrueplayOn => b.on_db,
             Which::RoomOnly => b.off_db,
@@ -301,8 +301,7 @@ mod tests {
             when: 1,
             change: crate::domain::Change::trueplay(),
             software: String::new(), room: String::new(),
-            dials: Vec::new(),
-            file: None,
+            dials: Vec::new(), seat: String::new(), file: None,
         }
     }
 

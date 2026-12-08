@@ -632,6 +632,11 @@ pub trait CurveStore: Send + Sync {
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
         (self.curves(max), Vec::new())
     }
+    /// The newest `max` saved measurements that `keep` accepts, newest first, and a sentence for each skipped file that
+    /// couldn't be read. Other measurements never count against `max`.
+    fn recent_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        (self.curves(1000).into_iter().filter(|c| keep(c)).take(max).collect(), Vec::new())
+    }
     /// The newest saved measurement that `keep` accepts, reading no more files than it takes to find it.
     fn newest_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool) -> Option<crate::domain::measurement::Curve> {
         self.curves(100).into_iter().find(|c| keep(c))

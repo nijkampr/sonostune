@@ -233,6 +233,7 @@ sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune move Kitchen        what plays here goes on in Kitchen and stops here
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune fade out 20m        lower the volume over 20 minutes, then pause; fade in 10m starts quiet and gets louder
 sonostune ceiling 40          a highest volume for this room, turned down to it while sonostune runs (off, or watch to keep it)
 sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
@@ -252,6 +253,7 @@ sonostune measure             measure what Trueplay changed; --setting loudness 
 sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
 sonostune compare             what changed between your two newest measurements (see below)
 sonostune suggest             what stands out in your newest measurement, and one small thing to try (see below)
+sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
@@ -330,6 +332,19 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 - **The version** is compared by its main part, so "98.1-83231" and "98.1-83231 (16.2)" are the same software.
 - **Privacy:** reading the version is a read of the speaker's description: nothing changes, nothing plays, and only the version is kept. Each new measurement file also names the room it was measured in (its unit id, in a `# room=` line) and, on Mac and Linux, is readable by you only (mode 0600). It stays on this computer. The line only looks at measurements of the same room. Files saved before that have no room and are not used for it, so measure once more after updating sonostune to start it.
 - Nothing is said when the speaker can't give its version.
+
+### Measure more than one seat
+
+Where you sit changes what you hear. Measure each seat on its own and give it a name:
+
+```
+sonostune measure --seat sofa     put the microphone at the sofa first
+sonostune measure --seat desk     then move it and measure the next seat
+sonostune seats                   the seats side by side
+sonostune seats --room-only       the same, for the room itself (Trueplay off)
+```
+
+Each seat is one normal measurement, so the speaker is put back each time, and you have as long as you like to walk over: it starts when you press Enter. `seats` prints one line per seat, the sentence "The seats differ most between 125 and 200 Hz: Sofa is 5 dB louder than Desk there.", and a table of the bands where the seats differ. It uses the same wobble rule as `compare`: a difference smaller than the wobble of both measurements together is not called a difference, and the overall loudness of each seat (the volume, the distance to the speaker) is left out. Measure a seat again and the newest measurement of that name is used (capitals don't matter). A seat name is 1 to 40 characters. **Measure every seat with the same microphone**, in the same spot on the seat and at the same height. If the seats were measured with different microphones, or with different speaker software, `seats` says so, because the difference may be the microphone or an update and not the seat. **A known limit:** "differs most" is the biggest difference found over every pair of seats and every band. The more seats you add, the more chances one band has to stand out by luck, so the difference has to be a little bigger before it counts (about 1.3 times the wobble with three seats, 1.45 with four, 1 with two). It is still a pointer: measure the seat again before you move a sofa for it. Only Trueplay measurements count, seats from another room are left out, and `seats` only reads saved files: it plays nothing. The name is kept in the file as a `# seat=` line, which older versions skip. `seats` has no `--json` yet, and the window has no seat map yet.
 
 In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 
@@ -655,6 +670,31 @@ sonostune sleep off      cancel it
 
 The longest is 23 hours and 59 minutes. Setting a new time replaces the old one. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app. In the window, the **sleep** button under the track has a menu: 15, 30, 45, 60 or 90 minutes, or Off. The time left shows beside it.
 
+### Wake up and wind down with a fade
+
+A fade changes the volume slowly, so music can start soft in the morning and fade away at night.
+
+```bash
+sonostune fade out 20m           get quieter over 20 minutes, then pause
+sonostune fade in 10m            start quiet and get louder over 10 minutes, up to the volume the room has now
+sonostune fade in 10m --to 25    the same, up to volume 25
+```
+
+The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in is for starting quietly: it sets the volume to 0, starts the music if it is stopped, and climbs to the volume you asked for, never past it. If music is already playing, a fade in climbs from the volume it has now, and only when you ask for a louder one with `--to`. Music that plays at that volume or louder is refused, with what to do. A fade never goes above the room's volume ceiling (see `sonostune ceiling`), also when it puts the volume back. A speaker that holds the volume below the one you asked for (a volume limit) ends the fade where it can.
+
+The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **Fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
+
+The volume ends up where you expect, however the fade ends:
+
+- **Nothing plays.** A fade out on paused or stopped music says so and changes nothing.
+- **Done.** A fade in stays at the volume you asked for. A fade out pauses the music and puts the volume back to what it was, so the next song is not silent. If the music will not pause, the volume stays at 0 and we say so, so a loud volume never meets music that is still playing.
+- **Stopped** (Ctrl-C, or **Stop the fade** in the window). The volume goes back to what it was before the fade. Stopping a fade out leaves the music playing, at the volume it had. Music that a fade in started is paused. A fade in on music that was already playing has nothing to go back to: the volume stays where the fade got to, and we say so.
+- **Failed, or a bug.** Same as stopped. If the speaker does not answer, we say what the volume is and what to do.
+- **You turned the volume yourself.** Before it puts anything back, the fade checks the volume is the one it left. If you changed it, the fade stops, also when you press Ctrl-C after, and leaves it where you put it.
+- **Killed or a power cut.** The next start pauses music that the fade started, then puts the volume back, but only while it is still a volume the fade could have set. One you set since is left alone, and we say so. If the music will not pause, the volume stays where it is.
+
+In the window, the **Fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While music plays, the fade in choices are greyed out, with the reason on hover, because a fade in is for starting quietly. While a fade runs, the button changes to the time left and **Stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
+
 ### Alarms
 
 The speaker keeps its own alarms, so the Sonos app shows the same ones.
@@ -698,6 +738,16 @@ The room screen has the same measure button as on a computer. What differs:
 - **Keep sonostune on the screen.** If you press Home, switch apps or the screen goes off, the noise stops and the speaker is put back, the same as the stop button. If the phone ends the app before that finishes, the next start puts the rest back.
 - **Test without a change** (next to "play the noise") plays the same noise and switches nothing. The passes should agree. The result says between which frequencies they agree well enough to trust, with this microphone and this room. A phone microphone can be less steady at the lowest bass. Nothing is saved.
 - **If the speaker can't reach the phone,** the message says so: a guest network, or a router setting called client isolation or AP isolation. Put the phone and the speaker on the same Wi-Fi network.
+
+## Share to sonostune (Android test build)
+
+In another app, open the share menu and pick sonostune to send an audio file or a link to audio, like a radio stream.
+
+- **Nothing plays until you say so.** The window asks which room, then asks **Play what you shared?** with the room's name in it. **choose another room** keeps what you shared waiting while you pick.
+- **Links** get the same checks as a link pasted in the window. A web page, or a link from a music site like Spotify or YouTube, is refused with a sentence that says what works: an audio file, a link that ends in .mp3 or .m3u, or a station's stream link.
+- **Files** are read when you say yes and played from the phone while the window is open. The limit is 100 MB. A file is held in memory and never written to disk.
+- **Privacy.** The address of what you shared is kept in memory until it plays or you say no. It is not saved and not logged.
+- Sharing a list of files, or a folder, is not supported yet.
 
 ## A widget and a quick settings tile (Android test build)
 

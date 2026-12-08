@@ -39,6 +39,7 @@ mod tests {
             software: String::new(),
             dials: Vec::new(),
             room: String::new(),
+            seat: String::new(),
         }
     }
 

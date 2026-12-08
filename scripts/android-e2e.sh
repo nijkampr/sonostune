@@ -177,6 +177,23 @@ echo "the fake was asked $((after - before)) things in 45 seconds while it plays
 adb shell dumpsys batterystats --charged "$PKG" > "$OUT/batterystats.txt" 2>&1
 echo "PASSED: play, next and the volume key worked through the media session"
 
+# 4c. the share menu (#41): a link shared to the app waits for a room and a yes, so the fake speaker must be asked
+# nothing but reads. A share that is not a link or an audio file is dropped. Nothing shared is played here.
+# everything the fake was asked that is not a read: any request that is not Get... or a Browse counts as a change
+writes() { grep 'fake speaker: asked ' "$FAKE_LOG" | grep -v -E 'asked (Get|Browse)' | wc -l | tr -d ' '; }
+before=$(writes)
+adb shell "am start -n $PKG/nl.itsrene.tune.ShareActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Radio http://10.0.2.2:1400/radio.mp3'" || fail "the share did not start"
+wait_for 30 "the app took the shared link" sh -c "adb logcat -d -s sonostune | grep -q 'something was shared: text'"
+adb shell "am start -n $PKG/nl.itsrene.tune.ShareActivity -a android.intent.action.SEND -t image/png" || fail "the second share did not start"
+wait_for 30 "the app dropped a share it can't use" sh -c "adb logcat -d -s sonostune | grep -q 'something was shared: nothing usable'"
+# a send aimed straight at the window, not through the share entry, is ignored
+adb shell "am start -n $PKG/nl.itsrene.tune.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'http://10.0.2.2:1400/direct.mp3'" || fail "the direct send did not start"
+wait_for 30 "the app ignored a send that did not come through the share entry" sh -c "adb logcat -d -s sonostune | grep -q 'did not come through the share entry'"
+sleep 8
+[ "$(writes)" = "$before" ] || fail "something shared reached the speaker before a room was picked and confirmed"
+adb exec-out screencap -p > "$OUT/shared.png" 2>/dev/null || true
+echo "PASSED: a shared link waits for a room and a yes, and nothing reached the fake speaker"
+
 # 5. leave the app and let the system close the window (#102). "Don't keep activities" makes Android destroy the
 # activity as soon as the person goes home, which is what happens when it needs the memory or the person swipes
 # the app away. The Rust side must then stop calling into it, and the app must open again afterwards.

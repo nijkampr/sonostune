@@ -1147,7 +1147,7 @@ mod tests {
                     Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
                 })
                 .collect();
-            store.save_curve(&Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), file: None }).unwrap();
+            store.save_curve(&Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), seat: String::new(), file: None }).unwrap();
         };
         save(6.0, 5);
         let v: serde_json::Value = serde_json::from_str(&suggest(&run(&sp, &store, false).unwrap())).unwrap();
@@ -1166,7 +1166,7 @@ mod tests {
         // a flat measurement: no step, nulls, and --try changes nothing
         sp.edit(|s| s.sub = 2);
         let flat = MemStore::default();
-        flat.save_curve(&Curve { bands: band_centres(48_000).into_iter().map(|hz| Band { hz, on_db: -10.0 * (hz / 1000.0).log10(), off_db: 0.0, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }).collect(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), file: None }).unwrap();
+        flat.save_curve(&Curve { bands: band_centres(48_000).into_iter().map(|hz| Band { hz, on_db: -10.0 * (hz / 1000.0).log10(), off_db: 0.0, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }).collect(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), seat: String::new(), file: None }).unwrap();
         let o: Outcome = run(&sp, &flat, true).unwrap();
         let v: serde_json::Value = serde_json::from_str(&suggest(&o)).unwrap();
         assert_eq!(v["result"], "flat");
@@ -1777,7 +1777,7 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
             };
             let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
-            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), file: file.map(Into::into) }
+            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), seat: String::new(), file: file.map(Into::into) }
         }
 
         #[test]

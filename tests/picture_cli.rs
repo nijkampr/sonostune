@@ -41,6 +41,7 @@ impl Home {
             software: String::new(),
             dials: Vec::new(),
             room: String::new(),
+            seat: String::new(),
         };
         let file = self.0.join("one.csv");
         std::fs::write(&file, curve_csv::to_csv(&c)).unwrap();

@@ -86,7 +86,7 @@ mod tests {
             Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: wobble / 2.0, ci_db: wobble, snr_db: 20.0 }
         };
         let bands = crate::domain::measurement::band_centres(48_000).into_iter().map(band).collect();
-        let c = Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: Change::trueplay(), dials, software: String::new(), room: here().uuid, file: None };
+        let c = Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: Change::trueplay(), dials, software: String::new(), room: here().uuid, seat: String::new(), file: None };
         store.save_curve(&c).unwrap();
     }
 
@@ -156,7 +156,7 @@ mod tests {
         // a newer one from another room, and a newer one from before the room was kept
         let dials = crate::domain::measurement::dials_of(&sp.read().unwrap());
         for (when, room) in [(2, "RINCON_OTHER01400"), (3, "")] {
-            let c = Curve { bands: Vec::new(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: dials.clone(), software: String::new(), room: room.into(), file: None };
+            let c = Curve { bands: Vec::new(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: dials.clone(), software: String::new(), room: room.into(), seat: String::new(), file: None };
             store.save_curve(&c).unwrap();
         }
         let got = suggest_saved(&store, &sp.read().unwrap(), sp.player(), NOW).unwrap();
@@ -164,7 +164,7 @@ mod tests {
         assert!(matches!(got.verdict, Verdict::Try(_)));
         // nothing from this room: another room's does not stand in for it, and the message says to measure this room
         let other = MemStore::default();
-        let c = Curve { bands: Vec::new(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 5, change: Change::trueplay(), dials, software: String::new(), room: String::new(), file: None };
+        let c = Curve { bands: Vec::new(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 5, change: Change::trueplay(), dials, software: String::new(), room: String::new(), seat: String::new(), file: None };
         other.save_curve(&c).unwrap();
         other.save_curve(&Curve { when: 6, room: "RINCON_OTHER01400".into(), ..c }).unwrap();
         let e = suggest_saved(&other, &sp.read().unwrap(), sp.player(), NOW).err().expect("refused").to_string();

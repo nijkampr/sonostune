@@ -10,6 +10,7 @@ pub mod change;
 pub mod check;
 pub mod clock;
 pub mod dropoff;
+pub mod fade;
 pub mod alarm;
 pub mod format;
 pub mod library;
@@ -37,6 +38,8 @@ pub mod compare;
 pub mod measurement;
 #[cfg(feature = "measure")]
 pub mod suggest;
+#[cfg(feature = "measure")]
+pub mod seats;
 
 pub use change::Change;
 pub use format::{AudioFormat, Family};
