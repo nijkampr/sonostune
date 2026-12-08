@@ -38,7 +38,7 @@ use crate::app::auto::{self, Channel, Ending, Handle};
 use crate::app::clock;
 use crate::app::leader::Lead;
 use crate::app::live::Live;
-use crate::app::fast_volume::{key_request, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
+use crate::app::fast_volume::{key_request, presses_per_burst, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
 use crate::app::volume::{self, Levels};
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
@@ -313,10 +313,8 @@ fn room_row_widths(available: f32) -> (f32, f32) {
 
 /// The most presses of the phone's volume keys one turn of the window acts on. A held key or a burst of presses is
 /// folded anyway; this keeps a pile-up (the window was busy, a stuck key) from becoming a big jump.
-const MOST_PRESSES_PER_TURN: i64 = 3;
-
 fn presses_per_turn(presses: i64) -> i64 {
-    presses.clamp(-MOST_PRESSES_PER_TURN, MOST_PRESSES_PER_TURN)
+    presses_per_burst(presses)
 }
 
 /// How long undo, a profile or "same level for every room" waits for a volume change that is still on its way.
@@ -360,6 +358,8 @@ impl Drop for Session {
 
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
+        // the phone may show a media notification for this speaker (no effect on a computer)
+        crate::app::find::speaker_chosen(&player);
         let sp = Arc::new(UpnpSpeaker::new(player));
         let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
         let strip = Strip::start(ctx, sp.clone(), &live);

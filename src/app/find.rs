@@ -57,6 +57,9 @@ pub trait Phone: Send + Sync {
     fn service_addresses(&self, wait: Duration) -> R<Vec<String>>;
     /// What the phone is connected to.
     fn link(&self) -> Link;
+    /// The window has a speaker now (picked, or found again): the address, and the speaker's unit id. The phone may start
+    /// its own help for it (the media notification). Nothing by default.
+    fn speaker_chosen(&self, _address: &str, _unit: &str) {}
 }
 
 /// A [Phone] and the count of searches that hold its lock.
@@ -133,6 +136,13 @@ pub fn install(phone: Arc<dyn Phone>) {
 /// The phone this runs on, when there is one.
 pub fn platform() -> Option<&'static Platform> {
     PLATFORM.get()
+}
+
+/// The window has a speaker: tell the phone, which may start its media notification for it. Does nothing on a computer.
+pub fn speaker_chosen(p: &Player) {
+    if let Some(platform) = platform() {
+        platform.phone.speaker_chosen(&p.address, &p.uuid);
+    }
 }
 
 /// The window is closed: let the multicast lock go. Does nothing on a computer.
