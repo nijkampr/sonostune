@@ -634,6 +634,14 @@ impl Speaker for UpnpSpeaker {
         r
     }
 
+    // asked of the room that leads; RejoinGroup 0 makes it leave, so it ends up on its own and quiet
+    fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {
+        let args = format!("<InstanceID>0</InstanceID><NewCoordinator>{}</NewCoordinator><RejoinGroup>0</RejoinGroup>", escape(new_lead_uuid));
+        let r = UpnpSpeaker::new(lead.clone()).call(AVT, "DelegateGroupCoordinationTo", &args);
+        self.forget_layout();
+        r.map(|_| ())
+    }
+
     fn leave(&self) -> R<()> {
         let r = self.call(AVT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>");
         self.forget_layout();

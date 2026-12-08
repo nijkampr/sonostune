@@ -188,6 +188,7 @@ sonostune pause               also resume, next, previous and seek 1:23
 sonostune pause --all         pause every room that plays; resume --all starts those again
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
+sonostune move Kitchen        what plays here goes on in Kitchen and stops here
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
 sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
@@ -501,6 +502,27 @@ sonostune unpin Kitchen       back to its place among the others
 ```
 
 `rooms` marks the pinned ones, and the window's room picker (first run, and **Switch room**) lists them in the same order, with a **pin** button next to each room. Names don't need the right capitals. A room that is switched off or gone is not listed, but stays pinned, so it is back at its place when it returns. `sonostune unpin` works for it too, without the speaker being on. The list is the plain text file `pinned.txt` in your settings folder. Lines with odd characters in it are dropped. If that file can't be read, we list the rooms from A to Z, say so, and tell you to delete the file.
+
+## Moving the music to another room
+
+`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue, at this room's volume. This room goes quiet and plays on its own. In the window, **move music...** next to **join...** lists the other rooms.
+
+```
+sonostune --room "Living Room" move Kitchen
+```
+
+Under the hood Kitchen joins this room's group, takes over as the leader, and this room steps out. Nothing is copied, and the address of a radio station is never kept or written down.
+
+We say no, and change nothing, when:
+
+- **The TV or a line-in plays.** That sound can't move to another room.
+- **Nothing plays.**
+- **This room plays together with another room.** The music is that room's. We name the room and the command to run from there.
+- **The other room is in a group of its own, or is playing something.** Moving the music there would break the group or stop what plays. Take it out of the group or stop it first.
+
+If something fails half way, Kitchen is taken out again, its volume is put back and this room keeps playing. We say so. If even that fails, we say how to check the rooms in the Sonos app. Rooms that played together with this room keep playing, now with Kitchen.
+
+Not tested on a real speaker yet: the speaker's own hand-over of the lead.
 
 ## Grouping rooms
 

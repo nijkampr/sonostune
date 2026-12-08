@@ -284,6 +284,11 @@ enum Cmd {
     },
     /// Leave the group and play on this room's own
     Ungroup,
+    /// Move what plays here to another room: it goes on there, and stops here
+    Move {
+        /// The room to move the music to, for example "Kitchen"
+        to_room: String,
+    },
     /// Look for a note that a killed measurement or automatic loop left, and put the speaker back. `--forget` throws the note away instead
     Recover {
         /// Remove the note and put nothing back: the speaker stays as it is now
@@ -761,6 +766,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("{}", grouping::group(&sp, &rooms, &other_room)?);
         }
         Cmd::Ungroup => println!("{}", grouping::ungroup(&speaker(room)?)?),
+        Cmd::Move { to_room } => println!("{}", move_music_to(room, &to_room)?),
         Cmd::Recover { forget } => recover_cmd(room, forget)?,
         Cmd::Tuning { action } => match action {
             TuningCmd::Save => {
@@ -1065,6 +1071,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             json::ok(&grouping::group(&sp, &rooms, &other_room)?)
         }
         Cmd::Ungroup => json::ok(&grouping::ungroup(&speaker(room)?)?),
+        Cmd::Move { to_room } => json::ok(&move_music_to(room, &to_room)?),
         Cmd::Sleep { time } => {
             let sp = speaker(room)?;
             match time {
@@ -1484,6 +1491,13 @@ fn act(room: Option<&str>, action: Action) -> R<String> {
     let sp = speaker(room)?;
     let rooms = || UpnpNetwork.find().unwrap_or_default();
     playback::act_following(&sp, &ours, &rooms, &open, action)
+}
+
+/// Move what plays in the selected room to the room called `to`.
+fn move_music_to(room: Option<&str>, to: &str) -> R<String> {
+    let sp = speaker(room)?;
+    let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?;
+    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to)
 }
 
 /// The speaker of another room, for what a room that plays together with it shows and does.

@@ -40,6 +40,12 @@ pub struct FakeSpeaker {
     /// Only joining fails; leaving works.
     fail_join: AtomicBool,
     fail_leave_room: AtomicBool,
+    /// Handing the lead over fails.
+    fail_hand_over: AtomicBool,
+    /// Handing the lead over answers yes and changes nothing.
+    ignore_hand_over: AtomicBool,
+    /// Handing the lead over panics (a bug somewhere in the middle of a move).
+    panic_hand_over: AtomicBool,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -191,6 +197,9 @@ impl FakeSpeaker {
             fail_group_change: AtomicBool::new(false),
             fail_join: AtomicBool::new(false),
             fail_leave_room: AtomicBool::new(false),
+            fail_hand_over: AtomicBool::new(false),
+            ignore_hand_over: AtomicBool::new(false),
+            panic_hand_over: AtomicBool::new(false),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -426,6 +435,17 @@ impl FakeSpeaker {
         self.fail_join.store(on, Ordering::SeqCst)
     }
     /// Taking another room out of its group fails.
+    pub fn fail_hand_over(&self, on: bool) {
+        self.fail_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Handing the lead over says yes and does nothing.
+    pub fn ignore_hand_over(&self, on: bool) {
+        self.ignore_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Handing the lead over panics.
+    pub fn panic_hand_over(&self, on: bool) {
+        self.panic_hand_over.store(on, Ordering::SeqCst)
+    }
     pub fn fail_leave_room(&self, on: bool) {
         self.fail_leave_room.store(on, Ordering::SeqCst)
     }
@@ -808,6 +828,34 @@ impl Speaker for FakeSpeaker {
                     lead.insert(m.clone(), new.clone());
                 }
             }
+        }
+        Ok(())
+    }
+    fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {
+        assert!(!self.panic_hand_over.load(Ordering::SeqCst), "the fake speaker was told to panic");
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_hand_over.load(Ordering::SeqCst) {
+            return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("{} hands over to {new_lead_uuid}", lead.uuid));
+        if self.ignore_hand_over.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        {
+            // the new leader leads what the old one led, and the old one is on its own
+            let mut c = self.coordinators.lock().unwrap();
+            for who in c.values_mut().filter(|who| **who == lead.uuid) {
+                *who = new_lead_uuid.to_string();
+            }
+            c.remove(new_lead_uuid);
+            c.remove(&lead.uuid);
+        }
+        if lead.uuid == self.player.uuid {
+            self.edit(|s| s.grouped_with = Vec::new());
+        } else if self.player.uuid == new_lead_uuid {
+            let layout = self.layout.lock().unwrap().clone().unwrap_or_default();
+            let mates = self.members_of(new_lead_uuid);
+            let names: Vec<String> = layout.iter().filter(|p| p.uuid != self.player.uuid && mates.contains(&p.uuid)).map(|p| p.room.clone()).collect();
+            self.edit(|s| s.grouped_with = names);
         }
         Ok(())
     }
@@ -1624,6 +1672,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
     fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }
+    fn hand_over(&self, l: &Player, n: &str) -> R<()> { (**self).hand_over(l, n) }
     fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
     fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
