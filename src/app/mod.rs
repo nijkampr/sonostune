@@ -5,6 +5,7 @@ pub mod auto;
 pub mod clock;
 pub mod alarms;
 pub mod atmos;
+pub mod backup;
 pub mod check;
 pub mod coded;
 #[cfg(feature = "measure")]
@@ -51,6 +52,8 @@ pub mod web;
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
+#[cfg(feature = "measure")]
+pub mod update_notice;
 
 #[cfg(test)]
 pub(crate) mod fakes;
