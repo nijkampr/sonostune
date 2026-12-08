@@ -3230,6 +3230,13 @@ mod tests {
         let stop = AtomicBool::new(false);
         let (log, wall) = (said.clone(), FixedWall::at(MIN));
         std::thread::scope(|s| {
+            struct Stops<'a>(&'a AtomicBool);
+            impl Drop for Stops<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let _stops = Stops(&stop);
             let looping = s.spawn(|| {
                 let lock = store.lock_auto(&uuid).unwrap().got().unwrap();
                 let lease = Lease::new(&*store, &uuid, lock).with_patience(Duration::from_millis(150));

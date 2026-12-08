@@ -154,6 +154,15 @@ mod tests {
         store.lock_auto(ROOM).unwrap().got().unwrap()
     }
 
+    /// Sets `stop` when it goes out of scope, also when the test panics: a scoped loop thread that is never told to
+    /// stop would turn a failed assertion into a test that never ends.
+    struct Stops<'a>(&'a AtomicBool);
+    impl Drop for Stops<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// A loop that looks for a job every few milliseconds until `stop`, and what it saw.
     fn looping(store: &MemStore, stop: &AtomicBool, patience: Duration) -> Vec<Lent> {
         let lease = Lease::new(store, ROOM, lock(store)).with_patience(patience);
@@ -189,6 +198,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         std::thread::scope(|s| {
             let looped = s.spawn(|| looping(&store, &stop, PATIENCE));
+            let _stops = Stops(&stop);
             while !store.lock_held(ROOM) {
                 sleep(Duration::from_millis(1));
             }
@@ -216,6 +226,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         std::thread::scope(|s| {
             let looped = s.spawn(|| looping(&store, &stop, PATIENCE));
+            let _stops = Stops(&stop);
             while !store.lock_held(ROOM) {
                 sleep(Duration::from_millis(1));
             }
@@ -252,6 +263,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         std::thread::scope(|s| {
             let looped = s.spawn(|| looping(&store, &stop, Duration::from_millis(120)));
+            let _stops = Stops(&stop);
             while !store.lock_held(ROOM) {
                 sleep(Duration::from_millis(1));
             }
@@ -271,6 +283,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         std::thread::scope(|s| {
             let looped = s.spawn(|| looping(&store, &stop, Duration::from_secs(5)));
+            let _stops = Stops(&stop);
             while !store.lock_held(ROOM) {
                 sleep(Duration::from_millis(1));
             }
@@ -311,13 +324,15 @@ mod tests {
         let stop = AtomicBool::new(false);
         std::thread::scope(|s| {
             let looped = s.spawn(|| looping(&store, &stop, Duration::from_millis(100)));
+            let _stops = Stops(&stop);
             while !store.lock_held(ROOM) {
                 sleep(Duration::from_millis(1));
             }
             let (got, _) = take_room_within(&store, ROOM, Duration::from_secs(5)).unwrap();
-            drop(got.got().unwrap());
+            let job = got.got().unwrap();
             // between the job and the loop, another process takes the room
             store.foreign.lock().unwrap().push(ROOM.into());
+            drop(job);
             sleep(Duration::from_millis(80));
             assert!(!store.lock_held(ROOM), "the loop could not take it");
             stop.store(true, Ordering::SeqCst);
