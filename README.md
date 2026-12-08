@@ -517,7 +517,7 @@ Some speakers have a line-in, a socket for a cable (a Five or a Port, for exampl
 
 **The whole group follows.** When the room leads a group, everyone in the group plays the line-in. A room that only plays along can't switch by itself, and sonostune says which room to switch from.
 
-Switching is what you asked for, so it is not put back afterwards. If the room switches but can't start, sonostune puts it back on what it played before, plays again when it was playing (on the same track when it played from the queue), and says what it did. If even that fails, it says so and tells you to choose the source in the Sonos app. A speaker without a line-in says so and changes nothing, and a room you name with `--from` must have one too. A line-in can't be paused, and its sound can't move to another room. `auto add line-in ...` (see below) still works as a rule.
+Switching is what you asked for, so it is not put back afterwards. If the room switches but can't start, sonostune puts it back on what it played before, plays again when it was playing, and says what it did. A room that played its queue goes back to the same track, also when it was paused or stopped, and a paused room stays quiet. A speaker that answers slowly may still have switched, and the message says so. If even that fails, it says so and tells you to choose the source in the Sonos app. A speaker without a line-in says so and changes nothing, and a room you name with `--from` must have one too. A line-in can't be paused, and its sound can't move to another room. `auto add line-in ...` (see below) still works as a rule.
 
 ## Pinning rooms
 

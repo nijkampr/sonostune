@@ -469,16 +469,19 @@ impl Session {
             thread::spawn(move || {
                 let mut round = 0u32;
                 let looking = Arc::new(AtomicBool::new(false));
+                // which rooms have a line-in: kept between lookups, so a room is asked once
+                let known = Arc::new(std::sync::Mutex::new(line_in::LineIns::default()));
                 while !stop.load(Ordering::SeqCst) {
                     // the rooms change rarely: look every 9 s, not every read. A lookup can take
                     // seconds when the speaker is slow, so it runs on its own thread and a round
                     // is skipped while the last one is still going.
                     if round.is_multiple_of(6) && !looking.swap(true, Ordering::SeqCst) {
-                        let (me, tx, line_tx, looking) = (sp.player().clone(), rooms_tx.clone(), line_in_tx.clone(), looking.clone());
+                        let (me, tx, line_tx, looking, known) = (sp.player().clone(), rooms_tx.clone(), line_in_tx.clone(), looking.clone(), known.clone());
                         thread::spawn(move || {
                             if let Ok(list) = rooms_on_network(&me.address) {
                                 let _ = tx.send(list.clone());
-                                let _ = line_tx.send(line_in::rooms_with_line_in(&list, &me, &|p| Box::new(UpnpSpeaker::new(p))));
+                                let found = line_in::rooms_with_line_in(&list, &me, &|p| Box::new(UpnpSpeaker::new(p)), &mut known.lock().unwrap_or_else(|e| e.into_inner()), Instant::now());
+                                let _ = line_tx.send(found);
                             }
                             looking.store(false, Ordering::SeqCst);
                         });

@@ -964,13 +964,14 @@ line-in-cant-check = Couldn't check { $room }, so nothing was changed. Check tha
 # { $lead } is the room that leads the group. { $command } is a command to type: keep it exactly as it is.
 line-in-follows = { $room } plays together with { $lead }, so the source is { $lead }'s. Nothing was changed. Switch it from there instead. Run: { $command }
 line-in-follows-unnamed = { $room } plays together with another room, so the source is that room's. Nothing was changed. Switch it from the room that leads the group instead.
-# { $why } is the reason the speaker gave.
-line-in-refused = { $room } would not switch to the line-in: { $why }. Nothing was changed. Try again, or choose the source in the Sonos app.
-# { $why } is the reason the speaker gave. The next four say exactly what was put back.
-line-in-not-started-back = { $room } switched to the line-in but could not start it: { $why }. It was put back on what it had before, and it is stopped, as it was. Check that a cable is plugged in, then try again.
-line-in-not-started-playing = { $room } switched to the line-in but could not start it: { $why }. It was put back on what it played before, and it plays again. Check that a cable is plugged in, then try again.
-line-in-not-started-stopped = { $room } switched to the line-in but could not start it: { $why }. It was put back on what it played before, but it is stopped. Press play, or check that a cable is plugged in and try again.
-line-in-not-started-stuck = { $room } switched to the line-in but could not start it: { $why }. It could not be put back either. Choose the source in the Sonos app.
+# { $why } is the reason the speaker gave. It is the last thing in the message.
+line-in-refused = { $room } would not switch to the line-in. If the speaker took a while to answer, it may have switched anyway, so look at the room before you rely on it. Try again, or choose the source in the Sonos app. The speaker said: { $why }
+# The next five say exactly what was put back. { $why } is the reason the speaker gave, and comes last.
+line-in-not-started-back = { $room } switched to the line-in but could not start it. It was put back on what it had before, and it is stopped, as it was. Check that a cable is plugged in, then try again. The speaker said: { $why }
+line-in-not-started-playing = { $room } switched to the line-in but could not start it. It was put back on what it played before, and it plays again. Check that a cable is plugged in, then try again. The speaker said: { $why }
+line-in-not-started-stopped = { $room } switched to the line-in but could not start it. It was put back on what it played before, but it is stopped. Press play, or check that a cable is plugged in and try again. The speaker said: { $why }
+line-in-not-started-track = { $room } switched to the line-in but could not start it. It was put back on its queue, but not on the track it was on, and it is stopped. Press play, or pick the track again. The speaker said: { $why }
+line-in-not-started-stuck = { $room } switched to the line-in but could not start it. It could not be put back either, so it may still be on the line-in. Choose the source in the Sonos app. The speaker said: { $why }
 line-in-source = source -> line-in
 # { $room } is the room whose line-in plays.
 line-in-source-from = source -> the line-in of { $room }
