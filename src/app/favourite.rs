@@ -27,10 +27,12 @@ pub enum Command {
     /// One step louder (the same step as the window's plus button).
     Louder,
     Quieter,
-    /// Flip night sound.
-    Night,
-    /// Flip speech enhancement.
-    Speech,
+    /// Night sound on. The button said On, so it was off when it was drawn. If it is on now, nothing is sent.
+    NightOn,
+    NightOff,
+    /// Speech enhancement on, with the same rule.
+    SpeechOn,
+    SpeechOff,
 }
 
 impl Command {
@@ -43,8 +45,10 @@ impl Command {
             "pause" => Command::Pause,
             "louder" => Command::Louder,
             "quieter" => Command::Quieter,
-            "night" => Command::Night,
-            "speech" => Command::Speech,
+            "night_on" => Command::NightOn,
+            "night_off" => Command::NightOff,
+            "speech_on" => Command::SpeechOn,
+            "speech_off" => Command::SpeechOff,
             _ => return None,
         })
     }
@@ -108,8 +112,10 @@ pub fn run(sp: &dyn Speaker, store: &dyn Store, open: Open, command: Command) ->
         Command::Pause => Answer::Done(press_play(sp, open, false)?),
         Command::Louder => Answer::Done(press_volume(sp, store, STEP)?),
         Command::Quieter => Answer::Done(press_volume(sp, store, -STEP)?),
-        Command::Night => Answer::Done(control::toggle(sp, store, Setting::Night)?),
-        Command::Speech => Answer::Done(control::toggle(sp, store, Setting::Speech)?),
+        Command::NightOn => Answer::Done(control::switch(sp, store, Setting::Night, true)?),
+        Command::NightOff => Answer::Done(control::switch(sp, store, Setting::Night, false)?),
+        Command::SpeechOn => Answer::Done(control::switch(sp, store, Setting::Speech, true)?),
+        Command::SpeechOff => Answer::Done(control::switch(sp, store, Setting::Speech, false)?),
     })
 }
 
@@ -165,11 +171,11 @@ mod tests {
 
     #[test]
     fn the_words_the_phone_sends_are_known_and_others_are_not() {
-        for (w, c) in [("now", Command::Now), ("status", Command::Status), ("play", Command::Play), ("pause", Command::Pause), ("louder", Command::Louder), ("quieter", Command::Quieter), ("night", Command::Night), ("speech", Command::Speech)] {
+        for (w, c) in [("now", Command::Now), ("status", Command::Status), ("play", Command::Play), ("pause", Command::Pause), ("louder", Command::Louder), ("quieter", Command::Quieter), ("night_on", Command::NightOn), ("night_off", Command::NightOff), ("speech_on", Command::SpeechOn), ("speech_off", Command::SpeechOff)] {
             assert_eq!(Command::parse(w), Some(c));
         }
         // there is no blind toggle: a press says which way it goes
-        for w in ["", "toggle", "Play", "volume 5", "night on"] {
+        for w in ["", "toggle", "Play", "volume 5", "night on", "night", "speech"] {
             assert_eq!(Command::parse(w), None, "{w:?}");
         }
         assert_eq!(code_of(&*unknown()), Code::Bug);
@@ -272,6 +278,38 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_switch_button_sends_nothing_and_says_what_is_true() {
+        // the widget drew "night sound: off" and "speech: on", but both were changed since
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| {
+            s.night = true;
+            s.speech = Speech::Medium;
+        });
+        assert!(said(run(&sp, &store, &alone, Command::NightOn).unwrap()).contains("already on"));
+        assert!(said(run(&sp, &store, &alone, Command::SpeechOn).unwrap()).contains("already on"));
+        sp.edit(|s| {
+            s.night = false;
+            s.speech = Speech::Off;
+        });
+        assert!(said(run(&sp, &store, &alone, Command::NightOff).unwrap()).contains("already off"));
+        assert!(said(run(&sp, &store, &alone, Command::SpeechOff).unwrap()).contains("already off"));
+        assert!(sp.writes().is_empty(), "nothing was written");
+    }
+
+    #[test]
+    fn a_follower_whose_leader_cannot_be_read_sends_nothing() {
+        let store = MemStore::default();
+        for (leader_state, word) in [(Play::Playing, Command::Pause), (Play::Playing, Command::Play), (Play::Paused, Command::Play), (Play::Paused, Command::Pause)] {
+            let (member, leader) = member_and_leader();
+            leader.set_now(playing(leader_state, Source::Spotify));
+            leader.fail_reads(true);
+            let open = |_: Player| -> Box<dyn Speaker> { Box::new(leader.clone()) };
+            let _ = run(&member, &store, &open, word);
+            assert!(leader.actions().is_empty() && member.actions().is_empty(), "{word:?} with the leader {leader_state:?}: nothing may be sent");
+        }
+    }
+
+    #[test]
     fn each_other_command_runs_its_use_case_and_a_press_leaves_no_undo_step() {
         let (sp, store) = (music(Play::Playing), MemStore::default());
         assert!(matches!(run(&sp, &store, &alone, Command::Now).unwrap(), Answer::Now(n) if n.state == Play::Playing));
@@ -280,10 +318,14 @@ mod tests {
         run(&sp, &store, &alone, Command::Louder).unwrap();
         run(&sp, &store, &alone, Command::Quieter).unwrap();
         assert_eq!(sp.state().volume, 12 + STEP);
-        run(&sp, &store, &alone, Command::Night).unwrap();
-        run(&sp, &store, &alone, Command::Speech).unwrap();
+        run(&sp, &store, &alone, Command::NightOn).unwrap();
+        run(&sp, &store, &alone, Command::SpeechOn).unwrap();
         assert!(sp.state().night);
         assert_eq!(sp.state().speech, Speech::High);
+        run(&sp, &store, &alone, Command::NightOff).unwrap();
+        run(&sp, &store, &alone, Command::SpeechOff).unwrap();
+        assert!(!sp.state().night);
+        assert_eq!(sp.state().speech, Speech::Off);
         assert_eq!(code_of(&*control::undo(&sp, &store).unwrap_err()), Code::NothingToUndo);
     }
 
@@ -326,7 +368,7 @@ mod tests {
     fn a_failed_read_is_an_error_for_every_command() {
         let (sp, store) = (music(Play::Playing), MemStore::default());
         sp.fail_reads(true);
-        for c in [Command::Now, Command::Status, Command::Play, Command::Pause, Command::Louder, Command::Quieter, Command::Night, Command::Speech] {
+        for c in [Command::Now, Command::Status, Command::Play, Command::Pause, Command::Louder, Command::Quieter, Command::NightOn, Command::NightOff, Command::SpeechOn, Command::SpeechOff] {
             assert!(run(&sp, &store, &alone, c).is_err(), "{c:?}");
         }
         assert!(sp.actions().is_empty());

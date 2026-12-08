@@ -2642,3 +2642,9 @@ widget-not-playing = xx: It is not playing, so nothing was paused.
 
 # { $limit } is the level, 1 to 100, that the person set as the most the phone's volume keys may reach.
 widget-at-limit = xx: The volume is at the limit you set for the volume keys ({ $limit }). Raise the limit or switch it off in the sonostune app to go louder.
+
+# { $name } is the name of a setting, for example "night sound". Said when a widget button would switch it on but it is on already.
+widget-already-on = xx: { $name } is already on, so nothing was changed.
+
+# { $name } is the name of a setting, for example "night sound". Said when a widget button would switch it off but it is off already.
+widget-already-off = xx: { $name } is already off, so nothing was changed.

@@ -103,6 +103,34 @@ public class FavouriteStatusTest {
     }
 
     @Test
+    public void onlyNoRoomAndAnotherRoomSendThePersonToTheApp() {
+        assertTrue("no room yet", FavouriteStatus.from(NO_ROOM, null).opensApp);
+        String unreachable = "{\"version\":1,\"error\":{\"message\":\"Couldn't reach the speaker.\",\"what_to_do\":\"Check that it is on, then try again.\",\"code\":\"failed\"}}";
+        FavouriteStatus s = FavouriteStatus.from(unreachable, null);
+        assertTrue(s.failed);
+        assertFalse("a speaker that does not answer is worth another try", s.opensApp);
+        assertEquals("the tile is off and a press reads again", FavouriteStatus.TILE_INACTIVE, s.tileState());
+        String upnpOff = "{\"version\":1,\"error\":{\"message\":\"UPnP is off.\",\"what_to_do\":\"Switch it on in the Sonos app.\",\"code\":\"upnp_off\"}}";
+        assertFalse(FavouriteStatus.from(upnpOff, null).opensApp);
+        assertFalse("an error without a code", FavouriteStatus.from("{\"version\":1,\"error\":{\"message\":\"x\",\"what_to_do\":\"y\"}}", null).opensApp);
+        assertFalse(FavouriteStatus.from("garbage", null).opensApp);
+        assertFalse(FavouriteStatus.from(SPOTIFY, null).opensApp);
+        // and it is kept when a tap's own answer is added
+        assertTrue(FavouriteStatus.from(NO_ROOM, null).after(DONE).opensApp);
+    }
+
+    @Test
+    public void theSwitchesSendTheWordOnTheirLabelFromTheStateTheyWereDrawnFrom() {
+        FavouriteStatus off = FavouriteStatus.from(TV, status("false", "\"off\""));
+        assertEquals("night_on", off.nightWord());
+        assertEquals("speech_on", off.speechWord());
+        FavouriteStatus on = FavouriteStatus.from(TV, status("true", "\"high\""));
+        assertEquals("night_off", on.nightWord());
+        assertEquals("speech_off", on.speechWord());
+        assertEquals("speech_off", FavouriteStatus.from(TV, status("false", "\"low\"")).speechWord());
+    }
+
+    @Test
     public void theTileFollowsTheState() {
         assertEquals(FavouriteStatus.TILE_ACTIVE, FavouriteStatus.from(SPOTIFY, null).tileState());
         assertEquals(FavouriteStatus.TILE_INACTIVE, FavouriteStatus.from(PAUSED, null).tileState());

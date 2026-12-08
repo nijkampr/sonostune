@@ -29,8 +29,14 @@ final class FavouriteStatus {
     final boolean showSound;
     final boolean night;
     final boolean speech;
+    /**
+     * The state could not be read and only the app can fix it: no room was ever picked, or another speaker answers at the kept
+     * address (the library's error code {@code no_speaker}). Any other failure (the speaker does not answer, UPnP is off) is
+     * worth another try, so a tap reads again.
+     */
+    final boolean opensApp;
 
-    FavouriteStatus(String room, String title, String text, boolean failed, boolean playing, boolean showToggle, boolean showSound, boolean night, boolean speech) {
+    FavouriteStatus(String room, String title, String text, boolean failed, boolean playing, boolean showToggle, boolean showSound, boolean night, boolean speech, boolean opensApp) {
         this.room = room;
         this.title = title;
         this.text = text;
@@ -40,15 +46,19 @@ final class FavouriteStatus {
         this.showSound = showSound;
         this.night = night;
         this.speech = speech;
+        this.opensApp = opensApp;
     }
 
     /** The answer could not be read, or the call failed unexpectedly. */
     static FavouriteStatus unreadable() {
-        return problem(NowStatus.unreadable());
+        return problem(NowStatus.unreadable(), null);
     }
 
-    private static FavouriteStatus problem(NowStatus n) {
-        return new FavouriteStatus("", n.title, n.text, true, false, false, false, false, false);
+    /** A failure: the error's own words, and whether only the app can fix it (the error code is {@code no_speaker}). */
+    private static FavouriteStatus problem(NowStatus n, JSONObject json) {
+        JSONObject error = json == null ? null : json.optJSONObject("error");
+        boolean opensApp = error != null && "no_speaker".equals(error.optString("code", ""));
+        return new FavouriteStatus("", n.title, n.text, true, false, false, false, false, false, opensApp);
     }
 
     /** Whether the answer of `now` says the room plays the TV, which is when the switches are read too (`status`). */
@@ -62,7 +72,7 @@ final class FavouriteStatus {
         NowStatus now = NowStatus.fromJson(nowJson);
         JSONObject o = parse(nowJson);
         if (now.failed || o == null) {
-            return now.failed ? problem(now) : unreadable();
+            return now.failed ? problem(now, o) : unreadable();
         }
         String source = o.optString("source", "");
         boolean playing = "playing".equals(o.optString("state", ""));
@@ -73,7 +83,7 @@ final class FavouriteStatus {
         boolean showSound = st != null && st.optJSONObject("error") == null && !st.isNull("night_sound") && !st.isNull("speech_enhancement");
         boolean night = showSound && st.optBoolean("night_sound", false);
         boolean speech = showSound && !"off".equals(st.optString("speech_enhancement", "off"));
-        return new FavouriteStatus(now.room, now.title, now.text, false, playing, showToggle, showSound, night, speech);
+        return new FavouriteStatus(now.room, now.title, now.text, false, playing, showToggle, showSound, night, speech, false);
     }
 
     /**
@@ -95,7 +105,7 @@ final class FavouriteStatus {
     }
 
     private FavouriteStatus withText(String text) {
-        return new FavouriteStatus(room, title, text, failed, playing, showToggle, showSound, night, speech);
+        return new FavouriteStatus(room, title, text, failed, playing, showToggle, showSound, night, speech, opensApp);
     }
 
     /**
@@ -104,6 +114,16 @@ final class FavouriteStatus {
      */
     String playWord() {
         return playing ? "pause" : "play";
+    }
+
+    /** The word the night sound button sends: what its label says it will do. Nothing is sent if the room is not as the button was drawn. */
+    String nightWord() {
+        return night ? "night_off" : "night_on";
+    }
+
+    /** The word the speech enhancement button sends, with the same rule. */
+    String speechWord() {
+        return speech ? "speech_off" : "speech_on";
     }
 
     /**

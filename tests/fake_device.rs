@@ -3199,17 +3199,25 @@ fn the_favourite_room_steps_the_volume_and_stops_at_the_ends() {
 }
 
 #[test]
-fn the_favourite_room_flips_night_sound_and_speech_enhancement() {
+fn the_favourite_room_sets_night_sound_and_speech_enhancement_as_the_button_said() {
     let fake = Fake::start();
     let dir = kept_folder("tv", &fake);
-    assert_eq!(json_of(&bridge::favourite(&dir, "night"))["ok"], true);
-    assert_eq!(json_of(&bridge::favourite(&dir, "speech"))["ok"], true);
+    assert_eq!(json_of(&bridge::favourite(&dir, "night_on"))["ok"], true);
+    assert_eq!(json_of(&bridge::favourite(&dir, "speech_on"))["ok"], true);
     let s = json_of(&bridge::favourite(&dir, "status"));
     assert_eq!((s["night_sound"].as_bool(), s["speech_enhancement"].as_str()), (Some(true), Some("high")));
-    json_of(&bridge::favourite(&dir, "night"));
-    json_of(&bridge::favourite(&dir, "speech"));
+    // a stale button: the widget said On, it is on already, so nothing is sent
+    let writes = |f: &Fake| f.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set")).count();
+    let before = writes(&fake);
+    let v = json_of(&bridge::favourite(&dir, "night_on"));
+    assert!(v["message"].as_str().unwrap().contains("already on"), "{v}");
+    assert_eq!(writes(&fake), before, "no write went to the speaker");
+    json_of(&bridge::favourite(&dir, "night_off"));
+    json_of(&bridge::favourite(&dir, "speech_off"));
     let s = json_of(&bridge::favourite(&dir, "status"));
     assert_eq!((s["night_sound"].as_bool(), s["speech_enhancement"].as_str()), (Some(false), Some("off")));
+    let v = json_of(&bridge::favourite(&dir, "speech_off"));
+    assert!(v["message"].as_str().unwrap().contains("already off"), "{v}");
 }
 
 #[test]
@@ -3239,7 +3247,7 @@ fn the_favourite_room_gives_a_json_error_that_says_what_to_do() {
     sonostune::app::ports::Store::remember(&FileStore::at(&swapped), &Player::new(&fake.addr, "RINCON_SOMEONE_ELSE", "Bedroom"));
     let writes = |f: &Fake| f.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set") || matches!(a.as_str(), "Play" | "Pause")).count();
     let before = writes(&fake);
-    for word in ["play", "pause", "louder", "night"] {
+    for word in ["play", "pause", "louder", "night_on"] {
         let v = json_of(&bridge::favourite(swapped.to_str().unwrap(), word));
         assert_eq!(v["error"]["code"], "no_speaker", "{v}");
         assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
@@ -3252,6 +3260,8 @@ fn the_favourite_room_gives_a_json_error_that_says_what_to_do() {
     sonostune::app::ports::Store::remember(&FileStore::at(&gone), &Player::new(&closed, "RINCON_GONE", "Gone"));
     let v = json_of(&bridge::favourite(gone.to_str().unwrap(), "now"));
     assert!(v["error"]["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+    // the phone tells "open the app" (no room, another room: no_speaker) from "try again" (the speaker doesn't answer) by this code
+    assert_ne!(v["error"]["code"], "no_speaker", "{v}");
     // and reading the kept room writes nothing in the folder
     let before: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
     bridge::favourite(&dir, "now");

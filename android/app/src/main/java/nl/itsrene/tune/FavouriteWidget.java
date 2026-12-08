@@ -54,10 +54,10 @@ public class FavouriteWidget extends AppWidgetProvider {
                 v.setTextViewText(R.id.widget_speech, context.getString(s.speech ? R.string.widget_speech_on : R.string.widget_speech_off));
             }
         }
-        // The room's name opens the app. So does anything on a card that has no state to show (no room, no answer): the text there
-        // says what to do, and the app is where to do it. With a state, the text under the name reads the speaker again.
+        // The room's name opens the app. So does the card when only the app can fix it (no room picked, or another room at that address).
+        // Any other failure (the speaker does not answer) keeps a "try again" tap that reads again, and so does a card with a state.
         PendingIntent open = openApp(context);
-        PendingIntent read = s != null && s.failed ? open : tap(context, "now");
+        PendingIntent read = s != null && s.failed && s.opensApp ? open : tap(context, "now");
         v.setOnClickPendingIntent(R.id.widget_root, read);
         v.setOnClickPendingIntent(R.id.widget_room, open);
         v.setOnClickPendingIntent(R.id.widget_title, read);
@@ -66,8 +66,9 @@ public class FavouriteWidget extends AppWidgetProvider {
         v.setOnClickPendingIntent(R.id.widget_toggle, tap(context, s == null ? "now" : s.playWord()));
         v.setOnClickPendingIntent(R.id.widget_louder, tap(context, "louder"));
         v.setOnClickPendingIntent(R.id.widget_quieter, tap(context, "quieter"));
-        v.setOnClickPendingIntent(R.id.widget_night, tap(context, "night"));
-        v.setOnClickPendingIntent(R.id.widget_speech, tap(context, "speech"));
+        // like play and pause: the word says which way it goes, from what was drawn
+        v.setOnClickPendingIntent(R.id.widget_night, tap(context, s != null && s.showSound ? s.nightWord() : "now"));
+        v.setOnClickPendingIntent(R.id.widget_speech, tap(context, s != null && s.showSound ? s.speechWord() : "now"));
         AppWidgetManager.getInstance(context).updateAppWidget(new ComponentName(context, FavouriteWidget.class), v);
     }
 

@@ -44,9 +44,12 @@ public class FavouriteTile extends TileService {
         if (s == null) {
             // nothing was drawn yet, so there is no label to follow: read first
             run(null);
-        } else if (s.failed) {
-            // no room, no answer: the app is where to fix it
+        } else if (s.failed && s.opensApp) {
+            // no room, or another room at that address: the app is where to fix it
             openApp();
+        } else if (s.failed) {
+            // the speaker did not answer: try again
+            run(null);
         } else {
             run(s.playWord());
         }
@@ -65,6 +68,7 @@ public class FavouriteTile extends TileService {
     /** Press the button, or only read when {@code command} is null; then show the state. */
     private void run(final String command) {
         final Context app = getApplicationContext();
+        showBusy();
         WORKER.execute(() -> {
             long start = SystemClock.elapsedRealtime();
             FavouriteStatus s;
@@ -78,6 +82,19 @@ public class FavouriteTile extends TileService {
             final FavouriteStatus shown = s;
             main.post(() -> show(shown));
         });
+    }
+
+    /** While a call runs the tile is greyed out and says so, so a second tap can't arrive and the person sees something is happening. */
+    private void showBusy() {
+        Tile tile = getQsTile();
+        if (tile == null || !listening) {
+            return;
+        }
+        tile.setState(Tile.STATE_UNAVAILABLE);
+        if (Build.VERSION.SDK_INT >= 29) {
+            tile.setSubtitle(getString(R.string.widget_asking));
+        }
+        tile.updateTile();
     }
 
     private void show(FavouriteStatus s) {
