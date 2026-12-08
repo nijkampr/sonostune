@@ -478,6 +478,9 @@ enum Cmd {
         // a minus sign stays a value, so our own message can explain it; "--room" is still the room
         #[arg(allow_negative_numbers = true)]
         time: Option<String>,
+        /// Fade the volume down over the last part of the time, for example --fade 5m, then stop and put the volume back. Only works while sonostune stays open; without it the timer still stops the music
+        #[arg(long, value_name = "LENGTH")]
+        fade: Option<String>,
     },
 
     /// See the speaker's queue and change it: play a track, remove, move, empty, save. Alone, it lists the tracks
@@ -678,7 +681,12 @@ enum AlarmCmd {
         /// Play a Sonos favourite, by its number or its name (see: sonostune favourites), instead of the chime
         #[arg(long, value_name = "FAVOURITE")]
         play: Option<String>,
+        /// Start quiet and climb to the volume over this long, for example --soft 10m. Only works while "alarm soft" runs on a computer that stays on; otherwise the alarm rings at the quietest volume
+        #[arg(long, value_name = "LENGTH")]
+        soft: Option<String>,
     },
+    /// Keep sonostune open to bring soft alarms up from quiet when they ring (it stays running)
+    Soft,
     /// Turn an alarm on (the number is in alarm list)
     On { id: String },
     /// Turn an alarm off without removing it
@@ -1091,7 +1099,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => println!("{}", ceiling::show(&store)?),
         },
-        Cmd::Sleep { time } => {
+        Cmd::Sleep { time, fade: Some(fade) } => println!("{}", sleep_fading(room, time.as_deref(), &fade, &store, false)?),
+        Cmd::Sleep { time, fade: None } => {
             let sp = speaker(room)?;
             println!(
                 "{}",
@@ -1112,14 +1121,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Some(AutoCmd::List) => auto_list(room, &store)?,
             None => auto_run(room, &store)?,
         },
+        Cmd::Alarm { action: Some(AlarmCmd::Soft) } => alarm_soft_run(room, &store)?,
         Cmd::Alarm { action } => {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => print!("{}", alarm_table(&alarms::list(&sp, sp.player())?)),
-                AlarmCmd::Add { time, days, volume, play } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play, soft } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref())?),
                 AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
-                AlarmCmd::Remove { id } => println!("{}", alarms::remove(&sp, &id)?),
+                AlarmCmd::Remove { id } => println!("{}", crate::app::soft::remove(&sp, &store, &id)?),
+                AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }
         }
 
@@ -1233,6 +1244,7 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::Restore { yes: false, .. } => Some("restore"),
         Cmd::Check { watch: true, .. } => Some("check --watch"),
         Cmd::Paths => Some("paths"),
+        Cmd::Alarm { action: Some(AlarmCmd::Soft) } => Some("alarm soft"),
         Cmd::Recover { .. } => Some("recover"),
         Cmd::Play { .. } => Some("play"),
         Cmd::Serve { .. } => Some("serve"),
@@ -1440,7 +1452,8 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             Some(raw) => json::ok(&ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
             None => json::ceilings(&ceiling::all(&store)?),
         },
-        Cmd::Sleep { time } => {
+        Cmd::Sleep { time, fade: Some(fade) } => json::ok(&sleep_fading(room, time.as_deref(), &fade, &store, true)?),
+        Cmd::Sleep { time, fade: None } => {
             let sp = speaker(room)?;
             match time {
                 Some(t) => json::ok(&sleep::set(&sp, crate::domain::sleep::parse(&t)?)?),
@@ -1471,10 +1484,11 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let sp = speaker(room)?;
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => json::alarms(&alarms::list(&sp, sp.player())?, sp.player()),
-                AlarmCmd::Add { time, days, volume, play } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
+                AlarmCmd::Add { time, days, volume, play, soft } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref())?),
                 AlarmCmd::On { id } => json::ok(&alarms::set_enabled(&sp, &id, true)?),
                 AlarmCmd::Off { id } => json::ok(&alarms::set_enabled(&sp, &id, false)?),
-                AlarmCmd::Remove { id } => json::ok(&alarms::remove(&sp, &id)?),
+                AlarmCmd::Remove { id } => json::ok(&crate::app::soft::remove(&sp, &store, &id)?),
+                AlarmCmd::Soft => unreachable!("handled before the speaker is asked for"),
             }
         }
 
@@ -1669,10 +1683,14 @@ fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool) -> 
 
 /// Make an alarm from what was typed. Everything typed is read, and the favourite looked up (one that is
 /// gone, or that matches twice, is said), before the speaker is asked to make anything.
-fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>) -> R<String> {
+fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>, soft: Option<&str>) -> R<String> {
     let (time, days, volume) = (TimeOfDay::parse_typed(time)?, Recurrence::parse_typed(days)?, parse_volume(volume)?);
+    let length = soft.map(crate::domain::fade::parse).transpose()?;
     let program = play.map(|q| alarms::resolve(sp, q)).transpose()?;
-    alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref())
+    match length {
+        Some(length) => crate::app::soft::add(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref(), length),
+        None => alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref()),
+    }
 }
 
 /// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
@@ -2346,6 +2364,17 @@ fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<i64>, store
     use crate::domain::fade::{self as plan, Way};
     let length = plan::parse(time)?;
     let sp = speaker(room)?;
+    let stop = fade_stop_flag(&sp)?;
+    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
+    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    if done.trouble {
+        return Err(done.said.into());
+    }
+    Ok(done.said)
+}
+
+/// The flag that a Ctrl-C sets, for a command that changes the volume and must put it right on the way out.
+fn fade_stop_flag(sp: &UpnpSpeaker) -> R<Arc<AtomicBool>> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
@@ -2361,12 +2390,51 @@ fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<i64>, store
     }) {
         return Err(msg!("cli-fade-no-ctrlc", why = e.to_string()).into());
     }
-    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
-    let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
+    Ok(stop)
+}
+
+/// The time of a sleep timer that has a fade: "off" and no time have nothing to fade.
+fn sleep_fade_time(time: Option<&str>) -> R<Duration> {
+    match time.map(crate::domain::sleep::parse).transpose()?.flatten() {
+        Some(after) => Ok(after),
+        None => Err(msg!("cli-sleep-fade-needs-time", command = "sonostune sleep 30m --fade 5m").into()),
+    }
+}
+
+/// `sleep <time> --fade <length>`: the timer, and a fade down over its last part. It stays open until it is done.
+fn sleep_fading(room: Option<&str>, time: Option<&str>, fade: &str, store: &FileStore, json: bool) -> R<String> {
+    use crate::app::fade::Waiting;
+    let after = sleep_fade_time(time)?;
+    let length = crate::domain::fade::parse(fade)?;
+    let sp = speaker(room)?;
+    let stop = fade_stop_flag(&sp)?;
+    let done = sleep::set_fading(&sp, store, after, length, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
     if done.trouble {
         return Err(done.said.into());
     }
     Ok(done.said)
+}
+
+/// `alarm soft`: bring soft alarms up from quiet when they ring, in the foreground until Ctrl-C.
+fn alarm_soft_run(room: Option<&str>, store: &FileStore) -> R<()> {
+    use crate::app::fade::{Pace, Waiting};
+    use crate::app::soft;
+    let sp = speaker(room)?;
+    let room_name = clean_text(&sp.player().room);
+    // alarms that were removed in the Sonos app are forgotten first; a failure here costs nothing
+    let _ = soft::prune(&sp, store, &sp.player().uuid);
+    if !store.load_soft()?.iter().any(|s| s.room == sp.player().uuid) {
+        return Err(msg!("cli-soft-none", room = room_name.as_str(), command = "sonostune alarm add 07:00 --volume 30 --soft 10m").into());
+    }
+    let stop = fade_stop_flag(&sp)?;
+    println!("{}", msg!("cli-soft-header", room = room_name.as_str()));
+    let (mut watch, pace) = (soft::Watch::default(), Waiting(&stop));
+    loop {
+        soft::step(&sp, &sp, store, &mut watch, &pace, &mut |m| println!("{m}"));
+        if !pace.wait(Duration::from_secs(5)) {
+            return Ok(());
+        }
+    }
 }
 
 /// `auto`: follow the rules in the foreground until Ctrl-C.
@@ -3516,7 +3584,7 @@ mod tests {
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
             &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+            &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
             #[cfg(feature = "measure")]
@@ -3528,7 +3596,7 @@ mod tests {
         ];
         let refused: &[(&[&str], &str)] = &[
             (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
-            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
+            (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
             #[cfg(feature = "measure")]
@@ -4228,20 +4296,40 @@ mod tests {
         assert_eq!(c.room.as_deref(), Some("Den"), "a flag after the time is still a flag");
         let c = Cli::try_parse_from(["sonostune", "--room", "Den", "seek", "1:23"]).unwrap();
         assert!(matches!(c.command, Some(Cmd::Seek { ref time }) if time == "1:23"));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Sleep { time: None })));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "1h30m"));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
-        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "-5"), "-5 reaches our own message");
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Sleep { time: None, .. })));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "1h30m"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "off"));
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "-5"), "-5 reaches our own message");
         assert!(crate::domain::sleep::parse("-5").unwrap_err().starts_with("Couldn't read \"-5\""));
         let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"), "--room is the room, not the time");
-        assert!(matches!(c.command, Some(Cmd::Sleep { time: None })));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: None, .. })));
         let c = Cli::try_parse_from(["sonostune", "sleep", "30m", "--room", "Den"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"));
-        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "30m"));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "30m"));
         let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den", "off"]).unwrap();
         assert_eq!(c.room.as_deref(), Some("Den"));
-        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t) }) if t == "off"));
+        assert!(matches!(c.command, Some(Cmd::Sleep { time: Some(ref t), .. }) if t == "off"));
+        // the fade goes with the time, before or after it
+        for args in [&["sonostune", "sleep", "30m", "--fade", "5m"][..], &["sonostune", "sleep", "--fade", "5m", "30m"][..]] {
+            assert!(matches!(Cli::try_parse_from(args).unwrap().command, Some(Cmd::Sleep { time: Some(ref t), fade: Some(ref f) }) if t == "30m" && f == "5m"), "{args:?}");
+        }
+        assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "30m"]).unwrap().command, Some(Cmd::Sleep { fade: None, .. })));
+        assert!(Cli::try_parse_from(["sonostune", "sleep", "30m", "--fade"]).is_err(), "--fade needs a length");
+        assert_eq!(sleep_fade_time(Some("30m")).unwrap(), Duration::from_secs(1800));
+        for none in [None, Some("off")] {
+            let e = sleep_fade_time(none).unwrap_err().to_string();
+            assert!(e.contains("sonostune sleep 30m --fade 5m"), "{e}");
+        }
+        assert!(sleep_fade_time(Some("soon")).is_err());
+        // a soft alarm, and the command that brings it up
+        let soft = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command {
+            Some(Cmd::Alarm { action: Some(AlarmCmd::Add { soft, .. }) }) => soft,
+            _ => panic!("not an alarm add"),
+        };
+        assert_eq!(soft(&["sonostune", "alarm", "add", "07:00", "--soft", "10m"]).as_deref(), Some("10m"));
+        assert_eq!(soft(&["sonostune", "alarm", "add", "07:00"]), None);
+        assert!(matches!(Cli::try_parse_from(["sonostune", "alarm", "soft"]).unwrap().command, Some(Cmd::Alarm { action: Some(AlarmCmd::Soft) })));
         assert!(matches!(Cli::try_parse_from(["sonostune", "auto"]).unwrap().command, Some(Cmd::Auto { cmd: None })));
         assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "list"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::List) })));
         assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "remove", "2"]).unwrap().command, Some(Cmd::Auto { cmd: Some(AutoCmd::Remove { ref number }) }) if number == "2"));

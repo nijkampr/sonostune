@@ -220,6 +220,10 @@ pub trait AlarmClock: Send + Sync {
     /// Replace the alarm with the same `id`, field for field.
     fn update(&self, alarm: &Alarm) -> R<()>;
     fn destroy(&self, id: &str) -> R<()>;
+    /// What the speaker's own clock says now. None when it can't say (a speaker or a store that has no clock).
+    fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
+        Ok(None)
+    }
 }
 
 /// A note that is there but can't be used: too big, not text, garbled, for another room or with values that make
@@ -538,6 +542,14 @@ pub trait Store: Send + Sync {
     /// Keep the limit for the phone's volume keys; None takes it away.
     fn save_key_limit(&self, _limit: Option<i64>) -> R<()> {
         Ok(())
+    }
+    /// The soft alarms (#169): which alarms sonostune brings up from the quiet volume when they ring. None kept reads as none.
+    fn load_soft(&self) -> R<Vec<crate::domain::soft::Soft>> {
+        Ok(Vec::new())
+    }
+    /// Keep the soft alarms (replacing the list). A store with nowhere to keep them says so, with a sentence that says what to do.
+    fn save_soft(&self, _list: &[crate::domain::soft::Soft]) -> R<()> {
+        Err(crate::i18n::msg!("soft-nowhere-to-keep", command = "sonostune paths").into())
     }
     /// The software version the person asked not to be told about again for a room (a Sonos unit id) (#125). None
     /// when there is none, and for a store that keeps nothing.

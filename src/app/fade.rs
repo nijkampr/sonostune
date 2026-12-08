@@ -88,6 +88,11 @@ pub trait Pace {
     fn wait(&self, d: Duration) -> bool;
     /// Give the speaker a moment to catch up (it says "paused" a little after it paused). Tests don't wait.
     fn settle(&self) {}
+    /// How much time by the wall clock has passed since `since`. A wait that is timed by a clock that stops while the
+    /// computer sleeps takes longer than it says, and this is how a caller sees that. Tests say what they like.
+    fn wall_since(&self, since: std::time::SystemTime) -> Duration {
+        since.elapsed().unwrap_or_default()
+    }
 }
 
 /// Sleeps, but wakes up early when the person presses stop.
