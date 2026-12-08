@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">sonostune</string>
+    <string name="player_channel">What is playing</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_refresh">Refresh</string>
+    <string name="player_stop">Stop</string>
 </resources>

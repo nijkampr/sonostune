@@ -45,4 +45,7 @@ dependencies {
     // GameActivity builds on these, and the Java compiler needs to see them
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.core:core:1.16.0")
+    // plain JVM tests (./gradlew testDebugUnitTest); org.json is a stub in the Android jar, so the real one is added
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

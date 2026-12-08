@@ -22,7 +22,7 @@ Choices made for this spike:
   `android` crate, so TalkBack gets the window's controls. It is the same version
   the window library uses, so there is one copy.
 - **Back is the system's for now.** The manifest turns the new Back callback off
-  (`enableOnBackInvokedCallback="false"`). The real callback comes with [#82].
+  (`enableOnBackInvokedCallback="false"`). See "The core without the window" below for why that has to change.
 - Android 8 or newer (API 26), built for Android 16 (API 36). Phones
   (arm64-v8a) and the emulator (x86_64).
 - The window draws with OpenGL ES (glow), not Vulkan. The desktop app keeps wgpu.
@@ -37,12 +37,41 @@ Choices made for this spike:
   under it and a box for a room name or address, in a desktop-shaped window.
 - Not safe yet: swiping the app away skips the window's exit step (`on_exit`),
   which is where the speaker is put back after a change. Automatic profiles on
-  Android need [#80] and [#82] before they are switched on.
+  Android need [#80] and a service that outlives the window (the spike below) before they are switched on.
 
 [#34]: https://github.com/nijkampr/sonostune/issues/34
 [#35]: https://github.com/nijkampr/sonostune/issues/35
 [#80]: https://github.com/nijkampr/sonostune/issues/80
 [#82]: https://github.com/nijkampr/sonostune/issues/82
+
+## The core without the window ([#82])
+
+The spike for [#5]: can Java call the Rust core when the window is gone? Yes, in code. Not yet run on a phone or an emulator (the emulator run belongs to [#89]).
+
+- `src/bridge.rs`: two hard-coded commands, `now` (what is playing) and `pause`. They take the speaker's address and answer with the same JSON as `sonostune now --json` and `sonostune pause --json`. They call the same use cases as the command line, nothing new. No binding generator, only two JNI functions in `src/lib.rs`.
+- `PlayerService.java`: a foreground service with a notification that shows what is playing and has Pause, Refresh and Stop buttons. All calls into Rust run on one worker thread.
+- `NowStatus.java`: reads the JSON and makes the notification text. It has no Android classes, so `./gradlew testDebugUnitTest` runs it on a plain JVM.
+- The Rust side is tested on any computer against the fake speaker: the four `the_bridge_...` tests in `tests/fake_device.rs` include `bridge.rs` and call it.
+- The spike has no search for speakers (that needs the multicast lock, [#35]). You give it the speaker's address once, and it remembers it.
+
+What the spike found, and what it decided:
+
+- **Live updates ([#23]) in the background.** The window's live updates (a subscription the speaker sends news to, renewed on a timer) stop with the window. A foreground service can keep a subscription, but a phone in doze mode still delays the timer and the network. So the service asks (`now`) when you press Refresh or Pause, and nothing runs on its own. Holding a subscription for the notification is a later choice, and it will be written down on [#23].
+- **Foreground service type: `mediaPlayback`.** It is the type for something that plays media or controls it, which is what a speaker remote does. Kore, the Kodi remote, ships the same. The other types do not fit: `connectedDevice` is for hardware like Bluetooth and USB, and `dataSync` has a time limit on Android 15. It needs the `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permission, and `POST_NOTIFICATIONS` on Android 13 and newer to show the notification at all.
+- **A quick-settings tile.** A tile can't start a foreground service from the background. A tap on a tile may do a short background call, and Pause is that: one request, over in a moment. The spike does not have a tile. What to check on the phone: does a short call from a tap finish before Android stops the process? If it does not, the tile opens the notification's service from a visible activity instead.
+- **The Back key.** On Android 16 with target 36, the Back key no longer reaches the app unless the app has a Back callback. So `MainActivity` will register one and ask Rust whether a screen can go back. The spike leaves Back to the system (the manifest line above).
+- **Pause is the person's own action.** The only change this spike makes to a speaker is the Pause the person presses.
+
+## Check the notification on a phone
+
+You need the debug APK (see "Get the APK" below) and `adb`.
+
+1. Start the app with the speaker's address: `adb shell am start -n nl.itsrene.tune.debug/nl.itsrene.tune.MainActivity --es address 192.168.1.20`. Allow notifications when Android asks.
+2. Play something on the speaker. A notification shows the track, the artist and the state. If it only says the room, the source has no track information (for example the TV).
+3. **Swipe the app away** from the recent apps. The notification stays.
+4. Press **Pause** in the notification. The speaker pauses, and the notification then says "paused".
+5. Press **Refresh** after playing again, and **Stop** to end the service.
+6. Write the result on [#82], pass or fail for each step. If the notification went away at step 3, say which phone it is.
 
 ## What to check on a phone
 
