@@ -9,7 +9,7 @@ use super::connect::several_called;
 use super::playback::Open;
 use super::ports::QueueSpeaker;
 use crate::domain::now::clean_text;
-use crate::domain::player::{find_room, Found};
+use crate::domain::player::{find_room, is_tv, Found};
 use crate::domain::{Media, Player};
 use crate::i18n::{list_comma, msg};
 use crate::R;
@@ -31,7 +31,13 @@ struct PutBack<'a> {
 impl Drop for PutBack<'_> {
     fn drop(&mut self) {
         if let (Some(before), true) = (self.before.take(), std::thread::panicking()) {
-            let _ = self.sp.set_media(&before);
+            // the TV input idles in PLAYING and stays silent until the TV talks, but it only gets there with a play
+            // (a panic while unwinding would abort the program: the put-back is tried, and its own panic is let go)
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if self.sp.set_media(&before).is_ok() && is_tv(&before.uri) {
+                    let _ = self.sp.play();
+                }
+            }));
         }
     }
 }
@@ -102,9 +108,11 @@ pub fn select_line_in(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, from:
             msg!("line-in-not-started-stuck", room = room, why = why)
         } else if track.is_some_and(|n| sp.queue_to_track(n).is_err()) {
             msg!("line-in-not-started-track", room = room, why = why)
-        } else if !was_playing {
+        } else if !was_playing && !is_tv(&before.uri) {
             msg!("line-in-not-started-back", room = room, why = why)
         } else if sp.play().is_ok() {
+            // a TV input is played again even when it read as stopped: it only gets back to the TV by playing, and it is
+            // silent until the TV talks (measure puts it back the same way)
             msg!("line-in-not-started-playing", room = room, why = why)
         } else {
             msg!("line-in-not-started-stopped", room = room, why = why)
@@ -279,6 +287,7 @@ mod tests {
     #[test]
     fn a_stopped_room_that_would_not_start_goes_back_and_stays_stopped() {
         let sp = FakeSpeaker::with_room("Den");
+        sp.set_media(&Media { uri: sp.player().queue_uri(), meta: String::new() }).unwrap();
         sp.edit(|s| s.transport = "STOPPED".into());
         let before = sp.media().unwrap();
         sp.fail_next_plays(1);
@@ -287,6 +296,38 @@ mod tests {
         assert_eq!(sp.media().unwrap(), before);
         assert_eq!(sp.transport().unwrap(), "STOPPED", "no sound was made to put it back");
         assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_tv_input_that_read_as_stopped_is_played_again_when_it_is_put_back() {
+        let sp = FakeSpeaker::with_room("Den");
+        assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri(), "the room is on the TV");
+        sp.edit(|s| s.transport = "STOPPED".into());
+        sp.fail_next_plays(1);
+        let e = select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err().to_string();
+        assert!(e.contains("could not start it") && e.contains("it plays again"), "{e}");
+        assert_eq!(sp.media().unwrap().uri, sp.player().tv_uri(), "back on the TV input");
+        assert_eq!(sp.transport().unwrap(), "PLAYING", "the TV input is played again: it is silent until the TV talks");
+    }
+
+    #[test]
+    fn a_panic_after_the_switch_puts_a_tv_input_back_and_plays_it_again() {
+        let sp = FakeSpeaker::with_room("Den");
+        let before = sp.media().unwrap();
+        assert_eq!(before.uri, sp.player().tv_uri());
+        sp.edit(|s| s.transport = "STOPPED".into());
+        // the first play (the line-in's) panics; the put-back's own play works
+        sp.panic_on_next_play();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| select_line_in(&sp, &[], &|_| unreachable!(), None)));
+        assert!(r.is_err(), "the panic went on");
+        assert_eq!(sp.media().unwrap(), before, "back on the TV input");
+        assert_eq!(sp.transport().unwrap(), "PLAYING", "and played again, which a TV input needs");
+        // a put-back whose own play panics too is let go, not an abort
+        let sp = FakeSpeaker::with_room("Den");
+        sp.panic_on_play(true);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| select_line_in(&sp, &[], &|_| unreachable!(), None)));
+        assert!(r.is_err());
+        assert_eq!(sp.media().unwrap(), before);
     }
 
     #[test]

@@ -16,6 +16,10 @@ pub const MAX_NOTE: u64 = 256 * 1024;
 /// A note older than this (seconds) is only reported: the speaker has moved on, and what we would put back is a guess.
 pub const STALE_AFTER: u64 = 24 * 60 * 60;
 
+/// A fade is only put back from a note younger than this (seconds): a fade lasts minutes, so a fade note that is hours old
+/// means the room has been used since. Music is not paused and a volume is not written from it; the person is told.
+pub const FADE_FRESH: u64 = 6 * 60 * 60;
+
 /// A group is only put back from a note younger than this (seconds): rooms get regrouped all the time.
 pub const GROUP_FRESH: u64 = 60 * 60;
 

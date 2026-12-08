@@ -90,6 +90,36 @@ pub fn no_note(why: &str) -> String {
     msg!("recover-no-note", why = why)
 }
 
+/// Said when a note can't be kept and the job would change the speaker: it does not start.
+pub fn refuse_no_note(why: &str) -> String {
+    msg!("recover-refuse-no-note", why = why)
+}
+
+/// Is the note of this room the profile of a clock rule that is on right now (the phone keeps it on for hours, and
+/// keeps no lock meanwhile)? A job that changes the speaker must not start then: a room has one note, so the job would
+/// have to put the rule's profile back first, and the speaker would be left without it. Says so; nothing is changed.
+/// A note older than `STALE_AFTER`, or a rule whose time is over (the phone has not put it back yet), is not held any
+/// more: `recover_locked` deals with it.
+/// A clock file that can't be read counts as held: we can't tell, and nothing is started on a guess.
+pub fn held_by_clock(sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+    held_by_clock_room(store, &sp.player().uuid, &sp.player().room)
+}
+
+/// [held_by_clock] for a room that is only known by its id and name (the other room of a move).
+pub fn held_by_clock_room(store: &dyn Store, uuid: &str, room: &str) -> Option<String> {
+    let room = clean_text(room);
+    let file = match store.load_clock() {
+        Ok(f) => f,
+        Err(e) => return Some(msg!("recover-clock-unreadable", room = room.as_str(), why = e.to_string())),
+    };
+    // a rule whose time is over and that the phone did not put back is put back by `recover_locked`, like a dead run's
+    file.holding.filter(|h| h.room == uuid && h.until > unix_now())?;
+    match store.load_note(uuid) {
+        Ok(Some(note)) if matches!(note.job, Job::Auto { .. }) && note.age(unix_now()).is_ok_and(|a| a <= STALE_AFTER) => Some(msg!("recover-clock-holds", room = room.as_str())),
+        _ => None,
+    }
+}
+
 /// Whole messages, one after the other.
 fn together(parts: impl IntoIterator<Item = String>) -> String {
     parts.into_iter().collect::<Vec<_>>().join(" ")
@@ -250,7 +280,19 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     let mut left_group = None;
     let done = match &note.job {
         Job::Auto { before, wrote, group } => {
-            let plan = plan_sound(before, wrote, &st);
+            let mut plan = plan_sound(before, wrote, &st);
+            // the volume from before comes back, but never above the room's ceiling (the same as the loop's own going back).
+            // When the ceilings can't be read the volume is left where it is, and we say so.
+            let mut info = Vec::new();
+            if plan.write.iter().any(|(s, _)| *s == Setting::Volume) {
+                match super::ceiling::standing(store, &uuid) {
+                    Ok(own) => super::ceiling::cap_sound(&mut plan.write, own),
+                    Err(e) => {
+                        plan.write.retain(|(s, _)| *s != Setting::Volume);
+                        info.push(msg!("auto-volume-kept", why = e.to_string()));
+                    }
+                }
+            }
             if !plan.write.is_empty() {
                 // like the loop's own going back: undo then goes back to the sound we found
                 let _ = store.save_undo(&sp.player().uuid, &st.sound());
@@ -289,10 +331,10 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
                     },
                 }
             }
-            Outcome { what: What::Auto, restored, theirs, failed, by_hand, info: Vec::new() }
+            Outcome { what: What::Auto, restored, theirs, failed, by_hand, info }
         }
         Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
-        Job::Fade(f) => fade_back(sp, f, &st),
+        Job::Fade(f) => fade_back(sp, &room, f, &st, age),
         Job::Announce(a) => announce_back(sp, a, &media.uri),
     };
     if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
@@ -386,9 +428,14 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
 }
 
 /// A fade that was killed: the volume goes back to what the person had, only while it is still a volume the fade could have set.
-fn fade_back(sp: &dyn Speaker, f: &crate::domain::note::Fade, st: &crate::domain::State) -> Outcome {
-    use crate::domain::note::{plan_fade, FadePlan};
+fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &crate::domain::State, age: u64) -> Outcome {
+    use crate::domain::note::{plan_fade, FadePlan, FADE_FRESH};
     let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new(), info: Vec::new() };
+    // a note from hours ago: the room has been used since, so no one's music is paused and no volume is written
+    if age > FADE_FRESH {
+        o.info.push(msg!("recover-fade-old", room = room, age = ago(age), before = f.before));
+        return o;
+    }
     // Music the fade started goes first, so the volume does not come back loud under it. Music that would not pause
     // keeps the volume where it is.
     // a read that fails counts as music that may be playing
@@ -772,6 +819,70 @@ mod tests {
         store.save_note(&aged(auto_note(), STALE_AFTER - 60)).unwrap();
         recover_locked(&sp, &store);
         assert_eq!(sp.state().sub, 4);
+    }
+
+    fn volume_note(before: i64, wrote: i64) -> Note {
+        Note { job: Job::Auto { before: vec![(Setting::Volume, Value::Level(before))], wrote: vec![(Setting::Volume, Value::Level(wrote))], group: None }, ..auto_note() }
+    }
+
+    fn ceiling_of(store: &MemStore, level: i64) {
+        store.save_ceilings(&crate::domain::ceiling::with(&[], ME, "Fake Room", Some(level))).unwrap();
+    }
+
+    #[test]
+    fn a_volume_put_back_from_a_note_never_goes_above_the_rooms_ceiling() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 5);
+        ceiling_of(&store, 25);
+        // the rule had the volume at 5; before it, it was 60: back to the ceiling, not to 60
+        store.save_note(&volume_note(60, 5)).unwrap();
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!("should be said") };
+        assert_eq!(sp.state().volume, 25, "{m}");
+        assert_eq!(sp.values_written(Setting::Volume), [Value::Level(25)]);
+        assert_eq!(store.note_count(), 0);
+        // a volume under the ceiling comes back as it was
+        sp.edit(|s| s.volume = 5);
+        store.save_note(&volume_note(20, 5)).unwrap();
+        recover_locked(&sp, &store);
+        assert_eq!(sp.state().volume, 20);
+    }
+
+    #[test]
+    fn when_the_ceilings_cannot_be_read_the_volume_from_a_note_stays_where_it_is_and_says_so() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 5);
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        // a sub in the same note still goes back
+        store.save_note(&Note { job: Job::Auto { before: vec![(Setting::Volume, Value::Level(60)), (Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Volume, Value::Level(5)), (Setting::Sub, Value::Level(0))], group: None }, ..auto_note() }).unwrap();
+        sp.edit(|s| s.sub = 0);
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!("should be said") };
+        assert!(sp.values_written(Setting::Volume).is_empty() && sp.state().volume == 5, "{m}");
+        assert_eq!(sp.state().sub, 4);
+        assert!(m.contains("The volume stays as it is"), "{m}");
+    }
+
+    fn fade_note(started: bool) -> Note {
+        Note { job: Job::Fade(crate::domain::note::Fade { before: 30, low: 0, high: 30, started, restore: true }), ..auto_note() }
+    }
+
+    #[test]
+    fn a_fade_note_from_hours_ago_pauses_no_music_and_writes_no_volume() {
+        use crate::domain::note::FADE_FRESH;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 12);
+        sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Playing, ..Default::default() });
+        // yesterday's fade: the volume is inside its range and the music plays, and neither is touched
+        store.save_note(&aged(fade_note(true), FADE_FRESH + 60)).unwrap();
+        let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!("should be said") };
+        assert!(m.contains("cut short 6 hours ago") && m.contains("left as they are") && m.contains("before the fade was 30") && m.contains("Sonos app"), "{m}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "{:?} {:?}", sp.writes(), sp.actions());
+        assert_eq!((sp.state().volume, store.note_count()), (12, 0));
+        // a fade from minutes ago is put back as before: the music is paused first, then the volume
+        store.save_note(&aged(fade_note(true), FADE_FRESH - 60)).unwrap();
+        recover_locked(&sp, &store);
+        assert_eq!(sp.actions(), ["pause"]);
+        assert_eq!(sp.state().volume, 30);
+        assert_eq!(store.note_count(), 0);
     }
 
     #[test]

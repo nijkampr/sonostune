@@ -16,9 +16,23 @@ use super::ceiling;
 use super::live::Clock;
 use super::ports::{Speaker, Store};
 use super::recover::{self, Recovery, Told};
+use crate::domain::note::Note;
 use crate::domain::sleep;
 use crate::i18n::msg;
 use crate::R;
+
+/// How often the note's time is brought up to date while a hold runs. A note older than `STALE_AFTER` is not put back
+/// at the next start, and a hold can run longer than that before it is killed.
+const REFRESH_NOTE: Duration = Duration::from_secs(30 * 60);
+
+/// Give the room's note the time of now, so a run that is killed late still finds it fresh. A note that is gone or can't
+/// be read or written is left as it is: it is the put-back's business, not the wait's.
+fn refresh_note(env: &Env) {
+    let uuid = &env.sp.player().uuid;
+    if let Ok(Some(note)) = env.store.load_note(uuid) {
+        let _ = env.store.save_note(&Note { since: recover::unix_now(), ..note });
+    }
+}
 
 /// What a hold waits on, besides the clock.
 pub struct Env<'a> {
@@ -103,6 +117,7 @@ fn watch(env: &Env, auto: &mut Auto, profile: &str, length: Duration, wake: &mut
     // the volume ceilings keep holding while the profile is on
     let mut guard = ceiling::Guard::default();
     let mut looked: Option<Duration> = None;
+    let mut refreshed = env.clock.now();
     loop {
         if env.stop.load(Ordering::SeqCst) {
             return Ok(End::Stopped);
@@ -110,6 +125,10 @@ fn watch(env: &Env, auto: &mut Auto, profile: &str, length: Duration, wake: &mut
         let now = env.clock.now();
         if now >= end {
             return Ok(End::TimeUp);
+        }
+        if now.saturating_sub(refreshed) >= REFRESH_NOTE {
+            refreshed = now;
+            refresh_note(env);
         }
         if looked.is_none_or(|t| now.saturating_sub(t) >= wake.every(FAST)) {
             looked = Some(now);
@@ -194,6 +213,28 @@ mod tests {
         assert!(all.contains("'late' is on for 2 h") && all.contains("Time is up.") && all.contains("The sound from before 'late' is back"), "{all}");
         assert!(said.iter().all(|t| matches!(t, Told::News(_))));
         assert!(rig.clock.now() >= TWO_HOURS);
+    }
+
+    #[test]
+    fn a_long_hold_keeps_the_time_on_its_note_fresh_so_a_late_kill_is_still_put_back() {
+        use crate::domain::note::{Note, STALE_AFTER};
+        let rig = Rig::new();
+        let age = |rig: &Rig| rig.store.load_note(&rig.sp.player().uuid).unwrap().expect("a note").age(recover::unix_now()).unwrap();
+        let mut ages = Vec::new();
+        let (res, _) = rig.hold("late", Duration::from_secs(12 * 3600), |look| {
+            if look == 2 {
+                // as if it had been written almost a day ago
+                let note = rig.store.load_note(&rig.sp.player().uuid).unwrap().unwrap();
+                rig.store.save_note(&Note { since: recover::unix_now() - (STALE_AFTER - 600), ..note }).unwrap();
+            }
+            // 8 minutes after that: not time yet; 100 minutes: refreshed
+            if look == 10 || look == 100 {
+                ages.push(age(&rig));
+            }
+        });
+        assert_eq!(res.unwrap(), End::TimeUp);
+        assert!(ages[0] > STALE_AFTER - 700, "{ages:?}: not rewritten at every look");
+        assert!(ages[1] < 60, "{ages:?}: the time on the note is now");
     }
 
     #[test]

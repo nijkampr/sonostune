@@ -71,6 +71,8 @@ pub struct FakeSpeaker {
     reads_fail_after_break: AtomicBool,
     /// The next answers of `coordinator_of`, one for each call, before it answers from the real layout again.
     scripted: Mutex<std::collections::VecDeque<String>>,
+    /// The next states `now_playing` answers with, one for each call, before it answers from `set_now` again.
+    scripted_play: Mutex<std::collections::VecDeque<Play>>,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -112,6 +114,8 @@ pub struct FakeSpeaker {
     fail_to_track: AtomicBool,
     /// Play panics.
     panic_plays: AtomicBool,
+    /// The next press of play panics, once.
+    panic_play_once: AtomicBool,
     alarms: Mutex<Vec<crate::domain::alarm::Alarm>>,
     alarm_rooms: Mutex<Vec<Player>>,
     alarm_unreadable: Mutex<usize>,
@@ -269,6 +273,7 @@ impl FakeSpeaker {
             break_volume: Mutex::new(None),
             reads_fail_after_break: AtomicBool::new(false),
             scripted: Mutex::new(std::collections::VecDeque::new()),
+            scripted_play: Mutex::new(std::collections::VecDeque::new()),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -296,6 +301,7 @@ impl FakeSpeaker {
             fail_transport: AtomicBool::new(false),
             fail_to_track: AtomicBool::new(false),
             panic_plays: AtomicBool::new(false),
+            panic_play_once: AtomicBool::new(false),
             alarms: Mutex::new(Vec::new()),
             alarm_rooms: Mutex::new(Vec::new()),
             alarm_unreadable: Mutex::new(0),
@@ -367,6 +373,10 @@ impl FakeSpeaker {
     }
     pub fn fail_to_track(&self, on: bool) {
         self.fail_to_track.store(on, Ordering::SeqCst)
+    }
+    /// The next press of play panics, and the ones after it work again.
+    pub fn panic_on_next_play(&self) {
+        self.panic_play_once.store(true, Ordering::SeqCst)
     }
     pub fn panic_on_play(&self, on: bool) {
         self.panic_plays.store(on, Ordering::SeqCst)
@@ -711,6 +721,10 @@ impl FakeSpeaker {
         self.refuse_queue.store(on, Ordering::SeqCst)
     }
     /// Change what the speaker says is playing.
+    /// The states the next calls of `now_playing` say, one each: the music stopping between two looks.
+    pub fn script_play(&self, states: &[Play]) {
+        *self.scripted_play.lock().unwrap() = states.iter().copied().collect();
+    }
     pub fn set_now(&self, now: NowPlaying) {
         *self.now.lock().unwrap() = now;
     }
@@ -909,7 +923,7 @@ impl Speaker for FakeSpeaker {
     }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
-        if self.panic_plays.load(Ordering::SeqCst) {
+        if self.panic_plays.load(Ordering::SeqCst) || self.panic_play_once.swap(false, Ordering::SeqCst) {
             panic!("the speaker's play call blew up");
         }
         if self.fail_plays.load(Ordering::SeqCst) > 0 {
@@ -950,7 +964,11 @@ impl Speaker for FakeSpeaker {
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetPositionInfo failed (HTTP 500)".into());
         }
-        Ok(self.now.lock().unwrap().clone())
+        let mut now = self.now.lock().unwrap();
+        if let Some(state) = self.scripted_play.lock().unwrap().pop_front() {
+            now.state = state;
+        }
+        Ok(now.clone())
     }
     fn pause(&self) -> R<()> {
         self.press("pause".into())?;
@@ -1458,6 +1476,9 @@ pub struct MemStore {
     pub fail_note_reads: AtomicBool,
     /// Keeping a note fails while this is set (no settings folder).
     pub fail_note_saves: AtomicBool,
+    /// From this save of a note on (counted from 1) it fails; 0 means never.
+    pub fail_note_saves_from: AtomicUsize,
+    note_saves: AtomicUsize,
     /// Reading the pinned rooms fails while this is set.
     pub fail_pin_loads: AtomicBool,
     /// Saving the pinned rooms fails while this is set.
@@ -1494,6 +1515,19 @@ impl MemStore {
     /// Put a note in as text, as a dead run (or a bad disk) would have left it.
     pub fn put_note_text(&self, room: &str, text: &str) {
         self.notes.lock().unwrap().insert(room.into(), text.into());
+    }
+    /// What a phone leaves while a clock rule's profile is on: the clock file says the room holds it, and the room's note
+    /// (young) says what it changed. No lock is held, as with the phone between two looks.
+    pub fn hold_by_clock(&self, room: &str) {
+        self.hold_by_clock_until(room, u64::MAX / 2);
+    }
+    /// The same, for a rule whose time ends at this time (seconds since 1970).
+    pub fn hold_by_clock_until(&self, room: &str, until: u64) {
+        use crate::domain::note::Job;
+        let rule = crate::domain::auto::Rule::parse_line("any 21:00-23:00 late").unwrap();
+        *self.clock.lock().unwrap() = crate::domain::clock::ClockFile { holding: Some(crate::domain::clock::Held { room: room.into(), rule, until }), missed: Vec::new() };
+        let job = Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None };
+        self.save_note(&Note { room: room.into(), name: "Fake Room".into(), since: super::recover::unix_now(), job }).unwrap();
     }
     pub fn note_count(&self) -> usize {
         self.notes.lock().unwrap().len()
@@ -1662,7 +1696,9 @@ impl Store for MemStore {
         self.lent.lock().unwrap().iter().any(|r| r == room)
     }
     fn save_note(&self, note: &Note) -> R<()> {
-        if self.fail_note_saves.load(Ordering::SeqCst) {
+        let nth = self.note_saves.fetch_add(1, Ordering::SeqCst) + 1;
+        let from = self.fail_note_saves_from.load(Ordering::SeqCst);
+        if self.fail_note_saves.load(Ordering::SeqCst) || (from > 0 && nth >= from) {
             return Err(crate::adapters::store::no_folder().into());
         }
         self.notes.lock().unwrap().insert(note.room.clone(), note.to_text());

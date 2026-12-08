@@ -2552,7 +2552,9 @@ impl Session {
                 ));
             }
             (true, true) => {
-                // turned away (something else had the room, or another sonostune keeps the ceilings): try again in a while
+                // Turned away (something else had the room, or another sonostune keeps the ceilings): try again in a while.
+                // A fade or an announcement holds the room for a minute or so; the retry every CEILING_RETRY
+                // picks the ceilings up again soon after, and nothing is shown to the person meanwhile.
                 if self.ceiling_loop.as_ref().is_some_and(|h| h.refused() || h.is_done()) {
                     self.ceiling_loop = None;
                     self.ceiling_retry = Instant::now() + CEILING_RETRY;

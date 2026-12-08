@@ -4,7 +4,7 @@
 //! sound from before the first switch, and put that back when no rule fits any
 //! more, and on every way out: Ctrl-C, the window closing, an error, a panic.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::{self, sleep};
@@ -987,6 +987,11 @@ pub fn measure_exclusive(store: &dyn Store, uuid: &str, room: &str, loop_end: Op
     measure_guard(store, uuid, room)
 }
 
+/// What `Handle::turned` holds: running or ended on its own, turned away by something in this sonostune, or by another.
+const TURNED_NOT: u8 = 0;
+const TURNED_HERE: u8 = 1;
+const TURNED_ELSEWHERE: u8 = 2;
+
 /// The loop on a thread of its own, for the window. Dropping it, or `finish`, stops
 /// the loop and waits a moment for the sound to be put back.
 pub struct Handle {
@@ -994,9 +999,9 @@ pub struct Handle {
     done: Option<Receiver<()>>,
     switched: Arc<AtomicBool>,
     /// Another sonostune holds the lock for this room, so this loop never ran.
-    refused: Arc<AtomicBool>,
+    /// why the loop was turned away, if it was: one value so a reader never sees half of it
+    turned: Arc<AtomicU8>,
     /// The refusal came from something in this very sonostune (a job has the room, a loop is ending): try again later.
-    refused_here: Arc<AtomicBool>,
     /// `is_done` saw the end once: it stays true, even if the channel then reads as empty for a moment.
     finished: AtomicBool,
 }
@@ -1081,10 +1086,8 @@ impl Handle {
         let flag = stop.clone();
         let switched = Arc::new(AtomicBool::new(false));
         let on_air = switched.clone();
-        let refused = Arc::new(AtomicBool::new(false));
-        let turned_away = refused.clone();
-        let refused_here = Arc::new(AtomicBool::new(false));
-        let turned_here = refused_here.clone();
+        let turned = Arc::new(AtomicU8::new(TURNED_NOT));
+        let turned_away = turned.clone();
         thread::spawn(move || {
             if let Some(old) = after {
                 let _ = old.recv_timeout(PREDECESSOR_WAIT);
@@ -1093,10 +1096,9 @@ impl Handle {
             let lock = match store.lock_auto(&sp.player().uuid) {
                 Ok(LockOutcome::Got(l)) => l,
                 other => {
-                    turned_away.store(true, Ordering::SeqCst);
                     // a room a loop lent to a job is free again in a while, whoever's loop it is
                     let here = matches!(other, Ok(LockOutcome::HeldHere)) || store.room_lent(&sp.player().uuid);
-                    turned_here.store(here, Ordering::SeqCst);
+                    turned_away.store(if here { TURNED_HERE } else { TURNED_ELSEWHERE }, Ordering::SeqCst);
                     if !(quiet == Quiet::All || (quiet == Quiet::Here && here)) {
                         say(Told::News(match other {
                             Err(e) => e.to_string(),
@@ -1114,7 +1116,7 @@ impl Handle {
             drop(lease);
             let _ = done_tx.send(());
         });
-        Handle { stop, done: Some(done), switched, refused, refused_here, finished: AtomicBool::new(false) }
+        Handle { stop, done: Some(done), switched, turned, finished: AtomicBool::new(false) }
     }
 
     /// Only the volume ceilings, for the window when the rules are off: a room's ceiling holds whether or not the
@@ -1151,13 +1153,13 @@ impl Handle {
 
     /// Was this loop turned away because another sonostune runs one for the room?
     pub fn refused(&self) -> bool {
-        self.refused.load(Ordering::SeqCst)
+        self.turned.load(Ordering::SeqCst) != TURNED_NOT
     }
 
     /// Was it turned away by something in this sonostune, which will be over in a while? The window says nothing then
     /// and tries again, instead of showing its switch as off.
     pub fn refused_here(&self) -> bool {
-        self.refused_here.load(Ordering::SeqCst)
+        self.turned.load(Ordering::SeqCst) == TURNED_HERE
     }
 
     /// Stop without waiting: the loop puts the sound back on its own thread and says so.
@@ -2337,12 +2339,24 @@ mod tests {
     fn a_loop_that_crashed_counts_as_done_so_the_window_can_close() {
         let (tx, rx) = channel::<()>();
         drop(tx); // the thread ended without a word
-        let handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), refused_here: Arc::default(), finished: AtomicBool::new(false) };
+        let handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), turned: Arc::default(), finished: AtomicBool::new(false) };
         assert!(handle.is_done());
         let (_keep, rx) = channel::<()>();
-        let mut handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), refused: Arc::default(), refused_here: Arc::default(), finished: AtomicBool::new(false) };
+        let mut handle = Handle { stop: Arc::default(), done: Some(rx), switched: Arc::default(), turned: Arc::default(), finished: AtomicBool::new(false) };
         assert!(!handle.is_done(), "still running");
         handle.done = None; // nothing to wait for when this test ends
+    }
+
+    #[test]
+    fn a_reader_sees_a_turn_away_whole_never_half() {
+        let with = |v: u8| Handle { stop: Arc::default(), done: None, switched: Arc::default(), turned: Arc::new(AtomicU8::new(v)), finished: AtomicBool::new(false) };
+        let running = with(TURNED_NOT);
+        assert!(!running.refused() && !running.refused_here());
+        let here = with(TURNED_HERE);
+        assert!(here.refused() && here.refused_here());
+        // another sonostune: refused, and not something that will be over soon
+        let elsewhere = with(TURNED_ELSEWHERE);
+        assert!(elsewhere.refused() && !elsewhere.refused_here());
     }
 
     // ---- a loop that is killed: the note, and the next start
@@ -3149,7 +3163,7 @@ mod tests {
     }
 
     fn fade_out(sp: &FakeSpeaker, store: &MemStore) -> crate::app::fade::Done {
-        let o = crate::app::fade::Opts { way: crate::domain::fade::Way::Out, length: Duration::from_secs(300), to: None };
+        let o = crate::app::fade::Opts { way: crate::domain::fade::Way::Out, length: Duration::from_secs(300), to: None, only_if_playing: false };
         crate::app::fade::fade(sp, store, &o, &Instant_, &mut |_| {}).unwrap()
     }
 
@@ -3430,7 +3444,7 @@ mod tests {
         let _waiting = store.lend_room(&uuid).unwrap().unwrap();
         store.save_note_for(true, &fade_note(&uuid)).unwrap();
         let mut log = Vec::new();
-        let o = crate::app::fade::Opts { way: crate::domain::fade::Way::Out, length: Duration::from_secs(300), to: None };
+        let o = crate::app::fade::Opts { way: crate::domain::fade::Way::Out, length: Duration::from_secs(300), to: None, only_if_playing: false };
         let done = crate::app::fade::fade(&sp, &store, &o, &Instant_, &mut |m| log.push(m.to_string())).unwrap();
         assert_eq!(done.ended, crate::app::fade::Ended::Finished, "{}", done.said);
         assert!(log.iter().any(|l| l.contains("fade")), "the first job's leftover was dealt with first: {log:?}");
