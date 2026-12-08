@@ -168,9 +168,14 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     let mut r = Report::default();
     let room = clean_text(&sp.player().room);
     let uuid = sp.player().uuid.clone();
-    let _lock = match store.lock_auto(&uuid) {
-        Ok(LockOutcome::Got(lock)) => lock,
-        Ok(_) => {
+    // a loop that holds the room (the automatic profiles, the ceilings) lets go of it for us, and takes it back after
+    let (_lock, lent) = match super::lease::take_room(store, &uuid) {
+        Ok((LockOutcome::Got(lock), lent)) => (lock, lent),
+        Ok((LockOutcome::HeldHere, _)) => {
+            r.failed.push(msg!("announce-busy-here", room = room.as_str()));
+            return r;
+        }
+        Ok((LockOutcome::HeldElsewhere, _)) => {
             r.failed.push(msg!("announce-busy", room = room.as_str()));
             return r;
         }
@@ -179,13 +184,16 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
             return r;
         }
     };
-    // a note from a run that died comes first: its speaker is put back before we look at it again
-    match recover::recover_locked(sp, store) {
-        Recovery::Nothing | Recovery::Done(None) => {}
-        Recovery::Done(Some(said)) => r.notes.push(said),
-        Recovery::Pending(said) => {
-            r.failed.push(msg!("announce-pending", said = said));
-            return r;
+    // a note from a run that died comes first: its speaker is put back before we look at it again. A note that is
+    // there because a loop lent us the room is the loop's: it is left for the loop to take back.
+    if !lent {
+        match recover::recover_locked(sp, store) {
+            Recovery::Nothing | Recovery::Done(None) => {}
+            Recovery::Done(Some(said)) => r.notes.push(said),
+            Recovery::Pending(said) => {
+                r.failed.push(msg!("announce-pending", said = said));
+                return r;
+            }
         }
     }
     // a Ctrl-C that came while we were looking for the speaker: no sound follows it
@@ -1043,6 +1051,55 @@ mod tests {
         let _ = std::fs::remove_file(&song);
         assert!(r.failed[0].contains("Couldn't tell which rooms play together with Fake Room") && r.failed[0].contains("Try again"), "{}", r.failed[0]);
         assert!(sp.actions().is_empty());
+    }
+
+    #[test]
+    fn a_loop_that_holds_the_room_makes_room_for_the_announcement_and_carries_on() {
+        use crate::app::auto::{Channel, Handle};
+        use crate::app::live::Pace;
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        let uuid = sp.player().uuid.clone();
+        crate::app::ceiling::set(&*sp, &*store, Some(70), crate::app::ceiling::Via::Window).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let looping = Handle::start_ceilings(sp.clone(), store.clone(), Box::new(Channel::new(rx, Pace::default())), Box::new(|_| {}), None);
+        let until = Instant::now() + Duration::from_secs(5);
+        while !store.lock_held(&uuid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let song = song("lent.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &*store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(r.heard.len(), 1, "{:?}", r.heard);
+        assert_eq!(sp.state().volume, 20, "the volume is back");
+        let until = Instant::now() + Duration::from_secs(5);
+        while !store.lock_held(&uuid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(store.lock_held(&uuid), "the loop has the room again");
+        sp.edit(|s| s.volume = 95);
+        tx.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while sp.state().volume != 70 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(sp.state().volume, 70, "and keeps the ceiling");
+        looping.finish();
+    }
+
+    #[test]
+    fn a_room_that_something_here_has_and_another_sonostune_has_say_different_things() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
+        let song = song("here.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(60), &stop));
+        assert!(r.failed[0].contains("in this sonostune") && r.failed[0].contains("try again"), "{}", r.failed[0]);
+        drop(held);
+        store.foreign.lock().unwrap().push(sp.player().uuid.clone());
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("Another sonostune") && r.failed[0].contains("try again"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty());
     }
 
     #[test]

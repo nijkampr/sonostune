@@ -1467,6 +1467,8 @@ pub struct MemStore {
     /// Reading the rules fails while this is set.
     pub fail_auto_loads: AtomicBool,
     locks: Arc<Mutex<Vec<String>>>,
+    /// Rooms a job is asking for, one asker per room, like the real folder.
+    asks: Arc<Mutex<Vec<String>>>,
     /// Rooms another sonostune is pretending to hold.
     pub foreign: Mutex<Vec<String>>,
     #[cfg(feature = "measure")]
@@ -1614,6 +1616,23 @@ impl Store for MemStore {
             }
         }
         Ok(LockOutcome::Got(Box::new(Guard(self.locks.clone(), room.to_string()))))
+    }
+    fn ask_for_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        let mut asks = self.asks.lock().unwrap();
+        if asks.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        asks.push(room.to_string());
+        struct Marker(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Marker(self.asks.clone(), room.to_string()))))
+    }
+    fn room_asked(&self, room: &str) -> bool {
+        self.asks.lock().unwrap().iter().any(|r| r == room)
     }
     fn save_note(&self, note: &Note) -> R<()> {
         if self.fail_note_saves.load(Ordering::SeqCst) {

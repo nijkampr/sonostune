@@ -537,6 +537,14 @@ impl Store for FileStore {
         super::lock::take(self.dir.as_deref().ok_or_else(no_folder)?, room)
     }
 
+    fn ask_for_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        super::lock::ask(self.dir.as_deref().ok_or_else(no_folder)?, room)
+    }
+
+    fn room_asked(&self, room: &str) -> bool {
+        self.dir.as_deref().is_some_and(|d| super::lock::asked(d, room))
+    }
+
     fn auto_version(&self) -> u64 {
         // modified time and size: two quick edits in the same clock tick still differ in size or time
         self.file("auto.txt")

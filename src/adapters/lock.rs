@@ -62,6 +62,43 @@ pub fn take(dir: &Path, uuid: &str) -> R<LockOutcome> {
     }
 }
 
+/// The file that says a job wants the room: whoever holds its lock is asking.
+fn ask_path(dir: &Path, uuid: &str) -> R<std::path::PathBuf> {
+    let safe: String = uuid.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    let folder = dir.join("locks");
+    fs::create_dir_all(&folder).map_err(|e| msg!("store-cant-create-folder", folder = folder.display().to_string(), why = e.to_string()))?;
+    Ok(folder.join(format!("auto-{safe}.ask")))
+}
+
+fn open_ask(path: &Path) -> R<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| msg!("lock-cant-open", file = path.display().to_string(), why = e.to_string()).into())
+}
+
+/// Ask for room `uuid`: the ask lasts as long as the returned marker lives. Like the room's lock it is an operating
+/// system lock on a file, so a job that crashes withdraws it, and a loop in another sonostune sees it too.
+/// None when someone else is asking right now.
+pub fn ask(dir: &Path, uuid: &str) -> R<Option<Box<dyn Send>>> {
+    let file = open_ask(&ask_path(dir, uuid)?)?;
+    Ok(match file.try_lock() {
+        Ok(()) => Some(Box::new(file) as Box<dyn Send>),
+        Err(_) => None,
+    })
+}
+
+/// Is somebody asking for room `uuid`? A look only: it briefly takes the ask lock itself, and a job that asks in
+/// that moment finds it busy and asks again a moment later.
+pub fn asked(dir: &Path, uuid: &str) -> bool {
+    let Ok(path) = ask_path(dir, uuid) else { return false };
+    let Ok(file) = open_ask(&path) else { return false };
+    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +127,21 @@ mod tests {
         assert!(matches!(take(&d, "RINCON_A").unwrap(), LockOutcome::HeldHere), "held, and by this very process");
         assert!(take(&d, "RINCON_B").unwrap().got().is_some(), "another room is free");
         drop(first);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_ask_is_seen_while_it_lives_and_one_asker_at_a_time() {
+        let _serial = serial();
+        let d = dir("ask");
+        assert!(!asked(&d, "RINCON_A"), "nobody asked");
+        let ask1 = ask(&d, "RINCON_A").unwrap().expect("the first one asks");
+        assert!(asked(&d, "RINCON_A"));
+        assert!(ask(&d, "RINCON_A").unwrap().is_none(), "a second asker is told to try again");
+        assert!(!asked(&d, "RINCON_B"), "another room is not asked for");
+        drop(ask1);
+        assert!(!asked(&d, "RINCON_A"), "withdrawn when the marker goes, as it does when the job crashes");
+        assert!(ask(&d, "RINCON_A").unwrap().is_some());
         let _ = fs::remove_dir_all(&d);
     }
 

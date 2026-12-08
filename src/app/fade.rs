@@ -137,16 +137,22 @@ fn may_play(sp: &dyn Speaker) -> bool {
 pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log: &mut dyn FnMut(&str)) -> R<Done> {
     let uuid = sp.player().uuid.clone();
     let room = clean_text(&sp.player().room);
-    // one run at a time per room: the lock is held until the volume is back
-    let _lock = match store.lock_auto(&uuid)? {
+    // one run at a time per room: the lock is held until the volume is back. A loop that holds the room (the automatic
+    // profiles, the ceilings) lets go of it for us, and takes it back when we are done.
+    let (taken, lent) = super::lease::take_room(store, &uuid)?;
+    let _lock = match taken {
         LockOutcome::Got(l) => l,
-        _ => return Err(msg!("fade-busy", room = room.as_str()).into()),
+        LockOutcome::HeldHere => return Err(msg!("fade-busy-here", room = room.as_str()).into()),
+        LockOutcome::HeldElsewhere => return Err(msg!("fade-busy", room = room.as_str()).into()),
     };
-    // a note from a run that died comes first: its volume is put back before we look at it again
-    match recover::recover_locked(sp, store) {
-        Recovery::Nothing | Recovery::Done(None) => {}
-        Recovery::Done(Some(said)) => log(&said),
-        Recovery::Pending(said) => return Err(said.into()),
+    // a note from a run that died comes first: its volume is put back before we look at it again. A note that is
+    // there because a loop lent us the room is the loop's, not a dead run's: it is left for the loop to take back.
+    if !lent {
+        match recover::recover_locked(sp, store) {
+            Recovery::Nothing | Recovery::Done(None) => {}
+            Recovery::Done(Some(said)) => log(&said),
+            Recovery::Pending(said) => return Err(said.into()),
+        }
     }
     let real = volume(sp).map_err(|_| wifi())?;
     // a room's ceiling is never passed, not by the way up and not by the volume put back (a file that can't be read
@@ -801,8 +807,12 @@ mod tests {
         }
         let held = store2.lock_auto(&sp2.player().uuid).unwrap().got().unwrap();
         let e = fade(&sp2, &store2, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
-        assert!(e.contains("Another sonostune"), "{e}");
+        assert!(e.contains("busy") && e.contains("this sonostune") && e.contains("try again"), "something here that does not make room: {e}");
         drop(held);
+        store2.foreign.lock().unwrap().push(sp2.player().uuid.clone());
+        let e = fade(&sp2, &store2, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("Another sonostune") && e.contains("try again"), "{e}");
+        store2.foreign.lock().unwrap().clear();
         sp2.fail_reads(true);
         let e = fade(&sp2, &store2, &opts(Way::Out, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
         assert_eq!(e, msg!("speaker-no-wifi"));

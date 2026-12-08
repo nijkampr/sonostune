@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use super::ceiling;
 use super::control;
 use super::live::{Clock, Pace, SystemClock, Watcher};
+use super::lease::{Lease, Lent};
 use super::ports::{LockOutcome, Speaker, Store};
 use super::recover::{self, Recovery, Told};
 use super::rulegroup::{self, Seen, Undone};
@@ -720,6 +721,23 @@ impl Auto {
         Some(msg!("auto-keep-trying", names = names_of(&left)))
     }
 
+    /// A job had the room and gave it back: keep our note again, in case the job's took its place.
+    pub fn keep_note(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
+        if self.switched() {
+            self.sync_note(sp, store)
+        } else {
+            None
+        }
+    }
+
+    /// The way out without the room: a job still has it, so nothing is written. Says what was not put back.
+    pub fn give_up(&mut self, sp: &dyn Speaker) -> Option<String> {
+        let before = self.before.take()?;
+        let old: Sound = before.sound.iter().filter(|(s, _)| before.touched.contains(s)).copied().collect();
+        let room = clean_text(&sp.player().room);
+        Some(format!("{} {}", msg!("auto-lent-left", room = room.as_str(), names = names_of(&old), count = (old.len() as i64)), set_by_hand(&old)))
+    }
+
     /// The way out: put the sound back as it was before the first switch, if there was one.
     pub fn finish(&mut self, sp: &dyn Speaker, store: &dyn Store) -> Option<String> {
         self.put_back(sp, store, false, None, Way::Final, Duration::ZERO)
@@ -770,6 +788,8 @@ pub struct Env<'a> {
     pub gated: bool,
     /// Kept up to date with whether anything is switched (so the window can say it is putting the sound back).
     pub switched: Option<&'a AtomicBool>,
+    /// The room's lock, which the loop lets go of for a job that asks for the room (a fade, an announcement).
+    pub lease: Option<&'a Lease<'a>>,
 }
 
 /// Run until `stop` is set, saying what happens. Whatever way it ends, including a
@@ -777,7 +797,13 @@ pub struct Env<'a> {
 pub fn run(env: &Env, wake: &mut dyn Wake, say: &mut dyn FnMut(Told)) -> R<()> {
     let mut auto = Auto::default();
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watch(env, &mut auto, wake, say)));
-    if let Some(m) = auto.finish(env.sp, env.store) {
+    // the sound is only put back while the room is ours: a job that still has it (we were stopped, and it did not
+    // finish in time) is not written over, and we say what was left
+    if env.lease.is_none_or(|l| l.reclaim(Duration::ZERO)) {
+        if let Some(m) = auto.finish(env.sp, env.store) {
+            say(Told::News(m));
+        }
+    } else if let Some(m) = auto.give_up(env.sp) {
         say(Told::News(m));
     }
     res.unwrap_or_else(|_| Err(msg!("auto-internal-error").into()))
@@ -797,6 +823,20 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
     // (that would bury the note), and it is tried again every few seconds.
     let (mut recovered, mut try_again, mut told_note): (bool, Option<Instant>, Option<String>) = (false, None, None);
     while !env.stop.load(Ordering::SeqCst) {
+        if let Some(lease) = env.lease {
+            match lease.make_room(env.stop) {
+                Lent::No => {}
+                Lent::Back => {
+                    // a job had the room: its note may have taken the place of ours, so ours is kept again, and the
+                    // speaker is looked at anew. The sound we switched stays what it was: it was the job's starting point.
+                    if let Some(m) = auto.keep_note(env.sp, env.store) {
+                        say(Told::News(m));
+                    }
+                    notice = true;
+                }
+                Lent::Lost => return Ok(()),
+            }
+        }
         if let Some(s) = env.switched {
             s.store(auto.switched(), Ordering::SeqCst);
         }
@@ -985,8 +1025,8 @@ impl Handle {
         say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
     ) -> Handle {
-        Handle::spawn(sp, store, say, after, move |sp, store, stop, on_air, say| {
-            let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, switched: Some(on_air) };
+        Handle::spawn(sp, store, say, after, false, move |sp, store, stop, on_air, say, lease| {
+            let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, switched: Some(on_air), lease: Some(lease) };
             if let Err(e) = run(&env, &mut *wake, say) {
                 say(Told::News(e.to_string()));
             }
@@ -996,7 +1036,7 @@ impl Handle {
     /// A profile held for a while on a thread of its own (app/hold.rs), for the window. It is a loop like the
     /// others: the room's lock, stopping, and the sound put back before the lock goes.
     pub fn start_hold(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, profile: String, length: Duration, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>) -> Handle {
-        Handle::spawn(sp, store, say, after, move |sp, store, stop, on_air, say| {
+        Handle::spawn(sp, store, say, after, false, move |sp, store, stop, on_air, say, _lease| {
             let env = super::hold::Env { sp, store, clock: &SystemClock, stop, tick: Duration::from_millis(250), switched: Some(on_air) };
             if let Err(e) = super::hold::run(&env, &profile, length, &mut super::hold::Nap, say) {
                 say(Told::News(e.to_string()));
@@ -1004,12 +1044,14 @@ impl Handle {
         })
     }
 
+    /// `quiet`: a refusal is not said (the caller tries again later).
     fn spawn(
         sp: Arc<dyn Speaker>,
         store: Arc<dyn Store>,
         mut say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
-        work: impl FnOnce(&dyn Speaker, &dyn Store, &AtomicBool, &AtomicBool, &mut dyn FnMut(Told)) + Send + 'static,
+        quiet: bool,
+        work: impl FnOnce(&dyn Speaker, &dyn Store, &AtomicBool, &AtomicBool, &mut dyn FnMut(Told), &Lease) + Send + 'static,
     ) -> Handle {
         let stop = Arc::new(AtomicBool::new(false));
         let (done_tx, done) = channel();
@@ -1027,21 +1069,39 @@ impl Handle {
                 Ok(LockOutcome::Got(l)) => l,
                 other => {
                     turned_away.store(true, Ordering::SeqCst);
-                    say(Told::News(match other {
-                        Err(e) => e.to_string(),
-                        Ok(LockOutcome::HeldHere) => busy_here(),
-                        _ => already_running(&room),
-                    }));
+                    if !quiet {
+                        say(Told::News(match other {
+                            Err(e) => e.to_string(),
+                            Ok(LockOutcome::HeldHere) => busy_here(),
+                            _ => already_running(&room),
+                        }));
+                    }
                     let _ = done_tx.send(());
                     return;
                 }
             };
-            work(&*sp, &*store, &flag, &on_air, &mut *say);
+            let lease = Lease::new(&*store, &sp.player().uuid, lock);
+            work(&*sp, &*store, &flag, &on_air, &mut *say, &lease);
             // the lock goes only after the sound is back
-            drop(lock);
+            drop(lease);
             let _ = done_tx.send(());
         });
         Handle { stop, done: Some(done), switched, refused, finished: AtomicBool::new(false) }
+    }
+
+    /// Only the volume ceilings, for the window when the rules are off: a room's ceiling holds whether or not the
+    /// switch is on. A note from a run that died is dealt with first, as the rules' loop would. It makes room for
+    /// jobs like the others, and does not say a refusal: another sonostune that holds the room keeps the ceilings too,
+    /// and a job of this one is tried again by the caller.
+    pub fn start_ceilings(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, mut wake: Box<dyn Wake + Send>, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>) -> Handle {
+        Handle::spawn(sp, store, say, after, true, move |sp, store, stop, _on_air, say, lease| {
+            match recover::recover_locked(sp, store) {
+                Recovery::Nothing | Recovery::Done(None) => {}
+                Recovery::Done(Some(m)) => say(Told::News(m)),
+                Recovery::Pending(m) => say(Told::Stuck(m)),
+            }
+            ceiling::run(sp, store, stop, Duration::from_millis(250), &mut *wake, Some(lease), say);
+        })
     }
 
     /// Start only if the switch is on: someone who never turned it on gets no loop and no messages.
@@ -1697,7 +1757,7 @@ mod tests {
     // ---------------------------------------------------------- every way out of the loop
 
     fn env<'a>(sp: &'a FakeSpeaker, store: &'a MemStore, wall: &'a FixedWall, clock: &'a FakeClock, stop: &'a AtomicBool) -> Env<'a> {
-        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None }
+        Env { sp, store, wall, clock, stop, tick: Duration::from_millis(1), gated: false, switched: None, lease: None }
     }
     fn with_rules(store: &MemStore, lines: &[&str]) {
         store.save_auto(&AutoFile { on: true, rules: rules(lines), unread: vec![] }).unwrap();
@@ -3044,5 +3104,165 @@ mod tests {
         let said = auto.finish(&sp, &store).unwrap();
         assert_eq!((sp.state().volume, sp.state().sub), (30, 4), "the sub came back, the volume stayed where it is");
         assert!(said.contains("volume stays as it is") && said.contains("ceilings.txt"), "{said}");
+    }
+
+    // ---------------------------------------------------------- the ceilings without the rules, and loops that make room for jobs
+
+    /// A pace for a fade that waits for nothing.
+    struct Instant_;
+    impl crate::app::fade::Pace for Instant_ {
+        fn wait(&self, _: Duration) -> bool {
+            true
+        }
+    }
+
+    fn fade_out(sp: &FakeSpeaker, store: &MemStore) -> crate::app::fade::Done {
+        let o = crate::app::fade::Opts { way: crate::domain::fade::Way::Out, length: Duration::from_secs(300), to: None };
+        crate::app::fade::fade(sp, store, &o, &Instant_, &mut |_| {}).unwrap()
+    }
+
+    fn ceilings_only(sp: &Arc<FakeSpeaker>, store: &Arc<MemStore>) -> (Handle, std::sync::mpsc::Sender<()>, Arc<std::sync::Mutex<Vec<String>>>) {
+        let (tx, rx) = channel();
+        let said = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = said.clone();
+        let h = Handle::start_ceilings(sp.clone(), store.clone(), Box::new(Channel::new(rx, Pace::default())), Box::new(move |m| log.lock().unwrap().push(m.text().to_string())), None);
+        (h, tx, said)
+    }
+
+    #[test]
+    fn a_ceiling_holds_with_the_rules_off_and_nothing_else_is_touched() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| {
+            s.volume = 80;
+            s.format = AudioFormat(59); // a rule for the TV would fire, if the rules were on
+        });
+        store.save_auto(&AutoFile { on: false, rules: rules(&["tv film"]), unread: vec![] }).unwrap();
+        ceiling::set(&*sp, &*store, Some(40), ceiling::Via::Window).unwrap();
+        let (h, tx, said) = ceilings_only(&sp, &store);
+        wait_until(|| sp.state().volume == 40);
+        sp.edit(|s| s.volume = 70);
+        tx.send(()).unwrap();
+        wait_until(|| sp.state().volume == 40);
+        assert_eq!(sp.state().sub, 4, "no rule ran: the switch is off");
+        assert!(sp.writes().iter().all(|w| *w == Setting::Volume), "only the volume was written: {:?}", sp.writes());
+        assert!(said.lock().unwrap().iter().any(|m| m.contains("Turned Fake Room down")), "{:?}", said.lock().unwrap());
+        h.finish();
+        assert!(!store.lock_held(&sp.player().uuid), "the room is free when the loop ends");
+        assert_eq!(sp.state().volume, 40, "the pull stays");
+    }
+
+    #[test]
+    fn the_ceiling_loop_puts_back_what_a_dead_run_left_before_it_looks() {
+        use crate::domain::note::{Job, Note};
+        use crate::domain::Value;
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.sub = 5);
+        let uuid = sp.player().uuid.clone();
+        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None } }).unwrap();
+        ceiling::set(&*sp, &*store, Some(40), ceiling::Via::Window).unwrap();
+        let (h, _tx, _said) = ceilings_only(&sp, &store);
+        wait_until(|| sp.state().sub == 4);
+        wait_until(|| store.note_text(&uuid).is_none());
+        h.finish();
+    }
+
+    #[test]
+    fn the_ceiling_loop_is_turned_away_quietly_when_the_room_is_taken() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        ceiling::set(&*sp, &*store, Some(40), ceiling::Via::Window).unwrap();
+        let _measuring = measure_guard(&*store, &sp.player().uuid, "Fake Room").unwrap();
+        let (h, _tx, said) = ceilings_only(&sp, &store);
+        wait_until(|| h.refused());
+        assert!(said.lock().unwrap().is_empty(), "the window tries again later, so it says nothing: {:?}", said.lock().unwrap());
+    }
+
+    #[test]
+    fn a_fade_gets_the_room_from_the_rules_loop_and_the_loop_carries_on_with_its_switch_and_its_note() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| {
+            s.format = AudioFormat(59);
+            s.volume = 30;
+        });
+        with_rules(&store, &["tv film"]);
+        let uuid = sp.player().uuid.clone();
+        let handle = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| handle.switched());
+        assert_eq!(sp.state().sub, 5);
+        sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+        let done = fade_out(&sp, &store);
+        assert_eq!(done.ended, crate::app::fade::Ended::Finished, "{}", done.said);
+        assert_eq!(sp.state().sub, 5, "the loop's switch was not taken for a dead run's and undone");
+        assert_eq!(sp.state().volume, 30, "the fade put the volume back");
+        wait_until(|| store.lock_held(&uuid));
+        wait_until(|| store.note_text(&uuid).is_some());
+        assert!(handle.switched() && !handle.is_done(), "the loop carries on");
+        drop(handle);
+        assert_eq!(sp.state().sub, 4, "and puts the sound from before back when it ends");
+        assert!(store.note_text(&uuid).is_none());
+    }
+
+    #[test]
+    fn the_ceiling_is_held_again_after_a_fade_that_used_the_room() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.volume = 30);
+        sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
+        ceiling::set(&*sp, &*store, Some(50), ceiling::Via::Window).unwrap();
+        let (h, tx, _said) = ceilings_only(&sp, &store);
+        wait_until(|| store.lock_held(&sp.player().uuid));
+        let done = fade_out(&sp, &store);
+        assert_eq!(done.ended, crate::app::fade::Ended::Finished, "{}", done.said);
+        wait_until(|| store.lock_held(&sp.player().uuid));
+        sp.edit(|s| s.volume = 90);
+        tx.send(()).unwrap();
+        wait_until(|| sp.state().volume == 50);
+        h.finish();
+    }
+
+    #[test]
+    fn a_loop_stopped_while_a_fade_has_the_room_writes_nothing_over_it_and_says_what_was_left() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let uuid = sp.player().uuid.clone();
+        // a loop with little patience, run by hand so the test can hold the room
+        let (_tx, rx) = channel::<()>();
+        let stop = AtomicBool::new(false);
+        let (log, wall) = (said.clone(), FixedWall::at(MIN));
+        std::thread::scope(|s| {
+            let looping = s.spawn(|| {
+                let lock = store.lock_auto(&uuid).unwrap().got().unwrap();
+                let lease = Lease::new(&*store, &uuid, lock).with_patience(Duration::from_millis(150));
+                let env = Env { sp: &*sp, store: &*store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(5), gated: true, switched: None, lease: Some(&lease) };
+                run(&env, &mut Channel::new(rx, Pace::default()), &mut |m| log.lock().unwrap().push(m.text().to_string())).unwrap();
+            });
+            wait_until(|| sp.state().sub == 5);
+            let (taken, lent) = crate::app::lease::take_room_within(&*store, &uuid, Duration::from_secs(5)).unwrap();
+            assert!(lent);
+            let job = taken.got().unwrap();
+            stop.store(true, Ordering::SeqCst);
+            looping.join().unwrap();
+            assert_eq!(sp.state().sub, 5, "nothing was written while the job had the room");
+            drop(job);
+        });
+        let said = said.lock().unwrap().join(" ");
+        assert!(said.contains("Stopped while a fade or an announcement still had Fake Room") && said.contains("sub"), "{said}");
+    }
+
+    #[test]
+    fn a_loop_stopped_between_two_jobs_still_puts_the_sound_back_when_the_room_is_free() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        with_rules(&store, &["tv film"]);
+        let handle = loop_for(&sp, &store, None, Arc::default());
+        wait_until(|| handle.switched());
+        let uuid = sp.player().uuid.clone();
+        let (taken, _) = crate::app::lease::take_room_within(&*store, &uuid, Duration::from_secs(5)).unwrap();
+        let job = taken.got().unwrap();
+        let done = handle.release();
+        std::thread::sleep(Duration::from_millis(80));
+        drop(job);
+        done.recv_timeout(Duration::from_secs(5)).expect("the loop ended");
+        assert_eq!(sp.state().sub, 4, "it took the room back, and put the sound back");
     }
 }

@@ -530,6 +530,16 @@ pub trait Store: Send + Sync {
     fn save_auto(&self, file: &AutoFile) -> R<()>;
     /// Take the lock for the automatic-profiles loop of this room (a Sonos unit id), or say who holds it.
     fn lock_auto(&self, room: &str) -> R<LockOutcome>;
+    /// Ask the loop that holds a room's lock to let go for a while, so a job (a fade, an announcement) can use the
+    /// room. The room is asked for as long as the returned marker lives; dropping it withdraws the ask. None when
+    /// someone else is already asking: try again in a moment. A store with no loops to ask says None.
+    fn ask_for_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+    /// Has a job asked for this room, so the loop that holds it should let go?
+    fn room_asked(&self, _room: &str) -> bool {
+        false
+    }
     /// The pinned room names, in the order they were pinned. None saved yet is an empty list.
     /// An unreadable file is an error that says what to do; callers can carry on without pins.
     fn load_pins(&self) -> R<Vec<String>>;

@@ -292,6 +292,28 @@ fn a_sleep_timer_with_a_fade_speaks_the_language() {
 }
 
 #[test]
+fn a_room_that_is_busy_or_lent_to_a_job_speaks_the_language() {
+    use crate::app::auto::Auto;
+    use crate::i18n::msg;
+    in_language("xx", || {
+        for m in [
+            msg!("fade-busy", room = "Kitchen"),
+            msg!("fade-busy-here", room = "Kitchen"),
+            msg!("announce-busy", room = "Kitchen"),
+            msg!("announce-busy-here", room = "Kitchen"),
+            msg!("ceiling-set-window", room = "Kitchen", level = 40_i64),
+            msg!("window-ceiling-tip"),
+            msg!("auto-lent-left", room = "Kitchen", names = "sub", count = 1_i64),
+            msg!("auto-lent-left", room = "Kitchen", names = "sub and height", count = 2_i64),
+        ] {
+            assert!(marked(&m), "{m}");
+        }
+        // a loop that has nothing switched has nothing to say when it gives up
+        assert!(Auto::default().give_up(&FakeSpeaker::new()).is_none());
+    });
+}
+
+#[test]
 fn soft_alarms_speak_the_language() {
     use crate::app::fade::Pace;
     use crate::app::fakes::MemStore;

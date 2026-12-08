@@ -928,6 +928,12 @@ auto-regrouped-leads = xx: The TV is off: { $room } is back with { $rooms }, at 
 auto-internal-error = xx: sonostune hit an internal error. The sound was put back; start automatic profiles again.
 # { $room } is the name of a room.
 auto-already-running = xx: Another sonostune is already running automatic profiles for { $room }. Close it, then try again.
+# { $room } is a room name. { $names } is the settings that were not put back, for example "sub and height". { $count } is how many.
+# Said when the loop was stopped while a fade or an announcement still had the room, so nothing was written over it.
+auto-lent-left = { $count ->
+    [one] xx: Stopped while a fade or an announcement still had { $room }, so { $names } was not put back.
+   *[other] xx: Stopped while a fade or an announcement still had { $room }, so { $names } were not put back.
+  }
 auto-busy-here = xx: Something else in sonostune is using this room (a measurement, or putting the sound back). Wait a moment, then try again.
 auto-cant-measure = xx: Automatic profiles are running for { $room } in another sonostune, and they would change the sound during the measurement. Close that one (Ctrl-C there, or switch it off in its window), then measure.
 # The rules (add, remove, list). { $rule } is the rule in a sentence, made by the rule-says messages.
@@ -3261,7 +3267,10 @@ speaker-cant-pick-track = xx: this speaker can't go to a track of its queue
 announce-cant-tell-group = xx: Couldn't tell which rooms play together with { $room }, so it was skipped. Try again in a moment.
 
 # { $room } is a room name.
-announce-busy = xx: { $room } is busy with a measurement or automatic profiles. Wait until that is done, then try again.
+announce-busy = xx: Another sonostune is busy with { $room } and did not make room for the announcement. Wait until it is done, then try again.
+
+# { $room } is a room name. Said when something in this very sonostune has the room and does not make room (a measurement, or a profile held for a while).
+announce-busy-here = xx: { $room } is busy with a measurement or a profile held for a while in this sonostune. Wait until it is done, then try again.
 
 # { $room } is a room name and { $why } the reason from the computer.
 announce-cant-lock = xx: Couldn't get { $room } ready ({ $why }). Try again, and check that the settings folder can be written to.
@@ -3390,7 +3399,7 @@ cli-ceiling-stopping = xx: stopping
 
 # Window: the switch for a room's volume ceiling, and its hover help.
 window-ceiling = xx: volume ceiling
-window-ceiling-tip = xx: The volume in this room is turned down when it goes above this level, whoever raised it. It only works while sonostune is open or running. Off means no ceiling, and turning it off changes nothing on the speaker.
+window-ceiling-tip = xx: The volume in this room is turned down when it goes above this level, whoever raised it. It works while this window is open, whether the automatic profiles are on or off, and while sonostune runs in a terminal. With sonostune closed, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
 ## Back up the whole system and put it back (src/app/backup.rs)
 ## { $command } is a command to type. Keep it exactly as it is.
 
@@ -3636,7 +3645,9 @@ fade-unreadable = xx: Couldn't read "{ $text }" as a length of time. Use somethi
 fade-too-short = xx: A fade needs at least 1 minute. Use something like 10m, 1h, 1h30m or 90 (minutes).
 fade-too-long = xx: The longest fade is 3 hours. Use something like 10m, 1h, 1h30m or 90 (minutes).
 # { $room } is a room name.
-fade-busy = xx: Another sonostune is already working with { $room }. Wait until it is done, then try again.
+fade-busy = xx: Another sonostune is already working with { $room } and did not make room for the fade. Wait until it is done, then try again.
+# { $room } is a room name. Said when something in this very sonostune has the room and does not make room (a measurement, or a profile held for a while).
+fade-busy-here = xx: { $room } is busy with a measurement or a profile held for a while in this sonostune. Wait until it is done, then try again.
 fade-already-quiet = xx: The volume on { $room } is 0, so there is nothing to fade out. Turn the volume up, then try again.
 # { $room } is a room name. Said when a fade out is asked for and no music plays.
 fade-nothing-playing = xx: Nothing is playing on { $room }, so there is nothing to fade out. Start the music, then try again.
@@ -3735,7 +3746,7 @@ announce-leader-missing = xx: Couldn't find the room that leads the group of { $
 voice-stopped = xx: Stopped before the message was ready. Nothing was played.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
-ceiling-set-window = xx: The volume in { $room } will not stay above { $level } while this window is open.
+ceiling-set-window = xx: The volume in { $room } will not stay above { $level } while this window is open, whether the automatic profiles are on or off. With the window closed, nothing keeps it.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = xx: Line { $number } of { $file } isn't a ceiling. It should be a volume from 1 to 100, the room's id and its name. Fix that line, or delete the file and set the ceilings again.
 # { $why } is the reason the ceilings could not be read, with what to do.

@@ -570,6 +570,12 @@ pub struct Session {
     auto_refused: bool,
     /// A loop that was switched off and is still putting the sound back on its own thread.
     retiring: Option<Ending>,
+    /// Keeps the room's volume ceilings while the rules' loop does not run (the switch is off): a ceiling holds
+    /// whether or not the rules are on. It changes nothing but a volume above its ceiling, so it puts nothing back.
+    ceiling_loop: Option<Handle>,
+    /// The earliest the ceilings' loop is started again after it was turned away (something else in this sonostune
+    /// had the room for a moment, or another sonostune keeps the ceilings).
+    ceiling_retry: Instant,
     /// A profile held for a while: its run is the `autopilot` handle, so closing the window, measuring and the
     /// restore treat it like the rules' loop. The rules wait until it ends.
     held: Option<Held>,
@@ -652,7 +658,12 @@ impl Drop for Session {
         // no speaker any more: the phone's volume keys are the phone's again
         keys::set_ours(false, None);
         // the window stays free: the loop puts the sound back on its own thread
-        let leaving = self.autopilot.take().map(|h| Ending::new(h.release())).or_else(|| self.retiring.take());
+        let leaving = self
+            .autopilot
+            .take()
+            .map(|h| Ending::new(h.release()))
+            .or_else(|| self.retiring.take())
+            .or_else(|| self.ceiling_loop.take().map(|h| Ending::new(h.release())));
         if let (Some(rx), Ok(mut last)) = (leaving, LAST_LOOP.lock()) {
             *last = Some(rx);
         }
@@ -1063,6 +1074,8 @@ impl Session {
             auto_light: None,
             auto_lock: None,
             autopilot,
+            ceiling_loop: None,
+            ceiling_retry: Instant::now(),
             auto_refused: false,
             held: None,
             hold_minutes: 120,
@@ -2455,6 +2468,15 @@ impl Session {
                 return;
             }
         }
+        // the rules are about to start: the loop that only keeps the ceilings lets go of the room first, and the rules'
+        // loop starts once it is out (the rules' loop keeps the ceilings too)
+        if self.auto_file.on && !self.auto_refused && self.autopilot.is_none() {
+            if let Some(h) = self.ceiling_loop.take() {
+                self.retiring = Some(Ending::new(h.release()));
+                ctx.request_repaint_after(Duration::from_millis(250));
+                return;
+            }
+        }
         match (self.auto_file.on, self.autopilot.is_some()) {
             (false, false) => self.auto_refused = false,
             (true, false) if self.auto_refused => {}
@@ -2465,6 +2487,47 @@ impl Session {
                     if h.switched() {
                         self.status = Some(Status::action(Ok(msg!("window-putting-back"))));
                     }
+                    self.retiring = Some(Ending::new(h.release()));
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }
+            _ => {}
+        }
+        self.sync_ceilings(ctx);
+    }
+
+    /// Keep the room's volume ceilings while the rules' loop does not run: a ceiling holds whether or not the
+    /// automatic profiles switch is on. (The rules' loop keeps them too, so there is only ever one of the two.)
+    fn sync_ceilings(&mut self, ctx: &egui::Context) {
+        // a file that can't be read counts as "there are ceilings": the loop says what is wrong, once
+        let any = self.auto_store.load_ceilings().map_or(true, |c| !c.is_empty());
+        let rules_loop = self.autopilot.is_some() || (self.auto_file.on && !self.auto_refused);
+        let want = ceiling_loop_wanted(any, rules_loop, self.retiring.is_some());
+        match (want, self.ceiling_loop.is_some()) {
+            (true, false) if Instant::now() >= self.ceiling_retry => {
+                let (wake_tx, wake_rx) = channel::<()>();
+                self.live.wake_on(wake_tx);
+                let (say, ctx2) = (self.auto_say.clone(), ctx.clone());
+                self.ceiling_loop = Some(Handle::start_ceilings(
+                    self.sp.clone(),
+                    store(),
+                    Box::new(Channel::new(wake_rx, self.live.pace())),
+                    Box::new(move |told| {
+                        let _ = say.send(told.into_result());
+                        ctx2.request_repaint();
+                    }),
+                    None,
+                ));
+            }
+            (true, true) => {
+                // turned away (something else had the room, or another sonostune keeps the ceilings): try again in a while
+                if self.ceiling_loop.as_ref().is_some_and(|h| h.refused() || h.is_done()) {
+                    self.ceiling_loop = None;
+                    self.ceiling_retry = Instant::now() + CEILING_RETRY;
+                }
+            }
+            (false, true) => {
+                if let Some(h) = self.ceiling_loop.take() {
                     self.retiring = Some(Ending::new(h.release()));
                     ctx.request_repaint_after(Duration::from_millis(250));
                 }
@@ -2484,7 +2547,7 @@ impl Session {
                 }
                 Some(h.release())
             }
-            None => self.retiring.take().map(Ending::into_receiver),
+            None => self.retiring.take().map(Ending::into_receiver).or_else(|| self.ceiling_loop.take().map(Handle::release)),
         };
         // the measurement took the hold's handle, which ends it: the window shows no hold from here
         self.held = None;
@@ -2501,7 +2564,7 @@ impl Session {
                 }
                 Some(h.release())
             }
-            None => self.retiring.take().map(Ending::into_receiver),
+            None => self.retiring.take().map(Ending::into_receiver).or_else(|| self.ceiling_loop.take().map(Handle::release)),
         };
         let length = Duration::from_secs(self.hold_minutes * 60);
         let (say, ctx2) = (self.auto_say.clone(), ctx.clone());
@@ -2952,6 +3015,15 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
     }
 }
 
+/// How long the window waits before it starts the ceilings' loop again after it was turned away.
+const CEILING_RETRY: Duration = Duration::from_secs(5);
+
+/// Should the window run a loop of its own that only keeps the ceilings? When a room has a ceiling and no rules'
+/// loop runs or is still ending (that loop keeps the ceilings too, and holds the room's lock).
+fn ceiling_loop_wanted(any_ceiling: bool, rules_loop: bool, ending: bool) -> bool {
+    any_ceiling && !rules_loop && !ending
+}
+
 /// The loop that switches profiles, if the switch is on.
 fn launch_autopilot(sp: &Arc<dyn Device>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
     let (wake_tx, wake_rx) = channel::<()>();
@@ -3352,6 +3424,14 @@ mod tests {
         assert!(!hold_alive(true, Some(true)), "the run ended by itself or was ended");
         assert!(!hold_alive(true, None), "a measurement took the run");
         assert!(!hold_alive(false, Some(false)), "nothing was held");
+    }
+
+    #[test]
+    fn the_window_keeps_the_ceilings_by_itself_whenever_one_is_set_and_no_rules_loop_runs() {
+        assert!(ceiling_loop_wanted(true, false, false), "a ceiling, rules off: the window keeps it");
+        assert!(!ceiling_loop_wanted(false, false, false), "no ceiling, nothing to keep");
+        assert!(!ceiling_loop_wanted(true, true, false), "the rules' loop keeps the ceilings too, and holds the room");
+        assert!(!ceiling_loop_wanted(true, false, true), "an old loop is still ending: it has the room");
     }
 
     #[test]
