@@ -247,7 +247,8 @@ sonostune play --favourite 2  play a favourite by number or name (also --playlis
 sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
 sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
 sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
-sonostune say dinner is ready speak through the speaker (needs a Mac)
+sonostune say dinner is ready say it through the speaker, then put the music back; --all for every room
+sonostune announce bell.mp3   play a sound file the same way (a doorbell, say)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
 sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
 sonostune compare             what changed between your two newest measurements (see below)
@@ -555,6 +556,26 @@ sonostune resume --all           start again only what pause --all paused
 A group is paused once, through the room that leads it. Rooms playing the TV are left alone, because a TV can't be paused. The same goes for a room that plays a line-in. They are said in the answer, and that is not a failure. `pause --all` remembers which rooms it paused, together with a number made from the source, title, artist and album, in `paused.txt` in your settings folder. That is how a later run, even from another terminal or after a restart, knows what to start. `resume --all` starts a room only when it is still paused with the same music. A room you started, changed or grouped since is left alone and forgotten, so nothing starts that you did not mean to. A room that could not be reached is kept for the next try. A pause older than a day is not resumed. If a room could not be reached or refused, the command says which and ends with a failing exit code, so a script notices. `--all` looks at every room of the house, so it can't be combined with `--room`. `--json` has fields for what happened to each room (see [For scripts](#for-scripts-and-home-automation)).
 
 The window has **Pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **Resume what I paused** shows beside it, also when the rooms were paused from the command line.
+
+### Announce something, and put the music back
+
+Dinner is ready, or the doorbell rang. One command plays it and puts everything back.
+
+```bash
+sonostune say "Dinner is ready" --all     say it in every room
+sonostune say "Dinner is ready"           say it in this room (and the group it plays with)
+sonostune announce doorbell.mp3 --volume 45   play a sound file at volume 45
+```
+
+**What comes back.** Music from the queue goes back to the same track and the same place in it. A radio station starts again. TV sound comes back as TV sound. A room that was paused stays paused. Every room that heard it gets its own volume back, also when you used `--volume`. A group is never taken apart: it hears the announcement through the room that leads it, and `--all` plays once per group. If a room left its group while the announcement played, it joins again.
+
+**Every way out.** It puts things back when the sound ends, when you press Ctrl-C, when the speaker says no, when the speaker never asks for the file (the firewall hint comes with it), when the sound runs longer than 2 minutes (it is stopped), and when something inside sonostune breaks. If a room is not back, the command says which room and what to do, and ends with a failing exit code. If something else started on a room while the announcement played (from the Sonos app, say), we stop waiting at once, leave that room alone and say so. A volume someone changed meanwhile is left as it is. It is never louder than you asked: if a room is above `--volume` and its volume can't be read or lowered, nothing plays there and the command says so.
+
+**If sonostune is killed halfway.** A note in your settings folder keeps the volume before and what played: the address of the TV, a line-in or the queue, the track and the place in it. The next command puts back what is still ours, like after a measurement. The note never holds the speaker's own description of the music, because that can carry account details. So a radio station or a music service can't be started again from the note. The next start says what was playing and asks you to start it in the Sonos app.
+
+**The voice.** `say` uses the voice of the computer: `say` on a Mac, the speech built into Windows (through PowerShell), and espeak-ng, espeak or flite on Linux. If none is there, we say what to install, and `announce` with a recording works anywhere. The text goes to the voice program in a file, never inside a command. A message can have 1000 characters. We have not tried the Windows and Linux voices on real computers yet. The Android app can't say a message yet; it can play a sound file once it has the command.
+
+`--all` looks at every room, so it can't be combined with `--room`. `--json` gives `ok`, `message`, `heard`, `stopped`, `failed` and `problems` (see [For scripts](#for-scripts-and-home-automation)).
 
 ### What played: a history you can search
 
@@ -935,6 +956,18 @@ With `--demo` every answer also has `"demo": true`, right after the version, so 
 {"version":1,"ok":true,"message":"Paused Kitchen.\nLeft alone, because a TV can't be paused: Den.","paused":["Kitchen"],"resumed":[],"left":[{"room":"Den","reason":"tv"}],"forgotten":[],"failed":[]}
 ```
 
+`say` and `announce` answer with `ok`, `message`, `heard` (the rooms that heard it), `stopped` (Ctrl-C or a stop came before it ended), `failed` (a sentence for each room where it did not play) and `problems` (a sentence for each thing that is not back). `ok` is false and the exit code is 1 when either list has something in it.
+
+**A doorbell.** Any script that runs when the bell is pressed can call `announce`. This one rings in every room at volume 45, and writes a line when something did not come back:
+
+```bash
+#!/bin/sh
+# doorbell.sh: run it from your home automation when the bell is pressed
+out=$(sonostune announce /home/me/doorbell.mp3 --all --volume 45 --json) || echo "doorbell: $out" >&2
+```
+
+The music, the TV and the volumes are back when the script ends. Leave out `--all` to ring only in the room you picked with `use`.
+
 `history` answers with `enabled`, `kept` (how many entries are kept), `matching` (how many match the words asked for) and `entries`, newest first, each with `at` (seconds since 1970), `time` (UTC text), `room`, `source` (`queue`, `spotify`, `radio`, `file` or `stream`), `title`, `artist` and `album` (the station's name for radio). `history on`, `off`, `clear` and `export` answer with `ok` and `message`.
 
 In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
@@ -966,7 +999,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 

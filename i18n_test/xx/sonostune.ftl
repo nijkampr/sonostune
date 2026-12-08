@@ -2610,10 +2610,8 @@ cli-needs-yes = xx: This needs a yes, and there is no one here to ask. Add --yes
 # { $command } is a command to type. Keep it exactly as it is.
 cli-say-what = xx: say what? Add some words, for example: { $command }
 
-cli-say-failed = xx: macOS couldn't turn that text into speech
-
 # { $command } is a command to type. Keep it exactly as it is.
-cli-say-mac-only = xx: Saying a message only works on a Mac, because it uses the Mac's built-in voice. To get a spoken message from another computer, record it as an audio file and play that with: { $command }
+cli-say-failed = xx: The voice on this computer couldn't turn that text into speech. Try shorter words, or record the message as an audio file and play it with: { $command }
 
 cli-no-temp-folder = xx: couldn't make a temporary folder
 
@@ -3224,6 +3222,121 @@ atmos-why-not-tv = xx: The speaker is not playing the TV right now, so there is 
 atmos-why-unknown-format = xx: The TV is sending a format we don't know, so we can't say why there is no Atmos.
 window-hud-why = xx: what to check
 
+# { $room } is a room name. Said when an announcement ended before it finished.
+recover-ended-announce = xx: Last time an announcement in { $room } ended before it finished (sonostune was closed or the computer lost power).
+
+# { $room } is a room name and { $level } a number from 0 to 100. Made for the list of what was put back.
+recover-item-announce-volume = xx: volume in { $room } { $level }
+
+# Said in the list of what was left alone because it changed since: the music of a room.
+recover-item-announce-source = xx: what was playing
+
+# { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
+recover-announce-start-by-hand = xx: { $what } was playing before the announcement, and we can't start it again by ourselves. Start it again in the Sonos app.
+
+# { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
+note-held-announce-volume = xx: the volume in { $room } was { $volume }
+
+note-held-announce = xx: an announcement was playing
+
+# { $room } is a room name. { $now } and { $was } are volumes.
+note-theirs-announce-volume = xx: the volume in { $room } is { $now } (it was { $was })
+
+note-bad-announce-volume = xx: a volume in the note is not between 0 and 100, so it is not used
+
+note-bad-announce-source = xx: the note holds a source that we would not have kept, so it is not used
+
+speaker-cant-pick-track = xx: this speaker can't go to a track of its queue
+
+# { $room } is a room name.
+announce-cant-tell-group = xx: Couldn't tell which rooms play together with { $room }, so it was skipped. Try again in a moment.
+
+# { $room } is a room name.
+announce-busy = xx: { $room } is busy with a measurement or automatic profiles. Wait until that is done, then try again.
+
+# { $room } is a room name and { $why } the reason from the computer.
+announce-cant-lock = xx: Couldn't get { $room } ready ({ $why }). Try again, and check that the settings folder can be written to.
+
+# { $said } is a message about the speaker not being back.
+announce-pending = xx: { $said } Sort that out first, then announce again.
+
+# { $room } is a room name.
+announce-cant-read = xx: Couldn't read what { $room } is playing, so nothing was announced. Check that the speaker is on and on this network, then try again.
+
+# { $why } is the reason from the computer.
+announce-cant-serve = xx: Couldn't share the sound from this computer ({ $why }). Check your firewall and your network, then try again.
+
+# { $room } is a room name and { $why } the reason the speaker gave.
+announce-refused = xx: { $room } wouldn't play the announcement ({ $why }). Check the Sonos app, then try again.
+
+# { $room } is a room name and { $firewall } says what to check on this computer.
+announce-silent = xx: { $room } never asked for the announcement. { $firewall }
+
+# { $room } is a room name and { $seconds } a number of seconds.
+announce-too-long = xx: The announcement in { $room } ran longer than { $seconds } seconds, so we stopped it.
+
+# { $room } is a room name.
+announce-internal = xx: Something went wrong inside sonostune while announcing in { $room }. We put the speaker back as well as we could. Check it in the Sonos app.
+
+# { $room } is a room name.
+announce-volume-unread = xx: Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
+
+# { $why } is the reason from the computer.
+announce-note-stays = xx: Everything is back, but the note about the announcement could not be removed ({ $why }). It is harmless: the next command clears it.
+
+# { $rooms } is a list of room names.
+announce-heard = xx: Announced in { $rooms }.
+
+announce-back = xx: Everything is back as it was.
+
+# { $room } is a room name, { $got } the volume it has and { $want } the volume it had.
+announce-not-back-volume = xx: The volume in { $room } is { $got }, not { $want }. Set it back in the Sonos app.
+
+# { $room } is a room name.
+announce-cant-check-volume = xx: Couldn't check the volume of { $room }. Look at it in the Sonos app.
+
+# { $room } is a room name.
+announce-changed = xx: Someone started something else in { $room } while the announcement played, so we left it alone.
+
+# { $room } is a room name, { $label } what it played and { $why } the reason from the speaker.
+announce-not-back-source = xx: { $room } did not go back to { $label } ({ $why }). Start it again in the Sonos app.
+
+# { $room } is a room name.
+announce-still-ours = xx: { $room } still holds the announcement. Press stop, then start your music in the Sonos app.
+
+# { $room } is a room name.
+announce-cant-check-source = xx: Couldn't check what { $room } plays now. Look at it in the Sonos app.
+
+cli-announce-stopping = xx: Stopping, and putting everything back. One moment.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-announce-quitting = xx: Quitting at once. If the speaker is not as it was, run: { $command }
+
+cli-announce-stopped = xx: Stopped early. Everything was put back.
+
+# { $command } is a command to install a voice and { $play } a command to play a recording. Keep both exactly as they are.
+voice-missing-linux = xx: No voice program was found. Install one, for example: { $command }. Or record the message as an audio file and play it with: { $play }
+
+# { $command } is a command to type. Keep it exactly as it is.
+voice-missing-windows = xx: Windows didn't start its voice. Check that PowerShell works and that a voice is installed under Settings, Time and language, Speech. Or record the message as an audio file and play it with: { $command }
+
+# { $command } is a command to type. Keep it exactly as it is.
+voice-missing-mac = xx: The Mac's say command didn't start. Record the message as an audio file and play it with: { $command }
+
+# { $command } is a command to type. Keep it exactly as it is.
+voice-missing-other = xx: This computer has no voice we can use. Record the message as an audio file and play it with: { $command }
+
+# { $why } is the reason from the computer.
+voice-no-folder = xx: Couldn't make a place for the spoken message ({ $why }). Check that this computer has free space, then try again.
+
+# { $max } is a number of characters.
+announce-message-too-long = xx: That message is too long to say. Keep it under { $max } characters, or record it as an audio file and use: sonostune announce message.mp3
+
+announce-some-failed = xx: Not everything went as planned. Read the lines above, then try again.
+
+# { $var } is the name of an environment variable. Keep it exactly as it is.
+net-guard = xx: The network is switched off because { $var } is set, so nothing was sent to any speaker. Remove it to use sonostune normally.
+
 ## Volume ceiling (src/app/ceiling.rs)
 
 # { $raw } is what the person typed.
@@ -3350,6 +3463,9 @@ backup-and-more = xx: and { $count } more
 backup-room-measuring = xx: { $room } is being measured, so what it reads now may be temporary. Make the backup again when the measurement has ended.
 # { $room } is a room name. Said when a backup is made while a fade of the volume runs in that room.
 backup-room-fading = xx: The volume on { $room } is being faded, so what it reads now is temporary. Make the backup again when the fade has ended.
+
+# { $room } is a room name.
+backup-room-announcing = xx: { $room } is playing an announcement, so its volume and source may be temporary. Make the backup again when the announcement has ended.
 # A heading over the automatic rules you have now, which a restore replaces. The rule lines follow it.
 backup-detail-rules-now = xx: Your rules now, which are replaced:
 # A heading over the automatic rules in the backup. The rule lines follow it.
@@ -3571,6 +3687,20 @@ window-fade-stop-hover = xx: Closing the window stops the fade and puts the volu
 window-fade-demo = xx: Fades are not in the demo. Start sonostune without --demo to try one.
 # The button under the track that opens the menu of fades. The three dots mean a menu follows: keep them.
 window-fade-menu = xx: Fade...
+
+# { $room } is a room name and { $level } a volume from 0 to 100.
+announce-volume-failed = xx: Couldn't set the volume of { $room } to { $level }, and it is louder than that now, so nothing was played. Check the room in the Sonos app, then try again.
+
+# { $room } is a room name and { $got } the volume it has now.
+announce-volume-theirs = xx: The volume of { $room } was changed while the announcement played, so we left it at { $got }.
+
+# { $room } is a room name.
+announce-internal-room = xx: Something went wrong while putting { $room } back. Check it in the Sonos app.
+
+# { $room } is a room name.
+announce-leader-missing = xx: Couldn't find the room that leads the group of { $room }, so it did not hear the announcement. Try again in a moment.
+
+voice-stopped = xx: Stopped before the message was ready. Nothing was played.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
 ceiling-set-window = xx: The volume in { $room } will not stay above { $level } while this window is open.
