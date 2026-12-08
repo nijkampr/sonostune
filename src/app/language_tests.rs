@@ -638,6 +638,23 @@ fn what_another_app_shared_says_everything_in_the_language() {
         }
         assert!(marked(&read_file(&Phone(None), "content://x/1", 10).unwrap_err().to_string()));
         assert!(marked(&read_file(&Phone(Some(vec![0; 11])), "content://x/1", 10).unwrap_err().to_string()));
+        {
+            struct Broken;
+            impl std::io::Read for Broken {
+                fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                    Err(std::io::ErrorKind::BrokenPipe.into())
+                }
+            }
+            struct Cut;
+            impl Files for Cut {
+                fn open(&self, _uri: &str) -> Option<crate::app::incoming::Opened> {
+                    Some(crate::app::incoming::Opened { size: Some(4), reader: Box::new(Broken) })
+                }
+            }
+            let file = accept("file", "content://x/1", "a.mp3", "").unwrap();
+            let cut = play(&FakeSpeaker::new(), &FakeHost::default(), &FakeWeb::default(), Some(&Cut), &file, &mut || {}).err().expect("a cut read");
+            assert!(marked(&cut.to_string()), "{cut}");
+        }
         // the name given to a file that came without one
         let Ok(crate::app::incoming::Thing::File { name, .. }) = accept("file", "content://x/1", "", "audio/mpeg") else { panic!("a file") };
         assert!(marked(&name), "{name}");
@@ -648,6 +665,6 @@ fn what_another_app_shared_says_everything_in_the_language() {
         let sp = FakeSpeaker::new();
         let web = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html".into()), station: None });
         let page = accept("text", "https://s.example/listen", "", "").unwrap();
-        assert!(marked(&play(&sp, &FakeHost::default(), &web, None, &page).err().expect("a page").to_string()));
+        assert!(marked(&play(&sp, &FakeHost::default(), &web, None, &page, &mut || {}).err().expect("a page").to_string()));
     });
 }

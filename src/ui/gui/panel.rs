@@ -917,12 +917,10 @@ impl Session {
                         }),
                         Cmd::PlayShared(thing) => direct(&sp).and_then(|(lead, who)| {
                             let files = crate::app::incoming::files();
-                            // the file that played before is let go first, so two shares never hold two files in memory
-                            if matches!(thing, crate::app::incoming::Thing::File { .. }) {
-                                serving = None;
-                            }
-                            // a play that fails puts the share back, to try again
-                            match crate::app::incoming::play_or_keep(&*lead, &LocalServer, &WebLinks, files.as_deref(), thing)? {
+                            // what plays from here now is let go only when the new file is open and its size is fine, just before it is read,
+                            // so a share that fails leaves the music alone and two files are never held at once. A failure that another try can
+                            // pass on puts the share back for the question; one that can't is forgotten and its error stays.
+                            match crate::app::incoming::play_or_keep(&*lead, &LocalServer, &WebLinks, files.as_deref(), thing, &mut || serving = None)? {
                                 crate::app::incoming::Played::Link { title } => {
                                     // the speaker takes it from the internet now: nothing of ours is served for it
                                     (serving, list) = (None, None);
@@ -1438,7 +1436,14 @@ impl Session {
         let mut switch_room = false;
         if !self.closing {
             match super::incoming::dialog(&ctx, &self.sp.player().room, busy) {
-                crate::app::incoming::Answer::Play(thing) => self.send(Cmd::PlayShared(thing)),
+                crate::app::incoming::Answer::Play(thing) => {
+                    self.last_sent = None;
+                    // the worker is gone: the share is not lost, and the window says it broke as for any other command
+                    if let Err(std::sync::mpsc::SendError(Cmd::PlayShared(thing))) = self.cmd_tx.send(Cmd::PlayShared(thing)) {
+                        crate::app::incoming::give_back(thing);
+                        self.broken = true;
+                    }
+                }
                 crate::app::incoming::Answer::OtherRoom => switch_room = true,
                 crate::app::incoming::Answer::Wait => {}
             }

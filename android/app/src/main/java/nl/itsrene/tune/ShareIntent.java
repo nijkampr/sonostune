@@ -50,12 +50,32 @@ final class ShareIntent {
         return given != null && expected != null && !expected.isEmpty() && given.equals(expected);
     }
 
-    /** True for an address of the app's own content providers: nothing of ours is for sharing, so it is never read. */
+    /**
+     * True for an address of the app's own content providers: nothing of ours is for sharing, so it is never read. The authority is
+     * read out of the address (a "user@" part is dropped and the port too) and compared whole: it is the package id, or the package id
+     * and a dot and more. A look-alike such as "nl.itsrene.tunes" is somebody else's.
+     */
     static boolean isOwn(String uri, String packageName) {
-        if (uri == null || packageName == null || uri.length() < 10) {
+        if (uri == null || packageName == null || packageName.isEmpty() || uri.length() < 10) {
             return false;
         }
-        return uri.substring(10).toLowerCase(java.util.Locale.ROOT).startsWith(packageName.toLowerCase(java.util.Locale.ROOT));
+        String rest = uri.substring(10);
+        int end = rest.length();
+        for (char c : new char[] {'/', '?', '#'}) {
+            int at = rest.indexOf(c);
+            if (at >= 0 && at < end) {
+                end = at;
+            }
+        }
+        String authority = rest.substring(0, end);
+        String host = authority.substring(authority.lastIndexOf('@') + 1);
+        int colon = host.indexOf(':');
+        if (colon >= 0) {
+            host = host.substring(0, colon);
+        }
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        String own = packageName.toLowerCase(java.util.Locale.ROOT);
+        return host.equals(own) || host.startsWith(own + ".");
     }
 
     boolean usable() {

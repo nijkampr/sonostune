@@ -77,9 +77,16 @@ public class ShareIntentTest {
 
     @Test
     public void theAppsOwnProvidersAreNeverShared() {
+        assertTrue(ShareIntent.isOwn("content://nl.itsrene.tune.debug.files/x", "nl.itsrene.tune"));
         assertTrue(ShareIntent.isOwn("content://nl.itsrene.tune.debug.files/x", "nl.itsrene.tune.debug"));
         assertTrue(ShareIntent.isOwn("CONTENT://NL.ITSRENE.TUNE/x", "nl.itsrene.tune"));
         assertFalse(ShareIntent.isOwn("content://media.example/1", "nl.itsrene.tune"));
+        assertTrue(ShareIntent.isOwn("content://someone@nl.itsrene.tune.files/x", "nl.itsrene.tune"));
+        assertTrue(ShareIntent.isOwn("content://nl.itsrene.tune:80/x", "nl.itsrene.tune"));
+        assertTrue(ShareIntent.isOwn("content://nl.itsrene.tune?x=1", "nl.itsrene.tune"));
+        assertFalse(ShareIntent.isOwn("content://nl.itsrene.tunes/x", "nl.itsrene.tune"));
+        assertFalse(ShareIntent.isOwn("content://media.example/nl.itsrene.tune/x", "nl.itsrene.tune"));
+        assertFalse(ShareIntent.isOwn("content://nl.itsrene.tune@media.example/x", "nl.itsrene.tune"));
         assertFalse(ShareIntent.isOwn(null, "nl.itsrene.tune"));
         assertEquals(ShareIntent.NONE, ShareIntent.of(SEND, "audio/mpeg", null, "content://nl.itsrene.tune.files/x").kind);
     }

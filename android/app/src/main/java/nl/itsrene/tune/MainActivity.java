@@ -174,7 +174,7 @@ public class MainActivity extends GameActivity {
         }
         try {
             Uri parsed = Uri.parse(uri);
-            if (!"content".equals(parsed.getScheme()) || ShareIntent.isOwn(uri, window.getPackageName())) {
+            if (!"content".equals(parsed.getScheme()) || ShareIntent.isOwn(uri, ShareIntent.OWN_PACKAGE) || ShareIntent.isOwn(uri, window.getPackageName())) {
                 return -1;
             }
             try (ParcelFileDescriptor file = window.getContentResolver().openFileDescriptor(parsed, "r")) {

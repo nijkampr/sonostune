@@ -3442,6 +3442,8 @@ incoming-service = Links from { $site } open a page or an app, not a sound that 
 # The name given to a shared audio file that came without a name.
 incoming-file-name = shared audio
 incoming-file-gone = sonostune can't read that file any more. Share it again from the other app and try again.
+# Said when reading a shared file failed half way, after the song that was playing from this phone was let go.
+incoming-read-failed = sonostune couldn't finish reading that file, so the song that was playing from this phone may stop. Share the file again and try again.
 # { $mb } is a whole number of megabytes.
 incoming-too-big = That file is too big to play this way. The most sonostune takes is { $mb } MB. Share a smaller file, or play it from the Sonos app.
 incoming-title = Play what you shared?

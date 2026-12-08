@@ -21,8 +21,18 @@ use crate::R;
 pub const MAX_TEXT: usize = 2000;
 /// The biggest file we take. It is held in memory while it plays, so it has to stay small enough for a phone.
 pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
-/// Addresses of the app's own content providers start like this (the package id).
+/// The package id: the authority of every content provider of ours is this, or this and a dot and more.
 const OWN_AUTHORITY: &str = "nl.itsrene.tune";
+
+/// True for an address of the app's own providers. The authority is read out of the address (a "user@" part is dropped) and
+/// compared whole, so a look-alike such as "nl.itsrene.tunes" is somebody else's.
+fn is_own(uri: &str) -> bool {
+    let rest = uri.get(10..).unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
+    let host = host.split(':').next().unwrap_or("");
+    host == OWN_AUTHORITY || host.strip_prefix(OWN_AUTHORITY).is_some_and(|more| more.starts_with('.'))
+}
 /// The longest name of a file we show and hand to the speaker.
 const MAX_NAME: usize = 80;
 
@@ -72,7 +82,7 @@ fn file(uri: &str, name: &str, mime: &str) -> R<Thing> {
         return Err(msg!("incoming-nothing").into());
     }
     // never a file of our own app's providers: nothing of ours is for sharing
-    if uri[10..].to_ascii_lowercase().starts_with(OWN_AUTHORITY) {
+    if is_own(uri) {
         return Err(msg!("incoming-nothing").into());
     }
     let mime = mime.trim().to_ascii_lowercase();
@@ -244,18 +254,34 @@ pub fn take_notice() -> Option<String> {
     inbox().take_notice()
 }
 
+/// The play could not even be started: the share waits again.
+pub fn give_back(thing: Thing) {
+    inbox().give_back(thing);
+}
+
 pub fn answer(tap: Option<Tap>, busy: bool) -> Answer {
     inbox().answer(tap, busy)
 }
 
-/// Play what was shared, and keep it waiting when that fails, so a read that failed or a network blip doesn't lose it.
-/// The inbox is not locked while this runs.
-pub fn play_or_keep(sp: &dyn Speaker, host: &dyn MediaHost, web_checks: &dyn Web, files: Option<&dyn Files>, thing: Thing) -> R<Played> {
-    let played = play(sp, host, web_checks, files, &thing);
-    if played.is_err() {
-        inbox().give_back(thing);
+/// Play what was shared. A failure that another try can pass on (the speaker can't be reached or is busy) keeps the share waiting;
+/// a final one (a web page, too big, gone, unreadable) forgets it, so the question does not come back and the error stays.
+pub fn play_or_keep(sp: &dyn Speaker, host: &dyn MediaHost, web_checks: &dyn Web, files: Option<&dyn Files>, thing: Thing, release: &mut dyn FnMut()) -> R<Played> {
+    // the inbox is locked only after the play is over, never during it
+    let played = play(sp, host, web_checks, files, &thing, release);
+    keep_if_retry(&mut inbox(), thing, played)
+}
+
+/// Give the share back to the inbox when the failure can pass on another try; pass the answer on as an error for the window to say.
+fn keep_if_retry(inbox: &mut Inbox, thing: Thing, played: Result<Played, Refused>) -> R<Played> {
+    match played {
+        Ok(played) => Ok(played),
+        Err(refused) => {
+            if refused.retry {
+                inbox.give_back(thing);
+            }
+            Err(Box::new(refused))
+        }
     }
-    played
 }
 
 /// The phone's side of a shared file: it opens the address it gave us.
@@ -282,9 +308,9 @@ pub fn files() -> Option<Arc<dyn Files>> {
     FILES.get().cloned()
 }
 
-/// Read a shared file into memory, up to `max` bytes. The size comes from the open file: a file over the limit is refused
-/// before a byte is read, and memory is set aside once, for exactly the size, so nothing grows while reading.
-pub fn read_file(files: &dyn Files, uri: &str, max: u64) -> R<Vec<u8>> {
+/// Open a shared file and check its size, without reading a byte. The size comes from the open file: a file over `max`, one with no
+/// size and an empty one are refused here, so this is where a share that can't work fails while what plays now is still untouched.
+fn open_checked(files: &dyn Files, uri: &str, max: u64) -> R<(Box<dyn Read + Send>, u64)> {
     let Opened { reader, size } = files.open(uri).ok_or_else(|| msg!("incoming-file-gone"))?;
     let size = size.ok_or_else(|| msg!("incoming-file-gone"))?;
     if size > max {
@@ -294,13 +320,24 @@ pub fn read_file(files: &dyn Files, uri: &str, max: u64) -> R<Vec<u8>> {
     if size == 0 {
         return Err(msg!("incoming-file-gone").into());
     }
+    Ok((reader, size))
+}
+
+/// Read what `open_checked` opened: memory is set aside once, for exactly the size, so nothing grows while reading.
+fn read_opened(reader: Box<dyn Read + Send>, size: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(size as usize);
     // one byte more than the size tells a file that grew while we read it
-    reader.take(size + 1).read_to_end(&mut bytes).map_err(|_| msg!("incoming-file-gone"))?;
+    reader.take(size + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != size {
-        return Err(msg!("incoming-file-gone").into());
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
     Ok(bytes)
+}
+
+/// Read a shared file into memory, up to `max` bytes.
+pub fn read_file(files: &dyn Files, uri: &str, max: u64) -> R<Vec<u8>> {
+    let (reader, size) = open_checked(files, uri, max)?;
+    read_opened(reader, size).map_err(|_| msg!("incoming-file-gone").into())
 }
 
 /// What started to play.
@@ -311,20 +348,50 @@ pub enum Played {
     Link { title: String },
 }
 
+/// Why a share was not played, and whether trying again can help. The flag is set by where it failed, never by the words of
+/// the message: a link or a file that can't be used (a web page, too big, gone, unreadable) is final, a speaker that
+/// can't be reached or won't take it (the network, a busy speaker) can pass on another try.
+#[derive(Debug)]
+pub struct Refused {
+    pub error: Box<dyn std::error::Error + Send + Sync>,
+    pub retry: bool,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+fn final_(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Refused {
+    Refused { error: e.into(), retry: false }
+}
+
+fn retry(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Refused {
+    Refused { error: e.into(), retry: true }
+}
+
 /// The person picked a room and said yes: play it there. A link gets the checks of a link typed in the window
-/// (a web page is refused, and says what can be played); a file is read, served from here, and started.
-pub fn play(sp: &dyn Speaker, host: &dyn MediaHost, web_checks: &dyn Web, files: Option<&dyn Files>, thing: &Thing) -> R<Played> {
+/// (a web page is refused, and says what can be played); a file is opened and its size checked, then `release` is
+/// called (let go of the file that plays now, so memory never holds two), then the file is read, served from here and started.
+/// Every check that can fail cheaply comes before `release`, so a share that can't work leaves what plays alone.
+pub fn play(sp: &dyn Speaker, host: &dyn MediaHost, web_checks: &dyn Web, files: Option<&dyn Files>, thing: &Thing, release: &mut dyn FnMut()) -> Result<Played, Refused> {
     match thing {
         Thing::Link { text, .. } => {
-            let ready = web::prepare(web_checks, text)?;
-            web::start(sp, &ready)?;
+            let ready = web::prepare(web_checks, text).map_err(final_)?;
+            web::start(sp, &ready).map_err(retry)?;
             Ok(Played::Link { title: ready.title })
         }
         Thing::File { uri, name } => {
-            let bytes = read_file(files.ok_or_else(|| msg!("incoming-file-gone"))?, uri, MAX_FILE_BYTES)?;
-            let served = host.serve_bytes(name, bytes, &sp.player().address)?;
+            let files = files.ok_or_else(|| final_(msg!("incoming-file-gone")))?;
+            let (reader, size) = open_checked(files, uri, MAX_FILE_BYTES).map_err(final_)?;
+            release();
+            let bytes = read_opened(reader, size).map_err(|_| final_(msg!("incoming-read-failed")))?;
+            let served = host.serve_bytes(name, bytes, &sp.player().address).map_err(retry)?;
             let title = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem).to_string();
-            sp.play_url(served.url(), &title)?;
+            sp.play_url(served.url(), &title).map_err(retry)?;
             Ok(Played::File { served, title })
         }
     }
@@ -333,6 +400,7 @@ pub fn play(sp: &dyn Speaker, host: &dyn MediaHost, web_checks: &dyn Web, files:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
     use crate::app::fakes::{FakeHost, FakeSpeaker, FakeWeb};
     use crate::app::ports::Probe;
 
@@ -514,26 +582,128 @@ mod tests {
         assert_eq!(inbox.pending().unwrap().label(), "New.mp3");
     }
 
+    /// Plays `thing` in a speaker that fails the way `fail` says, through the same keep-or-forget step the window uses.
+    fn tried(thing: &Thing, files: Option<&dyn Files>, web: &FakeWeb, host: &FakeHost, sp: &FakeSpeaker) -> (Inbox, bool) {
+        let mut inbox = Inbox::default();
+        let played = play(sp, host, web, files, thing, &mut || {});
+        let failed = played.is_err();
+        let _ = keep_if_retry(&mut inbox, thing.clone(), played);
+        (inbox, failed)
+    }
+
     #[test]
-    fn a_play_that_fails_keeps_the_share_and_one_that_works_does_not() {
-        // the only test that uses the shared inbox
-        let thing = text_of("http://s.example:8000/jazz");
+    fn a_failure_that_another_try_can_pass_on_keeps_the_share() {
+        let jazz = Probe { content_type: Some("audio/mpeg".into()), station: None };
+        let web = FakeWeb::default().probing("http://s.example:8000/jazz", jazz);
+        // the speaker takes the link badly (busy, or the network dropped): the question comes back
         let sp = FakeSpeaker::new();
-        let web = FakeWeb::default();
-        assert!(play_or_keep(&sp, &FakeHost::default(), &web, None, thing.clone()).is_err());
-        assert_eq!(pending(), Some(thing.clone()), "the failed play kept it");
-        drop_pending();
-        let web = FakeWeb::default().probing("http://s.example:8000/jazz", Probe { content_type: Some("audio/mpeg".into()), station: None });
-        assert!(play_or_keep(&sp, &FakeHost::default(), &web, None, thing).is_ok());
-        assert_eq!(pending(), None);
+        sp.fail_next_plays(1);
+        let link = text_of("http://s.example:8000/jazz");
+        let (inbox, failed) = tried(&link, None, &web, &FakeHost::default(), &sp);
+        assert!(failed && inbox.pending() == Some(link), "a link the speaker refused is kept");
+        // our own server can't start, or the speaker won't take the file: also kept
+        let file = accept("file", URI, "a.mp3", "").unwrap();
+        let (inbox, failed) = tried(&file, Some(&Phone(Some(vec![1; 8]))), &FakeWeb::default(), &FakeHost { fail: true, ..FakeHost::default() }, &FakeSpeaker::new());
+        assert!(failed && inbox.pending() == Some(file), "a file we could not serve is kept");
+    }
+
+    #[test]
+    fn a_failure_that_cannot_pass_does_not_bring_the_question_back() {
+        let sp = FakeSpeaker::new();
+        let host = FakeHost::default();
+        // a link that is a web page
+        let page = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html".into()), station: None });
+        let link = text_of("https://s.example/listen");
+        let (inbox, failed) = tried(&link, None, &page, &host, &sp);
+        assert!(failed && inbox.pending().is_none(), "a page is forgotten, the error is what stays");
+        // a file that is too big, that is gone, that is empty, and one that cannot be reached at all
+        let file = accept("file", URI, "a.mp3", "").unwrap();
+        for files in [Some(&Claim(Some(MAX_FILE_BYTES + 1)) as &dyn Files), Some(&Phone(None)), Some(&Phone(Some(Vec::new()))), Some(&Claim(None)), None] {
+            let (inbox, failed) = tried(&file, files, &FakeWeb::default(), &host, &sp);
+            assert!(failed && inbox.pending().is_none());
+        }
+        // the answer says what to do: it is the message of the failure, not a retry loop
+        let shown = play(&sp, &host, &FakeWeb::default(), Some(&Claim(Some(MAX_FILE_BYTES + 1))), &file, &mut || {}).err().unwrap();
+        assert!(!shown.retry && shown.to_string().contains("too big"), "{shown}");
+    }
+
+    #[test]
+    fn what_plays_now_is_let_go_only_after_every_cheap_check_and_before_the_read() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let released = Arc::new(AtomicBool::new(false));
+        // a reader that records whether the old file had been let go when the new one was read
+        struct Spy(Arc<AtomicBool>, std::io::Cursor<Vec<u8>>, Arc<AtomicBool>);
+        impl Read for Spy {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                self.2.store(self.0.load(Ordering::SeqCst), Ordering::SeqCst);
+                self.1.read(b)
+            }
+        }
+        struct Watch(Arc<AtomicBool>, Arc<AtomicBool>, Option<u64>, Vec<u8>);
+        impl Files for Watch {
+            fn open(&self, _uri: &str) -> Option<Opened> {
+                Some(Opened { size: self.2, reader: Box::new(Spy(self.0.clone(), std::io::Cursor::new(self.3.clone()), self.1.clone())) })
+            }
+        }
+        let file = accept("file", URI, "a.mp3", "").unwrap();
+        let (sp, host) = (FakeSpeaker::new(), FakeHost::default());
+        // too big, no size, gone: nothing is released
+        for size in [Some(MAX_FILE_BYTES + 1), None, Some(0)] {
+            let calls = std::cell::Cell::new(0);
+            let seen = Arc::new(AtomicBool::new(false));
+            let files = Watch(released.clone(), seen, size, vec![1; 4]);
+            assert!(play(&sp, &host, &FakeWeb::default(), Some(&files), &file, &mut || calls.set(calls.get() + 1)).is_err());
+            assert_eq!(calls.get(), 0, "{size:?}: a share that can't work leaves what plays alone");
+        }
+        // a web page: nothing is released either
+        let page = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html".into()), station: None });
+        let calls = std::cell::Cell::new(0);
+        assert!(play(&sp, &host, &page, None, &text_of("https://s.example/listen"), &mut || calls.set(calls.get() + 1)).is_err());
+        assert_eq!(calls.get(), 0);
+        // a file that is fine: released once, and before the read starts
+        let seen = Arc::new(AtomicBool::new(false));
+        let files = Watch(released.clone(), seen.clone(), Some(4), vec![1; 4]);
+        let calls = std::cell::Cell::new(0);
+        let r = released.clone();
+        assert!(play(&sp, &host, &FakeWeb::default(), Some(&files), &file, &mut || {
+            calls.set(calls.get() + 1);
+            r.store(true, Ordering::SeqCst);
+        })
+        .is_ok());
+        assert_eq!(calls.get(), 1);
+        assert!(seen.load(Ordering::SeqCst), "the old file was let go before the new one was read");
+    }
+
+    #[test]
+    fn a_read_that_fails_after_the_release_says_so_and_is_final() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        struct Files1;
+        impl Files for Files1 {
+            fn open(&self, _uri: &str) -> Option<Opened> {
+                Some(Opened { size: Some(4), reader: Box::new(Broken) })
+            }
+        }
+        let file = accept("file", URI, "a.mp3", "").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let e = play(&FakeSpeaker::new(), &FakeHost::default(), &FakeWeb::default(), Some(&Files1), &file, &mut || calls.set(calls.get() + 1)).err().unwrap();
+        assert_eq!(calls.get(), 1);
+        assert!(!e.retry && e.to_string().contains("stop"), "{e}");
     }
 
     #[test]
     fn a_file_of_the_apps_own_providers_is_refused() {
-        for own in ["content://nl.itsrene.tune.debug.files/x", "content://nl.itsrene.tune/x", "content://NL.ITSRENE.TUNE.files/x"] {
+        for own in ["content://nl.itsrene.tune.debug.files/x", "content://nl.itsrene.tune/x", "content://NL.ITSRENE.TUNE.files/x", "content://someone@nl.itsrene.tune.files/x", "content://nl.itsrene.tune:80/x", "content://nl.itsrene.tune?x=1"] {
             assert!(accept("file", own, "a.mp3", "audio/mpeg").is_err(), "{own}");
         }
-        assert!(accept("file", "content://nl.itsrene.other/x", "a.mp3", "audio/mpeg").is_ok());
+        // somebody else's: a look-alike, or our name only in the path or after another authority
+        for other in ["content://nl.itsrene.other/x", "content://nl.itsrene.tunes/x", "content://media.example/nl.itsrene.tune/x", "content://nl.itsrene.tune@media.example/x"] {
+            assert!(accept("file", other, "a.mp3", "audio/mpeg").is_ok(), "{other}");
+        }
     }
 
     #[test]
@@ -575,7 +745,7 @@ mod tests {
     fn a_confirmed_file_is_read_served_and_played() {
         let (sp, host) = (FakeSpeaker::new(), FakeHost::default());
         let thing = accept("file", URI, "Song One.mp3", "audio/mpeg").unwrap();
-        let Played::File { served, title } = play(&sp, &host, &FakeWeb::default(), Some(&Phone(Some(b"ID3data".to_vec()))), &thing).unwrap() else { panic!("a file") };
+        let Played::File { served, title } = play(&sp, &host, &FakeWeb::default(), Some(&Phone(Some(b"ID3data".to_vec()))), &thing, &mut || {}).ok().unwrap() else { panic!("a file") };
         assert_eq!(title, "Song One");
         assert_eq!(sp.media().unwrap().uri, served.url());
         assert!(!served.url().contains("content") && !served.url().contains("media.example"), "the phone's address is not in ours: {}", served.url());
@@ -588,7 +758,7 @@ mod tests {
         for (files, word) in [(Some(Phone(None)), "again"), (Some(Phone(Some(Vec::new()))), "again"), (None, "again")] {
             let sp = FakeSpeaker::new();
             let before = snapshot(&sp);
-            let e = play(&sp, &FakeHost::default(), &FakeWeb::default(), files.as_ref().map(|f| f as &dyn Files), &thing).err().expect("must fail").to_string();
+            let e = play(&sp, &FakeHost::default(), &FakeWeb::default(), files.as_ref().map(|f| f as &dyn Files), &thing, &mut || {}).err().expect("must fail").to_string();
             assert!(e.contains(word), "{e}");
             assert_eq!(snapshot(&sp), before, "nothing was started");
         }
@@ -600,7 +770,7 @@ mod tests {
     #[test]
     fn a_confirmed_link_gets_the_checks_and_plays_as_radio() {
         let (sp, web) = (FakeSpeaker::new(), FakeWeb::default().probing("http://s.example:8000/jazz", Probe { content_type: Some("audio/mpeg".into()), station: Some("Jazz FM".into()) }));
-        let Played::Link { title } = play(&sp, &FakeHost::default(), &web, None, &text_of("Jazz http://s.example:8000/jazz")).unwrap() else { panic!("a link") };
+        let Played::Link { title } = play(&sp, &FakeHost::default(), &web, None, &text_of("Jazz http://s.example:8000/jazz"), &mut || {}).ok().unwrap() else { panic!("a link") };
         assert_eq!(title, "Jazz FM");
         assert_eq!(sp.media().unwrap().uri, "x-rincon-mp3radio://s.example:8000/jazz");
     }
@@ -610,7 +780,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         let before = snapshot(&sp);
         let web = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html; charset=utf-8".into()), station: None });
-        let e = play(&sp, &FakeHost::default(), &web, None, &text_of("https://s.example/listen")).err().expect("a page").to_string();
+        let e = play(&sp, &FakeHost::default(), &web, None, &text_of("https://s.example/listen"), &mut || {}).err().expect("a page").to_string();
         assert!(e.contains("web page") && e.contains(".mp3"), "{e}");
         assert_eq!(snapshot(&sp), before);
     }
