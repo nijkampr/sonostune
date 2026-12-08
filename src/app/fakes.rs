@@ -59,6 +59,8 @@ pub struct FakeSpeaker {
     volume_at_join: Mutex<Vec<(String, i64)>>,
     /// Stopping answers yes and does nothing.
     ignore_stop: AtomicBool,
+    /// The next volume set on this room applies and then fails (or panics).
+    break_volume: Mutex<Option<(String, bool)>>,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -220,6 +222,7 @@ impl FakeSpeaker {
             volume_history: Mutex::new(Vec::new()),
             volume_at_join: Mutex::new(Vec::new()),
             ignore_stop: AtomicBool::new(false),
+            break_volume: Mutex::new(None),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -478,6 +481,10 @@ impl FakeSpeaker {
     /// How loud this room was each time it joined another.
     pub fn volume_at_join(&self, uuid: &str) -> Vec<i64> {
         self.volume_at_join.lock().unwrap().iter().filter(|(u, _)| u == uuid).map(|(_, v)| *v).collect()
+    }
+    /// The next volume set on this room applies, and then fails, or panics when `panic`.
+    pub fn break_volume_once(&self, uuid: &str, panic: bool) {
+        *self.break_volume.lock().unwrap() = Some((uuid.into(), panic));
     }
     /// Stopping says yes and does nothing.
     pub fn ignore_stop(&self, on: bool) {
@@ -929,6 +936,11 @@ impl Speaker for FakeSpeaker {
             self.writes.lock().unwrap().push((Setting::Volume, Value::Level(volume)));
         }
         self.put_volume(&room.uuid, volume);
+        let broken = { let mut b = self.break_volume.lock().unwrap(); if b.as_ref().is_some_and(|(u, _)| *u == room.uuid) { b.take() } else { None } };
+        if let Some((_, panic)) = broken {
+            assert!(!panic, "the fake speaker was told to panic");
+            return Err("SetVolume failed after it applied (HTTP 500)".into());
+        }
         Ok(())
     }
     fn group_volume(&self, lead: &Player) -> R<i64> {

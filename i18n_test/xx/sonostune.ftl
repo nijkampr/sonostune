@@ -1157,7 +1157,7 @@ move-target-grouped = xx: { $other } plays together with other rooms, so the mus
 move-target-busy = xx: { $other } is playing something already, and moving the music there would stop it. Nothing was changed. Stop it first, then try again.
 # { $why } is the reason from the speaker.
 move-failed-back = xx: Couldn't move the music to { $other } ({ $why }). Both rooms are as they were.
-move-failed-stuck = xx: Couldn't move the music to { $other } ({ $why }), and couldn't put the rooms back as they were. Check the Sonos app: look at { $other } first, to see whether it is still grouped with { $room } and how loud it is, then at { $room }.
+move-failed-stuck = xx: Couldn't move the music to { $other } ({ $why }), and couldn't put the rooms back as they were. Check the Sonos app: look at { $other } first, to see whether it is still grouped with { $room } and how loud it is, then at { $room }. If { $other } is still in the group, it is turned down on purpose, so it can't play loud.
 # { $why } is the reason from the speaker.
 move-unknown = xx: Asked { $room } to move the music to { $other }, but the speakers didn't say whether it worked ({ $why }). Nothing was put back, so we don't make it worse. Check the Sonos app: look at { $other } first, to see whether it plays the music, then at { $room }.
 move-layout-odd = xx: the speakers report a group we didn't expect

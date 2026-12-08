@@ -507,7 +507,7 @@ sonostune unpin Kitchen       back to its place among the others
 
 ## Moving the music to another room
 
-`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. If Kitchen is louder than this room, it is turned down first, so it never joins loud. Once Kitchen has the music, it is set to this room's volume (a room that was in the group already keeps its own). This room keeps its volume, goes quiet and plays on its own. In the window, **move music...** next to **join...** lists the other rooms.
+`sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. If Kitchen is louder than this room, it is turned down first, so it never joins loud. A Kitchen that can't be turned down is refused with nothing changed. If a move fails, Kitchen gets its old volume back once it is out of the group again. If it can't leave, it stays turned down and we say so. Once Kitchen has the music, it is set to this room's volume (a room that was in the group already keeps its own). This room keeps its volume, goes quiet and plays on its own. In the window, **move music...** next to **join...** lists the other rooms.
 
 ```
 sonostune --room "Living Room" move Kitchen
