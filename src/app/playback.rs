@@ -49,6 +49,40 @@ pub type Open<'a> = &'a dyn Fn(Player) -> Box<dyn Speaker>;
 /// How the addresses of our own file server start, as this speaker sees them.
 pub type Ours<'a> = &'a dyn Fn(&dyn Speaker) -> Option<String>;
 
+/// How long a look at the rooms on the network is kept. A reader that comes back every two seconds would otherwise search the
+/// whole network each time its own speaker can't tell where the leader is.
+pub const ROOMS_KEPT: Duration = Duration::from_secs(30);
+
+/// The rooms on the network, looked up at most once per `ROOMS_KEPT`. An empty answer is kept too: that is the back-off.
+pub struct RoomsCache {
+    kept: std::sync::Mutex<Option<(std::time::Instant, Vec<Player>)>>,
+}
+
+impl RoomsCache {
+    pub fn new() -> RoomsCache {
+        RoomsCache { kept: std::sync::Mutex::new(None) }
+    }
+
+    /// The kept rooms, or `find`'s answer when there are none or they are older than `ROOMS_KEPT` at `now`.
+    pub fn get(&self, now: std::time::Instant, find: impl FnOnce() -> Vec<Player>) -> Vec<Player> {
+        let Ok(mut kept) = self.kept.lock() else { return find() };
+        match &*kept {
+            Some((at, rooms)) if now.saturating_duration_since(*at) < ROOMS_KEPT => rooms.clone(),
+            _ => {
+                let rooms = find();
+                *kept = Some((now, rooms.clone()));
+                rooms
+            }
+        }
+    }
+}
+
+impl Default for RoomsCache {
+    fn default() -> Self {
+        RoomsCache::new()
+    }
+}
+
 /// The speaker of the room that `sp` plays together with, when what `sp` shows
 /// says it follows one. The room is looked up in the layout `sp` reports, then
 /// in `rooms`. None when it isn't following, or the room can't be found.
@@ -217,6 +251,25 @@ mod tests {
         let sp = FakeSpeaker::new();
         sp.set_now(playing(source));
         sp
+    }
+
+    #[test]
+    fn the_rooms_are_looked_up_once_in_a_while() {
+        let cache = RoomsCache::new();
+        let calls = std::cell::Cell::new(0);
+        let find = || {
+            calls.set(calls.get() + 1);
+            Vec::new()
+        };
+        let t0 = std::time::Instant::now();
+        cache.get(t0, find);
+        cache.get(t0 + Duration::from_secs(2), find);
+        cache.get(t0 + ROOMS_KEPT - Duration::from_millis(1), find);
+        assert_eq!(calls.get(), 1, "an empty answer is kept too: that is the back-off");
+        cache.get(t0 + ROOMS_KEPT, find);
+        assert_eq!(calls.get(), 2, "looked up again once it is old");
+        cache.get(t0 + ROOMS_KEPT + Duration::from_secs(1), find);
+        assert_eq!(calls.get(), 2);
     }
 
     #[test]

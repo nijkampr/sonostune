@@ -329,7 +329,6 @@ impl Listener {
     pub fn start(bind: IpAddr, from: IpAddr) -> R<Listener> {
         crate::adapters::demo::refuse()?;
         let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = e.to_string()))?;
-        socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
         let path = format!("/notify/{}", secret()?);
         let sids: SharedSids = Arc::default();
@@ -341,9 +340,13 @@ impl Listener {
         let sinks = Sinks { notice: tx, body: body_tx };
         let quit = stop.clone();
         let thread = thread::spawn(move || {
+            // a blocking accept: `stop` wakes it with a knock, so an idle listener sleeps
             while !quit.load(Ordering::SeqCst) {
                 match socket.accept() {
                     Ok((conn, peer)) => {
+                        if quit.load(Ordering::SeqCst) {
+                            break;
+                        }
                         if !same_ip(peer.ip(), from) || shared.busy.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                             continue; // dropped: closed without a word
                         }
@@ -357,7 +360,7 @@ impl Listener {
                             s.busy.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
-                    Err(_) => thread::sleep(Duration::from_millis(20)),
+                    Err(_) => thread::sleep(Duration::from_millis(200)), // a real failure (out of handles): don't spin
                 }
             }
         });
@@ -400,6 +403,8 @@ impl Listener {
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
+            // wake the accept; it is bound to `ip` only, so that's where we knock
+            let _ = TcpStream::connect_timeout(&SocketAddr::new(self.ip, self.port), Duration::from_millis(300));
             let _ = t.join();
         }
     }
@@ -691,6 +696,15 @@ mod tests {
         let (mut l, at) = up();
         l.stop();
         assert!(TcpStream::connect_timeout(&at, Duration::from_millis(500)).is_err());
+    }
+
+    #[test]
+    fn stopping_is_quick_while_idle() {
+        let (mut l, _) = up();
+        thread::sleep(Duration::from_millis(100)); // the accept is waiting by now
+        let t = Instant::now();
+        l.stop();
+        assert!(t.elapsed() < Duration::from_millis(250), "stop took {:?}", t.elapsed());
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! reader, not here.
 
 use std::sync::Mutex;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
@@ -45,6 +45,7 @@ struct Kept {
 }
 
 pub struct History {
+    shown: super::shown::Part,
     kept: Option<Kept>,
     /// The matches for a query, until the query or the list changes: the newest ones to show, and how many match.
     matches: Option<(String, Vec<Entry>, usize)>,
@@ -64,20 +65,29 @@ impl History {
         let (note_tx, note_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let ctx = ctx.clone();
+        let (shown, gate) = super::shown::Part::new();
         thread::spawn(move || {
             // the settings folder, or in the demo a memory that is gone when the window closes
             let store = super::store();
             // what was last sent, so the same thing is not sent twice
             let mut sent: Option<Kept> = None;
+            // the file's size and time at the last read: the same again means the same songs, so it is not parsed again
+            let mut stamp: Option<u64> = None;
             loop {
-                let job = match job_rx.recv_timeout(EVERY) {
-                    Ok(job) => job,
+                // no timed read while the window is off the screen or this part is not drawn
+                let job = match super::shown::wait(&job_rx, &gate, EVERY) {
+                    Ok(Some(job)) => job,
                     // While it is off nothing is being added, so the file is not read again, unless the switch was
                     // moved from somewhere else.
-                    Err(RecvTimeoutError::Timeout) if sent.as_ref().is_some_and(|k| !k.enabled) && !store.history_enabled() => continue,
-                    Err(RecvTimeoutError::Timeout) => Job::Reload,
-                    Err(RecvTimeoutError::Disconnected) => break,
+                    Ok(None) if sent.as_ref().is_some_and(|k| !k.enabled) && !store.history_enabled() => continue,
+                    Ok(None) => Job::Reload,
+                    Err(()) => break,
                 };
+                let version = store.history_version();
+                if matches!(job, Job::Reload) && version.is_some() && version == stamp && sent.as_ref().is_some_and(|k| k.enabled == store.history_enabled()) {
+                    continue;
+                }
+                stamp = version;
                 let done = match job {
                     Job::Reload => Ok(String::new()),
                     Job::On(on) => hist::switch(&*store, on),
@@ -107,11 +117,14 @@ impl History {
         });
         // read once at the start
         let _ = job_tx.send(Job::Reload);
-        History { kept: None, matches: None, query: String::new(), asking: false, kept_rx, note_rx, job_tx, ended: false }
+        History { shown, kept: None, matches: None, query: String::new(), asking: false, kept_rx, note_rx, job_tx, ended: false }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
+        if self.shown.frame() {
+            let _ = self.job_tx.send(Job::Reload);
+        }
         let (reads, gone) = super::take_all(&self.kept_rx);
         // the last answer is the newest
         if let Some(k) = reads.into_iter().last() {
@@ -126,6 +139,7 @@ impl History {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.shown.drawn();
         section(ui, &msg!("window-history"), None);
         let Some(kept) = &self.kept else {
             ui.label(mono(msg!("window-history-reading")));

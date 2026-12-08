@@ -6,7 +6,7 @@
 //! said about an alarm comes from `domain::alarm`; this file only draws.
 
 use crate::app::ports::Device;
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -38,9 +38,12 @@ enum Job {
     Remove(String),
     /// The favourite to play, by its place in the list that was shown and the title shown there, or the chime.
     Add(TimeOfDay, Recurrence, Option<(usize, String)>),
+    /// The part is on the screen again: read now.
+    Look,
 }
 
 pub struct Alarms {
+    shown: super::shown::Part,
     listing: Option<Listing>,
     /// Why the last read failed, while it keeps failing.
     problem: Option<String>,
@@ -67,6 +70,7 @@ impl Alarms {
         let (msg_tx, msg_rx) = channel();
         let (fav_tx, fav_rx) = channel();
         let ctx = ctx.clone();
+        let (shown, gate) = super::shown::Part::new();
         thread::spawn(move || {
             let me = sp.player().clone();
             let mut job: Option<Job> = None;
@@ -78,14 +82,18 @@ impl Alarms {
                         Job::Add(_, _, Some(_)) => read_favourites(&*sp, &mut entries, &fav_tx),
                         _ => Ok(()),
                     };
+                    let look = matches!(j, Job::Look);
                     let said = match j {
                         _ if fresh.is_err() => Err(fresh.unwrap_err()),
+                        Job::Look => Ok(String::new()),
                         Job::Set(id, on) => alarms::set_enabled(&*sp, &id, on),
                         Job::Remove(id) => alarms::remove(&*sp, &id),
                         Job::Add(time, days, None) => alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, None),
                         Job::Add(time, days, Some((index, title))) => alarms::program_at(&entries, index, &title).and_then(|p| alarms::add_under(&*sp, &*super::store(), &me, time, &days, DEFAULT_VOLUME, Some(&p))),
                     };
-                    let _ = msg_tx.send(said.map_err(|e| e.to_string()));
+                    if !look {
+                        let _ = msg_tx.send(said.map_err(|e| e.to_string()));
+                    }
                 }
                 // read again every round, so a favourite added or removed in the Sonos app shows up; the
                 // speaker's descriptions stay here, the window gets the titles
@@ -94,18 +102,21 @@ impl Alarms {
                     break;
                 }
                 ctx.request_repaint();
-                match job_rx.recv_timeout(EVERY) {
-                    Ok(j) => job = Some(j),
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => break,
+                // no timed read while the window is off the screen or this part is not drawn
+                match super::shown::wait(&job_rx, &gate, EVERY) {
+                    Ok(j) => job = j,
+                    Err(()) => break,
                 }
             }
         });
-        Alarms { listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, confirm: None }
+        Alarms { shown, listing: None, problem: None, list_rx, job_tx, msg_rx, fav_rx, favourites: Vec::new(), music: 0, time: String::new(), days: 0, confirm: None }
     }
 
     /// Take what the worker found. Returns what a change said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
+        if self.shown.frame() {
+            let _ = self.job_tx.send(Job::Look);
+        }
         for r in self.list_rx.try_iter() {
             match r {
                 Ok(l) => {
@@ -134,6 +145,7 @@ impl Alarms {
 
     /// Draws the section. Returns a sentence for the status line when what was typed can't be used.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
+        self.shown.drawn();
         section(ui, &msg!("window-section-alarms"), None);
         if let Some(p) = &self.problem {
             ui.label(mono_sized(msg!("window-alarms-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
