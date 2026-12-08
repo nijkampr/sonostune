@@ -122,28 +122,55 @@ player_pid=$(adb shell pidof "$PKG:player" | tr -d '\r')
 echo "window process $main_pid, service process $player_pid"
 # Leave the way a person closes an app: Home, open the recent apps, swipe the app's card away. (Home alone only
 # stops the window. "Don't keep activities" and Back did not destroy it on this emulator image.)
-adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
-sleep 3
-adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent apps"
-sleep 3
-adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
+# A flick sometimes misses the card (#116), so each attempt starts from Home again, opens the recent apps afresh,
+# flicks, and checks for the destroy before the next one. If no flick works, the last resort removes the app's task,
+# which is what a swipe does to it (see below). The result of each attempt goes to $OUT/swipe.txt.
 # the screen size, so the swipe fits any emulator: "Physical size: 1080x2400"
 size=$(adb shell wm size | tr -d '\r' | grep -o '[0-9]*x[0-9]*' | tail -n 1)
 width=${size%x*}
 height=${size#*x}
 [ -n "$width" ] && [ -n "$height" ] || fail "could not read the screen size"
 mid_x=$((width / 2))
-# The card of the most recent app sits in the middle; flick it up and off the screen. A few tries, since the
-# card needs a fast enough swipe.
-for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40"; do
-  set -- $flick
-  adb shell input swipe "$mid_x" "$1" "$mid_x" "$2" "$3"
-  for _ in $(seq 1 5); do destroyed && break; sleep 1; done
-  destroyed && break
+# wait_destroyed <seconds>: true as soon as the destroy shows in the log
+wait_destroyed() {
+  for _ in $(seq 1 "$1"); do destroyed && return 0; sleep 1; done
+  destroyed
+}
+# the app's task id, from the system's list of tasks ("Task{4f1c2 #57 type=standard A=10150:nl.itsrene.tune.debug ...")
+task_id() { adb shell dumpsys activity activities | tr -d '\r' | grep -o 'Task{[^}]*' | grep -F "$PKG" | grep -o '#[0-9]*' | head -n 1 | tr -d '#'; }
+: > "$OUT/swipe.txt"
+swiped=no
+# The card of the most recent app sits in the middle; flick it up and off the screen. Different speeds and
+# start points, since the card needs a fast enough swipe, and the recents screen is not always ready.
+attempt=0
+for round in 1 2 3; do
+  for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40" "$((height * 11 / 20)) $((height / 12)) 80"; do
+    attempt=$((attempt + 1))
+    set -- $flick
+    adb shell input keyevent KEYCODE_HOME
+    sleep 2
+    adb shell input keyevent KEYCODE_APP_SWITCH
+    sleep 3
+    [ "$attempt" -eq 1 ] && adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
+    adb shell input swipe "$mid_x" "$1" "$mid_x" "$2" "$3"
+    if wait_destroyed 6; then
+      echo "attempt $attempt (flick $1 to $2 in $3 ms): the window closed" | tee -a "$OUT/swipe.txt"
+      swiped=yes
+      break 2
+    fi
+    echo "attempt $attempt (flick $1 to $2 in $3 ms): the window is still there" | tee -a "$OUT/swipe.txt"
+    adb exec-out screencap -p > "$OUT/recents-after-$attempt.png" 2>/dev/null
+  done
 done
-if ! destroyed; then
-  echo "swiping the card did not close the window; on top now:"; top_activity
-  adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null
+if [ "$swiped" = no ]; then
+  # Swiping the card makes the system remove the app's task (the same call as "cmd activity remove-task"), which
+  # finishes its activities and destroys them. Do that by hand if no flick landed.
+  id=$(task_id)
+  echo "no flick worked; removing the app's task by hand (task '$id')" | tee -a "$OUT/swipe.txt"
+  if [ -n "$id" ]; then
+    adb shell cmd activity remove-task "$id" >> "$OUT/swipe.txt" 2>&1 || adb shell am task remove "$id" >> "$OUT/swipe.txt" 2>&1
+  fi
+  wait_destroyed 10 || { echo "on top now:"; top_activity; adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null; }
 fi
 destroyed || fail "the system did not close the window"
 echo "ok: the system closed the window"
