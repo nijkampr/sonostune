@@ -46,6 +46,7 @@ pub mod retry;
 pub mod recover;
 pub mod regroup;
 pub mod rulegroup;
+pub mod screen;
 pub mod rooms;
 pub mod share;
 pub mod sleep;

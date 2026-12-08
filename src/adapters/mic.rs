@@ -74,6 +74,15 @@ where
     )
 }
 
+/// Room for `secs` of samples (and a little over), so the audio callback never has to grow the buffer while it holds the lock.
+fn reserve_for(buf: &mut Vec<f32>, secs: f64, rate: u32) {
+    let want = ((secs.max(0.0) + 0.25) * f64::from(rate)) as usize;
+    buf.reserve(want.saturating_sub(buf.len()).min(MAX_RESERVE));
+}
+
+/// Never reserve more than this many samples up front (about 10 minutes at 48 kHz).
+const MAX_RESERVE: usize = 48_000 * 600;
+
 impl Microphone for CpalMic {
     fn name(&self) -> &str {
         &self.name
@@ -86,6 +95,7 @@ impl Microphone for CpalMic {
     fn capture(&mut self, secs: f64) -> Vec<f32> {
         if let Ok(mut g) = self.buf.lock() {
             g.clear();
+            reserve_for(&mut g, secs, self.rate);
         }
         sleep(Duration::from_secs_f64(secs));
         self.buf.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
@@ -94,11 +104,35 @@ impl Microphone for CpalMic {
     fn capture_or_stop(&mut self, secs: f64, cancel: &std::sync::atomic::AtomicBool) -> Vec<f32> {
         if let Ok(mut g) = self.buf.lock() {
             g.clear();
+            reserve_for(&mut g, secs, self.rate);
         }
         let end = std::time::Instant::now() + Duration::from_secs_f64(secs);
         while std::time::Instant::now() < end && !cancel.load(std::sync::atomic::Ordering::SeqCst) {
             sleep(Duration::from_millis(50).min(end.saturating_duration_since(std::time::Instant::now())));
         }
         self.buf.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_buffer_has_room_for_the_whole_capture() {
+        let mut b = Vec::new();
+        reserve_for(&mut b, 2.0, 48_000);
+        assert!(b.capacity() >= 96_000);
+        let at = b.as_ptr();
+        b.extend(std::iter::repeat_n(0.0, 96_000));
+        assert_eq!(b.as_ptr(), at, "filling it did not move it");
+    }
+
+    #[test]
+    fn a_silly_length_does_not_reserve_the_world() {
+        let mut b = Vec::new();
+        reserve_for(&mut b, 1.0e9, 48_000);
+        assert!(b.capacity() <= MAX_RESERVE * 2);
+        reserve_for(&mut b, -5.0, 48_000);
     }
 }
