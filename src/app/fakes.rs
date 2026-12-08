@@ -1082,6 +1082,10 @@ pub struct MemStore {
 }
 
 impl MemStore {
+    /// Does a loop in this process hold the room's lock? A look only: it never takes the lock, so it can't turn a starting loop away.
+    pub fn lock_held(&self, room: &str) -> bool {
+        self.locks.lock().unwrap().iter().any(|r| r == room)
+    }
     /// The note kept for a room, as text.
     pub fn note_text(&self, room: &str) -> Option<String> {
         self.notes.lock().unwrap().get(room).cloned()
