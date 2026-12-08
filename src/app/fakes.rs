@@ -326,7 +326,7 @@ impl FakeSpeaker {
     }
     fn alarms_reachable(&self) -> R<()> {
         if self.cut_alarms.load(Ordering::SeqCst) {
-            return Err("can't reach 192.0.2.49: timed out".into());
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
         }
         Ok(())
     }
@@ -393,7 +393,7 @@ impl FakeSpeaker {
     fn buttons_work(&self) -> R<()> {
         self.check_upnp()?;
         if self.cut_buttons.load(Ordering::SeqCst) {
-            return Err("can't reach 192.0.2.49: timed out".into());
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
         }
         if self.fail_buttons.load(Ordering::SeqCst) {
             return Err(Box::new(super::ports::SaidNo("The speaker said no to that button right now. Check the Sonos app, then try again.".into())));
@@ -504,7 +504,7 @@ impl Speaker for FakeSpeaker {
     }
     fn media(&self) -> R<Media> {
         if self.fail_media.load(Ordering::SeqCst) {
-            return Err("can't reach 192.0.2.49: timed out".into());
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
         }
         Ok(self.media.lock().unwrap().clone())
     }
@@ -1120,7 +1120,7 @@ impl MediaServer for FakeMediaServer {
     }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing> {
         if self.gone.load(Ordering::SeqCst) {
-            return Err(format!("can't reach {}: connection refused", self.server.address).into());
+            return Err(super::ports::Unreachable::boxed(&self.server.address, "connection refused"));
         }
         self.asked.lock().unwrap().push((id.into(), start, count));
         if self.missing.lock().unwrap().iter().any(|m| m == id) {

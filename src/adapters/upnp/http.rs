@@ -153,7 +153,7 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
     let started = Instant::now();
     let slow = || format!("{host} took too long to answer. Check it is on and on the same network, then try again.");
     let sa = (host, port).to_socket_addrs()?.next().ok_or_else(|| format!("can't find {host}"))?;
-    let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| format!("can't reach {host}: {e}"))?;
+    let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
     s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
     s.write_all(raw)?;
     let mut buf = Vec::new();

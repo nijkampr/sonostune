@@ -297,14 +297,14 @@ impl Session {
         if autopilot.is_none() {
             let (sp, say, ctx) = (sp.clone(), status_tx.clone(), ctx.clone());
             thread::spawn(move || {
-                use crate::app::recover::{is_stuck, Looked};
+                use crate::app::recover::Looked;
                 match crate::app::recover::recover(&*sp, &FileStore::open()) {
                     // a speaker that is not back is a problem, not news
                     Looked::Said(m) => {
-                        let _ = say.send(if is_stuck(&m) { Err(m) } else { Ok(m) });
+                        let _ = say.send(Ok(m));
                         ctx.request_repaint();
                     }
-                    Looked::LockFailed(m) => {
+                    Looked::Stuck(m) | Looked::LockFailed(m) => {
                         let _ = say.send(Err(m));
                         ctx.request_repaint();
                     }
@@ -1377,9 +1377,9 @@ fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<Stri
         Arc::new(FileStore::open()),
         Box::new(Channel::new(wake_rx, live.pace())),
         Arc::new(LocalWall::new()),
-        Box::new(move |m| {
+        Box::new(move |told| {
             // a speaker that is not back (a note from a killed loop that can't be dealt with yet) is a problem, not news
-            let _ = say.send(if crate::app::recover::is_stuck(&m) { Err(m) } else { Ok(m) });
+            let _ = say.send(told.into_result());
             ctx.request_repaint();
         }),
         after,

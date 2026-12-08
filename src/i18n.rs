@@ -1,0 +1,160 @@
+//! The words people read. Each language is one Fluent file (`i18n/<language>/sonostune.ftl`), English
+//! being the one every message must exist in. The files are embedded in the program, in debug builds too
+//! (the phone test build is one), so nothing is read from disk at run time.
+//!
+//! One language per process, chosen once at start: [init_from_env] reads `SONOSTUNE_LANGUAGE` (on
+//! Android the app passes the phone's language to [choose] instead). A language we have no file for
+//! stays English. Asking for a message is `msg!("message-id", name = value)`: the id and the names are
+//! checked when the program is built, against the English file.
+
+use std::sync::{Arc, OnceLock};
+
+use i18n_embed::fluent::{fluent_language_loader, FluentLanguageLoader};
+use i18n_embed::{I18nAssets, LanguageLoader};
+use rust_embed::RustEmbed;
+
+#[derive(RustEmbed)]
+#[folder = "i18n/"]
+struct Words;
+
+/// The environment variable that picks the language, for example `en`.
+pub const LANGUAGE_VAR: &str = "SONOSTUNE_LANGUAGE";
+
+static LOADER: OnceLock<Arc<FluentLanguageLoader>> = OnceLock::new();
+
+/// A loader for `language` over `assets`, with English behind it for anything missing. Fluent's invisible
+/// direction marks around each value are off: they would sit inside a command or a file name that a person
+/// copies, and a pasted `--room "Den"` would no longer match the room.
+fn build(assets: &dyn I18nAssets, language: &str) -> FluentLanguageLoader {
+    let loader = fluent_language_loader!();
+    // asking the loader for a language it has no file for would panic, so look first
+    let have = |l: &i18n_embed::unic_langid::LanguageIdentifier| !assets.get_files(&format!("{l}/{}.ftl", loader.domain())).is_empty();
+    let wanted = language.parse().ok().filter(have).unwrap_or_else(|| loader.fallback_language().clone());
+    // the files are part of the program, so they load
+    loader.load_languages(assets, &[wanted]).expect("the embedded language files load");
+    // only after loading: it has no effect on a loader that has no languages yet
+    loader.set_use_isolating(false);
+    loader
+}
+
+/// Choose the language for this whole run. Only the first choice counts, and it must come before the first
+/// message is made. Says which language is used: the one asked for, or English when there is no file for it.
+pub fn choose(language: &str) -> String {
+    let loader = LOADER.get_or_init(|| Arc::new(build(&Words, language)));
+    loader.current_language().to_string()
+}
+
+/// [choose] with the language from the environment, when it is set.
+pub fn init_from_env() {
+    if let Some(language) = std::env::var(LANGUAGE_VAR).ok().filter(|l| !l.trim().is_empty()) {
+        choose(language.trim());
+    }
+}
+
+/// The loader the messages are made with.
+pub fn loader() -> Arc<FluentLanguageLoader> {
+    #[cfg(test)]
+    if let Some(chosen) = tests::CHOSEN.with(|c| c.borrow().clone()) {
+        return chosen;
+    }
+    LOADER.get_or_init(|| Arc::new(build(&Words, "en"))).clone()
+}
+
+/// A message in the language of this run: `msg!("id")` or `msg!("id", room = name, count = 3)`.
+macro_rules! msg {
+    ($id:literal) => {
+        ::i18n_embed_fl::fl!($crate::i18n::loader(), $id)
+    };
+    ($id:literal, $($args:tt)*) => {
+        ::i18n_embed_fl::fl!($crate::i18n::loader(), $id, $($args)*)
+    };
+}
+pub(crate) use msg;
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use i18n_embed::AssetsMultiplexor;
+    use std::cell::RefCell;
+
+    /// A made-up language for the tests (`i18n_test/xx`). It is not part of the program.
+    #[derive(RustEmbed)]
+    #[folder = "i18n_test/"]
+    struct MadeUp;
+
+    thread_local! {
+        pub(super) static CHOSEN: RefCell<Option<Arc<FluentLanguageLoader>>> = const { RefCell::new(None) };
+    }
+
+    /// Put back English when the test ends, however it ends.
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CHOSEN.with(|c| *c.borrow_mut() = None);
+        }
+    }
+
+    /// Run `f` with the messages of this thread in `language`, built the way the program builds them. Other
+    /// tests keep English, because the choice is per thread.
+    pub fn in_language<T>(language: &str, f: impl FnOnce() -> T) -> T {
+        let assets = AssetsMultiplexor::new([Box::new(MadeUp) as Box<dyn I18nAssets + Send + Sync>, Box::new(Words)]);
+        let loader = Arc::new(build(&assets, language));
+        CHOSEN.with(|c| *c.borrow_mut() = Some(loader));
+        let _reset = Reset;
+        f()
+    }
+
+    fn ids(text: &str) -> Vec<String> {
+        text.lines().filter(|l| !l.starts_with([' ', '#', '\n']) && l.contains(" =")).map(|l| l.split(" =").next().unwrap().to_string()).collect()
+    }
+
+    fn english() -> String {
+        String::from_utf8(Words::get("en/sonostune.ftl").expect("the English file is embedded").data.to_vec()).unwrap()
+    }
+
+    #[test]
+    fn english_is_embedded_and_is_the_default() {
+        assert_eq!(msg!("recover-stuck"), "The speaker is not back yet.");
+        assert_eq!(loader().current_language().to_string(), "en");
+    }
+
+    #[test]
+    fn a_language_without_a_file_stays_english() {
+        let loader = build(&Words, "nl");
+        assert_eq!(loader.current_language().to_string(), "en");
+        // and a language that isn't even a language
+        assert_eq!(build(&Words, "not a language").current_language().to_string(), "en");
+    }
+
+    #[test]
+    fn values_come_out_whole_with_no_invisible_marks() {
+        let said = msg!("recover-forget-none", room = "Den");
+        assert_eq!(said, "There is no note for Den. Nothing to forget.");
+        assert!(!said.contains(['\u{2068}', '\u{2069}']));
+    }
+
+    #[test]
+    fn the_english_file_follows_the_writing_rules() {
+        let text = english();
+        for bad in ['\u{2014}', '\u{2013}', '\u{2068}', '\u{2069}'] {
+            assert!(!text.contains(bad), "{bad:?} in the English file");
+        }
+    }
+
+    #[test]
+    fn the_made_up_language_has_every_message_english_has() {
+        let made_up = String::from_utf8(MadeUp::get("xx/sonostune.ftl").unwrap().data.to_vec()).unwrap();
+        let (en, xx) = (ids(&english()), ids(&made_up));
+        assert!(en.len() > 20, "the id reader found {} messages", en.len());
+        assert_eq!(en, xx, "same messages, same order");
+    }
+
+    #[test]
+    fn a_made_up_language_is_used_for_one_thread_only() {
+        in_language("xx", || {
+            assert_eq!(msg!("recover-stuck"), "xx: The speaker is not back yet.");
+            assert_eq!(std::thread::spawn(|| msg!("recover-stuck")).join().unwrap(), "The speaker is not back yet.");
+        });
+        assert_eq!(msg!("recover-stuck"), "The speaker is not back yet.");
+    }
+}

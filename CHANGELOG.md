@@ -20,6 +20,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Behind the scenes
 
+- **Messages can now be translated.** The words of the "put the speaker back" messages live in one file (`i18n/en/sonostune.ftl`) that is built into the program, and the language is chosen once at start (`SONOSTUNE_LANGUAGE`, English when it is not set). Only English exists so far, and the other messages follow. Nothing you read changes. Whether the window shows "the speaker is not back yet" as a problem no longer depends on the words, so a translation can't hide it. Command names, flags and the `error.code` values in `--json` stay as they are; the `message` text follows the language.
 - **An Android test build exists.** It only opens the window on a phone for now, and is not an app you can use. Nothing changes on the computer.
 
 ## 0.3.0 (2026-12-08)

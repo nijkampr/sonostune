@@ -34,6 +34,10 @@ symphonia = { version = "0.6", features = ["mp3", "flac", "aac", "isomp4", "alac
 # checking web links (radio streams, playlists) before the speaker is given them; https works, with the ring crypto and the bundled web roots
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# the words people read: one Fluent file per language, embedded in the program (also in debug builds, which the phone test build is), see src/i18n.rs
+i18n-embed = { version = "0.16.0", default-features = false, features = ["fluent-system", "rust-embed"] }
+i18n-embed-fl = "0.10.1"
+rust-embed = { version = "8.14.0", features = ["debug-embed"] }
 
 # the computer's time zone and the console's colour support, read in the program itself; on unix, libc also picks the network connection a speaker search leaves by
 [target.'cfg(unix)'.dependencies]

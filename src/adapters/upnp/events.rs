@@ -193,7 +193,7 @@ impl Drop for UpnpSubscription {
 fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> R<String> {
     let until = Instant::now() + CALL_FOR;
     let left = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or("the speaker took too long to answer");
-    let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| format!("can't reach {host}: {e}"))?;
+    let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
     s.set_write_timeout(Some(left()?))?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHOST: {host}\r\n");
     for (k, v) in headers {
