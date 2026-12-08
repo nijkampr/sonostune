@@ -311,6 +311,33 @@ fn measuring_and_comparing_speak_the_language() {
 }
 
 #[test]
+fn the_blind_test_speaks_the_language() {
+    use crate::app::blind::{closing, parse, preflight, reveal, Outcome};
+    use crate::domain::blind::{Answer, Label, Round, Tally};
+    use crate::domain::{Change, Setting, Value};
+    in_language("xx", || {
+        let sp = FakeSpeaker::new().stopped();
+        let loud = Change::parse(Setting::Loudness, None).unwrap();
+        assert!(marked(&preflight(&sp.state(), "Den", &loud).unwrap_err().to_string()), "nothing playing");
+        for e in [parse(Setting::Volume, &[]), parse(Setting::Sub, &[]), parse(Setting::Sub, &["a".into(), "b".into()]), parse(Setting::Loudness, &["1".into()])] {
+            assert!(marked(&e.unwrap_err()));
+        }
+        let rounds = vec![
+            Round { a: Value::On(true), b: Value::On(false), answer: Answer::Prefer(Label::A) },
+            Round { a: Value::On(true), b: Value::On(false), answer: Answer::Prefer(Label::B) },
+            Round { a: Value::On(false), b: Value::On(true), answer: Answer::Same },
+        ];
+        let tally = Tally::of(&rounds, loud.first);
+        let out = Outcome { change: loud, was: Value::On(true), rounds, tally, winner: None, stopped: false, kept: false };
+        for line in reveal(&out) {
+            assert!(marked(&line), "{line}");
+        }
+        assert!(marked(&closing(&out)));
+        assert!(marked(&closing(&Outcome { kept: true, winner: Some(Value::On(false)), ..out })));
+    });
+}
+
+#[test]
 fn the_music_library_says_what_it_did_in_the_language() {
     use crate::app::fakes::{FakeMediaServer, FakeServers};
     use crate::app::library::{pick_server, prepare, servers, start, Started, Target};

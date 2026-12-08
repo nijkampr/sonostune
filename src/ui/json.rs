@@ -936,6 +936,80 @@ pub fn sleep(left: Option<Duration>) -> String {
     line(Sleep { active: left.is_some(), seconds_left: left.map(|d| d.as_secs()) })
 }
 
+// ------------------------------------------------------------------ blind
+
+/// A value as a script reads it: on or off is true or false, a level is its number.
+fn plain(v: Value) -> serde_json::Value {
+    match v {
+        Value::On(b) => serde_json::Value::Bool(b),
+        Value::Level(n) => n.into(),
+        other => serde_json::Value::String(other.shown()),
+    }
+}
+
+#[derive(Serialize)]
+struct BlindRound {
+    round: usize,
+    a: serde_json::Value,
+    b: serde_json::Value,
+    /// "a", "b" or "same"
+    answer: &'static str,
+    /// The value behind the answer; null for "same"
+    preferred: Option<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct BlindTally {
+    first: usize,
+    second: usize,
+    same: usize,
+}
+
+#[derive(Serialize)]
+struct Blind {
+    setting: &'static str,
+    first: serde_json::Value,
+    second: serde_json::Value,
+    was: serde_json::Value,
+    rounds: Vec<BlindRound>,
+    tally: BlindTally,
+    winner: Option<serde_json::Value>,
+    stopped: bool,
+    kept: bool,
+}
+
+/// `blind`: what every round was, the votes and whether the winner was kept. The values are named only here, at the end.
+pub fn blind(out: &crate::app::blind::Outcome) -> String {
+    use crate::domain::blind::{Answer, Label};
+    let rounds = out
+        .rounds
+        .iter()
+        .enumerate()
+        .map(|(i, r)| BlindRound {
+            round: i + 1,
+            a: plain(r.a),
+            b: plain(r.b),
+            answer: match r.answer {
+                Answer::Prefer(Label::A) => "a",
+                Answer::Prefer(Label::B) => "b",
+                Answer::Same => "same",
+            },
+            preferred: r.preferred().map(plain),
+        })
+        .collect();
+    line(Blind {
+        setting: out.change.setting.key(),
+        first: plain(out.change.first),
+        second: plain(out.change.second),
+        was: plain(out.was),
+        rounds,
+        tally: BlindTally { first: out.tally.first, second: out.tally.second, same: out.tally.same },
+        winner: out.winner.map(plain),
+        stopped: out.stopped,
+        kept: out.kept,
+    })
+}
+
 // ------------------------------------------------------------------ compare
 
 #[cfg(feature = "measure")]
