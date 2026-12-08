@@ -40,7 +40,7 @@ use crate::app::leader::Lead;
 use crate::app::live::Live;
 use crate::app::fast_volume::{key_request, presses_per_burst, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
 use crate::app::volume::{self, Levels};
-use crate::app::{control, grouping};
+use crate::app::{control, grouping, share};
 use crate::domain::now::clean_text;
 use crate::adapters::web::WebLinks;
 use crate::app::play::play_file;
@@ -69,6 +69,8 @@ enum Cmd {
     Set(Setting, Value, bool),
     Profile(String),
     Save(String),
+    /// A shared profile text, and the name to save it under if the person typed one.
+    Import(String, String),
     Undo,
     Play(PathBuf),
     /// A web link: a radio stream, an audio file on the internet, or a playlist holding one.
@@ -254,6 +256,11 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The text of the profile last shared, shown so it can be copied by hand too (a phone has no copy button).
+    shared_text: String,
+    /// Sharing: the pasted text and the name to save it under.
+    import_text: String,
+    import_name: String,
     /// The web link being typed in the footer.
     link: String,
     /// The rules for switching profiles by themselves, and the form for a new one.
@@ -587,6 +594,7 @@ impl Session {
                             settle.once_settled(VOLUME_WAIT, || control::apply_profile(&*sp, &store, &n))
                         }
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
+                        Cmd::Import(text, name) => share::import(Some(&*sp), &store, &text, Some(&name)),
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &store))
@@ -668,6 +676,9 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            shared_text: String::new(),
+            import_text: String::new(),
+            import_name: String::new(),
             link: String::new(),
             auto_file: FileStore::open().load_auto().unwrap_or_default(),
             auto_version: FileStore::open().auto_version(),
@@ -1763,6 +1774,43 @@ impl Session {
                 let name = self.new_name.trim().to_string();
                 self.new_name.clear();
                 self.send(Cmd::Save(name));
+            }
+        });
+        self.share(ui);
+    }
+
+    /// Share a profile as a text, and take one in. Importing only saves it: the person applies it with the buttons above.
+    fn share(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.label(mono(msg!("window-share-title")));
+        let mut shared = None;
+        ui.horizontal_wrapped(|ui| {
+            let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+            names.extend(self.saved.iter().cloned());
+            for name in names {
+                if toggle(ui, &name, false).on_hover_text(msg!("window-share-tip")).clicked() {
+                    shared = Some(name);
+                }
+            }
+        });
+        if let Some(name) = shared {
+            self.status = Some(Status::action(share::export(&FileStore::open(), &name).map(|text| {
+                ui.ctx().copy_text(text.clone());
+                self.shared_text = text;
+                msg!("window-share-copied", name = name.as_str())
+            }).map_err(|e| e.to_string())));
+        }
+        if !self.shared_text.is_empty() {
+            // read only: it shows the text to copy by hand, and a change by typing is thrown away
+            let mut shown = self.shared_text.clone();
+            ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.import_text).hint_text(msg!("window-share-paste-hint")).desired_width(phone::field_width(ui.available_width(), 90.0)));
+            ui.add(egui::TextEdit::singleline(&mut self.import_name).hint_text(msg!("window-share-name-hint")).desired_width(110.0));
+            if toggle(ui, &msg!("window-share-import"), false).clicked() && !self.import_text.trim().is_empty() {
+                let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
+                self.send(Cmd::Import(text, name));
             }
         });
     }

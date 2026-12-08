@@ -30,6 +30,7 @@ pub mod recover;
 pub mod regroup;
 pub mod rulegroup;
 pub mod rooms;
+pub mod share;
 pub mod sleep;
 pub mod tuning;
 pub mod upnp_off;
