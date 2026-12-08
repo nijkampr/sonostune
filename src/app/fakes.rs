@@ -78,6 +78,8 @@ pub struct FakeSpeaker {
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
     fail_next_reads: AtomicUsize,
+    /// The software version it says it has; None: it can't say.
+    software: Mutex<Option<String>>,
     fail_all_writes: AtomicBool,
     fail_writes_of: Mutex<Vec<Setting>>,
     queue: Mutex<Vec<QueueEntry>>,
@@ -255,6 +257,7 @@ impl FakeSpeaker {
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
             fail_next_reads: AtomicUsize::new(0),
+            software: Mutex::new(None),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
             queue: Mutex::new(Vec::new()),
@@ -574,6 +577,10 @@ impl FakeSpeaker {
         self.fail_writes_of.lock().unwrap().clear();
     }
     /// The next `n` reads of the whole state fail, then they work again.
+    /// Say this software version from now on (None: can't say), like a speaker that updated.
+    pub fn set_software(&self, software: Option<&str>) {
+        *self.software.lock().unwrap() = software.map(String::from);
+    }
     pub fn fail_next_reads(&self, n: usize) {
         self.fail_next_reads.store(n, Ordering::SeqCst);
     }
@@ -744,6 +751,9 @@ impl FakeSpeaker {
 }
 
 impl Speaker for FakeSpeaker {
+    fn software(&self) -> Option<String> {
+        self.software.lock().unwrap().clone()
+    }
     fn player(&self) -> &Player {
         &self.player
     }
@@ -1349,6 +1359,9 @@ pub struct MemStore {
     ceilings: Mutex<Vec<crate::domain::ceiling::Ceiling>>,
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
+    update_told: Mutex<BTreeMap<String, String>>,
+    /// Keeping the software version the person was told about fails while this is set (no settings folder).
+    pub fail_update_told_saves: AtomicBool,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
     /// Taking a room's lock fails while this is set.
@@ -1549,6 +1562,16 @@ impl Store for MemStore {
     }
     fn save_ceilings(&self, list: &[crate::domain::ceiling::Ceiling]) -> R<()> {
         *self.ceilings.lock().unwrap() = list.to_vec();
+        Ok(())
+    }
+    fn load_update_told(&self, room: &str) -> Option<String> {
+        self.update_told.lock().unwrap().get(room).cloned()
+    }
+    fn save_update_told(&self, room: &str, software: &str) -> R<()> {
+        if self.fail_update_told_saves.load(Ordering::SeqCst) {
+            return Err("can't save update_told".into());
+        }
+        self.update_told.lock().unwrap().insert(room.to_string(), software.to_string());
         Ok(())
     }
     fn history_enabled(&self) -> bool {
@@ -1867,6 +1890,7 @@ impl Drop for FakeServedList {
 /// room to code that opens speakers for itself and then looks at what happened.
 impl Speaker for Arc<FakeSpeaker> {
     fn player(&self) -> &Player { (**self).player() }
+    fn software(&self) -> Option<String> { (**self).software() }
     fn read(&self) -> R<State> { (**self).read() }
     fn write(&self, s: Setting, v: Value) -> R<()> { (**self).write(s, v) }
     fn input_format(&self) -> R<AudioFormat> { (**self).input_format() }

@@ -119,4 +119,20 @@ public class PlayerRulesTest {
         assertFalse(PlayerRules.mayAct(false));
         assertTrue(PlayerRules.mayAct(true));
     }
+
+    @Test
+    public void theLocalNetworkQuestionIsOnlyForAndroid17AndNewer() {
+        assertEquals(37, PlayerRules.LOCAL_NETWORK_SDK);
+        assertFalse(PlayerRules.needsLocalNetworkPermission(36));
+        assertTrue(PlayerRules.needsLocalNetworkPermission(37));
+        assertTrue(PlayerRules.needsLocalNetworkPermission(40));
+        assertFalse("an older phone is never asked", PlayerRules.askForLocalNetwork(36, false, false));
+        assertTrue(PlayerRules.askForLocalNetwork(37, false, false));
+    }
+
+    @Test
+    public void theLocalNetworkQuestionIsAskedUntilAllowedButNotTwiceInARun() {
+        assertFalse("allowed", PlayerRules.askForLocalNetwork(37, true, false));
+        assertFalse("asked in this run", PlayerRules.askForLocalNetwork(37, false, true));
+    }
 }

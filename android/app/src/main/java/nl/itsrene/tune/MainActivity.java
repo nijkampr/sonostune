@@ -6,8 +6,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.widget.Toast;
@@ -26,6 +28,18 @@ public class MainActivity extends GameActivity {
     private static volatile MainActivity current;
     /** The question about notifications was asked in this run of the app: not twice. */
     private static boolean askedThisRun;
+    /** Android 17: the person allows this app to reach devices on the home network (speakers). A runtime permission, in the Nearby devices group. */
+    static final String LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+    // not 1 (notifications) and not MicAccess.REQUEST (2)
+    private static final int ASK_LOCAL_NETWORK = 3;
+    /** The question about the home network was asked in this run of the app: not twice. */
+    private static boolean askedLocalNetworkThisRun;
+    /** The number of this window's question in {@link LocalNetworkGate}: an answer that comes late for an older window releases nothing here. */
+    private long localNetworkQuestion;
+    /** Android cancelled its box without an answer: the question is shown again when the window is back in front. */
+    private boolean askLocalNetworkAgain;
+    /** The home network was allowed when the window last looked: a change to allowed means the person came back from the settings. */
+    private boolean localNetworkWasAllowed;
     /** Debug builds only: {@code --ez no_multicast_lock true} searches without the multicast lock, to see what it changes. */
     private static final String EXTRA_NO_LOCK = "no_multicast_lock";
     /** Debug builds only: ask for the microphone at launch (see {@link #askMicWhenToldTo}). */
@@ -37,6 +51,11 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // before the Rust side starts: a search that starts while the question about the home network is on screen waits for its answer
+        if (PlayerRules.askForLocalNetwork(Build.VERSION.SDK_INT, Finder.localNetworkAllowed(this), askedLocalNetworkThisRun)) {
+            localNetworkQuestion = LocalNetworkGate.expect();
+        }
+        localNetworkWasAllowed = Finder.localNetworkAllowed(this);
         // before the Rust side starts: its search asks for the lock, the announcements and the network state
         Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
         // the clock rules' alarm (#88): the window can set it, and the question for the exact-alarm access is shown here
@@ -50,6 +69,7 @@ public class MainActivity extends GameActivity {
         // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
         current = this;
         super.onCreate(savedInstanceState);
+        askForLocalNetwork();
         askMicWhenToldTo(getIntent());
     }
 
@@ -126,6 +146,8 @@ public class MainActivity extends GameActivity {
         if (current == this) {
             current = null;
         }
+        // a question that is gone with its window is no reason to keep a search waiting
+        LocalNetworkGate.releaseAll();
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
         ClockAlarm.detach(this);
@@ -180,9 +202,84 @@ public class MainActivity extends GameActivity {
                 .show();
     }
 
+    /**
+     * From Android 17 an app that targets it can only reach the speakers when the person allows it. Without it the search finds
+     * nothing, so the question comes first, with the reason in words, before Android's own box. It is asked at every start until
+     * allowed. Only an answer counts as asked: a window that is made again before the person answers shows the question again.
+     * A no says what that costs and has a button to the settings.
+     */
+    private void askForLocalNetwork() {
+        boolean allowed = Finder.localNetworkAllowed(this);
+        if (!PlayerRules.askForLocalNetwork(Build.VERSION.SDK_INT, allowed, askedLocalNetworkThisRun)) {
+            LocalNetworkGate.releaseAll();
+            return;
+        }
+        localNetworkQuestion = LocalNetworkGate.expect();
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.local_network_title)
+                .setMessage(R.string.local_network_reason)
+                .setPositiveButton(R.string.local_network_allow, (dialog, which) -> requestPermissions(new String[] {LOCAL_NETWORK}, ASK_LOCAL_NETWORK))
+                .setNegativeButton(R.string.local_network_no, (dialog, which) -> localNetworkRefused())
+                // Back or a tap outside the box is a Not now as well
+                .setOnCancelListener(dialog -> localNetworkRefused())
+                .show();
+    }
+
+    /**
+     * The window is in front. After a box that Android cancelled, the question is shown again. After the settings, when the home
+     * network is now allowed, the search that found nothing is started again (a search that waited for the question needs nothing).
+     */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (askLocalNetworkAgain) {
+            askLocalNetworkAgain = false;
+            askForLocalNetwork();
+        }
+        boolean allowed = Finder.localNetworkAllowed(this);
+        if (allowed && !localNetworkWasAllowed) {
+            LocalNetworkGate.answered(localNetworkQuestion);
+            Bridge.lookAgain();
+        }
+        localNetworkWasAllowed = allowed;
+    }
+
+    /** The person said no, in our box or in Android's: remember that it was asked, let a waiting search go, and say what it costs. */
+    private void localNetworkRefused() {
+        askedLocalNetworkThisRun = true;
+        LocalNetworkGate.answered(localNetworkQuestion);
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setMessage(R.string.local_network_declined)
+                .setPositiveButton(R.string.local_network_settings, (dialog, which) -> openAppSettings())
+                .setNegativeButton(R.string.local_network_close, null)
+                .show();
+    }
+
+    /** The app's own page in the phone's settings, where the permission can be switched on. */
+    private void openAppSettings() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ASK_LOCAL_NETWORK) {
+            if (grantResults.length == 0) {
+                // Android cancelled its box (the window was made again, or another box came first): not an answer. The question
+                // stays open, and is shown again when the window is back in front (onResume).
+                askLocalNetworkAgain = true;
+            } else if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                askedLocalNetworkThisRun = true;
+                localNetworkWasAllowed = true;
+                LocalNetworkGate.answered(localNetworkQuestion);
+            } else {
+                localNetworkRefused();
+            }
+            return;
+        }
         if (requestCode == MicAccess.REQUEST) {
             // the microphone's answer: nothing to start. An empty one was turned down unseen: not a no.
             if (MicPermission.isAnswer(grantResults.length)) {
