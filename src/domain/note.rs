@@ -61,6 +61,8 @@ pub struct Measure {
     pub change: Change,
     /// What that setting was before.
     pub was: Value,
+    /// A test without a change: nothing was switched, so `was` is only a placeholder and is never written back.
+    pub null: bool,
     /// The source before, when it was read (it is read after the room left its group).
     pub media: Option<Media>,
     /// Where to go back to when the source before can't be used.
@@ -143,6 +145,9 @@ enum WireJob {
         /// The setting a run switches, when it is not Trueplay.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         setting: Option<Box<WireChange>>,
+        /// A test without a change. Absent in older notes, which were never null runs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        null: bool,
         media: Option<(String, String)>,
         fallback: String,
         ours: Option<String>,
@@ -235,6 +240,7 @@ impl Note {
                 set_volume: m.set_volume,
                 trueplay: m.change.is_trueplay().then(|| m.was == Value::On(true)),
                 setting: (!m.change.is_trueplay()).then(|| Box::new(WireChange { key: m.change.setting.key().into(), was: m.was.text(), first: m.change.first.text(), second: m.change.second.text() })),
+                null: m.null,
                 media: m.media.as_ref().map(|x| (x.uri.clone(), x.meta.clone())),
                 fallback: m.fallback.clone(),
                 ours: m.ours.clone(),
@@ -268,13 +274,14 @@ impl Note {
                 // a hand-edited number is never clamped into something we would then write to the speaker
                 return Err(msg!("note-bad-volume", volume = volume, set_volume = set_volume));
             }
-            WireJob::Measure { volume, set_volume, trueplay, setting, media, fallback, ours, group } => {
+            WireJob::Measure { volume, set_volume, trueplay, setting, null, media, fallback, ours, group } => {
                 let (change, was) = measured(trueplay, setting.map(|w| *w))?;
                 Job::Measure(Box::new(Measure {
                 volume,
                 set_volume,
                 change,
                 was,
+                null,
                 media: media.map(|(uri, meta)| Media { uri, meta }),
                 fallback,
                 ours,
@@ -307,7 +314,11 @@ impl Note {
     pub fn held(&self) -> String {
         match &self.job {
             Job::Measure(m) => {
-                let mut parts = vec![msg!("note-held-volume", volume = m.volume), msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was))];
+                let mut parts = vec![msg!("note-held-volume", volume = m.volume)];
+                // a test without a change switched nothing: its setting is only a placeholder
+                if !m.null {
+                    parts.push(msg!("note-held-setting", name = m.change.setting.name(), value = m.change.shown(m.was)));
+                }
                 if let Some(x) = &m.media {
                     parts.push(msg!("note-held-source", label = super::player::source_label(&x.uri)));
                 }
@@ -438,7 +449,8 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
     } else if now.volume != m.volume {
         plan.theirs.push(msg!("note-theirs-volume", now = now.volume, used = m.set_volume, was = m.volume));
     }
-    if let Some(cur) = now.value(m.change.setting).filter(|c| *c != m.was) {
+    // a test without a change never switched the setting, so there is nothing of ours to put back
+    if let Some(cur) = now.value(m.change.setting).filter(|c| *c != m.was && !m.null) {
         if (cur == m.change.first || cur == m.change.second) && (vol_ours || src_ours) {
             plan.setting = Some(m.was);
         } else {
@@ -472,6 +484,7 @@ mod tests {
             set_volume: 20,
             change: Change::trueplay(),
             was: Value::On(true),
+            null: false,
             media: Some(Media { uri: "x-sonos-htastream:RINCON_A:spdif".into(), meta: "<DIDL-Lite a=\"1\">\n\t&amp;</DIDL-Lite>".into() }),
             fallback: "x-rincon-queue:RINCON_A#0".into(),
             ours: Some("http://192.0.2.5:4000/".into()),
@@ -516,6 +529,32 @@ mod tests {
     fn what_is_still_ours_is_put_back() {
         let plan = plan_measure(&measure(), &state(20, Trueplay::Off, &[]), NOISE, 0);
         assert_eq!(plan, MeasurePlan { volume: Some(33), setting: Some(Value::On(true)), source: true, group: true, theirs: vec![] });
+    }
+
+    #[test]
+    fn a_test_without_a_change_never_writes_its_placeholder_back() {
+        // the room was tuned after the killed run began: the placeholder is not what it had, so it is never written
+        let m = Measure { null: true, ..measure() };
+        let plan = plan_measure(&m, &state(20, Trueplay::Off, &[]), NOISE, 0);
+        assert_eq!(plan.setting, None);
+        assert!(plan.theirs.is_empty(), "{plan:?}");
+        assert!(plan.volume.is_some() && plan.source, "the volume and the source still go back: {plan:?}");
+        // the mark survives the file, and a note without it (an older one) is not a null run
+        let text = Note { room: "RINCON_A".into(), name: "Room".into(), since: 1, job: Job::Measure(Box::new(m)) }.to_text();
+        assert!(text.contains("\"null\": true"), "{text}");
+        let Job::Measure(back) = Note::from_text(&text).unwrap().job else { panic!("measure") };
+        assert!(back.null);
+        let older = Note { room: "RINCON_A".into(), name: "Room".into(), since: 1, job: Job::Measure(Box::new(measure())) }.to_text();
+        assert!(!older.contains("null"), "{older}");
+        let Job::Measure(back) = Note::from_text(&older).unwrap().job else { panic!("measure") };
+        assert!(!back.null);
+    }
+
+    #[test]
+    fn a_held_note_for_a_test_without_a_change_does_not_name_the_placeholder() {
+        let held = |null| Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { null, ..measure() })) }.held();
+        assert!(held(false).contains("Trueplay"), "{}", held(false));
+        assert!(!held(true).contains("Trueplay") && held(true).contains("33"), "{}", held(true));
     }
 
     #[test]

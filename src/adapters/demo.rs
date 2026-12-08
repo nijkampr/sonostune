@@ -854,6 +854,16 @@ mod tests {
     }
 
     #[test]
+    fn alarm_music_is_refused_in_the_demo_without_any_network() {
+        let sp = DemoSpeaker::new();
+        // the demo has no favourites to list: the window shows no music menu, and a typed one is refused
+        assert!(crate::app::favourites::favourites(&sp).is_err());
+        let e = crate::app::alarms::resolve(&sp, "Morning radio").unwrap_err().to_string();
+        assert_eq!(e, "this speaker can't list its music");
+        assert!(sp.alarms().unwrap().alarms.is_empty());
+    }
+
+    #[test]
     fn no_notice_ever_comes_and_the_subscription_stays_open() {
         let sub = DemoEvents.subscribe(&[EventService::Transport], &AtomicBool::new(false)).unwrap();
         assert_eq!(sub.changes().try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
