@@ -3487,5 +3487,38 @@ cli-ceiling-already-running = Another sonostune is already looking after { $room
 
 # { $asked } is the volume that was asked for. { $level } is the volume the alarm got. { $room } is a room name.
 alarm-volume-capped = The alarm was asked for volume { $asked }, but { $room } has a volume ceiling of { $level }, so it rings at { $level }.
+
+## The picture of a measurement
+
+# The key to the filled square on the picture of a measurement: a band that really changed.
+picture-real = real change
+
+# The key to the hollow square on the picture: a band whose change is within the measurement's own noise.
+picture-noise = within the noise
+
+# The unit of the up and down scale on the picture.
+picture-axis-db = dB
+
+# The line at the bottom of the picture that anyone can post.
+picture-footer = Made with sonostune
+
+# { $file } is the file the picture was saved to.
+picture-saved = Saved the picture to { $file }.
+
+# { $example } is a file name that ends in .png.
+picture-needs-png = The picture has to be a .png file. Give it a name that ends in .png, for example { $example }, and try again.
+
+# { $file } is the file that could not be written. { $why } is the reason, as the computer says it.
+picture-write-failed = Could not save the picture to { $file }: { $why }. Check that the folder exists and that you may write there, then try again.
+
+# The button under a measurement's chart that saves it as a picture to share.
+window-measure-picture = save as picture
+
+# Said when the mouse is over the picture button.
+window-measure-picture-tip = Save this chart as a picture with the date and what was compared. Your room's name and your microphone's name are not in it.
+
+# { $file } is a file that is already there. The picture is not written over it.
+picture-exists = There is already a file at { $file }, and it was left as it is. Pick another name for the picture, or delete that file, and try again.
+
 # Said in the demo when a backup is asked for: the demo has no real rooms.
 demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.
