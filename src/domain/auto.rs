@@ -2,6 +2,7 @@
 //! 22:00 and 07:00, use Late". Pure: the rule text, the time windows and the
 //! choice of which rule fits. What to do about it lives in app/auto.rs.
 
+use super::format::Layout;
 use super::now::Source;
 use crate::i18n::{list_and, msg};
 use super::profile::{check_name, BUILT_IN};
@@ -17,6 +18,12 @@ pub enum Trigger {
     Music,
     /// Something plugged into the speaker's line-in.
     LineIn,
+    /// The TV is on and sends Dolby Atmos.
+    Atmos,
+    /// The TV is on and sends five channels or more, without Atmos.
+    Surround,
+    /// The TV is on and sends two channels.
+    Stereo,
     /// Whatever is playing, or nothing: only the time window counts.
     Any,
 }
@@ -28,8 +35,26 @@ impl Trigger {
             Trigger::Tv => "tv",
             Trigger::Music => "music",
             Trigger::LineIn => "line-in",
+            Trigger::Atmos => "atmos",
+            Trigger::Surround => "surround",
+            Trigger::Stereo => "stereo",
             Trigger::Any => "any",
         }
+    }
+
+    /// The format of the TV's sound, if this trigger listens to it.
+    pub fn layout(self) -> Option<Layout> {
+        match self {
+            Trigger::Atmos => Some(Layout::Atmos),
+            Trigger::Surround => Some(Layout::Surround),
+            Trigger::Stereo => Some(Layout::Stereo),
+            _ => None,
+        }
+    }
+
+    /// Does this trigger listen to the TV: any sound from it, or one format of it?
+    pub fn is_tv(self) -> bool {
+        self == Trigger::Tv || self.layout().is_some()
     }
 
     pub fn parse(s: &str) -> Result<Trigger, String> {
@@ -37,6 +62,9 @@ impl Trigger {
             "tv" => Ok(Trigger::Tv),
             "music" => Ok(Trigger::Music),
             "line-in" | "linein" => Ok(Trigger::LineIn),
+            "atmos" => Ok(Trigger::Atmos),
+            "surround" => Ok(Trigger::Surround),
+            "stereo" => Ok(Trigger::Stereo),
             "any" => Ok(Trigger::Any),
             _ => Err(msg!("rule-trigger-unknown", text = s)),
         }
@@ -139,6 +167,8 @@ pub struct Input<'a> {
     /// The speaker has a TV input and the TV is sending sound. A soundbar stays
     /// on its TV input all day, so the source alone doesn't say the TV is on.
     pub tv_sound: bool,
+    /// What the TV sends, when the speaker has a TV input and knows the format.
+    pub layout: Option<Layout>,
     /// Something is playing or paused, not stopped.
     pub active: bool,
     /// Local time, minutes after midnight.
@@ -202,7 +232,7 @@ impl Rule {
                 if room.is_empty() {
                     return Err(msg!("rule-needs-room"));
                 }
-                if trigger == Trigger::Tv {
+                if trigger.is_tv() {
                     return Err(msg!("rule-join-tv"));
                 }
                 Action::Join(room)
@@ -284,7 +314,7 @@ impl Rule {
     /// Does this speaker have what the rule listens to?
     pub fn applies(&self, caps: &Capabilities) -> bool {
         match self.trigger {
-            Trigger::Tv => caps.tv,
+            Trigger::Tv | Trigger::Atmos | Trigger::Surround | Trigger::Stereo => caps.tv,
             Trigger::LineIn => caps.line_in,
             Trigger::Music | Trigger::Any => true,
         }
@@ -294,7 +324,7 @@ impl Rule {
     pub fn not_applicable(&self, caps: &Capabilities) -> Option<String> {
         if self.applies(caps) {
             None
-        } else if self.trigger == Trigger::Tv {
+        } else if self.trigger.is_tv() {
             Some(msg!("rule-no-tv"))
         } else {
             Some(msg!("rule-no-line-in"))
@@ -305,6 +335,7 @@ impl Rule {
         let source = match self.trigger {
             Trigger::Tv => i.source == &Source::Tv && i.tv_sound,
             Trigger::LineIn => i.source == &Source::LineIn && i.active,
+            Trigger::Atmos | Trigger::Surround | Trigger::Stereo => i.source == &Source::Tv && i.tv_sound && i.layout == self.trigger.layout(),
             Trigger::Music => i.active && matches!(i.source, Source::Queue | Source::Spotify | Source::Radio | Source::File | Source::Stream),
             Trigger::Any => true,
         };
@@ -370,7 +401,7 @@ pub struct AutoFile {
     pub unread: Vec<String>,
 }
 
-const HEADER: &str = "# sonostune automatic profiles. One rule per line: <tv|music|line-in|any> [HH:MM-HH:MM] <profile>\n\
+const HEADER: &str = "# sonostune automatic profiles. One rule per line: <tv|atmos|surround|stereo|music|line-in|any> [HH:MM-HH:MM] <profile>\n\
 # The first rule that fits wins. 'switch on' or 'switch off' is the switch in the window.\n";
 
 impl AutoFile {
@@ -418,7 +449,7 @@ mod tests {
     }
 
     fn input(source: &Source, minute: u16) -> Input<'_> {
-        Input { source, tv_sound: true, active: true, minute }
+        Input { source, tv_sound: true, layout: Some(Layout::Atmos), active: true, minute }
     }
 
     #[test]
@@ -476,7 +507,7 @@ mod tests {
     #[test]
     fn a_bad_rule_says_what_is_wrong() {
         assert!(Rule::parse(&[]).unwrap_err().contains("source and a profile"));
-        assert!(Rule::parse_line("radio late").unwrap_err().contains("tv, music, line-in or any"));
+        assert!(Rule::parse_line("radio late").unwrap_err().contains("tv, atmos, surround, stereo, music, line-in or any"));
         assert!(Rule::parse_line("tv").unwrap_err().contains("no profile"));
         assert!(Rule::parse_line("tv 22:00-07:00").unwrap_err().contains("no profile"));
         assert!(Rule::parse_line("tv 25:00-07:00 late").unwrap_err().contains("24-hour"));
@@ -502,6 +533,48 @@ mod tests {
         assert!(r.matches(&input(&tv, 0)));
         assert!(!r.matches(&Input { tv_sound: false, ..input(&tv, 0) }), "a soundbar sits on its TV input with the TV off");
         assert!(!r.matches(&input(&Source::Spotify, 0)));
+    }
+
+    #[test]
+    fn a_format_rule_follows_what_the_tv_sends_and_nothing_else() {
+        let tv = Source::Tv;
+        for (word, fits, others) in [("atmos", Layout::Atmos, [Layout::Surround, Layout::Stereo]), ("surround", Layout::Surround, [Layout::Atmos, Layout::Stereo]), ("stereo", Layout::Stereo, [Layout::Atmos, Layout::Surround])] {
+            let r = rule(&format!("{word} 22:00-07:00 late"));
+            assert_eq!(r.to_line(), format!("{word} 22:00-07:00 late"));
+            assert!(r.matches(&Input { layout: Some(fits), ..input(&tv, at(23, 0)) }), "{word}");
+            for o in others {
+                assert!(!r.matches(&Input { layout: Some(o), ..input(&tv, at(23, 0)) }), "{word} not {o:?}");
+            }
+            assert!(!r.matches(&Input { layout: None, ..input(&tv, at(23, 0)) }), "{word}: an unknown format fits no rule");
+            assert!(!r.matches(&Input { layout: Some(fits), tv_sound: false, ..input(&tv, at(23, 0)) }), "{word}: no sound");
+            assert!(!r.matches(&Input { layout: Some(fits), ..input(&Source::Spotify, at(23, 0)) }), "{word}: not the TV input");
+            assert!(!r.matches(&Input { layout: Some(fits), ..input(&tv, at(12, 0)) }), "{word}: outside the window");
+        }
+        assert_eq!(Trigger::parse(" Atmos ").unwrap(), Trigger::Atmos);
+        assert!(Trigger::parse("dolby").unwrap_err().contains("atmos, surround, stereo"));
+    }
+
+    #[test]
+    fn a_format_rule_needs_a_tv_input_and_cannot_join_a_group() {
+        let no_tv = Capabilities { tv: false, ..Capabilities::default() };
+        for word in ["atmos", "surround", "stereo"] {
+            let r = rule(&format!("{word} film"));
+            assert_eq!(r.not_applicable(&no_tv), Some("this speaker has no TV input".to_string()));
+            assert!(pick(std::slice::from_ref(&r), &no_tv, &input(&Source::Tv, 0)).is_none());
+            assert!(r.not_applicable(&Capabilities::default()).is_none());
+            assert!(Rule::parse(&[word, "+join", "Den"]).unwrap_err().contains("loses the TV sound"));
+            assert!(Rule::parse(&[word, "film", "+regroup"]).unwrap_err().contains("tv rule"));
+            assert_eq!(rule(&format!("{word} +lead Den")).trigger.word(), word);
+        }
+    }
+
+    #[test]
+    fn a_format_rule_is_said_in_words() {
+        assert_eq!(rule("atmos Film").says(), "when the TV sends Dolby Atmos, use Film");
+        assert_eq!(rule("surround 22:00-07:00 Late").says(), "when the TV sends surround sound, between 22:00 and 07:00, use Late");
+        assert_eq!(rule("stereo Music").says(), "when the TV sends stereo, use Music");
+        assert_eq!(rule("atmos Film").because(), "the TV sends Dolby Atmos");
+        assert_eq!(rule("stereo 22:00-07:00 Late").because(), "the TV sends stereo, between 22:00 and 07:00");
     }
 
     #[test]

@@ -272,6 +272,9 @@ window-auto-when = when
 window-trigger-tv = tv
 window-trigger-music = music
 window-trigger-line-in = line-in
+window-trigger-atmos = atmos
+window-trigger-surround = surround
+window-trigger-stereo = stereo
 window-trigger-any = any
 window-auto-between = between
 window-auto-and = and
@@ -592,9 +595,9 @@ alarm-plays-chime = the Sonos chime
 alarm-plays-unnamed = nothing we can name
 alarm-plays-chosen = music chosen in the Sonos app
 
-# Automatic profile rules (src/domain/auto.rs). tv, music, line-in and any are words the person types: keep them as they are.
+# Automatic profile rules (src/domain/auto.rs). tv, atmos, surround, stereo, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.
-rule-trigger-unknown = '{ $text }' isn't something a rule can listen to. Use tv, music, line-in or any.
+rule-trigger-unknown = '{ $text }' isn't something a rule can listen to. Use tv, atmos, surround, stereo, music, line-in or any.
 # { $text } is what was typed. 22:00-07:00 is what to type: keep that form.
 rule-times-unreadable = Couldn't read the times '{ $text }'. Write the start and the end in 24-hour time, like 22:00-07:00.
 rule-times-same = The start and the end of '{ $text }' are the same time, so the rule would never or always apply. Pick two different times.
@@ -605,21 +608,24 @@ rule-needs-profile = This rule has no profile. Add the name of one, like: tv 22:
 rule-needs-room = This rule has no room to join. Add the name of one, like: any 06:55-07:30 +join Kitchen
 rule-needs-rooms = This rule has no rooms to group. Add the names, separated by commas, like: any 06:55-07:30 +lead Kitchen, Office
 # +regroup is what to type. It goes with tv rules only.
-rule-regroup-tv-only = +regroup only goes with a tv rule, because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
+rule-regroup-tv-only = +regroup only goes with a tv rule (not atmos, surround or stereo), because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
 rule-regroup-last = Put +regroup at the end of the rule, like: tv Film +regroup
 # +light and +lock are what to type, and so are on and off. { $word } is +light or +lock.
 rule-switch-value = { $word } needs on or off after it, like: any 22:00-07:00 +light off
 rule-extras-twice = { $word } is in this rule twice. Use each one once.
 rule-extras-last = Put +light and +lock at the end of the rule, after the profile, like: tv Film +light off +lock on
 rule-extras-no-group = +light and +lock can't go in the same rule as +join or +lead. Make a second rule for them, like: any 22:00-07:00 +light off
-rule-join-tv = A tv rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
+rule-join-tv = A tv, atmos, surround or stereo rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
 rule-no-tv = this speaker has no TV input
 rule-no-line-in = this speaker has no line-in
-# The rule in a sentence. { $trigger } is a key the program picks: tv, music, line-in or any. Keep the keys. { $action } is what the rule does, made by the rule-action messages.
+# The rule in a sentence. { $trigger } is a key the program picks: tv, atmos, surround, stereo, music, line-in or any. Keep the keys. { $action } is what the rule does, made by the rule-action messages.
 rule-says = { $trigger ->
     [tv] when the TV is on, { $action }
     [music] when music is playing, { $action }
     [line-in] when the line-in is playing, { $action }
+    [atmos] when the TV sends Dolby Atmos, { $action }
+    [surround] when the TV sends surround sound, { $action }
+    [stereo] when the TV sends stereo, { $action }
    *[any] always, { $action }
   }
 # The same with a time window. { $from } and { $to } are times like 22:00 and 07:00.
@@ -627,6 +633,9 @@ rule-says-window = { $trigger ->
     [tv] when the TV is on, between { $from } and { $to }, { $action }
     [music] when music is playing, between { $from } and { $to }, { $action }
     [line-in] when the line-in is playing, between { $from } and { $to }, { $action }
+    [atmos] when the TV sends Dolby Atmos, between { $from } and { $to }, { $action }
+    [surround] when the TV sends surround sound, between { $from } and { $to }, { $action }
+    [stereo] when the TV sends stereo, between { $from } and { $to }, { $action }
    *[any] between { $from } and { $to }, { $action }
   }
 # Why a rule is in charge now. It fills "switched to ... because ...", so it has no full stop. { $trigger } is a key the program picks: keep the keys.
@@ -634,12 +643,18 @@ rule-because = { $trigger ->
     [tv] the TV is on
     [music] music is playing
     [line-in] the line-in is playing
+    [atmos] the TV sends Dolby Atmos
+    [surround] the TV sends surround sound
+    [stereo] the TV sends stereo
    *[any] a rule for any time says so
   }
 rule-because-window = { $trigger ->
     [tv] the TV is on, between { $from } and { $to }
     [music] music is playing, between { $from } and { $to }
     [line-in] the line-in is playing, between { $from } and { $to }
+    [atmos] the TV sends Dolby Atmos, between { $from } and { $to }
+    [surround] the TV sends surround sound, between { $from } and { $to }
+    [stereo] the TV sends stereo, between { $from } and { $to }
    *[any] it is between { $from } and { $to }
   }
 # What a rule does, after "when the TV is on, ...". { $profile } is the name of a profile. { $room } is a room name. { $rooms } is a list of room names.
@@ -2921,6 +2936,56 @@ window-clock-skip = Skip
 window-clock-over = Its time is over.
 window-clock-dismiss = Got it
 
+# The one room of the demo, a made-up speaker.
+demo-room-name = Demo room
+# Said at the top of every command in the demo (sonostune --demo).
+demo-banner = DEMO: a made-up speaker. Nothing is sent to a real speaker and nothing is saved.
+# Said when something in the demo tries to reach the network.
+demo-no-network = The demo never uses the network. Close it and start sonostune without --demo to use your speaker.
+# { $name } is a setting, for example "sub".
+demo-not-on-this-speaker = The demo speaker has no { $name }, like some real ones. Try another setting.
+demo-no-sound = The demo plays no sound. Start sonostune without --demo to play on your speaker.
+demo-one-room = The demo has only one room, so there is nothing to group.
+# { $command } is a command to type, for example "sonostune --demo status".
+demo-not-here = That is not in the demo. Try { $command }. Start sonostune without --demo for everything else.
+# Said under the made-up result of "sonostune --demo measure".
+demo-measure-note = This result is made up. Nothing played and no microphone was used. A real measurement on your speaker looks like this, with your own numbers.
+# The heading of the made-up result in the demo.
+demo-measure-title = A MADE-UP MEASUREMENT (DEMO)
+
+# The name of the microphone in the made-up result of the demo.
+demo-mic-name = Demo microphone
+
+# Said when an alarm of the demo can't be found.
+demo-no-alarm = That alarm is not in the demo any more. Look at the list again.
+
+# Said in the window while the demo makes up a measurement.
+demo-measure-working = Making up a measurement. Nothing plays and nothing listens.
+
+# Said when the demo's made-up measurement is stopped.
+demo-measure-stopped = Stopped. Nothing was played. Press the button again to see the made-up result.
+
+# Shown at the top of every screen of the demo window.
+window-demo-banner = DEMO: a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
+# Said on the "no speaker found" screen, above the button that starts the demo.
+window-try-demo-intro = No speaker yet? You can look around on a made-up one first.
+# The button on the "no speaker found" screen that starts the demo.
+window-try-demo = Try it without a speaker
+# What the button says when the pointer rests on it.
+window-try-demo-tip = Opens the window on a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
+
+# Said in the demo when there is nothing in the queue to play, or the TV is the source.
+demo-nothing-queued = There is nothing queued to do that with. Press play on a song in the queue, or switch to the queue first.
+
+# Said in the demo when the queue changed since the window last looked.
+demo-queue-changed = The queue changed in the meantime. Look at the list again, then try once more.
+
+# Said in the demo when a track number is not in the queue.
+demo-no-such-track = That song is not in the queue. Look at the list again, then try once more.
+
+# Said in the demo when --room was given: the demo has one room.
+demo-room-ignored = The demo has one room, so --room is ignored.
+
 # Watch for speakers that drop off (sonostune check --watch).
 # { $count } is how many speakers. { $every } is how many seconds between looks. { $zone } is the time zone as an offset from UTC, for example UTC+01:00.
 dropoff-start = { $count ->
@@ -3093,3 +3158,9 @@ atmos-why-cant-tell = We can't tell whether this speaker plays Atmos. Check the 
 atmos-why-not-tv = The speaker is not playing the TV right now, so there is nothing to explain. Switch it to the TV, then try again.
 atmos-why-unknown-format = The TV is sending a format we don't know, so we can't say why there is no Atmos.
 window-hud-why = what to check
+
+# Shown in the demo window where the favourites and the music servers would be.
+window-demo-no-music = Favourites and music servers are not in the demo. Your own speaker has them.
+
+# Said in the demo when pausing every room is asked for: the demo has one room.
+demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
