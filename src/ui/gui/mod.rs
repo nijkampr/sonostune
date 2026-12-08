@@ -221,6 +221,16 @@ impl App {
     }
 }
 
+impl App {
+    fn put_back(&mut self) {
+        if let Phase::Ready(s) = &mut self.phase {
+            s.shut_down();
+        }
+        // also the loop of a room we switched away from
+        panel::wait_last_loop(crate::app::auto::PUT_BACK_WAIT);
+    }
+}
+
 impl eframe::App for App {
     /// Closing is decided here and not in `ui`: while the window is hidden eframe runs only this, and a close
     /// (or a signal) that got past it would leave a measurement or an automatic switch half done.
@@ -260,12 +270,15 @@ impl eframe::App for App {
 
     /// Cmd-Q on a Mac ends the program without a close request (winit closes the windows and eframe calls
     /// this on the way out), so this is where the speaker is put back in that case.
+    #[cfg(not(target_os = "android"))]
     fn on_exit(&mut self) {
-        if let Phase::Ready(s) = &mut self.phase {
-            s.shut_down();
-        }
-        // also the loop of a room we switched away from
-        panel::wait_last_loop(crate::app::auto::PUT_BACK_WAIT);
+        self.put_back();
+    }
+
+    /// The same on Android, where eframe draws with glow and hands over its context.
+    #[cfg(target_os = "android")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.put_back();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

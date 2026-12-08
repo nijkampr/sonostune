@@ -1263,6 +1263,8 @@ impl Session {
                 }
             }
         });
+        // folders are picked with the file picker, which a phone does not have yet
+        #[cfg(not(target_os = "android"))]
         ui.horizontal(|ui| {
             if toggle(ui, "queue a folder", false).on_hover_text("Put every song in a folder in the speaker's own queue, so the Sonos app shows them. Replaces the queue.").clicked() {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
