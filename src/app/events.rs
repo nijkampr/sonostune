@@ -15,7 +15,6 @@ use super::playback;
 use super::ports::Speaker;
 use crate::domain::now::clean_text;
 use crate::domain::{AudioFormat, Play, Source};
-use crate::i18n::msg;
 use crate::R;
 
 /// One thing that changed.
@@ -139,8 +138,8 @@ fn wait_after(gap: Duration, failures: u32) -> Duration {
 /// file server start, so a file we play reads as a file. With `plan.initial`, the first thing said is the current
 /// value of every kind (each marked as initial). `change` gets the change and whether it is initial, and
 /// answers false when nobody reads the output any more (a closed pipe): that stops the run like `stop` does.
-/// `said` gets a sentence for the person: live updates not working (at most once per cause), the speaker no
-/// longer answering, and the speaker answering again (the same two as `Change::Reachable`).
+/// `said` gets a sentence for the person when live updates don't work (at most once per cause). The speaker no
+/// longer answering, and answering again, are `Change::Reachable`: the caller says them in words.
 /// Fails only if the first reading does. A later reading that fails is tried again after `gap`, then after twice
 /// that and so on up to 10 seconds, until one works, so a change is never dropped for a bad answer and a speaker
 /// that is off isn't asked four times a second. Time is the watcher's clock.
@@ -191,7 +190,6 @@ pub fn run<C: Clock>(
                 wanted = false;
                 failures = 0;
                 if std::mem::take(&mut down) {
-                    said(msg!("events-reachable"));
                     open = change(&Change::Reachable(true), false);
                 }
                 for c in seen.changes_to(&now) {
@@ -206,7 +204,6 @@ pub fn run<C: Clock>(
                 failures = failures.saturating_add(1);
                 if failures >= UNREACHABLE_AFTER && !down {
                     down = true;
-                    said(msg!("events-unreachable"));
                     open = change(&Change::Reachable(false), false);
                 }
             }
@@ -474,10 +471,7 @@ mod tests {
         stop.store(true, Ordering::SeqCst);
         handle.join().unwrap();
         assert_eq!(*seen.lock().unwrap(), vec![Change::Reachable(false), Change::Reachable(true), Change::Volume(9)]);
-        let notes = notes.lock().unwrap().clone();
-        assert_eq!(notes.len(), 2, "{notes:?}");
-        assert!(notes[0].contains("stopped answering") && notes[0].contains("Check"), "{}", notes[0]);
-        assert!(notes[1].contains("again"), "{}", notes[1]);
+        assert!(notes.lock().unwrap().is_empty(), "the caller says it, not the notes");
     }
 
     #[test]
