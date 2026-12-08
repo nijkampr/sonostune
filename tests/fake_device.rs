@@ -3097,9 +3097,13 @@ fn json_of(line: &str) -> serde_json::Value {
     v
 }
 
+/// The unit id of the fake speaker: the window names it for the address before the buttons act.
+const FAKE_UNIT: &str = "RINCON_FAKE01400";
+
 #[test]
 fn the_bridge_says_what_is_playing_in_the_json_of_the_command_line() {
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     spotify_playing(&fake);
     let v = json_of(&bridge::now(&fake.addr));
     assert_eq!((v["state"].as_str(), v["title"].as_str(), v["artist"].as_str()), (Some("playing"), Some("Tom & Jerry"), Some("The Band")));
@@ -3113,6 +3117,7 @@ fn the_bridge_says_what_is_playing_in_the_json_of_the_command_line() {
 #[test]
 fn the_bridge_pauses_the_speaker_and_says_so() {
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     spotify_playing(&fake);
     let v = json_of(&bridge::pause(&fake.addr));
     assert_eq!(v["ok"], true);
@@ -3125,6 +3130,7 @@ fn the_bridge_pauses_the_speaker_and_says_so() {
 fn the_bridge_gives_a_json_error_with_what_to_do_when_the_speaker_says_no() {
     // the TV input has no pause button: nothing is sent, and the answer is the error object
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     let v = json_of(&bridge::pause(&fake.addr));
     assert_eq!(fake.get("TransportState"), "PLAYING", "the TV was not paused");
     assert!(v.get("ok").is_none());
@@ -3147,6 +3153,7 @@ fn the_bridge_gives_a_json_error_for_an_address_nobody_answers() {
 #[test]
 fn the_bridge_presses_play_next_and_previous_like_the_command_line() {
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     spotify_playing(&fake);
     json_of(&bridge::pause(&fake.addr));
     assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
@@ -3166,6 +3173,7 @@ fn the_bridge_presses_play_next_and_previous_like_the_command_line() {
 fn the_bridge_next_and_previous_are_refused_where_the_speaker_has_no_such_button() {
     // the TV input has no next, no previous and no play: nothing is sent, and the error says what to do
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     for line in [bridge::resume(&fake.addr), bridge::next(&fake.addr), bridge::previous(&fake.addr)] {
         let v = json_of(&line);
         assert!(v.get("ok").is_none(), "{v}");
@@ -3178,48 +3186,50 @@ fn the_bridge_next_and_previous_are_refused_where_the_speaker_has_no_such_button
 #[test]
 fn the_bridge_volume_keys_move_the_speaker_a_few_steps_and_stop_at_the_limit() {
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     let dir = std::env::temp_dir().join(format!("sonostune-it-bridge-keys-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let level = || fake.get("Volume").parse::<i64>().unwrap();
     let start = level();
     // a pile of presses is three steps, in one request
-    let v = json_of(&bridge::volume_keys(&fake.addr, 50, dir.to_str().unwrap()));
+    let v = json_of(&bridge::volume_keys(&fake.addr, 50, dir.to_str().unwrap(), false));
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(level(), start + 3);
     assert_eq!(fake.events.lock().unwrap().actions.iter().filter(|a| a.contains("Relative")).count(), 1, "one request");
     // nothing net: nothing sent
     let sets = || fake.events.lock().unwrap().actions.iter().filter(|a| a.starts_with("Set") || a.starts_with("Snapshot")).count();
     let before = sets();
-    assert_eq!(json_of(&bridge::volume_keys(&fake.addr, 0, dir.to_str().unwrap()))["ok"], true);
+    assert_eq!(json_of(&bridge::volume_keys(&fake.addr, 0, dir.to_str().unwrap(), false))["ok"], true);
     assert_eq!(sets(), before, "no net presses, nothing changed");
     // the limit the window saved is read each time: up stops there and never lowers, down always works
     sonostune::app::ports::Store::save_key_limit(&FileStore::at(&dir), Some(start + 4)).unwrap();
-    json_of(&bridge::volume_keys(&fake.addr, 3, dir.to_str().unwrap()));
+    json_of(&bridge::volume_keys(&fake.addr, 3, dir.to_str().unwrap(), false));
     assert_eq!(level(), start + 4, "up to the limit, not past it");
-    let v = json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap()));
+    let v = json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap(), false));
     assert!(v["error"]["message"].as_str().unwrap().contains(&(start + 4).to_string()), "{v}");
     assert_eq!(level(), start + 4);
     sonostune::app::ports::Store::save_key_limit(&FileStore::at(&dir), Some(start)).unwrap();
-    json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap()));
+    json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap(), false));
     assert_eq!(level(), start + 4, "above the limit a press up leaves it where it is");
-    json_of(&bridge::volume_keys(&fake.addr, -2, dir.to_str().unwrap()));
+    json_of(&bridge::volume_keys(&fake.addr, -2, dir.to_str().unwrap(), false));
     assert_eq!(level(), start + 2);
     // a speaker nobody answers for gives the error object
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-    assert!(json_of(&bridge::volume_keys(&closed, 1, dir.to_str().unwrap()))["error"]["message"].as_str().is_some());
+    assert!(json_of(&bridge::volume_keys(&closed, 1, dir.to_str().unwrap(), false))["error"]["message"].as_str().is_some());
     std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
 fn the_bridge_refuses_a_key_limit_it_cannot_read_instead_of_taking_it_for_no_limit() {
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     let dir = std::env::temp_dir().join(format!("sonostune-it-bridge-badlimit-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let level = || fake.get("Volume").parse::<i64>().unwrap();
     let start = level();
     for junk in ["loud", "0", "101", ""] {
         std::fs::write(dir.join("key_limit.txt"), junk).unwrap();
-        let v = json_of(&bridge::volume_keys(&fake.addr, 2, dir.to_str().unwrap()));
+        let v = json_of(&bridge::volume_keys(&fake.addr, 2, dir.to_str().unwrap(), false));
         assert!(v.get("ok").is_none(), "{junk:?}: {v}");
         assert!(v["error"]["message"].as_str().unwrap().contains("limit"), "{v}");
         assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty(), "{v}");
@@ -3228,12 +3238,12 @@ fn the_bridge_refuses_a_key_limit_it_cannot_read_instead_of_taking_it_for_no_lim
     // a folder where the file should be, which cannot be read
     std::fs::remove_file(dir.join("key_limit.txt")).unwrap();
     std::fs::create_dir(dir.join("key_limit.txt")).unwrap();
-    assert!(json_of(&bridge::volume_keys(&fake.addr, -1, dir.to_str().unwrap())).get("error").is_some());
+    assert!(json_of(&bridge::volume_keys(&fake.addr, -1, dir.to_str().unwrap(), false)).get("error").is_some());
     assert_eq!(level(), start, "not even a step down");
     std::fs::remove_dir_all(&dir).unwrap();
     // no file at all is no limit
     std::fs::create_dir_all(&dir).unwrap();
-    assert_eq!(json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap()))["ok"], true);
+    assert_eq!(json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap(), false))["ok"], true);
     assert_eq!(level(), start + 1);
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -3241,13 +3251,14 @@ fn the_bridge_refuses_a_key_limit_it_cannot_read_instead_of_taking_it_for_no_lim
 #[test]
 fn the_bridge_acts_only_on_the_speaker_the_window_named_for_the_address() {
     let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
     spotify_playing(&fake);
     let dir = std::env::temp_dir().join(format!("sonostune-it-bridge-unit-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // the window said another speaker lives at this address: nothing is sent, and every press says to open sonostune
     bridge::expect(&fake.addr, "RINCON_SOMEONE_ELSE");
     let before = fake.events.lock().unwrap().actions.len();
-    for line in [bridge::now(&fake.addr), bridge::pause(&fake.addr), bridge::resume(&fake.addr), bridge::next(&fake.addr), bridge::previous(&fake.addr), bridge::volume_keys(&fake.addr, 2, dir.to_str().unwrap())] {
+    for line in [bridge::now(&fake.addr), bridge::pause(&fake.addr), bridge::resume(&fake.addr), bridge::next(&fake.addr), bridge::previous(&fake.addr), bridge::volume_keys(&fake.addr, 2, dir.to_str().unwrap(), false)] {
         let v = json_of(&line);
         assert!(v.get("ok").is_none(), "{v}");
         assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
@@ -3259,9 +3270,41 @@ fn the_bridge_acts_only_on_the_speaker_the_window_named_for_the_address() {
     bridge::expect(&fake.addr, "RINCON_FAKE01400");
     assert_eq!(json_of(&bridge::pause(&fake.addr))["ok"], true);
     assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
-    // an address nobody named: the first speaker seen there is the one
+    // an address nobody named (a phone that was updated, or a process that never heard from the window): nothing acts on it
     let other = Fake::start();
-    assert_eq!(json_of(&bridge::now(&other.addr))["room"], "Fake Room");
+    spotify_playing(&other);
+    let before = other.events.lock().unwrap().actions.len();
+    for line in [bridge::now(&other.addr), bridge::pause(&other.addr), bridge::next(&other.addr), bridge::volume_keys(&other.addr, 1, dir.to_str().unwrap(), false)] {
+        let v = json_of(&line);
+        assert!(v.get("ok").is_none(), "{v}");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("Open sonostune"), "{v}");
+    }
+    assert_eq!(other.get("TransportState"), "PLAYING", "nothing was sent to a speaker nobody named");
+    assert!(other.events.lock().unwrap().actions[before..].iter().all(|a| a.starts_with("Get")), "only questions");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_bridge_volume_keys_check_the_speaker_still_plays_when_the_phone_read_is_old() {
+    let fake = Fake::start();
+    bridge::expect(&fake.addr, FAKE_UNIT);
+    spotify_playing(&fake);
+    let dir = std::env::temp_dir().join(format!("sonostune-it-bridge-recheck-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let level = || fake.get("Volume").parse::<i64>().unwrap();
+    let start = level();
+    // someone paused it from another app: the keys are refused, and nothing moves
+    json_of(&bridge::pause(&fake.addr));
+    let v = json_of(&bridge::volume_keys(&fake.addr, 2, dir.to_str().unwrap(), true));
+    assert!(v["error"]["message"].as_str().unwrap().contains("not playing"), "{v}");
+    assert_eq!(level(), start, "the volume of a speaker that was stopped elsewhere is left alone");
+    // without the re-check (the phone's read is fresh) the burst goes through as before
+    assert_eq!(json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap(), false))["ok"], true);
+    // playing again: the re-check passes
+    json_of(&bridge::resume(&fake.addr));
+    let v = json_of(&bridge::volume_keys(&fake.addr, 1, dir.to_str().unwrap(), true));
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(level(), start + 2);
     std::fs::remove_dir_all(&dir).ok();
 }
 

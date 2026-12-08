@@ -1,8 +1,9 @@
 //! The buttons that work without the window (the media notification, the phone's volume keys) act on a speaker named by
-//! its address, kept in memory since the window picked it. An address can move to another speaker (the router hands it
-//! out again), and a press must never land on one the person did not pick. The window says which speaker (its unit id)
-//! belongs to the address; the first answer from an address nobody named is taken as the one. Any other unit at that
-//! address is refused, with the way out: open sonostune and pick again.
+//! its address. An address can move to another speaker (the router hands it out again), and a press must never land on one
+//! the person did not pick. The window says which speaker (its unit id) belongs to the address, and the phone keeps that with
+//! the saved speaker, so a process that was ended and started again is told again. An address nobody named is not trusted:
+//! nothing acts on it until the window has picked the speaker once. Any other unit at a named address is refused too,
+//! with the way out: open sonostune and pick again.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -30,17 +31,14 @@ impl Pins {
         self.units.lock().unwrap_or_else(|e| e.into_inner()).insert(address.to_string(), unit.to_string());
     }
 
-    /// The speaker at `address` says it is `unit`. Fine when that is the unit this address was given (or the first one
-    /// seen there); refused, with what to do, when another speaker answers now.
+    /// The speaker at `address` says it is `unit`. Fine when that is the unit the window named for this address; refused,
+    /// with what to do, when another speaker answers now, or when nobody has named one yet.
     pub fn check(&self, address: &str, unit: &str) -> R<()> {
-        let mut units = self.units.lock().unwrap_or_else(|e| e.into_inner());
+        let units = self.units.lock().unwrap_or_else(|e| e.into_inner());
         match units.get(address.trim()) {
-            Some(known) if known != unit => Err(Coded::boxed(Code::NoSpeaker, msg!("player-unit-changed"))),
-            Some(_) => Ok(()),
-            None => {
-                units.insert(address.trim().to_string(), unit.to_string());
-                Ok(())
-            }
+            Some(known) if known == unit => Ok(()),
+            Some(_) => Err(Coded::boxed(Code::NoSpeaker, msg!("player-unit-changed"))),
+            None => Err(Coded::boxed(Code::NoSpeaker, msg!("player-unit-unknown"))),
         }
     }
 }
@@ -67,11 +65,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_unit_seen_at_an_address_nobody_named_is_kept() {
+    fn an_address_nobody_named_is_not_trusted() {
         let pins = Pins::new();
+        let e = pins.check("192.168.1.21", "RINCON_A").unwrap_err().to_string();
+        assert!(e.contains("Open sonostune"), "the way out is said: {e}");
+        pins.expect("192.168.1.21", "RINCON_A");
         assert!(pins.check("192.168.1.21", "RINCON_A").is_ok());
-        assert!(pins.check("192.168.1.21", "RINCON_B").is_err());
-        assert!(pins.check("192.168.1.22", "RINCON_B").is_ok(), "another address, another speaker");
+        assert!(pins.check("192.168.1.22", "RINCON_A").is_err(), "another address was never named");
     }
 
     #[test]

@@ -27,6 +27,14 @@ final class PlayerRules {
 
     private long idleSince = -1;
 
+    /** The phone's last read of the speaker is fresh for this long: a volume key does not ask again within it. */
+    static final long FRESH_READ_MS = 30_000;
+
+    /** Must the first volume key of a burst read the speaker again? When the last read is older than {@link #FRESH_READ_MS}, or there was none (negative). */
+    static boolean needsFreshRead(long lastReadMs, long nowMs) {
+        return lastReadMs < 0 || nowMs < lastReadMs || nowMs - lastReadMs > FRESH_READ_MS;
+    }
+
     /**
      * Should a Play key resume the speaker? The notification's and the lock screen's own buttons always do
      * ({@code fromSystemUi}). Any other source (a headset button, a car, a Bluetooth connect that sends Play by itself) only

@@ -172,6 +172,17 @@ pub fn keys(sp: &dyn Speaker, store: &dyn Store, presses: i64, limit: Option<i64
     send(sp, store, &Aim::Group, &request).said.map_err(|e| e.into())
 }
 
+/// The keys outside the window act only on a speaker that is playing. When the phone's last read of the speaker is old
+/// (someone may have paused it from another app), read it again before the first key of a burst: a speaker that is not
+/// playing refuses the keys, so a press never moves the volume of a speaker that was stopped elsewhere.
+pub fn require_playing(sp: &dyn Speaker) -> R<()> {
+    match sp.now_playing() {
+        Ok(n) if n.state == crate::domain::Play::Playing => Ok(()),
+        Ok(_) => Err(msg!("keys-not-playing").into()),
+        Err(e) => Err(e),
+    }
+}
+
 /// How loud the speaker says it is, asked after the last change of a run.
 #[derive(Clone, Debug)]
 pub enum Reading {
@@ -963,5 +974,19 @@ mod tests {
         assert_eq!(sp.group_log(), [format!("snapshot {}", me.uuid), format!("step {} +{STEP}", me.uuid)]);
         assert!(sp.volume_of(&me.uuid) > 20 && sp.volume_of(&den.uuid) > 40);
         assert_eq!(store.load_undo(&me.uuid).unwrap(), None, "the window's undo step is not touched from here");
+    }
+
+    #[test]
+    fn keys_outside_the_window_need_a_speaker_that_plays_right_now() {
+        use crate::domain::{NowPlaying, Play};
+        let sp = FakeSpeaker::new();
+        for (state, ok) in [(Play::Playing, true), (Play::Paused, false), (Play::Stopped, false), (Play::Busy, false)] {
+            sp.set_now(NowPlaying { state, ..NowPlaying::default() });
+            let said = require_playing(&sp);
+            assert_eq!(said.is_ok(), ok, "{state:?}");
+            if !ok {
+                assert!(said.unwrap_err().to_string().contains("not playing"));
+            }
+        }
     }
 }

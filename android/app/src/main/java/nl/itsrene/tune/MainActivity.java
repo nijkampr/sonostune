@@ -42,8 +42,18 @@ public class MainActivity extends GameActivity {
         Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
-        super.onCreate(savedInstanceState);
+        // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
         current = this;
+        super.onCreate(savedInstanceState);
+    }
+
+    /**
+     * Every time the window comes to the front: the media notification starts if it is not there, so a player that was hidden
+     * ("Hide player" lasts until the app is opened again) comes back. A window that stays open keeps it hidden.
+     */
+    @Override
+    protected void onStart() {
+        super.onStart();
         startPlayer();
     }
 
@@ -155,14 +165,17 @@ public class MainActivity extends GameActivity {
     private void startPlayer() {
         // Any app can start this activity with an extra, so only a debug build reads it, and only a home network address counts.
         String given = null;
+        String debugUnit = null;
         if (BuildConfig.DEBUG && getIntent() != null) {
             given = LocalAddress.clean(getIntent().getStringExtra(PlayerService.EXTRA_ADDRESS));
+            // the unit id of that speaker, so the buttons accept it (the emulator test's fake); a phone's window gets it from the Rust side
+            debugUnit = getIntent().getStringExtra(PlayerService.EXTRA_UNIT);
         }
         // This process is the only one that writes the saved address; the service gets it in the intent and keeps none.
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         if (given != null) {
-            // an address typed on the command line has no unit: the first speaker seen there is the one
-            prefs.edit().putString(PlayerService.EXTRA_ADDRESS, given).putString(UNIT, "").apply();
+            // an address typed on the command line has no unit unless one is given: until the window picks the speaker, nothing acts on it
+            prefs.edit().putString(PlayerService.EXTRA_ADDRESS, given).putString(UNIT, debugUnit == null ? "" : debugUnit.trim()).apply();
         }
         String address = given != null ? given : LocalAddress.clean(prefs.getString(PlayerService.EXTRA_ADDRESS, ""));
         if (address != null && !address.isEmpty()) {

@@ -838,6 +838,10 @@ volume-at-key-limit = volume stays at { $limit }, the most the volume keys may t
 keys-limit-unreadable = The volume limit could not be read, so the volume keys changed nothing. Open sonostune, then switch the limit off or set it again.
 # Said by the media notification and the volume keys when another speaker answers at the address of the one you picked.
 player-unit-changed = Another speaker answers at this address now, so nothing was sent. Open sonostune and pick your speaker again.
+# Said by the media notification and the volume keys when the window has not picked a speaker yet (for example after an update).
+player-unit-unknown = The player does not know which speaker is yours yet, so nothing was sent. Open sonostune once and pick your speaker.
+# Said by the volume keys outside the window when the speaker is not playing any more. The keys are the phone's own again.
+keys-not-playing = The speaker is not playing, so the volume keys changed nothing. They are the phone's own again.
 volume-still-moving = The volume is still being set. Wait a moment and try again.
 volume-restarted = Volume changes hit a problem and were started again. Try once more.
 volume-stopped = Volume changes stopped working. Close the window and open it again.

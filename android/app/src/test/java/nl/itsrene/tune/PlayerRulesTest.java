@@ -82,6 +82,18 @@ public class PlayerRulesTest {
     }
 
     @Test
+    public void aVolumeKeyChecksAgainWhenTheLastReadIsOld() {
+        long now = 100 * MINUTE;
+        assertTrue("never read", PlayerRules.needsFreshRead(-1, now));
+        assertFalse("read a second ago", PlayerRules.needsFreshRead(now - 1_000, now));
+        assertFalse("right at the limit", PlayerRules.needsFreshRead(now - PlayerRules.FRESH_READ_MS, now));
+        assertTrue("just past it", PlayerRules.needsFreshRead(now - PlayerRules.FRESH_READ_MS - 1, now));
+        assertTrue("with the screen off the slow check is far older", PlayerRules.needsFreshRead(now - PlayerRules.SCREEN_OFF_MS, now));
+        assertTrue("a clock that went backwards is no read", PlayerRules.needsFreshRead(now + 1, now));
+        assertEquals(30_000, PlayerRules.FRESH_READ_MS);
+    }
+
+    @Test
     public void theLimitIsFifteenMinutes() {
         assertEquals(15 * MINUTE, PlayerRules.IDLE_LIMIT_MS);
     }

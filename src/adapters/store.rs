@@ -114,6 +114,10 @@ impl FileStore {
     }
 
     /// The settings folder, `None` when there is no home folder.
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+
     /// The limit for the phone's volume keys, read so that a file we cannot read is told apart from no limit: nothing saved is
     /// `Ok(None)`, a file that is there but cannot be read or holds nonsense is an error. For the keys that act without the window,
     /// which must not take "unreadable" for "no limit".
@@ -128,10 +132,6 @@ impl FileStore {
             Ok(n) if (1..=100).contains(&n) => Ok(Some(n)),
             _ => Err(msg!("keys-limit-unreadable").into()),
         }
-    }
-
-    pub fn dir(&self) -> Option<&Path> {
-        self.dir.as_deref()
     }
 
     /// A path inside the settings folder. Every use of the folder goes through

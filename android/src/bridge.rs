@@ -68,10 +68,15 @@ fn press(address: &str, action: Action) -> String {
 /// a few. `config` is the settings folder (the window's process knows it from the environment, this one does not):
 /// the limit for the keys is read from it each time, since the window can change it while this runs. A limit that
 /// cannot be read changes nothing (it is not "no limit"). A press up at or over the limit answers with the error object
-/// that says so, and changes nothing. The same use case as the window's keys.
-pub fn volume_keys(address: &str, presses: i64, config: &str) -> String {
+/// that says so, and changes nothing. The same use case as the window's keys. With `recheck` the speaker is asked first whether
+/// it plays, and a speaker that does not refuses the keys (the phone's read of it was old).
+pub fn volume_keys(address: &str, presses: i64, config: &str, recheck: bool) -> String {
     let store = if config.trim().is_empty() { FileStore::open() } else { FileStore::at(config.trim()) };
     on_speaker(address, |sp| {
+        // the phone's last read of the speaker is old: someone may have paused it from another app since
+        if recheck {
+            fast_volume::require_playing(sp)?;
+        }
         let limit = store.key_limit_checked()?;
         let said = fast_volume::keys(sp, &store, presses, limit)?;
         Ok(json::ok(&said))

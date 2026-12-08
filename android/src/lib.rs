@@ -135,7 +135,7 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_expect<'a>(mut env: EnvUnowne
 /// The phone's volume keys outside the window: `presses` is up minus down since the last call, `config` the settings folder
 /// (the service's process does not get it from the environment). Held to a few steps, and to the key limit, in Rust.
 #[no_mangle]
-pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKeys<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>, presses: jni::sys::jint, config: JString<'a>) -> JString<'a> {
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKeys<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, address: JString<'a>, presses: jni::sys::jint, config: JString<'a>, recheck: jni::sys::jint) -> JString<'a> {
     init_log();
-    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::volume_keys(&address.to_string(), i64::from(presses), &config.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::volume_keys(&address.to_string(), i64::from(presses), &config.to_string(), recheck != 0)) }).resolve::<ThrowRuntimeExAndDefault>()
 }

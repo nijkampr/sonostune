@@ -11,6 +11,8 @@ OUT="${E2E_OUT:-e2e-out}"
 PKG=nl.itsrene.tune.debug
 # the emulator reaches the computer's loopback at 10.0.2.2
 ADDRESS=10.0.2.2:1400
+# the fake speaker's unit id: the window names it for the address, and the buttons only act on that speaker
+UNIT=RINCON_FAKE01400
 FAKE_LOG="$OUT/fake.log"
 mkdir -p "$OUT"
 
@@ -75,7 +77,7 @@ sleep 10
 # 3. the app's service asks the fake what is playing: the emulator reaches the fake
 for try in 1 2 3; do
   echo "starting the app (try $try)"
-  adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --es address "$ADDRESS" || fail "the app did not start"
+  adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --es address "$ADDRESS" --es unit "$UNIT" || fail "the app did not start"
   for _ in $(seq 1 60); do fake_said "asked " && break; sleep 1; done
   fake_said "asked " && break
 done
@@ -92,7 +94,7 @@ echo "ok: the search took the multicast lock and let it go"
 adb exec-out screencap -p > "$OUT/window.png" 2>/dev/null || echo "no screenshot"
 
 # 4. Pause, as the notification's button does it: the service's own action
-adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" || fail "the service did not take the Pause action"
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused" fake_said "TransportState=PAUSED_PLAYBACK"
 fake_said "asked Pause" || fail "the fake went to paused without being sent Pause"
 echo "PASSED: the app paused the fake speaker"
@@ -122,7 +124,7 @@ press_media_key() {
     echo "ok: the $name key was routed by Android to the session and reached the fake speaker"
   else
     echo "note: Android did not route the $name key to the session; sending it to the session directly"
-    adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a android.intent.action.MEDIA_BUTTON --ei key_code "$code" --es address "$ADDRESS" || fail "the service did not take the $name key"
+    adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a android.intent.action.MEDIA_BUTTON --ei key_code "$code" --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the $name key"
     wait_for 30 "the $name key reached the fake speaker through the session" fake_said "$marker"
   fi
 }
@@ -162,7 +164,7 @@ else
   # Android only sends a volume key to a remote session when it thinks something plays; on the emulator it did not
   echo "note: Android did not route the volume key to the session; asking the session to adjust its volume directly"
   adb shell dumpsys media_session > "$OUT/media-session-volume.txt" 2>&1
-  adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.VOLUME --ei adjust 1 --es address "$ADDRESS" || fail "the service did not take the volume step"
+  adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.VOLUME --ei adjust 1 --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the volume step"
   wait_for 30 "the session's volume step reached the fake speaker" volume_asked
 fi
 adb logcat -d -s sonostune | grep 'volume keys' | tail -n 3
@@ -309,7 +311,7 @@ echo "PASSED: a clock rule switched the fake speaker with the app closed and put
 # app's processes, so this comes last. It only writes what it sees; it never fails the run.
 adb shell pm revoke "$PKG" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1
 sleep 3
-adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.REFRESH --es address "$ADDRESS" > /dev/null 2>&1
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.REFRESH --es address "$ADDRESS" --es unit "$UNIT" > /dev/null 2>&1
 sleep 10
 adb shell dumpsys notification --noredact > "$OUT/notifications-without-permission.txt" 2>&1
 if grep -q 'MediaStyle' "$OUT/notifications-without-permission.txt"; then

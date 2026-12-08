@@ -90,7 +90,9 @@ final class Bridge {
      * The phone's volume keys when the window is not the one taking them (the lock screen, the screen off):
      * {@code presses} is up minus down since the last call. The Rust side holds it to a few steps and to the limit for the keys it
      * reads from {@code configDir} (the settings folder, which this process does not get from the environment).
-     * Answers like {@code sonostune volume --json}, or the error object when a step up is held back by the limit.
+     * {@code recheck} (1) asks the speaker first whether it plays: the phone's last read is old, and a speaker that someone paused
+     * elsewhere refuses the keys. Answers like {@code sonostune volume --json}, or the error object when a step is held back
+     * (the limit, not playing, another speaker).
      */
-    static native String volumeKeys(String address, int presses, String configDir);
+    static native String volumeKeys(String address, int presses, String configDir, int recheck);
 }
