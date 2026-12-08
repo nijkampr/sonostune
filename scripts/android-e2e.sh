@@ -112,8 +112,13 @@ adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent a
 sleep 3
 adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
 # the card of the most recent app is in the middle; swipe it up and off the screen
-adb shell input swipe 540 1300 540 100 200
-for _ in $(seq 1 15); do destroyed && break; sleep 1; done
+# a quick flick; try a few, since the card needs a fast enough swipe
+for flick in "540 1200 540 100 60" "540 1500 540 50 100" "540 1000 540 100 40"; do
+  # shellcheck disable=SC2086
+  adb shell input swipe $flick
+  for _ in $(seq 1 5); do destroyed && break; sleep 1; done
+  destroyed && break
+done
 if ! destroyed; then
   echo "swiping the card did not close the window; on top now:"; top_activity
   adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null
