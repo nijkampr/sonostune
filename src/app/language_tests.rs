@@ -70,6 +70,8 @@ fn a_group_volume_says_what_it_did_in_the_language() {
         sp.set_layout_rooms(vec![a.clone()]);
         assert!(marked(&crate::app::control::undo(&sp, &store).unwrap_err().to_string()), "a room that left the group");
         assert!(marked(&volume::parse("loud").unwrap_err().to_string()));
+        assert!(marked(&crate::i18n::msg!("window-volume-this-room-only")));
+        assert!(marked(&crate::i18n::msg!("volume-undo-room-moved", room = "B")));
     });
 }
 

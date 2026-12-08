@@ -72,14 +72,18 @@ fn names(rooms: &[Player]) -> String {
     list_and(&rooms.iter().map(|p| clean_text(&p.room)).collect::<Vec<_>>())
 }
 
-/// Keep how loud every room of the group is as this room's undo step, when this change starts a new one.
-/// A level that can't be read leaves no step at all, as everywhere else: an old step would undo too much.
-fn keep_levels(sp: &dyn Speaker, store: &dyn Store, g: &Group, undoable: bool) {
-    if !undoable {
-        return;
-    }
+/// How loud every room of the group is now, read before a change that starts a new undo step. None when a level
+/// can't be read: that leaves no step at all, as everywhere else, because an old step would undo too much.
+fn read_levels(sp: &dyn Speaker, g: &Group) -> Option<Vec<(String, i64)>> {
+    g.rooms.iter().map(|p| Some((p.uuid.clone(), sp.room_volume(p).ok()?))).collect()
+}
+
+/// Keep those levels as this room's undo step. Only called once the change went through (at least in part): a change
+/// that never happened must not take away the step for the one before it. `before` is None when this change
+/// does not start a step (the middle of a slider drag).
+fn keep_levels(sp: &dyn Speaker, store: &dyn Store, before: Option<Option<Vec<(String, i64)>>>) {
+    let Some(before) = before else { return };
     let me = &sp.player().uuid;
-    let before: Option<Vec<(String, i64)>> = g.rooms.iter().map(|p| Some((p.uuid.clone(), sp.room_volume(p).ok()?))).collect();
     store.clear_undo(me);
     store.clear_group_undo(me);
     if let Some(before) = before {
@@ -96,7 +100,7 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
     let Some(g) = group else {
         return change(sp, store, Setting::Volume, Value::Level(volume), undoable);
     };
-    keep_levels(sp, store, &g, undoable);
+    let before = undoable.then(|| read_levels(sp, &g));
     let rooms = names(&g.rooms);
     if way == Way::LevelAll {
         let failed: Vec<String> = g
@@ -104,6 +108,7 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
             .iter()
             .filter_map(|p| sp.set_room_volume(p, volume).err().map(|e| msg!("control-write-failed", name = clean_text(&p.room), why = e.to_string())))
             .collect();
+        keep_levels(sp, store, before);
         return finish(
             msg!("volume-level-all-done", volume = volume, rooms = rooms.as_str()),
             msg!("volume-level-all-partly", volume = volume),
@@ -114,6 +119,7 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
     // Sonos wants the snapshot before every change: it is how the rooms keep their balance
     sp.snapshot_group_volume(&g.lead)?;
     sp.set_group_volume(&g.lead, volume)?;
+    keep_levels(sp, store, before);
     Ok(msg!("volume-group-set", volume = volume, rooms = rooms.as_str()))
 }
 
@@ -124,22 +130,26 @@ pub fn set_room(sp: &dyn Speaker, store: &dyn Store, room: &Player, volume: i64,
     if room.uuid == sp.player().uuid {
         return change(sp, store, Setting::Volume, Value::Level(volume), undoable);
     }
-    if let Some(g) = group_of(sp) {
-        keep_levels(sp, store, &g, undoable);
-    }
+    let before = group_of(sp).and_then(|g| undoable.then(|| read_levels(sp, &g)));
     sp.set_room_volume(room, volume)?;
+    keep_levels(sp, store, before);
     Ok(msg!("volume-room-set", volume = volume, room = clean_text(&room.room)))
 }
 
 /// Put every room back to the volumes of a group step (a room's unit id and its volume). A room that is not in the
-/// house any more is left alone and said so.
+/// house any more, or that no longer plays with this room's group, is left alone and said so.
 pub fn undo_group(sp: &dyn Speaker, steps: &[(String, i64)]) -> R<String> {
     let me = sp.player();
     let rooms = sp.layout_rooms().map_err(|_| Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-rooms")))?;
+    // the group as it is now: a room that someone moved to another group, or took out, must not be set by us
+    let lead = sp.coordinator_of(&me.uuid).ok();
     let mut failed = Vec::new();
     for (uuid, volume) in steps {
         let room = rooms.iter().find(|p| p.uuid == *uuid).or(Some(me).filter(|m| m.uuid == *uuid));
         match room {
+            Some(p) if p.uuid != me.uuid && lead.is_some() && sp.coordinator_of(&p.uuid).ok() != lead => {
+                failed.push(msg!("volume-undo-room-moved", room = clean_text(&p.room)));
+            }
             Some(p) => {
                 if let Err(e) = sp.set_room_volume(p, *volume) {
                     failed.push(msg!("control-write-failed", name = clean_text(&p.room), why = e.to_string()));
@@ -313,6 +323,31 @@ mod tests {
         let e = control::undo(&sp, &store).unwrap_err();
         assert!(e.to_string().contains("isn't in the house"), "{e}");
         assert_eq!(levels_of(&sp, &rooms), [10, 20, 60]);
+    }
+
+    #[test]
+    fn a_room_in_another_group_or_alone_is_left_alone_by_undo() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        // Living is still in the house but plays with Kitchen's lead no more: alone
+        sp.join_room(&rooms[2], &rooms[2].uuid).unwrap();
+        assert_eq!(sp.coordinator_of(&rooms[2].uuid).unwrap(), rooms[2].uuid);
+        let e = control::undo(&sp, &store).unwrap_err();
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+        assert!(e.to_string().contains("Living") && e.to_string().contains("isn't in the group any more"), "{e}");
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 60], "Kitchen and Den are back, Living stays where it is");
+    }
+
+    #[test]
+    fn a_failed_group_change_keeps_the_step_before_it() {
+        let (sp, store, rooms) = trio();
+        control::change_text(&sp, &store, "bass", "3", true).unwrap();
+        sp.fail_group_volume(true);
+        assert!(set(&sp, &store, 40, Way::Group, true).is_err());
+        sp.fail_group_volume(false);
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().bass, 1, "the bass step is still the last change that happened");
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30]);
     }
 
     #[test]

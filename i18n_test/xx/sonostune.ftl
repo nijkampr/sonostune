@@ -187,6 +187,7 @@ window-section-volume-group = xx: volume, whole group
 window-volume-each-room = xx: each room
 window-level-all = xx: same level for every room
 window-level-all-tip = xx: Put every room of the group at the level of the slider above.
+window-volume-this-room-only = xx: Couldn't read every room of the group right now, so this slider sets only this room. Try again in a moment.
 window-section-eq = xx: eq
 window-eq-flat = xx: 0 = flat
 # The names of the sound settings next to their sliders.
@@ -819,6 +820,8 @@ volume-level-all-then = xx: Run the same command again to try once more, or run 
 # { $room } is the name of one room.
 volume-room-set = xx: volume -> { $volume } in { $room } only
 volume-undo-room-gone = xx: A room of the group isn't in the house any more, so its volume was left as it is
+# { $room } is the name of one room.
+volume-undo-room-moved = xx: { $room } isn't in the group any more, so its volume was left as it is
 volume-undo-cant-see-rooms = xx: Couldn't see which rooms are in the house, so their volumes were not put back. Check that the speakers are on, then run sonostune undo again.
 # { $group } is the level of the whole group. { $rooms } lists each room with its level, for example "Kitchen 10, Den 20".
 cli-volume-group = xx: The whole group is at { $group }: { $rooms }.

@@ -185,6 +185,8 @@ pub struct Session {
     /// How loud the group and each room are, read after every state; None while the room plays alone.
     levels_rx: Receiver<Option<Levels>>,
     levels: Option<Levels>,
+    /// The reader has said at least once how loud the group is (or that it can't tell).
+    levels_seen: bool,
     /// What the group slider and each room's slider show (by unit id); follow the speaker unless you're touching them.
     group_mirror: i64,
     room_mirror: BTreeMap<String, i64>,
@@ -519,6 +521,7 @@ impl Session {
             state_rx,
             levels_rx,
             levels: None,
+            levels_seen: false,
             group_mirror: 0,
             room_mirror: BTreeMap::new(),
             pending_group: None,
@@ -745,6 +748,7 @@ impl Session {
         let mut levels_fresh = false;
         while let Ok(l) = self.levels_rx.try_recv() {
             self.levels = l;
+            self.levels_seen = true;
             levels_fresh = true;
         }
         while let Ok(m) = self.status_rx.try_recv() {
@@ -1009,6 +1013,11 @@ impl Session {
                 self.edit(Setting::Volume, Value::Level(self.mirror.volume));
             }
         });
+        // grouped, but a level couldn't be read: this slider is this room's own, and the person should know
+        let grouped = self.state.as_ref().is_some_and(|st| !st.grouped_with.is_empty());
+        if grouped && self.levels_seen {
+            ui.label(mono(msg!("window-volume-this-room-only")).color(MUTED));
+        }
     }
 
     /// The volume of a room that plays with others: the whole group on top, each room under it, and a button
