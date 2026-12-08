@@ -767,3 +767,28 @@ fn what_another_app_shared_says_everything_in_the_language() {
         assert!(marked(&play(&sp, &FakeHost::default(), &web, None, &page, &mut || {}).err().expect("a page").to_string()));
     });
 }
+
+#[test]
+fn a_tag_and_an_app_icon_shortcut_say_everything_in_the_language() {
+    use crate::app::fakes::FakeNet;
+    use crate::app::ports::Store;
+    use crate::app::tag::{apply_shortcut, apply_tag, link, parse, Writing};
+    use crate::domain::Player;
+    in_language("xx", || {
+        let (den, store) = (Player { address: "192.0.2.7".into(), uuid: "RINCON_FAKE7".into(), room: "Den".into() }, MemStore::default());
+        let open = |p: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(p)) };
+        // a tag that is not ours, a profile that is not there, a room that is not known, a room that does not answer, no room kept
+        assert!(marked(&parse("https://example.com").unwrap_err().to_string()));
+        store.remember(&den);
+        let net = FakeNet::new(vec![den.clone()]);
+        assert!(marked(&apply_tag(&store, &net, &open, &link("Den", "nope")).unwrap_err().to_string()));
+        assert!(marked(&apply_tag(&store, &net, &open, &link("Garage", "film")).unwrap_err().to_string()));
+        assert!(marked(&apply_tag(&store, &FakeNet::new(vec![]), &open, &link("Den", "film")).unwrap_err().to_string()));
+        assert!(marked(&apply_shortcut(&MemStore::default(), &net, &open, "film").unwrap_err().to_string()));
+        // a profile applied through a tag says so in the language
+        assert!(marked(&apply_tag(&store, &net, &open, &link("Den", "film")).unwrap()));
+        for w in [Writing::Waiting, Writing::Done, Writing::TooSmall, Writing::Locked, Writing::Failed, Writing::Off] {
+            assert!(marked(&w.text("Den", "film").unwrap()), "{w:?}");
+        }
+    });
+}

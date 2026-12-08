@@ -28,6 +28,10 @@
     <!-- ClockWatcher: set the alarm again after the phone starts (the system forgets alarms when it is off). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Writing a profile to an NFC tag (#145), and reading one. Phones without NFC can still install the app: the window then shows nothing about tags. -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+
     <application
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="false"
@@ -65,6 +69,41 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- The long-press shortcuts on the app icon (#145), made by Shortcuts. Not exported: the launcher starts a shortcut as this app, and no other app can
+             start this. In the player's process and its own task, so the window is never brought forward and closing it changes nothing. It starts ProfileService. -->
+        <activity
+            android:name=".ProfileActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:process=":player"
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- A tapped tag with a profile on it (#145). The system starts this, so it has to be exported, which means another app could start it with an intent made
+             to look like a tag. TagIntent lets through only the system's tag dispatch with a link of ours first, and the Rust side checks the link, that the profile exists and
+             that the room is one the app knows (never an address from the tag). The worst a forged tag can do is apply a profile the person made to a room of theirs. -->
+        <activity
+            android:name=".TagActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:process=":player"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="sonostune" android:host="profile" />
+            </intent-filter>
+        </activity>
+
+        <!-- Applies the profile for ProfileActivity and TagActivity, in the player's process, and shows what happened. -->
+        <service
+            android:name=".ProfileService"
+            android:exported="false"
+            android:process=":player" />
 
         <service
             android:name=".PlayerService"

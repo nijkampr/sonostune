@@ -528,6 +528,8 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The room and the profile a tag is being written for (#145), so what the phone says about it can name them.
+    tag_for: Option<(String, String)>,
     /// The text of the profile last shared, shown so it can be copied by hand too (a phone has no copy button).
     shared_text: String,
     /// Sharing: the pasted text and the name to save it under.
@@ -1019,6 +1021,7 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            tag_for: None,
             shared_text: String::new(),
             import_text: String::new(),
             import_name: String::new(),
@@ -2287,6 +2290,52 @@ impl Session {
             }
         });
         self.share(ui);
+        self.tag(ui);
+    }
+
+    /// Write a profile to an NFC tag (#145), only on a phone that has NFC. The tag holds this room's name and the profile's name; the phone's
+    /// side waits for a tag, writes it, and says how it went. Tapping the tag later switches the room, with the window closed.
+    fn tag(&mut self, ui: &mut egui::Ui) {
+        let Some(phone) = crate::app::tag::phone() else { return };
+        let state = crate::app::tag::Writing::from_code(phone.state());
+        if state == crate::app::tag::Writing::Missing {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(mono(msg!("window-tag-title")));
+        ui.label(msg!("window-tag-hint"));
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+            names.extend(self.saved.iter().cloned());
+            for name in names {
+                if toggle(ui, &name, false).on_hover_text(msg!("window-tag-tip")).clicked() {
+                    chosen = Some(name);
+                }
+            }
+        });
+        if let Some(name) = chosen {
+            let room = self.sp.player().room.clone();
+            match crate::app::tag::link_for_tag(&*store(), &room, &name) {
+                Ok(link) => {
+                    phone.write(&link);
+                    self.tag_for = Some((room, name));
+                }
+                Err(e) => self.status = Some(Status::action(Err(e.to_string()))),
+            }
+        }
+        if let Some((room, name)) = &self.tag_for {
+            if let Some(text) = state.text(room, name) {
+                ui.label(text);
+            }
+        }
+        if state == crate::app::tag::Writing::Waiting {
+            if toggle(ui, &msg!("window-tag-cancel"), false).clicked() {
+                phone.cancel();
+            }
+            // the phone says when a tag was written: look again soon
+            ui.ctx().request_repaint_after(Duration::from_millis(400));
+        }
     }
 
     /// Share a profile as a text, and take one in. Importing only saves it: the person applies it with the buttons above.

@@ -167,6 +167,27 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKeys<'a>(mut env: EnvUn
     env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::volume_keys(&address.to_string(), i64::from(presses), &config.to_string(), recheck != 0)) }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// A profile from a long-press shortcut on the app icon (#145): applied to the room last used. `folder` is the settings folder. Off the main thread.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_profile<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, folder: JString<'a>, name: JString<'a>) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::profile(&folder.to_string(), &name.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// An NFC tag was tapped (#145): `link` is the text on it, checked in Rust before anything is applied. Off the main thread.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_tag<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, folder: JString<'a>, link: JString<'a>) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::tag(&folder.to_string(), &link.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// The names of the profiles the app icon's shortcuts are made for, one per line. Reads files only.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_profileNames<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, folder: JString<'a>) -> JString<'a> {
+    init_log();
+    env.with_env(|env| -> jni::errors::Result<_> { JString::from_str(env, bridge::profile_names(&folder.to_string())) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// The widget and the quick settings tile (#40): one command for the room last used. `folder` is the app's settings folder
 /// (this process never runs `android_main`, so Java says where it is) and `command` is one of the words of `favourite::Command`.
 /// Like the calls above it does network work: call it off the main thread.

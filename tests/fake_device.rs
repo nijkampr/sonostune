@@ -3457,6 +3457,54 @@ fn the_favourite_room_plays_and_pauses_as_the_button_said_and_does_nothing_when_
 }
 
 #[test]
+fn a_shortcut_from_the_app_icon_applies_the_profile_to_the_favourite_room_and_refuses_what_is_not_a_profile() {
+    let fake = Fake::start();
+    let dir = kept_folder("shortcut", &fake);
+    assert_eq!(fake.get("SubGain"), "4");
+    let v = json_of(&bridge::profile(&dir, "film"));
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(fake.get("SubGain"), "5", "the film profile puts the sub at 5");
+    // a name that is not a profile changes nothing and says what to do
+    fake.set("SubGain", "4");
+    let v = json_of(&bridge::profile(&dir, "nope"));
+    assert!(v["error"]["message"].as_str().unwrap().contains("nope"), "{v}");
+    assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty(), "{v}");
+    assert_eq!(fake.get("SubGain"), "4");
+    // no room kept: the message says to open sonostune
+    let v = json_of(&bridge::profile("", "film"));
+    assert_eq!(v["error"]["code"], "no_speaker", "{v}");
+    // the names a shortcut is made for: the four built-in ones, then the saved ones
+    let names = bridge::profile_names(&dir);
+    assert_eq!(names.lines().collect::<Vec<_>>(), ["film", "music", "late", "party"]);
+}
+
+#[test]
+fn a_tag_applies_its_profile_to_the_room_it_names_and_a_bad_or_unreachable_one_changes_nothing() {
+    use sonostune::app::tag;
+    let fake = Fake::start();
+    let dir = kept_folder("tag", &fake);
+    let room = fake.player().room;
+    let v = json_of(&bridge::tag(&dir, &tag::link(&room, "film")));
+    assert_eq!(v["ok"], true, "{v}");
+    assert_eq!(fake.get("SubGain"), "5");
+    fake.set("SubGain", "4");
+    // not our link, a room the app doesn't know, a profile that isn't there: nothing is written
+    for link in ["https://example.com/", &tag::link("Garage", "film"), &tag::link(&room, "nope"), "sonostune://profile?room=x"] {
+        let v = json_of(&bridge::tag(&dir, link));
+        assert!(v["error"]["message"].is_string() && !v["error"]["what_to_do"].as_str().unwrap().is_empty(), "{link}: {v}");
+        assert_eq!(fake.get("SubGain"), "4", "{link}");
+    }
+    // the room is known but nothing answers at its address any more
+    let gone = std::env::temp_dir().join(format!("sonostune-fav-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&gone);
+    sonostune::app::ports::Store::remember(&FileStore::at(&gone), &Player { address: "127.0.0.1:1".into(), ..fake.player() });
+    let v = json_of(&bridge::tag(gone.to_str().unwrap(), &tag::link(&room, "film")));
+    assert_eq!(v["error"]["code"], "no_speaker", "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains(&room), "{v}");
+    assert_eq!(fake.get("SubGain"), "4");
+}
+
+#[test]
 fn the_favourite_room_steps_the_volume_and_stops_at_the_ends() {
     let fake = Fake::start();
     let dir = kept_folder("volume", &fake);

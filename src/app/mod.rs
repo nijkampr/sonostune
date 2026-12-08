@@ -46,6 +46,7 @@ pub mod rulegroup;
 pub mod rooms;
 pub mod share;
 pub mod sleep;
+pub mod tag;
 pub mod tuning;
 pub mod upnp_off;
 pub mod volume;
