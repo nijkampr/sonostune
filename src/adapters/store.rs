@@ -87,6 +87,8 @@ fn player_line(line: &str) -> Option<Player> {
     let mut f = line.splitn(3, '\t');
     let tidy = |s: &str, max: usize| s.chars().filter(|c| !c.is_control()).take(max).collect::<String>();
     let (address, uuid, room) = (tidy(f.next()?, MAX_ADDRESS), tidy(f.next()?, MAX_ID), tidy(f.next().unwrap_or(""), MAX_ROOM));
+    // Player::new cleans the name once more: clean_text (domain/now.rs) drops control characters and the invisible
+    // ones that reorder text (U+202E and the other direction marks, zero-width spaces), which `is_control` keeps
     (!address.is_empty() && !uuid.is_empty()).then(|| Player::new(&address, &uuid, &room))
 }
 
