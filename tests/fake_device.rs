@@ -3050,6 +3050,87 @@ fn the_bridge_gives_a_json_error_for_an_address_nobody_answers() {
     }
 }
 
+/// Finding speakers on a phone (#35): the speakers' own announcements as a second way, and the multicast lock.
+mod on_a_phone {
+    use super::*;
+    use sonostune::adapters::upnp::discovery::house;
+    use sonostune::app::find::{search, Link, Phone, Platform};
+    use sonostune::app::upnp_off::is_off;
+    use std::sync::atomic::AtomicUsize;
+
+    /// A phone that announces some addresses and counts the lock.
+    struct TestPhone {
+        announced: Vec<String>,
+        held: AtomicUsize,
+        released: AtomicUsize,
+    }
+
+    impl TestPhone {
+        fn announcing(addresses: &[&str]) -> Arc<TestPhone> {
+            Arc::new(TestPhone { announced: addresses.iter().map(|a| a.to_string()).collect(), held: AtomicUsize::new(0), released: AtomicUsize::new(0) })
+        }
+        fn lock(&self) -> (usize, usize) {
+            (self.held.load(Ordering::SeqCst), self.released.load(Ordering::SeqCst))
+        }
+    }
+
+    impl Phone for TestPhone {
+        fn hold_multicast(&self) {
+            self.held.fetch_add(1, Ordering::SeqCst);
+        }
+        fn release_multicast(&self) {
+            self.released.fetch_add(1, Ordering::SeqCst);
+        }
+        fn service_addresses(&self, _: Duration) -> sonostune::R<Vec<String>> {
+            Ok(self.announced.clone())
+        }
+        fn link(&self) -> Link {
+            Link::Wifi
+        }
+    }
+
+    #[test]
+    fn a_speaker_that_announces_itself_gives_its_room_and_never_its_sub() {
+        // the fake is one room with a sub and two surrounds as hidden satellites; the search heard nothing
+        let f = Fake::start();
+        let phone = TestPhone::announcing(&[&f.addr]);
+        let platform = Platform::new(phone.clone());
+        let rooms = search(Some(&platform), || Ok(vec![]), house).unwrap();
+        assert_eq!(rooms.iter().map(|p| (p.room.as_str(), p.address.as_str())).collect::<Vec<_>>(), [("Fake Room", f.addr.as_str())]);
+        assert_eq!(phone.lock(), (1, 1), "the lock was taken for the search and let go after it");
+        assert_eq!(f.get("Volume"), "12", "looking changes nothing on the speaker");
+    }
+
+    #[test]
+    fn one_announcement_gives_every_room_of_the_house() {
+        let f = Fake::start();
+        f.set("Layout", &two_groups(&f.addr));
+        let rooms = search(Some(&Platform::new(TestPhone::announcing(&[&f.addr]))), || Ok(vec![]), house).unwrap();
+        let mut names: Vec<&str> = rooms.iter().map(|p| p.room.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["Den", "Fake Room", "Kitchen"]);
+    }
+
+    #[test]
+    fn an_announcement_from_outside_this_network_is_never_asked() {
+        // nothing is sent to these: they are refused before any connection is made
+        let phone = TestPhone::announcing(&["8.8.8.8", "evil.example.com", "172.32.0.1"]);
+        let rooms = search(Some(&Platform::new(phone.clone())), || Ok(vec![]), house).unwrap();
+        assert!(rooms.is_empty());
+        assert_eq!(phone.lock(), (1, 1));
+    }
+
+    #[test]
+    fn an_announcing_speaker_with_upnp_off_says_so() {
+        let f = Fake::start();
+        f.upnp_off();
+        let phone = TestPhone::announcing(&[&f.addr]);
+        let e = search(Some(&Platform::new(phone.clone())), || Ok(vec![]), house).unwrap_err();
+        assert!(is_off(&*e), "{e}");
+        assert_eq!(phone.lock(), (1, 1));
+    }
+}
+
 /// Not a test: the fake speaker as a program, for the Android emulator test in CI (.github/workflows/android-e2e.yml).
 /// It plays a Spotify track, serves until it is killed (or SONOSTUNE_FAKE_SECONDS pass), and prints one line per
 /// request and per state change, so the log shows what the app did. Run: `cargo test --test fake_device

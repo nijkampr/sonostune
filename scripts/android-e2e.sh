@@ -81,6 +81,13 @@ for try in 1 2 3; do
 done
 wait_for 5 "the app asked the fake speaker what is playing" fake_said "asked "
 
+# 3b. the window's own search (it starts at launch, and finds nothing here: the emulator's network does not pass multicast)
+# takes the multicast lock and lets it go (#35). This is the only run of the Java and JNI side on a real build.
+lock_events() { adb logcat -d -s sonostune | grep -c "$1"; }
+wait_for 90 "the search let the multicast lock go" sh -c "adb logcat -d -s sonostune | grep -q 'multicast lock released'"
+[ "$(lock_events 'multicast lock held')" -ge 1 ] || fail "the search never took the multicast lock"
+echo "ok: the search took the multicast lock and let it go"
+
 # 4. Pause, as the notification's button does it: the service's own action
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused" fake_said "TransportState=PAUSED_PLAYBACK"

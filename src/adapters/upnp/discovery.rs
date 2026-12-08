@@ -31,31 +31,8 @@ pub struct UpnpNetwork;
 
 impl Network for UpnpNetwork {
     fn find(&self) -> R<Vec<Player>> {
-        let answered = ssdp(Duration::from_secs(2))?;
-        let end = Instant::now() + ASK_BUDGET;
-        let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero());
-        let mut off = false;
-        for addr in &answered {
-            let Some(left) = left() else { break };
-            match rooms_within(addr, left.min(ASK_ONE)) {
-                Ok(rooms) if !rooms.is_empty() => return Ok(rooms),
-                Err(e) => off |= is_off(&*e),
-                Ok(_) => {}
-            }
-        }
-        // found, and it won't take a control call: not "no speaker", and not a room we could list
-        if off {
-            return Err(Box::new(UpnpOff));
-        }
-        // no room layout to go on: every speaker that answered, as itself
-        let mut alone = Vec::new();
-        for addr in &answered {
-            let Some(left) = left() else { break };
-            if let Ok(p) = describe_within(addr, left.min(ASK_ONE)) {
-                alone.push(p);
-            }
-        }
-        Ok(alone)
+        // on a phone: with the multicast lock held, and the speakers' own announcements as a second way (app/find.rs)
+        crate::app::find::search(crate::app::find::platform(), search_rooms, house)
     }
 
     fn resolve(&self, address: &str) -> R<Player> {
@@ -67,6 +44,48 @@ impl Network for UpnpNetwork {
         let main = rooms.iter().find(|p| p.uuid == own.uuid).or_else(|| rooms.iter().find(|p| p.room == own.room));
         Ok(main.cloned().unwrap_or(own))
     }
+}
+
+/// Every room's main player: an SSDP search, then the room layout from the first speaker that answers.
+fn search_rooms() -> R<Vec<Player>> {
+    let answered = ssdp(Duration::from_secs(2))?;
+    let end = Instant::now() + ASK_BUDGET;
+    let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero());
+    let mut off = false;
+    for addr in &answered {
+        let Some(left) = left() else { break };
+        match rooms_within(addr, left.min(ASK_ONE)) {
+            Ok(rooms) if !rooms.is_empty() => return Ok(rooms),
+            Err(e) => off |= is_off(&*e),
+            Ok(_) => {}
+        }
+    }
+    // found, and it won't take a control call: not "no speaker", and not a room we could list
+    if off {
+        return Err(Box::new(UpnpOff));
+    }
+    // no room layout to go on: every speaker that answered, as itself
+    let mut alone = Vec::new();
+    for addr in &answered {
+        let Some(left) = left() else { break };
+        if let Ok(p) = describe_within(addr, left.min(ASK_ONE)) {
+            alone.push(p);
+        }
+    }
+    Ok(alone)
+}
+
+/// Every room of the house from the speaker at `address`, from the room layout alone: a speaker that is not a room's
+/// main unit (a sub, a surround) is never listed as one. Only an address on this network is asked.
+pub fn house(address: &str) -> R<Vec<Player>> {
+    house_within(address, ASK_ONE)
+}
+
+fn house_within(address: &str, total: Duration) -> R<Vec<Player>> {
+    if !is_local_address(address) {
+        return Err(crate::app::ports::NotASpeaker(address.to_string()).into());
+    }
+    rooms_within(address, total)
 }
 
 /// One answer to an SSDP search.

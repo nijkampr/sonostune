@@ -10,6 +10,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Better
 
+- **The Android test build can find speakers.** It takes Android's multicast lock for a search only and lets it go when the search ends, fails, or the window closes. When the search finds nothing, it also listens for the speakers' own announcements on the home network. If that finds nothing too, the message says the likeliest reason: Wi-Fi is switched off, the phone is not on Wi-Fi, a VPN is on, or (a guess, worded as one) a guest network or a router that keeps devices apart. A phone still can't be used for much yet: this is the test build.
 - **Live updates say why they don't work** when UPnP is off, instead of blaming the firewall. The window keeps reading every few seconds and asks again once a minute.
 
 ### Fixed

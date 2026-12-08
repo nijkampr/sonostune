@@ -19,6 +19,23 @@ final class Bridge {
     /** The window's activity is being destroyed: the Rust side puts the speaker back and ends the window's process. */
     static native void windowGone();
 
+    // The three calls below are made by the Rust side, by name, from its search thread (src/app/find.rs, android/src/phone.rs).
+
+    /** Take ({@code true}) or let go ({@code false}) of the multicast lock. */
+    static void multicast(boolean on) {
+        Finder.multicast(on);
+    }
+
+    /** The addresses of the speakers announcing themselves, one per line, looking for at most {@code waitMs}; null when the phone can't look. */
+    static String serviceAddresses(int waitMs) {
+        return Finder.serviceAddresses(waitMs);
+    }
+
+    /** What the phone is connected to, a {@link LinkKind} number. */
+    static int link() {
+        return Finder.link();
+    }
+
     static native String now(String address);
 
     static native String pause(String address);

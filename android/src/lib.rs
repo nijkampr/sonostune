@@ -5,6 +5,7 @@
 #![cfg(target_os = "android")]
 
 mod bridge;
+mod phone;
 
 use android_activity::AndroidApp;
 use jni::errors::ThrowRuntimeExAndDefault;
@@ -29,20 +30,32 @@ fn android_main(app: AndroidApp) {
     // The window is over: closed, or the activity destroyed (the speaker is put back by now). winit makes one
     // event loop per process, so a window that opens again needs a new process. End this one at once: no
     // clean-up of a window that is gone. The notification's service lives in its own process (the manifest).
+    // the multicast lock is let go by Java when the window is destroyed; this covers a loop that ended by itself.
+    // _exit runs no destructors, so a search that still holds the lock would never let it go otherwise.
+    sonostune::app::find::release_all();
     log::info!("the window is over, ending the window's process");
     unsafe { libc::_exit(0) }
 }
 
 /// MainActivity.onCreate calls this before the Rust side starts: the window then counts only destroys after this point.
+/// It is also where the phone's side of a search is handed over (the class is found here, in a call Java made).
 #[no_mangle]
-pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowCreated<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowCreated<'a>(mut env: EnvUnowned<'a>, class: JClass<'a>) {
+    init_log();
     sonostune::ui::gui::activity_created();
+    env.with_env(|env| -> jni::errors::Result<()> {
+        phone::register(env, &class);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 /// MainActivity.onDestroy calls this, so the Rust side knows to stop (winit does not pass the event on).
 #[no_mangle]
 pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {
     sonostune::ui::gui::activity_destroyed();
+    // a search that is still running must not keep the multicast lock
+    sonostune::app::find::release_all();
 }
 
 // The two calls the foreground service makes (nl.itsrene.tune.Bridge). Each takes the speaker's address

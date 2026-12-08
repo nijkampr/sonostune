@@ -11,7 +11,8 @@ use crate::R;
 
 /// What to tell someone when nothing answers.
 pub fn not_found_text() -> String {
-    msg!("connect-none-found")
+    // on a phone the reason is told by what the phone is connected to; a computer gets the checklist
+    super::find::nothing_found_text().unwrap_or_else(|| msg!("connect-none-found"))
 }
 
 /// Nothing answered on the network: the `no_speaker` error, with `not_found_text` as its text.

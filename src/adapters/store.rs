@@ -918,6 +918,29 @@ mod tests {
     }
 
     #[test]
+    fn settings_survive_a_restart_in_a_folder_that_did_not_exist_yet() {
+        // the phone gives the app its own files folder and the app makes "sonostune" inside it on the first save
+        let files = std::env::temp_dir().join(format!("sonostune-store-phone-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&files);
+        fs::create_dir_all(&files).unwrap();
+        let folder = files.join("sonostune");
+        assert!(!folder.exists());
+        {
+            let first_run = FileStore::at(folder.clone());
+            assert!(first_run.remembered().is_none() && first_run.load_pins().unwrap().is_empty(), "nothing yet, and no error for it");
+            first_run.remember(&Player { address: "192.168.1.20".into(), uuid: "RINCON_A".into(), room: "Den".into() });
+            first_run.save_pins(&["Den".to_string()]).unwrap();
+            first_run.save_profile("my-late-night", &vec![(Setting::Sub, Value::Level(4))]).unwrap();
+        }
+        // the process ended: a new one opens the same folder
+        let second_run = FileStore::at(folder);
+        assert_eq!(second_run.remembered().unwrap().address, "192.168.1.20");
+        assert_eq!(second_run.load_pins().unwrap(), ["Den"]);
+        assert_eq!(second_run.load_profile("my-late-night").unwrap(), Some(vec![(Setting::Sub, Value::Level(4))]));
+        let _ = fs::remove_dir_all(files);
+    }
+
+    #[test]
     fn a_byte_order_mark_does_not_hide_the_first_line() {
         let sound = vec![(Setting::Sub, Value::Level(4)), (Setting::Night, Value::On(true))];
         assert_eq!(from_text(&format!("\u{feff}{}", to_text(&sound))), sound);

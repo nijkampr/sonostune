@@ -1,8 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Needed to talk to the speakers on the home network. -->
+    <!-- Needed to talk to the speakers on the home network: every call to a speaker is a request over Wi-Fi. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Finder.link(): ConnectivityManager.getAllNetworks and getNetworkCapabilities, to tell "not on Wi-Fi" and "a VPN is on" apart when no speaker is found. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Finder.link(): WifiManager.isWifiEnabled, to say "Wi-Fi is switched off". Read only. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Finder: WifiManager.MulticastLock. Without it Android drops the replies to a search for speakers (multicast packets) to save battery. Held for a search only. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- Not asked for on purpose: NEARBY_WIFI_DEVICES is for Wi-Fi Aware, Wi-Fi Direct and setting up a hotspot, none of which we do, and NsdManager
+         (the "_sonos._tcp" browse in ServiceBrowser) does not need it. Android's newer local network permission is not
+         asked for either: this app targets 36, and what it does to apps that target later is unverified (see android/README.md). -->
     <!-- The test notification (what is playing, a Pause button) runs as a foreground service that plays media. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

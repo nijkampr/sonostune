@@ -1,0 +1,88 @@
+//! The phone's side of a search, over JNI: the multicast lock, the speakers' own announcements and what the phone
+//! is connected to. Each is a static method of nl.itsrene.tune.Bridge, which hands it to Finder.java.
+//!
+//! The search runs on a thread of ours, not one Java made, so the Bridge class is found once, in
+//! `windowCreated` (a call that comes from Java), and kept: a thread of ours can't look up an app's class by name.
+//! A call that fails (Java threw, or the phone has no such service) is logged and answered as "nothing": a search
+//! then carries on without the lock or without the second way, and never stops the window.
+
+use std::time::Duration;
+
+use jni::objects::{JClass, JString};
+use jni::refs::Global;
+use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
+use sonostune::app::find::{Link, Phone};
+use sonostune::R;
+
+pub struct AndroidPhone {
+    vm: JavaVM,
+    bridge: Global<JClass<'static>>,
+}
+
+impl AndroidPhone {
+    /// `bridge` is the Bridge class, from a call Java made (so its class loader is the app's).
+    pub fn new(env: &mut Env, bridge: &JClass) -> jni::errors::Result<AndroidPhone> {
+        Ok(AndroidPhone { vm: env.get_java_vm()?, bridge: env.new_global_ref(bridge)? })
+    }
+
+    /// Run `call` on this thread, attached to Java. A Java exception is cleared and logged, not left pending.
+    fn call<T>(&self, what: &str, call: impl FnOnce(&mut Env, &JClass) -> jni::errors::Result<T>) -> Option<T> {
+        let done = self.vm.attach_current_thread(|env| -> jni::errors::Result<Option<T>> {
+            let out = call(env, &self.bridge);
+            if env.exception_check() {
+                env.exception_clear();
+                log::warn!("{what}: Java threw");
+                return Ok(None);
+            }
+            out.map(Some)
+        });
+        match done {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("{what}: {e}");
+                None
+            }
+        }
+    }
+}
+
+/// Hand the phone to the search: once, as the window starts. Without it (this fails) a search works as on a computer.
+pub fn register(env: &mut Env, bridge: &JClass) {
+    match AndroidPhone::new(env, bridge) {
+        Ok(phone) => sonostune::app::find::install(std::sync::Arc::new(phone)),
+        Err(e) => log::warn!("the phone's help with searching is not available: {e}"),
+    }
+}
+
+impl Phone for AndroidPhone {
+    fn hold_multicast(&self) {
+        self.call("multicast lock", |env, bridge| env.call_static_method(bridge, jni_str!("multicast"), jni_sig!("(Z)V"), &[JValue::Bool(true)]).map(|_| ()));
+    }
+
+    fn release_multicast(&self) {
+        self.call("multicast lock", |env, bridge| env.call_static_method(bridge, jni_str!("multicast"), jni_sig!("(Z)V"), &[JValue::Bool(false)]).map(|_| ()));
+    }
+
+    fn service_addresses(&self, wait: Duration) -> R<Vec<String>> {
+        let ms = wait.as_millis().min(i32::MAX as u128) as i32;
+        let lines = self
+            .call("service search", |env, bridge| {
+                let out = env.call_static_method(bridge, jni_str!("serviceAddresses"), jni_sig!("(I)Ljava/lang/String;"), &[JValue::Int(ms)])?.l()?;
+                if out.is_null() {
+                    return Ok(None);
+                }
+                let text = env.cast_local::<JString>(out)?;
+                Ok(Some(text.to_string()))
+            })
+            .flatten();
+        match lines {
+            Some(text) => Ok(text.lines().map(str::to_string).collect()),
+            None => Err("the phone could not look for speakers".into()),
+        }
+    }
+
+    fn link(&self) -> Link {
+        let code = self.call("network state", |env, bridge| env.call_static_method(bridge, jni_str!("link"), jni_sig!("()I"), &[])?.i());
+        code.map_or(Link::Unknown, Link::from_code)
+    }
+}

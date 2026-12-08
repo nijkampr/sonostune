@@ -14,6 +14,8 @@ import com.google.androidgamesdk.GameActivity;
 /** The window. All the work happens in the Rust library named in the manifest. */
 public class MainActivity extends GameActivity {
     private static final String PREFS = "player";
+    /** Debug builds only: {@code --ez no_multicast_lock true} searches without the multicast lock, to see what it changes. */
+    private static final String EXTRA_NO_LOCK = "no_multicast_lock";
 
     static {
         System.loadLibrary("sonostune_android");
@@ -21,6 +23,8 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // before the Rust side starts: its search asks for the lock, the announcements and the network state
+        Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
         super.onCreate(savedInstanceState);
@@ -34,6 +38,8 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
+        // the multicast lock goes first: a search that is still running must not keep it held
+        Finder.stop();
         // before the system tells the Rust side: it keeps calling into a dead activity if it is not told (#102)
         Bridge.windowGone();
         super.onDestroy();
