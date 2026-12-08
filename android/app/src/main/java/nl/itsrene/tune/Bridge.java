@@ -19,6 +19,18 @@ final class Bridge {
     /** The phone's text size setting ({@code fontScale}, 1.0 is normal). The window zooms its text by it. Called at creation and when it changes. */
     static native void textScale(float scale);
 
+    /**
+     * Another app shared something (#41): {@code kind} is "file" ({@code value} is the content address, {@code name} and {@code mime} what the
+     * other app said about it) or "text". The Rust side checks it and keeps it until a room is picked and the person says yes; nothing plays.
+     * Safe on the main thread: it only stores. The address is never logged.
+     */
+    static native void shared(String kind, String value, String name, String mime);
+
+    /** The Rust side asks, from its own thread, to read a shared file: a file descriptor to read it from (the Rust side closes it), or -1. */
+    static int openShared(String uri) {
+        return MainActivity.openShared(uri);
+    }
+
     /** The window's activity is being destroyed: the Rust side puts the speaker back and ends the window's process. */
     static native void windowGone();
 

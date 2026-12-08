@@ -9,6 +9,7 @@ mod alarms;
 mod check;
 mod favourites;
 mod history;
+mod incoming;
 mod keys;
 mod music;
 mod panel;
@@ -420,6 +421,8 @@ struct App {
     zoom_applied: f32,
     /// The put-back runs once, however many ways out ask for it.
     put_back_once: Once,
+    /// What another app shared that couldn't be used, until a room is open to say it in.
+    incoming_notice: Option<String>,
 }
 
 /// Look for the speaker in the background. `list_all` shows every room even
@@ -459,7 +462,7 @@ impl App {
             // the window still works; only a signal can't put the speaker back
             let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
-        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: if crate::adapters::demo::active() { Phase::Ready(Box::new(Session::start(&cc.egui_ctx, crate::adapters::demo::player()))) } else { search(&cc.egui_ctx, room, false) }, address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default() }
+        App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: if crate::adapters::demo::active() { Phase::Ready(Box::new(Session::start(&cc.egui_ctx, crate::adapters::demo::player()))) } else { search(&cc.egui_ctx, room, false) }, address: String::new(), kept: kept_rooms(), checking: None, kept_notice: None, shot: Shot::from_env(), zoom_applied: 1.0, put_back_once: Once::default(), incoming_notice: None }
     }
 }
 
@@ -569,6 +572,15 @@ impl eframe::App for App {
                 }
             }
         }
+        // something shared that can't be played (a page, a text with no link) says so, in the open room or on the screen that shows
+        if let Some(n) = crate::app::incoming::take_notice() {
+            self.incoming_notice = Some(n);
+        }
+        if let Phase::Ready(s) = &mut self.phase {
+            if let Some(n) = self.incoming_notice.take() {
+                s.tell(n);
+            }
+        }
         // the person allowed the home network while the window said it found nothing: look again, as the button does
         let mut next = if take_look_again() && matches!(self.phase, Phase::Problem(_)) { Some(search(&ctx, None, false)) } else { None };
         let mut open_check = false;
@@ -576,6 +588,10 @@ impl eframe::App for App {
         egui::Frame::new().fill(INK).inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
             if crate::adapters::demo::active() {
                 demo_banner(ui);
+            }
+            if let Some(n) = &self.incoming_notice {
+                ui.label(RichText::new(n).color(PAPER));
+                ui.add_space(8.0);
             }
             match &mut self.phase {
             Phase::Searching(_) => {
@@ -697,6 +713,7 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
     ui.add_space(4.0);
     ui.label(RichText::new(msg!("window-pick-hint")).color(PAPER));
     ui.add_space(10.0);
+    incoming::pick_banner(ui);
     let mut chosen = None;
     let mut pin = None;
     for l in list.iter() {

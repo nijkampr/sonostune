@@ -233,6 +233,7 @@ sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune move Kitchen        what plays here goes on in Kitchen and stops here
 sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off)
+sonostune fade out 20m        lower the volume over 20 minutes, then pause; fade in 10m starts quiet and gets louder
 sonostune ceiling 40          a highest volume for this room, turned down to it while sonostune runs (off, or watch to keep it)
 sonostune auto                switch profiles by themselves, following your rules (see below)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
@@ -246,11 +247,13 @@ sonostune play --favourite 2  play a favourite by number or name (also --playlis
 sonostune play Music/Jazz --queue   put it in the speaker's own queue (also --add)
 sonostune library             music servers on your network (a NAS, a storage box); library 1 Music/Jazz --play
 sonostune queue               the speaker's queue, numbered; queue play|remove|move|clear|save
-sonostune say dinner is ready speak through the speaker (needs a Mac)
+sonostune say dinner is ready say it through the speaker, then put the music back; --all for every room
+sonostune announce bell.mp3   play a sound file the same way (a doorbell, say)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
 sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
 sonostune compare             what changed between your two newest measurements (see below)
 sonostune blind loudness      listen blind to two values of a setting and pick the better one (see below)
+sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
 ```
 
@@ -329,6 +332,19 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 - **The version** is compared by its main part, so "98.1-83231" and "98.1-83231 (16.2)" are the same software.
 - **Privacy:** reading the version is a read of the speaker's description: nothing changes, nothing plays, and only the version is kept. Each new measurement file also names the room it was measured in (its unit id, in a `# room=` line) and, on Mac and Linux, is readable by you only (mode 0600). It stays on this computer. The line only looks at measurements of the same room. Files saved before that have no room and are not used for it, so measure once more after updating sonostune to start it.
 - Nothing is said when the speaker can't give its version.
+
+### Measure more than one seat
+
+Where you sit changes what you hear. Measure each seat on its own and give it a name:
+
+```
+sonostune measure --seat sofa     put the microphone at the sofa first
+sonostune measure --seat desk     then move it and measure the next seat
+sonostune seats                   the seats side by side
+sonostune seats --room-only       the same, for the room itself (Trueplay off)
+```
+
+Each seat is one normal measurement, so the speaker is put back each time, and you have as long as you like to walk over: it starts when you press Enter. `seats` prints one line per seat, the sentence "The seats differ most between 125 and 200 Hz: Sofa is 5 dB louder than Desk there.", and a table of the bands where the seats differ. It uses the same wobble rule as `compare`: a difference smaller than the wobble of both measurements together is not called a difference, and the overall loudness of each seat (the volume, the distance to the speaker) is left out. Measure a seat again and the newest measurement of that name is used (capitals don't matter). A seat name is 1 to 40 characters. **Measure every seat with the same microphone**, in the same spot on the seat and at the same height. If the seats were measured with different microphones, or with different speaker software, `seats` says so, because the difference may be the microphone or an update and not the seat. **A known limit:** "differs most" is the biggest difference found over every pair of seats and every band. The more seats you add, the more chances one band has to stand out by luck, so the difference has to be a little bigger before it counts (about 1.3 times the wobble with three seats, 1.45 with four, 1 with two). It is still a pointer: measure the seat again before you move a sofa for it. Only Trueplay measurements count, seats from another room are left out, and `seats` only reads saved files: it plays nothing. The name is kept in the file as a `# seat=` line, which older versions skip. `seats` has no `--json` yet, and the window has no seat map yet.
 
 In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 
@@ -576,6 +592,26 @@ A group is paused once, through the room that leads it. Rooms playing the TV are
 
 The window has **Pause everywhere** at the top, next to **switch room** (on a phone, under the room's name). While some rooms wait, **Resume what I paused** shows beside it, also when the rooms were paused from the command line.
 
+### Announce something, and put the music back
+
+Dinner is ready, or the doorbell rang. One command plays it and puts everything back.
+
+```bash
+sonostune say "Dinner is ready" --all     say it in every room
+sonostune say "Dinner is ready"           say it in this room (and the group it plays with)
+sonostune announce doorbell.mp3 --volume 45   play a sound file at volume 45
+```
+
+**What comes back.** Music from the queue goes back to the same track and the same place in it. A radio station starts again. TV sound comes back as TV sound. A room that was paused stays paused. Every room that heard it gets its own volume back, also when you used `--volume`. A group is never taken apart: it hears the announcement through the room that leads it, and `--all` plays once per group. If a room left its group while the announcement played, it joins again.
+
+**Every way out.** It puts things back when the sound ends, when you press Ctrl-C, when the speaker says no, when the speaker never asks for the file (the firewall hint comes with it), when the sound runs longer than 2 minutes (it is stopped), and when something inside sonostune breaks. If a room is not back, the command says which room and what to do, and ends with a failing exit code. If something else started on a room while the announcement played (from the Sonos app, say), we stop waiting at once, leave that room alone and say so. A volume someone changed meanwhile is left as it is. It is never louder than you asked: if a room is above `--volume` and its volume can't be read or lowered, nothing plays there and the command says so.
+
+**If sonostune is killed halfway.** A note in your settings folder keeps the volume before and what played: the address of the TV, a line-in or the queue, the track and the place in it. The next command puts back what is still ours, like after a measurement. The note never holds the speaker's own description of the music, because that can carry account details. So a radio station or a music service can't be started again from the note. The next start says what was playing and asks you to start it in the Sonos app.
+
+**The voice.** `say` uses the voice of the computer: `say` on a Mac, the speech built into Windows (through PowerShell), and espeak-ng, espeak or flite on Linux. If none is there, we say what to install, and `announce` with a recording works anywhere. The text goes to the voice program in a file, never inside a command. A message can have 1000 characters. We have not tried the Windows and Linux voices on real computers yet. The Android app can't say a message yet; it can play a sound file once it has the command.
+
+`--all` looks at every room, so it can't be combined with `--room`. `--json` gives `ok`, `message`, `heard`, `stopped`, `failed` and `problems` (see [For scripts](#for-scripts-and-home-automation)).
+
 ### What played: a history you can search
 
 sonostune can keep a list of what each room played and when, also the songs a radio station played. It is off until you turn it on, and it stays on this computer. Nothing is sent anywhere and no account is needed.
@@ -641,6 +677,31 @@ sonostune sleep off      cancel it
 
 The longest is 23 hours and 59 minutes. Setting a new time replaces the old one. If the speaker can't set a timer for what is playing, we say so and point you to the Sonos app. In the window, the **sleep** button under the track has a menu: 15, 30, 45, 60 or 90 minutes, or Off. The time left shows beside it.
 
+### Wake up and wind down with a fade
+
+A fade changes the volume slowly, so music can start soft in the morning and fade away at night.
+
+```bash
+sonostune fade out 20m           get quieter over 20 minutes, then pause
+sonostune fade in 10m            start quiet and get louder over 10 minutes, up to the volume the room has now
+sonostune fade in 10m --to 25    the same, up to volume 25
+```
+
+The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in is for starting quietly: it sets the volume to 0, starts the music if it is stopped, and climbs to the volume you asked for, never past it. If music is already playing, a fade in climbs from the volume it has now, and only when you ask for a louder one with `--to`. Music that plays at that volume or louder is refused, with what to do. A fade never goes above the room's volume ceiling (see `sonostune ceiling`), also when it puts the volume back. A speaker that holds the volume below the one you asked for (a volume limit) ends the fade where it can.
+
+The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **Fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
+
+The volume ends up where you expect, however the fade ends:
+
+- **Nothing plays.** A fade out on paused or stopped music says so and changes nothing.
+- **Done.** A fade in stays at the volume you asked for. A fade out pauses the music and puts the volume back to what it was, so the next song is not silent. If the music will not pause, the volume stays at 0 and we say so, so a loud volume never meets music that is still playing.
+- **Stopped** (Ctrl-C, or **Stop the fade** in the window). The volume goes back to what it was before the fade. Stopping a fade out leaves the music playing, at the volume it had. Music that a fade in started is paused. A fade in on music that was already playing has nothing to go back to: the volume stays where the fade got to, and we say so.
+- **Failed, or a bug.** Same as stopped. If the speaker does not answer, we say what the volume is and what to do.
+- **You turned the volume yourself.** Before it puts anything back, the fade checks the volume is the one it left. If you changed it, the fade stops, also when you press Ctrl-C after, and leaves it where you put it.
+- **Killed or a power cut.** The next start pauses music that the fade started, then puts the volume back, but only while it is still a volume the fade could have set. One you set since is left alone, and we say so. If the music will not pause, the volume stays where it is.
+
+In the window, the **Fade...** button under the track has a menu: fade out over 5, 15, 30 or 60 minutes, or fade in to the volume the room has now over the same. While music plays, the fade in choices are greyed out, with the reason on hover, because a fade in is for starting quietly. While a fade runs, the button changes to the time left and **Stop the fade**. Closing the window stops the fade and puts the volume back, like Ctrl-C. The demo has no fades. `--json` prints the answer once the fade is over.
+
 ### Alarms
 
 The speaker keeps its own alarms, so the Sonos app shows the same ones.
@@ -684,6 +745,16 @@ The room screen has the same measure button as on a computer. What differs:
 - **Keep sonostune on the screen.** If you press Home, switch apps or the screen goes off, the noise stops and the speaker is put back, the same as the stop button. If the phone ends the app before that finishes, the next start puts the rest back.
 - **Test without a change** (next to "play the noise") plays the same noise and switches nothing. The passes should agree. The result says between which frequencies they agree well enough to trust, with this microphone and this room. A phone microphone can be less steady at the lowest bass. Nothing is saved.
 - **If the speaker can't reach the phone,** the message says so: a guest network, or a router setting called client isolation or AP isolation. Put the phone and the speaker on the same Wi-Fi network.
+
+## Share to sonostune (Android test build)
+
+In another app, open the share menu and pick sonostune to send an audio file or a link to audio, like a radio stream.
+
+- **Nothing plays until you say so.** The window asks which room, then asks **Play what you shared?** with the room's name in it. **choose another room** keeps what you shared waiting while you pick.
+- **Links** get the same checks as a link pasted in the window. A web page, or a link from a music site like Spotify or YouTube, is refused with a sentence that says what works: an audio file, a link that ends in .mp3 or .m3u, or a station's stream link.
+- **Files** are read when you say yes and played from the phone while the window is open. The limit is 100 MB. A file is held in memory and never written to disk.
+- **Privacy.** The address of what you shared is kept in memory until it plays or you say no. It is not saved and not logged.
+- Sharing a list of files, or a folder, is not supported yet.
 
 ## A widget and a quick settings tile (Android test build)
 
@@ -930,6 +1001,18 @@ With `--demo` every answer also has `"demo": true`, right after the version, so 
 {"version":1,"ok":true,"message":"Paused Kitchen.\nLeft alone, because a TV can't be paused: Den.","paused":["Kitchen"],"resumed":[],"left":[{"room":"Den","reason":"tv"}],"forgotten":[],"failed":[]}
 ```
 
+`say` and `announce` answer with `ok`, `message`, `heard` (the rooms that heard it), `stopped` (Ctrl-C or a stop came before it ended), `failed` (a sentence for each room where it did not play) and `problems` (a sentence for each thing that is not back). `ok` is false and the exit code is 1 when either list has something in it.
+
+**A doorbell.** Any script that runs when the bell is pressed can call `announce`. This one rings in every room at volume 45, and writes a line when something did not come back:
+
+```bash
+#!/bin/sh
+# doorbell.sh: run it from your home automation when the bell is pressed
+out=$(sonostune announce /home/me/doorbell.mp3 --all --volume 45 --json) || echo "doorbell: $out" >&2
+```
+
+The music, the TV and the volumes are back when the script ends. Leave out `--all` to ring only in the room you picked with `use`.
+
 `history` answers with `enabled`, `kept` (how many entries are kept), `matching` (how many match the words asked for) and `entries`, newest first, each with `at` (seconds since 1970), `time` (UTC text), `room`, `source` (`queue`, `spotify`, `radio`, `file` or `stream`), `title`, `artist` and `album` (the station's name for radio). `history on`, `off`, `clear` and `export` answer with `ok` and `message`.
 
 `blind` answers with `setting` (the key, like `loudness`), `first` and `second` (the two values compared), `was` (what the setting was before, and is again unless `kept`), `rounds` (each with `round`, `a`, `b`, `answer` as `a`, `b` or `same`, and `preferred`, null for `same`), `tally` (`first`, `second` and `same` are counts), `winner` (null for a tie or a test that was stopped), `stopped` and `kept`. A switch's values are `true` and `false`, a level's are numbers. The questions go to stderr and the answers are read from stdin, so only the result is on stdout. Pass `--keep` to keep a winner.
@@ -964,7 +1047,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `say`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
 **Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 

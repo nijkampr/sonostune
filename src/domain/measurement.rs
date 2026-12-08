@@ -107,6 +107,9 @@ pub struct Curve {
     /// The unit id of the room it was measured in (kept on this computer only, like the other files that name a room).
     /// Empty in files saved before this was kept.
     pub room: String,
+    /// The name of the seat it was measured at ("sofa"). Empty for a measurement that is not of a seat, and in files
+    /// saved before seats were kept.
+    pub seat: String,
     /// Where it was saved, once it was.
     pub file: Option<PathBuf>,
 }
@@ -364,11 +367,13 @@ pub struct Opts {
     pub null: bool,
     /// The setting that is switched under the noise, and the two values. Trueplay unless a person names another.
     pub change: Change,
+    /// The seat this is measured at, already cleaned (see `seats::clean_name`). Empty: not a seat. Only kept with the result.
+    pub seat: String,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { vol: None, secs: 10.0, pairs: 3, force: false, ungroup: false, settle: 0.8, lead: 2.5, change: Change::trueplay(), null: false }
+        Opts { vol: None, secs: 10.0, pairs: 3, force: false, ungroup: false, settle: 0.8, lead: 2.5, change: Change::trueplay(), null: false, seat: String::new() }
     }
 }
 
@@ -575,7 +580,7 @@ mod tests {
     }
 
     fn curve_of(bands: Vec<Band>) -> Curve {
-        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, file: None, software: String::new(), room: String::new(), change: Change::trueplay() }
+        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, seat: String::new(), file: None, software: String::new(), room: String::new(), change: Change::trueplay() }
     }
 
     #[test]

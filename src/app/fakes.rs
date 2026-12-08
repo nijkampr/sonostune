@@ -33,6 +33,8 @@ pub struct FakeSpeaker {
     cut_buttons: AtomicBool,
     /// Play is accepted and the speaker stays stopped (it never fetched what it was given).
     stays_stopped: AtomicBool,
+    /// Play starts the music and still answers with an error (the answer was lost on the way).
+    play_answers_no: AtomicBool,
     read_answers_no: AtomicBool,
     fail_group_check: AtomicBool,
     /// member uuid -> the uuid of the coordinator of its group (alone when absent)
@@ -78,6 +80,8 @@ pub struct FakeSpeaker {
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
     fail_next_reads: AtomicUsize,
+    /// How many of the next reads of one room's volume fail.
+    fail_next_volume_reads: AtomicUsize,
     /// The software version it says it has; None: it can't say.
     software: Mutex<Option<String>>,
     fail_all_writes: AtomicBool,
@@ -151,6 +155,10 @@ pub struct FakeSpeaker {
     step_log: Mutex<Vec<String>>,
     /// A volume change panics (a bug in the thread that makes them).
     volume_panics: AtomicBool,
+    /// Only reading a room's volume fails.
+    fail_volume_reads: AtomicBool,
+    /// Setting a room's volume says yes and changes nothing.
+    volume_stuck: AtomicBool,
 }
 
 /// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
@@ -238,6 +246,7 @@ impl FakeSpeaker {
             upnp_off: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
             stays_stopped: AtomicBool::new(false),
+            play_answers_no: AtomicBool::new(false),
             read_answers_no: AtomicBool::new(false),
             fail_group_check: AtomicBool::new(false),
             coordinators: Mutex::new(BTreeMap::new()),
@@ -266,6 +275,7 @@ impl FakeSpeaker {
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
             fail_next_reads: AtomicUsize::new(0),
+            fail_next_volume_reads: AtomicUsize::new(0),
             software: Mutex::new(None),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
@@ -313,6 +323,8 @@ impl FakeSpeaker {
             volume_ceiling: Mutex::new(None),
             step_log: Mutex::new(Vec::new()),
             volume_panics: AtomicBool::new(false),
+            fail_volume_reads: AtomicBool::new(false),
+            volume_stuck: AtomicBool::new(false),
         }
     }
     /// No device answers at any address.
@@ -441,6 +453,14 @@ impl FakeSpeaker {
         self.volume_most_running.load(Ordering::SeqCst)
     }
     /// The speaker never goes above this volume, whatever it is told.
+    /// Reading the volume of a room fails; everything else answers.
+    /// Setting a room's volume says yes and changes nothing.
+    pub fn stick_volume(&self, on: bool) {
+        self.volume_stuck.store(on, Ordering::SeqCst);
+    }
+    pub fn fail_volume_reads(&self, on: bool) {
+        self.fail_volume_reads.store(on, Ordering::SeqCst);
+    }
     pub fn volume_ceiling(&self, max: i64) {
         *self.volume_ceiling.lock().unwrap() = Some(max);
     }
@@ -595,6 +615,10 @@ impl FakeSpeaker {
     pub fn fail_next_reads(&self, n: usize) {
         self.fail_next_reads.store(n, Ordering::SeqCst);
     }
+    /// The next `n` reads of a room's volume fail, then they work again.
+    pub fn fail_next_volume_reads(&self, n: usize) {
+        self.fail_next_volume_reads.store(n, Ordering::SeqCst);
+    }
     /// The next write of this setting is done, and then the program panics.
     pub fn panic_after_writing(&self, setting: Setting) {
         *self.panic_after_write.lock().unwrap() = Some(setting);
@@ -728,6 +752,9 @@ impl FakeSpeaker {
         self.read_answers_no.store(on, Ordering::SeqCst)
     }
     /// Make the speaker not answer the buttons at all (reads keep working).
+    pub fn play_answers_no(&self, on: bool) {
+        self.play_answers_no.store(on, Ordering::SeqCst)
+    }
     pub fn stays_stopped(&self, on: bool) {
         self.stays_stopped.store(on, Ordering::SeqCst)
     }
@@ -890,6 +917,9 @@ impl Speaker for FakeSpeaker {
         self.edit(|s| s.transport = "PLAYING".into());
         self.now.lock().unwrap().state = Play::Playing;
         self.actions.lock().unwrap().push("play".into());
+        if self.play_answers_no.load(Ordering::SeqCst) {
+            return Err("Play failed (HTTP 500)".into());
+        }
         Ok(())
     }
     fn stop(&self) -> R<()> {
@@ -926,6 +956,14 @@ impl Speaker for FakeSpeaker {
     }
     fn previous(&self) -> R<()> {
         self.press("previous".into())
+    }
+    fn seek_track(&self, number: usize) -> R<()> {
+        if number == 0 || number > self.queue.lock().unwrap().len() {
+            return Err(Box::new(super::ports::SaidNo("no such track".into())));
+        }
+        self.queue_current.store(number, Ordering::SeqCst);
+        self.queue_log.lock().unwrap().push(format!("seek track {number}"));
+        Ok(())
     }
     fn seek(&self, to: Duration) -> R<()> {
         self.press(format!("seek {}", to.as_secs()))?;
@@ -1049,6 +1087,9 @@ impl Speaker for FakeSpeaker {
     }
     fn room_volume(&self, room: &Player) -> R<i64> {
         self.check_upnp()?;
+        if self.fail_volume_reads.load(Ordering::SeqCst) || self.fail_next_volume_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return Err("GetVolume failed (HTTP 500)".into());
+        }
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetVolume failed (HTTP 500)".into());
         }
@@ -1063,6 +1104,9 @@ impl Speaker for FakeSpeaker {
         self.check_upnp()?;
         if self.fail_all_writes.load(Ordering::SeqCst) || self.fail_room_volume.lock().unwrap().contains(&room.uuid) {
             return Err("SetVolume failed (HTTP 500)".into());
+        }
+        if self.volume_stuck.load(Ordering::SeqCst) {
+            return Ok(());
         }
         if room.uuid == self.player.uuid {
             self.writes.lock().unwrap().push((Setting::Volume, Value::Level(volume)));
@@ -1964,6 +2008,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn next(&self) -> R<()> { (**self).next() }
     fn previous(&self) -> R<()> { (**self).previous() }
     fn seek(&self, to: Duration) -> R<()> { (**self).seek(to) }
+    fn seek_track(&self, n: usize) -> R<()> { (**self).seek_track(n) }
     fn grouped_with(&self) -> R<Vec<String>> { (**self).grouped_with() }
     fn coordinator_of(&self, uuid: &str) -> R<String> { (**self).coordinator_of(uuid) }
     fn layout_rooms(&self) -> R<Vec<Player>> { (**self).layout_rooms() }
@@ -1982,6 +2027,45 @@ impl Speaker for Arc<FakeSpeaker> {
     fn leave(&self) -> R<()> { (**self).leave() }
     fn set_sleep_timer(&self, after: Option<Duration>) -> R<()> { (**self).set_sleep_timer(after) }
     fn sleep_timer(&self) -> R<Option<Duration>> { (**self).sleep_timer() }
+}
+
+/// A voice that says into a small file, and remembers what it was asked to say.
+#[derive(Default)]
+pub struct FakeVoice {
+    said: Mutex<Vec<String>>,
+    fail: bool,
+    /// Ctrl-C is pressed while it works.
+    press_stop: bool,
+}
+
+impl FakeVoice {
+    /// A computer with no voice.
+    pub fn failing() -> Self {
+        FakeVoice { fail: true, ..Default::default() }
+    }
+    /// A voice that is still working when the person presses Ctrl-C.
+    pub fn interrupted() -> Self {
+        FakeVoice { press_stop: true, ..Default::default() }
+    }
+    pub fn said(&self) -> Vec<String> {
+        self.said.lock().unwrap().clone()
+    }
+}
+
+impl super::ports::Voice for FakeVoice {
+    fn speak(&self, text: &str, folder: &Path, stop: &std::sync::atomic::AtomicBool) -> R<PathBuf> {
+        if self.press_stop {
+            stop.store(true, Ordering::SeqCst);
+            return Err("cut off".into());
+        }
+        if self.fail {
+            return Err("No voice here.".into());
+        }
+        self.said.lock().unwrap().push(text.to_string());
+        let file = folder.join(format!("sonostune-fake-voice-{}.wav", std::process::id()));
+        std::fs::write(&file, b"RIFF")?;
+        Ok(file)
+    }
 }
 
 /// Tags made from the file name: "Artist of <name>" and a 3 minute length.
@@ -2089,6 +2173,9 @@ impl super::ports::CurveStore for MemStore {
     }
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
         (self.curves(max), self.unreadable.lock().unwrap().clone())
+    }
+    fn recent_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        (self.curves(usize::MAX).into_iter().filter(|c| keep(c)).take(max).collect(), self.unreadable.lock().unwrap().clone())
     }
     fn load_curve(&self, path: &Path) -> R<crate::domain::measurement::Curve> {
         let found = self.curves.lock().unwrap().iter().find(|c| Path::new(&format!("memory/{}.csv", c.when)) == path).cloned();

@@ -75,7 +75,7 @@ mod tests {
             when,
             change: crate::domain::Change::trueplay(),
             software: String::new(), room: String::new(),
-            file: None,
+            seat: String::new(), file: None,
         }
     }
 

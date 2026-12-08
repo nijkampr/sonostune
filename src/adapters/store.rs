@@ -689,15 +689,18 @@ impl Store for FileStore {
             return Err(broken(&msg!("store-reason-other-room")));
         }
         // the rooms to join again are only trusted when they are on this network, like any room a speaker tells us about
-        if let Job::Measure(m) = &note.job {
-            let players: Vec<&Player> = match &m.group {
+        let players: Vec<&Player> = match &note.job {
+            Job::Measure(m) => match &m.group {
                 Some(Layout::Follows(p)) => vec![p],
                 Some(Layout::Leads(ms)) => ms.iter().collect(),
                 None => Vec::new(),
-            };
-            if let Some(p) = players.iter().find(|p| !is_local_address(&p.address) || p.uuid.is_empty()) {
-                return Err(broken(&msg!("store-reason-bad-address", room = p.room.as_str())));
-            }
+            },
+            Job::Announce(a) => a.volumes.iter().map(|r| &r.room).collect(),
+            Job::Fade(_) => Vec::new(),
+            Job::Auto { .. } => Vec::new(),
+        };
+        if let Some(p) = players.iter().find(|p| !is_local_address(&p.address) || p.uuid.is_empty()) {
+            return Err(broken(&msg!("store-reason-bad-address", room = p.room.as_str())));
         }
         Ok(Some(note))
     }
@@ -773,6 +776,26 @@ impl crate::app::ports::CurveStore for FileStore {
         files.iter().filter_map(|p| curve_csv::load(p).ok()).find(|c| keep(c))
     }
 
+    fn recent_where(&self, keep: &dyn Fn(&crate::domain::measurement::Curve) -> bool, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
+        let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
+            .unwrap_or_default();
+        curve_csv::newest_first(&mut files);
+        let (mut found, mut skipped) = (Vec::new(), Vec::new());
+        // reads on until `max` fit, so files of other kinds in between never push the ones we want out
+        for p in files {
+            if found.len() >= max {
+                break;
+            }
+            match curve_csv::load(&p) {
+                Ok(c) if keep(&c) => found.push(c),
+                Ok(_) => {}
+                Err(e) => skipped.push(msg!("store-skipped", file = p.file_name().unwrap_or_default().to_string_lossy().to_string(), why = e.to_string())),
+            }
+        }
+        (found, skipped)
+    }
+
     fn recent(&self, max: usize) -> (Vec<crate::domain::measurement::Curve>, Vec<String>) {
         let mut files: Vec<PathBuf> = self.curves_dir().and_then(|d| fs::read_dir(d).ok())
             .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "csv")).collect())
@@ -838,6 +861,11 @@ pub mod curve_csv {
         let room = crate::domain::now::clean_text(&c.room);
         if !room.is_empty() {
             s += &format!("# room={room}\n");
+        }
+        // a measurement that is not of a seat has no line, and an older version skips the line like any other comment
+        let seat = crate::domain::seats::clean_name(&c.seat).unwrap_or_default();
+        if !seat.is_empty() {
+            s += &format!("# seat={seat}\n");
         }
         if !c.change.is_trueplay() {
             // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
@@ -963,6 +991,8 @@ pub mod curve_csv {
             // read from a file anyone may have edited: scrubbed again, and one line
             software: meta.get("software").map(|v| crate::domain::check::scrub(v)).unwrap_or_default(),
             room: meta.get("room").map(|v| crate::domain::now::clean_text(v).chars().take(80).collect()).unwrap_or_default(),
+            // read from a file anyone may have edited: cleaned again, and one line
+            seat: meta.get("seat").and_then(|v| crate::domain::seats::clean_name(v).ok()).unwrap_or_default(),
             file: Some(path.to_path_buf()),
         })
     }
@@ -972,8 +1002,34 @@ pub mod curve_csv {
         use super::*;
 
         #[test]
+        fn the_seat_is_kept_one_line_and_a_file_without_one_has_none() {
+            let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), file: None };
+            let dir = std::env::temp_dir().join(format!("sonostune-seat-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("a.csv");
+            assert!(!to_csv(&c).contains("# seat="), "no seat, no line");
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().seat, "");
+            c.seat = "Sofa, left".into();
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().seat, "Sofa, left");
+            // a name with a line break cannot start another line
+            c.seat = "Sofa\n# setting=sub".into();
+            assert!(!to_csv(&c).lines().any(|l| l.starts_with("# setting=")), "{}", to_csv(&c));
+            // an edited file with a name that is too long has none
+            fs::write(&path, to_csv(&Curve { seat: "Sofa".into(), ..c.clone() }).replace("# seat=Sofa", &format!("# seat={}", "x".repeat(60)))).unwrap();
+            assert_eq!(load(&path).unwrap().seat, "");
+            // the rest of the file is read as before by a reader that does not know the line: it is a comment
+            fs::write(&path, to_csv(&Curve { seat: "Sofa".into(), ..c.clone() })).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.lines().filter(|l| l.starts_with("# seat=")).all(|l| l.starts_with("# ")));
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
         fn the_software_version_is_kept_one_line_and_an_old_file_has_none() {
-            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), file: None };
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), room: String::new(), seat: String::new(), file: None };
             let dir = std::env::temp_dir().join(format!("sonostune-sw-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join("a.csv");
@@ -1020,7 +1076,7 @@ pub mod curve_csv {
                 change: Change::trueplay(),
                 software: "98.1-83231 (16.2)".into(),
                 room: "RINCON_A01400".into(),
-                file: None,
+                seat: String::new(), file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
             let csv = to_csv(&c);
@@ -1043,7 +1099,7 @@ pub mod curve_csv {
         #[test]
         fn a_measurement_of_another_setting_keeps_what_it_switched() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), room: String::new(), seat: String::new(), file: None };
             let csv = to_csv(&c);
             assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
             let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));
@@ -1178,6 +1234,26 @@ pub mod curve_csv {
             assert_eq!(found.len(), 2);
             assert_eq!(skipped.len(), 1);
             assert!(skipped[0].starts_with("Skipped trueplay-3.csv: ") && skipped[0].contains("line 4"), "{skipped:?}");
+        }
+
+        #[test]
+        fn recent_where_reads_on_past_other_files_until_enough_fit() {
+            let head = "# seat=Sofa\nhz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant\n100.0,-50,-45,-5,0,0.5,0.3,20,0\n";
+            let dir = std::env::temp_dir().join(format!("sonostune-where-{}", std::process::id()));
+            let curves = dir.join("curves");
+            fs::create_dir_all(&curves).unwrap();
+            // two seat files, then 30 newer files that are not seats
+            fs::write(curves.join("trueplay-1.csv"), head).unwrap();
+            fs::write(curves.join("trueplay-2.csv"), head).unwrap();
+            for i in 10..40 {
+                fs::write(curves.join(format!("trueplay-{i}.csv")), head.replace("# seat=Sofa\n", "")).unwrap();
+            }
+            let store = crate::adapters::store::FileStore::at(&dir);
+            let (found, skipped) = crate::app::ports::CurveStore::recent_where(&store, &|c| !c.seat.is_empty(), 5);
+            let (one, _) = crate::app::ports::CurveStore::recent_where(&store, &|c| !c.seat.is_empty(), 1);
+            let _ = fs::remove_dir_all(&dir);
+            assert_eq!((found.len(), skipped.len()), (2, 0));
+            assert_eq!(one.len(), 1, "stops at max");
         }
 
         #[test]
@@ -1391,7 +1467,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let store = temp_store("curve-private");
         let band = crate::domain::measurement::Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), file: None };
+        let c = crate::domain::measurement::Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 7, change: crate::domain::Change::trueplay(), software: "1.0".into(), room: "RINCON_A01400".into(), seat: String::new(), file: None };
         let path = store.save_curve(&c).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(store.load_curve(&path).unwrap().room, "RINCON_A01400");
