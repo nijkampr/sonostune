@@ -463,6 +463,11 @@ window-measure-group-ask = xx: { $room } is grouped with { $others }, and the no
 window-measure-ungroup-box = xx: yes, take it out of the group and put it back after
 window-measure-force-box = xx: measure anyway
 window-measure-play = xx: play the noise
+window-measure-null = xx: test without a change
+window-measure-null-tip = xx: Plays the same noise but changes nothing. It shows from which frequency up a measurement here can be trusted. Nothing is saved.
+# { $name } is what the microphone is called.
+window-measure-mic = xx: Microphone: { $name }. Putting in or taking out a headset changes it.
+window-measure-explain-phone = xx: First { $quiet } seconds of listening to the quiet room, then about { $noise } seconds of pink noise (a steady hiss) at volume { $volume }. Hold the phone where you sit and keep sonostune on the screen: if you leave it, the noise stops and your speaker is put back. Trueplay switches on and off underneath; volume, Trueplay and what was playing go back afterwards.
 window-compare-title = xx: compare newest with
 window-compare-none = xx: none
 window-compare-room-only = xx: the room itself (Trueplay off)
@@ -1243,7 +1248,11 @@ measure-done-group = xx: The measurement is done, but the group is not back. { $
 # { $why } is a whole sentence saying what went wrong with the measurement.
 measure-also-speaker = xx: { $why } Also, the speaker is not back the way it was. { $fixes }
 measure-only-group = xx: { $why } { $fixes }
-measure-no-start = xx: The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.
+measure-no-start = xx: The speaker never started playing the test noise. Check that it is on and on the same network as this device, that your firewall lets sonostune share files, then try again.
+measure-cant-reach = xx: The speaker never asked for the test noise, so it can't reach this device. This often happens on a guest network, or when the router keeps devices apart from each other (look for "client isolation" or "AP isolation" in its settings). Join the same Wi-Fi network as the speaker, switch that setting off if there is one, then try again.
+# { $hz } is a number of hertz, { $db } a number of decibels.
+measure-null-trusted = xx: Nothing was changed, and the passes agreed within { $db } dB from { $hz } Hz up. In a real measurement, a change from { $hz } Hz up can be trusted. Below that, this microphone and this room are too noisy to tell.
+measure-null-none = xx: The passes did not agree well enough anywhere to trust a result. Hold the phone where you sit, make the room quieter, and try again.
 
 ## Adapters: files, network, microphone, speaker, music servers and web
 
@@ -1920,15 +1929,17 @@ measure-log-silence = xx: listening to the room for { $secs } s (silence)
 # { $db } is a level in dBFS.
 measure-log-noise = xx: room noise { $db } dBFS
 
-# { $state } is a key the program picks: is-on or is-off. Keep the keys. { $n } is the number of this pass and { $total } how many there are.
+# { $state } is a key the program picks: is-on, is-off or is-same (the test without a change). Keep the keys. { $n } is the number of this pass and { $total } how many there are.
 measure-log-pass = xx: pass { $n }/{ $total } trueplay { $state ->
     [is-on] on
+    [is-same] as it is
    *[is-off] off
   }, listening
 
-# { $state } is a key the program picks: is-on or is-off. Keep the keys. { $db } is a level in dBFS.
+# { $state } is a key the program picks: is-on, is-off or is-same (the test without a change). Keep the keys. { $db } is a level in dBFS.
 measure-log-heard = xx: pass { $n }/{ $total } trueplay { $state ->
     [is-on] on{ " " }
+    [is-same] as it is
    *[is-off] off
   }  heard { $db } dBFS
 
@@ -2712,3 +2723,24 @@ window-clock-apply-now = xx: Apply now
 window-clock-skip = xx: Skip
 window-clock-over = xx: Its time is over.
 window-clock-dismiss = xx: Got it
+
+## The phone's microphone (src/app/phone_mic.rs, #38)
+
+mic-phone-reason = xx: To measure the room, sonostune listens to the noise with your phone's microphone. It listens only while a measurement runs, and keeps no recording.
+mic-phone-allow = xx: allow the microphone
+mic-phone-denied = xx: You did not allow the microphone, so sonostune can't measure the room. Everything else still works. You can allow it now.
+mic-phone-blocked = xx: The microphone is switched off for sonostune, so it can't measure the room. Everything else still works. To switch it on: open the phone's Settings, then Apps, then sonostune, then Permissions, then Microphone, and choose "While using the app". Then come back here.
+mic-phone-open-settings = xx: open the settings
+mic-phone-waiting = xx: Waiting for your answer on the phone's screen.
+# { $kind } is a key the program picks: builtin, headset, usb or other. Keep the keys.
+mic-phone-kind = xx: { $kind ->
+    [builtin] the phone's own microphone
+    [headset] the microphone of your headset
+    [usb] a USB microphone
+   *[other] a microphone
+  }
+# { $what } is the kind of microphone and { $product } the name the phone gives it.
+mic-phone-named = xx: { $what } ({ $product })
+## Leaving the screen during a measurement
+
+mic-phone-left = xx: You left the screen, so the measurement stopped and the speaker was put back the way it was.

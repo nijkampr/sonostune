@@ -283,7 +283,10 @@ pub fn measure(
             log(&msg!("measure-log-note-stays", why = e.to_string()));
         }
         let mut c = res?;
-        c.file = Some(store.save_curve(&c)?);
+        // a null test is a check of the method: it is not a measurement of the room, so it is not kept
+        if !o.null {
+            c.file = Some(store.save_curve(&c)?);
+        }
         return Ok(c);
     }
     // something is not back: say what, with the way to fix it, and keep the result
@@ -291,7 +294,7 @@ pub fn measure(
     let fixes = problems.into_iter().chain(by_hand).collect::<Vec<_>>().join(" ");
     Err(Box::new(match res {
         Ok(mut c) => {
-            c.file = store.save_curve(&c).ok();
+            c.file = if o.null { None } else { store.save_curve(&c).ok() };
             let said = match (c.file.is_some(), problems_empty) {
                 (true, true) => msg!("measure-saved-group", fixes = fixes),
                 (true, false) => msg!("measure-saved-speaker", fixes = fixes),
@@ -364,14 +367,18 @@ fn run(
 
     let vol = measurement_volume(o.vol, before.volume);
     sp.write(Setting::Volume, Value::Level(vol))?;
-    sp.write(Setting::Trueplay, Value::On(true))?;
+    // the null test changes nothing but the volume, so what the passes show is the method alone
+    if !o.null {
+        sp.write(Setting::Trueplay, Value::On(true))?;
+    }
     // generous slack: the speaker may take a while to start and buffer
     let total = noise_seconds(o) + 15.0;
     let wav = wav_bytes(&pink((total * WAV_SR as f64) as usize, WAV_SR), WAV_SR);
     let served = host.serve_bytes("pink.wav", wav, &sp.player().address)?;
     sp.play_url(served.url(), "sonostune test noise")?;
-    if !wait_playing(sp, Duration::from_secs(8)) {
-        return Err(msg!("measure-no-start").into());
+    if !wait_playing(sp, start_wait()) {
+        // the speaker never asked for the noise: it can't reach this device (a guest network, or a router that keeps devices apart)
+        return Err(if served.first_fetch_ms() == 0 { msg!("measure-cant-reach") } else { msg!("measure-no-start") }.into());
     }
     nap(o.lead, cancel);
 
@@ -379,8 +386,10 @@ fn run(
     for i in 0..o.pairs {
         for setting in [true, false] {
             stopped()?;
-            sp.write(Setting::Trueplay, Value::On(setting))?;
-            let (n, state) = (i * 2 + if setting { 1 } else { 2 }, if setting { "is-on" } else { "is-off" });
+            if !o.null {
+                sp.write(Setting::Trueplay, Value::On(setting))?;
+            }
+            let (n, state) = (i * 2 + if setting { 1 } else { 2 }, if o.null { "is-same" } else if setting { "is-on" } else { "is-off" });
             let total = o.pairs * 2;
             // said before listening, so the line always matches what the speaker is doing now
             log(&msg!("measure-log-pass", n = n.to_string(), total = total.to_string(), state = state));
@@ -417,6 +426,15 @@ fn run(
         when,
         file: None,
     })
+}
+
+/// How long the speaker has to start playing the noise.
+fn start_wait() -> Duration {
+    if cfg!(test) {
+        Duration::from_millis(300)
+    } else {
+        Duration::from_secs(8)
+    }
 }
 
 fn wait_playing(sp: &dyn Speaker, limit: Duration) -> bool {
@@ -538,6 +556,68 @@ mod tests {
         measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
         assert!(sp.media().unwrap().uri.starts_with("x-rincon-queue:"));
         assert!(lines.last().unwrap().contains("source queue"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_test_without_a_change_changes_nothing_on_the_speaker_but_the_volume_and_saves_nothing() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.volume = 30;
+            s.trueplay = Trueplay::Off;
+        });
+        let mut lines = Vec::new();
+        let c = measure(&sp, &host, &store, &mut mic, &Opts { null: true, ..quick() }, &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(sp.trueplay_written(), vec![false], "Trueplay was only written once, as the put back");
+        assert!(lines.iter().any(|l| l.starts_with("pass 1/4 trueplay as it is, listening")), "{lines:?}");
+        assert_eq!((sp.state().volume, sp.state().trueplay), (30, Trueplay::Off));
+        assert!(c.file.is_none() && store.curve_count() == 0, "a check of the method is not a measurement of the room");
+        assert_eq!(store.note_count(), 0);
+        assert!(!c.bands.is_empty() && c.bands.iter().all(|b| b.diff_db.is_finite()), "there is something to read the answer from");
+    }
+
+    #[test]
+    fn a_test_without_a_change_is_put_back_on_every_way_out() {
+        for way in ["stopped", "failed", "crashed"] {
+            let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+            sp.edit(|s| {
+                s.volume = 25;
+                s.trueplay = Trueplay::On;
+            });
+            let host = FakeHost { fail: way == "failed", ..FakeHost::default() };
+            let cancel = AtomicBool::new(false);
+            let mut boom = || -> R<Box<dyn Microphone>> { panic!("a bug in the microphone code") };
+            let mut quiet = mic;
+            let m: &mut dyn FnMut() -> R<Box<dyn Microphone>> = if way == "crashed" { &mut boom } else { &mut quiet };
+            let _ = measure(&sp, &host, &store, m, &Opts { null: true, ..quick() }, &cancel, &mut |l| {
+                if way == "stopped" && l.starts_with("pass 1/") {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            });
+            assert_eq!((sp.state().volume, sp.state().trueplay), (25, Trueplay::On), "{way}");
+            assert_eq!(store.note_count(), 0, "{way}");
+            assert_eq!(store.curve_count(), 0, "{way}");
+        }
+    }
+
+    #[test]
+    fn a_speaker_that_never_asks_for_the_noise_gets_the_plain_message_about_the_network() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let host = FakeHost { unreachable: true, ..FakeHost::default() };
+        sp.stays_stopped(true);
+        sp.edit(|s| s.volume = 22);
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("can't reach this device") && e.contains("guest network") && e.contains("try again"), "{e}");
+        assert!(!e.contains("firewall"), "{e}");
+        assert_eq!(sp.state().volume, 22, "put back");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_speaker_that_fetched_the_noise_but_never_played_it_keeps_the_old_message() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.stays_stopped(true);
+        let e = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("never started playing the test noise"), "{e}");
     }
 
     #[test]

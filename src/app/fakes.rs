@@ -29,6 +29,8 @@ pub struct FakeSpeaker {
     fail_buttons: AtomicBool,
     upnp_off: AtomicBool,
     cut_buttons: AtomicBool,
+    /// Play is accepted and the speaker stays stopped (it never fetched what it was given).
+    stays_stopped: AtomicBool,
     read_answers_no: AtomicBool,
     fail_group_check: AtomicBool,
     /// member uuid -> the uuid of the coordinator of its group (alone when absent)
@@ -169,6 +171,7 @@ impl FakeSpeaker {
             fail_buttons: AtomicBool::new(false),
             upnp_off: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
+            stays_stopped: AtomicBool::new(false),
             read_answers_no: AtomicBool::new(false),
             fail_group_check: AtomicBool::new(false),
             coordinators: Mutex::new(BTreeMap::new()),
@@ -550,6 +553,9 @@ impl FakeSpeaker {
         self.read_answers_no.store(on, Ordering::SeqCst)
     }
     /// Make the speaker not answer the buttons at all (reads keep working).
+    pub fn stays_stopped(&self, on: bool) {
+        self.stays_stopped.store(on, Ordering::SeqCst)
+    }
     pub fn cut_buttons(&self, on: bool) {
         self.cut_buttons.store(on, Ordering::SeqCst)
     }
@@ -570,6 +576,13 @@ impl FakeSpeaker {
     }
     pub fn writes(&self) -> Vec<Setting> {
         self.writes.lock().unwrap().iter().map(|(s, _)| *s).collect()
+    }
+    /// Every Trueplay value written, in order.
+    pub fn trueplay_written(&self) -> Vec<bool> {
+        self.writes.lock().unwrap().iter().filter_map(|w| match w {
+            (Setting::Trueplay, Value::On(on)) => Some(*on),
+            _ => None,
+        }).collect()
     }
     pub fn volumes_written(&self) -> Vec<i64> {
         self.writes
@@ -674,6 +687,10 @@ impl Speaker for FakeSpeaker {
     }
     fn play(&self) -> R<()> {
         self.buttons_work()?;
+        if self.stays_stopped.load(Ordering::SeqCst) {
+            self.actions.lock().unwrap().push("play".into());
+            return Ok(());
+        }
         self.edit(|s| s.transport = "PLAYING".into());
         self.now.lock().unwrap().state = Play::Playing;
         self.actions.lock().unwrap().push("play".into());
@@ -1511,6 +1528,8 @@ impl Web for FakeWeb {
 pub struct FakeHost {
     pub prefix: String,
     pub fail: bool,
+    /// The speaker never asks for what is served (it can't reach us): `first_fetch_ms` stays 0.
+    pub unreachable: bool,
     /// Lists being served right now: one more for each `serve_list`, one fewer when it is dropped.
     pub lists: Arc<AtomicUsize>,
     /// Every file list that was served, in order.
@@ -1519,7 +1538,7 @@ pub struct FakeHost {
 
 impl Default for FakeHost {
     fn default() -> Self {
-        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false, lists: Arc::default(), served: Arc::default() }
+        FakeHost { prefix: "http://192.0.2.9:".into(), fail: false, unreachable: false, lists: Arc::default(), served: Arc::default() }
     }
 }
 
@@ -1592,14 +1611,18 @@ impl Tags for FakeTags {
     }
 }
 
-struct FakeServed(String);
+struct FakeServed(String, bool);
 
 impl Served for FakeServed {
     fn url(&self) -> &str {
         &self.0
     }
     fn first_fetch_ms(&self) -> u64 {
-        1
+        if self.1 {
+            0
+        } else {
+            1
+        }
     }
 }
 
@@ -1608,7 +1631,7 @@ impl FakeHost {
         if self.fail {
             return Err("couldn't serve the file: no free port".into());
         }
-        Ok(Box::new(FakeServed(format!("{}5000/{name}", self.prefix))))
+        Ok(Box::new(FakeServed(format!("{}5000/{name}", self.prefix), self.unreachable)))
     }
 }
 
