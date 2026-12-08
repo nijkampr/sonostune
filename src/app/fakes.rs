@@ -51,6 +51,8 @@ pub struct FakeSpeaker {
     fail_next_reads: AtomicUsize,
     fail_all_writes: AtomicBool,
     fail_writes_of: Mutex<Vec<Setting>>,
+    /// The next write of this setting takes effect and then answers with an error (once).
+    fail_after_write: Mutex<Option<Setting>>,
     queue: Mutex<Vec<QueueEntry>>,
     /// What was done to the queue, in order ("clear", "add 3", "play queue").
     queue_log: Mutex<Vec<String>>,
@@ -136,6 +138,11 @@ impl FakeSpeaker {
         });
         self
     }
+    /// Nothing plays.
+    pub fn stopped(self) -> Self {
+        self.edit(|s| s.transport = "STOPPED".into());
+        self
+    }
     /// What the speaker's description says its model is.
     pub fn with_model(self, model: &str) -> Self {
         self.edit(|s| s.model = model.into());
@@ -200,6 +207,7 @@ impl FakeSpeaker {
             fail_next_reads: AtomicUsize::new(0),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
+            fail_after_write: Mutex::new(None),
             queue: Mutex::new(Vec::new()),
             queue_log: Mutex::new(Vec::new()),
             fail_add: AtomicBool::new(false),
@@ -447,6 +455,10 @@ impl FakeSpeaker {
     pub fn fail_next_reads(&self, n: usize) {
         self.fail_next_reads.store(n, Ordering::SeqCst);
     }
+    /// The next write of this setting is done, and then answered with an error.
+    pub fn fail_after_writing(&self, setting: Setting) {
+        *self.fail_after_write.lock().unwrap() = Some(setting);
+    }
     pub fn fail_writes_of(&self, setting: Setting) {
         self.fail_writes_of.lock().unwrap().push(setting);
     }
@@ -671,6 +683,9 @@ impl Speaker for FakeSpeaker {
             (s, v) => return Err(format!("fake speaker: {s:?} can't take {v:?}").into()),
         }
         self.writes.lock().unwrap().push((setting, value));
+        if self.fail_after_write.lock().unwrap().take_if(|s| *s == setting).is_some() {
+            return Err(format!("Set{} failed after it was done (HTTP 500)", setting.key()).into());
+        }
         Ok(())
     }
     fn input_format(&self) -> R<AudioFormat> {

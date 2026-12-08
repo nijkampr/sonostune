@@ -791,7 +791,7 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Import { text, name } => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
         Cmd::Backup { file } => println!("{}", back_up(room, file)?),
-        Cmd::Restore { file, yes } => println!("{}", restore(room, file, yes)?),
+        Cmd::Restore { file, yes } => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]
         Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values } => {
@@ -991,7 +991,8 @@ fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(P
 fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
         Cmd::Watch { .. } => Some("watch"),
-        Cmd::Restore { .. } => Some("restore"),
+        // without --yes it asks a question; with it the one answer is the result
+        Cmd::Restore { yes: false, .. } => Some("restore"),
         Cmd::Check { watch: true, .. } => Some("check --watch"),
         Cmd::Paths => Some("paths"),
         Cmd::Recover { .. } => Some("recover"),
@@ -1123,8 +1124,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Import { text, name } => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
         Cmd::Backup { file } => json::ok(&back_up(room, file)?),
-        // it asks, so it has no one-line answer: not_for_json names it
-        Cmd::Restore { .. } => unreachable!("restore is refused before it gets here"),
+        Cmd::Restore { file, yes } => json::ok(&restore(room, file, yes, true)?),
 
         #[cfg(feature = "measure")]
         Cmd::Compare { before, after, room_only, .. } => {
@@ -1551,7 +1551,8 @@ fn back_up(room: Option<&str>, file: Option<PathBuf>) -> R<String> {
 }
 
 /// `restore`: show what would change, ask, then write it.
-fn restore(room: Option<&str>, file: Option<PathBuf>, yes: bool) -> R<String> {
+/// With `json` nothing is printed on the way: the one answer is the caller's.
+fn restore(room: Option<&str>, file: Option<PathBuf>, yes: bool, json: bool) -> R<String> {
     if room.is_some() {
         return Err(msg!("cli-backup-and-room").into());
     }
@@ -1560,15 +1561,35 @@ fn restore(room: Option<&str>, file: Option<PathBuf>, yes: bool) -> R<String> {
     let saved = super::backup::read(&path)?;
     let house = House::new(found_rooms()?);
     let plan = house.plan(&saved)?;
-    println!("{}", plan.text());
-    if plan.is_empty() {
-        return Ok(String::new());
+    // every room of the backup is gone or another model: a script must see that nothing was put back
+    if plan.nothing_restorable() {
+        return Err(Coded::boxed(Code::NothingRestored, plan.text()));
     }
-    println!();
+    // nothing to write: the preview says so, once
+    if !plan.can_apply() {
+        return Ok(plan.text());
+    }
+    if !json {
+        println!("{}\n", plan.text());
+    }
     if !yes && !ask(&msg!("cli-restore-ask"))? {
         return Ok(msg!("cli-restore-cancelled"));
     }
-    house.put_back(&plan)
+    // Ctrl-C (and SIGTERM, SIGHUP) stops the restore and puts back what was written; without the handler a Ctrl-C
+    // would end the program halfway, so it doesn't start then
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    if let Err(e) = ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        if presses.fetch_add(1, Ordering::SeqCst) > 0 {
+            std::process::exit(130);
+        }
+        eprintln!("\n{}", msg!("cli-restore-stopping"));
+    }) {
+        return Err(msg!("cli-restore-no-ctrlc", why = e.to_string()).into());
+    }
+    house.put_back(&plan, &stop)
 }
 
 /// Pause or resume every room of the house.
@@ -2467,7 +2488,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
+            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
@@ -2475,7 +2496,7 @@ mod tests {
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt", "--yes"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
@@ -2891,7 +2912,7 @@ mod tests {
         assert!(parse(&["backup", "--yes"]).is_err(), "a backup asks nothing");
         // a backup covers every room
         assert!(back_up(Some("Kitchen"), None).unwrap_err().to_string().contains("--room can't be used"));
-        assert!(restore(Some("Kitchen"), None, true).unwrap_err().to_string().contains("--room can't be used"));
+        assert!(restore(Some("Kitchen"), None, true, false).unwrap_err().to_string().contains("--room can't be used"));
     }
 
     #[test]

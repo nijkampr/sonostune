@@ -635,7 +635,7 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
                         Cmd::PlanRestore(path) => plan_restore(&sp, &path, &restore_tx),
-                        Cmd::PutBack(players, plan) => House::new(players).put_back(&plan),
+                        Cmd::PutBack(players, plan) => House::new(players).put_back(&plan, &AtomicBool::new(false)),
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &store))
@@ -2111,7 +2111,7 @@ impl Session {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 // a restore that has nothing to write has nothing to agree to
-                if ui.add_enabled(!ask.plan.is_empty(), egui::Button::new(msg!("window-restore-yes"))).clicked() {
+                if ui.add_enabled(ask.plan.can_apply(), egui::Button::new(msg!("window-restore-yes"))).clicked() {
                     answer = Some(true);
                 }
                 if toggle(ui, &msg!("window-restore-no"), false).clicked() {

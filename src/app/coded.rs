@@ -20,6 +20,8 @@ pub enum Code {
     NeedsYes,
     /// Some of the changes were made and some were not.
     PartlyDone,
+    /// A backup was read, but none of its rooms can be used, so nothing was put back.
+    NothingRestored,
     /// There is no undo step for this room.
     NothingToUndo,
     /// The undo step for this room can't be read.
@@ -40,13 +42,14 @@ pub enum Code {
 
 impl Code {
     /// Every code, as the README lists them.
-    pub const ALL: [Code; 14] = [
+    pub const ALL: [Code; 15] = [
         Code::NoSpeaker,
         Code::NoSuchRoom,
         Code::SeveralRooms,
         Code::DuplicateRoom,
         Code::NeedsYes,
         Code::PartlyDone,
+        Code::NothingRestored,
         Code::NothingToUndo,
         Code::UndoUnreadable,
         Code::SpeakerSaidNo,
@@ -66,6 +69,7 @@ impl Code {
             Code::DuplicateRoom => "duplicate_room",
             Code::NeedsYes => "needs_yes",
             Code::PartlyDone => "partly_done",
+            Code::NothingRestored => "nothing_restored",
             Code::NothingToUndo => "nothing_to_undo",
             Code::UndoUnreadable => "undo_unreadable",
             Code::SpeakerSaidNo => "speaker_said_no",
