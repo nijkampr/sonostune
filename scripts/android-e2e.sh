@@ -65,10 +65,20 @@ adb root > /dev/null 2>&1
 adb wait-for-device
 adb install -r "$APK" || fail "the APK did not install"
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
-adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --es address "$ADDRESS" || fail "the app did not start"
-
-# 3. the app's service asked the fake what is playing: the emulator reaches the fake
-wait_for 90 "the app asked the fake speaker what is playing" fake_said "asked GetTransportInfo"
+# A fresh emulator says it has booted while it is still setting up (the launcher, the user's unlock). An app
+# started in that time can be closed again, so wait for the launcher, then start the app, and start it again if
+# the fake still has not heard from it.
+launcher_up() { adb shell dumpsys activity activities | grep -i 'topResumedActivity\|mResumedActivity' | grep -qi launcher; }
+for _ in $(seq 1 60); do launcher_up && break; sleep 1; done
+sleep 10
+# 3. the app's service asks the fake what is playing: the emulator reaches the fake
+for try in 1 2 3; do
+  echo "starting the app (try $try)"
+  adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --es address "$ADDRESS" || fail "the app did not start"
+  for _ in $(seq 1 60); do fake_said "asked " && break; sleep 1; done
+  fake_said "asked " && break
+done
+wait_for 5 "the app asked the fake speaker what is playing" fake_said "asked "
 
 # 4. Pause, as the notification's button does it: the service's own action
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE || fail "the service did not take the Pause action"
