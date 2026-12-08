@@ -98,6 +98,33 @@ pub fn program_at(list: &[Entry], index: usize, title: &str) -> R<Program> {
     }
 }
 
+/// What the window's pick becomes after the favourites it shows were read again. `pick` is a place in `old` (None is the
+/// chime). A list that did not change keeps it. Otherwise the pick is found again by its title, and only when that title is
+/// there exactly once: a favourite that is gone, or whose name now appears twice, or a place that was never in `old`, is an
+/// error that says to pick again. The chime is never the answer for a pick that was lost.
+pub fn keep_pick(old: &[String], pick: Option<usize>, new: &[String]) -> Result<Option<usize>, String> {
+    let Some(place) = pick else { return Ok(None) };
+    let lost = || msg!("alarm-favourite-changed");
+    let title = old.get(place).ok_or_else(lost)?;
+    if old == new {
+        return Ok(Some(place));
+    }
+    let mut found = new.iter().enumerate().filter(|(_, t)| *t == title).map(|(i, _)| i);
+    match (found.next(), found.next()) {
+        (Some(i), None) => Ok(Some(i)),
+        _ => Err(lost()),
+    }
+}
+
+/// What the window sends when "add" is pressed: the place and title of the pick, or nothing for the chime. A place the
+/// list doesn't have is an error that says to pick again, never the chime.
+pub fn pick_to_add(shown: &[String], pick: Option<usize>) -> Result<Option<(usize, String)>, String> {
+    match pick {
+        None => Ok(None),
+        Some(i) => shown.get(i).map(|t| Some((i, t.clone()))).ok_or_else(|| msg!("alarm-favourite-changed")),
+    }
+}
+
 /// Make an alarm in this room that plays `program` (the Sonos chime when there is none), and say what was made.
 /// The name of the music is said, never its description.
 pub fn add(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Recurrence, volume: u8, program: Option<&Program>) -> R<String> {
@@ -249,6 +276,37 @@ mod tests {
         sp.put_library(favourites::FAVOURITES, list.clone());
         assert!(resolve(&sp, "Jazz").unwrap_err().to_string().contains("More than one favourite matches"));
         assert_eq!(uri_of(resolve(&sp, "2").unwrap()), b.uri, "typed, 2 is the second place");
+    }
+
+    fn names(n: &[&str]) -> Vec<String> {
+        n.iter().map(|s| s.to_string()).collect()
+    }
+    const CHANGED: &str = "The favourites changed on the speaker. Pick the favourite again, then add the alarm.";
+
+    #[test]
+    fn a_pick_is_found_again_when_the_list_changes_and_never_becomes_the_chime() {
+        let old = names(&["Jazz", "Rock", "Pop"]);
+        assert_eq!(keep_pick(&old, None, &names(&["x"])), Ok(None), "the chime stays the chime");
+        assert_eq!(keep_pick(&old, Some(1), &old), Ok(Some(1)), "nothing changed");
+        assert_eq!(keep_pick(&old, Some(1), &names(&["New", "Jazz", "Rock", "Pop"])), Ok(Some(2)), "it moved one place");
+        assert_eq!(keep_pick(&old, Some(1), &names(&["Jazz", "Pop"])), Err(CHANGED.to_string()), "Rock was removed");
+        assert_eq!(keep_pick(&old, Some(0), &names(&["Pop", "Rock"])), Err(CHANGED.to_string()), "Jazz is gone");
+        assert_eq!(keep_pick(&old, Some(1), &names(&["Rock", "Jazz", "Rock"])), Err(CHANGED.to_string()), "a second Rock appeared: which one was meant?");
+        assert_eq!(keep_pick(&old, Some(3), &old), Err(CHANGED.to_string()), "a place the list never had");
+        assert_eq!(keep_pick(&old, Some(1), &[]), Err(CHANGED.to_string()), "the list is empty now");
+        // twins that were there all along and did not change keep their place; once the list changes they are asked again
+        let twins = names(&["Jazz", "Jazz"]);
+        assert_eq!(keep_pick(&twins, Some(1), &twins), Ok(Some(1)));
+        assert_eq!(keep_pick(&twins, Some(1), &names(&["Jazz", "Jazz", "Rock"])), Err(CHANGED.to_string()));
+    }
+
+    #[test]
+    fn an_add_with_a_place_the_list_does_not_have_is_an_error_not_the_chime() {
+        let shown = names(&["Jazz", "Rock"]);
+        assert_eq!(pick_to_add(&shown, None), Ok(None));
+        assert_eq!(pick_to_add(&shown, Some(1)), Ok(Some((1, "Rock".to_string()))));
+        assert_eq!(pick_to_add(&shown, Some(2)), Err(CHANGED.to_string()));
+        assert_eq!(pick_to_add(&[], Some(0)), Err(CHANGED.to_string()));
     }
 
     #[test]

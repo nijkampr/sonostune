@@ -17,11 +17,22 @@ use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::alarms::{self, Listing};
 use crate::app::favourites;
 use crate::app::ports::Speaker;
+use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 use crate::domain::alarm::{Recurrence, TimeOfDay, DEFAULT_VOLUME};
 use crate::i18n::msg;
 
 const EVERY: Duration = Duration::from_secs(15);
+
+/// Read the favourites again. When they changed, the window gets the titles; the speaker's descriptions stay on the worker.
+fn read_favourites(sp: &UpnpSpeaker, entries: &mut Vec<Entry>, tx: &Sender<Vec<String>>) -> crate::R<()> {
+    let list = favourites::favourites(sp)?;
+    if list != *entries {
+        *entries = list;
+        let _ = tx.send(entries.iter().map(|e| e.title.clone()).collect());
+    }
+    Ok(())
+}
 
 enum Job {
     Set(String, bool),
@@ -60,10 +71,16 @@ impl Alarms {
         thread::spawn(move || {
             let me = sp.player().clone();
             let mut job: Option<Job> = None;
-            let mut entries: Vec<crate::domain::library::Entry> = Vec::new();
+            let mut entries: Vec<Entry> = Vec::new();
             loop {
                 if let Some(j) = job.take() {
+                    // the speaker's list as it is now, not as it was a few seconds ago
+                    let fresh = match &j {
+                        Job::Add(_, _, Some(_)) => read_favourites(&*sp, &mut entries, &fav_tx),
+                        _ => Ok(()),
+                    };
                     let said = match j {
+                        _ if fresh.is_err() => Err(fresh.unwrap_err()),
                         Job::Set(id, on) => alarms::set_enabled(&*sp, &id, on),
                         Job::Remove(id) => alarms::remove(&*sp, &id),
                         Job::Add(time, days, None) => alarms::add(&*sp, &me, time, &days, DEFAULT_VOLUME, None),
@@ -73,12 +90,7 @@ impl Alarms {
                 }
                 // read again every round, so a favourite added or removed in the Sonos app shows up; the
                 // speaker's descriptions stay here, the window gets the titles
-                if let Ok(list) = favourites::favourites(&*sp) {
-                    if list != entries {
-                        entries = list;
-                        let _ = fav_tx.send(entries.iter().map(|e| e.title.clone()).collect());
-                    }
-                }
+                let _ = read_favourites(&*sp, &mut entries, &fav_tx);
                 if list_tx.send(alarms::list(&*sp, &me).map_err(|e| e.to_string())).is_err() {
                     break;
                 }
@@ -105,14 +117,20 @@ impl Alarms {
                 Err(e) => self.problem = Some(e),
             }
         }
+        let mut said = Vec::new();
         if let Some(list) = self.fav_rx.try_iter().last() {
-            // a pick that no longer points at the same title goes back to the chime
-            if self.music > 0 && self.favourites.get(self.music - 1) != list.get(self.music - 1) {
-                self.music = 0;
+            // the pick follows its favourite; one that can't be found again is cleared, and that is said
+            match alarms::keep_pick(&self.favourites, self.music.checked_sub(1), &list) {
+                Ok(pick) => self.music = pick.map_or(0, |i| i + 1),
+                Err(e) => {
+                    self.music = 0;
+                    said.push(Err(e));
+                }
             }
             self.favourites = list;
         }
-        self.msg_rx.try_iter().collect()
+        said.extend(self.msg_rx.try_iter());
+        said
     }
 
     /// Draws the section. Returns a sentence for the status line when what was typed can't be used.
@@ -182,12 +200,12 @@ impl Alarms {
                 picked.response.on_hover_text(shown(self.music));
             }
             if primary(ui, &msg!("window-alarm-add"), false).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
-                match TimeOfDay::parse_typed(&self.time) {
-                    Ok(t) => {
-                        job = Some(Job::Add(t, presets[self.days].clone(), self.music.checked_sub(1).and_then(|i| self.favourites.get(i).map(|t| (i, t.clone())))));
+                match (TimeOfDay::parse_typed(&self.time), alarms::pick_to_add(&self.favourites, self.music.checked_sub(1))) {
+                    (Ok(t), Ok(pick)) => {
+                        job = Some(Job::Add(t, presets[self.days].clone(), pick));
                         self.time.clear();
                     }
-                    Err(e) => said = Some(Err(e)),
+                    (Err(e), _) | (_, Err(e)) => said = Some(Err(e)),
                 }
             }
         });

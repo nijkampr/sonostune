@@ -52,8 +52,9 @@ pub enum How {
     Queue,
 }
 
-/// One favourite or one Sonos playlist, as the speaker listed it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// One favourite or one Sonos playlist, as the speaker listed it. `Debug` leaves out the address and the description:
+/// they can carry a music service's account details.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Entry {
     /// The speaker's own id, like FV:2/13.
     pub id: String,
@@ -70,6 +71,12 @@ pub struct Entry {
     /// description of what it points at, or a playlist's own entry.
     pub meta: String,
     pub kind: Kind,
+}
+
+impl std::fmt::Debug for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Entry").field("id", &self.id).field("title", &self.title).field("kind", &self.kind).field("service", &self.service).finish_non_exhaustive()
+    }
 }
 
 impl Entry {
@@ -168,6 +175,13 @@ pub fn pick_index<T>(list: &[T], name: impl Fn(&T) -> &str, noun: &str, query: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_never_shows_its_address_or_description_in_debug_text() {
+        let e = Entry { title: "Radio".into(), uri: "x-sonosapi-stream:s1?sid=254&sn=SECRET1".into(), meta: "<desc id=\"cdudn\">SECRET2</desc>".into(), ..Default::default() };
+        let text = format!("{e:?} {:#?}", vec![&e]);
+        assert!(text.contains("Radio") && !text.contains("SECRET") && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
+    }
 
     fn e(title: &str) -> Entry {
         Entry { title: title.into(), ..Default::default() }
