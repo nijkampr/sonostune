@@ -59,11 +59,16 @@ pub fn no_note(why: &str) -> String {
 
 /// How to get out of a note that keeps the room stuck. Deleting the file comes first: it works when the speaker is off.
 fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
-    let command = format!("sonostune recover --forget --room \"{room}\"");
+    let command = format!("sonostune recover --forget --room \"{}\"", in_double_quotes(room));
     match store.note_file(uuid) {
         Some(file) => format!(" To skip the put-back, delete {file}. That works even when the speaker is off. Or run: {command}. Either one leaves the speaker as it is now."),
         None => format!(" To skip the put-back, run: {command}. It leaves the speaker as it is now."),
     }
+}
+
+/// A room name for inside double quotes in a command a person pastes: what a shell would read as more than text is escaped.
+fn in_double_quotes(name: &str) -> String {
+    name.chars().flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`') { vec!['\\', c] } else { vec![c] }).collect()
 }
 
 /// Take the note away. When that fails, a sentence that says so and where the file is, never "removed".
@@ -505,6 +510,19 @@ mod tests {
         sp.edit(|s| s.sub = 0);
         let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!() };
         assert!(m.contains("Put back") && m.contains("couldn't be removed"), "{m}");
+    }
+
+
+    #[test]
+    fn a_room_name_with_quotes_makes_a_command_that_still_works() {
+        assert_eq!(in_double_quotes("Living Room"), "Living Room");
+        assert_eq!(in_double_quotes(r#"Tom's "Den""#), r#"Tom's \"Den\""#);
+        assert_eq!(in_double_quotes(r"a\b $HOME"), r"a\\b \$HOME");
+        let (sp, store) = (FakeSpeaker::with_room(r#"The "Den""#), MemStore::default());
+        store.save_note(&auto_note()).unwrap();
+        sp.fail_reads(true);
+        let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
+        assert!(m.contains(r#"sonostune recover --forget --room "The \"Den\"""#), "{m}");
     }
 
 }

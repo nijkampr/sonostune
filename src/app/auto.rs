@@ -124,6 +124,8 @@ pub struct Auto {
     undo_kept: bool,
     /// What is left to put back, as last said, and when to try again.
     left_said: Vec<Setting>,
+    /// When the note was last written, on the loop's own clock.
+    noted_at: Option<Duration>,
     /// A final try left things not put back: the note keeps these (what they were, what we left in them).
     leftover: Option<(Sound, Sound)>,
     /// The person was told once that no note can be kept.
@@ -132,6 +134,10 @@ pub struct Auto {
     wrote_all: Sound,
     retry_at: Option<Duration>,
 }
+
+/// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
+/// stays recent for as long as the loop runs: a profile held for days and then killed is still put back.
+pub const NOTE_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// How long to wait before trying again to put back what could not be put back.
 pub const RETRY: Duration = Duration::from_secs(5);
@@ -163,6 +169,13 @@ impl Auto {
             if let Some(m) = self.put_back(sp, store, false, Some(&st), Way::Quick, now) {
                 return Ok(Some(m));
             }
+        }
+        // a quiet loop (a profile held, no switch) keeps its note young: the age is counted from its last write
+        if self.before.is_none() {
+            self.noted_at = None;
+        } else if self.noted_at.is_none_or(|t| now.saturating_sub(t) >= NOTE_REFRESH) {
+            self.sync_note(sp, store);
+            self.noted_at = Some(now);
         }
         let input = Input {
             source: &playing.source,
@@ -263,8 +276,7 @@ impl Auto {
             (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
             (None, None) => {
                 self.wrote_all.clear();
-                let _ = store.clear_note(&uuid);
-                return None;
+                return store.clear_note(&uuid).err().map(|e| format!("Couldn't remove the note about the sound switches ({e}). It is looked at again at the next start, and finds nothing to put back."));
             }
         };
         // every value we ever left in a setting stays in the note: a kill between two switches may find any of them
@@ -325,10 +337,10 @@ impl Auto {
         let had = self.before.is_some();
         let said = self.put_back_inner(sp, store, undo, seen, way, now);
         // the note follows what is left: gone when everything is back, kept (and cut down) when not
-        if had {
-            self.sync_note(sp, store);
+        match (had.then(|| self.sync_note(sp, store)).flatten(), said) {
+            (Some(warning), Some(said)) => Some(format!("{said} {warning}")),
+            (warning, said) => said.or(warning),
         }
-        said
     }
 
     fn put_back_inner(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
@@ -2034,6 +2046,60 @@ mod tests {
         let m = said_by(recover::recover_locked(&sp, &store));
         assert!(m.contains("Put back"), "{m}");
         assert_eq!(sp.state().sub, 4, "put back, not reported as too old");
+    }
+
+
+    #[test]
+    fn a_profile_held_for_days_without_a_switch_is_still_put_back_after_a_kill() {
+        let (sp, store) = rig();
+        let r = rules(&["tv film"]);
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap(); // film: sub 5
+        // days pass with the rule still fitting and nothing switching: the note on disk ages
+        let aged = Note { since: recover::unix_now() - 3 * 24 * 3600, ..store.load_note(ME).unwrap().unwrap() };
+        store.save_note(&aged).unwrap();
+        for hours in 1..=72u64 {
+            assert_eq!(auto.tick(&sp, &store, &r, MIN, at(hours * 3600)).unwrap(), None, "no switch");
+        }
+        let since = store.load_note(ME).unwrap().unwrap().since;
+        assert!(recover::unix_now() - since < 60, "the loop wrote its note again while it held the profile");
+        drop(auto); // killed
+        assert_eq!(sp.state().sub, 5);
+        let m = said_by(recover::recover_locked(&sp, &store));
+        assert!(m.contains("Put back"), "{m}");
+        assert_eq!(sp.state().sub, 4);
+    }
+
+    #[test]
+    fn the_note_is_written_again_at_most_once_an_hour_and_never_without_a_switch() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(1)).unwrap(); // first look after the switch
+        let old = Note { since: 5, ..store.load_note(ME).unwrap().unwrap() };
+        store.save_note(&old).unwrap();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(60)).unwrap();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(3000)).unwrap();
+        assert_eq!(store.load_note(ME).unwrap().unwrap().since, 5, "not within the hour");
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(3601)).unwrap();
+        assert!(store.load_note(ME).unwrap().unwrap().since > 5, "after the hour");
+        // nothing switched: no note is made up
+        let (sp2, store2) = rig();
+        let mut quiet = Auto::default();
+        quiet.tick(&sp2, &store2, &rules(&["music film"]), MIN, at(0)).unwrap();
+        quiet.tick(&sp2, &store2, &rules(&["music film"]), MIN, at(7200)).unwrap();
+        assert_eq!(store2.note_count(), 0);
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_removed_is_said_by_the_loop() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv film"]), MIN, at(0)).unwrap();
+        store.fail_note_clears.store(true, Ordering::SeqCst);
+        let said = auto.finish(&sp, &store).unwrap();
+        assert!(said.contains("Put the sound back") && said.contains("Couldn't remove the note about the sound switches"), "{said}");
+        assert_eq!(sp.state().sub, 4);
     }
 
 }
