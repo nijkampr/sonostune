@@ -28,10 +28,10 @@ jobs:
         with:
           persist-credentials: false
       # the wrapper jar is a binary in the repo: check it is Gradle's own, twice:
-      # against Gradle's published checksum for 8.13, and with the validation action
+      # against Gradle's published checksum for 9.6.0, and with the validation action
       - name: Gradle wrapper checksum
         working-directory: android
-        run: echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+        run: echo "497c8c2a7e5031f6aa847f88104aa80a93532ec32ee17bdb8d1d2f67a194a9c7  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -62,6 +62,10 @@ jobs:
       - name: APK
         working-directory: android
         run: ./gradlew --no-daemon assembleDebug
+      # prints what lint finds in the log (it does not fail the run yet)
+      - name: Lint
+        working-directory: android
+        run: ./gradlew --no-daemon lintDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sonostune-debug-apk

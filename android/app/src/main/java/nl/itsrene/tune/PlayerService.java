@@ -370,7 +370,7 @@ public class PlayerService extends Service {
                 return;
             }
         }
-        if (net == 0 || address.isEmpty()) {
+        if (net == 0 || address.isEmpty() || !Finder.localNetworkAllowed(this)) {
             return;
         }
         try {
@@ -439,6 +439,11 @@ public class PlayerService extends Service {
     }
 
     private void work(String address, String action) {
+        if (!Finder.localNetworkAllowed(this)) {
+            // Android 17 keeps the app off the home network until the person allows it: say so, and send nothing
+            show(NowStatus.noLocalNetwork());
+            return;
+        }
         if (address.isEmpty()) {
             show(NowStatus.noAddress());
             return;

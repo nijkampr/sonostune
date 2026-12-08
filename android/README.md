@@ -23,7 +23,7 @@ Choices made for this spike:
   the window library uses, so there is one copy.
 - **Back is the system's for now.** The manifest turns the new Back callback off
   (`enableOnBackInvokedCallback="false"`). See "The core without the window" below for why that has to change.
-- Android 8 or newer (API 26), built for Android 17 (API 37; it compiles against API 36 until the Android Gradle plugin supports 37). Phones
+- Android 8 or newer (API 26), built for Android 17 (API 37, Android Gradle plugin 9.5, Gradle 9.6). Phones
   (arm64-v8a) and the emulator (x86_64).
 - The window draws with OpenGL ES (glow), not Vulkan. The desktop app keeps wgpu.
 
@@ -126,9 +126,20 @@ Permissions, and why each is there (the manifest says it too):
 - `ACCESS_WIFI_STATE`: tell "Wi-Fi is switched off" apart. Read only.
 - `CHANGE_WIFI_MULTICAST_STATE`: the multicast lock.
 - Not asked: `NEARBY_WIFI_DEVICES` (Wi-Fi Aware, Wi-Fi Direct and hotspots, none of which we do; NsdManager does not need it).
-- `ACCESS_LOCAL_NETWORK` (Android 17, [#43]): from target 37 an app reaches devices on the home network only when the person allows it, in the Nearby devices group. It is asked for in `MainActivity.askForLocalNetwork`, with the reason in words before Android's own box, at every start until allowed and not twice in one run. We picked the permission over the system's device picker, which hands over one device at a time and has no search or room list. Before Android 17 the permission does not exist and nothing is asked. When it is refused, the search finds nothing and says why (`Link::NoLocalNetwork`, `LinkKind.NO_LOCAL_NETWORK`): allow local network access in the phone's settings, then search again. Not checked on a real Android 17 phone or emulator image: the CI emulator is API 34, so the question never shows there. Other changes that come with target 37 were not looked for beyond this one; check them on a phone ([#39]).
+- `ACCESS_LOCAL_NETWORK` (Android 17, [#43]): from target 37 an app reaches devices on the home network only when the person allows it. It is a runtime permission in the Nearby devices group. Without it UDP (the search) fails at once and TCP (every call to a speaker) times out. It is asked for in `MainActivity.askForLocalNetwork`, with the reason in words before Android's own box, at every start until allowed. Only an answer counts as asked (an empty result from Android is a cancelled box, not a no). A no says what it costs and has a button to the app's page in the settings. We picked the permission over the system's device picker, which hands over one device at a time and has no search or room list. Before Android 17 the permission does not exist and nothing is asked.
+  - **The first search waits for the answer.** `MainActivity.onCreate` calls `LocalNetworkGate.expect()` before the Rust side starts, and `Finder.multicast(true)` (the first thing a search does) waits on it, at most two minutes. So the search after Allow works, and after a no it finds nothing at once and says why (`Link::NoLocalNetwork`, `LinkKind.NO_LOCAL_NETWORK`). The wait is on the search's own thread: not checked on a phone that this is not the window's thread.
+  - **With the app closed.** The widget, the tile, the notification's buttons and the volume keys check `Finder.localNetworkAllowed` first. When it is not allowed they send nothing and say so ("Can't reach your speakers", a tap opens the app). A clock rule that goes off without it posts a notification that opens the app (`LocalNetworkNotice`) and applies nothing.
+  - **Rotation and large screens.** The window handles every configuration change itself (`configChanges`), so a turn does not remake it. The manifest sets no `screenOrientation` and no `resizeableActivity`, so nothing locks the window on a large screen (target 37 ignores such a lock at 600dp and wider).
 
 What was not checked: the Java and the Android Rust code were written without an SDK or NDK at hand, so they are built by CI only (the `android` job checks the Rust, the `android-spike` workflow builds the APK and runs the Java tests). Whether `getHostAddresses` / `getHost` give an IPv4 address for a Sonos speaker on a real phone is unverified; an IPv6 answer is dropped, so the worst case is a search that falls back to the typed address.
+
+### Other Android 17 changes with target 37 ([#43])
+
+Checked against the Android 17 behaviour changes (developer.android.com/about/versions/17/behavior-changes-17, and /changes/bg-audio):
+
+- **Audio in the background.** An audio foreground service needs while-in-use capability. `PlayerService` is `mediaPlayback` and is started from the window (`MainActivity.startPlayer`, from `onStart` and after the notification answer) or from a tap on the widget or a media key. `ClockWatcher` handles `BOOT_COMPLETED` and only sets the alarm: nothing starts the service from a boot, and a clock rule changes settings and plays nothing. Not affected. Not tried on an Android 17 phone.
+- **Widget memory limit.** The widget has text and shapes only (`widget_background`, `widget_button` are XML drawables) and no bitmap or album art. Not affected.
+- **Large screens (600dp and wider).** An app can no longer opt out of orientation and resizing. We never did. Not affected.
 
 ### Add a speaker by its address, and remember the rooms ([#36])
 

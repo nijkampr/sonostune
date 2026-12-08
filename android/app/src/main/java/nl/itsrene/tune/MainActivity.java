@@ -6,8 +6,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.KeyEvent;
 import android.widget.Toast;
 
@@ -39,6 +41,10 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // before the Rust side starts: a search that starts while the question about the home network is on screen waits for its answer
+        if (PlayerRules.askForLocalNetwork(Build.VERSION.SDK_INT, Finder.localNetworkAllowed(this), askedLocalNetworkThisRun)) {
+            LocalNetworkGate.expect();
+        }
         // before the Rust side starts: its search asks for the lock, the announcements and the network state
         Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
         // the clock rules' alarm (#88): the window can set it, and the question for the exact-alarm access is shown here
@@ -101,6 +107,8 @@ public class MainActivity extends GameActivity {
         if (current == this) {
             current = null;
         }
+        // a question that is gone with its window is no reason to keep a search waiting
+        LocalNetworkGate.answered();
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
         ClockAlarm.detach(this);
@@ -158,29 +166,57 @@ public class MainActivity extends GameActivity {
     /**
      * From Android 17 an app that targets it can only reach the speakers when the person allows it. Without it the search finds
      * nothing, so the question comes first, with the reason in words, before Android's own box. It is asked at every start until
-     * allowed (not twice in one run), and a no says what that costs.
+     * allowed. Only an answer counts as asked: a window that is made again before the person answers shows the question again.
+     * A no says what that costs and has a button to the settings.
      */
     private void askForLocalNetwork() {
         boolean allowed = Finder.localNetworkAllowed(this);
         if (!PlayerRules.askForLocalNetwork(Build.VERSION.SDK_INT, allowed, askedLocalNetworkThisRun)) {
+            LocalNetworkGate.answered();
             return;
         }
-        askedLocalNetworkThisRun = true;
+        LocalNetworkGate.expect();
         new AlertDialog.Builder(this)
                 .setTitle(R.string.local_network_title)
                 .setMessage(R.string.local_network_reason)
                 .setPositiveButton(R.string.local_network_allow, (dialog, which) -> requestPermissions(new String[] {LOCAL_NETWORK}, ASK_LOCAL_NETWORK))
-                .setNegativeButton(R.string.local_network_no, (dialog, which) -> Toast.makeText(this, R.string.local_network_declined, Toast.LENGTH_LONG).show())
-                .setOnCancelListener(dialog -> Toast.makeText(this, R.string.local_network_declined, Toast.LENGTH_LONG).show())
+                .setNegativeButton(R.string.local_network_no, (dialog, which) -> localNetworkRefused())
+                // Back or a tap outside the box is a Not now as well
+                .setOnCancelListener(dialog -> localNetworkRefused())
                 .show();
+    }
+
+    /** The person said no, in our box or in Android's: remember that it was asked, let a waiting search go, and say what it costs. */
+    private void localNetworkRefused() {
+        askedLocalNetworkThisRun = true;
+        LocalNetworkGate.answered();
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setMessage(R.string.local_network_declined)
+                .setPositiveButton(R.string.local_network_settings, (dialog, which) -> openAppSettings())
+                .setNegativeButton(R.string.local_network_close, null)
+                .show();
+    }
+
+    /** The app's own page in the phone's settings, where the permission can be switched on. */
+    private void openAppSettings() {
+        startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == ASK_LOCAL_NETWORK) {
-            if (grantResults.length == 0 || grantResults[0] != PackageManager.PERMISSION_GRANTED) {
-                Toast.makeText(this, R.string.local_network_declined, Toast.LENGTH_LONG).show();
+            if (grantResults.length == 0) {
+                // Android cancelled its box (the window was made again, or another box came first): not an answer, so it is asked again
+                LocalNetworkGate.answered();
+            } else if (grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                askedLocalNetworkThisRun = true;
+                LocalNetworkGate.answered();
+            } else {
+                localNetworkRefused();
             }
             return;
         }

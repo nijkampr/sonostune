@@ -71,6 +71,16 @@ final class Finder {
     // The three calls below are made by the Rust side, by name, through Bridge. They run on its search thread.
 
     static void multicast(boolean on) {
+        if (on) {
+            // the question about the home network may be on screen: a search that starts now waits for its answer
+            try {
+                if (!LocalNetworkGate.await(LocalNetworkGate.MAX_WAIT_MS)) {
+                    Log.w(TAG, "the question about the home network got no answer in time");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         Finder f = current;
         if (f == null || f.guard == null) {
             return;
