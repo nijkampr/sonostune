@@ -39,6 +39,10 @@ pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measurement;
 #[cfg(feature = "measure")]
+pub mod suggest;
+#[cfg(feature = "measure")]
+pub mod subfit;
+#[cfg(feature = "measure")]
 pub mod seats;
 
 pub use change::Change;

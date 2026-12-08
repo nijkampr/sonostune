@@ -354,6 +354,39 @@ enum Cmd {
         room_only: bool,
     },
 
+    /// Step the sub through a few levels, measure each, and say which is flattest where the sub and the bar meet (50 to 150 Hz).
+    /// Plays pink noise and listens with this computer's microphone. The sub is put back at the end unless you pick a result.
+    #[cfg(feature = "measure")]
+    SubHelper {
+        /// Volume to measure at (default: the current volume; never above 40)
+        #[arg(long)]
+        volume: Option<i64>,
+        /// Seconds of noise per pass
+        #[arg(long, default_value_t = 8.0)]
+        secs: f64,
+        /// How many pairs of passes per level (at least 2)
+        #[arg(long, default_value_t = 3)]
+        pairs: usize,
+        /// How far either side of the sub's level to go, 1 to 8
+        #[arg(long, default_value_t = 4)]
+        range: i64,
+        /// The size of a step, 1 to 4 and not more than the range
+        #[arg(long, default_value_t = 2)]
+        step: i64,
+        /// Measure even though the TV or music is playing
+        #[arg(long)]
+        force: bool,
+        /// If the room is grouped, take it out of the group for the measurement and put it back after
+        #[arg(long)]
+        ungroup: bool,
+        /// Start without asking first
+        #[arg(long, short)]
+        yes: bool,
+        /// Set the sub to the flattest level when one is clearly the flattest, without asking
+        #[arg(long)]
+        apply: bool,
+    },
+
     /// Compare two saved measurements, for example before and after moving the sofa. Reads saved files only:
     /// it never touches a speaker or the microphone. No files: the newest against the one before it.
     #[cfg(feature = "measure")]
@@ -368,6 +401,15 @@ enum Cmd {
         /// Always explain what the numbers mean (otherwise only when something is marked or couldn't be judged)
         #[arg(long)]
         explain: bool,
+    },
+
+    /// Say what stands out in your newest measurement and one small thing to try. It is only a suggestion: it reads
+    /// saved measurements and the speaker's settings, never plays a sound, and changes nothing unless you add --try.
+    #[cfg(feature = "measure")]
+    Suggest {
+        /// Try the suggestion now. Undo takes it back
+        #[arg(long = "try")]
+        try_it: bool,
     },
 
     /// Show what's playing: the track, where it comes from and how far in it is
@@ -972,6 +1014,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         }
 
         #[cfg(feature = "measure")]
+        Cmd::SubHelper { volume, secs, pairs, range, step, force, ungroup, yes, apply } => {
+            sub_helper_cmd(room, &store, volume, secs, pairs, range, step, force, ungroup, yes, apply)?
+        }
+
+        #[cfg(feature = "measure")]
         Cmd::Seats { room_only } => print!("{}", seats_text(&store, room_only, &paint)?),
 
         #[cfg(feature = "measure")]
@@ -979,6 +1026,9 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let files = compare_files(before, after)?;
             print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
         }
+
+        #[cfg(feature = "measure")]
+        Cmd::Suggest { try_it } => print!("{}", suggest_text(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?, &paint)),
 
         Cmd::Now => {
             let sp = speaker(room)?;
@@ -1208,6 +1258,8 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         },
         #[cfg(feature = "measure")]
         Cmd::Measure { .. } => Some("measure"),
+        #[cfg(feature = "measure")]
+        Cmd::SubHelper { .. } => Some("sub-helper"),
         #[cfg(feature = "spectrum")]
         Cmd::Spectrum { .. } => Some("spectrum"),
         _ => None,
@@ -1359,6 +1411,9 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             json::compare(&compare_saved(&store, files.as_ref().map(|(a, b)| (a.as_path(), b.as_path())), which)?)
         }
 
+        #[cfg(feature = "measure")]
+        Cmd::Suggest { try_it } => json::suggest(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?),
+
         Cmd::Now => {
             let sp = speaker(room)?;
             json::now(sp.player(), &playback::now(&sp, ours(&sp).as_deref())?)
@@ -1447,7 +1502,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
         Cmd::Events { .. } | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
-        Cmd::Measure { .. } | Cmd::Seats { .. } => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Measure { .. } | Cmd::SubHelper { .. } | Cmd::Seats { .. } => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
         Cmd::Spectrum { .. } => return Err(msg!("cli-json-not-that").into()),
     })
@@ -2670,7 +2725,7 @@ fn measure_cmd(
     seat: Option<String>,
 ) -> R<()> {
     use std::io::{BufRead, Write};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
     use crate::adapters::mic::CpalMic;
@@ -2743,34 +2798,7 @@ fn measure_cmd(
     }
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let flag = cancel.clone();
-    let presses = std::sync::atomic::AtomicU8::new(0);
-    // said on the third press: when the room left its group, how to join it again
-    let group_hint = if ungroup && !st.grouped_with.is_empty() {
-        let room = clean_text(&sp.player().room);
-        let how = match crate::app::regroup::remember(&sp, &st.grouped_with) {
-            Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
-            // we can't say who was with whom, so no command that might be wrong
-            Err(_) => msg!("cli-measure-join-menu", command = "sonostune group"),
-        };
-        format!("\n{}", msg!("cli-measure-out-of-group", room = room.as_str(), how = how))
-    } else {
-        String::new()
-    };
-    // without this handler a Ctrl-C would end the program with the speaker still measuring: don't start then
-    if let Err(e) = ctrlc::set_handler(move || {
-        flag.store(true, Ordering::SeqCst);
-        match presses.fetch_add(1, Ordering::SeqCst) {
-            0 => eprintln!("\n{}", msg!("cli-measure-stopping")),
-            1 => eprintln!("\n{}", msg!("cli-measure-waiting")),
-            _ => {
-                eprintln!("\n{}{group_hint}", msg!("cli-measure-quitting"));
-                std::process::exit(130);
-            }
-        }
-    }) {
-        return Err(msg!("cli-measure-no-ctrlc", why = e.to_string()).into());
-    }
+    stop_on_ctrl_c(&cancel, group_hint(&sp, &st, ungroup))?;
     let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
     let c = match measure(&sp, &LocalServer, store, &mut open, &o, &cancel, &mut |m| println!("  {m}")) {
         Ok(c) => c,
@@ -2789,6 +2817,125 @@ fn measure_cmd(
     Ok(())
 }
 
+/// Said on the third Ctrl-C: when the room left its group, how to join it again (empty when it did not).
+#[cfg(feature = "measure")]
+fn group_hint(sp: &dyn crate::app::ports::Speaker, st: &State, ungroup: bool) -> String {
+    if ungroup && !st.grouped_with.is_empty() {
+        let room = clean_text(&sp.player().room);
+        let how = match crate::app::regroup::remember(sp, &st.grouped_with) {
+            Ok(layout) => crate::app::regroup::join_hint(&room, &layout),
+            // we can't say who was with whom, so no command that might be wrong
+            Err(_) => msg!("cli-measure-join-menu", command = "sonostune group"),
+        };
+        format!("\n{}", msg!("cli-measure-out-of-group", room = room.as_str(), how = how))
+    } else {
+        String::new()
+    }
+}
+
+/// The first Ctrl-C stops the measurement and puts everything back, the second waits for that, the third quits.
+/// Without this handler a Ctrl-C would end the program with the speaker still measuring: don't start then.
+#[cfg(feature = "measure")]
+fn stop_on_ctrl_c(cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>, group_hint: String) -> R<()> {
+    use std::sync::atomic::Ordering;
+    let flag = cancel.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        match presses.fetch_add(1, Ordering::SeqCst) {
+            0 => eprintln!("\n{}", msg!("cli-measure-stopping")),
+            1 => eprintln!("\n{}", msg!("cli-measure-waiting")),
+            _ => {
+                eprintln!("\n{}{group_hint}", msg!("cli-measure-quitting"));
+                std::process::exit(130);
+            }
+        }
+    })
+    .map_err(|e| msg!("cli-measure-no-ctrlc", why = e.to_string()).into())
+}
+
+/// Step the sub through a few levels, measure each, and say which is flattest where the sub and the bar meet.
+#[cfg(feature = "measure")]
+#[allow(clippy::too_many_arguments)]
+fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, secs: f64, pairs: usize, range: i64, step: i64, force: bool, ungroup: bool, yes: bool, apply: bool) -> R<()> {
+    use std::io::{BufRead, Write};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    use crate::adapters::mic::CpalMic;
+    use crate::app::measure::preflight;
+    use crate::app::ports::Microphone;
+    use crate::app::subfit::{self, Plan};
+    use crate::domain::measurement::{measurement_volume, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
+    use crate::domain::Change;
+
+    if !(MIN_SECS..=MAX_SECS).contains(&secs) {
+        return Err(msg!("cli-bad-secs", min = format!("{MIN_SECS:.0}"), max = format!("{MAX_SECS:.0}")).into());
+    }
+    if !(MIN_PAIRS..=MAX_PAIRS).contains(&pairs) {
+        return Err(msg!("cli-bad-pairs", min = MIN_PAIRS.to_string(), max = MAX_PAIRS.to_string()).into());
+    }
+    // the range and the step are checked before anyone is asked anything
+    subfit::levels(0, range, step)?;
+    ask_first(yes, std::io::stdin().is_terminal())?;
+    let sp = speaker(room)?;
+    // automatic profiles would change the sound in the middle of the measurement: hold the room's lock
+    let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
+    // an old note is dealt with before the speaker is read, so the levels the person agrees to are the real ones
+    let subfit::Start { state: st, tried } = subfit::start(&sp, store, range, step, &mut |m| println!("  {m}"))?;
+    // the same checks as a measurement of the sub, so a refusal is said before any noise
+    let probe = Change { setting: Setting::Sub, first: crate::domain::Value::Level(st.sub), second: crate::domain::Value::Level(tried[0]) };
+    if let Err(b) = preflight(&st, &sp.player().room, force, ungroup, &probe) {
+        let hint = if b.can_force { format!("\n{}", msg!("cli-measure-force")) } else { String::new() };
+        return Err(format!("{}{hint}", b.why).into());
+    }
+    let plan = Plan { opts: Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() }, range, step };
+    println!("{}", subfit::intro(&sp.player().room, st.sub, &tried, subfit::noise_seconds(&plan, tried.len()), measurement_volume(volume, st.volume)));
+    if ungroup && !st.grouped_with.is_empty() {
+        println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));
+    }
+    if !yes && std::io::stdin().is_terminal() {
+        print!("{} ", msg!("cli-measure-enter"));
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    stop_on_ctrl_c(&cancel, group_hint(&sp, &st, ungroup))?;
+    let mut open = || -> R<Box<dyn Microphone>> { Ok(Box::new(CpalMic::open()?)) };
+    let out = subfit::fit(&sp, &LocalServer, store, &mut open, &plan, &cancel, &mut |m| println!("  {m}"))?;
+    println!();
+    println!("{}", out.text());
+    let Some(level) = out.better_level() else {
+        println!("{}", msg!("subfit-left", now = Setting::Sub.shown(crate::domain::Value::Level(out.was))));
+        return Ok(());
+    };
+    let now = Setting::Sub.shown(crate::domain::Value::Level(out.was));
+    // a Ctrl-C while the answer is awaited ends it here: nothing is set
+    let stopped = || cancel.load(std::sync::atomic::Ordering::SeqCst);
+    let go = if apply {
+        true
+    } else if std::io::stdin().is_terminal() {
+        print!("{} ", msg!("subfit-ask", level = Setting::Sub.shown(crate::domain::Value::Level(level)), now = now.as_str()));
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        line.trim().eq_ignore_ascii_case("y") && !stopped()
+    } else {
+        false
+    };
+    if stopped() {
+        println!("{}", msg!("subfit-left", now = now.as_str()));
+        return Ok(());
+    }
+    if go {
+        println!("{}", subfit::pick(&sp, level)?);
+    } else {
+        println!("{}", msg!("subfit-left", now = now.as_str()));
+        println!("{}", msg!("subfit-hint", level = Setting::Sub.shown(crate::domain::Value::Level(level)), command = format!("sonostune sub {level}")));
+    }
+    Ok(())
+}
 
 /// `blind`: the questions go to the screen, or to stderr with --json so that stdout holds only the result.
 fn blind_cmd(room: Option<&str>, store: &FileStore, setting: &str, values: &[String], rounds: usize, keep: bool, json: bool) -> R<crate::app::blind::Outcome> {
@@ -3210,6 +3357,24 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     Ok(s)
 }
 
+/// What `sonostune suggest` prints.
+#[cfg(feature = "measure")]
+fn suggest_text(o: &crate::app::suggest::Outcome, paint: &Paint) -> String {
+    use crate::domain::suggest::Verdict;
+    let mut s = format!("\n  {}\n\n  {}\n", paint.bold(&msg!("cli-suggest-title")), o.suggested.verdict.say());
+    if let Some(old) = o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_for(&o.suggested.verdict, d, crate::domain::suggest::Surface::Command)) {
+        s += &format!("  {old}\n");
+    }
+    if let Verdict::Try(t) = &o.suggested.verdict {
+        s += &format!("  {}\n\n", paint.dim(&t.confidence()));
+        match &o.tried {
+            Some(done) => s += &format!("  {}\n", crate::app::suggest::tried_text(done)),
+            None => s += &format!("  {}\n", msg!("cli-suggest-try", command = "sonostune suggest --try")),
+        }
+    }
+    s + "\n"
+}
+
 /// The measurement as a terminal chart: cuts to the left, boosts to the right.
 #[cfg(feature = "measure")]
 fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
@@ -3301,6 +3466,17 @@ mod tests {
 
     #[cfg(feature = "measure")]
     #[test]
+    fn the_sub_helper_has_its_own_command_with_a_range_and_a_step() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+        let Ok(Some(Cmd::SubHelper { range, step, apply, yes, .. })) = parse(&["sub-helper"]) else { panic!("should parse") };
+        assert_eq!((range, step, apply, yes), (4, 2, false, false), "nothing is set unless asked");
+        let Ok(Some(Cmd::SubHelper { range, step, apply, .. })) = parse(&["sub-helper", "--range", "6", "--step", "3", "--apply"]) else { panic!("should parse") };
+        assert_eq!((range, step, apply), (6, 3, true));
+        assert!(parse(&["sub-helper", "--range", "x"]).is_err());
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
     fn measure_takes_a_setting_and_two_values_for_a_level() {
         let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
         let Ok(Some(Cmd::Measure { setting, values, .. })) = parse(&["measure", "--setting", "sub", "--values", "0,4"]) else { panic!("should parse") };
@@ -3345,6 +3521,10 @@ mod tests {
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
             #[cfg(feature = "measure")]
             &["compare"],
+            #[cfg(feature = "measure")]
+            &["suggest"],
+            #[cfg(feature = "measure")]
+            &["suggest", "--try"],
         ];
         let refused: &[(&[&str], &str)] = &[
             (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
@@ -3587,7 +3767,7 @@ mod tests {
             change: crate::domain::Change::trueplay(),
             software: software.into(),
             room: room.into(),
-            seat: String::new(), file: None,
+            dials: Vec::new(), seat: String::new(), file: None,
         };
         store.save_curve(&c).unwrap()
     }
@@ -3624,6 +3804,35 @@ mod tests {
         assert_eq!(update_line(&sp, &store, &store, &Change::levels(Setting::Sub, 0, 4).unwrap()), None, "compare is for Trueplay only");
         sp.set_software(Some("98.1-83231 (16.2)"));
         assert_eq!(update_line(&sp, &store, &store, &Change::trueplay()), None);
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn suggest_reads_its_flag_and_prints_a_sentence_a_button_and_how_to_try() {
+        use crate::app::suggest::Outcome;
+        use crate::app::suggest::Suggested;
+        use crate::domain::suggest::{Suggestion, Verdict};
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command.unwrap());
+        assert!(matches!(parse(&["suggest"]).unwrap(), Cmd::Suggest { try_it: false }));
+        assert!(matches!(parse(&["suggest", "--try"]).unwrap(), Cmd::Suggest { try_it: true }));
+        assert!(parse(&["suggest", "--now"]).is_err());
+        let s = Suggestion { setting: Setting::Sub, from: 2, to: 0, hz: 63.0, from_hz: 50.0, to_hz: 80.0, db: 6.0, wobble_db: 0.5 };
+        let asked = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s.clone()) }, tried: None };
+        let text = suggest_text(&asked, &Paint { on: false });
+        assert!(text.contains("the bass is 6 dB louder") && text.contains("only a suggestion") && text.contains("sonostune suggest --try") && text.contains("differs from itself by about 0.5 dB at that one spot") && text.contains("a step away"), "{text}");
+        assert!(!text.contains('\x1b'));
+        let tried = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s) }, tried: Some("sub -> 0".into()) };
+        let text = suggest_text(&tried, &Paint { on: false });
+        assert!(text.contains("Tried it: sub -> 0") && text.contains("sonostune undo") && !text.contains("To try it"), "{text}");
+        let none = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Flat }, tried: None };
+        // an old one says how old, in words that name a command
+        let old = Outcome { suggested: Suggested { when: 1, age_days: Some(45), verdict: Verdict::Flat }, tried: None };
+        let text = suggest_text(&old, &Paint { on: false });
+        assert!(text.contains("45 days old") && text.contains("sonostune measure"), "{text}");
+        let young = Outcome { suggested: Suggested { when: 1, age_days: Some(29), verdict: Verdict::Flat }, tried: None };
+        assert!(!suggest_text(&young, &Paint { on: false }).contains("days old"));
+        let text = suggest_text(&none, &Paint { on: false });
+        assert!(text.contains("nothing to try") && !text.contains("--try"), "{text}");
     }
 
     #[cfg(feature = "measure")]

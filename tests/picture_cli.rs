@@ -39,6 +39,7 @@ impl Home {
             change: Change::trueplay(),
             file: None,
             software: String::new(),
+            dials: Vec::new(),
             room: String::new(),
             seat: String::new(),
         };

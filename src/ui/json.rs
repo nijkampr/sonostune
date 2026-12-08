@@ -190,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "spectrum", "auto", "window", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "window", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -1137,6 +1137,58 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
     })
 }
 
+#[cfg(feature = "measure")]
+#[derive(Serialize)]
+struct Suggest {
+    /// A fixed word: try, flat, noisy, no_setting, at_limit, changed, old_file, room_dip, room_peak, rolloff or low_rolloff.
+    result: &'static str,
+    message: String,
+    measured_at: u64,
+    /// Whole days since the measurement; null for a file with no date.
+    age_days: Option<u64>,
+    /// Said when the measurement is 30 days old or more: how old it is, and to measure again.
+    note: Option<String>,
+    setting: Option<&'static str>,
+    from: Option<i64>,
+    to: Option<i64>,
+    hz: Option<f64>,
+    from_hz: Option<f64>,
+    to_hz: Option<f64>,
+    db: Option<f64>,
+    wobble_db: Option<f64>,
+    tried: bool,
+    tried_message: Option<String>,
+}
+
+/// `suggest`: what stands out in the newest measurement and one step to try. The fields about the step are null
+/// when there is none. `tried` is true only when `--try` was given and the step was taken.
+#[cfg(feature = "measure")]
+pub fn suggest(o: &crate::app::suggest::Outcome) -> String {
+    use crate::domain::suggest::Verdict;
+    let v = &o.suggested.verdict;
+    let s = match v {
+        Verdict::Try(s) => Some(s),
+        _ => None,
+    };
+    line(Suggest {
+        result: v.code(),
+        message: text(&v.say()),
+        measured_at: o.suggested.when,
+        age_days: o.suggested.age_days,
+        note: o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_for(v, d, crate::domain::suggest::Surface::Command)).map(|n| text(&n)),
+        setting: s.map(|s| s.setting.key()),
+        from: s.map(|s| s.from),
+        to: s.map(|s| s.to),
+        hz: s.map(|s| r2(s.hz)),
+        from_hz: s.map(|s| r2(s.from_hz)),
+        to_hz: s.map(|s| r2(s.to_hz)),
+        db: s.map(|s| r2(s.db)),
+        wobble_db: s.map(|s| r2(s.wobble_db)),
+        tried: o.tried.is_some(),
+        tried_message: o.tried.as_deref().map(|done| text(&crate::app::suggest::tried_text(done))),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1159,6 +1211,54 @@ mod tests {
     use crate::app::{alarms, auto, connect, control, favourites, grouping, playback, sleep};
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
     use crate::domain::library::Kind;
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn a_suggestion_has_its_fields_and_the_others_have_nulls() {
+        use crate::app::suggest::{run, Outcome};
+        use crate::domain::measurement::{band_centres, Band, Curve};
+        use crate::app::ports::CurveStore;
+        let store = MemStore::default();
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.trueplay = crate::domain::Trueplay::On;
+            s.sub = 2;
+        });
+        let save = |bass_db: f64, when: u64| {
+            let bands = band_centres(48_000)
+                .into_iter()
+                .map(|hz| {
+                    let raw = (if hz < 90.0 { bass_db } else { 0.0 }) - 10.0 * (hz / 1000.0).log10();
+                    Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
+                })
+                .collect();
+            store.save_curve(&Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), seat: String::new(), file: None }).unwrap();
+        };
+        save(6.0, 5);
+        let v: serde_json::Value = serde_json::from_str(&suggest(&run(&sp, &store, false).unwrap())).unwrap();
+        assert_eq!(v["result"], "try");
+        assert_eq!((v["setting"].as_str(), v["from"].as_i64(), v["to"].as_i64(), v["measured_at"].as_u64(), v["tried"].as_bool()), (Some("sub"), Some(2), Some(0), Some(5), Some(false)));
+        assert!(v["message"].as_str().unwrap().contains("only a suggestion") && v["tried_message"].is_null());
+        // the made-up measurement is dated 5 seconds after 1970: very old, and it says so
+        assert!(v["age_days"].as_u64().unwrap() > 30 && v["note"].as_str().unwrap().contains("days old"), "{v}");
+        assert!(v["hz"].is_number() && v["from_hz"].is_number() && v["to_hz"].is_number() && v["db"].is_number() && v["wobble_db"].is_number());
+        assert_eq!(sp.read().unwrap().sub, 2, "asking changed nothing");
+        // with --try: tried, and the line says how to undo
+        let v: serde_json::Value = serde_json::from_str(&suggest(&run(&sp, &store, true).unwrap())).unwrap();
+        assert_eq!(v["tried"], true);
+        assert!(v["tried_message"].as_str().unwrap().contains("sonostune undo"));
+        assert_eq!(sp.read().unwrap().sub, 0);
+        // a flat measurement: no step, nulls, and --try changes nothing
+        sp.edit(|s| s.sub = 2);
+        let flat = MemStore::default();
+        flat.save_curve(&Curve { bands: band_centres(48_000).into_iter().map(|hz| Band { hz, on_db: -10.0 * (hz / 1000.0).log10(), off_db: 0.0, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }).collect(), offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when: 1, change: crate::domain::Change::trueplay(), dials: crate::domain::measurement::dials_of(&sp.read().unwrap()), software: String::new(), room: "RINCON_FAKE01400".into(), seat: String::new(), file: None }).unwrap();
+        let o: Outcome = run(&sp, &flat, true).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&suggest(&o)).unwrap();
+        assert_eq!(v["result"], "flat");
+        assert!(v["setting"].is_null() && v["to"].is_null() && v["db"].is_null());
+        assert_eq!(v["tried"], false);
+        assert_eq!(sp.read().unwrap().sub, 2);
+    }
 
     /// Every kind of change, the line it gives, and the fields the README documents for it: no more, no less.
     #[test]
@@ -1781,7 +1881,7 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
             };
             let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
-            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), room: String::new(), seat: String::new(), file: file.map(Into::into) }
+            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), room: String::new(), dials: Vec::new(), seat: String::new(), file: file.map(Into::into) }
         }
 
         #[test]
