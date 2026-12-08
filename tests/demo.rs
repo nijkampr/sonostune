@@ -132,6 +132,21 @@ fn json_says_demo_in_the_answer() {
 }
 
 #[test]
+fn a_command_that_streams_or_moves_is_refused_in_json_too() {
+    let home = Home::new("json-events");
+    for args in [&["--json", "events"][..], &["--json", "move", "Kitchen"], &["--json", "export", "film"]] {
+        let started = std::time::Instant::now();
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        let v: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap_or_else(|e| panic!("{args:?}: {e}: {}", out(&o)));
+        assert_eq!(v["demo"], true, "{args:?}");
+        assert!(v["error"]["message"].as_str().unwrap_or_default().contains("not in the demo"), "{args:?}: {v}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+    assert!(home.untouched());
+}
+
+#[test]
 fn json_errors_say_demo_too() {
     let home = Home::new("json-error");
     let o = home.run(&["--json", "check"]);
@@ -156,7 +171,7 @@ fn measuring_shows_a_marked_made_up_result_and_plays_nothing() {
 #[test]
 fn a_command_that_is_not_in_the_demo_says_so_and_does_not_search() {
     let home = Home::new("not-here");
-    for args in [&["play", "song.mp3"][..], &["check"], &["paths"], &["alarm"], &["auto", "list"], &["pause", "--all"], &["events"]] {
+    for args in [&["play", "song.mp3"][..], &["check"], &["paths"], &["alarm"], &["auto", "list"], &["pause", "--all"], &["resume", "--all"], &["events"], &["export", "film"], &["import", "sonostune1:abc"], &["move", "Kitchen"]] {
         let started = std::time::Instant::now();
         let o = home.run(args);
         assert_eq!(o.status.code(), Some(1), "{args:?}");

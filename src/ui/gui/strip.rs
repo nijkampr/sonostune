@@ -217,6 +217,11 @@ impl Strip {
         self.problem.as_deref()
     }
 
+    /// Does this room play something that can move to another room? Not the TV, a line-in, nothing or what another room leads.
+    pub fn can_move(&self) -> bool {
+        self.now.as_ref().is_some_and(|n| !matches!(n.source, Source::Tv | Source::LineIn | Source::Nothing | Source::Following(_)))
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let Some(n) = self.now.clone().filter(strip::visible) else {
             self.drag = None;
