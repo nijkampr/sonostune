@@ -19,6 +19,7 @@ mod queue;
 mod plot;
 #[cfg(feature = "measure")]
 mod room;
+mod shown;
 mod strip;
 mod theme;
 
