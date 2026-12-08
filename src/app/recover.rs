@@ -110,7 +110,7 @@ fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
 
 /// A room name for inside double quotes in a command a person pastes: what a shell would read as more than text is escaped.
 pub(super) fn in_double_quotes(name: &str) -> String {
-    name.chars().flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`') { vec!['\\', c] } else { vec![c] }).collect()
+    name.chars().flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`' | '!') { vec!['\\', c] } else { vec![c] }).collect()
 }
 
 /// Take the note away. When that fails, a sentence that says so and where the file is, never "removed".
@@ -686,6 +686,7 @@ mod tests {
         assert_eq!(in_double_quotes("Living Room"), "Living Room");
         assert_eq!(in_double_quotes(r#"Tom's "Den""#), r#"Tom's \"Den\""#);
         assert_eq!(in_double_quotes(r"a\b $HOME"), r"a\\b \$HOME");
+        assert_eq!(in_double_quotes("Den!"), r"Den\!");
         let (sp, store) = (FakeSpeaker::with_room(r#"The "Den""#), MemStore::default());
         store.save_note(&auto_note()).unwrap();
         sp.fail_reads(true);

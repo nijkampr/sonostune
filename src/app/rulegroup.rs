@@ -803,4 +803,56 @@ mod tests {
         let hint = by_hand(&sp, &g);
         assert!(hint.contains(r#"--room "Tom's \"Den\" \$HOME" ungroup"#), "{hint}");
     }
+
+    /// Grouped at 0, alone from `alone_at`, the TV rule comes in at `tv_at`, and ends. What the room did.
+    fn tv_after_a_pull(alone_at: u64, tv_at: u64) -> Vec<String> {
+        let (sp, store) = trio();
+        let r = rules(&["tv +regroup"]);
+        let mut auto = Auto::default();
+        in_the_group(&sp);
+        tv_off(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(0)).unwrap();
+        pulled_out(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(alone_at)).unwrap();
+        tv_on(&sp);
+        auto.tick(&sp, &store, &r, NOON, at(tv_at)).unwrap();
+        tv_off(&sp);
+        sp.will_group_with(&["Kitchen", "Office"]);
+        auto.tick(&sp, &store, &r, NOON, at(tv_at + 100)).unwrap();
+        auto.tick(&sp, &store, &r, NOON, at(tv_at + 100) + GRACE).unwrap();
+        sp.changes()
+    }
+
+    #[test]
+    fn a_room_taken_out_ten_seconds_before_the_tv_is_put_back_and_eleven_is_not() {
+        assert_eq!(tv_after_a_pull(1, 11), [format!("join {KITCHEN}")], "ten seconds after it was first seen alone");
+        assert!(tv_after_a_pull(1, 12).is_empty(), "one second more is the person's doing");
+    }
+
+    #[test]
+    fn a_person_ungrouping_twenty_seconds_before_the_tv_is_not_regrouped() {
+        assert!(tv_after_a_pull(1, 21).is_empty());
+    }
+
+    #[test]
+    fn changing_the_rules_forgets_how_long_the_room_has_been_alone() {
+        let (sp, store) = trio();
+        let mut auto = Auto::default();
+        in_the_group(&sp);
+        tv_off(&sp);
+        let a = rules(&["tv +regroup"]);
+        auto.tick(&sp, &store, &a, NOON, at(0)).unwrap();
+        pulled_out(&sp);
+        auto.tick(&sp, &store, &a, NOON, at(1)).unwrap();
+        // the rules change a minute later: the clock for "alone" starts again, so the TV a few seconds on counts
+        let b = rules(&["tv Film +regroup"]);
+        auto.tick(&sp, &store, &b, NOON, at(60)).unwrap();
+        tv_on(&sp);
+        auto.tick(&sp, &store, &b, NOON, at(65)).unwrap();
+        tv_off(&sp);
+        sp.will_group_with(&["Kitchen", "Office"]);
+        auto.tick(&sp, &store, &b, NOON, at(200)).unwrap();
+        auto.tick(&sp, &store, &b, NOON, at(200) + GRACE).unwrap();
+        assert_eq!(sp.changes(), [format!("join {KITCHEN}")]);
+    }
 }

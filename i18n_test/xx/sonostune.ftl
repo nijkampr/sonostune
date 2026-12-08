@@ -281,7 +281,7 @@ window-auto-lead = xx: lead a group with
 window-auto-room-hint = xx: Kitchen, Office
 window-auto-regroup = xx: put the room back in the group it was in
 window-auto-regroup-tip = xx: Sonos takes a soundbar out of its group when the TV starts. When the TV is off, the room goes back into the group it was in, at the volume from before.
-window-auto-keep = xx: switch nothing
+window-auto-keep = xx: only put the room back
 window-auto-add = xx: add rule
 window-auto-add-tip = xx: Rules are tried from the top. The first that fits wins.
 
@@ -873,7 +873,8 @@ auto-rule-added = xx: Added rule { $number }: { $rule }. Rules are tried in this
 auto-times-both = xx: Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
 auto-pick-profile = xx: Pick a profile for the rule first.
 auto-pick-room = xx: Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
-auto-keep-needs-regroup = xx: A rule that switches nothing is for putting the room back in its group. Tick that box, or pick a profile.
+# { $checkbox } is the label of the box in the window.
+auto-keep-needs-regroup = xx: A rule that switches nothing is for putting the room back in its group. Tick '{ $checkbox }', or pick a profile.
 auto-switch-on = xx: Automatic profiles are on. The rules switch the sound while sonostune is open.
 auto-switch-off = xx: Automatic profiles are off. If a rule had switched the sound, it is put back.
 auto-no-rules = xx: There are no rules to remove.

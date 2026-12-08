@@ -1851,6 +1851,10 @@ impl Session {
                 }
                 if toggle(ui, &label, self.auto_what == what).clicked() {
                     self.auto_what = what;
+                    // a rule that switches nothing is only for putting the room back
+                    if what == AutoWhat::Nothing {
+                        self.auto_regroup = true;
+                    }
                 }
             }
         });

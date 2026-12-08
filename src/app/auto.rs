@@ -28,7 +28,7 @@ pub const GRACE: Duration = Duration::from_secs(90);
 /// Without notices from the speaker, look this often.
 pub const FAST: Duration = Duration::from_secs(2);
 /// A TV rule's room that is out of its group this soon after the rule started was taken out by Sonos, not by hand.
-const PULL_WINDOW: Duration = Duration::from_secs(30);
+const PULL_WINDOW: Duration = Duration::from_secs(10);
 /// How long dropping a loop waits for the sound to be put back.
 const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
@@ -152,6 +152,8 @@ pub struct Auto {
     pulled: Option<Seen>,
     /// Since when the room has read as alone with the last group still remembered.
     alone_since: Option<Duration>,
+    /// The rules at the last look: when they change, what was remembered about the room's group is dropped.
+    rules_then: Vec<Rule>,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -223,6 +225,10 @@ impl Auto {
             minute,
         };
         let chosen = pick(rules, &st.caps, &input);
+        if self.rules_then != rules {
+            self.rules_then = rules.to_vec();
+            self.alone_since = None;
+        }
         if rules.iter().any(|r| r.regroup) {
             self.watch_group(sp, &st, chosen, now);
         }
@@ -1007,7 +1013,7 @@ pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &
     match what {
         Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile").into()),
         Choice::Join(r) | Choice::Lead(r) if r.trim().is_empty() => return Err(msg!("auto-pick-room").into()),
-        Choice::Nothing if !regroup => return Err(msg!("auto-keep-needs-regroup").into()),
+        Choice::Nothing if !regroup => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
         Choice::Nothing => {}
         Choice::Profile(p) => words.push(p.trim()),
         Choice::Join(r) => words.extend(["+join", r.trim()]),
@@ -1955,7 +1961,7 @@ mod tests {
         add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, true).unwrap();
         assert_eq!(store.load_auto().unwrap().rules[0].to_line(), "tv +regroup");
         let e = add_rule_from_form(&store, Trigger::Tv, "", "", Choice::Nothing, false).unwrap_err().to_string();
-        assert!(e.contains("Tick that box"), "{e}");
+        assert!(e.contains("Tick 'put the room back in the group it was in'"), "{e}");
     }
 
     #[test]
