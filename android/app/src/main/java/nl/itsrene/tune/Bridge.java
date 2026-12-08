@@ -56,8 +56,8 @@ final class Bridge {
         return ClockAlarm.mayBeLate();
     }
 
-    /** The minutes of the day when a clock rule starts or ends, as JSON. Reads the settings folder {@code dir}. */
-    static native String clockEdges(String dir);
+    /** The minutes of the day when a clock rule starts or ends, and whether to try again soon, as JSON. Reads the settings folder {@code dir}; {@code minute} is now. */
+    static native String clockEdges(String dir, int minute);
 
     /** Make the speaker match the clock rules at {@code minute} (local time, after midnight), once. Talks to the network: not on the main thread. */
     static native String clockApply(String dir, int minute);

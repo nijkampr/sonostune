@@ -38,11 +38,15 @@ fn on_speaker(address: &str, run: impl FnOnce(&UpnpSpeaker) -> R<String>) -> Str
     result.unwrap_or_else(|e| json::error_from(code_of(&*e), &e.to_string()))
 }
 
-/// The minutes of the day (after midnight, local time) when a clock rule starts or ends, as `{"edges":[420,1260]}`.
-/// Empty when there is no clock rule: the alarm is then cancelled.
-pub fn clock_edges(dir: &str) -> String {
-    match FileStore::at(dir).load_auto() {
-        Ok(file) => json::clock_edges(&edges(&file.rules)),
+/// The minutes of the day (after midnight, local time) when a clock rule starts or ends, as `{"edges":[420,1260],"retry":false}`,
+/// and whether to try again soon (`minute` is now). No edges and no retry: the alarm is cancelled.
+pub fn clock_edges(dir: &str, minute: i32) -> String {
+    let store = FileStore::at(dir);
+    match store.load_auto() {
+        Ok(file) => {
+            let retry = u16::try_from(minute).ok().filter(|m| *m < 24 * 60).is_some_and(|m| clock::retry_wanted(&store, m, unix_now()));
+            json::clock_edges(&edges(&file.rules), retry)
+        }
         Err(e) => json::error_from(code_of(&*e), &e.to_string()),
     }
 }

@@ -69,8 +69,10 @@ final class ClockAlarm {
         if (alarms == null) {
             return false;
         }
-        int[] edges = ClockSchedule.edges(Bridge.clockEdges(configDir(context)));
-        ClockSchedule.Plan plan = ClockSchedule.next(edges, ZonedDateTime.now(), exactAllowed(context));
+        ZonedDateTime now = ZonedDateTime.now();
+        // the access is looked at every time: when it was taken away, the alarm is set the inexact way
+        String answer = Bridge.clockEdges(configDir(context), now.getHour() * 60 + now.getMinute());
+        ClockSchedule.Plan plan = ClockSchedule.nextOrRetry(ClockSchedule.edges(answer), ClockSchedule.retry(answer), now, exactAllowed(context));
         if (plan == null) {
             alarms.cancel(pending(context, 0));
             Log.i(TAG, "clock rules: no alarm");
@@ -87,7 +89,7 @@ final class ClockAlarm {
             // the access was taken away between the check and the call
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, plan.atMillis, pending);
         }
-        Log.i(TAG, "clock rules: next alarm for minute " + plan.minute + (plan.exact ? " (exact)" : " (may be late)"));
+        Log.i(TAG, "clock rules: next alarm for " + (plan.minute < 0 ? "a new try" : "minute " + plan.minute) + (plan.exact ? " (exact)" : " (may be late)"));
         return true;
     }
 

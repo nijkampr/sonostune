@@ -64,9 +64,8 @@ impl Outcome {
 }
 
 /// Put a miss on the list. Says so when the list can't be kept: a miss nobody can read is a rule that went missing.
-fn record(store: &dyn Store, file: &mut ClockFile, rule: Option<&Rule>, minute: u16, now: u64, why: Why) -> Option<String> {
-    let rule = rule?;
-    file.miss(Miss { at: now, minute, rule: rule.clone(), why });
+fn record(store: &dyn Store, file: &mut ClockFile, rule: &Rule, minute: u16, now: u64, why: Why, end: bool) -> Option<String> {
+    file.miss(Miss { at: now, minute, rule: rule.clone(), why, end });
     file.forget_old(now);
     store.save_clock(file).err().map(|e| msg!("clock-cant-keep", why = e.to_string()))
 }
@@ -83,44 +82,70 @@ fn said(first: String, then: Option<String>) -> String {
 /// * A clock rule is in charge: its profile goes on. If another clock rule's profile is on, the sound from before
 ///   the first of them is still what comes back. If the same one is on already, nothing is written (a setting the
 ///   person changed since stays theirs).
-/// * No rule is in charge, and one of ours is on the speaker: the sound is put back, except what the person changed.
-/// * The room's lock is taken first. Another sonostune holding it, or a speaker out of reach, is a miss.
+/// * No rule is in charge, and something of ours is on the speaker (a profile we hold, or a note a killed job left):
+///   the sound is put back, except what the person changed.
+/// * The room's lock is taken first. Another sonostune holding it, or a speaker out of reach, is a miss: a rule that
+///   was due is kept to be offered, and a profile that could not be put back is kept so the phone tries again.
 pub fn apply_due(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64) -> Outcome {
+    go(sp, store, minute, now, false)
+}
+
+/// Put back the profile a clock rule holds when that rule's time is over (or the rule was taken out), and nothing else:
+/// a rule that is in charge now is not started. For the window, which does this when it opens or when a rule is removed.
+pub fn put_back_if_over(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64) -> Outcome {
+    go(sp, store, minute, now, true)
+}
+
+fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: bool) -> Outcome {
     let rules = match store.load_auto() {
         Ok(f) => f.rules,
         Err(e) => return Outcome::Problem(e.to_string()),
     };
-    let due = clock::due(&rules, minute).cloned();
     let mut file = match store.load_clock() {
         Ok(f) => f,
         Err(e) => return Outcome::Problem(msg!("clock-cant-read", why = e.to_string())),
     };
     let uuid = sp.player().uuid.clone();
     let held = file.holding.clone().filter(|h| h.room == uuid);
-    if due.is_none() && held.is_none() {
+    let over = held.as_ref().is_some_and(|h| !in_charge(&rules, &h.rule, minute));
+    if ending_only && !over {
         return Outcome::Nothing;
     }
+    let due = if ending_only { None } else { clock::due(&rules, minute).cloned() };
+    // a note a killed job left (switched, killed before the clock file was kept) is ours to put back too
+    let has_note = !matches!(store.load_note(&uuid), Ok(None));
+    if due.is_none() && held.is_none() && !has_note {
+        return Outcome::Nothing;
+    }
+    // what a failure is kept as: the start of a rule that was due, or the end of the profile we hold
+    let keep = |file: &mut ClockFile, why: Why| match (&due, &held) {
+        (Some(rule), _) => record(store, file, rule, minute, now, why, false),
+        (None, Some(h)) => record(store, file, &h.rule, minute, now, why, true),
+        (None, None) => None,
+    };
     let _lock = match store.lock_auto(&uuid) {
         Ok(LockOutcome::Got(lock)) => lock,
         Ok(_) => {
-            let warn = record(store, &mut file, due.as_ref(), minute, now, Why::Busy);
+            let warn = keep(&mut file, Why::Busy);
             return Outcome::Busy(said(msg!("clock-busy"), warn));
         }
         Err(e) => return Outcome::Problem(e.to_string()),
     };
     if sp.read().is_err() {
-        let warn = record(store, &mut file, due.as_ref(), minute, now, Why::Away);
-        return Outcome::Away(said(unreachable_now(), warn));
+        let warn = keep(&mut file, Why::Away);
+        return Outcome::Away(said(msg!("clock-away"), warn));
     }
+    // read again under the lock: what was there a moment ago may be gone
     let note = store.load_note(&uuid);
     match due {
         Some(rule) => {
-            if held.as_ref().is_some_and(|h| h.rule == rule) && matches!(note, Ok(Some(_))) {
+            let fresh = |n: &crate::domain::note::Note| n.age(now).is_ok_and(|a| a <= STALE_AFTER);
+            if held.as_ref().is_some_and(|h| h.rule == rule) && matches!(&note, Ok(Some(n)) if fresh(n)) {
                 return Outcome::Nothing;
             }
             // our own earlier switch, young enough to trust: carry on from its "before"
             let resumed = match (&held, &note) {
-                (Some(_), Ok(Some(n))) if n.age(now).is_ok_and(|a| a <= STALE_AFTER) => Auto::resume(n),
+                (Some(_), Ok(Some(n))) if fresh(n) => Auto::resume(n),
                 _ => None,
             };
             let mut told = None;
@@ -140,30 +165,48 @@ pub fn apply_due(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64) -> 
             };
             let switched = match auto.apply_rule(sp, store, &rule) {
                 Ok(m) => m.unwrap_or_default(),
-                Err(e) => return Outcome::Problem(said(told.unwrap_or_default(), Some(e.to_string())).trim().to_string()),
+                Err(e) => {
+                    let why = e.to_string();
+                    return Outcome::Problem(match told {
+                        Some(t) => format!("{t} {why}"),
+                        None => why,
+                    });
+                }
             };
             file.holding = Some(Held { room: uuid, rule });
+            // the speaker was reached: no profile is waiting to be put back any more
+            file.missed.retain(|m| !m.end);
             let warn = store.save_clock(&file).err().map(|e| msg!("clock-cant-keep", why = e.to_string()));
-            Outcome::Switched(said(told.map(|t| format!("{t} {switched}")).unwrap_or(switched), warn))
+            let first = match told {
+                Some(t) => format!("{t} {switched}"),
+                None => switched,
+            };
+            Outcome::Switched(said(first, warn))
         }
         None => {
             let back = match recover::recover_locked(sp, store) {
-                Recovery::Pending(m) => return Outcome::Problem(m),
+                Recovery::Pending(m) => {
+                    let warn = keep(&mut file, Why::Away);
+                    return Outcome::Problem(said(m, warn));
+                }
                 Recovery::Done(Some(m)) => m,
                 Recovery::Done(None) | Recovery::Nothing => msg!("auto-put-back-done"),
             };
             file.holding = None;
+            file.missed.retain(|m| !m.end);
             let warn = store.save_clock(&file).err().map(|e| msg!("clock-cant-keep", why = e.to_string()));
             Outcome::PutBack(said(back, warn))
         }
     }
 }
 
-fn unreachable_now() -> String {
-    msg!("clock-away")
+/// Is this rule still in the rules file and is its time on at `minute`?
+fn in_charge(rules: &[Rule], rule: &Rule, minute: u16) -> bool {
+    rules.contains(rule) && rule.window.is_some_and(|w| w.contains(minute))
 }
 
 /// The speaker could not be asked at all (not found, or not the speaker we remember): the rule due is kept as a miss.
+/// A profile that is held and over is kept too, so the phone tries again.
 pub fn away(store: &dyn Store, minute: u16, now: u64) -> Outcome {
     let rules = match store.load_auto() {
         Ok(f) => f.rules,
@@ -173,16 +216,37 @@ pub fn away(store: &dyn Store, minute: u16, now: u64) -> Outcome {
         Ok(f) => f,
         Err(e) => return Outcome::Problem(msg!("clock-cant-read", why = e.to_string())),
     };
-    let warn = record(store, &mut file, clock::due(&rules, minute), minute, now, Why::Away);
-    Outcome::Away(said(unreachable_now(), warn))
+    let warn = match (clock::due(&rules, minute), file.holding.clone()) {
+        (Some(rule), _) => record(store, &mut file, rule, minute, now, Why::Away, false),
+        (None, Some(h)) => record(store, &mut file, &h.rule, minute, now, Why::Away, true),
+        (None, None) => None,
+    };
+    Outcome::Away(said(msg!("clock-away"), warn))
 }
 
 /// Is a clock rule's profile on this room right now, so that opening the window must not put it back?
-/// True while the rule's time is on and the note it needs is still there.
+/// True while the rule is still in the rules file, its time is on, and the note it needs is still there.
 pub fn holds(store: &dyn Store, room: &str, minute: u16) -> bool {
-    let Ok(file) = store.load_clock() else { return false };
+    let (Ok(file), Ok(auto)) = (store.load_clock(), store.load_auto()) else { return false };
     let Some(h) = file.holding.filter(|h| h.room == room) else { return false };
-    h.rule.window.is_some_and(|w| w.contains(minute)) && matches!(store.load_note(room), Ok(Some(_)))
+    in_charge(&auto.rules, &h.rule, minute) && matches!(store.load_note(room), Ok(Some(_)))
+}
+
+/// Should the phone try again soon? True while a profile is held past its end (or its rule was taken out) and the
+/// speaker could not be reached, for [clock::RETRY_FOR] after the first time we noticed. The alarm then comes every
+/// quarter of an hour (ClockSchedule.java) and calls [apply_due], which puts back and ends it.
+pub fn retry_wanted(store: &dyn Store, minute: u16, now: u64) -> bool {
+    let (Ok(mut file), Ok(auto)) = (store.load_clock(), store.load_auto()) else { return false };
+    let Some(h) = file.holding.clone() else { return false };
+    if in_charge(&auto.rules, &h.rule, minute) || !matches!(store.load_note(&h.room), Ok(Some(_))) {
+        return false;
+    }
+    // the first look at a profile that is over starts the clock, even when nobody reached the speaker yet
+    if !file.missed.iter().any(|m| m.end) && record(store, &mut file, &h.rule, minute, now, Why::Away, true).is_some() {
+        return false;
+    }
+    file.forget_old(now);
+    file.missed.iter().any(|m| m.end && now.saturating_sub(m.at) <= clock::RETRY_FOR)
 }
 
 /// A rule that did not run, for the window to show.
@@ -201,13 +265,13 @@ pub fn missed(store: &dyn Store, minute: u16, now: u64) -> Vec<Waiting> {
     let (Ok(mut file), Ok(auto)) = (store.load_clock(), store.load_auto()) else { return Vec::new() };
     file.forget_old(now);
     let in_charge = clock::due(&auto.rules, minute);
-    file.missed.iter().map(|m| Waiting { at: m.at, minute: m.minute, text: m.says(), due_now: in_charge == Some(&m.rule) }).collect()
+    file.missed.iter().filter(|m| !m.end).map(|m| Waiting { at: m.at, minute: m.minute, text: m.says(), due_now: in_charge == Some(&m.rule) }).collect()
 }
 
 /// Forget a miss without applying it.
 pub fn skip(store: &dyn Store, at: u64, minute: u16) -> crate::R<String> {
     let mut file = store.load_clock().map_err(|e| msg!("clock-cant-read", why = e.to_string()))?;
-    file.missed.retain(|m| !(m.at == at && m.minute == minute));
+    file.missed.retain(|m| m.end || !(m.at == at && m.minute == minute));
     store.save_clock(&file)?;
     Ok(msg!("clock-skipped"))
 }
@@ -218,7 +282,7 @@ pub fn apply_missed(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, 
         (Ok(f), Ok(a)) => (f, a.rules),
         (Err(e), _) | (_, Err(e)) => return Outcome::Problem(msg!("clock-cant-read", why = e.to_string())),
     };
-    let Some(found) = file.missed.iter().find(|m| m.at == at && m.minute == missed_minute).cloned() else { return Outcome::Nothing };
+    let Some(found) = file.missed.iter().find(|m| !m.end && m.at == at && m.minute == missed_minute).cloned() else { return Outcome::Nothing };
     file.missed.retain(|m| *m != found);
     if let Err(e) = store.save_clock(&file) {
         return Outcome::Problem(msg!("clock-cant-keep", why = e.to_string()));
@@ -378,17 +442,148 @@ mod tests {
     }
 
     #[test]
-    fn an_end_out_of_reach_keeps_no_miss_and_the_note_stays_for_the_next_open() {
+    fn an_end_out_of_reach_is_kept_and_tried_again_until_the_sound_is_back() {
         let (sp, store) = rig(&["any 21:00-23:00 late"]);
-        apply_due(&sp, &store, at(21, 0), now());
+        let before = sp.state().sound();
+        apply_due(&sp, &store, at(21, 0), T);
         sp.fail_reads(true);
-        let out = apply_due(&sp, &store, at(23, 0), now());
+        let writes = sp.writes().len();
+        let out = apply_due(&sp, &store, at(23, 0), T + 7200);
         assert!(matches!(out, Outcome::Away(_)), "{out:?}");
-        assert!(store.load_clock().unwrap().missed.is_empty());
+        let kept = store.load_clock().unwrap();
+        assert!(kept.holding.is_some(), "still held");
+        assert_eq!((kept.missed.len(), kept.missed[0].end, kept.missed[0].why), (1, true, Why::Away));
+        assert!(missed(&store, at(23, 0), T + 7200).is_empty(), "an end is not offered: it is put back by itself");
         assert!(store.note_text(&room(&sp)).is_some(), "the note is how the next open puts it back");
         assert!(!holds(&store, &room(&sp), at(23, 30)), "its time is over: opening the window may put it back");
+        // the alarm comes again every quarter of an hour, for a few hours
+        assert!(retry_wanted(&store, at(23, 15), T + 7200 + 900));
+        assert!(retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR));
+        assert!(!retry_wanted(&store, at(23, 15), T + 7200 + clock::RETRY_FOR + 60), "and then it stops");
+        assert_eq!(sp.writes().len(), writes, "nothing was written while out of reach");
+        // back in reach: the next try puts the sound back and ends the retries
         sp.fail_reads(false);
-        assert!(matches!(recover::recover(&sp, &store), recover::Looked::Said(_)));
+        let out = apply_due(&sp, &store, at(23, 15), T + 7200 + 900);
+        assert!(matches!(out, Outcome::PutBack(_)), "{out:?}");
+        assert_eq!(sp.state().sound(), before);
+        let after = store.load_clock().unwrap();
+        assert!((after.holding.is_none(), after.missed.is_empty()) == (true, true));
+        assert!(!retry_wanted(&store, at(23, 15), T + 7200 + 1000));
+    }
+
+    #[test]
+    fn the_window_puts_back_a_profile_whose_time_is_over_and_starts_nothing() {
+        let (sp, store) = rig(&["any 21:00-22:00 late", "any 22:30-23:30 film"]);
+        let before = sp.state().sound();
+        apply_due(&sp, &store, at(21, 0), now());
+        // a rule is in charge: the window leaves it alone
+        assert_eq!(put_back_if_over(&sp, &store, at(21, 30), now()), Outcome::Nothing);
+        assert!(sp.state().night);
+        // 22:40: the first is over and the second is in charge, but opening the window does not start it
+        let out = put_back_if_over(&sp, &store, at(22, 40), now());
+        assert!(matches!(out, Outcome::PutBack(_)), "{out:?}");
+        assert_eq!(sp.state().sound(), before);
+        assert!(store.load_clock().unwrap().holding.is_none());
+        assert_eq!(put_back_if_over(&sp, &store, at(22, 40), now()), Outcome::Nothing, "once is enough");
+    }
+
+    #[test]
+    fn a_rule_taken_out_while_it_is_on_is_put_back_by_the_window_at_once() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        let before = sp.state().sound();
+        apply_due(&sp, &store, at(21, 0), now());
+        assert!(holds(&store, &room(&sp), at(21, 30)));
+        store.save_auto(&AutoFile::default()).unwrap();
+        assert!(!holds(&store, &room(&sp), at(21, 30)), "the rule is gone: the window must not leave its profile on");
+        let out = put_back_if_over(&sp, &store, at(21, 30), now());
+        assert!(matches!(out, Outcome::PutBack(_)), "{out:?}");
+        assert_eq!(sp.state().sound(), before);
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_rule_taken_out_or_edited_is_put_back_by_the_next_alarm_when_the_window_is_not_open() {
+        for edit in [&[][..], &["any 21:00-22:00 late"][..]] {
+            let (sp, store) = rig(&["any 21:00-23:00 late"]);
+            let before = sp.state().sound();
+            apply_due(&sp, &store, at(21, 0), now());
+            let rules: Vec<Rule> = edit.iter().map(|l| Rule::parse_line(l).unwrap()).collect();
+            store.save_auto(&AutoFile { on: false, rules, unread: Vec::new() }).unwrap();
+            let out = apply_due(&sp, &store, at(21, 30), now());
+            if edit.is_empty() {
+                assert!(matches!(out, Outcome::PutBack(_)), "{out:?}");
+                assert_eq!(sp.state().sound(), before);
+            } else {
+                // an edited rule is another rule: the profile is on again through the new one, from the same "before"
+                assert!(matches!(out, Outcome::Switched(_)), "{out:?}");
+                apply_due(&sp, &store, at(22, 0), now());
+                assert_eq!(sp.state().sound(), before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_rule_taken_out_with_the_speaker_out_of_reach_starts_the_retries() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        apply_due(&sp, &store, at(21, 0), T);
+        store.save_auto(&AutoFile::default()).unwrap();
+        sp.fail_reads(true);
+        assert!(matches!(put_back_if_over(&sp, &store, at(21, 30), T + 100), Outcome::Away(_)));
+        assert!(retry_wanted(&store, at(21, 30), T + 200));
+        sp.fail_reads(false);
+        assert!(matches!(apply_due(&sp, &store, at(21, 45), T + 900), Outcome::PutBack(_)));
+        assert!(!retry_wanted(&store, at(21, 45), T + 901));
+        // a rule still in charge never asks for a retry
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        apply_due(&sp, &store, at(21, 0), T);
+        assert!(!retry_wanted(&store, at(21, 30), T));
+    }
+
+    #[test]
+    fn a_job_killed_after_the_change_and_before_the_clock_file_is_put_back_by_the_end_edge() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        let before = sp.state().sound();
+        // the job switched (note first, then the write) and died before it kept what it holds
+        let rule = Rule::parse_line("any 21:00-23:00 late").unwrap();
+        Auto::default().apply_rule(&sp, &store, &rule).unwrap();
+        assert!(store.load_clock().unwrap().holding.is_none());
+        assert_ne!(sp.state().sound(), before);
+        // nothing is held and nothing is due, but the note is there
+        let out = apply_due(&sp, &store, at(23, 0), now());
+        assert!(matches!(out, Outcome::PutBack(_)), "{out:?}");
+        assert_eq!(sp.state().sound(), before);
+        assert_eq!(store.note_count(), 0);
+        assert!(!store.lock_held(&room(&sp)));
+    }
+
+    #[test]
+    fn nothing_held_nothing_due_and_no_note_does_not_touch_the_speaker() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        sp.fail_reads(true);
+        assert_eq!(apply_due(&sp, &store, at(12, 0), now()), Outcome::Nothing);
+        assert!(store.load_clock().unwrap().missed.is_empty());
+    }
+
+    #[test]
+    fn a_stale_note_is_not_trusted_even_for_the_same_rule() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        apply_due(&sp, &store, at(21, 0), now());
+        let writes = sp.writes().len();
+        // a day later by our own clock: the note is too old to say what is ours
+        let out = apply_due(&sp, &store, at(22, 0), now() + STALE_AFTER + 100);
+        assert!(!matches!(out, Outcome::Nothing), "{out:?}");
+        assert!(sp.writes().len() > writes, "the rule was applied again, from a fresh look");
+    }
+
+    #[test]
+    fn an_end_while_the_room_is_busy_is_kept_for_a_retry() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        apply_due(&sp, &store, at(21, 0), T);
+        store.foreign.lock().unwrap().push(room(&sp));
+        assert!(matches!(apply_due(&sp, &store, at(23, 0), T + 7200), Outcome::Busy(_)));
+        let kept = store.load_clock().unwrap().missed;
+        assert_eq!((kept[0].end, kept[0].why), (true, Why::Busy));
+        assert!(retry_wanted(&store, at(23, 0), T + 7300));
     }
 
     #[test]

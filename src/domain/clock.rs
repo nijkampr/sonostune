@@ -12,6 +12,8 @@ use crate::i18n::msg;
 pub const MAX_MISSED: usize = 20;
 /// A miss older than this (seconds) is dropped: it is no news any more, and never applied.
 pub const MISS_STALE_AFTER: u64 = 24 * 60 * 60;
+/// How long (seconds) the phone keeps trying to put a profile back after its time is over and the speaker could not be reached.
+pub const RETRY_FOR: u64 = 4 * 60 * 60;
 
 /// A rule that only looks at the time of day.
 pub fn is_clock(rule: &Rule) -> bool {
@@ -58,6 +60,8 @@ pub struct Miss {
     pub minute: u16,
     pub rule: Rule,
     pub why: Why,
+    /// The rule's time ended and its profile could not be put back (the start of a rule is the other kind of miss).
+    pub end: bool,
 }
 
 impl Miss {
@@ -92,7 +96,7 @@ const HEADER: &str = "# sonostune: what the clock rules on the phone did. Writte
 impl ClockFile {
     /// A new miss replaces an older one for the same rule and minute, and the list never grows past [MAX_MISSED].
     pub fn miss(&mut self, miss: Miss) {
-        self.missed.retain(|m| !(m.minute == miss.minute && m.rule == miss.rule));
+        self.missed.retain(|m| !(m.minute == miss.minute && m.rule == miss.rule && m.end == miss.end));
         self.missed.push(miss);
         let extra = self.missed.len().saturating_sub(MAX_MISSED);
         self.missed.drain(..extra);
@@ -109,7 +113,7 @@ impl ClockFile {
             t += &format!("holding {} {}\n", h.room, h.rule.to_line());
         }
         for m in &self.missed {
-            t += &format!("missed {} {} {} {}\n", m.at, m.minute, m.why.word(), m.rule.to_line());
+            t += &format!("missed {} {} {} {} {}\n", m.at, m.minute, m.why.word(), if m.end { "end" } else { "start" }, m.rule.to_line());
         }
         t
     }
@@ -126,8 +130,13 @@ impl ClockFile {
                         f.holding = Some(Held { room: room.to_string(), rule });
                     }
                 }
-                ["missed", at, minute, why, rule @ ..] => {
+                ["missed", at, minute, why, kind, rule @ ..] => {
                     let (Ok(at), Ok(minute)) = (at.parse::<u64>(), minute.parse::<u16>()) else { continue };
+                    let end = match *kind {
+                        "start" => false,
+                        "end" => true,
+                        _ => continue,
+                    };
                     let why = match *why {
                         "away" => Why::Away,
                         "busy" => Why::Busy,
@@ -135,7 +144,7 @@ impl ClockFile {
                     };
                     if let Some(rule) = Rule::parse(rule).ok().filter(is_clock).filter(|_| minute < 24 * 60) {
                         if f.missed.len() < MAX_MISSED {
-                            f.missed.push(Miss { at, minute, rule, why });
+                            f.missed.push(Miss { at, minute, rule, why, end });
                         }
                     }
                 }
@@ -186,8 +195,9 @@ mod tests {
     #[test]
     fn the_file_is_written_and_read_back() {
         let mut f = ClockFile { holding: Some(Held { room: "RINCON_1".into(), rule: rule("any 21:00-23:00 late") }), missed: Vec::new() };
-        f.miss(Miss { at: 1_000, minute: at(21, 0), rule: rule("any 21:00-23:00 late"), why: Why::Away });
-        f.miss(Miss { at: 2_000, minute: at(7, 0), rule: rule("any 07:00-09:00 film"), why: Why::Busy });
+        f.miss(Miss { at: 1_000, minute: at(21, 0), rule: rule("any 21:00-23:00 late"), why: Why::Away, end: false });
+        f.miss(Miss { at: 2_000, minute: at(7, 0), rule: rule("any 07:00-09:00 film"), why: Why::Busy, end: false });
+        f.miss(Miss { at: 3_000, minute: at(9, 0), rule: rule("any 07:00-09:00 film"), why: Why::Away, end: true });
         assert_eq!(ClockFile::from_text(&f.to_text()), f);
     }
 
@@ -195,12 +205,12 @@ mod tests {
     fn a_new_miss_replaces_the_same_one_and_the_list_has_a_limit() {
         let mut f = ClockFile::default();
         let r = rule("any 21:00-23:00 late");
-        f.miss(Miss { at: 1, minute: at(21, 0), rule: r.clone(), why: Why::Away });
-        f.miss(Miss { at: 2, minute: at(21, 0), rule: r.clone(), why: Why::Busy });
+        f.miss(Miss { at: 1, minute: at(21, 0), rule: r.clone(), why: Why::Away, end: false });
+        f.miss(Miss { at: 2, minute: at(21, 0), rule: r.clone(), why: Why::Busy, end: false });
         assert_eq!(f.missed.len(), 1);
         assert_eq!((f.missed[0].at, f.missed[0].why), (2, Why::Busy));
         for n in 0..(MAX_MISSED as u64 + 5) {
-            f.miss(Miss { at: 10 + n, minute: n as u16, rule: r.clone(), why: Why::Away });
+            f.miss(Miss { at: 10 + n, minute: n as u16, rule: r.clone(), why: Why::Away, end: false });
         }
         assert_eq!(f.missed.len(), MAX_MISSED);
         assert_eq!(f.missed.last().unwrap().at, 10 + MAX_MISSED as u64 + 4, "the newest are kept");
@@ -209,8 +219,8 @@ mod tests {
     #[test]
     fn a_damaged_or_edited_file_reads_as_far_as_it_can_and_never_guesses() {
         let text = "\u{feff}# comment\nholding RINCON_1 tv 21:00-23:00 late\nholding RINCON_2 any 21:00-23:00 late\n\
-missed x 1260 away any 21:00-23:00 late\nmissed 5 99999 away any 21:00-23:00 late\nmissed 5 1500 away any 21:00-23:00 late\n\
-missed 5 1260 later any 21:00-23:00 late\nmissed 5 1260 away any late\nmissed 5 1260 away any 21:00-23:00 \nmissed 6 1260 busy any 21:00-23:00 late\nnonsense\n";
+missed x 1260 away start any 21:00-23:00 late\nmissed 5 99999 away start any 21:00-23:00 late\nmissed 5 1500 away start any 21:00-23:00 late\n\
+missed 5 1260 later start any 21:00-23:00 late\nmissed 5 1260 away start any late\nmissed 7 1260 away whenever any 21:00-23:00 late\nmissed 5 1260 away start any 21:00-23:00 \nmissed 6 1260 busy start any 21:00-23:00 late\nnonsense\n";
         let f = ClockFile::from_text(text);
         assert_eq!(f.holding.as_ref().map(|h| h.room.as_str()), Some("RINCON_2"), "a held rule that is not a clock rule is not believed");
         assert_eq!(f.missed.len(), 1, "{:?}", f.missed);
@@ -223,9 +233,9 @@ missed 5 1260 later any 21:00-23:00 late\nmissed 5 1260 away any late\nmissed 5 
     fn old_misses_are_forgotten() {
         let r = rule("any 21:00-23:00 late");
         let mut f = ClockFile::default();
-        f.miss(Miss { at: 100, minute: 1, rule: r.clone(), why: Why::Away });
-        f.miss(Miss { at: 100 + MISS_STALE_AFTER, minute: 2, rule: r.clone(), why: Why::Away });
-        f.miss(Miss { at: 100 + MISS_STALE_AFTER + 10_000, minute: 3, rule: r, why: Why::Away });
+        f.miss(Miss { at: 100, minute: 1, rule: r.clone(), why: Why::Away, end: false });
+        f.miss(Miss { at: 100 + MISS_STALE_AFTER, minute: 2, rule: r.clone(), why: Why::Away, end: false });
+        f.miss(Miss { at: 100 + MISS_STALE_AFTER + 10_000, minute: 3, rule: r, why: Why::Away, end: false });
         f.forget_old(100 + MISS_STALE_AFTER + 60);
         let kept: Vec<u16> = f.missed.iter().map(|m| m.minute).collect();
         assert_eq!(kept, [2], "too old and dated far ahead both go");

@@ -61,6 +61,34 @@ final class ClockSchedule {
         }
     }
 
+    /** How long after now the alarm tries again while a profile is held past its end and the speaker could not be reached. */
+    static final long RETRY_MS = 15 * 60 * 1000L;
+
+    /** Whether Rust asks to try again soon: `{"retry":true}`. Anything else, an error answer included, is no. */
+    static boolean retry(String json) {
+        if (json == null) {
+            return false;
+        }
+        try {
+            return new JSONObject(json).optBoolean("retry", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * The next alarm: the next edge, or a retry in a quarter of an hour when Rust asks for one and that comes first.
+     * A retry is never exact (it need not be) and is for "whatever time it is then" (minute -1).
+     */
+    static Plan nextOrRetry(int[] edges, boolean retry, ZonedDateTime now, boolean exact) {
+        Plan edge = next(edges, now, exact);
+        if (!retry) {
+            return edge;
+        }
+        long again = now.toInstant().toEpochMilli() + RETRY_MS;
+        return edge != null && edge.atMillis <= again ? edge : new Plan(again, -1, false);
+    }
+
     /**
      * The first edge after {@code now}, today or tomorrow, in the zone of {@code now} (so a change of clock, summer
      * time included, is the zone's own). Null when there are no edges. {@code exact} is only passed on.

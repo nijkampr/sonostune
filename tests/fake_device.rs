@@ -3218,9 +3218,29 @@ mod clock_rules {
     #[test]
     fn the_edges_are_the_minutes_a_rule_starts_or_ends() {
         let st = store("clock-edges");
-        assert_eq!(json_of(&bridge::clock_edges(&dir(&st)))["edges"], serde_json::json!([]));
+        assert_eq!(json_of(&bridge::clock_edges(&dir(&st), 600))["edges"], serde_json::json!([]));
         rules(&st, &["any 22:00-07:00 late", "tv 10:00-11:00 film", "any 07:00-08:30 music"]);
-        assert_eq!(json_of(&bridge::clock_edges(&dir(&st)))["edges"], serde_json::json!([420, 510, 1320]));
+        assert_eq!(json_of(&bridge::clock_edges(&dir(&st), 600))["edges"], serde_json::json!([420, 510, 1320]));
+    }
+
+    #[test]
+    fn the_phone_is_told_to_try_again_while_a_profile_is_held_past_its_end_and_the_speaker_is_away() {
+        let fake = Fake::start();
+        let st = store("clock-retry");
+        rules(&st, &["any 21:00-23:00 late"]);
+        st.remember(fake.speaker().player());
+        json_of(&bridge::clock_apply(&dir(&st), 21 * 60));
+        assert_eq!(json_of(&bridge::clock_edges(&dir(&st), 22 * 60))["retry"], false, "its time is on");
+        // the speaker goes away at the end
+        let away = Player { address: TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string(), uuid: "RINCON_FAKE01400".into(), room: "Fake Room".into() };
+        st.remember(&away);
+        assert_eq!(json_of(&bridge::clock_apply(&dir(&st), 23 * 60))["result"], "away");
+        assert_eq!(json_of(&bridge::clock_edges(&dir(&st), 23 * 60 + 15))["retry"], true);
+        // it comes back: the next try puts the sound back, and the retries stop
+        st.remember(fake.speaker().player());
+        assert_eq!(json_of(&bridge::clock_apply(&dir(&st), 23 * 60 + 15))["result"], "put_back");
+        assert_eq!(fake.get("NightMode"), "0");
+        assert_eq!(json_of(&bridge::clock_edges(&dir(&st), 23 * 60 + 16))["retry"], false);
     }
 
     #[test]
@@ -3237,7 +3257,7 @@ mod clock_rules {
         let st = store("clock-file");
         assert_eq!(st.load_clock().unwrap(), Default::default());
         std::fs::create_dir_all(&st.1).unwrap();
-        std::fs::write(st.1.join("clock.txt"), "missed 5 1260 away any 21:00-23:00 late\nholding\n\u{0}\u{0}junk\n").unwrap();
+        std::fs::write(st.1.join("clock.txt"), "missed 5 1260 away start any 21:00-23:00 late\nholding\n\u{0}\u{0}junk\n").unwrap();
         let f = st.load_clock().unwrap();
         assert_eq!((f.missed.len(), f.holding.is_none()), (1, true));
         // too big to be ours: said, not read

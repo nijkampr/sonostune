@@ -138,6 +138,34 @@ public class ClockScheduleTest {
     }
 
     @Test
+    public void aRetryIsAskedForOnlyByTheAnswer() {
+        assertTrue(ClockSchedule.retry("{\"version\":1,\"edges\":[],\"retry\":true}"));
+        assertFalse(ClockSchedule.retry("{\"edges\":[420],\"retry\":false}"));
+        assertFalse(ClockSchedule.retry("{\"edges\":[420]}"));
+        assertFalse(ClockSchedule.retry("{\"error\":{\"message\":\"no\"}}"));
+        assertFalse(ClockSchedule.retry("not json"));
+        assertFalse(ClockSchedule.retry(null));
+    }
+
+    @Test
+    public void aRetryComesInAQuarterOfAnHourUnlessTheNextEdgeIsSooner() {
+        ZonedDateTime now = at("2026-12-08T23:10:00+01:00");
+        long soon = now.toInstant().toEpochMilli() + ClockSchedule.RETRY_MS;
+        ClockSchedule.Plan retry = ClockSchedule.nextOrRetry(new int[] {420}, true, now, true);
+        assertEquals(soon, retry.atMillis);
+        assertEquals(-1, retry.minute);
+        assertFalse("a retry need not be exact", retry.exact);
+        // an edge in five minutes comes first
+        ClockSchedule.Plan edge = ClockSchedule.nextOrRetry(new int[] {23 * 60 + 15}, true, now, true);
+        assertEquals(23 * 60 + 15, edge.minute);
+        // no edges at all, but a retry asked for
+        assertEquals(soon, ClockSchedule.nextOrRetry(new int[0], true, now, true).atMillis);
+        // no retry asked for: the same as the next edge
+        assertEquals(420, ClockSchedule.nextOrRetry(new int[] {420}, false, now, true).minute);
+        assertNull(ClockSchedule.nextOrRetry(new int[0], false, now, true));
+    }
+
+    @Test
     public void theAccessIsAskedForOnceAndOnlyWhenItIsNeeded() {
         assertTrue(ClockSchedule.shouldAsk(true, false, false, 34));
         assertFalse("no clock rule yet", ClockSchedule.shouldAsk(false, false, false, 34));

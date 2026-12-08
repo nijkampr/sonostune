@@ -153,6 +153,8 @@ A clock rule is a rule of [#22] with a time and no source (`any 21:00-23:00 Late
 - **What carries state between alarms** is the note and `clock.txt` in the settings folder: which rule's profile is on, and the misses (at most 20, none older than a day, read strictly). The window does not put back a clock profile while its time is on (`clock::holds`); it does when the time is over.
 - **The room's lock** is taken for each look. If another sonostune (or the window's own automatic loop) holds it, the rule is skipped and kept as a miss. The speaker must be the one the window remembered (same unit id); another speaker at that address is never written to.
 - **Never applied late by itself.** A speaker out of reach or a busy room is a miss. The window lists the misses: **Apply now** only while the rule is still in charge, **Skip** or **Got it** otherwise. A missed end needs no miss: the note puts the sound back at the next open.
+- **An end that could not run** is kept as a miss of its own (not listed for the person). While a profile is held past its end, or its rule was taken out, `clock_edges` says `"retry": true` and the alarm also comes every 15 minutes (inexact), for four hours; the first success puts the sound back and ends it. The window does the same when it opens (`put_back_if_over`), and when a held rule is removed. A rule that is edited counts as a new rule: it is started again from the same "before" sound.
+- **Revoking the access:** the alarm is set the inexact way when the access is not there at the time it is set (when the window opens, on every alarm, after every change of the access). Android clears an app's alarms when the access is revoked, so until the app is opened (or another alarm path runs) there is none. The phone checklist below has a step for it.
 - **`ClockSchedule.java`** (plain JVM, `ClockScheduleTest`): the next moment from the edge minutes Rust gives (`Bridge.clockEdges`), summer time included, exact or not, which minute to apply when an alarm comes late or a little early, and when to ask for the access.
 - **`ClockAlarm.java`**: sets one alarm for the next edge (`setExactAndAllowWhileIdle` with the "Alarms & reminders" access, `setAndAllowWhileIdle` without). The next alarm is set before the job runs, so a job that is cut short never breaks the chain.
 - **`ClockReceiver`** (alarm) and **`ClockWatcher`** (restart, app update, time or time zone change, change of the access) run in the `:player` process, so closing the window does not end them. They pass the settings folder (`files/sonostune`) to Rust, because `android_main` never ran in that process.
@@ -170,7 +172,9 @@ Write pass or fail for each step on [#88]. This changes the speaker: say before 
 4. At 21:10 the sound is back as it was.
 5. Switch Wi-Fi off before the start time, wait until after it, then switch it on and open the app. The missed rule is listed, nothing was applied. **Skip** removes it. (Try **Apply now** while the rule's time is still on.)
 6. Restart the phone with a rule ahead and check that it still fires. Change the phone's time zone, and check that the next alarm follows the new local time (`adb shell dumpsys alarm | grep nl.itsrene.tune`).
-7. Turn the phone off for the start time and on again after: nothing is applied late.
+7. Take the access away (Settings > Apps > sonostune > Alarms & reminders) while a rule is ahead, open the app, and check with `adb shell dumpsys alarm | grep nl.itsrene.tune` that an alarm is set again (it will be inexact).
+8. Switch Wi-Fi off before a rule's end time and on again later: the sound is put back within a quarter of an hour of the Wi-Fi coming back. Take a rule out while its profile is on: the sound goes back at once.
+9. Turn the phone off for the start time and on again after: nothing is applied late.
 
 ## Check the notification on a phone
 

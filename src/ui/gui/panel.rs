@@ -386,8 +386,23 @@ impl Session {
             thread::spawn(move || {
                 use crate::app::recover::Looked;
                 // a clock rule on the phone switched this room and its time is still on: that is not a dead run's leftover (#88)
-                if clock::holds(&FileStore::open(), &sp.player().uuid, local_minute()) {
+                let store = FileStore::open();
+                if clock::holds(&store, &sp.player().uuid, local_minute()) {
                     return;
+                }
+                // a clock rule's profile whose time is over (or whose rule was taken out) is put back now, never started late
+                match clock::put_back_if_over(&*sp, &store, local_minute(), crate::app::recover::unix_now()) {
+                    clock::Outcome::PutBack(m) => {
+                        let _ = say.send(Ok(m));
+                        ctx.request_repaint();
+                        return;
+                    }
+                    clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => {
+                        let _ = say.send(Err(m));
+                        ctx.request_repaint();
+                        return;
+                    }
+                    _ => {}
                 }
                 match crate::app::recover::recover(&*sp, &FileStore::open()) {
                     // a speaker that is not back is a problem, not news
@@ -1254,6 +1269,19 @@ impl Session {
             if phone::wide_button(ui, &msg!("window-auto-remove")).clicked() {
                 let r = auto::remove(&self.auto_store, &number.to_string());
                 changed = r.is_ok();
+                if changed {
+                    // a profile this rule holds goes back at once, not at the next alarm
+                    let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
+                    let (minute, now) = (local_minute(), crate::app::recover::unix_now());
+                    thread::spawn(move || {
+                        match clock::put_back_if_over(&*sp, &FileStore::open(), minute, now) {
+                            clock::Outcome::PutBack(m) => drop(say.send(Ok(m))),
+                            clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => drop(say.send(Err(m))),
+                            _ => {}
+                        }
+                        ctx.request_repaint();
+                    });
+                }
                 result = Some(r);
             }
         }

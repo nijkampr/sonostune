@@ -226,11 +226,13 @@ pub fn clock_result(result: &str, message: &str) -> String {
 #[derive(Serialize)]
 struct Edges<'a> {
     edges: &'a [u16],
+    retry: bool,
 }
 
-/// The minutes of the day (after midnight) when a clock rule starts or ends.
-pub fn clock_edges(edges: &[u16]) -> String {
-    line(Edges { edges })
+/// The minutes of the day (after midnight) when a clock rule starts or ends, and whether the phone should also try
+/// again soon (a profile is held past its end and the speaker could not be reached).
+pub fn clock_edges(edges: &[u16], retry: bool) -> String {
+    line(Edges { edges, retry })
 }
 
 #[derive(Serialize)]
