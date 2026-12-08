@@ -33,6 +33,8 @@ pub struct FakeSpeaker {
     cut_buttons: AtomicBool,
     /// Play is accepted and the speaker stays stopped (it never fetched what it was given).
     stays_stopped: AtomicBool,
+    /// Play starts the music and still answers with an error (the answer was lost on the way).
+    play_answers_no: AtomicBool,
     read_answers_no: AtomicBool,
     fail_group_check: AtomicBool,
     /// member uuid -> the uuid of the coordinator of its group (alone when absent)
@@ -78,6 +80,8 @@ pub struct FakeSpeaker {
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
     fail_next_reads: AtomicUsize,
+    /// How many of the next reads of one room's volume fail.
+    fail_next_volume_reads: AtomicUsize,
     /// The software version it says it has; None: it can't say.
     software: Mutex<Option<String>>,
     fail_all_writes: AtomicBool,
@@ -242,6 +246,7 @@ impl FakeSpeaker {
             upnp_off: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
             stays_stopped: AtomicBool::new(false),
+            play_answers_no: AtomicBool::new(false),
             read_answers_no: AtomicBool::new(false),
             fail_group_check: AtomicBool::new(false),
             coordinators: Mutex::new(BTreeMap::new()),
@@ -270,6 +275,7 @@ impl FakeSpeaker {
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
             fail_next_reads: AtomicUsize::new(0),
+            fail_next_volume_reads: AtomicUsize::new(0),
             software: Mutex::new(None),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
@@ -609,6 +615,10 @@ impl FakeSpeaker {
     pub fn fail_next_reads(&self, n: usize) {
         self.fail_next_reads.store(n, Ordering::SeqCst);
     }
+    /// The next `n` reads of a room's volume fail, then they work again.
+    pub fn fail_next_volume_reads(&self, n: usize) {
+        self.fail_next_volume_reads.store(n, Ordering::SeqCst);
+    }
     /// The next write of this setting is done, and then the program panics.
     pub fn panic_after_writing(&self, setting: Setting) {
         *self.panic_after_write.lock().unwrap() = Some(setting);
@@ -742,6 +752,9 @@ impl FakeSpeaker {
         self.read_answers_no.store(on, Ordering::SeqCst)
     }
     /// Make the speaker not answer the buttons at all (reads keep working).
+    pub fn play_answers_no(&self, on: bool) {
+        self.play_answers_no.store(on, Ordering::SeqCst)
+    }
     pub fn stays_stopped(&self, on: bool) {
         self.stays_stopped.store(on, Ordering::SeqCst)
     }
@@ -904,6 +917,9 @@ impl Speaker for FakeSpeaker {
         self.edit(|s| s.transport = "PLAYING".into());
         self.now.lock().unwrap().state = Play::Playing;
         self.actions.lock().unwrap().push("play".into());
+        if self.play_answers_no.load(Ordering::SeqCst) {
+            return Err("Play failed (HTTP 500)".into());
+        }
         Ok(())
     }
     fn stop(&self) -> R<()> {
@@ -1071,7 +1087,7 @@ impl Speaker for FakeSpeaker {
     }
     fn room_volume(&self, room: &Player) -> R<i64> {
         self.check_upnp()?;
-        if self.fail_volume_reads.load(Ordering::SeqCst) {
+        if self.fail_volume_reads.load(Ordering::SeqCst) || self.fail_next_volume_reads.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
             return Err("GetVolume failed (HTTP 500)".into());
         }
         if self.fail_reads.load(Ordering::SeqCst) {

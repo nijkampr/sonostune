@@ -238,6 +238,7 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
             Outcome { what: What::Auto, restored, theirs, failed, by_hand, info: Vec::new() }
         }
         Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
+        Job::Fade(f) => fade_back(sp, f, &st),
         Job::Announce(a) => announce_back(sp, a, &media.uri),
     };
     if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
@@ -273,6 +274,7 @@ fn describe(s: Setting, v: Value) -> String {
 enum What {
     Auto,
     Measure,
+    Fade,
     Announce,
 }
 
@@ -299,6 +301,7 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
     let mut said = vec![match o.what {
         What::Auto => msg!("recover-ended-auto", room = room),
         What::Measure => msg!("recover-ended-measure", room = room),
+        What::Fade => msg!("recover-ended-fade", room = room),
         What::Announce => msg!("recover-ended-announce", room = room),
     }];
     if !o.restored.is_empty() {
@@ -317,6 +320,35 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
     }
     said.extend(clear(store, uuid));
     Recovery::Done(Some(together(said)))
+}
+
+/// A fade that was killed: the volume goes back to what the person had, only while it is still a volume the fade could have set.
+fn fade_back(sp: &dyn Speaker, f: &crate::domain::note::Fade, st: &crate::domain::State) -> Outcome {
+    use crate::domain::note::{plan_fade, FadePlan};
+    let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new(), info: Vec::new() };
+    // Music the fade started goes first, so the volume does not come back loud under it. Music that would not pause
+    // keeps the volume where it is.
+    // a read that fails counts as music that may be playing
+    // only paused or stopped proves silence: music that is still starting up counts as playing
+    let may_play = |sp: &dyn Speaker| sp.now_playing().map_or(true, |n| !matches!(n.state, crate::domain::Play::Paused | crate::domain::Play::Stopped));
+    if f.started && may_play(sp) {
+        let paused = sp.pause().is_ok() && !may_play(sp);
+        if paused {
+            o.restored.push(msg!("recover-item-pause"));
+        } else {
+            o.failed.push(msg!("recover-item-pause"));
+            return o;
+        }
+    }
+    match plan_fade(f, st.volume) {
+        FadePlan::Fine => {}
+        FadePlan::Write(v) => match retry(|| sp.write(Setting::Volume, Value::Level(v))) {
+            Ok(()) => o.restored.push(describe(Setting::Volume, Value::Level(v))),
+            Err(_) => o.failed.push(describe(Setting::Volume, Value::Level(v))),
+        },
+        FadePlan::Theirs(now) => o.theirs.push(msg!("recover-now", setting = Setting::Volume.name(), value = now.to_string())),
+    }
+    o
 }
 
 #[cfg(feature = "measure")]
