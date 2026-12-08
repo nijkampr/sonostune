@@ -16,8 +16,10 @@ pub struct Why {
 /// What there is to say about this speaker's TV input right now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// No TV input, or a model we know does not play Atmos.
+    /// A model we know does not play Atmos.
     NoAtmos,
+    /// The speaker has no TV input, so there is nothing to explain.
+    NoTvInput,
     /// No height answer and a model we don't know: we can't say.
     CantTell,
     /// The speaker is not playing the TV, so the TV's format means nothing now.
@@ -57,6 +59,7 @@ fn lesser(format: AudioFormat) -> Option<Lesser> {
 pub fn explain(st: &State) -> Outcome {
     match plays(st) {
         Plays::No => return Outcome::NoAtmos,
+        Plays::NoTvInput => return Outcome::NoTvInput,
         Plays::Unknown => return Outcome::CantTell,
         Plays::Yes => {}
     }
@@ -98,6 +101,7 @@ pub fn why(st: &State) -> Option<Why> {
 pub fn lines(st: &State) -> Vec<String> {
     match explain(st) {
         Outcome::NoAtmos => vec![msg!("atmos-why-no-atmos")],
+        Outcome::NoTvInput => vec![msg!("atmos-why-no-tv-input")],
         Outcome::CantTell => vec![msg!("atmos-why-cant-tell")],
         Outcome::NotTv => vec![msg!("atmos-why-not-tv")],
         Outcome::Best => vec![msg!("atmos-why-best")],
@@ -195,14 +199,30 @@ mod tests {
 
     #[test]
     fn nothing_on_a_speaker_that_does_not_play_atmos() {
-        let mut no_tv = read(33554434);
-        no_tv.caps = Capabilities { sub: true, surrounds: true, height: true, tv: false, line_in: true };
         let ray = FakeSpeaker::new().without_height();
         ray.edit(|s| s.format = AudioFormat(2));
-        for st in [no_tv, ray.read().unwrap()] {
-            assert_eq!(explain(&st), Outcome::NoAtmos);
-            assert!(why(&st).is_none());
-        }
+        let st = ray.read().unwrap();
+        assert_eq!(explain(&st), Outcome::NoAtmos);
+        assert!(why(&st).is_none());
+        assert_eq!(lines(&st), vec!["This speaker doesn't play Atmos, so there is nothing to explain.".to_string()]);
+    }
+
+    #[test]
+    fn a_speaker_without_a_tv_input_says_so_in_its_own_words() {
+        // an Era 300 plays Atmos, but without a TV input there is no TV to explain
+        let mut st = read(33554434);
+        st.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
+        st.model = "Sonos Era 300".into();
+        assert_eq!(explain(&st), Outcome::NoTvInput);
+        assert!(why(&st).is_none());
+        assert_eq!(lines(&st), vec!["This speaker has no TV input, so there is nothing to explain.".to_string()]);
+        assert_ne!(lines(&st), lines(&FakeSpeaker::new().without_height().read().unwrap()));
+    }
+
+    #[test]
+    fn a_plain_beam_is_not_guessed_at() {
+        let sp = FakeSpeaker::new().without_height().with_model("Sonos Beam");
+        assert_eq!(explain(&sp.read().unwrap()), Outcome::CantTell);
     }
 
     #[test]
@@ -222,7 +242,9 @@ mod tests {
             let st = sp.read().unwrap();
             assert_eq!(explain(&st), Outcome::CantTell, "{model:?}");
             assert!(why(&st).is_none());
-            assert_eq!(lines(&st), vec!["We can't tell whether this speaker plays Atmos.".to_string()]);
+            assert_eq!(lines(&st).len(), 1);
+            assert!(lines(&st)[0].starts_with("We can't tell whether this speaker plays Atmos."), "{:?}", lines(&st));
+            assert!(lines(&st)[0].contains("Sonos app") && lines(&st)[0].contains("Beam (Gen 2)"), "a next step: {:?}", lines(&st));
             assert!(!lines(&st)[0].contains("doesn't"));
         }
     }

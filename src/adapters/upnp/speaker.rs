@@ -111,8 +111,8 @@ impl UpnpSpeaker {
     }
 
     /// The model name from the description, for a Sonos Amp (the only one with a crossover setting) and for
-    /// which speakers play Atmos. A Beam says "Sonos Beam" for both generations, so the second one is told by
-    /// its model number (S31) and named "Sonos Beam (Gen 2)". Empty when the speaker can't be asked right now.
+    /// which speakers play Atmos. A Beam says "Sonos Beam" for both generations, so they are told apart by
+    /// their model number (see `model_from_description`). Empty when the speaker can't be asked right now.
     /// The failure is remembered for a minute, and the question has a short time limit, so a stalled speaker
     /// does not slow down every read. Only kept in memory, and only matched, never shown.
     fn model(&self) -> String {
@@ -124,10 +124,7 @@ impl UpnpSpeaker {
         }
         match get_within(&self.player.address, "/xml/device_description.xml", Duration::from_millis(1000), Duration::from_secs(2)) {
             Ok(body) => {
-                let mut model = tag(&body, "modelName").unwrap_or_default().trim().to_string();
-                if model.eq_ignore_ascii_case("sonos beam") && tag(&body, "modelNumber").is_some_and(|n| n.trim().eq_ignore_ascii_case("S31")) {
-                    model = "Sonos Beam (Gen 2)".to_string();
-                }
+                let model = crate::domain::atmos::model_from_description(&tag(&body, "modelName").unwrap_or_default(), tag(&body, "modelNumber").as_deref());
                 *known = AmpKnown::Is(model.clone());
                 model
             }

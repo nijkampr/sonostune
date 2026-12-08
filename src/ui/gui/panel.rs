@@ -1410,7 +1410,7 @@ impl Session {
                 if let Some(why) = crate::app::atmos::why(st) {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(&why.summary).color(MUTED)).wrap());
-                    ui.collapsing(msg!("window-hud-why"), |ui| {
+                    egui::CollapsingHeader::new(msg!("window-hud-why")).id_salt("atmos-why").show(ui, |ui| {
                         for cause in &why.causes {
                             ui.add(egui::Label::new(RichText::new(format!("- {cause}")).color(MUTED)).wrap());
                         }
