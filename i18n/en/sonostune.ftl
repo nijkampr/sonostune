@@ -3187,12 +3187,18 @@ backup-and-more = and { $count } more
 backup-room-measuring = { $room } is being measured, so what it reads now may be temporary. Make the backup again when the measurement has ended.
 # { $sets } is a list of settings with their values.
 # { $sets } is a list of settings with their values.
+# A heading over the automatic rules you have now, which a restore replaces. The rule lines follow it.
+backup-detail-rules-now = Your rules now, which are replaced:
+# A heading over the automatic rules in the backup. The rule lines follow it.
+backup-detail-rules-from = Rules from the backup:
 backup-detail-sets-now = It has now: { $sets }.
 backup-detail-sets = From the backup: { $sets }.
 backup-join-may-skip = A room is not joined to a room that is playing when you say yes, because joining would start sound there. It is named afterwards, with what to type to join it yourself.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-nothing-restorable = None of the rooms in this backup can be used, so nothing was put back, not even the profiles and rules. Switch the speakers on and check that they are on this network (run { $command } to see them), then run restore again.
 backup-stopped = You stopped the restore.
+# Said when a measurement started while a restore was running. The speakers belong to the measurement then.
+backup-blocked = A measurement started, so the restore stopped. What was written is put back.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-join-skipped = { $room } was not joined to { $lead } because { $lead }'s group is playing, or the speakers could not say whether it is. Join it yourself with: { $command }
 
@@ -3200,7 +3206,7 @@ cli-restore-ask = Put these back? Type yes to go ahead:
 cli-restore-cancelled = Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
-cli-restore-stopping = Stopping. What was written is being put back. Press Ctrl-C again to leave at once, then check the rooms by hand.
+cli-restore-stopping = Stopping. What was written is being put back. Press Ctrl-C again before anything is written to leave at once. Once writing has started, it waits until everything is put back.
 cli-restore-still-putting-back = Still putting things back. Please wait: leaving now would leave the rooms half changed.
 cli-backup-and-room = A backup covers every room, so --room can't be used with it. Leave it out.
 
@@ -3214,3 +3220,5 @@ window-restore-title = Put this back?
 window-restore-yes = Put back
 window-restore-no = Cancel
 window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.
+window-restore-working = Putting the backup back. Please wait, it takes a few seconds.
+window-restore-blocks-measuring = A restore is running, so the measurement did not start. Wait until it ends, then try again.

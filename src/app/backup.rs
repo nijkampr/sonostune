@@ -245,7 +245,17 @@ impl Step {
                 lines.push(msg!("backup-detail-sets", sets = list(sound)));
                 lines
             }
-            Step::Rules { to, .. } => to.rules.iter().map(|r| r.to_line()).chain(to.unread.iter().cloned()).collect(),
+            Step::Rules { to, old } => {
+                let lines = |f: &AutoFile| f.rules.iter().map(|r| r.to_line()).chain(f.unread.iter().cloned()).collect::<Vec<_>>();
+                let mut all = Vec::new();
+                if !old.rules.is_empty() || !old.unread.is_empty() {
+                    all.push(msg!("backup-detail-rules-now"));
+                    all.extend(lines(old));
+                    all.push(msg!("backup-detail-rules-from"));
+                }
+                all.extend(lines(to));
+                all
+            }
             _ => Vec::new(),
         }
     }
@@ -565,6 +575,8 @@ fn room_at<'a>(rooms: &[&'a dyn Speaker], index: usize) -> R<&'a dyn Speaker> {
 /// A second press before anything was written may leave at once, because there is nothing to put back.
 #[derive(Debug, Default)]
 pub struct Stopper {
+    /// Set while something else owns the rooms (a measurement): nothing is written then, and what was is put back.
+    block: Option<std::sync::Arc<AtomicBool>>,
     stop: AtomicBool,
     presses: AtomicU8,
     wrote: AtomicBool,
@@ -595,6 +607,20 @@ impl Stopper {
 
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+
+    /// A stopper that also holds still while `flag` is set, checked before every step.
+    pub fn blocked_by(flag: std::sync::Arc<AtomicBool>) -> Stopper {
+        Stopper { block: Some(flag), ..Stopper::default() }
+    }
+
+    fn blocked(&self) -> bool {
+        self.block.as_ref().is_some_and(|f| f.load(Ordering::SeqCst))
+    }
+
+    /// Stop what is running, without it being a Ctrl-C press (the window closes).
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
     }
 
     /// A step is about to write: from here on, leaving would leave things half done.
@@ -683,10 +709,13 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
     let mut fresh: Vec<(usize, Option<crate::domain::State>)> = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
         let said = step.words();
+        // Marked before the check: a second Ctrl-C that comes between the check and the write must wait, not leave.
+        stop.note_write();
         let outcome: R<Option<Undo>> = if stop.stopped() {
             Err(msg!("backup-stopped").into())
+        } else if stop.blocked() {
+            Err(msg!("backup-blocked").into())
         } else {
-            stop.note_write();
             (|| match step {
                 Step::Set { room, setting, from, to, .. } => {
                     let sp = room_at(rooms, *room)?;
@@ -1184,6 +1213,48 @@ mod tests {
         assert_eq!(writing.press(), Press::StillPuttingBack, "leaving now would leave rooms half changed");
         assert_eq!(writing.press(), Press::StillPuttingBack, "and so would every press after it");
         assert!(writing.stopped());
+    }
+
+    #[test]
+    fn a_stopper_that_is_blocked_writes_nothing_and_puts_back_what_was_written() {
+        use std::sync::{atomic::AtomicBool, Arc};
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let was = (l.state().sound(), k.state().sound());
+        let p = plan(&b, &rooms, &l, &store);
+        let flag = Arc::new(AtomicBool::new(true));
+        let report = apply(&p, &rooms, &l, &store, &Stopper::blocked_by(flag.clone()));
+        assert!(!report.is_ok() && report.text().contains("A measurement started"), "{}", report.text());
+        assert_eq!((l.state().sound(), k.state().sound()), was);
+        assert!(l.writes().is_empty() && store.saved_profiles().is_empty());
+        // not blocked: it goes through
+        flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(apply(&p, &rooms, &l, &store, &Stopper::blocked_by(flag)).is_ok());
+    }
+
+    #[test]
+    fn the_first_write_is_marked_before_the_stop_is_checked_so_a_press_in_between_waits() {
+        use super::{Press, Stopper};
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let stop = Stopper::default();
+        assert_eq!(stop.press(), Press::Stopping);
+        let _ = apply(&p, &rooms, &l, &store, &stop);
+        assert!(stop.has_written(), "marked before the check, so a second press never leaves in between");
+        assert_eq!(stop.press(), Press::StillPuttingBack);
+    }
+
+    #[test]
+    fn the_preview_shows_the_rules_you_have_now_above_the_ones_from_the_backup() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        store.save_auto(&AutoFile::from_text("switch on\nmusic 08:00-09:00 morning")).unwrap();
+        let text = plan(&b, &[&l, &k], &l, &store).text();
+        let (now, from) = (text.find("Your rules now, which are replaced:").unwrap(), text.find("Rules from the backup:").unwrap());
+        assert!(now < from && text.find("music 08:00-09:00 morning").unwrap() < from && text.find("tv 22:00-07:00 late").unwrap() > from, "{text}");
     }
 
     #[test]
