@@ -381,7 +381,8 @@ noise_before=$(loud)
 writes=$(eq_writes)
 adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile film || fail "the shortcut did not start"
 wait_for 60 "the shortcut applied the film profile to the fake speaker" sh -c "[ \$(grep -c 'asked SetEQ' '$FAKE_LOG') -gt $writes ]"
-# a name that is no profile changes nothing
+# a name that is no profile changes nothing. The profile writes several settings: let the last of them land before counting.
+sleep 10
 writes=$(eq_writes)
 adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile nonesuch || fail "the shortcut did not start"
 sleep 8
