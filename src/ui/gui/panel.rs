@@ -80,6 +80,8 @@ enum Cmd {
     Play(PathBuf),
     /// A web link: a radio stream, an audio file on the internet, or a playlist holding one.
     PlayLink(String),
+    /// What another app shared, after the person said yes to this room (#41).
+    PlayShared(crate::app::incoming::Thing),
     /// A folder or a playlist file, one track after another.
     PlayList(PathBuf),
     /// A folder or playlist into the speaker's own queue. The flag says the
@@ -658,6 +660,23 @@ impl Session {
                                 Ok(who.playing(&ready.title).unwrap_or_else(|| msg!("window-playing-name", name = ready.title.as_str())))
                             })
                         }),
+                        Cmd::PlayShared(thing) => direct(&sp).and_then(|(lead, who)| {
+                            let files = crate::app::incoming::files();
+                            match crate::app::incoming::play(&*lead, &LocalServer, &WebLinks, files.as_deref(), &thing)? {
+                                crate::app::incoming::Played::Link { title } => {
+                                    // the speaker takes it from the internet now: nothing of ours is served for it
+                                    (serving, list) = (None, None);
+                                    listing.store(false, Ordering::SeqCst);
+                                    Ok(who.playing(&title).unwrap_or_else(|| msg!("window-playing-name", name = title.as_str())))
+                                }
+                                crate::app::incoming::Played::File { served, title } => {
+                                    list = None;
+                                    listing.store(false, Ordering::SeqCst);
+                                    serving = Some(served);
+                                    Ok(who.playing(&title).unwrap_or_else(|| msg!("window-playing-name", name = title.as_str())))
+                                }
+                            }
+                        }),
                         Cmd::Play(path) => direct(&sp).and_then(|(lead, who)| {
                             play_file(&*lead, &LocalServer, &path).map(|served| {
                                 list = None;
@@ -1009,6 +1028,11 @@ impl Session {
         self.broken |= self.cmd_tx.send(cmd).is_err();
     }
 
+    /// Say something in the status line: what another app shared couldn't be used.
+    pub fn tell(&mut self, said: String) {
+        self.status = Some(Status::action(Err(said)));
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Leave> {
         let ctx = ui.ctx().clone();
         let mut fresh = false;
@@ -1108,6 +1132,18 @@ impl Session {
         self.replace_dialog(&ctx);
 
         let busy = self.measuring();
+        // what another app shared waits for a yes that names this room (#41); the window being closed starts nothing
+        let mut switch_room = false;
+        if !self.closing {
+            match super::incoming::dialog(&ctx, &self.sp.player().room, busy) {
+                super::incoming::Answer::Play(thing) => {
+                    crate::app::incoming::drop_pending();
+                    self.send(Cmd::PlayShared(thing));
+                }
+                super::incoming::Answer::OtherRoom => switch_room = true,
+                super::incoming::Answer::Wait => {}
+            }
+        }
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
             if self.closing {
@@ -1121,7 +1157,7 @@ impl Session {
             }
         }
 
-        let mut leave = None;
+        let mut leave = switch_room.then_some(Leave::SwitchRoom);
         let shell = phone::shell_for(ctx.content_rect().width());
         // each phone screen keeps its own place in the scroll
         let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);

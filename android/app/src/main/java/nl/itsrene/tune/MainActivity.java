@@ -6,7 +6,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.ClipData;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -71,6 +75,10 @@ public class MainActivity extends GameActivity {
         super.onCreate(savedInstanceState);
         askForLocalNetwork();
         askMicWhenToldTo(getIntent());
+        // not when the system makes the window again after it was closed: the share it came with was answered or dropped long ago
+        if (savedInstanceState == null) {
+            shareArrived(getIntent());
+        }
     }
 
     /**
@@ -94,6 +102,70 @@ public class MainActivity extends GameActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         askMicWhenToldTo(intent);
+        shareArrived(intent);
+    }
+
+    /**
+     * Another app shared something (#41), passed on by {@link ShareActivity}. It goes to the Rust side, which keeps it until a room is
+     * picked and the person says yes: nothing plays from here. Intents the system brings back from the recent apps are not new shares.
+     * Anything can be sent to this activity, so a share that can't be read is dropped, and the address is never logged.
+     */
+    private void shareArrived(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction()) || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        try {
+            String stream = null;
+            ClipData clip = intent.getClipData();
+            if (clip != null && clip.getItemCount() > 0 && clip.getItemAt(0).getUri() != null) {
+                stream = clip.getItemAt(0).getUri().toString();
+            }
+            CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            ShareIntent share = ShareIntent.of(intent.getAction(), intent.getType(), text == null ? null : text.toString(), stream);
+            String name = share.kind.equals(ShareIntent.FILE) ? displayName(Uri.parse(share.value)) : "";
+            Log.i("sonostune", "something was shared: " + (share.usable() ? share.kind : "nothing usable"));
+            Bridge.shared(share.kind, share.value, name, intent.getType() == null ? "" : intent.getType());
+        } catch (RuntimeException e) {
+            Log.w("sonostune", "a share could not be read: " + e.getClass().getSimpleName());
+        } finally {
+            // handled: a later start of this activity must not look at it again
+            setIntent(new Intent(this, MainActivity.class));
+        }
+    }
+
+    /** The name the other app gave the file, or empty. The other app decides it: the Rust side cleans it. */
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                String name = c.getString(0);
+                return name == null ? "" : name;
+            }
+        } catch (RuntimeException e) {
+            // no name is fine: the file is played under a plain one
+        }
+        return "";
+    }
+
+    /**
+     * The Rust side asks for the bytes of a shared file after the person said yes (it calls from its own thread). A file descriptor to read
+     * from, which the Rust side closes, or -1 when the file is no longer there or the permission to read it is gone. Only content addresses.
+     */
+    static int openShared(String uri) {
+        MainActivity window = current;
+        if (window == null || uri == null) {
+            return -1;
+        }
+        try {
+            Uri parsed = Uri.parse(uri);
+            if (!"content".equals(parsed.getScheme())) {
+                return -1;
+            }
+            try (ParcelFileDescriptor file = window.getContentResolver().openFileDescriptor(parsed, "r")) {
+                return file == null ? -1 : file.detachFd();
+            }
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     /** The press of a volume key that the window took, until its key comes up: that key up is ours too. */

@@ -547,3 +547,35 @@ fn the_history_says_everything_in_the_language() {
         assert!(marked(&crate::app::history::exported(2, "a.csv")) && marked(&clear(&store).unwrap()));
     });
 }
+
+#[test]
+fn what_another_app_shared_says_everything_in_the_language() {
+    use crate::app::incoming::{accept, play, read_file, Files, Inbox};
+    use crate::app::fakes::{FakeHost, FakeWeb};
+    use crate::app::ports::Probe;
+    use std::io::Read;
+    struct Phone(Option<Vec<u8>>);
+    impl Files for Phone {
+        fn open(&self, _uri: &str) -> Option<Box<dyn Read + Send>> {
+            self.0.clone().map(|b| Box::new(std::io::Cursor::new(b)) as Box<dyn Read + Send>)
+        }
+    }
+    in_language("xx", || {
+        for (kind, value) in [("video", "x"), ("text", ""), ("text", "no link here"), ("text", "https://open.spotify.com/track/1"), ("text", "https://s.example/a.html"), ("text", "https://u:p@s.example/a"), ("file", "file:///x")] {
+            assert!(marked(&accept(kind, value, "", "").unwrap_err().to_string()), "{kind} {value}");
+        }
+        assert!(marked(&read_file(&Phone(None), "content://x/1", 10).unwrap_err().to_string()));
+        assert!(marked(&read_file(&Phone(Some(vec![0; 11])), "content://x/1", 10).unwrap_err().to_string()));
+        // the name given to a file that came without one
+        let Ok(crate::app::incoming::Thing::File { name, .. }) = accept("file", "content://x/1", "", "audio/mpeg") else { panic!("a file") };
+        assert!(marked(&name), "{name}");
+        let mut inbox = Inbox::default();
+        inbox.receive("text", "nothing", "", "");
+        assert!(marked(&inbox.take_notice().unwrap()));
+        // a page that only shows itself as one when the server is asked
+        let sp = FakeSpeaker::new();
+        let web = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html".into()), station: None });
+        let page = accept("text", "https://s.example/listen", "", "").unwrap();
+        assert!(marked(&play(&sp, &FakeHost::default(), &web, None, &page).err().expect("a page").to_string()));
+    });
+}

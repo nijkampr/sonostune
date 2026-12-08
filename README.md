@@ -555,6 +555,16 @@ The room screen has the same measure button as on a computer. What differs:
 - **Test without a change** (next to "play the noise") plays the same noise and switches nothing. The passes should agree. The result says between which frequencies they agree well enough to trust, with this microphone and this room. A phone microphone can be less steady at the lowest bass. Nothing is saved.
 - **If the speaker can't reach the phone,** the message says so: a guest network, or a router setting called client isolation or AP isolation. Put the phone and the speaker on the same Wi-Fi network.
 
+## Share to sonostune (Android test build)
+
+In another app, open the share menu and pick sonostune to send an audio file or a link to audio, like a radio stream.
+
+- **Nothing plays until you say so.** The window asks which room, then asks **Play what you shared?** with the room's name in it. **choose another room** keeps what you shared waiting while you pick.
+- **Links** get the same checks as a link pasted in the window. A web page, or a link from a music site like Spotify or YouTube, is refused with a sentence that says what works: an audio file, a link that ends in .mp3 or .m3u, or a station's stream link.
+- **Files** are read when you say yes and played from the phone while the window is open. The limit is 200 MB. A file is held in memory and never written to disk.
+- **Privacy.** The address of what you shared is kept in memory until it plays or you say no. It is not saved and not logged.
+- Sharing a list of files, or a folder, is not supported yet.
+
 ## A widget and a quick settings tile (Android test build)
 
 The Android test build has a home screen widget and a tile for the quick settings. Both are for your **favourite room**, which is the room you used last in the app. Pick a room in the app once and they follow it from then on.

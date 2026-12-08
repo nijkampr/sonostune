@@ -338,3 +338,15 @@ Noise needs your OK each time. Write each result on [#38].
 8. Put the phone on a guest network and measure. Pass: the message names the guest network and client isolation.
 
 [#38]: https://github.com/nijkampr/sonostune/issues/38
+
+## Share to sonostune ([#41])
+
+The share menu's entry is `ShareActivity`: no window, no Rust, no network. It hands the shared text or the content address (with the permission to read it) to `MainActivity` with `CLEAR_TOP | SINGLE_TOP`, so the one window of the process is reused, and closes. `MainActivity.shareArrived` reduces the intent with `ShareIntent` (a plain JVM class, tested in `ShareIntentTest`) and calls `Bridge.shared`. The Rust side (`src/app/incoming.rs`) checks it again, because any app can send anything, and keeps it in memory.
+
+- Nothing plays on arrival. The window shows a line above the rooms, then a question that names the room (`src/ui/gui/incoming.rs`). Only a yes sends the play command.
+- A file is opened after the yes: Rust calls `Bridge.openShared`, which gives a file descriptor, and reads it into memory (200 MB at most) to serve it. No copy on disk.
+- Only `content://` addresses count for files. A `file://` path never does.
+- The address is never logged (Java logs only the kind) and never in debug output.
+- A start that Android brings back from the recent apps, or a window made again by the system, does not offer the share a second time.
+
+[#41]: https://github.com/nijkampr/sonostune/issues/41
