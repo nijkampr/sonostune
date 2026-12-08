@@ -37,6 +37,22 @@ Choices made for this spike:
 - Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on
   Android need [#80] and a service that outlives the window (the spike below) before they are switched on.
 
+## Volume keys ([#37])
+
+While the window is open and shows a speaker, the phone's volume keys move the speaker, not the phone.
+
+- `MainActivity.dispatchKeyEvent` sees the key first (before the window and the system) and asks `Bridge.volumeKey`. `VolumeKeys.direction` says which way: 1 for up, -1 for down, 0 for any other key.
+- The Rust side (`src/ui/gui/keys.rs`) counts the press and wakes the window, on the activity's own thread, with no network. It answers true when the window took the key, and Java then returns true, so the phone's own volume does not change. The matching key up is taken too.
+- It answers false, and the phone's volume moves as always, when there is no speaker yet, the window is closing, or a measurement runs.
+- A held key repeats. Every repeat counts, and the window folds the presses into one change (volume has its own thread, one request at a time, last level wins).
+- An optional limit (switch under the slider, off by default, kept in `key_limit.txt` in the settings folder) stops the keys going up past it. Down always works.
+- Keys with the screen off are [#39], not this.
+
+This uses `dispatchKeyEvent` and not `onKeyDown`: GameActivity's surface can take key events before `onKeyDown` runs, and `dispatchKeyEvent` is called first for every key. Not tried on a phone yet.
+
+[#37]: https://github.com/nijkampr/sonostune/issues/37
+[#39]: https://github.com/nijkampr/sonostune/issues/39
+
 ## When the window closes ([#102])
 
 The system destroys the window's activity when you swipe the app away, or when it needs the memory. The window library (winit) is not told about that, so before this fix the Rust side kept running its loop and logged an error each turn ("Attempting to swap input buffers after GameActivity was destroyed").

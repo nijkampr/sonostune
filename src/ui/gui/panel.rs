@@ -25,7 +25,8 @@ use super::favourites::Favourites;
 use super::music::Music;
 use super::queue::QueuePanel;
 use super::strip::Strip;
-use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK_2, LINE, MUTED, PAPER};
+use super::keys;
+use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::store::FileStore;
@@ -35,6 +36,7 @@ use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
 use crate::app::leader::Lead;
 use crate::app::live::Live;
+use crate::app::fast_volume::{key_request, Aim, Done, Reading, VolumeActor, Want, STEP};
 use crate::app::volume::{self, Levels};
 use crate::app::{control, grouping};
 use crate::domain::now::clean_text;
@@ -70,12 +72,8 @@ enum Cmd {
     StopSharing,
     NextTrack,
     PreviousTrack,
-    /// The volume of the whole group, and whether to keep an undo step first.
-    GroupVolume(i64, bool),
     /// Every room of the group at this volume.
     LevelAll(i64),
-    /// One room of the group, and whether to keep an undo step first.
-    RoomVolume(Player, i64, bool),
     /// Join the room with this name.
     Group(String),
     Ungroup,
@@ -190,9 +188,12 @@ pub struct Session {
     /// What the group slider and each room's slider show (by unit id); follow the speaker unless you're touching them.
     group_mirror: i64,
     room_mirror: BTreeMap<String, i64>,
-    /// When the group slider, or a room's, last moved and has not been sent yet.
-    pending_group: Option<Instant>,
-    pending_rooms: BTreeMap<String, (Player, Instant)>,
+    /// Every volume change goes through this: one request at a time to the speaker, the last level wins.
+    volume: VolumeActor,
+    /// What the speaker says after the last change of a run, so a level it did not take is put right.
+    volume_rx: Receiver<Done>,
+    /// The most the phone's volume keys may reach (None: no limit).
+    key_limit: Option<i64>,
     status_rx: Receiver<Result<String, String>>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
@@ -255,6 +256,9 @@ pub struct Session {
     room: super::room::Room,
 }
 
+/// How long undo, a profile or "same level for every room" waits for a volume change that is still on its way.
+const VOLUME_WAIT: Duration = Duration::from_secs(3);
+
 /// The loop of a room we left: the next window waits for it to finish putting the sound back.
 static LAST_LOOP: std::sync::Mutex<Option<Ending>> = std::sync::Mutex::new(None);
 
@@ -281,6 +285,8 @@ pub fn wait_last_loop(wait: Duration) {
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // no speaker any more: the phone's volume keys are the phone's again
+        keys::set_ours(false, None);
         // the window stays free: the loop puts the sound back on its own thread
         let leaving = self.autopilot.take().map(|h| Ending::new(h.release())).or_else(|| self.retiring.take());
         if let (Some(rx), Ok(mut last)) = (leaving, LAST_LOOP.lock()) {
@@ -307,6 +313,16 @@ impl Session {
         let (status_tx, status_rx) = channel();
         let (rooms_tx, rooms_rx) = channel();
         let (cmd_tx, cmd_rx) = channel::<Cmd>();
+        // volume has its own thread: a slider, plus and minus and the phone's keys never wait behind a song or a queue
+        let (volume_tx, volume_rx) = channel::<Done>();
+        let volume = {
+            let ctx = ctx.clone();
+            VolumeActor::start(sp.clone(), Arc::new(FileStore::open()), move |done| {
+                let _ = volume_tx.send(done);
+                ctx.request_repaint();
+            })
+        };
+        let settle = volume.gauge();
         let auto_say = status_tx.clone();
         // nothing runs, and nothing is said, for someone who never switched it on
         // a loop from the room we just left may still be putting its sound back: wait for it first
@@ -475,12 +491,20 @@ impl Session {
                             None => Ok(String::new()),
                         },
                         Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
-                        Cmd::GroupVolume(v, undoable) => volume::set(&*sp, &store, v, volume::Way::Group, undoable),
-                        Cmd::LevelAll(v) => volume::set(&*sp, &store, v, volume::Way::LevelAll, true),
-                        Cmd::RoomVolume(room, v, undoable) => volume::set_room(&*sp, &store, &room, v, undoable),
-                        Cmd::Profile(n) => control::apply_profile(&*sp, &store, &n),
+                        Cmd::LevelAll(v) => {
+                            settle.settle(VOLUME_WAIT);
+                            volume::set(&*sp, &store, v, volume::Way::LevelAll, true)
+                        }
+                        Cmd::Profile(n) => {
+                            settle.settle(VOLUME_WAIT);
+                            control::apply_profile(&*sp, &store, &n)
+                        }
                         Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
-                        Cmd::Undo => control::undo(&*sp, &store),
+                        // a volume change still on its way must not land on top of the undo
+                        Cmd::Undo => {
+                            settle.settle(VOLUME_WAIT);
+                            control::undo(&*sp, &store)
+                        }
                         Cmd::Group(to) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
@@ -524,8 +548,9 @@ impl Session {
             levels_seen: false,
             group_mirror: 0,
             room_mirror: BTreeMap::new(),
-            pending_group: None,
-            pending_rooms: BTreeMap::new(),
+            volume,
+            volume_rx,
+            key_limit: FileStore::open().load_key_limit(),
             status_rx,
             rooms_rx,
             rooms: Vec::new(),
@@ -627,6 +652,13 @@ impl Session {
         if let Some(m) = self.room.drain(ctx) {
             self.status = Some(Status::action(m));
         }
+        // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
+        // (a measurement, or the window closing); they move the speaker, and not the phone.
+        keys::set_ours(self.state.is_some() && !self.closing && !self.measuring(), Some(ctx));
+        let presses = keys::take();
+        if presses != 0 {
+            self.press_keys(presses);
+        }
         // the question is about a wait that is over now (the stop finished, or the sound is back)
         if !self.closing && !self.stopping() {
             self.quit_asked = false;
@@ -673,20 +705,95 @@ impl Session {
         self.pending.insert(s, (v, now));
     }
 
-    fn edit_group(&mut self) {
+    /// A volume slider moved: send the new level at once. The speaker is asked one thing at a time and the last
+    /// level wins, so there is nothing to wait for here.
+    fn change_volume(&mut self, aim: Aim, level: i64) {
         let now = Instant::now();
         self.last_edit = now;
-        self.pending_group = Some(now);
+        let undoable = starts_burst(self.last_sent, now);
+        self.last_sent = Some(now);
+        self.volume.set(aim, level, undoable);
     }
 
-    fn edit_room(&mut self, room: &Player) {
+    /// A tap on plus or minus, or a press of a phone key: go `delta` up or down from wherever the speaker is. What
+    /// the window shows moves at once; the speaker says where it really got to when it is done.
+    fn step_volume(&mut self, delta: i64) {
         let now = Instant::now();
         self.last_edit = now;
-        self.pending_rooms.insert(room.uuid.clone(), (room.clone(), now));
+        let aim = if self.levels.is_some() {
+            let before = self.group_mirror;
+            self.group_mirror = (before + delta).clamp(0, 100);
+            for v in self.room_mirror.values_mut() {
+                *v = scaled(*v, before, self.group_mirror);
+            }
+            Aim::Group
+        } else {
+            self.mirror.volume = (self.mirror.volume + delta).clamp(0, 100);
+            Aim::Own
+        };
+        let undoable = starts_burst(self.last_sent, now);
+        self.last_sent = Some(now);
+        self.volume.step(aim, delta, undoable);
+    }
+
+    /// How loud the main slider says it is.
+    fn shown_volume(&self) -> i64 {
+        if self.levels.is_some() {
+            self.group_mirror
+        } else {
+            self.mirror.volume
+        }
+    }
+
+    /// The phone's volume keys: `presses` is up minus down since the last look.
+    fn press_keys(&mut self, presses: i64) {
+        match key_request(self.shown_volume(), presses * STEP, self.key_limit) {
+            Some(Want::Shift(d)) => self.step_volume(d),
+            Some(Want::Level(v)) => {
+                let aim = if self.levels.is_some() { Aim::Group } else { Aim::Own };
+                self.set_shown_volume(v);
+                self.change_volume(aim, v);
+            }
+            None => self.status = Some(Status::action(Err(msg!("window-keys-at-limit", limit = self.key_limit.unwrap_or(100))))),
+        }
+    }
+
+    /// Move the main slider to `v`, and the rooms of a group with it.
+    fn set_shown_volume(&mut self, v: i64) {
+        if self.levels.is_some() {
+            let before = self.group_mirror;
+            self.group_mirror = v;
+            for level in self.room_mirror.values_mut() {
+                *level = scaled(*level, before, v);
+            }
+        } else {
+            self.mirror.volume = v;
+        }
+    }
+
+    /// The speaker said how loud it is after the last change of a run. Put the sliders right, unless a newer
+    /// change is already on its way (its own answer comes after).
+    fn volume_said(&mut self, done: Done) {
+        self.status = Some(Status::action(done.said));
+        if self.volume.busy() {
+            return;
+        }
+        match done.now {
+            Some(Reading::Own(v)) => self.mirror.volume = v,
+            Some(Reading::Group(l)) => {
+                self.group_mirror = l.group;
+                self.room_mirror = l.rooms.iter().map(|(p, v)| (p.uuid.clone(), *v)).collect();
+                self.levels = Some(l);
+            }
+            Some(Reading::Room(uuid, v)) => {
+                self.room_mirror.insert(uuid, v);
+            }
+            None => {}
+        }
     }
 
     fn flush(&mut self, ctx: &egui::Context) {
-        if self.pending.is_empty() && self.pending_group.is_none() && self.pending_rooms.is_empty() {
+        if self.pending.is_empty() {
             return;
         }
         let (now, down) = (Instant::now(), ctx.input(|i| i.pointer.any_down()));
@@ -698,21 +805,7 @@ impl Session {
                 self.broken |= self.cmd_tx.send(Cmd::Set(s, v, undoable)).is_err();
             }
         }
-        if self.pending_group.is_some_and(|t| due(t, now, down)) {
-            self.pending_group = None;
-            let undoable = starts_burst(self.last_sent, now);
-            self.last_sent = Some(now);
-            self.broken |= self.cmd_tx.send(Cmd::GroupVolume(self.group_mirror, undoable)).is_err();
-        }
-        let ready: Vec<String> = self.pending_rooms.iter().filter(|(_, (_, t))| due(*t, now, down)).map(|(u, _)| u.clone()).collect();
-        for uuid in ready {
-            if let (Some((room, _)), Some(v)) = (self.pending_rooms.remove(&uuid), self.room_mirror.get(&uuid).copied()) {
-                let undoable = starts_burst(self.last_sent, now);
-                self.last_sent = Some(now);
-                self.broken |= self.cmd_tx.send(Cmd::RoomVolume(room, v, undoable)).is_err();
-            }
-        }
-        if !self.pending.is_empty() || self.pending_group.is_some() || !self.pending_rooms.is_empty() {
+        if !self.pending.is_empty() {
             // nothing else may wake us before the quiet period ends
             ctx.request_repaint_after(Duration::from_millis(60));
         }
@@ -759,6 +852,9 @@ impl Session {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();
         }
+        while let Ok(done) = self.volume_rx.try_recv() {
+            self.volume_said(done);
+        }
         for m in self.strip.drain(&ctx) {
             self.status = Some(Status::action(m));
         }
@@ -786,8 +882,7 @@ impl Session {
         self.strip_problem();
         let first = fresh && !self.synced;
         let quiet = self.pending.is_empty()
-            && self.pending_group.is_none()
-            && self.pending_rooms.is_empty()
+            && !self.volume.busy()
             && !ctx.input(|i| i.pointer.any_down())
             && self.last_edit.elapsed() > Duration::from_millis(2500);
         if fresh && (first || quiet) {
@@ -1014,13 +1109,55 @@ impl Session {
             ui.add_space(6.0);
             ui.label(big(self.mirror.volume.to_string(), 30.0).color(if r.dragged() { ACCENT } else { PAPER }));
             if r.changed() {
-                self.edit(Setting::Volume, Value::Level(self.mirror.volume));
+                self.change_volume(Aim::Own, self.mirror.volume);
             }
+            self.step_buttons(ui);
         });
+        self.key_limit_row(ui);
         // grouped, but a level couldn't be read: this slider is this room's own, and the person should know
         let grouped = self.state.as_ref().is_some_and(|st| !st.grouped_with.is_empty());
         if grouped && self.levels_seen {
             ui.label(mono(msg!("window-volume-this-room-only")).color(MUTED));
+        }
+    }
+
+    /// Minus and plus: one step each tap, from wherever the speaker is.
+    fn step_buttons(&mut self, ui: &mut egui::Ui) {
+        for (label, tip, delta) in [("-", msg!("window-volume-down"), -STEP), ("+", msg!("window-volume-up"), STEP)] {
+            let button = egui::Button::new(mono_sized(label, 16.0).color(PAPER)).fill(INK).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
+            let r = ui.add_sized([32.0, 32.0], button).on_hover_text(&tip);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+            if r.clicked() {
+                self.step_volume(delta);
+            }
+        }
+    }
+
+    /// Only on a phone: how far the volume keys may take the volume. Off unless the person turns it on.
+    fn key_limit_row(&mut self, ui: &mut egui::Ui) {
+        if !cfg!(target_os = "android") {
+            return;
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let on = self.key_limit.is_some();
+            if toggle(ui, &msg!("window-keys-limit"), on).on_hover_text(msg!("window-keys-limit-tip")).clicked() {
+                // a little above where it is now, so the first press is not refused
+                self.key_limit = if on { None } else { Some((self.shown_volume() + 10).clamp(10, 100)) };
+                self.save_key_limit();
+            }
+            if let Some(mut limit) = self.key_limit {
+                if ui.add(egui::Slider::new(&mut limit, 10..=100).trailing_fill(true)).changed() {
+                    self.key_limit = Some(limit);
+                    self.save_key_limit();
+                }
+            }
+        });
+    }
+
+    fn save_key_limit(&mut self) {
+        if let Err(e) = FileStore::open().save_key_limit(self.key_limit) {
+            self.status = Some(Status::action(Err(e.to_string())));
         }
     }
 
@@ -1040,9 +1177,11 @@ impl Session {
                 for v in self.room_mirror.values_mut() {
                     *v = scaled(*v, before, self.group_mirror);
                 }
-                self.edit_group();
+                self.change_volume(Aim::Group, self.group_mirror);
             }
+            self.step_buttons(ui);
         });
+        self.key_limit_row(ui);
         ui.add_space(6.0);
         ui.label(mono(msg!("window-volume-each-room")).color(MUTED));
         for room in rooms {
@@ -1058,7 +1197,7 @@ impl Session {
                 .inner;
             if r.changed() {
                 self.room_mirror.insert(room.uuid.clone(), level);
-                self.edit_room(room);
+                self.change_volume(Aim::Room(room.clone()), level);
             }
         }
         ui.add_space(4.0);
@@ -1066,8 +1205,6 @@ impl Session {
             let level = self.group_mirror;
             self.room_mirror.values_mut().for_each(|v| *v = level);
             self.last_edit = Instant::now();
-            self.pending_group = None;
-            self.pending_rooms.clear();
             self.send(Cmd::LevelAll(level));
         }
     }
@@ -1713,6 +1850,9 @@ mod tests {
     fn the_windows_texts_come_out_in_the_chosen_language() {
         use crate::domain::Speech as Sp;
         in_language("xx", || {
+            for text in [msg!("window-volume-down"), msg!("window-volume-up"), msg!("window-keys-limit"), msg!("window-keys-limit-tip"), msg!("window-keys-at-limit", limit = 40)] {
+                assert!(text.starts_with("xx: "), "not from the language file: {text}");
+            }
             assert_eq!(check_by_hand(true), "xx: Check the volume, Trueplay and what was playing in the Sonos app.");
             assert_eq!(check_by_hand(false), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
             assert_eq!(closing(), "xx: Putting the sound back, then this window closes. It can take a few seconds.");

@@ -384,6 +384,24 @@ impl Store for FileStore {
         self.write(self.file("pinned.txt")?, &rooms::to_text(pinned))
     }
 
+    fn load_key_limit(&self) -> Option<i64> {
+        let path = self.file("key_limit.txt").ok()?;
+        let text = fs::read_to_string(path).ok()?;
+        text.trim().parse::<i64>().ok().filter(|n| (1..=100).contains(n))
+    }
+
+    fn save_key_limit(&self, limit: Option<i64>) -> R<()> {
+        let path = self.file("key_limit.txt")?;
+        match limit {
+            Some(n) => self.write(path, &format!("{}\n", n.clamp(1, 100))),
+            None => match fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.into()),
+            },
+        }
+    }
+
     fn save_note(&self, note: &Note) -> R<()> {
         let text = note.to_text();
         if text.len() as u64 > MAX_NOTE {
@@ -853,6 +871,25 @@ mod tests {
         store.save_pins(&[]).unwrap();
         assert_eq!(store.load_pins().unwrap(), Vec::<String>::new());
         assert!(tmp_files(store.dir().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn the_key_limit_is_kept_and_taken_away_and_nonsense_reads_as_no_limit() {
+        let store = temp_store("key-limit");
+        assert_eq!(store.load_key_limit(), None, "nothing saved is no limit");
+        store.save_key_limit(Some(45)).unwrap();
+        assert_eq!(store.load_key_limit(), Some(45));
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("key_limit.txt")).unwrap(), "45\n");
+        store.save_key_limit(Some(500)).unwrap();
+        assert_eq!(store.load_key_limit(), Some(100), "never more than 100");
+        for junk in ["", "loud", "0", "-5", "101", "4.5"] {
+            fs::write(store.dir().unwrap().join("key_limit.txt"), junk).unwrap();
+            assert_eq!(store.load_key_limit(), None, "{junk:?} is no limit");
+        }
+        store.save_key_limit(None).unwrap();
+        assert_eq!(store.load_key_limit(), None);
+        store.save_key_limit(None).unwrap();
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 

@@ -19,6 +19,13 @@ final class Bridge {
     /** The window's activity is being destroyed: the Rust side puts the speaker back and ends the window's process. */
     static native void windowGone();
 
+    /**
+     * A volume key was pressed: 1 for up, -1 for down (see {@link VolumeKeys}). The Rust side only counts it and
+     * wakes the window, so this is safe on the main thread. True when the window took the key, so the phone's own
+     * volume must not change; false when it is not the window's to take.
+     */
+    static native boolean volumeKey(int direction);
+
     // The three calls below are made by the Rust side, by name, from its search thread (src/app/find.rs, android/src/phone.rs).
 
     /** Take ({@code true}) or let go ({@code false}) of the multicast lock. */

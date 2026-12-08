@@ -7,6 +7,7 @@ pub mod check;
 pub mod coded;
 pub mod connect;
 pub mod control;
+pub mod fast_volume;
 pub mod favourites;
 pub mod find;
 pub mod leader;

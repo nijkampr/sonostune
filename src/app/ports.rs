@@ -95,6 +95,16 @@ pub trait Speaker: Send + Sync {
     fn set_group_volume(&self, _lead: &Player, _volume: i64) -> R<()> {
         Err(msg!("speaker-cant-change-rooms").into())
     }
+    /// Move the volume of one room up or down by `delta` in one request, and say how loud it is now. The speaker
+    /// keeps the result between 0 and 100. This does not depend on the level we last saw, which is why the
+    /// plus and minus buttons and the phone's keys use it.
+    fn step_room_volume(&self, _room: &Player, _delta: i64) -> R<i64> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// The same for the whole group led by `lead`. Call `snapshot_group_volume` first, as for `set_group_volume`.
+    fn step_group_volume(&self, _lead: &Player, _delta: i64) -> R<i64> {
+        Err(msg!("speaker-cant-change-rooms").into())
+    }
     /// Make another room (any speaker answers for it) play together with the group led by
     /// `coordinator_uuid`. Used to put a group back together after this room led it.
     fn join_room(&self, _room: &Player, _coordinator_uuid: &str) -> R<()> {
@@ -470,6 +480,15 @@ pub trait Store: Send + Sync {
     /// An unreadable file is an error that says what to do; callers can carry on without pins.
     fn load_pins(&self) -> R<Vec<String>>;
     fn save_pins(&self, pinned: &[String]) -> R<()>;
+    /// The most the phone's volume keys may take the volume to, 1 to 100. None: no limit, which is also what a
+    /// store that keeps nothing, or a file that can't be read, says.
+    fn load_key_limit(&self) -> Option<i64> {
+        None
+    }
+    /// Keep the limit for the phone's volume keys; None takes it away.
+    fn save_key_limit(&self, _limit: Option<i64>) -> R<()> {
+        Ok(())
+    }
     /// Keep the note for a room (a Sonos unit id): what a use case is about to change on the speaker and
     /// what it set it to, so the next start can put it back if this run is killed. Fails when there is
     /// nowhere to keep it, with a sentence that says what to do.

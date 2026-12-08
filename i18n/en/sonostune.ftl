@@ -192,6 +192,11 @@ window-section-volume-group = volume, whole group
 window-volume-each-room = each room
 window-level-all = same level for every room
 window-level-all-tip = Put every room of the group at the level of the slider above.
+window-volume-down = Volume down
+window-volume-up = Volume up
+window-keys-limit = limit the volume keys
+window-keys-limit-tip = The phone's volume keys will not take the volume above this level. Off means no limit.
+window-keys-at-limit = The volume keys stop at { $limit }. Turn the limit up or off under the volume slider to go louder.
 window-volume-this-room-only = Couldn't read every room of the group right now, so this slider sets only this room. Try again in a moment.
 window-section-eq = eq
 window-eq-flat = 0 = flat
