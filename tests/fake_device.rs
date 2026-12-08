@@ -1678,7 +1678,7 @@ fn an_alarm_is_created_with_every_field_and_shows_up_in_the_list() {
     let sp = f.speaker();
     let days = sonostune::domain::alarm::Recurrence::parse_typed("mon,wed,fri").unwrap();
     let time = sonostune::domain::alarm::TimeOfDay::parse_typed("7:30").unwrap();
-    let said = alarms::add(&sp, sp.player(), time, &days, 20).unwrap();
+    let said = alarms::add(&sp, sp.player(), time, &days, 20, None).unwrap();
     assert_eq!(said, "added alarm 40: 07:30, Mon, Wed and Fri, the Sonos chime at volume 20, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
     let body = f.get("body:CreateAlarm");
     for (tag, want) in [
@@ -1703,9 +1703,40 @@ fn an_alarm_is_created_with_every_field_and_shows_up_in_the_list() {
     assert_eq!(l.rows[0].alarm.id, "40");
     assert_eq!(l.rows[0].summary(), "07:30, Mon, Wed and Fri, the Sonos chime at volume 20");
     // the next one gets the next number
-    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Once, 5).unwrap();
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Once, 5, None).unwrap();
     assert_eq!(alarms::list(&sp, sp.player()).unwrap().rows.len(), 2);
     assert!(f.get("Alarms").contains(r#"ID="41""#));
+}
+
+#[test]
+fn an_alarm_on_a_favourite_sends_the_speakers_own_address_and_description_and_shows_the_name() {
+    let f = stocked();
+    let sp = f.speaker();
+    let fav = favourites::favourites(&sp).unwrap().remove(1);
+    assert!(fav.meta.contains("SA_RINCON65031_"), "the favourite carries a service descriptor");
+    let time = sonostune::domain::alarm::TimeOfDay::parse_typed("6:45").unwrap();
+    let days = sonostune::domain::alarm::Recurrence::Weekdays;
+    let program = alarms::resolve(&sp, "top hits").unwrap();
+    let said = alarms::add(&sp, sp.player(), time, &days, 15, Some(&program)).unwrap();
+    assert_eq!(said, "added alarm 40: 06:45, Mon to Fri, Today's Top Hits & more at volume 15, in Fake Room. It is on. It rings for up to an hour. To stop it, pause the speaker or run sonostune pause.");
+    let body = f.get("body:CreateAlarm");
+    assert_eq!(inner(&body, "ProgramURI").unwrap(), escape(SPOTIFY));
+    assert_eq!(inner(&body, "ProgramMetaData").unwrap().replace("&apos;", "'"), escape(&fav.meta), "as the speaker gave it, escaped once");
+    for (tag, want) in [("StartLocalTime", "06:45:00"), ("Duration", "01:00:00"), ("Recurrence", "WEEKDAYS"), ("Enabled", "1"), ("PlayMode", "NORMAL"), ("Volume", "15"), ("IncludeLinkedZones", "0")] {
+        assert_eq!(inner(&body, tag).as_deref(), Some(want), "{tag}");
+    }
+    // read back, it is the same alarm the Sonos app would show
+    let l = alarms::list(&sp, sp.player()).unwrap();
+    assert_eq!((l.rows[0].alarm.program_uri.as_str(), l.rows[0].alarm.program_meta.as_str()), (SPOTIFY, fav.meta.as_str()));
+    assert_eq!(l.rows[0].summary(), "06:45, Mon to Fri, Today's Top Hits & more at volume 15");
+    for text in [said, l.rows[0].summary(), format!("{:?}", l.rows[0].alarm)] {
+        assert!(!text.contains("SA_RINCON65031_") && !text.contains("cdudn"), "{text}");
+    }
+    // a favourite that was removed says so, and nothing is made
+    f.set("lib:FV:2", "");
+    let e = alarms::resolve(&sp, "top hits").unwrap_err().to_string();
+    assert_eq!(e, "There are no Sonos favourites yet. Add one in the Sonos app, then try again.");
+    assert_eq!(alarms::list(&sp, sp.player()).unwrap().rows.len(), 1);
 }
 
 #[test]
@@ -1765,7 +1796,7 @@ fn a_speaker_that_says_no_to_alarms_changes_nothing_and_says_what_to_do() {
     f.set("refuse:CreateAlarm", "1");
     f.set("refuse:UpdateAlarm", "1");
     for e in [
-        alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap_err(),
+        alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20, None).unwrap_err(),
         alarms::set_enabled(&sp, "14", false).unwrap_err(),
     ] {
         assert_eq!(e.to_string(), alarms::cant_change());
@@ -1787,7 +1818,7 @@ fn a_speaker_that_cannot_be_reached_says_to_check_the_wifi_for_alarms() {
     assert_eq!(alarms::list(&dead, dead.player()).unwrap_err().to_string(), wifi);
     assert_eq!(alarms::remove(&dead, "1").unwrap_err().to_string(), wifi);
     let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
-    assert_eq!(alarms::add(&dead, dead.player(), time, &sonostune::domain::alarm::Recurrence::Once, 20).unwrap_err().to_string(), wifi);
+    assert_eq!(alarms::add(&dead, dead.player(), time, &sonostune::domain::alarm::Recurrence::Once, 20, None).unwrap_err().to_string(), wifi);
 }
 
 #[test]
@@ -1798,7 +1829,7 @@ fn an_alarm_belongs_to_the_rooms_main_unit_even_when_the_sub_answered() {
     let sp = f.speaker();
     assert_eq!((sp.player().uuid.as_str(), sp.player().room.as_str()), ("RINCON_FAKE01400", "Fake Room"), "connect picks the visible main unit");
     let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
-    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20).unwrap();
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Daily, 20, None).unwrap();
     assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "not RINCON_SUB");
     let l = alarms::list(&sp, sp.player()).unwrap();
     assert_eq!(l.rows[0].room, None, "it is this room's alarm");
@@ -1817,7 +1848,7 @@ fn a_room_playing_in_a_group_gets_its_own_alarm_not_the_group_leaders() {
     let sp = f.speaker();
     assert_eq!(sp.player().uuid, "RINCON_FAKE01400");
     let time = sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 0 };
-    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Weekdays, 20).unwrap();
+    alarms::add(&sp, sp.player(), time, &sonostune::domain::alarm::Recurrence::Weekdays, 20, None).unwrap();
     assert_eq!(inner(&f.get("body:CreateAlarm"), "RoomUUID").as_deref(), Some("RINCON_FAKE01400"), "the alarm is for this room, the group leader is Kitchen");
     assert_eq!(inner(&f.get("body:CreateAlarm"), "IncludeLinkedZones").as_deref(), Some("0"));
 }
