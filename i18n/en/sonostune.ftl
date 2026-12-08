@@ -3293,7 +3293,7 @@ window-restore-title = Put this back?
 window-restore-yes = Put back
 window-restore-no = Cancel
 window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.
-window-restore-closing = The window is closing, so nothing was put back. Open it again and try then.
+window-restore-closing = The window is closing, so nothing was put back. Wait for the window to close, then open it again and try then.
 window-restore-working = Putting the backup back. Please wait, it takes a few seconds.
 window-restore-blocks-measuring = A restore is running, so the measurement did not start. Wait until it ends, then try again.
 # { $off } is the words the automatic profiles section shows when it is off (window-auto-not-switching).

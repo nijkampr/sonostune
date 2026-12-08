@@ -370,6 +370,15 @@ fn restore_refusal(measuring: bool, closing: bool, rules: bool) -> Option<Refusa
     }
 }
 
+/// What is shown next to a Put back that is grey: the cause, or nothing when it is not grey for a cause.
+fn restore_disabled_reason(refusal: Option<Refusal>, restoring: bool) -> Option<String> {
+    match (refusal, restoring) {
+        (Some(why), _) => Some(why.message()),
+        (None, true) => Some(msg!("window-restore-working")),
+        (None, false) => None,
+    }
+}
+
 /// Said while the window waits for the sound to come back.
 pub fn closing() -> String {
     msg!("window-closing")
@@ -2414,6 +2423,8 @@ impl Session {
 
     /// What a restore would change, and the question. Nothing is written until the answer is yes.
     fn restore_dialog(&mut self, ctx: &egui::Context, busy: bool) {
+        let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
+        let reason = restore_disabled_reason(refusal, self.restoring());
         let Some(ask) = &self.restoring else { return };
         let mut answer = None;
         egui::Window::new(msg!("window-restore-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
@@ -2430,6 +2441,11 @@ impl Session {
                     answer = Some(false);
                 }
             });
+            // the button is grey for a reason: say it, in words, under the buttons
+            if let Some(why) = &reason {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(why.as_str()).color(ACCENT)).wrap());
+            }
         });
         // checked again at the click: the rules may have started while the preview was open. The preview stays.
         let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
@@ -2872,6 +2888,17 @@ mod tests {
         assert!(still_waiting(true, true) && still_waiting(false, true));
         assert!(!still_waiting(false, false), "both done: it closes");
         assert_eq!(close_plan(false, false, true, true, false, false), Close::AskToQuit, "asked again while the sound is not back");
+    }
+
+    #[test]
+    fn a_grey_put_back_shows_its_cause_and_a_live_one_shows_nothing() {
+        assert_eq!(restore_disabled_reason(None, false), None);
+        assert_eq!(restore_disabled_reason(Some(Refusal::Rules), false), Some(Refusal::Rules.message()));
+        assert_eq!(restore_disabled_reason(Some(Refusal::Measuring), true), Some(Refusal::Measuring.message()), "a cause beats the running restore");
+        assert_eq!(restore_disabled_reason(None, true), Some(msg!("window-restore-working")), "grey because a restore runs");
+        for why in [Refusal::Measuring, Refusal::Closing, Refusal::Rules] {
+            assert!(restore_disabled_reason(Some(why), false).is_some_and(|m| !m.is_empty()));
+        }
     }
 
     #[test]
