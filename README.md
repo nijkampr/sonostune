@@ -224,6 +224,7 @@ sonostune events              print a line for each change (--initial: how thing
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
 sonostune pause --all         pause every room that plays; resume --all starts those again
+sonostune history             what played, newest first (off until you run history on; search words, export and more below)
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
 sonostune move Kitchen        what plays here goes on in Kitchen and stops here
@@ -296,7 +297,7 @@ If a note is still there, the last run ended halfway. Then:
 
 **From a script.** Measuring with no one at the keyboard needs `--yes` to say the noise is fine. Without it the command refuses and changes nothing.
 
-The first measurement asks for microphone access: click **Allow**. If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
+The first measurement asks for microphone access: click **Allow**. (On a phone, see "Measuring with the phone's microphone" below.) If you missed it, the result says the microphone heard only silence. Then allow it in **System Settings > Privacy & Security > Microphone** on a Mac, or **Settings > Privacy & security > Microphone** on Windows (allow desktop apps).
 
 The results are saved as CSV files, so you can open them in a spreadsheet. `sonostune paths` shows where. Each row is one band of pitches. `on_db` and `off_db` are the levels as measured. `room_on_db` and `room_off_db` are corrected so that a room with an even sound shows as a flat line: use those two to judge the room.
 
@@ -315,7 +316,7 @@ It prints a short sentence, like "Bass around 60 Hz is 4 dB louder, and no other
 
 ## Where your settings live
 
-One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line) and the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address).
+One folder holds everything we keep: the undo step, the short-lived notes about a run that is changing your speaker (`notes`, removed when it ends), your profiles, your measurements, saved room tunings, the room you picked and the rooms you pinned (`pinned.txt`, one name per line) and the rooms that `pause --all` paused and has not started again (`paused.txt`: the room, the time and a number for what played, never the music's address), and the history of what played if you turned it on (`history.txt`, and `history-on` is its switch).
 
 | System | Folder |
 |---|---|
@@ -491,6 +492,28 @@ sonostune announce doorbell.mp3 --volume 45   play a sound file at volume 45
 
 `--all` looks at every room, so it can't be combined with `--room`. `--json` gives `ok`, `message`, `heard`, `stopped`, `failed` and `problems` (see [For scripts](#for-scripts-and-home-automation)).
 
+### What played: a history you can search
+
+sonostune can keep a list of what each room played and when, also the songs a radio station played. It is off until you turn it on, and it stays on this computer. Nothing is sent anywhere and no account is needed.
+
+```bash
+sonostune history on                  start keeping it
+sonostune history                     the newest 20 (--limit 50, or 0 for all)
+sonostune history miles blue          only entries with every word, in any case (also: history search miles blue)
+sonostune history export plays.csv    save everything to a new file for a spreadsheet
+sonostune history record              keep what this room plays, until Ctrl-C
+sonostune history off                 stop keeping it, at once. What was kept stays
+sonostune history clear               empty it for good
+```
+
+**It only sees what plays while sonostune runs.** The window keeps it while it is open. Without the window, run `history record` in a terminal. Music that plays while neither runs is not in the list. `history record` follows one room and keeps only its own music. In a group, run it for the room that leads, or use the window, which follows the leader.
+
+A line is kept when a room starts a new song while it plays. A pause and a resume of the same song is one line. The TV and a line-in have no song, so they are not kept. Each line holds the time, the room, the title, the artist and the album. For a radio station the album holds the station's name, and the title and artist are what the station says it plays now. A station that doesn't say keeps its name alone. We never keep the address of the music, anything from the speaker's notices or anything from your account. A title that is itself an address is dropped.
+
+The list lives in `history.txt` in your settings folder (readable only by you on macOS and Linux), and `history-on` there is the switch. It holds at most about 1 MB, which is a few thousand songs. When it is full the oldest lines go first. `history off` takes effect at the next song, in the window and in `record` alike. The window has a **history** part at the bottom with the switch, a search box, the newest 30 matches and **Empty the history**. It asks once before it empties.
+
+`export` writes a CSV file with the columns `time` (UTC), `room`, `source`, `title`, `artist` and `album`, newest first. It starts with a byte order mark so a spreadsheet program reads accents right. Only you can read the file on macOS and Linux. It never replaces a file that is there, and a save that fails leaves no half file behind. A title that starts with `=`, `+`, `-` or `@` gets a quote mark in front so a spreadsheet doesn't read it as a formula.
+
 ### Live updates
 
 The window now updates at once. When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it again right away. It still checks every 10 seconds as a safety net. The first time, your Mac may ask whether sonostune may accept incoming connections. That is the speaker sending its news. Saying no is fine: the window then checks every 2 seconds like before, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
@@ -540,6 +563,16 @@ A window narrower than 600 points shows one screen at a time instead of the whol
 - Turning the phone keeps you on the screen you were on.
 - While automatic profiles are on, the room screen has a button to switch them off. The rules themselves are made on a computer for now.
 - Playing a file or a folder from this computer, the queue and the rest are not on the phone screens yet.
+
+### Measuring with the phone's microphone (Android test build)
+
+The room screen has the same measure button as on a computer. What differs:
+
+- **The microphone is asked for when you tap measure,** not before. The window first says what it is for: it listens only while a measurement runs and keeps no recording. If you say no, it says what you lose (measuring, nothing else) and asks once more if you tap again. After a second no, Android will not show the question any more, so the window shows a button to the app's page in the phone's settings. Switch the microphone on there ("While using the app").
+- **It names the microphone before any noise:** the phone's own, or a headset or USB microphone when one is plugged in. Plugging one in or out changes it, so look again before you start.
+- **Keep sonostune on the screen.** If you press Home, switch apps or the screen goes off, the noise stops and the speaker is put back, the same as the stop button. If the phone ends the app before that finishes, the next start puts the rest back.
+- **Test without a change** (next to "play the noise") plays the same noise and switches nothing. The passes should agree. The result says between which frequencies they agree well enough to trust, with this microphone and this room. A phone microphone can be less steady at the lowest bass. Nothing is saved.
+- **If the speaker can't reach the phone,** the message says so: a guest network, or a router setting called client isolation or AP isolation. Put the phone and the speaker on the same Wi-Fi network.
 
 ## A widget and a quick settings tile (Android test build)
 
@@ -779,6 +812,8 @@ out=$(sonostune announce /home/me/doorbell.mp3 --all --volume 45 --json) || echo
 
 The music, the TV and the volumes are back when the script ends. Leave out `--all` to ring only in the room you picked with `use`.
 
+`history` answers with `enabled`, `kept` (how many entries are kept), `matching` (how many match the words asked for) and `entries`, newest first, each with `at` (seconds since 1970), `time` (UTC text), `room`, `source` (`queue`, `spotify`, `radio`, `file` or `stream`), `title`, `artist` and `album` (the station's name for radio). `history on`, `off`, `clear` and `export` answer with `ok` and `message`.
+
 In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
 
 **Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it. `code` is for your script: a short word that stays the same from one version to the next, so check it instead of reading the message.
@@ -807,9 +842,9 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `check --watch`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `check --watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
-**Commands that keep running.** `watch`, `check --watch`, `events`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
+**Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
 
 ### A stream of changes
 

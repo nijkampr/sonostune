@@ -68,6 +68,7 @@ fn a_command_that_keeps_running_is_refused_as_json() {
         &["--json", "queue", "play", "2"],
         &["--json", "queue", "move", "1", "to", "2"],
         &["--json", "queue", "save", "mine"],
+        &["--json", "history", "record"],
         &["play", "song.mp3", "--json"],
     ];
     #[cfg(feature = "measure")]
@@ -173,6 +174,53 @@ fn profiles_and_automatic_rules_work_without_a_speaker() {
 
     let o = home.run(&["--json", "auto", "remove", "1"]);
     assert_eq!(one_line(&o)["ok"], true);
+}
+
+#[test]
+fn the_history_works_without_a_speaker_and_never_replaces_a_file() {
+    let home = Home::new("history");
+    let v = one_line(&home.run(&["--json", "history"]));
+    assert_eq!((v["enabled"].clone(), v["kept"].clone(), v["entries"].as_array().unwrap().len()), (false.into(), 0.into(), 0));
+    // recording needs it to be on, and says so before it looks for a speaker
+    let o = home.run(&["history", "record"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("sonostune history on"), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!home.0.join("speaker").exists());
+
+    let v = one_line(&home.run(&["--json", "history", "on"]));
+    assert_eq!(v["ok"], true);
+    assert!(home.0.join("history-on").exists());
+    std::fs::write(home.0.join("history.txt"), "1796760840\tLiving Room\tqueue\tSo What\tMiles Davis\tKind of Blue\n1796760900\tDen\tradio\tNaima\tColtrane\tRadio 2\n").unwrap();
+    let v = one_line(&home.run(&["--json", "history"]));
+    assert_eq!((v["kept"].clone(), v["matching"].clone()), (2.into(), 2.into()));
+    assert_eq!(v["entries"][0]["title"], "Naima", "newest first");
+    assert_eq!(v["entries"][0]["time"], "2026-12-08T20:15:00Z");
+    assert_eq!(v["entries"][1]["room"], "Living Room");
+    let v = one_line(&home.run(&["--json", "history", "search", "miles", "BLUE"]));
+    assert_eq!((v["matching"].clone(), v["entries"][0]["title"].clone()), (1.into(), "So What".into()));
+    let v = one_line(&home.run(&["--json", "history", "show", "--limit", "1"]));
+    assert_eq!((v["entries"].as_array().unwrap().len(), v["matching"].clone()), (1, 2.into()));
+    let text = stdout(&home.run(&["history", "radio"]));
+    assert!(text.contains("Naima by Coltrane, on Radio 2") && !text.contains("So What"), "words straight after history: {text}");
+    let text = stdout(&home.run(&["history", "search", "radio"]));
+    assert!(text.contains("Naima by Coltrane, on Radio 2") && !text.contains("So What"), "{text}");
+
+    let csv = home.0.join("out.csv");
+    let csv_arg = csv.to_str().unwrap();
+    let v = one_line(&home.run(&["--json", "history", "export", csv_arg]));
+    assert_eq!(v["ok"], true);
+    let body = std::fs::read_to_string(&csv).unwrap();
+    assert!(body.starts_with("\u{feff}time,room,source,title,artist,album\r\n2026-12-08T20:15:00Z,Den,radio,Naima,Coltrane,Radio 2\r\n"), "{body}");
+    std::fs::write(&csv, "mine").unwrap();
+    failed(&home.run(&["--json", "history", "export", csv_arg]), 1);
+    assert_eq!(std::fs::read_to_string(&csv).unwrap(), "mine", "a file that was there is kept");
+
+    one_line(&home.run(&["--json", "history", "off"]));
+    assert!(!home.0.join("history-on").exists());
+    assert!(home.0.join("history.txt").exists(), "off keeps what was kept");
+    let v = one_line(&home.run(&["--json", "history", "clear"]));
+    assert!(v["message"].as_str().unwrap().contains('2'), "{v}");
+    assert!(!home.0.join("history.txt").exists());
 }
 
 #[cfg(feature = "measure")]

@@ -457,7 +457,12 @@ fn unconfirmed_players(sp: &dyn Speaker, players: &[&Player]) -> Option<Gone> {
 #[cfg(not(feature = "measure"))]
 fn measure_back(_sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, _st: &crate::domain::State, _uri: &str, _age: u64) -> Outcome {
     // this build can't measure, so it can't know how a measurement is put back: say what the speaker had
-    let hand = msg!("recover-cannot-measure", room = room, volume = m.volume, name = m.change.setting.name(), value = m.change.shown(m.was));
+    // a test without a change switched nothing, so its setting is only a placeholder and is not named
+    let hand = if m.null {
+        msg!("recover-cannot-measure-null", room = room, volume = m.volume)
+    } else {
+        msg!("recover-cannot-measure", room = room, volume = m.volume, name = m.change.setting.name(), value = m.change.shown(m.was))
+    };
     Outcome { what: What::Measure, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: vec![hand], info: Vec::new() }
 }
 
@@ -575,11 +580,30 @@ mod tests {
     fn a_measurement_note_in_a_build_that_cannot_measure_says_what_the_speaker_had() {
         use crate::domain::note::Measure;
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
         store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
         let Recovery::Pending(said) = recover_locked(&sp, &store) else { panic!("should be pending") };
         assert!(said.contains("volume was 33") && said.contains("Trueplay was on"), "{said}");
         assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn a_note_for_a_test_without_a_change_never_writes_or_names_the_placeholder() {
+        use crate::domain::note::Measure;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // the room was tuned after the killed run began: the placeholder (Trueplay on) is not what it had
+        let m = Measure { volume: 33, set_volume: 20, change: crate::domain::Change::trueplay(), was: Value::On(true), null: true, media: None, fallback: String::new(), ours: None, group: None };
+        store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Measure(Box::new(m)) }).unwrap();
+        // the run was killed with the noise volume still on: that does go back
+        sp.edit(|s| s.volume = 20);
+        let said = match recover_locked(&sp, &store) {
+            Recovery::Pending(s) | Recovery::Done(Some(s)) => s,
+            other => panic!("recovery did nothing: {other:?}"),
+        };
+        // only a build that can measure knows how to put it back
+        assert_eq!(sp.state().volume, if cfg!(feature = "measure") { 33 } else { 20 }, "{said}");
+        assert!(sp.values_written(Setting::Trueplay).is_empty(), "the placeholder was written: {:?}", sp.writes());
+        assert!(!said.contains("Trueplay"), "{said}");
     }
 
     fn aged(n: Note, secs_ago: u64) -> Note {

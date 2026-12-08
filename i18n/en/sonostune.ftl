@@ -78,6 +78,9 @@ recover-group-silent = { $room } was not put back in its group, because nothing 
 # { $volume } is a number. { $name } is the name of the setting the measurement switched and { $value } what it was.
 recover-cannot-measure = This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume } and { $name } was { $value }. Set them in the Sonos app.
 
+# { $volume } is a number. A test without a change, so no setting was switched.
+recover-cannot-measure-null = This version of sonostune can't measure, so it can't put { $room } back by itself. Before the measurement the volume was { $volume }. Set it in the Sonos app.
+
 recover-forget-busy = A measurement or automatic profiles is running for { $room }, and it uses the note. Stop that first, then try again.
 recover-forget-none = There is no note for { $room }. Nothing to forget.
 recover-forget-done = Removed the note for { $room }.
@@ -490,6 +493,11 @@ window-measure-group-ask = { $room } is grouped with { $others }, and the noise 
 window-measure-ungroup-box = yes, take it out of the group and put it back after
 window-measure-force-box = measure anyway
 window-measure-play = play the noise
+window-measure-null = test without a change
+window-measure-null-tip = Plays the same noise but changes nothing. It shows from which frequency up a measurement here can be trusted. Nothing is saved.
+# { $name } is what the microphone is called.
+window-measure-mic = Microphone: { $name }. Putting in or taking out a headset changes it.
+window-measure-explain-phone = First { $quiet } seconds of listening to the quiet room, then about { $noise } seconds of pink noise (a steady hiss) at volume { $volume }. Hold the phone where you sit and keep sonostune on the screen: if you leave it, the noise stops and your speaker is put back. The setting you picked is switched underneath; the volume, that setting and what was playing go back afterwards.
 window-compare-title = compare newest with
 window-compare-none = none
 window-compare-room-only = the room itself (Trueplay off)
@@ -1418,7 +1426,12 @@ measure-done-group = The measurement is done, but the group is not back. { $fixe
 # { $why } is a whole sentence saying what went wrong with the measurement.
 measure-also-speaker = { $why } Also, the speaker is not back the way it was. { $fixes }
 measure-only-group = { $why } { $fixes }
-measure-no-start = The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.
+measure-no-start = The speaker never started playing the test noise. Check that it is on and on the same network as this device, that your firewall lets sonostune share files, then try again.
+measure-cant-reach = The speaker never asked for the test noise, so it can't reach this device. This often happens on a guest network, or when the router keeps devices apart from each other (look for "client isolation" or "AP isolation" in its settings). Join the same Wi-Fi network as the speaker, switch that setting off if there is one, then try again.
+measure-shown-same = as it is
+# { $from } and { $to } are numbers of hertz: the ends of the trusted stretch. { $db } is the largest difference between repeats over it, in decibels.
+measure-null-trusted = Nothing was changed, and the passes repeated steadily from { $from } Hz to { $to } Hz, within { $db } dB. In a real measurement, a change of more than that between those two frequencies can be trusted. Outside them, this microphone and this room are too noisy to tell. Your device may also smooth some changes out before sonostune hears them, so a small change can go unseen.
+measure-null-none = The passes did not agree well enough anywhere to trust a result. Put the microphone where you sit, make the room quieter, and try again.
 
 ## Adapters: files, network, microphone, speaker, music servers and web
 
@@ -2964,6 +2977,9 @@ demo-measure-working = Making up a measurement. Nothing plays and nothing listen
 # Said when the demo's made-up measurement is stopped.
 demo-measure-stopped = Stopped. Nothing was played. Press the button again to see the made-up result.
 
+# Said in the demo when a test without a change is asked for: the demo plays and listens to nothing.
+demo-no-null-test = The demo plays no noise and has no microphone, so a test without a change has nothing to show. Use it on your own speaker.
+
 # Shown at the top of every screen of the demo window.
 window-demo-banner = DEMO: a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
 # Said on the "no speaker found" screen, above the button that starts the demo.
@@ -3273,6 +3289,88 @@ announce-some-failed = Not everything went as planned. Read the lines above, the
 
 # { $var } is the name of an environment variable. Keep it exactly as it is.
 net-guard = The network is switched off because { $var } is set, so nothing was sent to any speaker. Remove it to use sonostune normally.
+
+## History of what played (src/domain/history.rs, src/app/history.rs)
+
+# What was played. { $shape } is a key the program picks: keep the keys. { $title }, { $artist } and { $album } come from the music. For radio, { $album } is the station's name.
+history-what = { $shape ->
+    [by-album] { $title } by { $artist }, from { $album }
+    [by] { $title } by { $artist }
+    [radio-song] { $title } by { $artist }, on { $album }
+    [radio-title] { $title }, on { $album }
+    [radio-station] { $title } (radio)
+   *[plain] { $title }
+  }
+# One line of the history. { $time } is a date and a time like 2026-12-08 21:14, { $room } a room name, { $what } what was played.
+history-line = { $time } { $room }: { $what }
+# { $command } is a command to type.
+history-now-on = The history is on. sonostune keeps what plays, with the room and the time, on this computer only. It only sees what plays while sonostune is running: keep the window open, or run { $command }.
+# { $command } is a command to type.
+history-now-off = The history is off. Nothing new is kept. What was kept stays until you empty it with { $command }.
+# { $count } is a number.
+history-cleared = { $count ->
+    [one] The history is empty now. One entry was removed.
+   *[other] The history is empty now. { $count } entries were removed.
+  }
+# { $query } is the words the person looked for.
+history-no-match = Nothing in the history matches "{ $query }". Try fewer words, or leave the words out to see everything.
+# { $command } is a command to type.
+history-empty-on = Nothing has been kept yet. The history only sees what plays while sonostune is running: keep the window open, or run { $command }.
+# { $command } is a command to type.
+history-empty-off = The history is off, so nothing has been kept. Turn it on with { $command }.
+# { $shown } and { $total } are numbers. { $flag } is an option to type.
+history-more = Showing the newest { $shown } of { $total }. Add { $flag } with a bigger number to see more, or 0 to see all.
+# { $command } is a command to type.
+history-export-nothing = There is nothing to export yet, because the history is empty. Turn it on with { $command }, let some music play, then try again.
+# { $count } is a number. { $file } is a path.
+history-exported = { $count ->
+    [one] Saved one entry to { $file }. A spreadsheet program can open it.
+   *[other] Saved { $count } entries to { $file }. A spreadsheet program can open it.
+  }
+# { $file } is a path.
+history-export-exists = { $file } is already there, so nothing was saved. Pick another file name, or move that file first.
+# { $file } is a path. { $why } is the reason from the computer.
+history-export-cant = can't save { $file } ({ $why }). Pick a folder you can write to, then try again.
+# { $file } is a path. { $why } is a short reason, for example "it is too big". { $command } is a command to type.
+store-history-cant-read = can't read { $file } ({ $why }). Run { $command } to empty the history and start again, or delete that file.
+# { $command } is a command to type.
+cli-history-record-off = The history is off, so nothing would be kept. Turn it on with { $command }, then run this again.
+# { $room } is a room name.
+cli-history-recording = Keeping what plays in { $room }. Press Ctrl-C to stop.
+
+window-history = history
+window-history-reading = reading the history
+window-history-on = Keep a history of what plays
+window-history-on-tip = Keeps the title, artist, album, room and time of each song, on this computer only. Nothing is sent anywhere. It only sees what plays while this window is open.
+window-history-search = Search
+window-history-search-tip = Type some words, such as a song, an artist or a room. Every word has to match.
+window-history-empty-off = The history is off. Switch it on above, and what plays from then on is kept here.
+window-history-empty-on = Nothing has been kept yet. What plays while this window is open is kept here.
+window-history-no-match = Nothing matches. Try fewer words.
+# { $shown } and { $total } are numbers.
+window-history-more = Showing the newest { $shown } of { $total }. Search to narrow it down.
+window-history-clear = Empty the history
+window-history-clear-sure = Empty it for good?
+window-history-clear-yes = Yes, empty it
+window-history-clear-no = Keep it
+
+## The phone's microphone (src/app/phone_mic.rs, #38)
+
+mic-phone-reason = To measure the room, sonostune listens to the noise with your phone's microphone. It listens only while a measurement runs, and keeps no recording.
+mic-phone-allow = allow the microphone
+mic-phone-denied = You did not allow the microphone, so sonostune can't measure the room. Everything else still works. You can allow it now.
+mic-phone-blocked = The microphone is switched off for sonostune, so it can't measure the room. Everything else still works. To switch it on: open the phone's Settings, then Apps, then sonostune, then Permissions, then Microphone, and choose "While using the app". Then come back here.
+mic-phone-open-settings = open the settings
+mic-phone-waiting = Waiting for your answer on the phone's screen.
+# { $kind } is a key the program picks: builtin, headset, usb or other. Keep the keys.
+mic-phone-kind = { $kind ->
+    [builtin] the phone's own microphone
+    [headset] the microphone of your headset
+    [usb] a USB microphone
+   *[other] a microphone
+  }
+# { $what } is the kind of microphone and { $product } the name the phone gives it.
+mic-phone-named = { $what } ({ $product })
 
 # Shown in the demo window where the favourites and the music servers would be.
 window-demo-no-music = Favourites and music servers are not in the demo. Your own speaker has them.

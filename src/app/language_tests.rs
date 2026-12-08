@@ -279,7 +279,7 @@ fn measuring_and_comparing_speak_the_language() {
         assert!(marked(&Change::parse(Setting::Light, None).unwrap_err()));
         let bar = crate::domain::State { caps: crate::domain::Capabilities { sub: false, ..Default::default() }, ..Default::default() };
         assert!(marked(&Change::levels(Setting::Sub, 0, 4).unwrap().refuse(&bar).unwrap()));
-        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), null: false, media: None, fallback: String::new(), ours: None, group: None };
         let held = crate::domain::note::Note { room: "R".into(), name: "Den".into(), since: 1, job: crate::domain::note::Job::Measure(Box::new(note)) }.held();
         assert!(marked(&held), "{held}");
         assert!(wobble_lines().iter().all(|l| marked(l)));
@@ -495,5 +495,36 @@ fn an_announcement_says_everything_in_the_language() {
             assert!(line.starts_with("xx: ") || line == "Fake Room", "not in the language: {line}");
         }
         assert!(done.text().lines().count() >= 3);
+    });
+}
+
+#[test]
+fn the_history_says_everything_in_the_language() {
+    use crate::app::history::{clear, export_text, find, switch, Recorder};
+    use crate::domain::history::Heard;
+    use crate::domain::Source;
+    in_language("xx", || {
+        let store = MemStore::default();
+        for on in [true, false, true] {
+            assert!(marked(&switch(&store, on).unwrap()));
+        }
+        let none = find(&store, "", 10).unwrap();
+        assert!(marked(&none.nothing("")));
+        assert!(marked(&export_text(&store).unwrap_err().to_string()));
+        let mut recorder = Recorder::new();
+        for (i, shown) in [(1, ("Queue Song", "Band", "Album", Source::Queue)), (2, ("Radio 2", "Miles - So What", "", Source::Radio)), (3, ("Radio 2", "", "", Source::Radio)), (4, ("Just Title", "", "", Source::File)), (5, ("Two", "Band", "", Source::Spotify))] {
+            let heard = Heard { source: shown.3, playing: true, title: shown.0.into(), artist: shown.1.into(), album: shown.2.into() };
+            recorder.observe(&store, "Den", &heard, i).unwrap();
+        }
+        let all = find(&store, "", 2).unwrap();
+        assert!(marked(&all.nothing("zzz")) && marked(&find(&store, "zzz", 2).unwrap().nothing("zzz")));
+        assert!(marked(&all.more().unwrap()));
+        for e in &all.entries {
+            assert!(e.text(0).contains("xx: "), "{}", e.text(0));
+        }
+        for e in find(&store, "", 0).unwrap().entries {
+            assert!(marked(&e.what()), "{}", e.what());
+        }
+        assert!(marked(&crate::app::history::exported(2, "a.csv")) && marked(&clear(&store).unwrap()));
     });
 }
