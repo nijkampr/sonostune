@@ -2620,6 +2620,38 @@ window-check-failed = xx: The check did not finish. Choose Back, then try Check 
 cli-check-tip = xx: Not sure what is wrong? Run { $command } to see what we tried. It makes a report you can copy, with no account details or full addresses in it.
 cli-check-working = xx: Looking at your speakers. This takes a few seconds.
 
+## The phone's widget and quick settings tile (android/src/bridge.rs)
+
+# Said when the widget or the tile is used before a room was ever picked in the app.
+widget-no-speaker = xx: No room picked yet. Open sonostune once and pick a room, then try again.
+
+# The widget sent a command this version doesn't know. A bug, so the advice is to update.
+widget-unknown-command = xx: The widget asked for something sonostune doesn't know. Update sonostune and try again.
+
+# { $name } is the name of a setting, for example "volume".
+control-cant-toggle = xx: { $name } has no on and off switch to flip.
+
+# { $room } is the name of the room the app kept as the last one used.
+widget-room-changed = xx: The speaker that answers where { $room } used to be is another room now. Open sonostune and pick your room again.
+
+# Said when the widget or the tile pressed Play but the room was already playing, so nothing was sent.
+widget-already-playing = xx: It is already playing, so nothing was sent.
+
+# Said when the widget or the tile pressed Pause but the room was not playing, so nothing was sent.
+widget-not-playing = xx: It is not playing, so nothing was paused.
+
+# { $limit } is the level, 1 to 100, that the person set as the most the phone's volume keys may reach.
+widget-at-limit = xx: The volume is at the limit you set for the volume keys ({ $limit }). Raise the limit or switch it off in the sonostune app to go louder.
+
+# { $name } is the name of a setting, for example "night sound". Said when a widget button would switch it on but it is on already.
+widget-already-on = xx: { $name } is already on, so nothing was changed.
+
+# { $name } is the name of a setting, for example "night sound". Said when a widget button would switch it off but it is off already.
+widget-already-off = xx: { $name } is already off, so nothing was changed.
+
+# Said when a room plays together with another, a button needs the state of the room that leads, and that room didn't answer. Nothing was sent.
+playback-leader-unreadable = xx: Couldn't read the room that leads the group, so nothing was sent. Check that it is on and on the same Wi-Fi, then try again.
+
 ## Use cases: clock rules with the app closed (src/app/clock.rs, #88)
 
 clock-nothing = xx: Nothing to do for the clock rules right now.

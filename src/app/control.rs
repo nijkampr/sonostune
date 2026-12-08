@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::coded::{Code, Coded};
 use super::ports::{Speaker, Store};
 use crate::i18n::msg;
-use crate::domain::{profile, AudioFormat, Media, Setting, Sound, Value};
+use crate::domain::{profile, AudioFormat, Media, Setting, Sound, Speech, Value};
 use crate::R;
 
 /// Keep the sound from before a change as this room's undo step. With no sound (the read failed) or no
@@ -31,6 +31,26 @@ pub fn change(sp: &dyn Speaker, store: &dyn Store, setting: Setting, value: Valu
     }
     sp.write(setting, value)?;
     Ok(setting.describe(value))
+}
+
+/// Put a switch on or off: night sound, or speech enhancement (on is the level `speech on` means, any level counts as on).
+/// For the widget's buttons, which say which way they go from what they showed: when the speaker is already that way
+/// nothing is written and the answer says so. Not undoable, and refused in plain words when the room has no TV input.
+pub fn switch(sp: &dyn Speaker, store: &dyn Store, setting: Setting, on: bool) -> R<String> {
+    let st = sp.read()?;
+    if let Some(why) = st.missing(setting) {
+        return Err(why.into());
+    }
+    let (is_on, next) = match st.value(setting) {
+        Some(Value::On(now)) => (now, Value::On(on)),
+        Some(Value::Speech(s)) => (s != Speech::Off, Value::Speech(if on { Speech::High } else { Speech::Off })),
+        _ => return Err(msg!("control-cant-toggle", name = setting.name()).into()),
+    };
+    if is_on == on {
+        let name = setting.name();
+        return Ok(if on { msg!("widget-already-on", name = name.as_str()) } else { msg!("widget-already-off", name = name.as_str()) });
+    }
+    change(sp, store, setting, next, false)
 }
 
 /// The same, from words a person typed: `sub 4`, `night on`.
@@ -145,6 +165,68 @@ mod tests {
     use crate::app::coded::code_of;
     use crate::app::fakes::{FakeSpeaker, MemStore};
     use crate::domain::{Capabilities, Speech};
+
+    #[test]
+    fn switch_sets_night_sound_and_speech_enhancement_both_ways_and_keeps_no_undo_step() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        assert!(!sp.state().night);
+        switch(&sp, &store, Setting::Night, true).unwrap();
+        assert!(sp.state().night);
+        switch(&sp, &store, Setting::Night, false).unwrap();
+        assert!(!sp.state().night);
+        assert_eq!(sp.state().speech, Speech::Off);
+        switch(&sp, &store, Setting::Speech, true).unwrap();
+        assert_eq!(sp.state().speech, Speech::High, "the level `speech on` means");
+        sp.edit(|s| s.speech = Speech::Low);
+        switch(&sp, &store, Setting::Speech, false).unwrap();
+        assert_eq!(sp.state().speech, Speech::Off);
+        assert_eq!(code_of(&*undo(&sp, &store).unwrap_err()), Code::NothingToUndo);
+    }
+
+    #[test]
+    fn a_switch_that_is_already_that_way_is_left_alone_and_says_so() {
+        // the widget drew "night sound: off" and the button says on, but someone switched it on first (and the other way round)
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| {
+            s.night = true;
+            s.speech = Speech::Low;
+        });
+        let said = switch(&sp, &store, Setting::Night, true).unwrap();
+        assert!(said.contains("already on"), "{said}");
+        // a speech level other than the one `on` writes still counts as on: it is not changed to High
+        assert!(switch(&sp, &store, Setting::Speech, true).unwrap().contains("already on"));
+        assert_eq!(sp.state().speech, Speech::Low);
+        sp.edit(|s| {
+            s.night = false;
+            s.speech = Speech::Off;
+        });
+        assert!(switch(&sp, &store, Setting::Night, false).unwrap().contains("already off"));
+        assert!(switch(&sp, &store, Setting::Speech, false).unwrap().contains("already off"));
+        assert!(sp.writes().is_empty(), "nothing was written in any of the four");
+    }
+
+    #[test]
+    fn switch_refuses_a_room_without_a_tv_input_and_a_setting_that_is_no_switch() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.caps = Capabilities { tv: false, ..s.caps });
+        let e = switch(&sp, &store, Setting::Night, true).unwrap_err().to_string();
+        assert!(!e.is_empty());
+        assert!(!sp.state().night, "nothing was written");
+        assert_eq!(sp.writes().iter().filter(|w| **w == Setting::Speech).count(), 0);
+        assert!(switch(&sp, &store, Setting::Speech, true).is_err());
+        sp.edit(|s| s.caps = Capabilities { tv: true, ..s.caps });
+        let e = switch(&sp, &store, Setting::Bass, true).unwrap_err().to_string();
+        assert!(e.contains("no on and off switch"), "{e}");
+    }
+
+    #[test]
+    fn switch_says_so_when_the_speaker_cannot_be_read() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.fail_reads(true);
+        assert!(switch(&sp, &store, Setting::Night, true).is_err());
+        sp.fail_reads(false);
+        assert!(!sp.state().night);
+    }
 
     #[test]
     fn a_change_is_undoable_and_undo_puts_everything_back() {
