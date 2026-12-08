@@ -111,7 +111,12 @@ fn known_profile(store: &dyn Store, name: &str) -> R<()> {
 /// so a tag is never written that would only say no.
 pub fn link_for_tag(store: &dyn Store, room: &str, profile: &str) -> R<String> {
     known_profile(store, profile)?;
-    Ok(link(room, profile))
+    let text = link(room, profile);
+    // a link that [parse] would turn down (a name too long, a control character) would only be a tag that says no
+    if parse(&text).is_err() {
+        return Err(Coded::boxed(Code::Failed, msg!("window-tag-name-too-long")));
+    }
+    Ok(text)
 }
 
 /// The room a tag names, by the name the app kept for it (the house the window last saw, or the one room used last). The address is
@@ -172,6 +177,8 @@ pub enum Writing {
     Off,
     /// This phone has no NFC. The window shows nothing about tags.
     Missing,
+    /// The tag already holds something that is not ours. Nothing was written.
+    Occupied,
 }
 
 impl Writing {
@@ -185,6 +192,7 @@ impl Writing {
             5 => Writing::Failed,
             6 => Writing::Off,
             7 => Writing::Missing,
+            8 => Writing::Occupied,
             _ => Writing::Idle,
         }
     }
@@ -199,6 +207,7 @@ impl Writing {
             Writing::Locked => msg!("window-tag-locked"),
             Writing::Failed => msg!("window-tag-failed"),
             Writing::Off => msg!("window-tag-off"),
+            Writing::Occupied => msg!("window-tag-occupied"),
         })
     }
 }
@@ -376,6 +385,14 @@ mod tests {
         assert_eq!(link_for_tag(&store, "Den", "film").unwrap(), "sonostune://profile?room=Den&name=film");
         assert!(link_for_tag(&store, "Den", "my tv").is_ok());
         assert!(link_for_tag(&store, "Den", "gone").is_err());
+        // a name a tag can't hold is refused with what to do
+        for (r, p) in [("r".repeat(MAX_ROOM + 1), "film".to_string()), ("a\nb".to_string(), "film".to_string()), ("r".repeat(300), "film".to_string())] {
+            let e = link_for_tag(&store, &r, &p).unwrap_err();
+            assert!(e.to_string().contains("shorter"), "{e}");
+        }
+        let long_profile = "p".repeat(MAX_PROFILE + 1);
+        store.save_profile(&long_profile, &vec![]).unwrap();
+        assert!(link_for_tag(&store, "Den", &long_profile).is_err());
         // nothing but the two names is on it: no address, no unit id
         let text = link_for_tag(&store, "Den", "film").unwrap();
         assert!(!text.contains("192.0.2") && !text.contains("RINCON"), "{text}");
@@ -391,7 +408,7 @@ mod tests {
 
     #[test]
     fn the_phones_numbers_for_writing_are_read_and_an_unknown_one_is_idle() {
-        let all = [(0, Writing::Idle), (1, Writing::Waiting), (2, Writing::Done), (3, Writing::TooSmall), (4, Writing::Locked), (5, Writing::Failed), (6, Writing::Off), (7, Writing::Missing), (99, Writing::Idle), (-1, Writing::Idle)];
+        let all = [(0, Writing::Idle), (1, Writing::Waiting), (2, Writing::Done), (3, Writing::TooSmall), (4, Writing::Locked), (5, Writing::Failed), (6, Writing::Off), (7, Writing::Missing), (8, Writing::Occupied), (99, Writing::Idle), (-1, Writing::Idle)];
         for (n, w) in all {
             assert_eq!(Writing::from_code(n), w);
         }

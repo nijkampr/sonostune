@@ -367,7 +367,8 @@ echo "PASSED: the widget's buttons and the tile worked the fake speaker"
 # shortcuts are made when the window starts and stops, so they must be listed by now. A shortcut starts ProfileActivity,
 # which is not exported: `adb root` may start it, as the launcher does for a long-press. It must apply the profile to the
 # fake (settings are written: SetEQ) and never play anything. The emulator has no NFC, so a real tag can't be tapped: a tag
-# intent made by hand has no tag riding along (as one from another app would not), so it must be refused and write nothing.
+# intent made by hand has no tag object with it, so Java drops it and nothing is written. (A forged intent that does carry a tag
+# object is stopped by the Rust checks instead: the unit tests cover those.)
 echo "profiles: the icon's shortcuts and a tag"
 adb shell dumpsys shortcut > "$OUT/shortcuts.txt" 2>&1
 for p in film music late party; do
@@ -379,7 +380,7 @@ loud() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_LOG" 2
 noise_before=$(loud)
 writes=$(eq_writes)
 adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile film || fail "the shortcut did not start"
-wait_for 60 "the shortcut applied the film profile to the fake speaker" sh -c "[ $(grep -c 'asked SetEQ' '$FAKE_LOG') -gt $writes ]"
+wait_for 60 "the shortcut applied the film profile to the fake speaker" sh -c "[ \$(grep -c 'asked SetEQ' '$FAKE_LOG') -gt $writes ]"
 # a name that is no profile changes nothing
 writes=$(eq_writes)
 adb shell am start -n "$PKG/nl.itsrene.tune.ProfileActivity" -a nl.itsrene.tune.APPLY_PROFILE --es profile nonesuch || fail "the shortcut did not start"
@@ -388,7 +389,7 @@ sleep 8
 echo "ok: a shortcut for a missing profile wrote nothing"
 # an intent that only looks like a tag
 adb logcat -c
-adb shell am start -n "$PKG/nl.itsrene.tune.TagActivity" -a android.nfc.action.NDEF_DISCOVERED -d "sonostune://profile?room=Fake%20Room&name=film" || fail "the tag entry did not start"
+adb shell "am start -n $PKG/nl.itsrene.tune.TagActivity -a android.nfc.action.NDEF_DISCOVERED -d 'sonostune://profile?room=Fake%20Room&name=film'" || fail "the tag entry did not start"
 wait_for 30 "the tag entry refused an intent with no tag" sh -c "adb logcat -d -s sonostune | grep -q 'a tag was ignored'"
 sleep 5
 [ "$(eq_writes)" -eq "$writes" ] || fail "a forged tag wrote to the fake speaker"

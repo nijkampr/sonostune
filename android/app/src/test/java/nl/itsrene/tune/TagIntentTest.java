@@ -1,7 +1,9 @@
 package nl.itsrene.tune;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -34,6 +36,16 @@ public class TagIntentTest {
         for (String bad : new String[] {"", "sonostune://other?room=Den&name=film", "sonostune://profile", "http://profile?room=Den&name=film", "xsonostune://profile?room=Den"}) {
             assertNull(bad, TagIntent.link(TagIntent.ACTION, true, Collections.singletonList(bad)));
         }
+    }
+
+    @Test
+    public void onlyABlankTagOrOneOfOursIsWrittenOver() {
+        assertTrue(TagIntent.overwritable(true, null));
+        assertTrue(TagIntent.overwritable(false, LINK));
+        assertTrue(TagIntent.overwritable(false, "SONOSTUNE://Profile?room=Den&name=film"));
+        assertFalse(TagIntent.overwritable(false, null));
+        assertFalse(TagIntent.overwritable(false, "https://example.com/"));
+        assertFalse(TagIntent.overwritable(false, "sonostune://other?x=1"));
     }
 
     @Test

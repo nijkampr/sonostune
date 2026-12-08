@@ -82,8 +82,9 @@
             android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- A tapped tag with a profile on it (#145). The system starts this, so it has to be exported, which means another app could start it with an intent made
-             to look like a tag. TagIntent lets through only the system's tag dispatch with a link of ours first, and the Rust side checks the link, that the profile exists and
-             that the room is one the app knows (never an address from the tag). The worst a forged tag can do is apply a profile the person made to a room of theirs. -->
+             to look like a tag. TagIntent only drops intents that are plainly not a tag: it can't prove one was tapped, and an app that handled a real tag can attach it to a forged intent.
+             The protection is the strict parse of the link in Rust, the profile existing, and the room being one the app already knows (never an address from the tag).
+             The worst a forged tag can do is apply a profile the person made to a room of theirs. -->
         <activity
             android:name=".TagActivity"
             android:exported="true"

@@ -227,8 +227,9 @@ public class MainActivity extends GameActivity {
     @Override
     protected void onStop() {
         Log.i("sonostune", "the window stopped: " + Bridge.windowStopped());
-        // profiles saved or imported while the window was open are on the icon's menu from now on (#145)
-        Shortcuts.publishAsync(this);
+        // profiles saved or imported while the window was open are on the icon's menu from now on (#145). Not on a worker thread: the
+        // window's process ends (_exit) soon after the window is destroyed and would cut it short. It reads files and makes one call to the system.
+        Shortcuts.publish(this);
         super.onStop();
     }
 

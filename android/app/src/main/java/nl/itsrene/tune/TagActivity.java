@@ -16,7 +16,7 @@ import java.util.List;
 
 /**
  * A tag with a profile on it was tapped (#145). The system starts this activity, so it must be exported, which means any app can start
- * it too: {@link TagIntent} lets through only the system's tag dispatch with a link of ours first on it, and the Rust side checks the
+ * it too: {@link TagIntent} only drops intents that are plainly not a tag (it can't prove one was tapped), and the Rust side checks the
  * link again, that the profile exists and that the room is one the app knows. It has no window and no Rust of its own: it hands the
  * link to {@link ProfileService}, in the player's process, so it works with the app closed. Nothing is logged but that a tag was read.
  */

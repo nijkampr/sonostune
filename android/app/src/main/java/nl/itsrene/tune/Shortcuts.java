@@ -69,8 +69,8 @@ final class Shortcuts {
                     .build());
             }
             manager.setDynamicShortcuts(shortcuts);
-        } catch (RuntimeException e) {
-            // no shortcuts is a small loss: the app works as before. Rate limits and a launcher that is not ready end up here too.
+        } catch (Throwable e) {
+            // (an UnsatisfiedLinkError too) no shortcuts is a small loss: the app works as before. Rate limits and a launcher that is not ready end up here too.
             Log.w("sonostune", "the shortcuts could not be made: " + e.getClass().getSimpleName());
         }
     }

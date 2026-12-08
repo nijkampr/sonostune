@@ -2318,8 +2318,11 @@ impl Session {
             let room = self.sp.player().room.clone();
             match crate::app::tag::link_for_tag(&*store(), &room, &name) {
                 Ok(link) => {
+                    // the old answer goes first, so a "done" from the last write is never shown for this one
+                    self.tag_for = None;
                     phone.write(&link);
                     self.tag_for = Some((room, name));
+                    ui.ctx().request_repaint();
                 }
                 Err(e) => self.status = Some(Status::action(Err(e.to_string()))),
             }

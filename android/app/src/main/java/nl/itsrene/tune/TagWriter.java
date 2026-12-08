@@ -29,6 +29,7 @@ final class TagWriter {
     static final int FAILED = 5;
     static final int OFF = 6;
     static final int MISSING = 7;
+    static final int OCCUPIED = 8;
 
     private static volatile int state = IDLE;
 
@@ -55,12 +56,14 @@ final class TagWriter {
         if (a == null || link == null) {
             return;
         }
+        // at once, not on the main thread's turn: the window must never draw the answer of the last write for this one
+        state = WAITING;
         a.runOnUiThread(() -> {
             NfcAdapter nfc = adapter(a);
             if (nfc == null || !nfc.isEnabled()) {
+                state = IDLE;
                 return;
             }
-            state = WAITING;
             try {
                 nfc.enableReaderMode(a, tag -> onTag(a, nfc, tag, link),
                     NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B | NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V | NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS, null);
@@ -117,6 +120,9 @@ final class TagWriter {
                 ndef.connect();
                 if (!ndef.isWritable()) {
                     result = LOCKED;
+                } else if (!overwritable(ndef.getNdefMessage())) {
+                    // someone else's data: never written over
+                    result = OCCUPIED;
                 } else if (ndef.getMaxSize() < message.toByteArray().length) {
                     result = TOO_SMALL;
                 } else {
@@ -143,6 +149,17 @@ final class TagWriter {
         }
         state = result;
         stopReading(a);
+    }
+
+    /** A blank tag, or one that holds a link of ours, may be written. Anything else is somebody's data. */
+    private static boolean overwritable(NdefMessage existing) {
+        NdefRecord[] records = existing == null ? null : existing.getRecords();
+        boolean blank = records == null || records.length == 0 || (records.length == 1 && records[0].getTnf() == NdefRecord.TNF_EMPTY);
+        if (blank) {
+            return true;
+        }
+        android.net.Uri uri = records[0].toUri();
+        return TagIntent.overwritable(false, uri == null ? null : uri.toString());
     }
 
     private static void close(Ndef ndef, NdefFormatable formatable) {

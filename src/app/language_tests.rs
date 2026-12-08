@@ -785,9 +785,10 @@ fn a_tag_and_an_app_icon_shortcut_say_everything_in_the_language() {
         assert!(marked(&apply_tag(&store, &net, &open, &link("Garage", "film")).unwrap_err().to_string()));
         assert!(marked(&apply_tag(&store, &FakeNet::new(vec![]), &open, &link("Den", "film")).unwrap_err().to_string()));
         assert!(marked(&apply_shortcut(&MemStore::default(), &net, &open, "film").unwrap_err().to_string()));
+        assert!(marked(&crate::app::tag::link_for_tag(&store, &"r".repeat(70), "film").unwrap_err().to_string()));
         // a profile applied through a tag says so in the language
         assert!(marked(&apply_tag(&store, &net, &open, &link("Den", "film")).unwrap()));
-        for w in [Writing::Waiting, Writing::Done, Writing::TooSmall, Writing::Locked, Writing::Failed, Writing::Off] {
+        for w in [Writing::Waiting, Writing::Done, Writing::TooSmall, Writing::Locked, Writing::Failed, Writing::Off, Writing::Occupied] {
             assert!(marked(&w.text("Den", "film").unwrap()), "{w:?}");
         }
     });

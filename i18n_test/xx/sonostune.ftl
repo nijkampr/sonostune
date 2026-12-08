@@ -3847,3 +3847,8 @@ window-tag-locked = xx: That tag is locked, so nothing was written. Use a blank 
 window-tag-failed = xx: The tag could not be written. Hold your phone still against it and try again.
 window-tag-off = xx: NFC is switched off. Turn it on in your phone's settings, then try again.
 window-tag-cancel = xx: Cancel
+
+# Said when the room's name or the profile's name is too long to put on a tag.
+window-tag-name-too-long = xx: That room or profile name is too long for a tag. Use a shorter name, then try again.
+# Said when the tag already holds something that is not from sonostune. Nothing was written.
+window-tag-occupied = xx: That tag already holds something else, so nothing was written. Use a blank tag, or one you wrote with sonostune.
