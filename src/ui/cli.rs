@@ -32,6 +32,7 @@ use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::{is_audio, Listing};
 use crate::app::playback::{self, Action};
 use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
+use crate::app::events::{self, Change};
 use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
 use crate::app::sleep;
 use crate::app::web;
@@ -107,6 +108,9 @@ enum Cmd {
         #[arg(short, long, default_value_t = 2)]
         interval: u64,
     },
+
+    /// Print one line for each change on the speaker: volume, mute, play state, track, source, group and TV audio format. With --json, one line of JSON each, for scripts. Ctrl-C stops it
+    Events,
 
     /// Volume, 0 to 100 (no number: show it). In a group of rooms it sets the whole group and keeps the balance
     #[command(alias = "vol")]
@@ -473,13 +477,16 @@ pub fn main() {
         Err(e) => e.exit(),
     };
     let room = cli.room.clone();
-    if cli.json {
+    // `events` keeps running and prints a line per change, so it takes --json itself
+    if cli.json && !matches!(cli.command, Some(Cmd::Events)) {
         return main_json(cli.command, room.as_deref());
     }
     match cli.command {
         None | Some(Cmd::Window) => open_window(room),
         Some(cmd) => {
-            if let Err(e) = run(cmd, room.as_deref()) {
+            if cli.json {
+                events_json(room.as_deref());
+            } else if let Err(e) = run(cmd, room.as_deref()) {
                 eprintln!("{}", failure_lines(&*e));
                 std::process::exit(1);
             }
@@ -656,6 +663,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 println!("  {}", msg!("cli-watch-line", time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), format = f.name()));
             })?;
         }
+
+        Cmd::Events => events_cmd(room, false)?,
 
         Cmd::Volume { value, room_only, level_all } => volume_cmd(room, &store, value, volume_way(room_only, level_all))?,
         Cmd::Bass { value } => setting(room, &store, Setting::Bass, value)?,
@@ -908,9 +917,8 @@ fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     }
 }
 
-/// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
-fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
-    // a bug must not leave a script with a Rust backtrace: it gets the error object like any other failure
+/// A bug must not leave a script with a Rust backtrace: it gets the error object like any other failure.
+fn json_panic_hook() {
     std::panic::set_hook(Box::new(|_| {
         say_line(&json::error(
             Code::Bug,
@@ -919,6 +927,20 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
         ));
         std::process::exit(1);
     }));
+}
+
+/// `events --json`: a line of JSON for each change; a failure is the error object, as for every other command.
+fn events_json(room: Option<&str>) {
+    json_panic_hook();
+    if let Err(e) = events_cmd(room, true) {
+        say_line(&json::error_from(code_of(&*e), &e.to_string()));
+        std::process::exit(1);
+    }
+}
+
+/// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
+fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
+    json_panic_hook();
     let out = match cmd {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
@@ -1076,7 +1098,7 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Playlists => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
-        Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Events | Cmd::Watch { .. } | Cmd::Paths | Cmd::Play { .. } | Cmd::Serve { .. } | Cmd::Say { .. } | Cmd::Tuning { .. } | Cmd::Recover { .. } | Cmd::Window => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]
         Cmd::Measure { .. } => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "spectrum")]
@@ -1573,6 +1595,66 @@ fn stop_signal(stop: &AtomicBool, presses: &std::sync::atomic::AtomicU8) -> Sign
         1 => Signal::Waiting,
         _ => Signal::Quit,
     }
+}
+
+/// What an `events` change says, for a person.
+fn change_text(c: &Change) -> String {
+    match c {
+        Change::Volume(v) => msg!("cli-events-volume", value = v.to_string()),
+        Change::Muted(true) => msg!("cli-events-muted"),
+        Change::Muted(false) => msg!("cli-events-unmuted"),
+        Change::State(p) => msg!("cli-events-state", state = p.word()),
+        Change::Track { title, artist, .. } => {
+            let track = [title.as_str(), artist.as_str()].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" - ");
+            if track.is_empty() { msg!("cli-events-track-none") } else { msg!("cli-events-track", track = track) }
+        }
+        Change::Source(s) => msg!("cli-events-source", source = s.word()),
+        Change::Group(rooms) if rooms.is_empty() => msg!("cli-events-group-none"),
+        Change::Group(rooms) => msg!("cli-events-group", rooms = rooms.join(", ")),
+        Change::Format(f) => msg!("cli-events-format", format = f.name()),
+    }
+}
+
+/// `events`: say each change until Ctrl-C. Reads only; nothing on the speaker changes. In JSON mode stdout holds
+/// nothing but the JSON lines (the note about live updates goes to stderr).
+fn events_cmd(room: Option<&str>, json: bool) -> R<()> {
+    let sp = speaker(room)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP (the terminal closed): the speaker is told we are done before it ends
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping | Signal::Waiting => eprintln!("\n{}", msg!("cli-events-stopping")),
+        Signal::Quit => {
+            eprintln!("\n{}", msg!("cli-events-quitting"));
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("cli-auto-no-ctrlc", why = e.to_string()).into());
+    }
+    let name = sp.player().room.clone();
+    if !json {
+        println!("{}", msg!("cli-events-start", room = clean_text(&name)));
+    }
+    let t0 = Instant::now();
+    let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
+    events::run(
+        &sp,
+        &mut watcher,
+        &stop,
+        Duration::from_millis(250),
+        Duration::from_secs(2),
+        &mut |c| {
+            if json {
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                say_line(&json::event(&name, at, &c));
+            } else {
+                let s = t0.elapsed().as_secs();
+                say_line(&format!("  {}", msg!("cli-events-line", time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), what = change_text(&c))));
+            }
+        },
+        &mut |note| eprintln!("{note}"),
+    )
 }
 
 /// `auto`: follow the rules in the foreground until Ctrl-C.
@@ -2243,7 +2325,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
+            &["tv"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
@@ -2268,6 +2350,25 @@ mod tests {
             assert_eq!(not_for_json(&parse(args)), Some(*name), "{args:?} should be refused");
             assert!(json::REFUSED.contains(name), "{name} is refused but not in json::REFUSED, so the README list would miss it");
         }
+    }
+
+    #[test]
+    fn events_say_each_change_in_the_language() {
+        use crate::domain::{AudioFormat, Play, Source};
+        crate::i18n::tests::in_language("xx", || {
+            let all = [
+                Change::Volume(3), Change::Muted(true), Change::Muted(false), Change::State(Play::Paused), Change::State(Play::Busy),
+                Change::Track { title: "T".into(), artist: "A".into(), album: "".into() }, Change::Track { title: "".into(), artist: "".into(), album: "".into() },
+                Change::Source(Source::Radio), Change::Group(vec!["Den".into(), "Hall".into()]), Change::Group(vec![]), Change::Format(AudioFormat(59)),
+            ];
+            for c in &all {
+                let said = change_text(c);
+                assert!(said.starts_with("xx: "), "{c:?}: {said}");
+            }
+            assert_eq!(change_text(&all[5]), "xx: track: T - A");
+            assert!(change_text(&all[8]).ends_with("Den, Hall"));
+        });
+        assert_eq!(change_text(&Change::Muted(true)), "muted");
     }
 
     /// The list the refusal and the README both come from: every name in it is one the command line can give,

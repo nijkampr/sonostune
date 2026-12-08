@@ -182,6 +182,7 @@ sonostune profiles            list them
 sonostune undo                put back the sound from before the last change
 
 sonostune watch               print each change of the TV audio format
+sonostune events              print a line for each change: volume, mute, play state, track, source, group, TV format
 sonostune now                what's playing: track, source, time, album art address
 sonostune pause               also resume, next, previous and seek 1:23
 sonostune group Kitchen       this room plays together with Kitchen
@@ -630,9 +631,35 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same.
+`--json` works with the commands that answer once. It refuses `play`, `watch`, `say`, `serve`, `paths`, `recover`, `tuning`, `measure`, `spectrum`, `auto`, `window`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions or change what plays. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
-**Commands that keep running.** `watch`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
+**Commands that keep running.** `watch`, `events`, `serve`, `auto` on its own, the window, and `play` with a file, a folder, a playlist file or `--queue` / `--add` stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once. In a script, start the ones that keep running in the background.
+
+### A stream of changes
+
+`sonostune events` stays running and prints one line for each change on the speaker, until you press Ctrl-C. With `--json` each line is one JSON object, for a status bar or home automation:
+
+```
+$ sonostune --room Living --json events
+{"version":1,"event":"volume","volume":34,"room":"Living","at":1796718000}
+{"version":1,"event":"track","title":"Song","artist":"Band","album":null,"room":"Living","at":1796718012}
+```
+
+Without `--json` you get one short sentence per change, with how long it has been since you started. It prints nothing for what is true when it starts: ask `status` or `now` for that. It only reads. Nothing on the speaker changes, and it opens no port beyond the one [live updates](#live-updates) already use. When the speaker's notices can't reach this computer it checks every 2 seconds instead and says so on stderr, so the lines still come, a little later. Ctrl-C tells the speaker we are done and ends it. If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
+
+The speaker's notices are only used as a nudge to read again. Their text is never printed or kept, so what an account or a service puts in a notice can't reach your script. Every line has `event`, `room`, `at` (whole seconds since 1 January 1970, UTC) and `version`. The rest depends on `event`:
+
+| `event` | When | Other fields |
+| --- | --- | --- |
+| `volume` | The volume of this room changed | `volume`, 0 to 100 |
+| `mute` | Muted or unmuted | `muted`, true or false |
+| `play_state` | Play, pause or stop | `state`: `playing`, `paused`, `stopped` or `starting` |
+| `track` | The title, artist or album changed | `title`, `artist`, `album`, each null when the source doesn't say |
+| `source` | What the room plays from changed | `source`: `tv`, `line_in`, `queue`, `spotify`, `radio`, `file`, `stream`, `other_room` or `nothing` |
+| `group` | The room joined or left a group, or the group changed | `with`: the names of the other rooms, sorted, empty when it plays alone |
+| `format` | The TV audio format changed (only a speaker with a TV input) | `code`, `name`, `family` (`atmos`, `dolby`, `pcm`, `silent` or `other`) |
+
+One reading can give several lines, always in this order: `group`, `source`, `play_state`, `track`, `volume`, `mute`, `format`. The address of what plays is left out on purpose, because a stream address can carry an account key. The volume is this room's own, not the group's.
 
 **Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
 
@@ -720,6 +747,7 @@ $ sonostune --json compare
 - **Alarms.** List, add, turn on or off and remove the speaker's alarms, from the command line and the window ([#44](https://github.com/nijkampr/sonostune/issues/44)). New alarms play the Sonos chime; choosing music stays in the Sonos app.
 - **Save the room tuning.** `tuning save` keeps a read-only copy of what the speaker reports, and `tuning show` reads it back ([#52](https://github.com/nijkampr/sonostune/issues/52)). Sending a copy back is not built into the commands yet.
 - **Web radio and audio links.** `play` takes an `http://` or `https://` link to a radio stream, a playlist (`.m3u`, `.m3u8`, `.pls`) or an audio file, in the command line and the window ([#48](https://github.com/nijkampr/sonostune/issues/48)).
+- **A stream of changes for scripts.** `sonostune events --json` prints a line for each change of volume, mute, play state, track, source, group and TV audio format, from the same live updates the window uses ([#143](https://github.com/nijkampr/sonostune/issues/143)). See [A stream of changes](#a-stream-of-changes).
 - **Output for scripts.** `--json` on the commands that show or change something once, with documented field names and errors in JSON too ([#47](https://github.com/nijkampr/sonostune/issues/47)). See [For scripts and home automation](#for-scripts-and-home-automation).
 - **Music from a NAS or media server.** Browse a music server on your network and put an album or a song on the speaker, from the command line and the window, with nothing to sign in to ([#46](https://github.com/nijkampr/sonostune/issues/46)).
 - **Pin rooms.** `sonostune pin Kitchen` puts a room at the top of the list, in the order you pinned them; the rest follow from A to Z. `unpin` takes it off. The window's room picker has a **pin** button next to each room, and `--json rooms` has a `pinned` field ([#49](https://github.com/nijkampr/sonostune/issues/49)). A pinned room that is switched off stays pinned and shows up again when it is back.

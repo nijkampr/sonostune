@@ -9,6 +9,7 @@ pub mod coded;
 pub mod connect;
 pub mod control;
 pub mod fast_volume;
+pub mod events;
 pub mod favourite;
 pub mod favourites;
 pub mod find;

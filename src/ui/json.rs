@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::app::alarms::Listing;
 use crate::app::coded::Code;
+use crate::app::events::Change;
 use crate::app::library::View;
 use crate::domain::musicserver::{Node, Server};
 use crate::app::queue_edit::Snapshot;
@@ -337,6 +338,16 @@ struct Status {
     now_playing: Option<String>,
 }
 
+fn family_word(f: Family) -> &'static str {
+    match f {
+        Family::Atmos => "atmos",
+        Family::Dolby => "dolby",
+        Family::Pcm => "pcm",
+        Family::Silent => "silent",
+        Family::Other => "other",
+    }
+}
+
 /// `status`: the sound settings. What this speaker doesn't have is null.
 pub fn status(p: &Player, st: &State) -> String {
     let Capabilities { sub, surrounds, height, tv, .. } = st.caps;
@@ -365,17 +376,7 @@ pub fn status(p: &Player, st: &State) -> String {
             Trueplay::Off => "off",
             Trueplay::NotTuned => "not_tuned",
         },
-        tv_input: tv.then(|| TvInput {
-            code: st.format.code(),
-            name: st.format.name(),
-            family: match st.format.family() {
-                Family::Atmos => "atmos",
-                Family::Dolby => "dolby",
-                Family::Pcm => "pcm",
-                Family::Silent => "silent",
-                Family::Other => "other",
-            },
-        }),
+        tv_input: tv.then(|| TvInput { code: st.format.code(), name: st.format.name(), family: family_word(st.format.family()) }),
         transport: (!st.transport.is_empty()).then(|| Play::from_transport(&st.transport).word()),
         now_playing: some(&st.now),
     })
@@ -493,6 +494,44 @@ pub fn now(p: &Player, n: &NowPlaying) -> String {
         controls: Buttons { pause: n.controls.pause, next: n.controls.next, previous: n.controls.previous, seek: n.controls.seek },
         art: n.art.as_deref().and_then(some),
     })
+}
+
+// ------------------------------------------------------------------ events
+
+/// What changed. `event` names the kind; the other fields are that kind's own.
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum What {
+    Volume { volume: i64 },
+    Mute { muted: bool },
+    PlayState { state: &'static str },
+    Track { title: Option<String>, artist: Option<String>, album: Option<String> },
+    Source { source: &'static str },
+    Group { with: Vec<String> },
+    Format { code: i64, name: String, family: &'static str },
+}
+
+#[derive(Serialize)]
+struct Event {
+    #[serde(flatten)]
+    what: What,
+    room: String,
+    /// When we saw it, in seconds since 1 January 1970 (UTC).
+    at: u64,
+}
+
+/// `events`: one line for one change. Only the fields named here: nothing from the speaker's notices.
+pub fn event(room: &str, at: u64, change: &Change) -> String {
+    let what = match change {
+        Change::Volume(v) => What::Volume { volume: *v },
+        Change::Muted(m) => What::Mute { muted: *m },
+        Change::State(p) => What::PlayState { state: p.word() },
+        Change::Track { title, artist, album } => What::Track { title: some(title), artist: some(artist), album: some(album) },
+        Change::Source(s) => What::Source { source: source_name(s) },
+        Change::Group(rooms) => What::Group { with: rooms.iter().map(|r| text(r)).collect() },
+        Change::Format(f) => What::Format { code: f.code(), name: f.name(), family: family_word(f.family()) },
+    };
+    line(Event { what, room: text(room), at })
 }
 
 // ------------------------------------------------------------------ lists
@@ -862,6 +901,53 @@ mod tests {
     use crate::app::{alarms, auto, connect, control, favourites, grouping, playback, sleep};
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
     use crate::domain::library::Kind;
+
+    /// Every kind of change, the line it gives, and the fields the README documents for it: no more, no less.
+    #[test]
+    fn each_kind_of_change_gives_one_line_with_the_documented_fields() {
+        use crate::app::events::Change;
+        use crate::domain::AudioFormat;
+        let readme = include_str!("../../README.md");
+        let all: Vec<(Change, &str, &[&str])> = vec![
+            (Change::Volume(34), "volume", &["volume"]),
+            (Change::Muted(true), "mute", &["muted"]),
+            (Change::State(Play::Paused), "play_state", &["state"]),
+            (Change::Track { title: "Song".into(), artist: "".into(), album: "A".into() }, "track", &["title", "artist", "album"]),
+            (Change::Source(Source::LineIn), "source", &["source"]),
+            (Change::Group(vec!["Den".into()]), "group", &["with"]),
+            (Change::Format(AudioFormat(59)), "format", &["code", "name", "family"]),
+        ];
+        for (change, kind, fields) in all {
+            let line = event("Living", 1_796_718_000, &change);
+            assert!(!line.contains('\n'), "one line: {line}");
+            let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+            keys.sort();
+            let mut want: Vec<&str> = ["version", "event", "room", "at"].iter().chain(fields.iter()).copied().collect();
+            want.sort();
+            assert_eq!(keys, want, "{line}");
+            assert_eq!((v["version"].as_i64(), v["event"].as_str(), v["room"].as_str(), v["at"].as_u64()), (Some(1), Some(kind), Some("Living"), Some(1_796_718_000)));
+            // the README row for this kind names exactly these fields
+            let row = readme.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_else(|| panic!("README has no row for {kind}"));
+            for f in fields {
+                assert!(row.contains(&format!("`{f}`")), "README row for {kind} doesn't name {f}: {row}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_line_has_the_values_and_cleans_text() {
+        use crate::app::events::Change;
+        let v = |c: Change| -> serde_json::Value { serde_json::from_str(&event("Li\u{202e}ving", 5, &c)).unwrap() };
+        let t = v(Change::Track { title: "So\u{1b}ng".into(), artist: "".into(), album: "".into() });
+        assert_eq!((t["title"].as_str(), t["artist"].is_null(), t["album"].is_null(), t["room"].as_str()), (Some("Song"), true, true, Some("Living")));
+        assert_eq!(v(Change::State(Play::Busy))["state"], "starting");
+        assert_eq!(v(Change::Group(vec![]))["with"], serde_json::json!([]));
+        let f = v(Change::Format(crate::domain::AudioFormat(61)));
+        assert_eq!((f["code"].as_i64(), f["family"].as_str()), (Some(61), Some("atmos")));
+        assert_eq!(v(Change::Source(Source::Following("RINCON_1".into())))["source"], "other_room");
+        assert!(!event("Living", 1, &Change::Source(Source::Following("RINCON_SECRET".into()))).contains("RINCON"), "no room id in the line");
+    }
 
     /// The shape every failure has, whatever went wrong: these three fields, all with words in them, and a code from the closed set.
     fn assert_error_object(line: &str) -> serde_json::Value {
