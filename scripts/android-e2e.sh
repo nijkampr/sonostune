@@ -320,6 +320,8 @@ fake_noise() { grep -c 'SetAVTransportURI\|SetVolume\|SetRelativeVolume' "$FAKE_
 noise_before=$(fake_noise)
 # it was never given, so this may end nothing; it makes sure the answer starts from "not allowed"
 adb shell pm revoke "$PKG" android.permission.RECORD_AUDIO || fail "could not take the microphone permission away"
+# the notification's own question must not stand in front of the microphone's
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
 adb shell pm reset-permissions > /dev/null 2>&1 || true
 sleep 2
 # tap_id <resource id>...: tap the first of these buttons that is on the screen

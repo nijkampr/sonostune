@@ -19,6 +19,8 @@ public class MainActivity extends GameActivity {
     private static final String PREFS = "player";
     /** Debug builds only: {@code --ez no_multicast_lock true} searches without the multicast lock, to see what it changes. */
     private static final String EXTRA_NO_LOCK = "no_multicast_lock";
+    /** Debug builds only: ask for the microphone at launch (see {@link #askMicWhenToldTo}). */
+    private static final String EXTRA_ASK_MIC = "ask_mic";
 
     static {
         System.loadLibrary("sonostune_android");
@@ -42,7 +44,21 @@ public class MainActivity extends GameActivity {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
+        askMicWhenToldTo(getIntent());
         startPlayer();
+    }
+
+    /** Debug builds only: {@code --ez ask_mic true} shows the microphone question as tapping measure does, so the emulator test can answer it. */
+    private void askMicWhenToldTo(Intent intent) {
+        if (BuildConfig.DEBUG && intent != null && intent.getBooleanExtra(EXTRA_ASK_MIC, false)) {
+            MicAccess.ask();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        askMicWhenToldTo(intent);
     }
 
     /** The press of a volume key that the window took, until its key comes up: that key up is ours too. */

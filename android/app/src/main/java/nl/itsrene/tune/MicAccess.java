@@ -55,7 +55,11 @@ final class MicAccess {
     /** Show the question, when the rules allow. Does nothing otherwise. */
     static void ask() {
         final MainActivity a = activity;
-        if (a == null || !MicPermission.mayAsk(state())) {
+        if (a == null) {
+            return;
+        }
+        if (!MicPermission.mayAsk(state())) {
+            Log.i(TAG, "microphone: not asked (state " + state() + ")");
             return;
         }
         asking = true;
