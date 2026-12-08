@@ -55,6 +55,8 @@ pub mod measure;
 #[cfg(feature = "measure")]
 pub mod picture;
 #[cfg(feature = "measure")]
+pub mod subfit;
+#[cfg(feature = "measure")]
 pub mod update_notice;
 
 #[cfg(test)]

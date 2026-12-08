@@ -35,6 +35,8 @@ pub mod tuning;
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measurement;
+#[cfg(feature = "measure")]
+pub mod subfit;
 
 pub use change::Change;
 pub use format::{AudioFormat, Family};
