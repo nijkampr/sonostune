@@ -1,4 +1,4 @@
-//! The maths of measuring what Trueplay changes. No speaker and no
+//! The maths of measuring what a setting changes (Trueplay first of all). No speaker and no
 //! microphone in here, only signals and statistics, so all of it is tested
 //! on synthetic rooms.
 //!
@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use rustfft::{num_complex::Complex, FftPlanner};
 
 use super::player::{is_tv, Media};
+use super::Change;
 
 pub const WAV_SR: u32 = 44_100;
 pub const NFFT: usize = 32_768;
@@ -36,7 +37,7 @@ pub const MIN_VOLUME: i64 = 5;
 #[derive(Clone, Debug)]
 pub struct Band {
     pub hz: f64,
-    /// Mean level with Trueplay on / off (dB, room noise subtracted).
+    /// Mean level with the setting at its second / first value (Trueplay on / off; dB, room noise subtracted).
     pub on_db: f64,
     pub off_db: f64,
     /// Mean ON−OFF difference over the pairs.
@@ -83,6 +84,8 @@ pub struct Curve {
     pub mic: String,
     pub mic_sr: u32,
     pub when: u64,
+    /// What was switched: the result is the second value against the first.
+    pub change: Change,
     /// Where it was saved, once it was.
     pub file: Option<PathBuf>,
 }
@@ -309,7 +312,7 @@ pub fn rms_db(x: &[f32]) -> f64 {
 /// analysis needs (four windows of `NFFT` samples).
 pub const MIN_SECS: f64 = 3.0;
 pub const MAX_SECS: f64 = 60.0;
-/// How many rounds of Trueplay on and off: at least 2, so the result can check itself against its own repeats.
+/// How many rounds of the setting at each of its two values: at least 2, so the result can check itself against its own repeats.
 pub const MIN_PAIRS: usize = 2;
 pub const MAX_PAIRS: usize = 10;
 
@@ -333,11 +336,13 @@ pub struct Opts {
     /// The null test: the same passes with nothing switched, so the answer is how much the method itself moves.
     /// Nothing is saved.
     pub null: bool,
+    /// The setting that is switched under the noise, and the two values. Trueplay unless a person names another.
+    pub change: Change,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { vol: None, secs: 10.0, pairs: 3, force: false, ungroup: false, settle: 0.8, lead: 2.5, null: false }
+        Opts { vol: None, secs: 10.0, pairs: 3, force: false, ungroup: false, settle: 0.8, lead: 2.5, change: Change::trueplay(), null: false }
     }
 }
 
@@ -544,7 +549,7 @@ mod tests {
     }
 
     fn curve_of(bands: Vec<Band>) -> Curve {
-        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, file: None }
+        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, file: None, change: Change::trueplay() }
     }
 
     #[test]

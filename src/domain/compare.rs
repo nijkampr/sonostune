@@ -272,6 +272,7 @@ mod tests {
             mic: "Test".into(),
             mic_sr: 48_000,
             when: 1,
+            change: crate::domain::Change::trueplay(),
             file: None,
         }
     }

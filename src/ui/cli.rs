@@ -195,8 +195,8 @@ enum Cmd {
     /// Put back the sound from before the last change
     Undo,
 
-    /// Measure what Trueplay changed: plays pink noise, switches Trueplay on and off, and listens with this
-    /// computer's microphone. Everything is put back at the end.
+    /// Measure what a setting changed (Trueplay unless you name another): plays pink noise, switches the setting
+    /// and listens with this computer's microphone. Everything is put back at the end.
     #[cfg(feature = "measure")]
     Measure {
         /// Volume to measure at (default: the current volume; never above 40)
@@ -223,6 +223,12 @@ enum Cmd {
         /// Show a saved measurement instead ("last", or the path of a .csv)
         #[arg(long, value_name = "WHICH")]
         show: Option<String>,
+        /// The setting to measure: trueplay (the default), loudness, night, sub, surround, height, bass or treble
+        #[arg(long, value_name = "SETTING")]
+        setting: Option<String>,
+        /// For a level (sub, surround, height, bass, treble): the two values to compare, like 0,4
+        #[arg(long, value_name = "A,B", requires = "setting", allow_hyphen_values = true)]
+        values: Option<String>,
     },
 
     /// Compare two saved measurements, for example before and after moving the sofa. Reads saved files only:
@@ -687,8 +693,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show } => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show)?
+        Cmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values } => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, setting, values)?
         }
 
         #[cfg(feature = "measure")]
@@ -1854,6 +1860,8 @@ fn measure_cmd(
     yes: bool,
     mic_test: bool,
     show: Option<String>,
+    setting: Option<String>,
+    values: Option<String>,
 ) -> R<()> {
     use std::io::{BufRead, Write};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1864,6 +1872,7 @@ fn measure_cmd(
     use crate::app::measure::{measure, mic_check, preflight};
     use crate::app::ports::{CurveStore, Microphone};
     use crate::domain::measurement::{measurement_volume, noise_seconds, Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS};
+    use crate::domain::Change;
 
     if mic_test {
         println!("{}", msg!("cli-listening-3"));
@@ -1885,6 +1894,11 @@ fn measure_cmd(
     if !(MIN_PAIRS..=MAX_PAIRS).contains(&pairs) {
         return Err(msg!("cli-bad-pairs", min = MIN_PAIRS.to_string(), max = MAX_PAIRS.to_string()).into());
     }
+    // what to switch is read before the speaker is asked anything
+    let change = match setting {
+        None => Change::trueplay(),
+        Some(key) => Change::parse(Setting::from_key(&key).ok_or_else(|| msg!("control-no-setting", key = key.as_str()))?, values.as_deref())?,
+    };
     // the noise is never started for nobody: with no one at a keyboard to say it is fine, the person has to say so up front
     ask_first(yes, std::io::stdin().is_terminal())?;
     let sp = speaker(room)?;
@@ -1892,17 +1906,18 @@ fn measure_cmd(
     // lock while measuring, so none start, and don't measure while another sonostune runs them
     let _auto_lock = auto::measure_guard(store, &sp.player().uuid, &clean_text(&sp.player().room))?;
     let st = sp.read()?;
-    if let Err(b) = preflight(&st, &sp.player().room, force, ungroup) {
+    if let Err(b) = preflight(&st, &sp.player().room, force, ungroup, &change) {
         let hint = if b.can_force { format!("\n{}", msg!("cli-measure-force")) } else { String::new() };
         return Err(format!("{}{hint}", b.why).into());
     }
-    let o = Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() };
+    let o = Opts { vol: volume, secs, pairs, force, ungroup, change, ..Opts::default() };
     let vol = measurement_volume(volume, st.volume);
     println!("{}", msg!("cli-measure-intro", secs = format!("{secs:.0}"), room = sp.player().room.as_str(), noise = format!("{:.0}", noise_seconds(&o)), vol = vol.to_string()));
     if ungroup && !st.grouped_with.is_empty() {
         println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));
     }
-    println!("{}", msg!("cli-measure-restores"));
+    println!("{}", msg!("cli-measure-switching", kind = change.kind_key(), name = change.setting.name(), first = change.shown(change.first), second = change.shown(change.second)));
+    println!("{}", msg!("cli-measure-restores", name = change.setting.name()));
     if !yes && std::io::stdin().is_terminal() {
         print!("{} ", msg!("cli-measure-enter"));
         let _ = std::io::stdout().flush();
@@ -2144,9 +2159,14 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
     let half = 22usize;
     let scale = 9.0;
     println!();
+    let title = if c.change.is_trueplay() {
+        msg!("cli-curve-title")
+    } else {
+        msg!("cli-curve-title-change", kind = c.change.kind_key(), name = c.change.setting.name(), first = c.change.shown(c.change.first), second = c.change.shown(c.change.second))
+    };
     println!(
         "  {}   {}",
-        paint.bold(&msg!("cli-curve-title")),
+        paint.bold(&title),
         paint.dim(&msg!("cli-curve-legend", db = format!("{scale:.0}")))
     );
     println!();
@@ -2192,6 +2212,19 @@ mod tests {
         assert!(en.starts_with("vol is "), "{en}");
         let xx = crate::i18n::tests::in_language("xx", || get_line(&st, Setting::Volume));
         assert!(xx.contains("vol is "), "the key is not translated: {xx}");
+    }
+
+    #[cfg(feature = "measure")]
+    #[test]
+    fn measure_takes_a_setting_and_two_values_for_a_level() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+        let Ok(Some(Cmd::Measure { setting, values, .. })) = parse(&["measure", "--setting", "sub", "--values", "0,4"]) else { panic!("should parse") };
+        assert_eq!((setting.as_deref(), values.as_deref()), (Some("sub"), Some("0,4")));
+        let Ok(Some(Cmd::Measure { setting, values, .. })) = parse(&["measure"]) else { panic!("should parse") };
+        assert_eq!((setting, values), (None, None), "Trueplay as before");
+        let Ok(Some(Cmd::Measure { values, .. })) = parse(&["measure", "--setting", "bass", "--values", "-3,3"]) else { panic!("a negative first value should parse") };
+        assert_eq!(values.as_deref(), Some("-3,3"));
+        assert!(parse(&["measure", "--values", "0,4"]).is_err(), "values without a setting is a mistake");
     }
 
     #[cfg(feature = "measure")]
@@ -2431,6 +2464,7 @@ mod tests {
             mic: "Fake Mic".into(),
             mic_sr: 48_000,
             when,
+            change: crate::domain::Change::trueplay(),
             file: None,
         };
         store.save_curve(&c).unwrap()

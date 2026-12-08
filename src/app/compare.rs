@@ -23,8 +23,9 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
     let (before, after, skipped) = match files {
         Some((a, b)) => (store.load_curve(a)?, store.load_curve(b)?, Vec::new()),
         None => {
-            let (found, skipped) = store.recent(2);
-            let mut newest = found.into_iter();
+            // the newest two Trueplay measurements: one of another setting in between is skipped, not an error
+            let (found, skipped) = store.recent(100);
+            let mut newest = found.into_iter().filter(|c| c.change.is_trueplay());
             match (newest.next(), newest.next()) {
                 (Some(after), Some(before)) => (before, after, skipped),
                 (found, _) => {
@@ -35,6 +36,10 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
             }
         }
     };
+    // the maths compares "Trueplay on" with "Trueplay off": for another setting the labels and the corrections would be wrong
+    if let Some(other) = [&before, &after].into_iter().find(|c| !c.change.is_trueplay()) {
+        return Err(msg!("compare-only-trueplay", name = other.change.setting.name(), command = "sonostune measure --show last").into());
+    }
     Ok(Compared { skipped, ..compare_curves(before, after, which) })
 }
 
@@ -65,8 +70,39 @@ mod tests {
             mic: "Fake Mic".into(),
             mic_sr: 48_000,
             when,
+            change: crate::domain::Change::trueplay(),
             file: None,
         }
+    }
+
+    #[test]
+    fn a_measurement_of_another_setting_is_not_compared_with_a_trueplay_one() {
+        let store = MemStore::default();
+        store.save_curve(&curve(1, 0.0)).unwrap();
+        let other = Curve { change: crate::domain::Change::levels(crate::domain::Setting::Sub, 0, 4).unwrap(), ..curve(2, 0.0) };
+        store.save_curve(&other).unwrap();
+        // only one Trueplay measurement: not enough, and the other one is not used
+        let e = compare_saved(&store, None, Which::TrueplayOn).err().expect("needs two").to_string();
+        assert!(e.contains("comparing needs two"), "{e}");
+        // two files named by hand, one of another setting: refused
+        let (a, b) = (std::path::PathBuf::from("memory/1.csv"), std::path::PathBuf::from("memory/2.csv"));
+        let e = compare_saved(&store, Some((&a, &b)), Which::TrueplayOn).err().expect("refused").to_string();
+        assert!(e.contains("only works on Trueplay") && e.contains("sub") && e.contains("measure --show last"), "{e}");
+        store.save_curve(&curve(3, 0.0)).unwrap();
+        let c = compare_saved(&store, None, Which::TrueplayOn).unwrap();
+        assert_eq!((c.before.when, c.after.when), (1, 3), "the setting measured in between is skipped");
+        assert!(c.after.change.is_trueplay());
+    }
+
+    #[test]
+    fn only_measurements_of_other_settings_count_as_none() {
+        let store = MemStore::default();
+        for when in [1, 2] {
+            let other = Curve { change: crate::domain::Change::levels(crate::domain::Setting::Sub, 0, 4).unwrap(), ..curve(when, 0.0) };
+            store.save_curve(&other).unwrap();
+        }
+        let e = compare_saved(&store, None, Which::TrueplayOn).err().expect("needs two").to_string();
+        assert!(e.contains("There are 0 saved Trueplay measurements, and comparing needs two") && e.contains("sonostune measure"), "{e}");
     }
 
     #[test]
@@ -110,10 +146,10 @@ mod tests {
     fn fewer_than_two_says_how_to_make_one() {
         let store = MemStore::default();
         let none = compare_saved(&store, None, Which::TrueplayOn).err().unwrap().to_string();
-        assert!(none.contains("0 saved measurements") && none.contains("sonostune measure"), "{none}");
+        assert!(none.contains("0 saved Trueplay measurements") && none.contains("sonostune measure"), "{none}");
         store.save_curve(&curve(1, 0.0)).unwrap();
         let one = compare_saved(&store, None, Which::TrueplayOn).err().unwrap().to_string();
-        assert!(one.contains("1 saved measurement,") && one.contains("sonostune measure"), "{one}");
+        assert!(one.contains("1 saved Trueplay measurement,") && one.contains("sonostune measure"), "{one}");
     }
 
     #[test]
