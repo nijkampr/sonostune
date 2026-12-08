@@ -110,7 +110,7 @@ pub fn act_to_state(sp: &dyn Speaker, ours: Ours, rooms: &dyn Fn() -> Vec<Player
 }
 
 /// Press a button for what `playing` shows on `sp`.
-fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
+pub(super) fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> Vec<Player>, action: Action) -> R<String> {
     if let Some(why) = refusal(playing, action, rooms) {
         return Err(why.into());
     }
