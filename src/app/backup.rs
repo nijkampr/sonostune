@@ -1350,7 +1350,7 @@ mod tests {
         assert!(p.can_apply(), "{}", p.text());
         store.save_note(&Note { room: "RINCON_K".into(), name: "Kitchen".into(), since: 1, job: Job::Fade(Fade { before: 20, low: 0, high: 20, started: false, restore: true }) }).unwrap();
         let report = apply_now(&p, &rooms, &l, &store);
-        assert!(!report.is_ok() && report.text().contains("Something that was cut short has left Kitchen changed") && report.text().contains("sonostune recover --room 'Kitchen'"), "{}", report.text());
+        assert!(!report.is_ok() && report.text().contains("Something that was cut short has left Kitchen changed") && report.text().contains(&format!("sonostune recover --room {}", super::regroup::shell_word("Kitchen"))), "{}", report.text());
         assert_eq!((l.state().sound(), k.state().sound()), was);
         assert!(l.writes().is_empty() && k.writes().is_empty() && l.stored_alarms().is_empty() && store.saved_profiles().is_empty());
         // and a preview made with the note there says so up front
