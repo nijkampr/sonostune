@@ -303,7 +303,10 @@ echo "PASSED: the app stayed quiet when its window closed and opened again"
 fake_count() { grep -c -- "$1" "$FAKE_LOG" 2>/dev/null; }
 adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune; printf \"$ADDRESS\tRINCON_FAKE01400\tFake Room\n\" > files/sonostune/speaker'" || fail "could not keep the fake as the room last used"
 widget() { adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.FAVOURITE --es command "$1" || fail "the service did not take the widget's $1"; }
-# the fake is paused since step 4: the widget's play button starts it
+# step 4b left the fake playing: pause it with the notification's button, so the widget's play button has something to start
+paused_before=$(fake_count 'TransportState=PAUSED_PLAYBACK')
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"
+wait_for 60 "the fake speaker was paused before the widget's turn" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused_before ]"
 playing=$(fake_count 'TransportState=PLAYING')
 widget play
 wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
