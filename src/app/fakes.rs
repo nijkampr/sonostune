@@ -1503,9 +1503,13 @@ impl MemStore {
     /// What a phone leaves while a clock rule's profile is on: the clock file says the room holds it, and the room's note
     /// (young) says what it changed. No lock is held, as with the phone between two looks.
     pub fn hold_by_clock(&self, room: &str) {
+        self.hold_by_clock_until(room, u64::MAX / 2);
+    }
+    /// The same, for a rule whose time ends at this time (seconds since 1970).
+    pub fn hold_by_clock_until(&self, room: &str, until: u64) {
         use crate::domain::note::Job;
         let rule = crate::domain::auto::Rule::parse_line("any 21:00-23:00 late").unwrap();
-        *self.clock.lock().unwrap() = crate::domain::clock::ClockFile { holding: Some(crate::domain::clock::Held { room: room.into(), rule, until: u64::MAX / 2 }), missed: Vec::new() };
+        *self.clock.lock().unwrap() = crate::domain::clock::ClockFile { holding: Some(crate::domain::clock::Held { room: room.into(), rule, until }), missed: Vec::new() };
         let job = Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None };
         self.save_note(&Note { room: room.into(), name: "Fake Room".into(), since: super::recover::unix_now(), job }).unwrap();
     }

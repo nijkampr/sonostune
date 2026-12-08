@@ -454,6 +454,13 @@ mod tests {
         assert!(e.contains("A profile from a clock rule is on Fake Room") && e.contains("nothing was changed"), "{e}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty());
         assert_eq!((sp.state().sub, sp.state().volume, store.note_count()), (0, 30, 1), "the rule's profile and its note stay");
+        // a rule whose time is over, that the phone did not put back, is put back first, and the fade goes ahead
+        let (sp, store) = room(30, true);
+        sp.edit(|s| s.sub = 0);
+        store.hold_by_clock_until(&sp.player().uuid, recover::unix_now() - 60);
+        let mut said = Vec::new();
+        assert!(fade(&sp, &store, &opts(Way::Out, 5, None), &script(&on), &mut |l| said.push(l.to_string())).is_ok());
+        assert_eq!(sp.state().sub, 4, "the profile was put back: {said:?}");
         // a note that is not a clock rule's (a killed fade) is still put back first, as before
         let (sp, store) = room(30, true);
         store.hold_by_clock("RINCON_OTHER_ROOM");

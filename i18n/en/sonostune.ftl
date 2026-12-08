@@ -1253,7 +1253,7 @@ move-itself = The music is in { $room } already. Pick another room, for example 
 move-no-other-room = There's no room called '{ $wanted }' here, and no other room to move the music to. Check that the other speakers are on and on the same Wi-Fi.
 move-cant-check = Couldn't check how { $room } is set up, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
-move-room-busy = { $room } is busy with something else right now, so the music was not moved. Wait until it is finished, then try again.
+move-room-busy = { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So the music was not moved. Wait until that is finished, or turn automatic profiles off, then try again.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
 move-room-cant-lock = We couldn't claim { $room } for the move ({ $why }), so the music was not moved. Check that the settings folder can be used, then try again.
 move-target-cant-check = Couldn't check { $other }, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
@@ -3505,7 +3505,7 @@ backup-blocked = A measurement started, so the restore stopped. What was written
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = Automatic profiles have changed the sound of { $room } and have not put it back yet. Turn automatic profiles off, wait until the sound is back, then put the backup back.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
-backup-room-busy = { $room } is busy with something else right now, so nothing was put back. Wait until it is finished, then put the backup back.
+backup-room-busy = { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So nothing was put back. Wait until that is finished, or turn automatic profiles off, then put the backup back.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
 backup-room-cant-lock = We couldn't claim { $room } for the restore ({ $why }), so nothing was put back. Check that the settings folder can be used, then try again.
 # { $room } is a room that something changed and did not put back. { $command } is a command to type. Keep it exactly as it is.

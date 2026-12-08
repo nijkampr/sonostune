@@ -388,8 +388,14 @@ pub fn plan(b: &Backup, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &
                 left.push(s.name());
                 continue;
             }
+            // a volume is never put above the room's ceiling, so the preview says the volume that will be written (a
+            // ceiling that can't be read is left for the write, which stops there)
+            let to = match (s, *to) {
+                (Setting::Volume, Value::Level(v)) => Value::Level(crate::domain::ceiling::capped(v, super::ceiling::standing(store, &entry.id).ok().flatten())),
+                (_, to) => to,
+            };
             match st.value(s) {
-                Some(from) if from != *to => sets.push(Step::Set { room: index, name: name.clone(), setting: s, from, to: *to }),
+                Some(from) if from != to => sets.push(Step::Set { room: index, name: name.clone(), setting: s, from, to }),
                 _ => {}
             }
         }
@@ -812,7 +818,7 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     let before = fresh.iter().find(|(r, _)| r == room).and_then(|(_, st)| st.as_ref()).and_then(|st| st.value(*setting)).unwrap_or(*from);
                     // kept in the guard before the write: a write that fails or panics halfway is put back too
                     guard.attempt = Some((said.clone(), Undo::Set { room: *room, setting: *setting, from: before }));
-                    // a volume is never put above the room's ceiling, the same as the put-back of a rule (a ceiling that can't be read stops the step)
+                    // the same cap again, for a ceiling set since the preview (a ceiling that can't be read stops the step)
                     let to = match (*setting, *to) {
                         (Setting::Volume, Value::Level(v)) => Value::Level(crate::domain::ceiling::capped(v, super::ceiling::standing(store, &sp.player().uuid)?)),
                         (_, to) => to,
@@ -1367,7 +1373,7 @@ mod tests {
             // a measurement or a fade in the kitchen
             let _busy = store.lock_auto("RINCON_K").unwrap().got().expect("free");
             let report = apply_now(&p, &rooms, &l, &store);
-            assert!(!report.is_ok() && report.text().contains("Kitchen is busy with something else"), "{}", report.text());
+            assert!(!report.is_ok() && report.text().contains("Kitchen is busy right now"), "{}", report.text());
             assert_eq!((l.state().sound(), k.state().sound()), was);
             assert!(l.writes().is_empty() && k.writes().is_empty() && l.stored_alarms().is_empty());
             assert!(store.lock_auto("RINCON_L").unwrap().got().is_some(), "the living room's lock was not kept by the refused restore");
@@ -1375,6 +1381,10 @@ mod tests {
         let report = apply_now(&p, &rooms, &l, &store);
         assert!(report.is_ok(), "{}", report.text());
         assert!(store.lock_auto("RINCON_L").unwrap().got().is_some() && store.lock_auto("RINCON_K").unwrap().got().is_some(), "both are free again");
+    }
+
+    fn ceiling_after_preview(store: &MemStore) {
+        store.save_ceilings(&crate::domain::ceiling::with(&[], "RINCON_L", "Living room", Some(25))).unwrap();
     }
 
     #[test]
@@ -1385,9 +1395,19 @@ mod tests {
         // the backup has the living room at 33 and the kitchen at 20
         store.save_ceilings(&crate::domain::ceiling::with(&store.load_ceilings().unwrap(), "RINCON_L", "Living room", Some(25))).unwrap();
         let p = plan(&b, &rooms, &l, &store);
+        let text = p.text();
+        assert!(text.contains("Living room: volume from 50 to 25") && text.contains("Kitchen: volume from 5 to 20"), "the preview says what will be written: {text}");
         let report = apply_now(&p, &rooms, &l, &store);
         assert!(report.is_ok(), "{}", report.text());
         assert_eq!((l.state().volume, k.state().volume), (25, 20), "the ceiling holds in one room and not in the other");
+        // a ceiling set after the preview holds too: the write caps again
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        assert!(p.text().contains("Living room: volume from 50 to 33"), "{}", p.text());
+        ceiling_after_preview(&store);
+        assert!(apply_now(&p, &rooms, &l, &store).is_ok());
+        assert_eq!(l.state().volume, 25);
         // a ceiling file that can't be read stops the step: nothing is written under a ceiling we can't see
         let (l, k, store) = wrecked();
         let rooms: [&dyn Speaker; 2] = [&l, &k];

@@ -421,7 +421,7 @@ mod tests {
             let (sp, store) = (house(Source::Queue), MemStore::default());
             let busy = store.lock_auto(held).unwrap().got().expect("free");
             let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
-            assert!(e.contains("is busy with something else") && e.contains("try again"), "{e}");
+            assert!(e.contains("is busy right now") && e.contains("try again") && e.contains("automatic profiles off"), "{e}");
             assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{held}: {:?}", sp.changes());
             assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME), sp.state().transport.as_str()), (10, 30, "PLAYING"));
             // the other room's lock was not kept by the refused move
