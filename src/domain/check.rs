@@ -34,7 +34,10 @@ pub fn mask_address(address: &str) -> String {
 /// `a,b`): a network address (IPv4 masked as above, IPv6 hidden whole), a unit id such as `RINCON_...` and a hardware
 /// address (six pairs of hex digits, with : or - between them).
 pub fn scrub(text: &str) -> String {
-    let c: Vec<char> = clean_text(text).chars().collect();
+    let mut c: Vec<char> = clean_text(text).chars().take(MOST + 1).collect();
+    // a name this long is not a name: the rest is cut, never shown and never scanned
+    let cut = c.len() > MOST;
+    c.truncate(MOST);
     let mut out = String::new();
     let mut i = 0;
     while i < c.len() {
@@ -46,8 +49,14 @@ pub fn scrub(text: &str) -> String {
             i += 1;
         }
     }
+    if cut {
+        out.push('\u{2026}');
+    }
     out
 }
+
+/// The most characters of a name, model or version that go into a report.
+const MOST: usize = 200;
 
 /// What starts at `i` and is to be hidden: how many characters it takes, and what to show instead.
 fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
@@ -61,7 +70,7 @@ fn hidden_at(c: &[char], i: usize) -> Option<(usize, String)> {
         return Some((14, msg!("check-id-hidden")));
     }
     if let Some((len, ip)) = ipv4_at(c, i) {
-        let shown = if ip == "(hidden)" { msg!("check-id-hidden") } else { mask_address(&ip) };
+        let shown = ip.map_or_else(|| msg!("check-id-hidden"), |ip| mask_address(&ip));
         return Some((len, shown));
     }
     if let Some(len) = long_hex_len(c, i) {
@@ -87,10 +96,11 @@ fn is_hardware_address_at(c: &[char], i: usize) -> bool {
 }
 
 /// A run of numbers with dots between them that holds an address: four numbers up to 255 are a network address
-/// (then an optional `:port`), and a longer run that holds four such numbers anywhere in it (`Room 2.192.168.1.77`) is
+/// (then an optional `:port`), and anything else that has three such numbers and more digits after them, or a longer
+/// run that holds four such numbers anywhere in it (`Room 2.192.168.1.77`) is
 /// hidden whole, because it cannot be told from an address with something stuck on the front or the back. It may start
 /// in the middle of a word or of a number, so `Kitchen2192.168.1.77` is found at the second 2.
-fn ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
+fn ipv4_at(c: &[char], i: usize) -> Option<(usize, Option<String>)> {
     if !c[i].is_ascii_digit() {
         return None;
     }
@@ -107,14 +117,16 @@ fn ipv4_at(c: &[char], i: usize) -> Option<(usize, String)> {
         }
     }
     let number = |g: &String| g.len() <= 3 && g.parse::<u16>().is_ok_and(|n| n <= 255);
-    if !groups.windows(4).any(|w| w.iter().all(number)) {
+    // three numbers and then more digits (`192.168.1.771`) is an address with something stuck on it
+    let holds_address = groups.windows(4).any(|w| w[..3].iter().all(number));
+    if !holds_address {
         return None;
     }
-    if groups.len() > 4 {
-        return Some((at - i, "(hidden)".to_string()));
+    if groups.len() > 4 || !groups.iter().all(number) {
+        return Some((at - i, None));
     }
     let port = c.get(at..).filter(|r| r.first() == Some(&':')).map_or(0, |r| 1 + r[1..].iter().take_while(|ch| ch.is_ascii_digit()).count());
-    Some((at - i + if port > 1 { port } else { 0 }, groups.join(".")))
+    Some((at - i + if port > 1 { port } else { 0 }, Some(groups.join("."))))
 }
 
 /// Twelve hex digits or more in a row: a hardware address without separators (`5caafd1a2b3c`), or a longer id.
@@ -376,8 +388,8 @@ mod tests {
         assert_eq!(scrub("Kit\u{1b}[2Jchen\u{202E}"), "Kit[2Jchen");
         // not a hardware address: five pairs, or not hex
         assert_eq!(scrub("5C:AA:FD:1A:2B and ZZ:AA:FD:1A:2B:3C"), "5C:AA:FD:1A:2B and ZZ:AA:FD:1A:2B:3C");
-        // not an address: a number over 255, three numbers
-        assert_eq!(scrub("192.168.1.300 and 1.2.3"), "192.168.1.300 and 1.2.3");
+        // not an address: three numbers
+        assert_eq!(scrub("1.2.3 and 1.2.3."), "1.2.3 and 1.2.3.");
         // a dotted run of five numbers or more holds an address as far as we can tell, so it is hidden whole
         assert_eq!(scrub("v 1.2.3.4.5"), "v (hidden)");
     }
@@ -406,6 +418,12 @@ mod tests {
             ("Room 2.192.168.1.77", "Room (hidden)"),
             ("Room 192.168.1.77.2", "Room (hidden)"),
             ("Loft9999.1.2.3.4", "Loft(hidden)"),
+            // an address with more digits stuck to it, or a fourth number that is too big
+            ("192.168.1.771", "(hidden)"),
+            ("192.168.1.7777", "(hidden)"),
+            ("192.168.1.0377", "(hidden)"),
+            ("192.168.1.300", "(hidden)"),
+            ("Den 192.168.1.7777 x", "Den (hidden) x"),
             // a hardware address without separators, and with dots
             ("5caafd1a2b3c", "(hidden)"),
             ("5CAAFD1A2B3C", "(hidden)"),
@@ -420,6 +438,25 @@ mod tests {
         assert_eq!(scrub("Open 12:30:45 or 3:2"), "Open 12:30:45 or 3:2");
         // eleven hex digits, a short word and a date are left alone
         assert_eq!(scrub("5caafd1a2b3 and Beam and 20261208"), "5caafd1a2b3 and Beam and 20261208");
+    }
+
+    #[test]
+    fn a_hostile_name_is_cut_and_scrubbed_fast() {
+        let start = std::time::Instant::now();
+        let long_dots = "1.".repeat(50_000);
+        let long_digits = "1".repeat(100_000);
+        let long_mixed = "192.168.1.77:".repeat(8_000);
+        for hostile in [&long_dots, &long_digits, &long_mixed] {
+            let s = scrub(hostile);
+            assert!(s.chars().count() <= 201 && s.ends_with('\u{2026}'), "cut, and the cut part is not shown");
+            assert!(!s.contains("192.168.1.77"), "{s}");
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "took {:?}", start.elapsed());
+        // a name just under the limit is kept whole, and one over it loses only the end
+        let fits = "z".repeat(200);
+        assert_eq!(scrub(&fits), fits);
+        assert_eq!(scrub(&format!("{fits}b")), format!("{fits}\u{2026}"));
+        assert_eq!(scrub(&format!("{fits}192.168.1.77")), format!("{fits}\u{2026}"));
     }
 
     #[test]
