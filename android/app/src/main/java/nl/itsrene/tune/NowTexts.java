@@ -3,7 +3,7 @@ package nl.itsrene.tune;
 import android.content.Context;
 
 /**
- * The words the notification, the widget and the tile say when the library gave none (no speaker yet, no network access, a
+ * The words the notification, the widget and the tile say when the library gave none (no speaker yet, no network access, an
  * answer that could not be read, a call that took too long). They live in strings.xml; {@link #from} reads them. The plain
  * constructor is for JVM tests, which have no resources: {@code NowTextsTest} checks {@link #ENGLISH} says what strings.xml says.
  */
@@ -44,7 +44,7 @@ final class NowTexts {
     /** The same words as strings.xml, for tests (a test checks they match). */
     static final NowTexts ENGLISH = new NowTexts("Asking the speaker...", "No speaker yet", "Open sonostune and pick a speaker, then try again.",
         "Can't reach your speakers", "Allow Nearby devices (local network) for sonostune in the phone's settings, then open sonostune.",
-        "Couldn't read the speaker's answer", "Press Refresh. If it keeps happening, update sonostune.",
+        "Couldn't read the speaker's answer", "Tap here to try again. If it keeps happening, update sonostune.",
         "The speaker didn't answer", "Check that it is on and on your Wi-Fi, then tap here to try again.",
         "Something went wrong.", "Try again.", "Done.", "Nothing to show", "sonostune");
 

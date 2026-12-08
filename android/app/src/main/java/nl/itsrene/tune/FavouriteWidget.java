@@ -15,6 +15,7 @@ import android.widget.RemoteViews;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * The home screen widget for the favourite room (the room last used): its name, what plays, play and pause, and one step
@@ -35,7 +36,7 @@ public class FavouriteWidget extends AppWidgetProvider {
         if (intent != null && ACTION_TAP.equals(intent.getAction())) {
             final Context app = context.getApplicationContext();
             final String word = intent.getStringExtra(EXTRA_COMMAND) == null ? "now" : intent.getStringExtra(EXTRA_COMMAND);
-            guarded(app, () -> show(app, Favourite.act(app, word)));
+            guarded(app, () -> Favourite.act(app, word));
             return;
         }
         super.onReceive(context, intent);
@@ -45,34 +46,54 @@ public class FavouriteWidget extends AppWidgetProvider {
     public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         final Context app = context.getApplicationContext();
         show(app, null);
-        guarded(app, () -> show(app, Favourite.refresh(app)));
+        guarded(app, () -> Favourite.refresh(app));
     }
 
     /**
      * Run {@code job} on the worker and tell the system when it is done, or after {@link #LIMIT_MS} at the latest. A job that is cut
-     * off this way shows that the speaker did not answer; if it still ends later, its own answer is drawn then.
+     * off this way shows that the speaker did not answer, unless the job has drawn its own answer by then. A job that had not started
+     * when the limit passed never starts (a tap must not press a button the person was told did not work). If a job that is running
+     * ends later, its own answer is drawn then.
      */
-    private void guarded(final Context app, final Runnable job) {
+    private void guarded(final Context app, final Supplier<FavouriteStatus> job) {
         final PendingResult pending = goAsync();
         final AtomicBoolean finished = new AtomicBoolean();
+        // one lock for the two sides, so "answered" and "gave up" cannot both be decided
+        final Object decision = new Object();
+        final boolean[] state = new boolean[2]; // [0] drawn an answer, [1] gave up
         final Runnable finish = () -> {
             if (finished.compareAndSet(false, true)) {
                 pending.finish();
             }
         };
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            if (!finished.get()) {
-                Log.w("sonostune", "widget: the speaker did not answer in time");
-                show(app, FavouriteStatus.timedOut());
+            synchronized (decision) {
+                if (!state[0]) {
+                    state[1] = true;
+                    Log.w("sonostune", "widget: the speaker did not answer in time");
+                    show(app, FavouriteStatus.timedOut());
+                }
             }
             finish.run();
         }, LIMIT_MS);
         WORKER.execute(() -> {
             try {
-                job.run();
-            } catch (Throwable t) {
-                // a panic in the Rust library arrives here as an exception: say so, and keep the app alive
-                show(app, FavouriteStatus.unreadable());
+                synchronized (decision) {
+                    if (state[1]) {
+                        return;
+                    }
+                }
+                FavouriteStatus answer;
+                try {
+                    answer = job.get();
+                } catch (Throwable t) {
+                    // a panic in the Rust library arrives here as an exception: say so, and keep the app alive
+                    answer = FavouriteStatus.unreadable();
+                }
+                synchronized (decision) {
+                    state[0] = true;
+                    show(app, answer);
+                }
             } finally {
                 finish.run();
             }

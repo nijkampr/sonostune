@@ -27,7 +27,7 @@
     <string name="now_no_network_title">Can\'t reach your speakers</string>
     <string name="now_no_network_text">Allow Nearby devices (local network) for sonostune in the phone\'s settings, then open sonostune.</string>
     <string name="now_unreadable_title">Couldn\'t read the speaker\'s answer</string>
-    <string name="now_unreadable_text">Press Refresh. If it keeps happening, update sonostune.</string>
+    <string name="now_unreadable_text">Tap here to try again. If it keeps happening, update sonostune.</string>
     <string name="now_timed_out_title">The speaker didn\'t answer</string>
     <string name="now_timed_out_text">Check that it is on and on your Wi-Fi, then tap here to try again.</string>
     <string name="now_error_fallback">Something went wrong.</string>
