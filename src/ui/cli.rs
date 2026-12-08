@@ -261,6 +261,22 @@ enum Cmd {
     },
     /// Put back the sound from before the last change
     Undo,
+    /// A blind listening test of a setting. Your own music keeps playing and sonostune plays nothing.
+    /// It switches the setting between two values at random and you say which you like better.
+    /// At the end it tells you which was which.
+    Blind {
+        /// The setting: trueplay, loudness, night, bass, treble, sub, surround or height
+        setting: String,
+        /// For a level (bass, treble, sub, ...): the two values to compare, like 0 4. A switch takes none
+        #[arg(num_args = 0..=2, allow_negative_numbers = true)]
+        values: Vec<String>,
+        /// How many rounds (3 to 10)
+        #[arg(long, default_value_t = 5)]
+        rounds: usize,
+        /// Keep the winner without asking (when there is one)
+        #[arg(long)]
+        keep: bool,
+    },
     /// Save what sonostune can read of every room (sound settings, groups), your profiles, alarms, pinned rooms and automatic rules in one text file. Trueplay tuning can't be written back, so it is not in it
     Backup {
         /// Where to save it. Nothing is replaced: a name that is taken is refused (default: sonostune-backup.txt)
@@ -932,6 +948,9 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Export { name } => println!("{}", share::export(&store, &name)?),
         Cmd::Import { text, name } => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
+        Cmd::Blind { setting, values, rounds, keep } => {
+            blind_cmd(room, &store, &setting, &values, rounds, keep, false)?;
+        }
         Cmd::Backup { file } => println!("{}", back_up(room, file)?),
         Cmd::Restore { file, yes } => println!("{}", restore(room, file, yes, false)?),
 
@@ -1310,6 +1329,8 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Export { name } => json::ok(&share::export(&store, &name)?),
         Cmd::Import { text, name } => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
+        // asks its questions on stderr and reads the answers from stdin, so the one line on stdout is the result
+        Cmd::Blind { setting, values, rounds, keep } => json::blind(&blind_cmd(room, &store, &setting, &values, rounds, keep, true)?),
         Cmd::Backup { file } => json::ok(&back_up(room, file)?),
         Cmd::Restore { file, yes } => json::ok(&restore(room, file, yes, true)?),
 
@@ -2702,6 +2723,150 @@ fn measure_cmd(
     Ok(())
 }
 
+
+/// `blind`: the questions go to the screen, or to stderr with --json so that stdout holds only the result.
+fn blind_cmd(room: Option<&str>, store: &FileStore, setting: &str, values: &[String], rounds: usize, keep: bool, json: bool) -> R<crate::app::blind::Outcome> {
+    use crate::app::blind::{self, Opts};
+    use crate::domain::blind::Label;
+    use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+
+    // what to compare and how long is read before the speaker is asked anything. The speaker is read once, by the use case.
+    let setting = Setting::from_key(setting).ok_or_else(|| msg!("control-no-setting", key = setting))?;
+    let change = blind::parse(setting, values)?;
+    blind::check_rounds(rounds)?;
+    let sp = speaker(room)?;
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // without this handler a Ctrl-C would end the program with the setting still switched: don't start then
+    if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
+        Signal::Stopping => eprintln!("\n{}", msg!("cli-blind-stopping")),
+        Signal::Waiting => eprintln!("\n{}", msg!("cli-blind-waiting")),
+        Signal::Quit => {
+            eprintln!("\n{}", msg!("cli-blind-quitting"));
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("cli-blind-no-ctrlc", why = e.to_string()).into());
+    }
+
+    // the keyboard on a thread of its own, so that a Ctrl-C is noticed while we wait for a line
+    let (tx, keys): (_, Receiver<String>) = channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    struct Keys<'a> {
+        keys: Receiver<String>,
+        cancel: &'a AtomicBool,
+        keep: bool,
+        json: bool,
+        shown: bool,
+    }
+    impl Keys<'_> {
+        /// The next line typed; None when stdin ended or a Ctrl-C came.
+        fn line(&self) -> Option<String> {
+            loop {
+                if self.cancel.load(Ordering::SeqCst) {
+                    return None;
+                }
+                match self.keys.recv_timeout(Duration::from_millis(100)) {
+                    Ok(l) => return Some(l),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return None,
+                }
+            }
+        }
+    }
+    impl blind::Judge for Keys<'_> {
+        fn judge(&mut self, round: usize, rounds: usize, hear: &mut dyn FnMut(Label) -> R<()>) -> R<Option<crate::domain::blind::Answer>> {
+            use crate::domain::blind::Answer;
+            blind_say(self.json, &format!("\n{}", msg!("cli-blind-round", round = (round as i64), rounds = (rounds as i64))));
+            loop {
+                for (label, name) in [(Label::A, "A"), (Label::B, "B")] {
+                    hear(label)?;
+                    blind_say(self.json, &msg!("cli-blind-listen", label = name));
+                    // q stops here too, not only at the question
+                    match self.line() {
+                        Some(l) if !l.trim().eq_ignore_ascii_case("q") => {}
+                        _ => return Ok(None),
+                    }
+                }
+                loop {
+                    blind_say(self.json, &msg!("cli-blind-pick"));
+                    let Some(answer) = self.line() else { return Ok(None) };
+                    match answer.trim().to_lowercase().as_str() {
+                        "a" => return Ok(Some(Answer::Prefer(Label::A))),
+                        "b" => return Ok(Some(Answer::Prefer(Label::B))),
+                        "s" => return Ok(Some(Answer::Same)),
+                        "q" => return Ok(None),
+                        "r" => break,
+                        _ => blind_say(self.json, &msg!("cli-blind-bad-answer")),
+                    }
+                }
+            }
+        }
+
+        fn start(&mut self, change: &crate::domain::Change, was: crate::domain::Value, room: &str, rounds: usize) {
+            let s = change.setting;
+            blind_say(self.json, &msg!("cli-blind-intro", name = s.name(), room = room, rounds = (rounds as i64)));
+            blind_say(self.json, &msg!("cli-blind-restores", name = s.name(), value = s.shown(was)));
+        }
+
+        fn silent(&mut self, _round: usize) -> R<bool> {
+            blind_say(self.json, &msg!("cli-blind-silent"));
+            Ok(self.line().is_some_and(|l| !l.trim().eq_ignore_ascii_case("q")))
+        }
+
+        fn finish(&mut self, out: &blind::Outcome) -> R<bool> {
+            let s = out.change.setting;
+            blind_say(self.json, "");
+            for l in blind::reveal(out) {
+                blind_say(self.json, &l);
+            }
+            self.shown = true;
+            let Some(w) = out.winner else { return Ok(false) };
+            if self.keep {
+                return Ok(true);
+            }
+            // a script has no one to ask: it says --keep up front
+            if self.json {
+                return Ok(false);
+            }
+            blind_say(self.json, &msg!("cli-blind-keep-ask", name = s.name(), value = s.shown(w), was = s.shown(out.was)));
+            Ok(self.line().is_some_and(|l| matches!(l.trim().to_lowercase().as_str(), "y" | "yes")))
+        }
+    }
+
+    let mut judge = Keys { keys, cancel: &cancel, keep, json, shown: false };
+    let seed = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    let o = Opts { change, rounds, seed };
+    let out = blind::blind(&sp, store, &o, &cancel, &mut judge, &mut |m| blind_say(json, m))?;
+    // a Ctrl-C ends the questions before the reveal: the rounds so far are still shown
+    if !judge.shown && !out.rounds.is_empty() {
+        blind_say(json, "");
+        for l in blind::reveal(&out) {
+            blind_say(json, &l);
+        }
+    }
+    blind_say(json, &blind::closing(&out));
+    Ok(out)
+}
+
+/// A line for the person: on the screen, or on stderr with --json so that stdout holds only the result.
+fn blind_say(json: bool, line: &str) {
+    if json {
+        say_err(line);
+    } else {
+        let _ = writeln!(std::io::stdout(), "{line}");
+    }
+}
+
 // ------------------------------------------------------------------ printing
 
 /// Colour only when printing to a terminal.
@@ -3090,6 +3255,17 @@ mod tests {
         assert!(e.contains("--yes") && e.contains("try again"), "{e}");
     }
 
+    #[test]
+    fn blind_takes_a_setting_two_levels_and_a_number_of_rounds() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+        let Ok(Some(Cmd::Blind { setting, values, rounds, keep })) = parse(&["blind", "loudness"]) else { panic!("should parse") };
+        assert_eq!((setting.as_str(), values.len(), rounds, keep), ("loudness", 0, 5, false));
+        let Ok(Some(Cmd::Blind { values, rounds, keep, .. })) = parse(&["blind", "bass", "-2", "3", "--rounds", "7", "--keep"]) else { panic!("negative values should parse") };
+        assert_eq!((values, rounds, keep), (vec!["-2".to_string(), "3".to_string()], 7, true));
+        assert!(parse(&["blind"]).is_err(), "a setting is needed");
+        assert!(parse(&["blind", "sub", "1", "2", "3"]).is_err(), "two values at most");
+    }
+
     /// Every command is on one side: answered in JSON, or refused by name. json_answer names the refused ones
     /// too, so a new command doesn't compile until it is put on a side; this keeps the two lists agreeing.
     #[test]
@@ -3097,7 +3273,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
+            &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
             &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
