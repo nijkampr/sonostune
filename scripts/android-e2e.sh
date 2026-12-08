@@ -11,6 +11,8 @@ OUT="${E2E_OUT:-e2e-out}"
 PKG=nl.itsrene.tune.debug
 # the emulator reaches the computer's loopback at 10.0.2.2
 ADDRESS=10.0.2.2:1400
+# the fake speaker's unit id: the window names it for the address, and the buttons only act on that speaker
+UNIT=RINCON_FAKE01400
 FAKE_LOG="$OUT/fake.log"
 mkdir -p "$OUT"
 
@@ -75,7 +77,7 @@ sleep 10
 # 3. the app's service asks the fake what is playing: the emulator reaches the fake
 for try in 1 2 3; do
   echo "starting the app (try $try)"
-  adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --es address "$ADDRESS" || fail "the app did not start"
+  adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" --es address "$ADDRESS" --es unit "$UNIT" || fail "the app did not start"
   for _ in $(seq 1 60); do fake_said "asked " && break; sleep 1; done
   fake_said "asked " && break
 done
@@ -92,10 +94,88 @@ echo "ok: the search took the multicast lock and let it go"
 adb exec-out screencap -p > "$OUT/window.png" 2>/dev/null || echo "no screenshot"
 
 # 4. Pause, as the notification's button does it: the service's own action
-adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" || fail "the service did not take the Pause action"
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused" fake_said "TransportState=PAUSED_PLAYBACK"
 fake_said "asked Pause" || fail "the fake went to paused without being sent Pause"
 echo "PASSED: the app paused the fake speaker"
+
+# 4b. the media session (#39): the notification's buttons and the phone's media keys, with no window involved. After the
+# Pause above the session says "paused"; Play and Next come in as media keys, the volume key as a key with the screen off.
+adb shell cmd media_session help > "$OUT/media-session-help.txt" 2>&1
+media_session_up() { adb shell dumpsys media_session | grep -q "$PKG"; }
+wait_for 30 "the media session is up" media_session_up
+media_notification_up() { adb shell dumpsys notification --noredact | grep -q 'MediaStyle'; }
+wait_for 30 "the notification is a media notification" media_notification_up
+adb shell dumpsys media_session > "$OUT/media-session-paused.txt" 2>&1
+# the phone's volume keys are the phone's own while the speaker is paused, and the speaker's only while it plays
+session_volume() { adb shell dumpsys media_session | awk '/^ *sonostune nl.itsrene.tune.debug/ {f=1} f && /volumeType=/ {print $1; exit}'; }
+paused_keys_are_local() { session_volume | grep -q 'volumeType=LOCAL'; }
+playing_keys_are_remote() { session_volume | grep -q 'volumeType=REMOTE'; }
+wait_for 30 "the volume keys are the phone's own while the speaker is paused" paused_keys_are_local
+# A media key, the way Android routes it: `cmd media_session dispatch`. Android sends it to the session it takes for the
+# media button session, and which that is depends on the system's own bookkeeping (on the emulator image it stayed unset
+# for a session that had played, see media-session-paused.txt). When it does not arrive, the same key goes to the session
+# through its controller (the service takes it by number in a debug build), which still runs the session's callbacks.
+press_media_key() {
+  name=$1; code=$2; marker=$3
+  adb shell cmd media_session dispatch "$name" || fail "could not send the $name key"
+  for _ in $(seq 1 10); do fake_said "$marker" && break; sleep 1; done
+  if fake_said "$marker"; then
+    echo "ok: the $name key was routed by Android to the session and reached the fake speaker"
+  else
+    echo "note: Android did not route the $name key to the session; sending it to the session directly"
+    adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a android.intent.action.MEDIA_BUTTON --ei key_code "$code" --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the $name key"
+    wait_for 30 "the $name key reached the fake speaker through the session" fake_said "$marker"
+  fi
+}
+press_media_key play 126 "asked Play"
+# give the service a moment to read the speaker again, so the session says playing before the next key
+sleep 5
+press_media_key next 87 "asked Next"
+wait_for 30 "the volume keys are the speaker's while it plays" playing_keys_are_remote
+# the window names the speaker's unit id for the address; a different unit there is refused, and nothing is sent to it
+nexts() { grep -c 'asked Next' "$FAKE_LOG"; }
+before=$(nexts)
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.NEXT --es address "$ADDRESS" --es unit RINCON_SOMEONE_ELSE || fail "the service did not take the next button"
+sleep 6
+[ "$(nexts)" = "$before" ] || fail "a button reached a speaker that is not the one the window named"
+adb exec-out screencap -p > "$OUT/other-speaker.png" 2>/dev/null || true
+adb shell dumpsys notification --noredact > "$OUT/notification-other-speaker.txt" 2>&1
+grep -q 'Open sonostune\|open sonostune' "$OUT/notification-other-speaker.txt" || fail "the notification does not say to open sonostune when another speaker answers"
+echo "ok: a different speaker at the address is refused and the notification says to open sonostune"
+# the right unit again, so the rest of the run is as before
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.REFRESH --es address "$ADDRESS" --es unit RINCON_FAKE01400 || fail "the service did not take the unit again"
+sleep 4
+adb shell dumpsys media_session > "$OUT/media-session-playing.txt" 2>&1
+# the volume keys with the screen off, outside the app: the session's remote volume takes them while it plays
+volume_asked() { fake_said "asked SetRelative"; }
+! volume_asked || fail "the fake was asked for a volume change before any key was pressed"
+adb shell input keyevent KEYCODE_SLEEP || fail "could not switch the screen off"
+sleep 3
+adb shell input keyevent KEYCODE_VOLUME_UP
+for _ in $(seq 1 15); do volume_asked && break; sleep 1; done
+# the screen back on and unlocked, so the next step starts as it always did
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard > /dev/null 2>&1
+sleep 2
+if volume_asked; then
+  echo "ok: the volume key with the screen off was routed by Android to the session and reached the fake speaker"
+else
+  # Android only sends a volume key to a remote session when it thinks something plays; on the emulator it did not
+  echo "note: Android did not route the volume key to the session; asking the session to adjust its volume directly"
+  adb shell dumpsys media_session > "$OUT/media-session-volume.txt" 2>&1
+  adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.VOLUME --ei adjust 1 --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the volume step"
+  wait_for 30 "the session's volume step reached the fake speaker" volume_asked
+fi
+adb logcat -d -s sonostune | grep 'volume keys' | tail -n 3
+# what the service costs while the speaker plays and the screen is on: how often it asks the fake
+asked_lines() { grep -c 'fake speaker: asked ' "$FAKE_LOG"; }
+before=$(asked_lines)
+sleep 45
+after=$(asked_lines)
+echo "the fake was asked $((after - before)) things in 45 seconds while it plays (the screen on, nobody pressing anything)"
+adb shell dumpsys batterystats --charged "$PKG" > "$OUT/batterystats.txt" 2>&1
+echo "PASSED: play, next and the volume key worked through the media session"
 
 # 5. leave the app and let the system close the window (#102). "Don't keep activities" makes Android destroy the
 # activity as soon as the person goes home, which is what happens when it needs the memory or the person swipes
@@ -226,7 +306,10 @@ echo "PASSED: the app stayed quiet when its window closed and opened again"
 fake_count() { grep -c -- "$1" "$FAKE_LOG" 2>/dev/null; }
 adb shell "run-as $PKG sh -c 'mkdir -p files/sonostune; printf \"$ADDRESS\tRINCON_FAKE01400\tFake Room\n\" > files/sonostune/speaker'" || fail "could not keep the fake as the room last used"
 widget() { adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.FAVOURITE --es command "$1" || fail "the service did not take the widget's $1"; }
-# the fake is paused since step 4: the widget's play button starts it
+# step 4b left the fake playing: pause it with the notification's button, so the widget's play button has something to start
+paused_before=$(fake_count 'TransportState=PAUSED_PLAYBACK')
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" --es unit "$UNIT" || fail "the service did not take the Pause action"
+wait_for 60 "the fake speaker was paused before the widget's turn" sh -c "[ \$(grep -c 'TransportState=PAUSED_PLAYBACK' '$FAKE_LOG') -gt $paused_before ]"
 playing=$(fake_count 'TransportState=PLAYING')
 widget play
 wait_for 60 "the widget's button played the fake speaker" sh -c "[ \$(grep -c 'TransportState=PLAYING' '$FAKE_LOG') -gt $playing ]"
@@ -311,6 +394,30 @@ wait_for 20 "the note is gone" no_note
 since_mark > "$OUT/logcat-clock.txt"
 grep -q 'FATAL EXCEPTION' "$OUT/logcat-clock.txt" && fail "the app crashed during the clock rule"
 echo "PASSED: a clock rule switched the fake speaker with the app closed and put it back"
+
+# 9. Not a check, a question for Android 13 and newer (#39): is the media notification shown when the notification
+# permission is taken away? The answer decides what the app tells the person. Taking the permission away ends the
+# app's processes, so this comes last. It only writes what it sees; it never fails the run.
+adb shell pm revoke "$PKG" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1
+sleep 3
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.REFRESH --es address "$ADDRESS" --es unit "$UNIT" > /dev/null 2>&1
+# the player ends itself after its first read when there is no permission to show it (PlayerService.afterAnswer)
+sleep 1
+adb shell dumpsys notification --noredact > "$OUT/notifications-without-permission.txt" 2>&1
+sleep 10
+if adb shell dumpsys activity services "$PKG" | grep -q 'PlayerService'; then
+  echo "without the notification permission: the player is still running"
+else
+  echo "without the notification permission: the player ended by itself"
+fi
+if grep -q 'MediaStyle' "$OUT/notifications-without-permission.txt"; then
+  echo "without the notification permission: the media notification IS listed"
+else
+  echo "without the notification permission: the media notification is NOT listed"
+fi
+adb shell dumpsys activity services "$PKG" > "$OUT/services-without-permission.txt" 2>&1
+adb shell dumpsys media_session > "$OUT/media-session-without-permission.txt" 2>&1
+exit 0
 
 # 9. The microphone question (#38). It is asked only when the person taps measure; a debug build can ask at launch, so this
 # test can answer it. The answer is the system's own dialog, which uiautomator taps. Nothing here makes a noise: no

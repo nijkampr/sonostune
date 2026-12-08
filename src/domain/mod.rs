@@ -2,10 +2,12 @@
 //! independent of how we talk to the speaker. No I/O in here: plain data,
 //! rules and maths, all of it tested without a network.
 
+pub mod atmos;
 pub mod auto;
 pub mod change;
 pub mod check;
 pub mod clock;
+pub mod dropoff;
 pub mod alarm;
 pub mod format;
 pub mod library;
@@ -13,11 +15,13 @@ pub mod musicserver;
 pub mod note;
 pub mod link;
 pub mod now;
+pub mod paused;
 pub mod player;
 pub mod playqueue;
 pub mod profile;
 pub mod rooms;
 pub mod setting;
+pub mod share;
 pub mod sleep;
 pub mod state;
 pub mod strip;

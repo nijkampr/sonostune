@@ -23,13 +23,14 @@ use crate::app::connect::{connect, connect_once, not_found, Connected};
 use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};
 use crate::app::leader::Lead;
-use crate::app::{auto, control, grouping, rooms, volume};
+use crate::app::{auto, control, grouping, rooms, share, volume};
 use crate::app::play::play_file;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QStep};
 use crate::app::queue_edit::{self, Snapshot};
 use crate::domain::playqueue::{self as pq, Block};
 use crate::domain::tracklist::{is_audio, Listing};
+use crate::app::pause_all;
 use crate::app::playback::{self, Action};
 use crate::app::ports::{LockOutcome, MediaHost, Network, Served, Speaker, Store};
 use crate::app::live::{SystemClock, Watcher, FIRST_NOTICE};
@@ -74,7 +75,7 @@ pub struct Cli {
 enum AutoCmd {
     /// Add a rule, for example: auto add tv 22:00-07:00 Late
     Add {
-        /// tv, music, line-in or any; then optionally a time window like 22:00-07:00; then a profile name
+        /// tv, music, line-in or any; an optional time window like 22:00-07:00; then a profile, +join ROOM, +lead ROOM, ROOM, and/or +light on|off (status light) and +lock on|off (button lock); a tv rule can end with +regroup
         #[arg(required = true, num_args = 1.., value_name = "WHEN [HH:MM-HH:MM] PROFILE")]
         rule: Vec<String>,
     },
@@ -87,7 +88,11 @@ enum AutoCmd {
 #[derive(Subcommand)]
 enum Cmd {
     /// Show everything: volume, EQ, the TV audio format, what's playing
-    Status,
+    Status {
+        /// On a speaker that plays Atmos: why the TV is not sending it, and what to check
+        #[arg(long)]
+        why: bool,
+    },
     /// List the rooms sonostune can see on the network
     #[command(alias = "discover")]
     Rooms,
@@ -100,7 +105,14 @@ enum Cmd {
     /// Show where sonostune keeps its settings, profiles and measurements
     Paths,
     /// Check what sonostune can see on your network, and make a report you can copy to ask for help. Changes nothing and makes no sound
-    Check,
+    Check {
+        /// Keep watching and write down when a speaker stops answering and when it is back. Ctrl-C stops it and shows the summary
+        #[arg(long)]
+        watch: bool,
+        /// With --watch: seconds between looks, 5 to 3600. Less than 5 becomes 5 and more than 3600 becomes 3600
+        #[arg(long, default_value_t = crate::domain::dropoff::DEFAULT_EVERY, requires = "watch")]
+        interval: u64,
+    },
     /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
     Watch {
         /// Seconds between checks
@@ -192,6 +204,16 @@ enum Cmd {
     /// List the profiles
     #[command(alias = "ls")]
     Profiles,
+    /// Turn a profile into a short text to send to someone, or to use on another computer or phone
+    Export { name: String },
+    /// Save a profile from a text made by export. It only saves: apply it with profile <name>
+    Import {
+        /// The text that starts with sonostune1:
+        text: String,
+        /// Save it under this name instead of the one it came with
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Put back the sound from before the last change
     Undo,
 
@@ -249,10 +271,18 @@ enum Cmd {
 
     /// Show what's playing: the track, where it comes from and how far in it is
     Now,
-    /// Pause what's playing
-    Pause,
-    /// Carry on playing after a pause
-    Resume,
+    /// Pause what's playing. With --all: every room that is playing (rooms playing the TV are left alone, because a TV can't be paused)
+    Pause {
+        /// Pause every room that is playing, a group once. Remembers which, for `resume --all`
+        #[arg(long)]
+        all: bool,
+    },
+    /// Carry on playing after a pause. With --all: start again only the rooms that `pause --all` paused
+    Resume {
+        /// Start again the rooms `pause --all` paused, except any you started or changed since
+        #[arg(long)]
+        all: bool,
+    },
     /// Skip to the next track
     Next,
     /// Go back to the previous track
@@ -492,6 +522,52 @@ fn run_check() -> crate::domain::check::Report {
     crate::app::check::check(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT)
 }
 
+/// `check --watch`: look at every speaker every little while until Ctrl-C, and write down the ones that stop answering.
+/// Reads only: nothing changes and nothing plays. The lines go to the screen as they happen, the summary at the end.
+fn check_watch(interval: u64) -> R<()> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let presses = std::sync::atomic::AtomicU8::new(0);
+    // Ctrl-C, and also SIGTERM and SIGHUP: the first ends the watch with its summary, a second leaves at once
+    if let Err(e) = ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+        if presses.fetch_add(1, Ordering::SeqCst) > 0 {
+            std::process::exit(130);
+        }
+    }) {
+        return Err(msg!("dropoff-no-ctrlc", why = e.to_string()).into());
+    }
+    let every = Duration::from_secs(crate::domain::dropoff::clamp_every(interval));
+    use crate::app::dropoff::Told;
+    let summary = crate::app::dropoff::watch(
+        &crate::adapters::upnp::UpnpSurvey,
+        &SystemClock::new(),
+        every,
+        &mut |by| {
+            let until = Instant::now() + by;
+            while !stop.load(Ordering::SeqCst) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(200).min(until.saturating_duration_since(Instant::now())));
+            }
+            !stop.load(Ordering::SeqCst)
+        },
+        // a closed pipe must not end the watch. The offset from UTC is read again for every line: summer time can start in a long run
+        &mut |told| {
+            let line = match told {
+                Told::Started { count, missed } => {
+                    let start = msg!("dropoff-start", count = (*count as i64), every = (every.as_secs() as i64), zone = crate::domain::dropoff::zone(crate::adapters::clock::local_offset()));
+                    if missed.is_empty() { start } else { format!("{start}\n{}", msg!("dropoff-not-watched", count = (missed.len() as i64), list = list_comma(missed))) }
+                }
+                Told::Change(change) => crate::domain::dropoff::change_text(change, crate::adapters::clock::local_offset()),
+            };
+            let _ = writeln!(std::io::stdout(), "{line}");
+            let _ = std::io::stdout().flush();
+        },
+    )?;
+    // a closed pipe is not worth an error: the summary was asked for and the person is gone
+    let _ = writeln!(std::io::stdout(), "\n{}", summary.text(crate::adapters::clock::local_offset()));
+    Ok(())
+}
+
 /// What a failed command says on screen: the message, and a way to name the speaker when none was found.
 /// A speaker that was found with its UPnP switch off is the opposite of "none found", so it gets no address tip.
 fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String {
@@ -625,7 +701,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Connected::Ready(p) => println!("{}", msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
-        Cmd::Check => {
+        Cmd::Check { watch: true, interval } => check_watch(interval)?,
+        Cmd::Check { .. } => {
             // on stderr, so `sonostune check > report.txt` holds only the report
             eprintln!("{}", msg!("cli-check-working"));
             println!("{}", run_check().text());
@@ -642,10 +719,16 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 _ => println!("  {}", msg!("cli-paths-none", variable = "SONOSTUNE_CONFIG")),
             }
         }
-        Cmd::Status => {
+        Cmd::Status { why } => {
             let sp = speaker(room)?;
             let st = sp.read()?;
             show_status(sp.player(), &st, &paint);
+            if why {
+                println!();
+                for line in crate::app::atmos::lines(&st) {
+                    println!("  {line}");
+                }
+            }
         }
         Cmd::Watch { interval } => {
             let sp = speaker(room)?;
@@ -690,6 +773,8 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
         }
+        Cmd::Export { name } => println!("{}", share::export(&store, &name)?),
+        Cmd::Import { text, name } => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => println!("{}", control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
@@ -717,8 +802,18 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             println!();
         }
-        Cmd::Pause => do_action(room, Action::Pause)?,
-        Cmd::Resume => do_action(room, Action::Resume)?,
+        Cmd::Pause { all: true } => {
+            let report = everywhere(room, pause_all::Which::Pause)?;
+            println!("{}", report.text());
+            report_ok(&report)?
+        }
+        Cmd::Resume { all: true } => {
+            let report = everywhere(room, pause_all::Which::Resume)?;
+            println!("{}", report.text());
+            report_ok(&report)?
+        }
+        Cmd::Pause { .. } => do_action(room, Action::Pause)?,
+        Cmd::Resume { .. } => do_action(room, Action::Resume)?,
         Cmd::Next => do_action(room, Action::Next)?,
         Cmd::Previous => do_action(room, Action::Previous)?,
         Cmd::Seek { time } => {
@@ -880,6 +975,7 @@ fn compare_files(before: Option<PathBuf>, after: Option<PathBuf>) -> R<Option<(P
 fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     match cmd {
         Cmd::Watch { .. } => Some("watch"),
+        Cmd::Check { watch: true, .. } => Some("check --watch"),
         Cmd::Paths => Some("paths"),
         Cmd::Recover { .. } => Some("recover"),
         Cmd::Play { .. } => Some("play"),
@@ -923,7 +1019,11 @@ fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
             Some(name) => Err(json::not_for_json(name)),
-            None => json_answer(cmd, room).map_err(|e| json::error_from(code_of(&*e), &e.to_string())),
+            None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
+                // already an answer of its own, with the fields of what happened
+                Some(s) => s.0.clone(),
+                None => json::error_from(code_of(&*e), &e.to_string()),
+            }),
         },
     };
     match out {
@@ -963,14 +1063,14 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let (listed, _) = rooms::list(&store, found);
             json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref())
         }
-        Cmd::Check => json::check(&run_check()),
+        Cmd::Check { .. } => json::check(&run_check()),
         Cmd::Pin { room } => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
         Cmd::Unpin { room } => json::ok(&rooms::unpin(&store, &room)?),
         Cmd::Use { room } => match connect(&UpnpNetwork, &store, Some(&room))? {
             Connected::Ready(p) => json::ok(&msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
-        Cmd::Status => {
+        Cmd::Status { .. } => {
             let sp = speaker(room)?;
             json::status(sp.player(), &sp.read()?)
         }
@@ -1002,6 +1102,8 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Profile { name } => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
         Cmd::Save { name } => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profiles => json::profiles(&control::profiles(&store)),
+        Cmd::Export { name } => json::ok(&share::export(&store, &name)?),
+        Cmd::Import { text, name } => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Undo => json::ok(&control::undo(&speaker(room)?, &store)?),
 
         #[cfg(feature = "measure")]
@@ -1017,8 +1119,10 @@ fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let sp = speaker(room)?;
             json::now(sp.player(), &playback::now(&sp, ours(&sp).as_deref())?)
         }
-        Cmd::Pause => json::ok(&act(room, Action::Pause)?),
-        Cmd::Resume => json::ok(&act(room, Action::Resume)?),
+        Cmd::Pause { all: true } => json_everywhere(room, pause_all::Which::Pause)?,
+        Cmd::Resume { all: true } => json_everywhere(room, pause_all::Which::Resume)?,
+        Cmd::Pause { .. } => json::ok(&act(room, Action::Pause)?),
+        Cmd::Resume { .. } => json::ok(&act(room, Action::Resume)?),
         Cmd::Next => json::ok(&act(room, Action::Next)?),
         Cmd::Previous => json::ok(&act(room, Action::Previous)?),
         Cmd::Seek { time } => json::ok(&act(room, Action::Seek(seek_time(&time)?))?),
@@ -1413,6 +1517,33 @@ fn ours(sp: &dyn Speaker) -> Option<String> {
     LocalServer.url_prefix(&sp.player().address)
 }
 
+/// Pause or resume every room of the house.
+fn everywhere(room: Option<&str>, which: pause_all::Which) -> R<pause_all::Report> {
+    if room.is_some() {
+        return Err(msg!("cli-all-and-room").into());
+    }
+    Ok(super::everywhere::run(found_rooms()?, which))
+}
+
+/// A run where a room could not be reached or refused ends with a message and a failing exit code, so a script notices.
+fn report_ok(report: &pause_all::Report) -> R<()> {
+    match (report.any_failed(), report.resuming) {
+        (false, _) => Ok(()),
+        (true, false) => Err(msg!("everywhere-some-failed").into()),
+        (true, true) => Err(msg!("everywhere-some-failed-resume").into()),
+    }
+}
+
+/// `--json` for `pause --all` and `resume --all`: the fields of the report, and a failing exit code when a room failed.
+fn json_everywhere(room: Option<&str>, which: pause_all::Which) -> R<String> {
+    let report = everywhere(room, which)?;
+    let line = json::everywhere(&report);
+    if report.any_failed() {
+        return Err(Box::new(json::Structured(line)));
+    }
+    Ok(line)
+}
+
 fn do_action(room: Option<&str>, action: Action) -> R<()> {
     println!("{}", act(room, action)?);
     Ok(())
@@ -1515,6 +1646,17 @@ fn json_volume(room: Option<&str>, store: &FileStore, value: Option<String>, way
         Some(l) => json::ok_in_group(&said, &l),
         None => json::ok(&said),
     })
+}
+
+/// The room to compare an imported profile with: the one asked for, or last time's, if it answers within a moment. It
+/// never searches, and finding it and reading it together are given up on after two seconds, so an import with no
+/// speaker around, or a slow one, is not held up. It reads only.
+fn import_room(room: Option<&str>) -> share::Room {
+    let wanted = room.map(str::to_string);
+    share::within(share::ROOM_WAIT, move || {
+        share::room_to_compare(&UpnpNetwork, &FileStore::open(), wanted.as_deref(), share::ROOM_WAIT).room(|p| UpnpSpeaker::new(p).read().ok())
+    })
+    .unwrap_or(share::Room::Unchecked)
 }
 
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
@@ -2199,6 +2341,34 @@ fn print_curve(c: &crate::domain::measurement::Curve, paint: &Paint) {
 }
 
 #[cfg(test)]
+mod stack_guard {
+    use super::*;
+    use clap::CommandFactory;
+
+    /// Windows gives a program 1 MB of main stack and build.rs raises that to 8 MB. In a debug build clap's
+    /// generated code for the command list takes a stack frame that grows with every command (close to 1 MB
+    /// at the moment), so this fails well before the 8 MB runs out, on every OS. If it fails, split the
+    /// command list (flatten groups of commands into their own enums) before you raise the number.
+    // Only means something in debug builds (CI runs debug): a release build shares stack slots and uses far less.
+    #[test]
+    fn building_and_parsing_the_command_line_fits_in_half_the_windows_stack() {
+        let ok = std::thread::Builder::new()
+            .stack_size(4 * 1024 * 1024)
+            .spawn(|| {
+                let mut cmd = Cli::command();
+                cmd.build();
+                assert!(Cli::try_parse_from(["sonostune", "volume", "5"]).is_ok());
+                assert!(Cli::try_parse_from(["sonostune", "--json", "alarm", "add", "07:30"]).is_ok());
+                assert!(Cli::try_parse_from(["sonostune", "bogus"]).is_err());
+            })
+            .unwrap()
+            .join()
+            .is_ok();
+        assert!(ok);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::Capabilities;
@@ -2243,7 +2413,7 @@ mod tests {
         let answered: &[&[&str]] = &[
             &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
             &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
-            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["undo"], &["now"], &["pause"],
+            &["tv"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
             &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
             &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
             &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"],
@@ -2251,7 +2421,7 @@ mod tests {
             &["compare"],
         ];
         let refused: &[(&[&str], &str)] = &[
-            (&["paths"], "paths"), (&["recover"], "recover"), (&["watch"], "watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
+            (&["paths"], "paths"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"), (&["say", "hi"], "say"),
             (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["window"], "window"), (&["queue", "play", "1"], "queue play"),
             (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
             (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
@@ -2862,5 +3032,22 @@ mod tests {
         assert!(!quiet.contains("> is playing") && !quiet.lines().any(|l| l.starts_with('>')), "{quiet}");
         let empty = queue_table(&Snapshot { room: "Kitchen".into(), ..Default::default() });
         assert_eq!(empty, "The queue in Kitchen is empty.\nPut songs in it with: sonostune play <folder> --queue\n");
+    }
+
+    #[test]
+    fn pause_and_resume_everywhere_parse_and_there_is_no_tv_option() {
+        let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command.unwrap());
+        assert!(matches!(parse(&["pause"]).unwrap(), Cmd::Pause { all: false }));
+        assert!(matches!(parse(&["pause", "--all"]).unwrap(), Cmd::Pause { all: true }));
+        assert!(matches!(parse(&["resume", "--all"]).unwrap(), Cmd::Resume { all: true }));
+        assert!(parse(&["pause", "--all", "--tv"]).is_err(), "a TV can't be paused, so there is no option for it");
+    }
+
+    #[test]
+    fn everywhere_with_a_room_is_refused_before_anything_is_searched_for() {
+        for which in [pause_all::Which::Pause, pause_all::Which::Resume] {
+            let e = everywhere(Some("Den"), which).unwrap_err().to_string();
+            assert!(e.contains("--all") && e.contains("--room") && e.contains("Leave one of them out"), "{e}");
+        }
     }
 }

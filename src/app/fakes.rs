@@ -41,6 +41,7 @@ pub struct FakeSpeaker {
     fail_group_change: AtomicBool,
     /// Only joining fails; leaving works.
     fail_join: AtomicBool,
+    fail_leave_room: AtomicBool,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -129,6 +130,19 @@ impl FakeSpeaker {
         });
         self
     }
+    /// A bar with no up-firing drivers and no height answer, a Ray: it does not play Atmos.
+    pub fn without_height(self) -> Self {
+        self.edit(|s| {
+            s.caps.height = false;
+            s.model = "Sonos Ray".into();
+        });
+        self
+    }
+    /// What the speaker's description says its model is.
+    pub fn with_model(self, model: &str) -> Self {
+        self.edit(|s| s.model = model.into());
+        self
+    }
     /// A Sonos Amp: it has a crossover, set to 80 Hz.
     pub fn amp(self) -> Self {
         self.edit(|s| s.crossover = Some(80));
@@ -179,6 +193,7 @@ impl FakeSpeaker {
             changes: Mutex::new(Vec::new()),
             fail_group_change: AtomicBool::new(false),
             fail_join: AtomicBool::new(false),
+            fail_leave_room: AtomicBool::new(false),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -412,6 +427,10 @@ impl FakeSpeaker {
     /// Joining fails (this room and the rooms it joins for), leaving works.
     pub fn fail_join(&self, on: bool) {
         self.fail_join.store(on, Ordering::SeqCst)
+    }
+    /// Taking another room out of its group fails.
+    pub fn fail_leave_room(&self, on: bool) {
+        self.fail_leave_room.store(on, Ordering::SeqCst)
     }
     /// (volume, Trueplay) at the moment of each join, in order.
     pub fn joined_at(&self) -> Vec<(i64, Trueplay)> {
@@ -887,7 +906,19 @@ impl Speaker for FakeSpeaker {
                     s.grouped_with.push(room.room.clone())
                 }
             });
+        } else {
+            // it followed this room and follows another now
+            self.edit(|s| s.grouped_with.retain(|n| *n != room.room));
         }
+        Ok(())
+    }
+    fn leave_room(&self, room: &Player) -> R<()> {
+        if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
+            return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
+        }
+        self.changes.lock().unwrap().push(format!("{} leaves", room.uuid));
+        self.coordinators.lock().unwrap().remove(&room.uuid);
+        self.edit(|s| s.grouped_with.retain(|n| *n != room.room));
         Ok(())
     }
 }
@@ -1096,6 +1127,11 @@ pub struct MemStore {
     /// Only keeping it fails while this is set.
     pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
+    paused: Mutex<Vec<crate::domain::paused::Paused>>,
+    /// Reading the paused rooms fails while this is set.
+    pub fail_paused_loads: AtomicBool,
+    /// Keeping the paused rooms fails while this is set (no settings folder).
+    pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
@@ -1275,6 +1311,19 @@ impl Store for MemStore {
             return Err("can't read pinned.txt".into());
         }
         Ok(self.pins.lock().unwrap().clone())
+    }
+    fn load_paused(&self) -> R<Vec<crate::domain::paused::Paused>> {
+        if self.fail_paused_loads.load(Ordering::SeqCst) {
+            return Err("can't read paused.txt".into());
+        }
+        Ok(self.paused.lock().unwrap().clone())
+    }
+    fn save_paused(&self, list: &[crate::domain::paused::Paused]) -> R<()> {
+        if self.fail_paused_saves.load(Ordering::SeqCst) {
+            return Err("can't save paused.txt".into());
+        }
+        *self.paused.lock().unwrap() = list.to_vec();
+        Ok(())
     }
     fn load_key_limit(&self) -> Option<i64> {
         *self.key_limit.lock().unwrap()
@@ -1586,6 +1635,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn identify(&self, a: &str) -> R<String> { (**self).identify(a) }
     fn join(&self, c: &str) -> R<()> { (**self).join(c) }
     fn join_room(&self, r: &Player, c: &str) -> R<()> { (**self).join_room(r, c) }
+    fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }
     fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
     fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
@@ -1745,6 +1795,70 @@ impl super::auto::Wake for FakeWake {
         }
         std::thread::sleep(Duration::from_millis(1));
         true
+    }
+}
+
+/// A survey where speakers stop answering and come back while a test runs: for the watch for drop-offs.
+pub struct FlakySurvey {
+    inner: FakeSurvey,
+    /// Addresses that do not answer now.
+    down: Mutex<Vec<String>>,
+    /// Addresses where some other device answers now.
+    taken_over: Mutex<Vec<String>>,
+    links: Mutex<BTreeMap<String, crate::domain::dropoff::Link>>,
+    describes: AtomicUsize,
+}
+
+impl FlakySurvey {
+    pub fn new(inner: FakeSurvey) -> Self {
+        FlakySurvey { inner, down: Mutex::default(), taken_over: Mutex::default(), links: Mutex::default(), describes: AtomicUsize::new(0) }
+    }
+
+    fn set(list: &Mutex<Vec<String>>, address: &str, on: bool) {
+        let mut list = list.lock().unwrap();
+        list.retain(|a| a != address);
+        if on {
+            list.push(address.to_string());
+        }
+    }
+
+    pub fn set_down(&self, address: &str, down: bool) {
+        Self::set(&self.down, address, down);
+    }
+
+    pub fn set_taken_over(&self, address: &str, on: bool) {
+        Self::set(&self.taken_over, address, on);
+    }
+
+    pub fn set_link(&self, address: &str, link: crate::domain::dropoff::Link) {
+        self.links.lock().unwrap().insert(address.to_string(), link);
+    }
+
+    /// How many descriptions were asked for.
+    pub fn describes(&self) -> usize {
+        self.describes.load(Ordering::SeqCst)
+    }
+}
+
+impl Survey for FlakySurvey {
+    fn search(&self) -> Searched {
+        self.inner.search()
+    }
+    fn describe(&self, address: &str) -> R<Described> {
+        self.describes.fetch_add(1, Ordering::SeqCst);
+        if self.down.lock().unwrap().iter().any(|a| a == address) {
+            return Err(self.inner.failure(address));
+        }
+        if self.taken_over.lock().unwrap().iter().any(|a| a == address) {
+            return Ok(Described { unit: "RINCON_SOMETHING_ELSE".into(), ..Described::default() });
+        }
+        self.inner.describe(address)
+    }
+    fn pairing(&self, address: &str, unit: &str) -> R<crate::domain::check::Pairing> {
+        self.inner.pairing(address, unit)
+    }
+    fn link(&self, address: &str) -> crate::domain::dropoff::Link {
+        self.links.lock().unwrap().get(address).copied().unwrap_or_default()
     }
 }
 

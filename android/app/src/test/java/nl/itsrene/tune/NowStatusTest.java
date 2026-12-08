@@ -35,6 +35,20 @@ public class NowStatusTest {
     }
 
     @Test
+    public void theControlsAndTheTrackAreKeptForTheMediaSession() {
+        NowStatus s = NowStatus.fromJson(PLAYING);
+        assertEquals("playing", s.state);
+        assertEquals("Tom & Jerry", s.track);
+        assertEquals("The Band", s.artist);
+        assertTrue(s.canNext && s.canPrevious && s.playing());
+        NowStatus tv = NowStatus.fromJson(TV);
+        assertEquals("", tv.track);
+        assertFalse(tv.canNext || tv.canPrevious);
+        assertFalse("paused is not playing", NowStatus.fromJson(PLAYING.replace("\"state\":\"playing\"", "\"state\":\"paused\"")).playing());
+        assertFalse("an error is not playing", NowStatus.unreadable().playing());
+    }
+
+    @Test
     public void anArtistWithoutAStateStillReads() {
         NowStatus s = NowStatus.fromJson(PLAYING.replace("\"state\":\"playing\"", "\"state\":null"));
         assertEquals("The Band", s.text);

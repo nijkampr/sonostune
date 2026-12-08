@@ -4,11 +4,14 @@
 pub mod auto;
 pub mod clock;
 pub mod alarms;
+pub mod atmos;
 pub mod check;
 pub mod coded;
 pub mod connect;
+pub mod dropoff;
 pub mod control;
 pub mod fast_volume;
+pub mod player_guard;
 pub mod favourite;
 pub mod favourites;
 pub mod find;
@@ -17,6 +20,7 @@ pub mod leave;
 pub mod library;
 pub mod live;
 pub mod grouping;
+pub mod pause_all;
 pub mod play;
 pub mod phone_mic;
 pub mod playlist;
@@ -26,7 +30,10 @@ pub mod queue;
 pub mod queue_edit;
 pub mod retry;
 pub mod recover;
+pub mod regroup;
+pub mod rulegroup;
 pub mod rooms;
+pub mod share;
 pub mod sleep;
 pub mod tuning;
 pub mod upnp_off;
@@ -37,8 +44,6 @@ pub mod web;
 pub mod compare;
 #[cfg(feature = "measure")]
 pub mod measure;
-#[cfg(feature = "measure")]
-pub mod regroup;
 
 #[cfg(test)]
 pub(crate) mod fakes;

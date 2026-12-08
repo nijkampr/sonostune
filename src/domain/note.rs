@@ -29,6 +29,27 @@ pub enum Layout {
     Leads(Vec<Player>),
 }
 
+/// A room a rule moved into the group of this room, and the room it followed before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub room: Player,
+    /// The room that led its group before; none when it played on its own.
+    pub back: Option<Player>,
+}
+
+/// What a rule did to the groups, so it can be put back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupJob {
+    /// How this room was grouped before; none when it played alone.
+    pub was: Option<Layout>,
+    /// This room joined another group (a join rule), so it leaves again to be put back.
+    pub joined: bool,
+    /// Rooms moved into this room's group (a lead rule).
+    pub moved: Vec<Moved>,
+    /// Who this room reads as grouped with after the change, by name. While that is still so, the grouping is ours.
+    pub ours: Vec<String>,
+}
+
 /// What a measurement changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measure {
@@ -55,7 +76,8 @@ pub enum Job {
     Measure(Box<Measure>),
     /// Automatic profiles: the settings they touched with the value before the first switch,
     /// and the value they left in each.
-    Auto { before: Sound, wrote: Sound },
+    /// A rule that groups rooms adds what it did to the group.
+    Auto { before: Sound, wrote: Sound, group: Option<GroupJob> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +104,22 @@ struct WirePlayer {
 enum WireGroup {
     Follows { lead: WirePlayer },
     Leads { members: Vec<WirePlayer> },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireMoved {
+    room: WirePlayer,
+    back: Option<WirePlayer>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireGroupJob {
+    was: Option<WireGroup>,
+    joined: bool,
+    moved: Vec<WireMoved>,
+    ours: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,6 +151,9 @@ enum WireJob {
     Auto {
         before: Vec<(String, String)>,
         wrote: Vec<(String, String)>,
+        // left out when there is none, so a note without a group reads the same as before
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<WireGroupJob>,
     },
 }
 
@@ -133,6 +174,20 @@ fn wire_player(p: &Player) -> WirePlayer {
 
 fn player(w: WirePlayer) -> Player {
     Player { address: w.address, uuid: w.uuid, room: w.room }
+}
+
+fn wire_layout(l: &Layout) -> WireGroup {
+    match l {
+        Layout::Follows(p) => WireGroup::Follows { lead: wire_player(p) },
+        Layout::Leads(ms) => WireGroup::Leads { members: ms.iter().map(wire_player).collect() },
+    }
+}
+
+fn layout(g: WireGroup) -> Layout {
+    match g {
+        WireGroup::Follows { lead } => Layout::Follows(player(lead)),
+        WireGroup::Leads { members } => Layout::Leads(members.into_iter().map(player).collect()),
+    }
 }
 
 fn wire_sound(s: &Sound) -> Vec<(String, String)> {
@@ -183,12 +238,18 @@ impl Note {
                 media: m.media.as_ref().map(|x| (x.uri.clone(), x.meta.clone())),
                 fallback: m.fallback.clone(),
                 ours: m.ours.clone(),
-                group: m.group.as_ref().map(|l| match l {
-                    Layout::Follows(p) => WireGroup::Follows { lead: wire_player(p) },
-                    Layout::Leads(ms) => WireGroup::Leads { members: ms.iter().map(wire_player).collect() },
+                group: m.group.as_ref().map(wire_layout),
+            },
+            Job::Auto { before, wrote, group } => WireJob::Auto {
+                before: wire_sound(before),
+                wrote: wire_sound(wrote),
+                group: group.as_ref().map(|g| WireGroupJob {
+                    was: g.was.as_ref().map(wire_layout),
+                    joined: g.joined,
+                    moved: g.moved.iter().map(|m| WireMoved { room: wire_player(&m.room), back: m.back.as_ref().map(wire_player) }).collect(),
+                    ours: g.ours.clone(),
                 }),
             },
-            Job::Auto { before, wrote } => WireJob::Auto { before: wire_sound(before), wrote: wire_sound(wrote) },
         };
         serde_json::to_string_pretty(&Wire { version: 1, room: self.room.clone(), name: self.name.clone(), since: self.since, job }).unwrap_or_default() + "\n"
     }
@@ -217,13 +278,19 @@ impl Note {
                 media: media.map(|(uri, meta)| Media { uri, meta }),
                 fallback,
                 ours,
-                group: group.map(|g| match g {
-                    WireGroup::Follows { lead } => Layout::Follows(player(lead)),
-                    WireGroup::Leads { members } => Layout::Leads(members.into_iter().map(player).collect()),
-                }),
+                group: group.map(layout),
             }))
             }
-            WireJob::Auto { before, wrote } => Job::Auto { before: sound(before)?, wrote: sound(wrote)? },
+            WireJob::Auto { before, wrote, group } => Job::Auto {
+                before: sound(before)?,
+                wrote: sound(wrote)?,
+                group: group.map(|g| GroupJob {
+                    was: g.was.map(layout),
+                    joined: g.joined,
+                    moved: g.moved.into_iter().map(|m| Moved { room: player(m.room), back: m.back.map(player) }).collect(),
+                    ours: g.ours,
+                }),
+            },
         };
         Ok(Note { room: w.room, name: w.name, since: w.since, job })
     }
@@ -251,7 +318,18 @@ impl Note {
                 }
                 list_comma(&parts)
             }
-            Job::Auto { before, .. } => list_comma(&before.iter().map(|&(s, v)| msg!("note-held-setting", name = s.name(), value = v.shown())).collect::<Vec<_>>()),
+            Job::Auto { before, group, .. } => {
+                let mut parts: Vec<String> = before.iter().map(|&(s, v)| msg!("note-held-setting", name = s.name(), value = v.shown())).collect();
+                if let Some(g) = group {
+                    match &g.was {
+                        Some(Layout::Follows(p)) => parts.push(msg!("note-held-follows", room = p.room.as_str())),
+                        Some(Layout::Leads(ms)) => parts.push(msg!("note-held-leads", rooms = list_and(&ms.iter().map(|p| p.room.clone()).collect::<Vec<_>>()))),
+                        None => parts.push(msg!("note-held-alone")),
+                    }
+                    parts.push(msg!("note-held-ruled", rooms = list_and(&g.ours)));
+                }
+                list_comma(&parts)
+            }
         }
     }
 }
@@ -288,6 +366,44 @@ pub fn plan_sound(before: &Sound, wrote: &Sound, now: &State) -> SoundPlan {
     plan
 }
 
+/// What to do about a group a rule made, after the run ended halfway.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GroupPlan {
+    /// The room still plays with the rooms the rule left it with: take the rooms out and put the old group back.
+    Undo,
+    /// The room is back with the group it had before (a kill came before the change, or someone put it back): nothing to do.
+    Back,
+    /// It is grouped some other way: someone changed it since, so it is left alone.
+    Theirs,
+}
+
+/// The same rooms, whatever the order and the capitals.
+fn same_rooms(a: &[String], b: &[String]) -> bool {
+    let key = |l: &[String]| {
+        let mut k: Vec<String> = l.iter().map(|n| n.trim().to_lowercase()).collect();
+        k.sort();
+        k
+    };
+    key(a) == key(b)
+}
+
+/// Is a group ours to take apart? Only while the room plays with the rooms the rule left it with. `mates` are the
+/// names it reads as grouped with now.
+pub fn plan_group(g: &GroupJob, mates: &[String]) -> GroupPlan {
+    if same_rooms(mates, &g.ours) {
+        return GroupPlan::Undo;
+    }
+    let back = match &g.was {
+        None => mates.is_empty(),
+        Some(l) => layout_intact(l, mates),
+    };
+    if back {
+        GroupPlan::Back
+    } else {
+        GroupPlan::Theirs
+    }
+}
+
 /// What to do about a measurement that ended halfway.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MeasurePlan {
@@ -303,7 +419,7 @@ pub struct MeasurePlan {
 }
 
 /// Is the group whole already? Rooms are told apart by name, as the speaker reports them.
-fn intact(layout: &Layout, mates: &[String]) -> bool {
+pub fn layout_intact(layout: &Layout, mates: &[String]) -> bool {
     match layout {
         Layout::Follows(lead) => mates.contains(&lead.room),
         Layout::Leads(members) => members.iter().all(|p| mates.contains(&p.room)),
@@ -335,7 +451,7 @@ pub fn plan_measure(m: &Measure, now: &State, uri: &str, age: u64) -> MeasurePla
             plan.theirs.push(msg!("note-theirs-group-old"));
         } else if now.grouped_with.is_empty() {
             plan.group = true;
-        } else if !intact(l, &now.grouped_with) {
+        } else if !layout_intact(l, &now.grouped_with) {
             plan.theirs.push(msg!("note-theirs-grouped", rooms = list_and(&now.grouped_with)));
         }
     }
@@ -375,13 +491,13 @@ mod tests {
     fn a_note_survives_the_text_it_is_kept_in() {
         let measure = Note { room: "RINCON_A".into(), name: "Living Room".into(), since: 1_700_000_000, job: Job::Measure(Box::new(measure())) };
         assert_eq!(Note::from_text(&measure.to_text()), Ok(measure));
-        let auto = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } };
+        let auto = Note { room: "RINCON_A".into(), name: "Den".into(), since: 1_700_000_000, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } };
         assert_eq!(Note::from_text(&auto.to_text()), Ok(auto));
     }
 
     #[test]
     fn a_broken_note_is_refused_whole() {
-        let good = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }.to_text();
+        let good = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }.to_text();
         for bad in [
             "".to_string(),
             "not a note".to_string(),
@@ -474,7 +590,7 @@ mod tests {
 
     #[test]
     fn age_is_counted_and_a_note_from_the_future_is_not_believed() {
-        let n = Note { room: "R".into(), name: "Den".into(), since: 1_000, job: Job::Auto { before: vec![], wrote: vec![] } };
+        let n = Note { room: "R".into(), name: "Den".into(), since: 1_000, job: Job::Auto { before: vec![], wrote: vec![], group: None } };
         assert_eq!(n.age(1_600), Ok(600));
         assert_eq!(n.age(1_000 - CLOCK_SLACK), Ok(0), "a clock a little behind is fine");
         assert!(n.age(1_000 - CLOCK_SLACK - 1).is_err());
@@ -484,7 +600,7 @@ mod tests {
     fn what_the_note_held_is_said_in_words() {
         let n = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(measure())) };
         assert_eq!(n.held(), "the volume was 33, Trueplay was on, it was playing TV, Kitchen played with it");
-        let a = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![] } };
+        let a = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![], group: None } };
         assert_eq!(a.held(), "sub was 4");
     }
 
@@ -570,5 +686,65 @@ mod tests {
     fn a_note_for_another_setting_says_what_it_held() {
         let n = Note { room: "R".into(), name: "Den".into(), since: 1, job: Job::Measure(Box::new(Measure { group: None, media: None, ..sub_run() })) };
         assert_eq!(n.held(), "the volume was 33, sub was +2");
+    }
+
+    fn group_job() -> GroupJob {
+        GroupJob {
+            was: Some(Layout::Follows(p("Kitchen", "RINCON_K"))),
+            joined: true,
+            moved: vec![Moved { room: p("Office", "RINCON_O"), back: None }, Moved { room: p("Den", "RINCON_D"), back: Some(p("Attic", "RINCON_A")) }],
+            ours: vec!["Living Room".into(), "Office".into()],
+        }
+    }
+
+    fn mates(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn a_note_with_a_group_is_written_and_read_back_the_same() {
+        let note = Note { room: "RINCON_B".into(), name: "Bar".into(), since: 1000, job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group_job()) } };
+        assert_eq!(Note::from_text(&note.to_text()).unwrap(), note);
+        let alone = Note { job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(GroupJob { was: None, joined: false, moved: Vec::new(), ours: mates(&["Office"]) }) }, ..note };
+        assert_eq!(Note::from_text(&alone.to_text()).unwrap(), alone, "a room that was alone");
+    }
+
+    #[test]
+    fn a_note_without_a_group_reads_and_writes_as_before() {
+        let old = r#"{"version":1,"room":"RINCON_B","name":"Bar","since":5,"job":{"kind":"auto","before":[["vol","10"]],"wrote":[["vol","20"]]}}"#;
+        let note = Note::from_text(old).unwrap();
+        assert_eq!(note.job, Job::Auto { before: vec![(Setting::Volume, Value::Level(10))], wrote: vec![(Setting::Volume, Value::Level(20))], group: None });
+        assert!(!note.to_text().contains("group"), "nothing new in a note that has no group: {}", note.to_text());
+    }
+
+    #[test]
+    fn a_group_with_a_stray_field_is_not_one_of_ours() {
+        let bad = r#"{"version":1,"room":"R","name":"Bar","since":5,"job":{"kind":"auto","before":[],"wrote":[],"group":{"was":null,"joined":false,"moved":[],"ours":[],"extra":1}}}"#;
+        assert!(Note::from_text(bad).unwrap_err().contains("isn't a note sonostune wrote"));
+    }
+
+    #[test]
+    fn a_group_is_taken_apart_only_while_it_is_still_what_the_rule_made() {
+        let g = group_job();
+        assert_eq!(plan_group(&g, &mates(&["office", " Living Room"])), GroupPlan::Undo, "order and capitals don't matter");
+        assert_eq!(plan_group(&g, &mates(&["Living Room", "Office", "Den"])), GroupPlan::Theirs, "someone added a room");
+        assert_eq!(plan_group(&g, &mates(&["Living Room"])), GroupPlan::Theirs, "someone took a room out");
+        assert_eq!(plan_group(&g, &[]), GroupPlan::Theirs, "someone ungrouped it");
+    }
+
+    #[test]
+    fn a_room_already_back_where_it_was_needs_nothing() {
+        let g = group_job();
+        assert_eq!(plan_group(&g, &mates(&["Kitchen"])), GroupPlan::Back, "a kill came before the join: it still follows Kitchen");
+        let alone = GroupJob { was: None, joined: true, moved: Vec::new(), ours: mates(&["Kitchen"]) };
+        assert_eq!(plan_group(&alone, &[]), GroupPlan::Back, "it played on its own, and does");
+        assert_eq!(plan_group(&alone, &mates(&["Kitchen"])), GroupPlan::Undo);
+        assert_eq!(plan_group(&alone, &mates(&["Den"])), GroupPlan::Theirs);
+    }
+
+    #[test]
+    fn a_group_is_told_in_words_when_a_note_is_only_reported() {
+        let note = Note { room: "R".into(), name: "Bar".into(), since: 1, job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group_job()) } };
+        assert_eq!(note.held(), "it played with Kitchen, a rule had grouped it with Living Room and Office");
     }
 }

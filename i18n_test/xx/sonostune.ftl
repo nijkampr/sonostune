@@ -69,6 +69,8 @@ recover-item-volume = xx: volume { $level }
 recover-item-setting = xx: { $name } { $value }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = xx: the source ({ $label })
+# The group a rule made, in the list of what was put back.
+recover-item-group = xx: the group
 
 # { $other } is the name of a room. { $hint } is a whole sentence that says how to join the group by hand.
 recover-group-other = xx: { $room } was not put back in its group, because the device at { $other }'s old address is not { $other } any more. { $hint }
@@ -273,6 +275,21 @@ window-auto-between = xx: between
 window-auto-and = xx: and
 window-auto-both-or-empty = xx: (both, or leave empty)
 window-auto-use = xx: use
+window-auto-join = xx: join the group of
+window-auto-lead = xx: lead a group with
+# The rooms to type, separated by commas.
+window-auto-room-hint = xx: Kitchen, Office
+window-auto-regroup = xx: put the room back in the group it was in
+window-auto-regroup-tip = xx: Sonos takes a soundbar out of its group when the TV starts. When the TV is off, the room goes back into the group it was in, at the volume from before.
+window-auto-keep = xx: no profile
+# The status light and the button lock a rule can set. The choices are leave it, or set it.
+window-auto-light = xx: status light
+window-auto-lock = xx: button lock
+window-auto-leave = xx: leave
+window-auto-light-on = xx: on
+window-auto-light-off = xx: off
+window-auto-lock-on = xx: locked
+window-auto-lock-off = xx: unlocked
 window-auto-add = xx: add rule
 window-auto-add-tip = xx: Rules are tried from the top. The first that fits wins.
 
@@ -587,21 +604,33 @@ rule-times-same = xx: The start and the end of '{ $text }' are the same time, so
 # Keep "tv 22:00-07:00 Late": it is what to type.
 rule-needs-source = xx: A rule needs a source and a profile, like: tv 22:00-07:00 Late
 rule-needs-profile = xx: This rule has no profile. Add the name of one, like: tv 22:00-07:00 Late (sonostune profiles lists them).
+# Keep "any 06:55-07:30 +join Kitchen" and "+lead Kitchen, Office": they are what to type.
+rule-needs-room = xx: This rule has no room to join. Add the name of one, like: any 06:55-07:30 +join Kitchen
+rule-needs-rooms = xx: This rule has no rooms to group. Add the names, separated by commas, like: any 06:55-07:30 +lead Kitchen, Office
+# +regroup is what to type. It goes with tv rules only.
+rule-regroup-tv-only = xx: +regroup only goes with a tv rule, because it is for the soundbar that Sonos takes out of its group when the TV starts. Use it like: tv Film +regroup
+rule-regroup-last = xx: Put +regroup at the end of the rule, like: tv Film +regroup
+# +light and +lock are what to type, and so are on and off. { $word } is +light or +lock.
+rule-switch-value = xx: { $word } needs on or off after it, like: any 22:00-07:00 +light off
+rule-extras-twice = xx: { $word } is in this rule twice. Use each one once.
+rule-extras-last = xx: Put +light and +lock at the end of the rule, after the profile, like: tv Film +light off +lock on
+rule-extras-no-group = xx: +light and +lock can't go in the same rule as +join or +lead. Make a second rule for them, like: any 22:00-07:00 +light off
+rule-join-tv = xx: A tv rule can't use +join: a room that joins a group loses the TV sound. Use +lead instead, so the other rooms join this one, like: tv +lead Kitchen
 rule-no-tv = xx: this speaker has no TV input
 rule-no-line-in = xx: this speaker has no line-in
-# The rule in a sentence. { $trigger } is a key the program picks: tv, music, line-in or any. Keep the keys. { $profile } is the name of a profile.
+# The rule in a sentence. { $trigger } is a key the program picks: tv, music, line-in or any. Keep the keys. { $action } is what the rule does, made by the rule-action messages.
 rule-says = { $trigger ->
-    [tv] xx: when the TV is on, use { $profile }
-    [music] xx: when music is playing, use { $profile }
-    [line-in] xx: when the line-in is playing, use { $profile }
-   *[any] xx: always, use { $profile }
+    [tv] xx: when the TV is on, { $action }
+    [music] xx: when music is playing, { $action }
+    [line-in] xx: when the line-in is playing, { $action }
+   *[any] xx: always, { $action }
   }
 # The same with a time window. { $from } and { $to } are times like 22:00 and 07:00.
 rule-says-window = { $trigger ->
-    [tv] xx: when the TV is on, between { $from } and { $to }, use { $profile }
-    [music] xx: when music is playing, between { $from } and { $to }, use { $profile }
-    [line-in] xx: when the line-in is playing, between { $from } and { $to }, use { $profile }
-   *[any] xx: between { $from } and { $to }, use { $profile }
+    [tv] xx: when the TV is on, between { $from } and { $to }, { $action }
+    [music] xx: when music is playing, between { $from } and { $to }, { $action }
+    [line-in] xx: when the line-in is playing, between { $from } and { $to }, { $action }
+   *[any] xx: between { $from } and { $to }, { $action }
   }
 # Why a rule is in charge now. It fills "switched to ... because ...", so it has no full stop. { $trigger } is a key the program picks: keep the keys.
 rule-because = { $trigger ->
@@ -616,6 +645,23 @@ rule-because-window = { $trigger ->
     [line-in] xx: the line-in is playing, between { $from } and { $to }
    *[any] xx: it is between { $from } and { $to }
   }
+# What a rule does, after "when the TV is on, ...". { $profile } is the name of a profile. { $room } is a room name. { $rooms } is a list of room names.
+rule-action-profile = xx: use { $profile }
+rule-action-join = xx: join the group of { $room }
+rule-action-lead = xx: lead a group with { $rooms }
+# { $action } is one of the messages above.
+rule-action-and-regroup = xx: { $action }, and put the room back in its group when it ends
+rule-action-regroup = xx: put the room back in its group when it ends
+# What a rule does with the status light and the button lock, after "when the TV is on, ...".
+rule-action-light-on = xx: turn the status light on
+rule-action-light-off = xx: turn the status light off
+rule-action-lock-on = xx: lock the buttons
+rule-action-lock-off = xx: unlock the buttons
+# What a rule did, after the rule came into charge. Lower case: they are joined into one sentence, and the first letter is made a capital.
+rule-did-light-on = xx: turned the status light on
+rule-did-light-off = xx: turned the status light off
+rule-did-lock-on = xx: locked the buttons
+rule-did-lock-off = xx: unlocked the buttons
 
 # Picking a favourite, playlist, server or item by number or name (src/domain/library.rs). { $noun } is a key the program picks: favourite, playlist, server or item. Keep the keys and translate only the text after them.
 # { $command } is a command to type, for example sonostune playlists.
@@ -799,8 +845,12 @@ auto-off-now = xx: Automatic profiles are off.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = xx: Can't switch to '{ $profile }': { $why } Remove that rule, or save a profile with that name.
 auto-switch-failed = xx: Couldn't switch to '{ $profile }': the speaker didn't take it. Check that it is on and on the same Wi-Fi.
+auto-set-failed = xx: Couldn't change the status light or the buttons: the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
 auto-switched = xx: Switched to '{ $profile }' by itself: { $because }. Undo puts the sound back.
+# { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
+auto-set-switches = xx: { $list } by itself: { $because }. Undo puts it back.
+auto-nothing-to-set = xx: This speaker has no status light or button lock the rule can set, so it changed nothing.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = xx: Couldn't set { $list }.
 # { $why } is the reason from the computer.
@@ -820,6 +870,29 @@ auto-set-by-hand = xx: Set { $list } by hand, or run sonostune undo.
 # { $name } is the name of a setting, { $value } the value it had.
 setting-set-to = xx: { $name } to { $value }
 auto-put-back-done = xx: Put the sound back as it was before the automatic switch.
+
+# Rules that group rooms (src/app/rulegroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
+# { $rule } is the rule in a sentence. { $why } is a whole sentence that says what is wrong.
+auto-cant-group = xx: Can't group for the rule '{ $rule }': { $why } Change or remove that rule.
+auto-group-itself = xx: a rule can't group { $room } with itself.
+# { $wanted } is the name that was typed.
+auto-group-several = xx: two rooms are called '{ $wanted }'. Write the address or the id of the one you mean.
+auto-group-leads = xx: { $room } leads a group of its own, and moving it would take those rooms along. Take it out of its group first.
+auto-group-failed = xx: { $room } could not be grouped: the speaker didn't take it. Check that the rooms are on and on the same Wi-Fi.
+# { $because } is why the rule is in charge, made by the rule-because messages.
+auto-grouped = xx: Grouped by itself: { $room } now plays together with { $rooms } ({ $because }). It is put back when the rule ends.
+auto-group-already = xx: { $room } already plays together as the rule says. Nothing changed.
+auto-group-partly = xx: Couldn't move { $rooms } into the group. They stay as they were.
+auto-group-undone = xx: The rule is over: the group is put back as it was before.
+auto-group-theirs-alone = xx: The group was left alone, because it changed since: { $room } plays on its own now.
+auto-group-theirs = xx: The group was left alone, because it changed since: { $room } plays together with { $rooms } now.
+# { $hand } is whole sentences that say what to type to put the group back.
+auto-group-final-left = xx: Couldn't put the group back for { $room }. { $hand }
+auto-group-keep-trying = xx: Couldn't put the group back for { $room }. We keep trying; if it stays, check the Sonos app.
+# Putting a room back in the group Sonos took it out of when the TV started. { $level } is the volume.
+auto-regroup-theirs = xx: { $room } plays together with { $rooms } now, so it was not put back in its old group.
+auto-regrouped-follows = xx: The TV is off: { $room } is back with { $other }, at volume { $level }.
+auto-regrouped-leads = xx: The TV is off: { $room } is back with { $rooms }, at volume { $level }.
 auto-internal-error = xx: sonostune hit an internal error. The sound was put back; start automatic profiles again.
 # { $room } is the name of a room.
 auto-already-running = xx: Another sonostune is already running automatic profiles for { $room }. Close it, then try again.
@@ -830,7 +903,10 @@ auto-rule-exists = xx: That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
 auto-rule-added = xx: Added rule { $number }: { $rule }. Rules are tried in this order, and the first that fits wins.
 auto-times-both = xx: Fill in both times, like 22:00 and 07:00, or leave both empty to use the rule at any time.
-auto-pick-profile = xx: Pick a profile for the rule first.
+auto-pick-profile = xx: Pick a profile for the rule first, or choose 'no profile' to set only the status light or the button lock.
+auto-pick-room = xx: Type the name of the room first. Several rooms are separated by commas, like Kitchen, Office.
+# { $checkbox } is the label of the box in the window.
+auto-keep-needs-regroup = xx: A rule with no profile has to do something else. Set the status light or the buttons, tick '{ $checkbox }' for a TV rule, or pick a profile.
 auto-switch-on = xx: Automatic profiles are on. The rules switch the sound while sonostune is open.
 auto-switch-off = xx: Automatic profiles are off. If a rule had switched the sound, it is put back.
 auto-no-rules = xx: There are no rules to remove.
@@ -871,6 +947,14 @@ control-partly = xx: { $partly }: { $failed }. { $then }
 
 # { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
 volume-at-key-limit = xx: volume stays at { $limit }, the most the volume keys may take it to
+# Said by the media notification's volume keys when the file that holds the limit for the keys can't be read. Nothing was changed.
+keys-limit-unreadable = xx: The volume limit could not be read, so the volume keys changed nothing. Open sonostune, then switch the limit off or set it again.
+# Said by the media notification and the volume keys when another speaker answers at the address of the one you picked.
+player-unit-changed = xx: Another speaker answers at this address now, so nothing was sent. Open sonostune and pick your speaker again.
+# Said by the media notification and the volume keys when the window has not picked a speaker yet (for example after an update).
+player-unit-unknown = xx: The player does not know which speaker is yours yet, so nothing was sent. Open sonostune once and pick your speaker.
+# Said by the volume keys outside the window when the speaker is not playing any more. The keys are the phone's own again.
+keys-not-playing = xx: The speaker is not playing, so the volume keys changed nothing. They are the phone's own again.
 volume-still-moving = xx: The volume is still being set. Wait a moment and try again.
 volume-restarted = xx: Volume changes hit a problem and were started again. Try once more.
 volume-stopped = xx: Volume changes stopped working. Close the window and open it again.
@@ -937,6 +1021,10 @@ note-held-source = xx: it was playing { $label }
 note-held-follows = xx: it played with { $room }
 # { $rooms } is a list of room names, for example "Den and Kitchen".
 note-held-leads = xx: { $rooms } played with it
+# Said when a note about a group a rule made is only reported.
+note-held-alone = xx: it played on its own
+# { $rooms } is a list of room names.
+note-held-ruled = xx: a rule had grouped it with { $rooms }
 # { $name } is the name of a setting and { $value } the value it had.
 note-held-setting = xx: { $name } was { $value }
 # What changed since a run, said when a note is only reported. { $now } is the volume now, { $used } the volume the run used and { $was } the volume before.
@@ -946,6 +1034,7 @@ note-theirs-setting = xx: { $name } is { $now }, and it was { $was }
 note-theirs-group-old = xx: the room is not in its group, but the note is too old to rejoin it
 # { $rooms } is a list of room names.
 note-theirs-grouped = xx: the room is grouped with { $rooms } now
+note-theirs-alone = xx: the room plays on its own now
 
 # What a comparison of two measurements says (src/domain/compare.rs). One idea per line; the lines are shown one under the other.
 compare-wobble-1 = xx: A band is a slice of the sound, from low to high.
@@ -2751,6 +2840,179 @@ window-clock-apply-now = xx: Apply now
 window-clock-skip = xx: Skip
 window-clock-over = xx: Its time is over.
 window-clock-dismiss = xx: Got it
+
+# Watch for speakers that drop off (sonostune check --watch).
+# { $count } is how many speakers. { $every } is how many seconds between looks. { $zone } is the time zone as an offset from UTC, for example UTC+01:00.
+dropoff-start = { $count ->
+    [one] xx: Watching one speaker. It is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary. Times are local, { $zone }.
+   *[other] xx: Watching { $count } speakers. Each is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary. Times are local, { $zone }.
+  }
+# { $command } is a command to type. Keep it exactly as it is.
+dropoff-none = xx: No speaker answered, so there is nothing to watch. Make sure the speakers are on and on the same network as this computer, then try again. To see what we tried, run { $command }.
+# Said when Ctrl-C can't be caught. { $why } is the reason.
+dropoff-no-ctrlc = xx: Could not set up Ctrl-C to stop the watch ({ $why }). Nothing was started. Try again from a new terminal window.
+# The name of a speaker that did not give one.
+dropoff-unnamed = xx: A speaker
+# { $count } is a whole number.
+dropoff-hours = { $count ->
+    [one] xx: { $count } hour
+   *[other] xx: { $count } hours
+  }
+dropoff-minutes = { $count ->
+    [one] xx: { $count } minute
+   *[other] xx: { $count } minutes
+  }
+dropoff-seconds = { $count ->
+    [one] xx: { $count } second
+   *[other] xx: { $count } seconds
+  }
+# { $room } is a room name. { $time } is a date and time. { $link } is a key the program picks: wifi, cable or unknown. Keep the keys.
+dropoff-gone = { $link ->
+    [wifi] xx: { $room } stopped answering at { $time }. It is on Wi-Fi.
+    [cable] xx: { $room } stopped answering at { $time }. It is on a cable.
+   *[unknown] xx: { $room } stopped answering at { $time }.
+  }
+# { $from } and { $to } are dates and times. { $length } is how long, for example 3 minutes 30 seconds.
+dropoff-back = { $link ->
+    [wifi] xx: { $room } is back at { $to }. It was gone from { $from }, for { $length }. It is on Wi-Fi.
+    [cable] xx: { $room } is back at { $to }. It was gone from { $from }, for { $length }. It is on a cable.
+   *[unknown] xx: { $room } is back at { $to }. It was gone from { $from }, for { $length }.
+  }
+# { $version } is the sonostune version and { $system } the operating system.
+dropoff-intro = xx: This summary was made by sonostune { $version } on { $system }. It has no account details, serial numbers, hardware ids or network addresses in it.
+dropoff-span = { $count ->
+    [one] xx: Watched one speaker from { $from } to { $to } ({ $length }), asking every { $every } seconds:
+   *[other] xx: Watched { $count } speakers from { $from } to { $to } ({ $length }), asking every { $every } seconds:
+  }
+dropoff-quiet = xx: Every speaker answered the whole time.
+dropoff-gaps = { $count ->
+    [one] xx: One speaker stopped answering once:
+   *[other] xx: A speaker stopped answering { $count } times:
+  }
+dropoff-gap = { $link ->
+    [wifi] xx: { $room }: gone from { $from } to { $to } ({ $length }), on Wi-Fi.
+    [cable] xx: { $room }: gone from { $from } to { $to } ({ $length }), on a cable.
+   *[unknown] xx: { $room }: gone from { $from } to { $to } ({ $length }).
+  }
+dropoff-gap-open = { $link ->
+    [wifi] xx: { $room }: gone since { $from } and still not answering when the watch ended ({ $length }), on Wi-Fi.
+    [cable] xx: { $room }: gone since { $from } and still not answering when the watch ended ({ $length }), on a cable.
+   *[unknown] xx: { $room }: gone since { $from } and still not answering when the watch ended ({ $length }).
+  }
+# This computer went to sleep or was switched off for a while. { $from } and { $to } are dates and times.
+dropoff-pause = xx: This computer was asleep or switched off from { $from } to { $to } ({ $length }). Nothing was watched then.
+# { $count } is how many missed answers in a row. { $every } is how many seconds between looks.
+dropoff-note = xx: A speaker only counts as gone after it misses { $count } answers in a row, and the times are good to about { $every } seconds. Times are the clock on this computer.
+# { $count } is how many speakers. { $list } is their addresses with the last part hidden, for example 192.168.1.x.
+dropoff-not-watched = { $count ->
+    [one] xx: One speaker answered the search but not our question, so it is not watched: { $list }. Run the watch again when it is back.
+   *[other] xx: { $count } speakers answered the search but not our question, so they are not watched: { $list }. Run the watch again when they are back.
+  }
+# Added to a gap when this computer went to sleep in the middle of it.
+dropoff-gap-slept = xx: (this computer slept during this gap)
+# Added when every watched speaker was gone at the same time.
+dropoff-together = xx: Every speaker was gone at the same time. That points to this computer or the router, not to the speakers.
+
+## Sharing a profile as a text (src/domain/share.rs, src/app/share.rs)
+
+share-not-ours = xx: That text isn't a sonostune profile. Copy the whole text that starts with sonostune1: and try again.
+share-newer = xx: That profile was made by a newer sonostune. Update sonostune, then try again.
+share-too-long = xx: That text is too long to be a profile. Copy just the profile text, from sonostune1: to the end, and try again.
+share-damaged = xx: That profile text is damaged or cut short. Ask for it again and copy all of it, then try again.
+share-empty = xx: That profile has no sound settings in it. Ask for a new copy and try again.
+# { $name } is the name of a profile.
+share-nothing-to-share = xx: There is nothing in '{ $name }' to share.
+share-needs-name = xx: That profile has no name sonostune can use. Give it one and import it again (with --name on the command line, or the name box in the window).
+share-name-taken = xx: You already have a profile called '{ $name }'. Import it again under another name (with --name on the command line, or the name box in the window).
+share-imported = xx: Saved '{ $name }'. It sets { $sets }. Apply it with: sonostune profile { $name }
+# { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list).
+share-imported-skipped = xx: Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: sonostune profile { $name }
+share-imported-unchecked = xx: Saved '{ $name }'. It sets { $sets }. The room couldn't be checked, so it's not known what it leaves out. Settings a speaker doesn't have are skipped when you apply it. Apply it with: sonostune profile { $name }
+# { $room } is the room that was typed.
+share-imported-no-room = xx: Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Check the name with: sonostune rooms. Apply it with: sonostune profile { $name }
+share-imported-nothing = xx: Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
+
+window-share-title = xx: share a profile (copies its text)
+window-share-tip = xx: Copy this profile as a text you can send to someone
+# { $name } is the name of a profile.
+window-share-copied = xx: Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
+window-share-paste-hint = xx: paste a shared profile
+window-share-name-hint = xx: name (if you want another)
+window-share-import = xx: import
+
+## Pausing every room, and starting them again
+
+# { $rooms } is a list of room names, for example "Kitchen and Den".
+everywhere-paused = xx: Paused { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-tv-left = xx: Left alone, because a TV can't be paused: { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-no-pause-left = xx: Left alone, because what plays there can't be paused: { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-resumed = xx: Playing again on { $rooms }.
+
+# { $rooms } is a list of room names.
+everywhere-changed = xx: Left alone because someone started or changed it since: { $rooms }.
+
+everywhere-nothing = xx: Nothing is playing, so there is nothing to pause.
+
+# { $command } is a command to type.
+everywhere-resume-nothing = xx: I haven't paused anything, so there is nothing to resume. Run { $command } first.
+
+# { $room } is a room name.
+everywhere-cant-reach = xx: Couldn't reach { $room }, so it may still be playing. Check that it is on and on the same network, then try again.
+
+# { $room } is a room name.
+everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. Check that it is on and on the same network, then run the same command again.
+
+# { $room } is a room name. { $why } is what the speaker said, in words.
+everywhere-room-failed = xx: { $room }: { $why }
+
+# { $why } is a short reason from the computer.
+everywhere-cant-remember = xx: Paused, but couldn't keep a note of which rooms, so resume won't know them ({ $why }). Start those rooms again from the Sonos app or the window.
+
+# { $why } is a short reason from the computer.
+everywhere-cant-forget = xx: Started again, but couldn't update the note of paused rooms ({ $why }). Running resume again is safe: rooms that already play are left alone.
+
+everywhere-some-failed = xx: Not every room was paused. Check the rooms named above, then run it again.
+
+# { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
+store-paused-cant-read = xx: can't read { $file } ({ $why }). Resume can't tell which rooms were paused. Delete that file, then start those rooms from the Sonos app or the window.
+
+window-pause-everywhere = xx: Pause everywhere
+window-pause-everywhere-tip = xx: Pauses every room that is playing. Rooms that play the TV are left alone.
+window-resume-everywhere = xx: Resume what I paused
+window-resume-everywhere-tip = xx: Starts again the rooms that Pause everywhere paused. A room you started or changed since is left alone.
+
+everywhere-some-failed-resume = xx: Not every room was started again. Check the rooms named above, then run it again.
+
+cli-all-and-room = xx: --all means every room, so it can't be used with --room. Leave one of them out.
+
+## Why a speaker that plays Atmos is not getting it (src/app/atmos.rs)
+## Each line is one sentence. The causes are things to check, in the order people usually find them.
+
+atmos-why-stereo = xx: The TV is sending plain stereo, so the speaker can't play Atmos.
+atmos-why-multi-pcm = xx: The TV is sending surround as PCM, which has no Atmos in it.
+atmos-why-dolby = xx: The TV is sending Dolby sound without Atmos.
+atmos-why-dts = xx: The TV is sending DTS, which is a different format from Atmos.
+atmos-fix-stereo-tv = xx: In the TV's sound settings, set the digital or HDMI output to Dolby, Auto or Pass-through. PCM or Stereo means plain stereo.
+atmos-fix-multi-pcm-tv = xx: In the TV's sound settings, set the digital or HDMI output to Dolby, Auto or Pass-through, so the TV hands the sound on as it is.
+atmos-fix-dolby-tv = xx: In the TV's sound settings, set the digital or HDMI output to Auto or Pass-through. Some TVs turn Atmos into plain Dolby Digital.
+atmos-fix-dts-tv = xx: In the TV app or on the player, pick a Dolby or Atmos audio track if there is one. Atmos is Dolby's format, and DTS never carries it.
+atmos-fix-cable = xx: Plug the speaker into the TV's HDMI port marked eARC (or ARC), with a cable made for it. Atmos from the TV's own apps needs eARC or ARC, not optical.
+atmos-fix-app = xx: In the app you are watching, look for an audio setting and choose Dolby Atmos, or surround, instead of stereo.
+atmos-fix-content = xx: Not everything has Atmos. Try a film or show that says Dolby Atmos on it.
+atmos-why-no-atmos = xx: This speaker doesn't play Atmos, so there is nothing to explain.
+atmos-why-no-tv-input = xx: This speaker has no TV input, so there is nothing to explain.
+atmos-why-best = xx: The TV is already sending Atmos, the best this speaker plays.
+atmos-why-quiet = xx: The TV is not sending sound right now. Play something on the TV, then try again.
+atmos-why-cant-tell = xx: We can't tell whether this speaker plays Atmos. Check the speaker's model name in the Sonos app. Arc, Arc SL, Arc Ultra, Beam (Gen 2) and Era 300 play Atmos.
+atmos-why-not-tv = xx: The speaker is not playing the TV right now, so there is nothing to explain. Switch it to the TV, then try again.
+atmos-why-unknown-format = xx: The TV is sending a format we don't know, so we can't say why there is no Atmos.
+window-hud-why = xx: what to check
 
 ## The phone's microphone (src/app/phone_mic.rs, #38)
 

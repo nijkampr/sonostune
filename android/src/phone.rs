@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JClass, JObject, JString};
 use jni::refs::Global;
 use jni::{jni_sig, jni_str, Env, JValue, JavaVM};
 use sonostune::app::clock::Alarms;
@@ -91,6 +91,13 @@ impl Phone for AndroidPhone {
             Some(text) => Ok(text.lines().map(str::to_string).collect()),
             None => Err("the phone could not look for speakers".into()),
         }
+    }
+
+    fn speaker_chosen(&self, address: &str, unit: &str) {
+        self.call("speaker chosen", |env, bridge| {
+            let (address, unit) = (JObject::from(JString::from_str(env, address)?), JObject::from(JString::from_str(env, unit)?));
+            env.call_static_method(bridge, jni_str!("speakerChosen"), jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"), &[JValue::Object(&address), JValue::Object(&unit)]).map(|_| ())
+        });
     }
 
     fn link(&self) -> Link {

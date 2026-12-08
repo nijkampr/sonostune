@@ -11,6 +11,34 @@ fn marked(text: &str) -> bool {
 }
 
 #[test]
+fn the_watch_for_drop_offs_says_everything_in_the_language() {
+    use crate::app::dropoff::{watch, Told};
+    use crate::app::fakes::{FakeClock, FakePairing, FakeSurvey, FakeUnit, FlakySurvey};
+    use crate::app::ports::Described;
+    use crate::domain::dropoff::change_text;
+    in_language("xx", || {
+        let described = Described { unit: "A".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() };
+        let one = FakeUnit { address: "192.168.1.5".into(), described: Some(described), pairing: FakePairing::Silent };
+        let survey = FlakySurvey::new(FakeSurvey::with(vec![one]));
+        let clock = FakeClock::default();
+        let (mut round, mut said) = (0, Vec::new());
+        let summary = watch(&survey, &clock, std::time::Duration::from_secs(30), &mut |by| {
+            clock.advance(by);
+            round += 1;
+            survey.set_down("192.168.1.5", (1..4).contains(&round));
+            round < 7
+        }, &mut |t| match t {
+            Told::Change(c) => said.push(change_text(c, 0)),
+            Told::Started { .. } => {}
+        }).unwrap();
+        for line in said.iter().cloned().chain(summary.text(0).lines().filter(|l| !l.trim().is_empty() && !l.contains("Kitchen,")).map(String::from)) {
+            assert!(line.trim().starts_with("xx: ") || line.trim() == "Kitchen", "not in the language: {line}");
+        }
+        assert_eq!(said.len(), 2);
+    });
+}
+
+#[test]
 fn the_system_check_says_everything_in_the_language() {
     use crate::app::check::check;
     use crate::app::fakes::{FakeEvents, FakePairing, FakeSurvey, FakeUnit};
@@ -122,6 +150,25 @@ fn automatic_profiles_say_their_rules_in_the_language() {
         let rule = crate::domain::auto::Rule::parse(&["tv", "22:00-07:00", "film"]).unwrap();
         assert!(rule.says().starts_with("xx: ") && rule.because().starts_with("xx: "), "{} / {}", rule.says(), rule.because());
         assert!(marked(&crate::domain::auto::Trigger::parse("sideways").unwrap_err()));
+        for line in ["any 06:55-07:30 +join Kitchen", "any +lead Kitchen, Office", "tv Film +regroup", "tv +regroup"] {
+            let says = crate::domain::auto::Rule::parse_line(line).unwrap().says();
+            assert!(says.starts_with("xx: ") && says.matches("xx: ").count() >= 2, "{says}");
+        }
+        for bad in ["any +join", "any +lead ,", "music late +regroup", "tv +join Den"] {
+            assert!(marked(&crate::domain::auto::Rule::parse_line(bad).unwrap_err()), "{bad}");
+        }
+        assert!(marked(&add_rule_from_form(&store, crate::domain::auto::Trigger::Any, "", "", Choice::Join(""), false, crate::app::auto::Switches::default()).unwrap_err().to_string()));
+        // the grouping itself, in the language
+        let sp = FakeSpeaker::new();
+        sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);
+        sp.will_group_with(&["Kitchen"]);
+        let mut auto = Auto::default();
+        let rules = [crate::domain::auto::Rule::parse_line("any +join Kitchen").unwrap()];
+        let said = auto.tick(&sp, &store, &rules, 0, std::time::Duration::ZERO).unwrap().unwrap();
+        assert!(marked(&said), "{said}");
+        let e = auto.tick(&sp, &store, &[crate::domain::auto::Rule::parse_line("any +join Garage").unwrap()], 0, std::time::Duration::ZERO).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        assert!(e.contains("xx: The rule is over") && e.contains("xx: Can't group"), "the old group goes back before the next rule: {e}");
     });
 }
 

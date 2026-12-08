@@ -46,6 +46,12 @@ impl AudioFormat {
         }
     }
 
+    /// DTS, by the speaker's own codes: a different format from Dolby's, and never Atmos. Each code is listed on
+    /// purpose, so a number we don't know is not taken for DTS.
+    pub fn is_dts(self) -> bool {
+        matches!(self.0, 84934721)
+    }
+
     pub fn family(self) -> Family {
         match self.0 {
             59 | 61 | 63 => Family::Atmos,
@@ -71,5 +77,9 @@ mod tests {
         }
         assert!(AudioFormat(59).name().to_lowercase().contains("atmos"));
         assert!(!AudioFormat(123_456).name().is_empty());
+        assert!(AudioFormat(84934721).is_dts());
+        for not in [84934713, 84934714, 59, 0, 123_456, 84934722] {
+            assert!(!AudioFormat(not).is_dts(), "code {not}");
+        }
     }
 }

@@ -90,7 +90,37 @@ final class Bridge {
 
     static native String now(String address);
 
+    /**
+     * The window picked this speaker: from now on this address means this unit id. A speaker that answers at the address as
+     * another unit later is refused by every press (the notification says to open sonostune). Runs no network call.
+     */
+    static native void expect(String address, String unit);
+
+    /** Called by the Rust side when the window has a speaker (picked or found again): the media notification starts for it, after asking about notifications once. */
+    static void speakerChosen(String address, String unit) {
+        MainActivity.speakerChosen(address, unit);
+    }
+
     static native String pause(String address);
+
+    /** Play again after a pause: the JSON of `sonostune resume --json`. */
+    static native String resume(String address);
+
+    /** The next track: the JSON of `sonostune next --json`. */
+    static native String next(String address);
+
+    /** The track before: the JSON of `sonostune previous --json`. */
+    static native String previous(String address);
+
+    /**
+     * The phone's volume keys when the window is not the one taking them (the lock screen, the screen off):
+     * {@code presses} is up minus down since the last call. The Rust side holds it to a few steps and to the limit for the keys it
+     * reads from {@code configDir} (the settings folder, which this process does not get from the environment).
+     * {@code recheck} (1) asks the speaker first whether it plays: the phone's last read is old, and a speaker that someone paused
+     * elsewhere refuses the keys. Answers like {@code sonostune volume --json}, or the error object when a step is held back
+     * (the limit, not playing, another speaker).
+     */
+    static native String volumeKeys(String address, int presses, String configDir, int recheck);
 
     /**
      * One command for the favourite room, the room last used, for the widget and the tile (#40). {@code folder} is the settings

@@ -17,7 +17,7 @@ use crate::domain::musicserver::{Node, Server};
 use crate::app::queue_edit::Snapshot;
 use crate::app::rooms::Listed;
 use crate::app::volume::Levels;
-use crate::domain::auto::AutoFile;
+use crate::domain::auto::{Action, AutoFile};
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 use crate::domain::state::Capabilities;
@@ -189,7 +189,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "watch", "check --watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -211,6 +211,52 @@ struct Done {
 pub fn ok(message: &str) -> String {
     line(Done { ok: true, message: message.trim().to_string() })
 }
+
+#[derive(Serialize)]
+struct LeftRoom {
+    room: String,
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+struct Everywhere {
+    ok: bool,
+    message: String,
+    paused: Vec<String>,
+    resumed: Vec<String>,
+    left: Vec<LeftRoom>,
+    forgotten: Vec<String>,
+    failed: Vec<String>,
+}
+
+/// `pause --all` and `resume --all`: the sentences the plain output prints, and what happened to each room.
+pub fn everywhere(r: &crate::app::pause_all::Report) -> String {
+    let rooms = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    let (paused, resumed) = if r.resuming { (Vec::new(), rooms(&r.done)) } else { (rooms(&r.done), Vec::new()) };
+    let mut failed = rooms(&r.failed);
+    failed.extend(r.warning.iter().map(|w| text(w)));
+    line(Everywhere {
+        ok: !r.any_failed(),
+        message: r.text().trim().to_string(),
+        paused,
+        resumed,
+        left: r.left.iter().map(|(room, why)| LeftRoom { room: text(room), reason: why.word() }).collect(),
+        forgotten: rooms(&r.forgotten),
+        failed,
+    })
+}
+
+/// An answer that is already JSON, with the fields of what happened, carried as an error so the exit code is not 0.
+#[derive(Debug)]
+pub struct Structured(pub String);
+
+impl std::fmt::Display for Structured {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Structured {}
 
 #[derive(Serialize)]
 struct Clocked<'a> {
@@ -310,6 +356,13 @@ struct TvInput {
     family: &'static str,
 }
 
+/// Why the TV is not sending Atmos: only on a speaker that plays Atmos, and only when a lesser format comes in.
+#[derive(Serialize)]
+struct AtmosWhy {
+    summary: String,
+    causes: Vec<String>,
+}
+
 #[derive(Serialize)]
 struct Status {
     room: String,
@@ -333,6 +386,7 @@ struct Status {
     touch_lock: Option<bool>,
     trueplay: &'static str,
     tv_input: Option<TvInput>,
+    atmos_why: Option<AtmosWhy>,
     transport: Option<&'static str>,
     now_playing: Option<String>,
 }
@@ -376,6 +430,7 @@ pub fn status(p: &Player, st: &State) -> String {
                 Family::Other => "other",
             },
         }),
+        atmos_why: crate::app::atmos::why(st).map(|w| AtmosWhy { summary: w.summary, causes: w.causes }),
         transport: (!st.transport.is_empty()).then(|| Play::from_transport(&st.transport).word()),
         now_playing: some(&st.now),
     })
@@ -738,7 +793,18 @@ struct RuleItem {
     number: usize,
     when: &'static str,
     between: Option<String>,
-    profile: String,
+    /// What the rule does: profile, join, lead or nothing.
+    action: &'static str,
+    /// The profile; null for a rule that groups rooms.
+    profile: Option<String>,
+    /// The rooms a join or lead rule names.
+    rooms: Vec<String>,
+    /// A TV rule that puts the room back in its group when it ends.
+    regroup: bool,
+    /// The status light while the rule is in charge: true for on, false for off, null to leave it.
+    light: Option<bool>,
+    /// The button lock while the rule is in charge: true for locked, false for unlocked, null to leave it.
+    lock: Option<bool>,
     description: String,
     never_fires: Option<String>,
 }
@@ -759,7 +825,21 @@ pub fn auto_rules(file: &AutoFile, caps: Option<&Capabilities>) -> String {
             number: i + 1,
             when: r.trigger.word(),
             between: r.window.map(|w| w.text()),
-            profile: text(&r.profile),
+            action: match r.action {
+                Action::Profile(_) => "profile",
+                Action::Join(_) => "join",
+                Action::Lead(_) => "lead",
+                Action::Nothing => "nothing",
+            },
+            profile: r.profile().map(text),
+            rooms: match &r.action {
+                Action::Join(room) => vec![text(room)],
+                Action::Lead(rooms) => rooms.iter().map(|r| text(r)).collect(),
+                _ => Vec::new(),
+            },
+            regroup: r.regroup,
+            light: r.light,
+            lock: r.lock,
             description: r.says(),
             never_fires: caps.and_then(|c| r.not_applicable(c)),
         })
@@ -1016,6 +1096,37 @@ mod tests {
     }
 
     #[test]
+    fn pause_everywhere_lists_what_happened_to_each_room() {
+        use crate::app::pause_all::{Report, Why};
+        let r = Report {
+            done: vec!["Kitchen".into()],
+            left: vec![("Den".into(), Why::Tv), ("Shed".into(), Why::NoPause)],
+            failed: vec!["Hall: nope".into()],
+            ..Report::default()
+        };
+        let v: serde_json::Value = serde_json::from_str(&everywhere(&r)).unwrap();
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["ok"], false, "a failed room makes it not ok");
+        assert_eq!(v["paused"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["resumed"], serde_json::json!([]));
+        assert_eq!(v["left"], serde_json::json!([{"room": "Den", "reason": "tv"}, {"room": "Shed", "reason": "no_pause"}]));
+        assert_eq!(v["forgotten"], serde_json::json!([]));
+        assert_eq!(v["failed"], serde_json::json!(["Hall: nope"]));
+        assert!(v["message"].as_str().unwrap().contains("Kitchen"));
+    }
+
+    #[test]
+    fn resume_everywhere_lists_resumed_and_forgotten_rooms_and_rooms_left_alone_are_ok() {
+        use crate::app::pause_all::Report;
+        let r = Report { done: vec!["Kitchen".into()], forgotten: vec!["Den".into()], resuming: true, ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&everywhere(&r)).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["resumed"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["paused"], serde_json::json!([]));
+        assert_eq!(v["forgotten"], serde_json::json!(["Den"]));
+    }
+
+    #[test]
     fn rooms_mark_the_one_in_use_and_the_pinned_ones_in_the_order_given() {
         let kitchen = Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() };
         let den = Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den\x1b[2J".into() };
@@ -1031,7 +1142,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"transport":"playing","now_playing":"TV"}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"atmos_why":null,"transport":"playing","now_playing":"TV"}"#
         );
         sp.edit(|s| {
             s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
@@ -1045,7 +1156,7 @@ mod tests {
         });
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"transport":null,"now_playing":null}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"atmos_why":null,"transport":null,"now_playing":null}"#
         );
     }
 
@@ -1058,6 +1169,37 @@ mod tests {
             assert_eq!(v["tv_input"]["family"], family);
             assert_eq!(v["tv_input"]["code"], code);
         }
+    }
+
+    #[test]
+    fn atmos_why_is_there_only_for_a_lesser_format_on_a_speaker_that_plays_atmos() {
+        let sp = FakeSpeaker::new();
+        let why = |code: i64| {
+            sp.edit(|s| s.format = crate::domain::AudioFormat(code));
+            let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+            v["atmos_why"].clone()
+        };
+        for code in [2, 33554434, 84934658, 7, 84934714, 84934721] {
+            let w = why(code);
+            assert!(w["summary"].as_str().is_some_and(|s| !s.is_empty()), "{code}");
+            assert!(w["causes"].as_array().is_some_and(|c| c.len() >= 3 && c.iter().all(|x| x.is_string())), "{code}");
+        }
+        for code in [59, 61, 63, 0, 21, 22, 999] {
+            assert!(why(code).is_null(), "{code}");
+        }
+        // a speaker without height speakers never gets one, whatever the TV sends
+        let plain = FakeSpeaker::new().without_height();
+        plain.edit(|s| s.format = crate::domain::AudioFormat(2));
+        let v: serde_json::Value = serde_json::from_str(&status(plain.player(), &plain.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
+        // nor when we can't tell, nor when the speaker plays something other than the TV
+        let unsure = FakeSpeaker::new().without_height().with_model("");
+        unsure.edit(|s| s.format = crate::domain::AudioFormat(2));
+        let v: serde_json::Value = serde_json::from_str(&status(unsure.player(), &unsure.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
+        sp.edit(|s| (s.format, s.now, s.now_is_tv) = (crate::domain::AudioFormat(2), "Artist · Song".into(), false));
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
     }
 
     #[test]
@@ -1280,7 +1422,7 @@ mod tests {
         assert_eq!(
             auto_rules(&file, None),
             format!(
-                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","profile":"Late","description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"profile":"film","description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
+                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","action":"profile","profile":"Late","rooms":[],"regroup":false,"light":null,"lock":null,"description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"action":"profile","profile":"film","rooms":[],"regroup":false,"light":null,"lock":null,"description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
             )
         );
         let no_tv = Capabilities { tv: false, ..Capabilities::default() };
