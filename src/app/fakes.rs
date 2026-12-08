@@ -1269,6 +1269,12 @@ pub struct MemStore {
     /// Only keeping it fails while this is set.
     pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
+    history_on: AtomicBool,
+    history: Mutex<Vec<crate::domain::history::Entry>>,
+    /// Reading the history fails while this is set.
+    pub fail_history_loads: AtomicBool,
+    /// Adding to the history fails while this is set.
+    pub fail_history_appends: AtomicBool,
     paused: Mutex<Vec<crate::domain::paused::Paused>>,
     /// Reading the paused rooms fails while this is set.
     pub fail_paused_loads: AtomicBool,
@@ -1466,6 +1472,34 @@ impl Store for MemStore {
         }
         *self.paused.lock().unwrap() = list.to_vec();
         Ok(())
+    }
+    fn history_enabled(&self) -> bool {
+        self.history_on.load(Ordering::SeqCst)
+    }
+    fn has_history(&self) -> bool {
+        !self.history.lock().unwrap().is_empty()
+    }
+    fn set_history_enabled(&self, on: bool) -> R<()> {
+        self.history_on.store(on, Ordering::SeqCst);
+        Ok(())
+    }
+    fn load_history(&self) -> R<Vec<crate::domain::history::Entry>> {
+        if self.fail_history_loads.load(Ordering::SeqCst) {
+            return Err("can't read history.txt".into());
+        }
+        Ok(self.history.lock().unwrap().clone())
+    }
+    fn append_history(&self, entry: &crate::domain::history::Entry) -> R<()> {
+        if self.fail_history_appends.load(Ordering::SeqCst) {
+            return Err("can't save history.txt".into());
+        }
+        let mut list = self.history.lock().unwrap();
+        list.push(entry.clone());
+        *list = crate::domain::history::trimmed(&list, crate::domain::history::CUT_TO);
+        Ok(())
+    }
+    fn clear_history(&self) -> R<usize> {
+        Ok(std::mem::take(&mut *self.history.lock().unwrap()).len())
     }
     fn load_key_limit(&self) -> Option<i64> {
         *self.key_limit.lock().unwrap()
