@@ -156,7 +156,7 @@ fn measuring_shows_a_marked_made_up_result_and_plays_nothing() {
 #[test]
 fn a_command_that_is_not_in_the_demo_says_so_and_does_not_search() {
     let home = Home::new("not-here");
-    for args in [&["play", "song.mp3"][..], &["check"], &["paths"], &["alarm"], &["auto", "list"]] {
+    for args in [&["play", "song.mp3"][..], &["check"], &["paths"], &["alarm"], &["auto", "list"], &["pause", "--all"], &["events"]] {
         let started = std::time::Instant::now();
         let o = home.run(args);
         assert_eq!(o.status.code(), Some(1), "{args:?}");

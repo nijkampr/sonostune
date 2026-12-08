@@ -39,15 +39,16 @@ use crate::app::auto::{self, Channel, Ending, Handle};
 use crate::app::clock;
 use crate::app::leader::Lead;
 use crate::app::live::Live;
-use crate::app::fast_volume::{key_request, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
+use crate::app::fast_volume::{key_request, presses_per_burst, Aim, Done, Keeper, Ready, Reading, VolumeActor, Want, STEP};
 use crate::app::volume::{self, Levels};
-use crate::app::{control, grouping};
+use crate::app::{control, grouping, share};
 use crate::domain::now::clean_text;
 use crate::adapters::web::WebLinks;
 use crate::app::play::play_file;
 use crate::app::web;
 use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
+use crate::app::pause_all;
 use crate::app::ports::Served;
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
@@ -69,6 +70,8 @@ enum Cmd {
     Set(Setting, Value, bool),
     Profile(String),
     Save(String),
+    /// A shared profile text, and the name to save it under if the person typed one.
+    Import(String, String),
     Undo,
     Play(PathBuf),
     /// A web link: a radio stream, an audio file on the internet, or a playlist holding one.
@@ -87,6 +90,21 @@ enum Cmd {
     /// Join the room with this name.
     Group(String),
     Ungroup,
+    /// Pause every room that plays (not the TV), and remember which.
+    PauseAll,
+    /// Start again the rooms PauseAll paused, except any that someone changed since.
+    ResumeAll,
+}
+
+/// Pause or resume every room of the house from the window: the use case over the rooms found now, said in one line.
+fn everywhere(sp: &dyn Device, which: pause_all::Which) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    // the demo has one room and no network: nothing to pause everywhere
+    if crate::adapters::demo::active() {
+        return Err(Box::new(crate::app::ports::SaidNo(msg!("demo-no-everywhere"))));
+    }
+    let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
+    let report = crate::ui::everywhere::run(found, which);
+    if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
 }
 
 /// Replacing the queue needs a yes first; this is what the dialog shows.
@@ -209,6 +227,8 @@ pub struct Session {
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
     cmd_tx: Sender<Cmd>,
+    /// Some rooms were paused by "pause everywhere" and are waiting to be started again.
+    paused_any: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     /// A folder or playlist is playing: the track buttons show.
     listing: Arc<AtomicBool>,
@@ -241,6 +261,11 @@ pub struct Session {
 
     saved: Vec<String>,
     new_name: String,
+    /// The text of the profile last shared, shown so it can be copied by hand too (a phone has no copy button).
+    shared_text: String,
+    /// Sharing: the pasted text and the name to save it under.
+    import_text: String,
+    import_name: String,
     /// The web link being typed in the footer.
     link: String,
     /// The rules for switching profiles by themselves, and the form for a new one.
@@ -252,6 +277,9 @@ pub struct Session {
     auto_what: AutoWhat,
     auto_rooms: String,
     auto_regroup: bool,
+    /// The status light and the button lock the new rule sets (None leaves them alone).
+    auto_light: Option<bool>,
+    auto_lock: Option<bool>,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
     /// Another sonostune runs the loop for this room: this window shows its switch as off and
@@ -300,10 +328,8 @@ fn room_row_widths(available: f32) -> (f32, f32) {
 
 /// The most presses of the phone's volume keys one turn of the window acts on. A held key or a burst of presses is
 /// folded anyway; this keeps a pile-up (the window was busy, a stuck key) from becoming a big jump.
-const MOST_PRESSES_PER_TURN: i64 = 3;
-
 fn presses_per_turn(presses: i64) -> i64 {
-    presses.clamp(-MOST_PRESSES_PER_TURN, MOST_PRESSES_PER_TURN)
+    presses_per_burst(presses)
 }
 
 /// How long undo, a profile or "same level for every room" waits for a volume change that is still on its way.
@@ -347,6 +373,8 @@ impl Drop for Session {
 
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
+        // the phone may show a media notification for this speaker (no effect on a computer)
+        crate::app::find::speaker_chosen(&player);
         // in the demo the speaker is made up, and nothing listens for its notices
         let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
             (crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
@@ -430,8 +458,11 @@ impl Session {
             });
         }
 
+        // rooms are waiting to be started again by "resume what I paused": read again on every round of the reader,
+        // so a `pause --all` or `resume --all` from the command line shows up too
+        let paused_any = Arc::new(AtomicBool::new(store().load_paused().is_ok_and(|l| !l.is_empty())));
         {
-            let (sp, stop, ctx) = (sp.clone(), stop.clone(), ctx.clone());
+            let (sp, stop, ctx, paused_any) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone());
             let (wake_tx, wake_rx) = channel::<()>();
             live.wake_on(wake_tx);
             let pace = live.pace();
@@ -462,6 +493,7 @@ impl Session {
                     if levels_tx.send(if grouped { volume::levels(&*sp) } else { None }).is_err() {
                         break;
                     }
+                    paused_any.store(store().load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                     ctx.request_repaint();
                     match wake_rx.recv_timeout(pace.every(Duration::from_millis(1500))) {
                         // a burst of notices is one read
@@ -473,7 +505,7 @@ impl Session {
             });
         }
         {
-            let (sp, ctx, listing, sharing) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone());
+            let (sp, ctx, listing, sharing, paused_any) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone());
             thread::spawn(move || {
                 let store = store();
                 // whatever file is playing; replacing it stops the old one
@@ -576,6 +608,7 @@ impl Session {
                             settle.once_settled(VOLUME_WAIT, || control::apply_profile(&*sp, &*store, &n))
                         }
                         Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
+                        Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
                             settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &*store))
@@ -584,6 +617,11 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
+                        Cmd::PauseAll | Cmd::ResumeAll => {
+                            let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
+                            paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
+                            said
+                        }
                         Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {
                             direct(&sp).and_then(|(lead, who)| {
                                 web::start(&*lead, &ready)?;
@@ -630,6 +668,7 @@ impl Session {
             rooms_rx,
             rooms: Vec::new(),
             cmd_tx,
+            paused_any,
             stop,
             listing,
             sharing,
@@ -651,6 +690,9 @@ impl Session {
             synced: false,
             saved: saved_profiles(),
             new_name: String::new(),
+            shared_text: String::new(),
+            import_text: String::new(),
+            import_name: String::new(),
             link: String::new(),
             auto_file: store().load_auto().unwrap_or_default(),
             auto_version: store().auto_version(),
@@ -664,6 +706,8 @@ impl Session {
             auto_what: AutoWhat::Profile,
             auto_rooms: String::new(),
             auto_regroup: false,
+            auto_light: None,
+            auto_lock: None,
             autopilot,
             auto_refused: false,
             clock_missed: Vec::new(),
@@ -1134,16 +1178,39 @@ impl Session {
             return self.phone_header(ui, busy);
         }
         let mut switch = false;
+        let mut everywhere = None;
         ui.horizontal(|ui| {
             ui.label(big("sonostune", 18.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let r = ui.add_enabled_ui(!busy, |ui| toggle(ui, &msg!("window-switch-room"), false)).inner;
                 switch = r.on_hover_text(msg!("window-switch-room-tip")).clicked();
+                everywhere = self.everywhere_buttons(ui, busy);
                 ui.label(mono(&self.sp.player().room).color(PAPER));
             });
         });
+        if let Some(cmd) = everywhere {
+            self.send(cmd);
+        }
         ui.add_space(10.0);
         switch
+    }
+
+    /// "Pause everywhere", and "Resume what I paused" while some rooms wait for it. Which was pressed, if any.
+    fn everywhere_buttons(&self, ui: &mut egui::Ui, busy: bool) -> Option<Cmd> {
+        let mut pressed = None;
+        // the demo has one room: no pause everywhere
+        if crate::adapters::demo::active() {
+            return None;
+        }
+        ui.add_enabled_ui(!busy, |ui| {
+            if toggle(ui, &msg!("window-pause-everywhere"), false).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
+                pressed = Some(Cmd::PauseAll);
+            }
+            if self.paused_any.load(Ordering::SeqCst) && toggle(ui, &msg!("window-resume-everywhere"), false).on_hover_text(msg!("window-resume-everywhere-tip")).clicked() {
+                pressed = Some(Cmd::ResumeAll);
+            }
+        });
+        pressed
     }
 
     /// The phone's top: the room's name, and the list of rooms one tap away.
@@ -1158,6 +1225,16 @@ impl Session {
                 });
             });
         });
+        // side by side when they fit, one above the other on a narrow screen
+        let mut everywhere = None;
+        if ui.available_width() >= 360.0 {
+            ui.horizontal(|ui| everywhere = self.everywhere_buttons(ui, busy));
+        } else {
+            ui.vertical(|ui| everywhere = self.everywhere_buttons(ui, busy));
+        }
+        if let Some(cmd) = everywhere {
+            self.send(cmd);
+        }
         ui.add_space(6.0);
         switch
     }
@@ -1726,6 +1803,43 @@ impl Session {
                 self.send(Cmd::Save(name));
             }
         });
+        self.share(ui);
+    }
+
+    /// Share a profile as a text, and take one in. Importing only saves it: the person applies it with the buttons above.
+    fn share(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(6.0);
+        ui.label(mono(msg!("window-share-title")));
+        let mut shared = None;
+        ui.horizontal_wrapped(|ui| {
+            let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+            names.extend(self.saved.iter().cloned());
+            for name in names {
+                if toggle(ui, &name, false).on_hover_text(msg!("window-share-tip")).clicked() {
+                    shared = Some(name);
+                }
+            }
+        });
+        if let Some(name) = shared {
+            self.status = Some(Status::action(share::export(&*store(), &name).map(|text| {
+                ui.ctx().copy_text(text.clone());
+                self.shared_text = text;
+                msg!("window-share-copied", name = name.as_str())
+            }).map_err(|e| e.to_string())));
+        }
+        if !self.shared_text.is_empty() {
+            // read only: it shows the text to copy by hand, and a change by typing is thrown away
+            let mut shown = self.shared_text.clone();
+            ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.import_text).hint_text(msg!("window-share-paste-hint")).desired_width(phone::field_width(ui.available_width(), 90.0)));
+            ui.add(egui::TextEdit::singleline(&mut self.import_name).hint_text(msg!("window-share-name-hint")).desired_width(110.0));
+            if toggle(ui, &msg!("window-share-import"), false).clicked() && !self.import_text.trim().is_empty() {
+                let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
+                self.send(Cmd::Import(text, name));
+            }
+        });
     }
 
     /// The clock rules that did not run (only where the phone's alarms exist: on a computer there are none).
@@ -1869,20 +1983,20 @@ impl Session {
         });
         ui.horizontal_wrapped(|ui| {
             for (what, label) in [(AutoWhat::Profile, msg!("window-auto-use")), (AutoWhat::Join, msg!("window-auto-join")), (AutoWhat::Lead, msg!("window-auto-lead")), (AutoWhat::Nothing, msg!("window-auto-keep"))] {
-                // a TV can't join a group without losing its sound, and only a TV rule has a group to put back
-                if (what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
+                // a TV can't join a group without losing its sound
+                if what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
                     continue;
                 }
                 if toggle(ui, &label, self.auto_what == what).clicked() {
                     self.auto_what = what;
-                    // a rule that switches nothing is only for putting the room back
-                    if what == AutoWhat::Nothing {
+                    // a TV rule with no profile and no light or lock is for putting the room back
+                    if what == AutoWhat::Nothing && self.auto_trigger == Trigger::Tv && self.auto_light.is_none() && self.auto_lock.is_none() {
                         self.auto_regroup = true;
                     }
                 }
             }
         });
-        if (self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv) || (self.auto_what == AutoWhat::Nothing && self.auto_trigger != Trigger::Tv) {
+        if self.auto_what == AutoWhat::Join && self.auto_trigger == Trigger::Tv {
             self.auto_what = AutoWhat::Profile;
         }
         if self.auto_what == AutoWhat::Profile {
@@ -1896,6 +2010,25 @@ impl Session {
         } else if self.auto_what != AutoWhat::Nothing {
             ui.add(egui::TextEdit::singleline(&mut self.auto_rooms).hint_text(msg!("window-auto-room-hint")).desired_width(240.0));
         }
+        // the light and the lock: only what this speaker reports, and not for a rule that groups rooms
+        let groups = matches!(self.auto_what, AutoWhat::Join | AutoWhat::Lead);
+        for (setting, label, slot, on, off) in [
+            (Setting::Light, msg!("window-auto-light"), &mut self.auto_light, msg!("window-auto-light-on"), msg!("window-auto-light-off")),
+            (Setting::Lock, msg!("window-auto-lock"), &mut self.auto_lock, msg!("window-auto-lock-on"), msg!("window-auto-lock-off")),
+        ] {
+            if groups || self.mirror.value(setting).is_none() {
+                *slot = None;
+                continue;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono(label));
+                for (choice, text) in [(None, msg!("window-auto-leave")), (Some(true), on), (Some(false), off)] {
+                    if toggle(ui, &text, *slot == choice).clicked() {
+                        *slot = choice;
+                    }
+                }
+            });
+        }
         if self.auto_trigger == Trigger::Tv {
             ui.checkbox(&mut self.auto_regroup, msg!("window-auto-regroup")).on_hover_text(msg!("window-auto-regroup-tip"));
         }
@@ -1907,11 +2040,13 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            result = Some(auto::add_rule_from_form(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup));
+            result = Some(auto::add_rule_from_form(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();
                 self.auto_rooms.clear();
+                self.auto_light = None;
+                self.auto_lock = None;
             }
         }
         if let Some(r) = result {

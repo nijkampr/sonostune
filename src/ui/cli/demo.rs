@@ -182,9 +182,9 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!();
             }
         }
-        Cmd::Pause | Cmd::Resume | Cmd::Next | Cmd::Previous | Cmd::Seek { .. } => {
+        Cmd::Pause { all: false } | Cmd::Resume { all: false } | Cmd::Next | Cmd::Previous | Cmd::Seek { .. } => {
             let action = match &cmd {
-                Cmd::Pause => Action::Pause,
+                Cmd::Pause { .. } => Action::Pause,
                 Cmd::Next => Action::Next,
                 Cmd::Previous => Action::Previous,
                 Cmd::Seek { time } => Action::Seek(seek_time(time)?),

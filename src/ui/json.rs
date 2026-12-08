@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::app::alarms::Listing;
 use crate::app::coded::Code;
+use crate::app::events::Change;
 use crate::app::library::View;
 use crate::domain::musicserver::{Node, Server};
 use crate::app::queue_edit::Snapshot;
@@ -189,7 +190,7 @@ pub fn usage_error(clap_message: &str) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, the README and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "watch", "check --watch", "say", "serve", "paths", "recover", "tuning", "measure", "spectrum", "auto", "window", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -211,6 +212,52 @@ struct Done {
 pub fn ok(message: &str) -> String {
     line(Done { ok: true, message: message.trim().to_string() })
 }
+
+#[derive(Serialize)]
+struct LeftRoom {
+    room: String,
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+struct Everywhere {
+    ok: bool,
+    message: String,
+    paused: Vec<String>,
+    resumed: Vec<String>,
+    left: Vec<LeftRoom>,
+    forgotten: Vec<String>,
+    failed: Vec<String>,
+}
+
+/// `pause --all` and `resume --all`: the sentences the plain output prints, and what happened to each room.
+pub fn everywhere(r: &crate::app::pause_all::Report) -> String {
+    let rooms = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    let (paused, resumed) = if r.resuming { (Vec::new(), rooms(&r.done)) } else { (rooms(&r.done), Vec::new()) };
+    let mut failed = rooms(&r.failed);
+    failed.extend(r.warning.iter().map(|w| text(w)));
+    line(Everywhere {
+        ok: !r.any_failed(),
+        message: r.text().trim().to_string(),
+        paused,
+        resumed,
+        left: r.left.iter().map(|(room, why)| LeftRoom { room: text(room), reason: why.word() }).collect(),
+        forgotten: rooms(&r.forgotten),
+        failed,
+    })
+}
+
+/// An answer that is already JSON, with the fields of what happened, carried as an error so the exit code is not 0.
+#[derive(Debug)]
+pub struct Structured(pub String);
+
+impl std::fmt::Display for Structured {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Structured {}
 
 #[derive(Serialize)]
 struct Clocked<'a> {
@@ -345,6 +392,16 @@ struct Status {
     now_playing: Option<String>,
 }
 
+fn family_word(f: Family) -> &'static str {
+    match f {
+        Family::Atmos => "atmos",
+        Family::Dolby => "dolby",
+        Family::Pcm => "pcm",
+        Family::Silent => "silent",
+        Family::Other => "other",
+    }
+}
+
 /// `status`: the sound settings. What this speaker doesn't have is null.
 pub fn status(p: &Player, st: &State) -> String {
     let Capabilities { sub, surrounds, height, tv, .. } = st.caps;
@@ -373,17 +430,7 @@ pub fn status(p: &Player, st: &State) -> String {
             Trueplay::Off => "off",
             Trueplay::NotTuned => "not_tuned",
         },
-        tv_input: tv.then(|| TvInput {
-            code: st.format.code(),
-            name: st.format.name(),
-            family: match st.format.family() {
-                Family::Atmos => "atmos",
-                Family::Dolby => "dolby",
-                Family::Pcm => "pcm",
-                Family::Silent => "silent",
-                Family::Other => "other",
-            },
-        }),
+        tv_input: tv.then(|| TvInput { code: st.format.code(), name: st.format.name(), family: family_word(st.format.family()) }),
         atmos_why: crate::app::atmos::why(st).map(|w| AtmosWhy { summary: w.summary, causes: w.causes }),
         transport: (!st.transport.is_empty()).then(|| Play::from_transport(&st.transport).word()),
         now_playing: some(&st.now),
@@ -502,6 +549,48 @@ pub fn now(p: &Player, n: &NowPlaying) -> String {
         controls: Buttons { pause: n.controls.pause, next: n.controls.next, previous: n.controls.previous, seek: n.controls.seek },
         art: n.art.as_deref().and_then(some),
     })
+}
+
+// ------------------------------------------------------------------ events
+
+/// What changed. `event` names the kind; the other fields are that kind's own.
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum What {
+    Volume { volume: i64 },
+    Mute { muted: bool },
+    PlayState { state: &'static str },
+    Track { title: Option<String>, artist: Option<String>, album: Option<String> },
+    Source { source: &'static str },
+    Group { with: Vec<String> },
+    Format { code: i64, name: String, family: &'static str },
+    Reachable { reachable: bool },
+}
+
+#[derive(Serialize)]
+struct Event {
+    #[serde(flatten)]
+    what: What,
+    room: String,
+    /// When we saw it, in seconds since 1 January 1970 (UTC).
+    at: u64,
+    /// True on the lines `--initial` starts with: how things are, not a change.
+    initial: bool,
+}
+
+/// `events`: one line for one change. Only the fields named here: nothing from the speaker's notices.
+pub fn event(room: &str, at: u64, change: &Change, initial: bool) -> String {
+    let what = match change {
+        Change::Volume(v) => What::Volume { volume: *v },
+        Change::Muted(m) => What::Mute { muted: *m },
+        Change::State(p) => What::PlayState { state: p.word() },
+        Change::Track { title, artist, album } => What::Track { title: some(title), artist: some(artist), album: some(album) },
+        Change::Source(s) => What::Source { source: source_name(s) },
+        Change::Group(rooms) => What::Group { with: rooms.iter().map(|r| text(r)).collect() },
+        Change::Reachable(r) => What::Reachable { reachable: *r },
+        Change::Format(f) => What::Format { code: f.code(), name: f.name(), family: family_word(f.family()) },
+    };
+    line(Event { what, room: text(room), at, initial })
 }
 
 // ------------------------------------------------------------------ lists
@@ -755,6 +844,10 @@ struct RuleItem {
     rooms: Vec<String>,
     /// A TV rule that puts the room back in its group when it ends.
     regroup: bool,
+    /// The status light while the rule is in charge: true for on, false for off, null to leave it.
+    light: Option<bool>,
+    /// The button lock while the rule is in charge: true for locked, false for unlocked, null to leave it.
+    lock: Option<bool>,
     description: String,
     never_fires: Option<String>,
 }
@@ -788,6 +881,8 @@ pub fn auto_rules(file: &AutoFile, caps: Option<&Capabilities>) -> String {
                 _ => Vec::new(),
             },
             regroup: r.regroup,
+            light: r.light,
+            lock: r.lock,
             description: r.says(),
             never_fires: caps.and_then(|c| r.not_applicable(c)),
         })
@@ -890,6 +985,62 @@ mod tests {
     use crate::app::{alarms, auto, connect, control, favourites, grouping, playback, sleep};
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
     use crate::domain::library::Kind;
+
+    /// Every kind of change, the line it gives, and the fields the README documents for it: no more, no less.
+    #[test]
+    fn each_kind_of_change_gives_one_line_with_the_documented_fields() {
+        use crate::app::events::Change;
+        use crate::domain::AudioFormat;
+        let readme = include_str!("../../README.md");
+        let all: Vec<(Change, &str, &[&str])> = vec![
+            (Change::Volume(34), "volume", &["volume"]),
+            (Change::Muted(true), "mute", &["muted"]),
+            (Change::State(Play::Paused), "play_state", &["state"]),
+            (Change::Track { title: "Song".into(), artist: "".into(), album: "A".into() }, "track", &["title", "artist", "album"]),
+            (Change::Source(Source::LineIn), "source", &["source"]),
+            (Change::Group(vec!["Den".into()]), "group", &["with"]),
+            (Change::Format(AudioFormat(59)), "format", &["code", "name", "family"]),
+            (Change::Reachable(false), "reachable", &["reachable"]),
+        ];
+        for (change, kind, fields) in all {
+            let line = event("Living", 1_796_718_000, &change, false);
+            assert!(!line.contains('\n'), "one line: {line}");
+            let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+            keys.sort();
+            let mut want: Vec<&str> = ["version", "event", "room", "at", "initial"].iter().chain(fields.iter()).copied().collect();
+            want.sort();
+            assert_eq!(keys, want, "{line}");
+            assert_eq!((v["version"].as_i64(), v["event"].as_str(), v["room"].as_str(), v["at"].as_u64(), v["initial"].as_bool()), (Some(1), Some(kind), Some("Living"), Some(1_796_718_000), Some(false)));
+            // the README row for this kind names exactly these fields
+            let row = readme.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_else(|| panic!("README has no row for {kind}"));
+            for f in fields {
+                assert!(row.contains(&format!("`{f}`")), "README row for {kind} doesn't name {f}: {row}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_initial_line_says_so_and_a_change_does_not() {
+        use crate::app::events::Change;
+        let v = |initial| -> serde_json::Value { serde_json::from_str(&event("Living", 1, &Change::Volume(3), initial)).unwrap() };
+        assert_eq!(v(true)["initial"], true);
+        assert_eq!(v(false)["initial"], false);
+    }
+
+    #[test]
+    fn a_change_line_has_the_values_and_cleans_text() {
+        use crate::app::events::Change;
+        let v = |c: Change| -> serde_json::Value { serde_json::from_str(&event("Li\u{202e}ving", 5, &c, false)).unwrap() };
+        let t = v(Change::Track { title: "So\u{1b}ng".into(), artist: "".into(), album: "".into() });
+        assert_eq!((t["title"].as_str(), t["artist"].is_null(), t["album"].is_null(), t["room"].as_str()), (Some("Song"), true, true, Some("Living")));
+        assert_eq!(v(Change::State(Play::Busy))["state"], "starting");
+        assert_eq!(v(Change::Group(vec![]))["with"], serde_json::json!([]));
+        let f = v(Change::Format(crate::domain::AudioFormat(61)));
+        assert_eq!((f["code"].as_i64(), f["family"].as_str()), (Some(61), Some("atmos")));
+        assert_eq!(v(Change::Source(Source::Following("RINCON_1".into())))["source"], "other_room");
+        assert!(!event("Living", 1, &Change::Source(Source::Following("RINCON_SECRET".into())), false).contains("RINCON"), "no room id in the line");
+    }
 
     /// The shape every failure has, whatever went wrong: these three fields, all with words in them, and a code from the closed set.
     fn assert_error_object(line: &str) -> serde_json::Value {
@@ -1041,6 +1192,37 @@ mod tests {
             volume_in_group(&st, &l),
             r#"{"version":1,"setting":"volume","available":true,"value":20,"message":null,"group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#
         );
+    }
+
+    #[test]
+    fn pause_everywhere_lists_what_happened_to_each_room() {
+        use crate::app::pause_all::{Report, Why};
+        let r = Report {
+            done: vec!["Kitchen".into()],
+            left: vec![("Den".into(), Why::Tv), ("Shed".into(), Why::NoPause)],
+            failed: vec!["Hall: nope".into()],
+            ..Report::default()
+        };
+        let v: serde_json::Value = serde_json::from_str(&everywhere(&r)).unwrap();
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["ok"], false, "a failed room makes it not ok");
+        assert_eq!(v["paused"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["resumed"], serde_json::json!([]));
+        assert_eq!(v["left"], serde_json::json!([{"room": "Den", "reason": "tv"}, {"room": "Shed", "reason": "no_pause"}]));
+        assert_eq!(v["forgotten"], serde_json::json!([]));
+        assert_eq!(v["failed"], serde_json::json!(["Hall: nope"]));
+        assert!(v["message"].as_str().unwrap().contains("Kitchen"));
+    }
+
+    #[test]
+    fn resume_everywhere_lists_resumed_and_forgotten_rooms_and_rooms_left_alone_are_ok() {
+        use crate::app::pause_all::Report;
+        let r = Report { done: vec!["Kitchen".into()], forgotten: vec!["Den".into()], resuming: true, ..Report::default() };
+        let v: serde_json::Value = serde_json::from_str(&everywhere(&r)).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["resumed"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["paused"], serde_json::json!([]));
+        assert_eq!(v["forgotten"], serde_json::json!(["Den"]));
     }
 
     #[test]
@@ -1339,7 +1521,7 @@ mod tests {
         assert_eq!(
             auto_rules(&file, None),
             format!(
-                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","action":"profile","profile":"Late","rooms":[],"regroup":false,"description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"action":"profile","profile":"film","rooms":[],"regroup":false,"description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
+                r#"{{"version":1,"rules":[{{"number":1,"when":"tv","between":"22:00-07:00","action":"profile","profile":"Late","rooms":[],"regroup":false,"light":null,"lock":null,"description":{first},"never_fires":null}},{{"number":2,"when":"music","between":null,"action":"profile","profile":"film","rooms":[],"regroup":false,"light":null,"lock":null,"description":{second},"never_fires":null}}],"unreadable_lines":[]}}"#
             )
         );
         let no_tv = Capabilities { tv: false, ..Capabilities::default() };
