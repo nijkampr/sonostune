@@ -481,10 +481,22 @@ window-measure-done = measured; the speaker is back the way it was
 window-measure-starting = starting
 # { $room } is the name of the room.
 window-measure-grouped-now = { $room } is in a group now. Tick the box to take it out of the group for the measurement, then try again.
-window-section-room = room
-window-room-what-changed = what a setting changes
+window-section-measure = measure
+window-measure-what-changed = what Trueplay and the settings change
 # { $elapsed } and { $total } are numbers of seconds. { $log } is what the measurement is doing now.
 window-measuring = measuring, { $elapsed } of about { $total } s: { $log }
+# { $n } is the number of this pass of the noise and { $total } how many there are. Said while a measurement runs.
+window-measure-stage-noise = playing noise, { $n } of { $total }
+# Said while a measurement listens to the quiet room, before any noise.
+window-measure-stage-quiet = listening to the quiet room
+# Said while a measurement works out the result, after the noise.
+window-measure-stage-analysing = working out the result
+# Said while a measurement puts the volume, the setting and what played back, however it ended.
+window-measure-stage-putting-back = putting your settings back
+# The header over a part that is folded away until someone opens it.
+window-details = details
+# The hint over the head of a part that folds away. Pressing the head opens it or closes it.
+window-fold-tip = Opens or closes this section.
 window-measure-stop = stop
 window-measure-stop-tip = Stops the noise and puts everything back.
 window-measure-start = measure the room
@@ -2249,7 +2261,14 @@ spectrum-header = spectrum of { $file }: { $rate } Hz, the first { $secs } s, { 
 ## The command line
 
 # Said when nothing answers on the network. The lines that start with { "  * " } are a list: keep each as its own line. { "  * " } is a bullet with two spaces before it.
-connect-none-found = We could not find a Sonos speaker on this network.
+connect-none-found = { connect-none-found-short }
+    { connect-none-found-details }
+
+# The short sentence the window shows when nothing answers on the network. The checklist is behind a "details" header.
+connect-none-found-short = We could not find a Sonos speaker on this network.
+
+# The checklist that follows connect-none-found-short. The lines that start with { "  * " } are a list: keep each as its own line. { "  * " } is a bullet with two spaces before it.
+connect-none-found-details =
     { "  * " }Is the speaker plugged in and on?
     { "  * " }Is this computer on the same Wi-Fi or cable network as the speaker? A guest network or a VPN keeps them apart.
     { "  * " }Does sonostune have permission to look around your network? On a Mac, this is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
@@ -2939,19 +2958,19 @@ check-hint-network = { "  * " }Is this computer on the same Wi-Fi or cable netwo
 check-hint-mac = { "  * " }On a Mac, does sonostune have permission to look around your network? This is a privacy setting: System Settings > Privacy & Security > Local Network (or allow the terminal app you started it from).
 check-hint-firewall = { "  * " }Is a firewall in the way? On Windows, choose Allow when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
 # { $command } is a command to type. Keep it exactly as it is.
-check-hint-address = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In a terminal, run { $command }. In the window, choose Back and type the address in the box under the problem.
+check-hint-address = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In a terminal, run { $command }. In the window, choose "back" and type the address in the box under the problem.
 
 # The title of the window page that shows the report.
 window-check-title = Check my system
 window-check-working = Looking at your speakers. This takes a few seconds.
-window-check-hint = This is what would be copied. Nothing leaves this computer until you choose Copy report.
-window-check-copy = Copy report
+window-check-hint = This is what would be copied. Nothing leaves this computer until you choose "copy report".
+window-check-copy = copy report
 window-check-copied = Copied. Paste it where you are asking for help.
-window-check-back = Back
-window-check-open = Check my system
+window-check-back = back
+window-check-open = check my system
 window-check-open-tip = See what sonostune can find, and copy a report to ask for help.
 # Shown when the check could not finish, for example because its thread stopped.
-window-check-failed = The check did not finish. Choose Back, then try Check my system again.
+window-check-failed = The check did not finish. Choose "back", then try "check my system" again.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-check-tip = Not sure what is wrong? Run { $command } to see what we tried. It makes a report you can copy, with no account details or full addresses in it.
@@ -3011,14 +3030,14 @@ window-clock-only = Only rules with a time and no source (any) run with the app 
 window-clock-exact = The phone runs them on the minute.
 window-clock-late = "Alarms & reminders" is off for sonostune, so a rule can run up to an hour late. Switch it on in the phone's settings to run them on the minute.
 window-clock-none = No clock rules yet. Add one below.
-window-clock-add = Add clock rule
+window-clock-add = add clock rule
 window-clock-add-tip = Switches to the profile between the two times, every day, and puts the sound back at the end.
 window-clock-need-times = Fill in both times, like 21:00 and 23:00.
 window-clock-missed = Missed while the phone was away
-window-clock-apply-now = Apply now
-window-clock-skip = Skip
+window-clock-apply-now = apply now
+window-clock-skip = skip
 window-clock-over = Its time is over.
-window-clock-dismiss = Got it
+window-clock-dismiss = got it
 
 # The one room of the demo, a made-up speaker.
 demo-room-name = Demo room
@@ -3057,7 +3076,7 @@ window-demo-banner = DEMO: a made-up speaker. Nothing is searched or sent, and n
 # Said on the "no speaker found" screen, above the button that starts the demo.
 window-try-demo-intro = No speaker yet? You can look around on a made-up one first.
 # The button on the "no speaker found" screen that starts the demo.
-window-try-demo = Try it without a speaker
+window-try-demo = try it without a speaker
 # What the button says when the pointer rests on it.
 window-try-demo-tip = Opens the window on a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
 
@@ -3214,10 +3233,10 @@ everywhere-some-failed = Not every room was paused. Check the rooms named above,
 # { $file } is a path. { $why } is a short reason, for example "it is too big", or the reason from the computer.
 store-paused-cant-read = can't read { $file } ({ $why }). Resume can't tell which rooms were paused. Delete that file, then start those rooms from the Sonos app or the window.
 
-window-pause-everywhere = Pause everywhere
+window-pause-everywhere = pause everywhere
 window-pause-everywhere-tip = Pauses every room that is playing. Rooms that play the TV are left alone.
-window-resume-everywhere = Resume what I paused
-window-resume-everywhere-tip = Starts again the rooms that Pause everywhere paused. A room you started or changed since is left alone.
+window-resume-everywhere = resume what I paused
+window-resume-everywhere-tip = Starts again the rooms that "pause everywhere" paused. A room you started or changed since is left alone.
 
 everywhere-some-failed-resume = Not every room was started again. Check the rooms named above, then run it again.
 
@@ -3521,15 +3540,15 @@ cli-restore-stopping = Stopping. What was written is being put back. If you pres
 cli-restore-still-putting-back = Still putting things back. Please wait: leaving now would leave the rooms half changed.
 cli-backup-and-room = A backup covers every room, so --room can't be used with it. Leave it out.
 
-window-backup = Back up
+window-backup = back up
 window-backup-tip = Save every room's settings, your profiles, alarms, pinned rooms and automatic rules in one file, in a folder you pick
-window-put-back = Put back
+window-put-back = restore a backup
 window-put-back-tip = Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = Pick the folder for the backup
 window-put-back-title = Pick a backup file
 window-restore-title = Put this back?
-window-restore-yes = Put back
-window-restore-no = Cancel
+window-restore-yes = put back
+window-restore-no = cancel
 window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.
 window-restore-closing = The window is closing, so nothing was put back. Wait for the window to close, then open it again and try then.
 window-restore-working = Putting the backup back. Please wait, it takes a few seconds.
@@ -3589,17 +3608,17 @@ window-history = history
 window-history-reading = reading the history
 window-history-on = Keep a history of what plays
 window-history-on-tip = Keeps the title, artist, album, room and time of each song, on this computer only. Nothing is sent anywhere. It only sees what plays while this window is open.
-window-history-search = Search
+window-history-search = search
 window-history-search-tip = Type some words, such as a song, an artist or a room. Every word has to match.
 window-history-empty-off = The history is off. Switch it on above, and what plays from then on is kept here.
 window-history-empty-on = Nothing has been kept yet. What plays while this window is open is kept here.
 window-history-no-match = Nothing matches. Try fewer words.
 # { $shown } and { $total } are numbers.
-window-history-more = Showing the newest { $shown } of { $total }. Search to narrow it down.
-window-history-clear = Empty the history
+window-history-more = Showing the newest { $shown } of { $total }. Use "search" to narrow it down.
+window-history-clear = empty the history
 window-history-clear-sure = Empty it for good?
-window-history-clear-yes = Yes, empty it
-window-history-clear-no = Keep it
+window-history-clear-yes = yes, empty it
+window-history-clear-no = keep it
 
 ## The phone's microphone (src/app/phone_mic.rs, #38)
 
@@ -3681,31 +3700,46 @@ fade-done-out = { $room } faded out and paused. The volume is back at { $was }, 
 fade-done-out-playing = { $room } faded out, but the music might still be playing, so the volume stays at 0. Pause the music in the Sonos app, then turn the volume up again.
 # { $room } is a room name. { $was } is a volume (a number).
 fade-stopped = The fade on { $room } was stopped. The volume is back at { $was }.
-# { $room } is a room name. { $now } is a volume (a number).
-fade-stopped-left = The fade on { $room } was stopped. The volume is left at { $now }, where the fade got to.
-# { $room } is a room name. { $now } is a volume (a number), or fade-volume-unknown.
-fade-by-hand = The volume on { $room } was changed while it faded, so the fade stopped and left it at { $now }.
+# { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown.
+fade-stopped-left = { $now ->
+    [unknown] The fade on { $room } was stopped. The volume could not be read, so check it in the Sonos app.
+   *[other] The fade on { $room } was stopped. The volume is left at { $now }, where the fade got to.
+  }
+# { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown.
+fade-by-hand = { $now ->
+    [unknown] The volume on { $room } was changed while it faded, so the fade stopped. The volume could not be read, so check it in the Sonos app.
+   *[other] The volume on { $room } was changed while it faded, so the fade stopped and left it at { $now }.
+  }
 # { $room } is a room name.
 fade-failed = The fade on { $room } stopped because the speaker didn't answer.
 # { $room } is a room name. { $was } is a volume (a number).
 fade-failed-back = The fade on { $room } stopped because the speaker didn't answer. The volume is back at { $was }.
-# { $room } is a room name. { $now } is a volume (a number).
-fade-failed-left = The fade on { $room } stopped because the speaker didn't answer. The volume is left at { $now }, where the fade got to.
+# { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown.
+fade-failed-left = { $now ->
+    [unknown] The fade on { $room } stopped because the speaker didn't answer. The volume could not be read, so check it in the Sonos app.
+   *[other] The fade on { $room } stopped because the speaker didn't answer. The volume is left at { $now }, where the fade got to.
+  }
 # { $room } is a room name.
 fade-internal = Something went wrong inside sonostune, so the fade on { $room } stopped. Try again, and if it happens again, restart sonostune.
 # { $room } is a room name. { $was } is a volume (a number).
 fade-internal-back = Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is back at { $was }. Try again, and if it happens again, restart sonostune.
-# { $room } is a room name. { $now } is a volume (a number).
-fade-internal-left = Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is left at { $now }, where the fade got to. Try again, and if it happens again, restart sonostune.
-# { $room } is a room name. { $now } is the volume now (a number) or fade-volume-unknown. { $was } is the volume it should be. { $command } is a command, shown as it is.
-fade-not-back = The volume on { $room } is { $now }, not { $was }. Check that the speaker is on and on the same Wi-Fi, then run: { $command }
-# { $room } is a room name. { $now } is a volume (a number) or fade-volume-unknown. { $command } is a command, shown as it is.
-fade-music-left = The fade on { $room } stopped, but the music might still be playing, so the volume is left at { $now }. Pause the music in the Sonos app, then run: { $command }
+# { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown.
+fade-internal-left = { $now ->
+    [unknown] Something went wrong inside sonostune, so the fade on { $room } stopped. The volume could not be read, so check it in the Sonos app. Try again, and if it happens again, restart sonostune.
+   *[other] Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is left at { $now }, where the fade got to. Try again, and if it happens again, restart sonostune.
+  }
+# { $room } is a room name. { $now } is the volume now (a number), or the key unknown when it could not be read. Keep the key unknown. { $was } is the volume it should be. { $command } is a command, shown as it is.
+fade-not-back = { $now ->
+    [unknown] The volume on { $room } could not be read, and it should be { $was }. Check that the speaker is on and on the same Wi-Fi, then run: { $command }
+   *[other] The volume on { $room } is { $now }, not { $was }. Check that the speaker is on and on the same Wi-Fi, then run: { $command }
+  }
+# { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown. { $command } is a command, shown as it is.
+fade-music-left = { $now ->
+    [unknown] The fade on { $room } stopped, but the music might still be playing, and the volume could not be read. Pause the music in the Sonos app, then run: { $command }
+   *[other] The fade on { $room } stopped, but the music might still be playing, so the volume is left at { $now }. Pause the music in the Sonos app, then run: { $command }
+  }
 # { $room } is a room name. Said after a fade out that could not pause the music, when the volume was turned by hand.
 fade-pause-music = The music on { $room } might still be playing. Pause it in the Sonos app.
-# A volume that could not be read.
-fade-volume-unknown = unknown
-
 # What a killed fade left. { $room } is a room name.
 recover-ended-fade = Last time a fade of the volume on { $room } ended before it finished (sonostune was closed or the computer lost power).
 # { $before }, { $low } and { $high } are numbers.
@@ -3721,17 +3755,17 @@ cli-fade-quitting = quitting without putting the volume back. It is put back the
 cli-fade-no-ctrlc = Couldn't set up Ctrl-C, so the fade couldn't promise to put the volume back, and didn't start ({ $why }). Try again, or use the window.
 
 # The window's menu. { $time } is a time, made by the sleep-left messages.
-window-fade-out = Fade out over { $time }
+window-fade-out = fade out over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
-window-fade-in = Fade in to the volume the room has now, over { $time }
-# Shown when the fade in menu is greyed out because music is playing.
-window-fade-in-hover = A fade in is for starting quietly. Pause the music first.
-# { $room } is a room name. Said in the window when a fade in is asked for while music plays.
-window-fade-in-playing = Music is already playing on { $room }. A fade in is for starting quietly. Pause the music first, then try again.
+window-fade-in = fade in to the volume the room has now, over { $time }
+# { $command } is a command to type: keep it as it is. Shown when the fade in menu is greyed out because music is playing.
+window-fade-in-hover = A fade in is for starting quietly, and the window fades up to the volume the room has now. Pause the music first. To climb from the volume it has now up to a louder one while music plays, type: { $command }
+# { $room } is a room name. { $command } is a command to type: keep it as it is. Said in the window when a fade in is asked for while music plays.
+window-fade-in-playing = Music is already playing on { $room }. The window fades up to the volume the room has now, so it has nowhere to climb. Pause the music first, then try again. To climb to a louder volume while music plays, type: { $command }
 # { $room } is a room name. Said in the window when there is no volume to fade up to.
 window-fade-bad-target = The volume on { $room } is 0, so there is nothing to fade up to. Turn the volume up, then try again.
 # The button that stops a fade that runs. It puts the volume back.
-window-fade-stop = Stop the fade
+window-fade-stop = stop the fade
 # { $time } is a time, made by the sleep-left messages. Shown while a fade runs, beside the stop button.
 window-fade-left = { $time } left
 # Shown when the pointer rests on the fade's time left or its stop button.
@@ -3739,7 +3773,7 @@ window-fade-stop-hover = Closing the window stops the fade and puts the volume b
 # Said when the window or a command can't run a fade in the demo.
 window-fade-demo = Fades are not in the demo. Start sonostune without --demo to try one.
 # The button under the track that opens the menu of fades. The three dots mean a menu follows: keep them.
-window-fade-menu = Fade...
+window-fade-menu = fade...
 
 # { $room } is a room name and { $level } a volume from 0 to 100.
 announce-volume-failed = Couldn't set the volume of { $room } to { $level }, and it is louder than that now, so nothing was played. Check the room in the Sonos app, then try again.
@@ -4104,7 +4138,7 @@ window-tag-too-small = That tag is too small. Use a bigger one, for example an N
 window-tag-locked = That tag is locked, so nothing was written. Use a blank tag.
 window-tag-failed = The tag could not be written. Hold your phone still against it and try again.
 window-tag-off = NFC is switched off. Turn it on in your phone's settings, then try again.
-window-tag-cancel = Cancel
+window-tag-cancel = cancel
 
 # Said when the room's name or the profile's name is too long to put on a tag.
 window-tag-name-too-long = That room or profile name is too long for a tag. Use a shorter name, then try again.

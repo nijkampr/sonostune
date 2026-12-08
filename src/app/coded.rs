@@ -108,11 +108,18 @@ impl std::error::Error for Coded {}
 /// Nothing answered when we searched the network. Typed on its own, apart from a typed address that nobody answered
 /// at (a `Coded` with the same code), so the command line can give the "use an address" tip only for a search.
 #[derive(Debug)]
-pub struct Searched(pub String);
+pub struct Searched {
+    /// The whole text, for the command line and `--json`.
+    pub text: String,
+    /// The first sentence alone, for a window that keeps the checklist apart.
+    pub short: String,
+    /// The checklist that goes with `short`; none when the text is one reason (a phone).
+    pub details: Option<String>,
+}
 
 impl std::fmt::Display for Searched {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
