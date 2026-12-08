@@ -35,10 +35,26 @@ Choices made for this spike:
   a layout for a phone screen ([#34]), the microphone, picking files.
   Expect a short search, then a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.
-- Not safe yet: swiping the app away skips the window's exit step (`on_exit`),
-  which is where the speaker is put back after a change. Automatic profiles on
+- Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on
   Android need [#80] and a service that outlives the window (the spike below) before they are switched on.
 
+## When the window closes ([#102])
+
+The system destroys the window's activity when you swipe the app away, or when it needs the memory. The window library (winit) is not told about that, so before this fix the Rust side kept running its loop and logged an error each turn ("Attempting to swap input buffers after GameActivity was destroyed").
+
+- `MainActivity.onCreate` calls `Bridge.windowCreated()` before the Rust side starts, and `onDestroy` calls `Bridge.windowGone()`. The Rust side counts the destroys since the window was created, so a destroy that comes before the loop has started still counts.
+- The window loop (`run_android` in `src/ui/gui/mod.rs`) is turned one step at a time. When the activity is gone, or the loop ended by itself, it puts the speaker back (`put_back`, once) and stops. eframe's own exit is not trusted for this: it needs the window, which is gone by then, and can panic before it reaches the put-back.
+- Then `android_main` ends the process (`_exit`). winit builds one event loop per process, so a window that opens again needs a new process. This is why the notification's service runs in its own process (`android:process=":player"`): swiping the app away still leaves the notification.
+- The window's process is the only one that saves the speaker's address. It hands the address to the service in the intent, and the notification's buttons hand it back. The service keeps it in memory only.
+- `configChanges` on the activity lists every kind of settings change (language, text size, layout direction, colours, font weight, and the rest), so none of them destroys the window and ends the process.
+- The emulator test (`scripts/android-e2e.sh`): after the Pause check it goes Home, opens the recent apps, and swipes the app's card away (the swipe is sized from `wm size`). It checks that the destroy was logged, that the window's process then ended while the service's process stayed, waits 20 seconds, fails if the error line comes back in numbers, then starts the app again and checks the window opens.
+
+Two limits, both about the speaker:
+
+- **The put-back can be cut short.** After a swipe the system may kill the window's process right away, before `put_back` has finished. Nothing is lost for good: [#80]'s note on disk is how the next start puts the speaker back. (On Android nothing changes the speaker from the window yet, so for now this is only about later.)
+- **Opening the app again while the put-back runs.** The old process is still busy with the put-back when Android starts the new one, so for a moment two processes use the speaker. The new window reads the same note, and puts back only what still looks like ours.
+
+[#102]: https://github.com/nijkampr/sonostune/issues/102
 [#34]: https://github.com/nijkampr/sonostune/issues/34
 [#35]: https://github.com/nijkampr/sonostune/issues/35
 [#80]: https://github.com/nijkampr/sonostune/issues/80

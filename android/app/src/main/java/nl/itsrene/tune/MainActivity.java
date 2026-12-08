@@ -2,6 +2,7 @@ package nl.itsrene.tune;
 
 import android.Manifest;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,12 +13,16 @@ import com.google.androidgamesdk.GameActivity;
 
 /** The window. All the work happens in the Rust library named in the manifest. */
 public class MainActivity extends GameActivity {
+    private static final String PREFS = "player";
+
     static {
         System.loadLibrary("sonostune_android");
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
+        Bridge.windowCreated();
         super.onCreate(savedInstanceState);
         // The notification needs this on Android 13 and newer. The service starts either way: without it
         // the service still runs, only the notification is hidden.
@@ -25,6 +30,13 @@ public class MainActivity extends GameActivity {
             requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
         startPlayer();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // before the system tells the Rust side: it keeps calling into a dead activity if it is not told (#102)
+        Bridge.windowGone();
+        super.onDestroy();
     }
 
     @Override
@@ -45,13 +57,14 @@ public class MainActivity extends GameActivity {
         if (BuildConfig.DEBUG && getIntent() != null) {
             given = LocalAddress.clean(getIntent().getStringExtra(PlayerService.EXTRA_ADDRESS));
         }
-        boolean haveAddress = given != null || !PlayerService.savedAddress(this).isEmpty();
-        if (haveAddress) {
-            Intent intent = new Intent(this, PlayerService.class);
-            if (given != null) {
-                intent.putExtra(PlayerService.EXTRA_ADDRESS, given);
-            }
-            ContextCompat.startForegroundService(this, intent);
+        // This process is the only one that writes the saved address; the service gets it in the intent and keeps none.
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (given != null) {
+            prefs.edit().putString(PlayerService.EXTRA_ADDRESS, given).apply();
+        }
+        String address = given != null ? given : LocalAddress.clean(prefs.getString(PlayerService.EXTRA_ADDRESS, ""));
+        if (address != null && !address.isEmpty()) {
+            ContextCompat.startForegroundService(this, new Intent(this, PlayerService.class).putExtra(PlayerService.EXTRA_ADDRESS, address));
         }
     }
 }

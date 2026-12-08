@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Android emulator test (.github/workflows/android-e2e.yml). The emulator must be running, and the
 # debug APK built. It starts the fake speaker on this computer, starts the app with the fake's address,
-# presses Pause through the app's service, and checks the fake went from playing to paused.
+# presses Pause through the app's service, and checks the fake went from playing to paused. Then it leaves the
+# app the way the system closes it, waits, and fails if the Rust side keeps calling into the dead activity (#102).
 # Everything it writes (the fake's log, logcat) goes to $E2E_OUT so CI can keep it.
 set -u
 
@@ -81,7 +82,87 @@ done
 wait_for 5 "the app asked the fake speaker what is playing" fake_said "asked "
 
 # 4. Pause, as the notification's button does it: the service's own action
-adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE || fail "the service did not take the Pause action"
+adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.PAUSE --es address "$ADDRESS" || fail "the service did not take the Pause action"
 wait_for 60 "the fake speaker was paused" fake_said "TransportState=PAUSED_PLAYBACK"
 fake_said "asked Pause" || fail "the fake went to paused without being sent Pause"
 echo "PASSED: the app paused the fake speaker"
+
+# 5. leave the app and let the system close the window (#102). "Don't keep activities" makes Android destroy the
+# activity as soon as the person goes home, which is what happens when it needs the memory or the person swipes
+# the app away. The Rust side must then stop calling into it, and the app must open again afterwards.
+LOOP_LINE='after GameActivity was destroyed'
+# a few of these lines are normal: the last event loop turn can run once more as the activity goes. A loop is thousands.
+LOOP_LIMIT=20
+# logcat since the mark: logcat is not cleared, so a failure still has all of it
+mark_logcat() { MARK=$(adb logcat -d | wc -l); }
+since_mark() { adb logcat -d | tail -n +"$((MARK + 1))"; }
+window_events() { since_mark | grep -c "$1"; }
+destroyed() { since_mark | grep -q APP_CMD_DESTROY; }
+top_activity() { adb shell dumpsys activity activities | grep -i 'topResumedActivity\|mResumedActivity' | head -n 2; }
+cp_logcat() { since_mark > "$OUT/$1" 2>&1; }
+
+mark_logcat
+echo "on top before leaving:"; top_activity
+adb shell cmd activity help > "$OUT/activity-help.txt" 2>&1
+# the window's process is the package name; the notification's service is "$PKG:player". pidof matches whole names.
+main_pid=$(adb shell pidof "$PKG" | tr -d '\r')
+player_pid=$(adb shell pidof "$PKG:player" | tr -d '\r')
+[ -n "$main_pid" ] || fail "the window's process is not running before leaving"
+[ -n "$player_pid" ] || fail "the notification's service is not in its own process ($PKG:player)"
+echo "window process $main_pid, service process $player_pid"
+# Leave the way a person closes an app: Home, open the recent apps, swipe the app's card away. (Home alone only
+# stops the window. "Don't keep activities" and Back did not destroy it on this emulator image.)
+adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
+sleep 3
+adb shell input keyevent KEYCODE_APP_SWITCH || fail "could not open the recent apps"
+sleep 3
+adb exec-out screencap -p > "$OUT/recents.png" 2>/dev/null
+# the screen size, so the swipe fits any emulator: "Physical size: 1080x2400"
+size=$(adb shell wm size | tr -d '\r' | grep -o '[0-9]*x[0-9]*' | tail -n 1)
+width=${size%x*}
+height=${size#*x}
+[ -n "$width" ] && [ -n "$height" ] || fail "could not read the screen size"
+mid_x=$((width / 2))
+# The card of the most recent app sits in the middle; flick it up and off the screen. A few tries, since the
+# card needs a fast enough swipe.
+for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40"; do
+  set -- $flick
+  adb shell input swipe "$mid_x" "$1" "$mid_x" "$2" "$3"
+  for _ in $(seq 1 5); do destroyed && break; sleep 1; done
+  destroyed && break
+done
+if ! destroyed; then
+  echo "swiping the card did not close the window; on top now:"; top_activity
+  adb exec-out screencap -p > "$OUT/recents-after.png" 2>/dev/null
+fi
+destroyed || fail "the system did not close the window"
+echo "ok: the system closed the window"
+# the window's process must end by itself after the destroy (winit makes one event loop per process), and the
+# destroy must have been logged first; the service's process must still be there
+wait_for 30 "the window's process ended" sh -c "[ -z \"\$(adb shell pidof $PKG)\" ]"
+since_mark > "$OUT/logcat-leaving.txt"
+destroy_line=$(grep -n APP_CMD_DESTROY "$OUT/logcat-leaving.txt" | head -n 1 | cut -d: -f1)
+died_line=$(grep -n "Process $PKG (pid $main_pid) has died" "$OUT/logcat-leaving.txt" | head -n 1 | cut -d: -f1)
+[ -n "$destroy_line" ] || fail "no destroy was logged"
+[ -n "$died_line" ] || fail "the window's process (pid $main_pid) was not logged as ended"
+[ "$destroy_line" -lt "$died_line" ] || fail "the window's process ended before the destroy was logged"
+[ -n "$(adb shell pidof "$PKG:player")" ] || fail "the notification's service went with the window"
+echo "ok: destroyed first, then the window's process ended, and the service's process stayed"
+echo "waiting 20 seconds to see whether the Rust side keeps calling the closed window"
+sleep 20
+loops=$(window_events "$LOOP_LINE")
+echo "lines saying '$LOOP_LINE': $loops (limit $LOOP_LIMIT)"
+cp_logcat logcat-after-leaving.txt
+[ "$loops" -le "$LOOP_LIMIT" ] || fail "the Rust side kept calling the closed window: $loops lines in 20 seconds"
+grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-leaving.txt" && fail "the app crashed when the window closed"
+echo "ok: the Rust side stayed quiet after the window closed"
+
+# 6. come back: the app must open its window again (the notification's service lives on in its own process)
+mark_logcat
+adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again"
+wait_for 60 "the window opened again" sh -c 'adb logcat -d | tail -n +'"$((MARK + 1))"' | grep -q APP_CMD_INIT_WINDOW'
+sleep 5
+cp_logcat logcat-after-return.txt
+grep -q 'FATAL EXCEPTION' "$OUT/logcat-after-return.txt" && fail "the app crashed when it opened again"
+[ "$(window_events "$LOOP_LINE")" -le "$LOOP_LIMIT" ] || fail "the Rust side called a closed window after the app opened again"
+echo "PASSED: the app stayed quiet when its window closed and opened again"
