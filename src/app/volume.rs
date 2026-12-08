@@ -4,7 +4,7 @@
 //! `control::change`, so it behaves as it always did.
 
 use super::coded::{Code, Coded};
-use super::control::{change, finish};
+use super::control::{self, change, finish};
 use super::ports::{GroupStep, Speaker, Store};
 use crate::domain::now::clean_text;
 use crate::domain::{Player, Setting, Value};
@@ -124,6 +124,31 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
     sp.set_group_volume(&g.lead, volume)?;
     keep_levels(sp, store, &g.lead, before);
     Ok(msg!("volume-group-set", volume = volume, rooms = rooms.as_str()))
+}
+
+/// Move the volume up or down by `delta`: a tap on plus or minus, a press of the phone's key. The speaker does the
+/// adding, so it goes from where the volume is now and not from what we last saw. `Way::Group` moves the whole
+/// group when this room plays in one, with the balance between the rooms kept; anything else moves this room only.
+/// With `undoable`, how loud each room was is kept first, as for `set`.
+pub fn step(sp: &dyn Speaker, store: &dyn Store, delta: i64, way: Way, undoable: bool) -> R<String> {
+    let delta = delta.clamp(-100, 100);
+    let group = if way == Way::Group { group_of(sp) } else { None };
+    let Some(g) = group else {
+        let me = sp.player();
+        if undoable {
+            let read = sp.read().ok();
+            control::keep_undo(store, &me.uuid, read.map(|st| st.sound()).as_ref());
+        }
+        let now = sp.step_room_volume(me, delta)?;
+        return Ok(Setting::Volume.describe(Value::Level(now)));
+    };
+    let before = undoable.then(|| read_levels(sp, &g));
+    // Sonos wants the snapshot before every change, a step included
+    sp.snapshot_group_volume(&g.lead)?;
+    let now = sp.step_group_volume(&g.lead, delta)?;
+    keep_levels(sp, store, &g.lead, before);
+    let rooms = names(&g.rooms);
+    Ok(msg!("volume-group-set", volume = now, rooms = rooms.as_str()))
 }
 
 /// Set the volume of one room of the group, from any room of it (the window's slider for each room).
@@ -483,6 +508,62 @@ mod tests {
         assert_eq!(levels_of(&sp, &rooms), [10, 20, 30]);
         set_room(&sp, &store, &rooms[0], 7, true).unwrap();
         assert_eq!(levels_of(&sp, &rooms), [7, 20, 30], "this room's own is the plain change");
+    }
+
+    #[test]
+    fn a_step_in_a_group_is_a_snapshot_then_a_relative_change_on_the_lead_and_one_undo_puts_every_room_back() {
+        let (sp, store, rooms) = trio();
+        let said = step(&sp, &store, 6, Way::Group, true).unwrap();
+        assert_eq!(sp.group_log(), ["snapshot RINCON_DEN", "step RINCON_DEN +6"], "the lead, snapshot first");
+        assert!(said.contains("26") && said.contains("Kitchen, Den and Living"), "{said}");
+        assert_eq!(levels_of(&sp, &rooms), [13, 26, 39], "the whole group moved from 20 to 26, the balance is kept");
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30]);
+    }
+
+    #[test]
+    fn a_step_in_the_middle_of_a_run_keeps_no_undo_step_of_its_own() {
+        let (sp, store, rooms) = trio();
+        step(&sp, &store, 2, Way::Group, true).unwrap();
+        step(&sp, &store, 2, Way::Group, false).unwrap();
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30], "both taps are one step back");
+    }
+
+    #[test]
+    fn a_step_for_this_room_only_does_not_touch_the_group() {
+        let (sp, store, rooms) = trio();
+        step(&sp, &store, 5, Way::RoomOnly, true).unwrap();
+        assert!(sp.group_log().is_empty());
+        assert_eq!(sp.step_log(), ["room RINCON_KITCHEN +5"]);
+        assert_eq!(levels_of(&sp, &rooms), [15, 20, 30]);
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30]);
+    }
+
+    #[test]
+    fn a_step_for_a_room_on_its_own_is_this_rooms_relative_change_and_stops_at_the_ends() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let me = sp.player().uuid.clone();
+        let start = sp.volume_of(&me);
+        step(&sp, &store, 3, Way::Group, true).unwrap();
+        assert_eq!(sp.volume_of(&me), start + 3);
+        step(&sp, &store, 500, Way::Group, false).unwrap();
+        assert_eq!(sp.volume_of(&me), 100, "never above 100");
+        step(&sp, &store, -500, Way::Group, false).unwrap();
+        assert_eq!(sp.volume_of(&me), 0, "never below 0");
+    }
+
+    #[test]
+    fn a_step_that_fails_changes_nothing_and_keeps_the_step_before_it() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        sp.fail_group_volume(true);
+        assert!(step(&sp, &store, 4, Way::Group, true).is_err());
+        sp.fail_group_volume(false);
+        assert_eq!(levels_of(&sp, &rooms), [20, 40, 60]);
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30], "the earlier step is still there");
     }
 
     #[test]

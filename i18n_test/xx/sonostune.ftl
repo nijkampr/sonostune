@@ -203,6 +203,11 @@ window-section-volume-group = xx: volume, whole group
 window-volume-each-room = xx: each room
 window-level-all = xx: same level for every room
 window-level-all-tip = xx: Put every room of the group at the level of the slider above.
+window-volume-down = xx: Volume down
+window-volume-up = xx: Volume up
+window-keys-limit = xx: limit the volume keys
+window-keys-limit-tip = xx: The phone's volume keys will not take the volume above this level. Off means no limit.
+window-keys-at-limit = xx: The volume keys stop at { $limit }. Turn the limit up or off under the volume slider to go louder.
 window-volume-this-room-only = xx: Couldn't read every room of the group right now, so this slider sets only this room. Try again in a moment.
 window-section-eq = xx: eq
 window-eq-flat = xx: 0 = flat
@@ -829,6 +834,10 @@ control-partly = xx: { $partly }: { $failed }. { $then }
 ## Volume of a group of rooms
 
 # { $volume } is the level, 0 to 100. { $rooms } lists the rooms, for example "Kitchen, Den and Living".
+volume-at-key-limit = xx: volume stays at { $limit }, the most the volume keys may take it to
+volume-still-moving = xx: The volume is still being set. Wait a moment and try again.
+volume-restarted = xx: Volume changes hit a problem and were started again. Try once more.
+volume-stopped = xx: Volume changes stopped working. Close the window and open it again.
 volume-group-set = xx: volume -> { $volume } for the whole group ({ $rooms }), each room keeps its balance
 volume-level-all-done = xx: volume -> { $volume } in every room of the group ({ $rooms })
 volume-level-all-partly = xx: Not every room is at volume { $volume } yet
