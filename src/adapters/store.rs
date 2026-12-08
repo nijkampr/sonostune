@@ -156,6 +156,18 @@ impl FileStore {
         Ok(self.dir.as_ref().ok_or_else(no_folder)?.join(name))
     }
 
+    /// Changes whenever the file does (0 when there is none): modified time and size, so two quick edits in the same clock tick still differ.
+    fn file_version(&self, name: &str) -> u64 {
+        self.file(name)
+            .ok()
+            .and_then(|p| fs::metadata(p).ok())
+            .map(|m| {
+                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+                t.wrapping_mul(31).wrapping_add(m.len())
+            })
+            .unwrap_or(0)
+    }
+
     #[cfg(feature = "measure")]
     fn sub(&self, name: &str) -> R<PathBuf> {
         let d = self.file(name)?;
@@ -620,15 +632,7 @@ impl Store for FileStore {
     }
 
     fn auto_version(&self) -> u64 {
-        // modified time and size: two quick edits in the same clock tick still differ in size or time
-        self.file("auto.txt")
-            .ok()
-            .and_then(|p| fs::metadata(p).ok())
-            .map(|m| {
-                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
-                t.wrapping_mul(31).wrapping_add(m.len())
-            })
-            .unwrap_or(0)
+        self.file_version("auto.txt")
     }
 
     fn load_pins(&self) -> R<Vec<String>> {
@@ -721,6 +725,10 @@ impl Store for FileStore {
 
     fn history_enabled(&self) -> bool {
         self.file("history-on").is_ok_and(|p| p.exists())
+    }
+
+    fn history_version(&self) -> Option<u64> {
+        Some(self.file_version("history.txt"))
     }
 
     fn has_history(&self) -> bool {
@@ -2292,6 +2300,19 @@ mod tests {
         fs::create_dir_all(s.dir().unwrap().join("auto.txt")).unwrap();
         let e = s.load_auto().unwrap_err().to_string();
         assert!(e.contains("can't read") && e.contains("try again"), "{e}");
+        let _ = fs::remove_dir_all(s.dir().unwrap());
+    }
+
+    #[test]
+    fn the_history_version_changes_only_when_the_file_does() {
+        let s = temp_store("history-version");
+        assert_eq!(s.history_version(), Some(0), "no file yet");
+        s.append_history(&played(10, "One")).unwrap();
+        let one = s.history_version();
+        assert_ne!(one, Some(0));
+        assert_eq!(s.history_version(), one, "untouched, the same");
+        s.append_history(&played(20, "Two")).unwrap();
+        assert_ne!(s.history_version(), one);
         let _ = fs::remove_dir_all(s.dir().unwrap());
     }
 

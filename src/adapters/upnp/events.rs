@@ -323,6 +323,9 @@ impl Shared {
     }
 }
 
+/// How often an idle listener looks for a connection.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
 impl Listener {
     /// Listen on `bind` (one address, a port the system picks) and take
     /// connections from `from` only.
@@ -341,6 +344,8 @@ impl Listener {
         let sinks = Sinks { notice: tx, body: body_tx };
         let quit = stop.clone();
         let thread = thread::spawn(move || {
+            // Idle, it looks four times a second; `stop` wakes it at once (unpark), and a stop that can't wake it
+            // still ends within one look, so a join here can never hang.
             while !quit.load(Ordering::SeqCst) {
                 match socket.accept() {
                     Ok((conn, peer)) => {
@@ -357,7 +362,7 @@ impl Listener {
                             s.busy.fetch_sub(1, Ordering::SeqCst);
                         });
                     }
-                    Err(_) => thread::sleep(Duration::from_millis(20)),
+                    Err(_) => thread::park_timeout(LOOK_EVERY),
                 }
             }
         });
@@ -400,6 +405,7 @@ impl Listener {
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(t) = self.thread.take() {
+            t.thread().unpark();
             let _ = t.join();
         }
     }
@@ -691,6 +697,16 @@ mod tests {
         let (mut l, at) = up();
         l.stop();
         assert!(TcpStream::connect_timeout(&at, Duration::from_millis(500)).is_err());
+    }
+
+    #[test]
+    fn stopping_is_quick_while_idle() {
+        let (mut l, _) = up();
+        thread::sleep(Duration::from_millis(100)); // the accept is waiting by now
+        let t = Instant::now();
+        l.stop();
+        // woken at once; even a missed wake-up ends within one look
+        assert!(t.elapsed() < Duration::from_secs(1), "stop took {:?}", t.elapsed());
     }
 
     #[test]

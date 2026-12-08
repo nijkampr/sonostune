@@ -76,6 +76,9 @@ final class Bridge {
      */
     static native String windowStopped();
 
+    /** The window is on the screen again ({@code onStart}): the readers that paused in {@link #windowStopped} read now. */
+    static native void windowShown();
+
     // The calls below are made by the Rust side, by name, from its search thread (src/app/find.rs, android/src/phone.rs).
 
     /** The first thing a search does: wait for the question about the home network, when one is on screen. Not under any lock of the Rust side. */
