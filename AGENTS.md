@@ -27,6 +27,7 @@ CI also builds every feature combination on Linux, so a missing `#[cfg(feature =
 ## Rules
 
 - **Never leave someone's speaker changed.** Anything that changes the speaker to do its job puts it back on every way out: finished, stopped, failed, panicked. Each way out has a test. See `app/measure.rs`.
+- **Never read, log or store account tokens from the speaker, and never write a raw notice to disk or into debug output.** A notice (the speaker's GENA message) can carry more than the one thing we want. Read the fields we need, keep those, and keep at most the names of the rest. Notice text stays in memory and is dropped. `tuning save` stores only the `RoomCalibration*` values and the names of the other elements.
 - **Hide what the speaker doesn't have.** No sub, no sub slider. No TV input, no TV option.
 - **New behaviour lives in a use case** and is tested against `app/fakes.rs` or the fake speaker in `tests/fake_device.rs`, not against a real speaker.
 - **Don't make noise on a real speaker** (measuring, `play`, `say`) without the person's say-so.
