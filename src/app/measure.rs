@@ -857,7 +857,7 @@ mod tests {
         let (r, lines, store) = run_grouped(&sp, &host, &mut mic, false);
         let e = r.unwrap_err().to_string();
         assert!(e.starts_with("The measurement is saved, but the group is not back."), "{e}");
-        assert!(e.contains("Couldn't put Fake Room back with Kitchen. To join again, run: sonostune --room \"Fake Room\" group \"Kitchen\""), "{e}");
+        assert!(e.contains(&format!("Couldn't put Fake Room back with Kitchen. To join again, run: sonostune --room {} group {}", crate::app::regroup::shell_word("Fake Room"), crate::app::regroup::shell_word("Kitchen"))), "{e}");
         assert_eq!(store.curve_count(), 1, "the measurement itself is kept");
         assert_eq!(sp.state().volume, 60, "volume still went back");
         assert!(lines.last().unwrap().contains("group NOT restored"), "{lines:?}");
@@ -867,7 +867,7 @@ mod tests {
         let (r, _, _) = run_grouped(&sp, &host, &mut mic, true);
         let e = r.unwrap_err().to_string();
         assert!(e.starts_with("Stopped before the end, so nothing was saved. Measure again whenever you like. Couldn't put Kitchen and Office back with Fake Room."), "{e}");
-        assert!(e.contains("sonostune --room \"Kitchen\" group \"Fake Room\" and sonostune --room \"Office\" group \"Fake Room\""), "{e}");
+        assert!(e.contains(&format!("sonostune --room {k} group {f} and sonostune --room {o} group {f}", k = crate::app::regroup::shell_word("Kitchen"), f = crate::app::regroup::shell_word("Fake Room"), o = crate::app::regroup::shell_word("Office"))), "{e}");
     }
 
     #[test]
@@ -1461,7 +1461,7 @@ mod tests {
         // another device has that address now
         let (dead, store) = dead_follower(&d, |s| s.knows("192.0.2.20", "RINCON_SOMEONE_ELSE"));
         let m = said(recover::recover_locked(&dead, &store));
-        assert!(m.contains("not put back in its group") && m.contains("not Kitchen any more") && m.contains("To join again, run: sonostune --room \"Fake Room\" group \"Kitchen\""), "{m}");
+        assert!(m.contains("not put back in its group") && m.contains("not Kitchen any more") && m.contains(&format!("To join again, run: sonostune --room {} group {}", crate::app::regroup::shell_word("Fake Room"), crate::app::regroup::shell_word("Kitchen"))), "{m}");
         assert_eq!(dead.changes(), ["leave"], "nothing was joined");
         assert_eq!(dead.state().volume, 60, "the rest still went back");
         assert_eq!(store.note_count(), 0);

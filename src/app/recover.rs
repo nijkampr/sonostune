@@ -12,11 +12,12 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::ports::{BrokenNote, LockOutcome, Speaker, Store};
+use super::rulegroup::{self, Undone};
 use super::retry::retry;
-use crate::domain::note::{plan_sound, Job, STALE_AFTER};
+use crate::domain::note::{plan_sound, Job, Note, STALE_AFTER};
 use crate::domain::now::clean_text;
 use crate::domain::{Player, Setting, Sound, Value};
-use crate::i18n::msg;
+use crate::i18n::{list_and, msg};
 use crate::R;
 
 /// The outcome of looking for a note.
@@ -100,16 +101,11 @@ fn stuck(store: &dyn Store, uuid: &str, room: &str, what_happened: Vec<String>) 
 /// How to get out of a note that keeps the room stuck. Deleting the file comes first: it works when the speaker is off.
 /// The command is made here and handed to the message as it is: a translation can't change it.
 fn way_out(store: &dyn Store, uuid: &str, room: &str) -> String {
-    let command = format!("sonostune recover --forget --room \"{}\"", in_double_quotes(room));
+    let command = format!("sonostune recover --forget --room {}", super::regroup::shell_word(room));
     match store.note_file(uuid) {
         Some(file) => msg!("recover-way-out-file", file = file, command = command),
         None => msg!("recover-way-out-command", command = command),
     }
-}
-
-/// A room name for inside double quotes in a command a person pastes: what a shell would read as more than text is escaped.
-fn in_double_quotes(name: &str) -> String {
-    name.chars().flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`') { vec!['\\', c] } else { vec![c] }).collect()
 }
 
 /// Take the note away. When that fails, a sentence that says so and where the file is, never "removed".
@@ -194,8 +190,10 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
         (Ok(st), Ok(m)) => (st, m),
         _ => return Recovery::Pending(stuck(store, &uuid, &room, vec![msg!("recover-unreachable", room = room.as_str())])),
     };
+    // what a rule grouped and could not be put back: the note keeps only that, so the next try starts from there
+    let mut left_group = None;
     let done = match &note.job {
-        Job::Auto { before, wrote } => {
+        Job::Auto { before, wrote, group } => {
             let plan = plan_sound(before, wrote, &st);
             if !plan.write.is_empty() {
                 // like the loop's own going back: undo then goes back to the sound we found
@@ -209,11 +207,39 @@ pub fn recover_locked(sp: &dyn Speaker, store: &dyn Store) -> Recovery {
                     Err(_) => failed.push((s, v)),
                 }
             }
-            let theirs = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
-            Outcome { what: What::Auto, restored, theirs, failed: failed.iter().map(|&(s, v)| describe(s, v)).collect(), by_hand: Vec::new() }
+            let mut theirs: Vec<String> = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
+            let mut failed: Vec<String> = failed.iter().map(|&(s, v)| describe(s, v)).collect();
+            let mut by_hand = Vec::new();
+            // the group a rule made goes last, like the end of a measurement; it is taken apart only while it is still ours
+            if let Some(g) = group {
+                match unconfirmed_players(sp, &group_players(g)) {
+                    Some(gone) => {
+                        let hint = rulegroup::by_hand(sp, g);
+                        theirs.push(match gone {
+                            Gone::Replaced(other) => msg!("recover-group-other", room = room.as_str(), other = other, hint = hint),
+                            Gone::Silent(other) => msg!("recover-group-silent", room = room.as_str(), other = other, hint = hint),
+                        });
+                    }
+                    None => match rulegroup::undo(sp, g, true) {
+                        Undone::Done => restored.push(msg!("recover-item-group")),
+                        Undone::Nothing => {}
+                        Undone::Theirs(mates) if mates.is_empty() => theirs.push(msg!("note-theirs-alone")),
+                        Undone::Theirs(mates) => theirs.push(msg!("note-theirs-grouped", rooms = list_and(&mates))),
+                        Undone::Stuck { left, hand } => {
+                            failed.push(msg!("recover-item-group"));
+                            by_hand.push(hand);
+                            left_group = Some(left);
+                        }
+                    },
+                }
+            }
+            Outcome { what: What::Auto, restored, theirs, failed, by_hand }
         }
         Job::Measure(m) => measure_back(sp, &room, m, &st, &media.uri, age),
     };
+    if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
+        let _ = store.save_note(&Note { job: Job::Auto { before: before.clone(), wrote: wrote.clone(), group: Some(left) }, ..note.clone() });
+    }
     finish(store, &uuid, &room, done)
 }
 
@@ -339,7 +365,6 @@ fn measure_back(sp: &dyn Speaker, room: &str, m: &crate::domain::note::Measure, 
 }
 
 /// Why a room in the note can't be joined, with its name: the device at its old address is another one now, or doesn't answer.
-#[cfg(feature = "measure")]
 enum Gone {
     Replaced(String),
     Silent(String),
@@ -352,7 +377,26 @@ fn unconfirmed(sp: &dyn Speaker, layout: &crate::domain::note::Layout) -> Option
         Layout::Follows(p) => vec![p],
         Layout::Leads(ms) => ms.iter().collect(),
     };
-    players.into_iter().find_map(|p| match sp.identify(&p.address) {
+    unconfirmed_players(sp, &players)
+}
+
+/// Every room a rule's group names, to be checked before any of them is joined or moved.
+fn group_players(g: &crate::domain::note::GroupJob) -> Vec<&Player> {
+    use crate::domain::note::Layout;
+    let mut all: Vec<&Player> = match &g.was {
+        Some(Layout::Follows(p)) => vec![p],
+        Some(Layout::Leads(ms)) => ms.iter().collect(),
+        None => Vec::new(),
+    };
+    for m in &g.moved {
+        all.push(&m.room);
+        all.extend(m.back.as_ref());
+    }
+    all
+}
+
+fn unconfirmed_players(sp: &dyn Speaker, players: &[&Player]) -> Option<Gone> {
+    players.iter().find_map(|p| match sp.identify(&p.address) {
         Ok(uuid) if uuid == p.uuid => None,
         Ok(_) => Some(Gone::Replaced(clean_text(&p.room))),
         Err(_) => Some(Gone::Silent(clean_text(&p.room))),
@@ -375,7 +419,7 @@ mod tests {
     const ME: &str = "RINCON_FAKE01400";
 
     fn auto_note() -> Note {
-        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))] } }
+        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }
     }
 
     #[test]
@@ -489,13 +533,15 @@ mod tests {
         let Recovery::Pending(unread) = recover_locked(&sp, &store) else { panic!() };
         for m in [unreachable, not_back, unread] {
             assert!(m.starts_with("The speaker is not back yet."), "{m}");
-            let file = format!("delete memory/notes/{ME}.json. That works even when the speaker is off. Or run: sonostune recover --forget --room \"Fake Room\"");
+            let file = format!("delete memory/notes/{ME}.json. That works even when the speaker is off. Or run: sonostune recover --forget --room {}", crate::app::regroup::shell_word("Fake Room"));
             assert!(m.contains(&file), "the file first, then the command with the room: {m}");
         }
     }
 
     /// The command a person pastes, and the made-up language's version of every message a run can end with.
-    const HINT: &str = "sonostune recover --forget --room \"Fake Room\"";
+    fn hint() -> String {
+        format!("sonostune recover --forget --room {}", crate::app::regroup::shell_word("Fake Room"))
+    }
 
     #[test]
     fn the_way_out_has_no_invisible_marks_so_a_pasted_command_matches_the_room() {
@@ -503,14 +549,14 @@ mod tests {
         store.save_note(&auto_note()).unwrap();
         sp.fail_reads(true);
         let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
-        assert!(m.contains(HINT), "{m}");
+        assert!(m.contains(&hint()), "{m}");
         assert!(!m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
         // the same for a room whose name needs escaping, and for the lock message
         let (sp, store) = (FakeSpeaker::with_room(r#"The "Den""#), MemStore::default());
         store.save_note(&auto_note()).unwrap();
         store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
         let Looked::LockFailed(m) = recover(&sp, &store) else { panic!() };
-        assert!(m.contains(r#"sonostune recover --forget --room "The \"Den\"""#) && !m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
+        assert!(m.contains(&format!("sonostune recover --forget --room {}", crate::app::regroup::shell_word(r#"The "Den""#))) && !m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
     }
 
     #[test]
@@ -537,7 +583,7 @@ mod tests {
             sp.fail_reads(true);
             let Looked::Stuck(m) = recover(&sp, &store) else { panic!("still stuck, whatever the words are") };
             assert!(m.starts_with("xx: The speaker is not back yet. xx: A run for Fake Room ended halfway"), "{m}");
-            assert!(m.contains(HINT) && m.contains("xx: To skip the put-back, delete "), "the command is made by the program: {m}");
+            assert!(m.contains(&hint()) && m.contains("xx: To skip the put-back, delete "), "the command is made by the program: {m}");
             assert!(!m.contains(['\u{2068}', '\u{2069}']), "{m:?}");
             assert_eq!(store.note_count(), 1);
             // put back, and told so
@@ -596,7 +642,7 @@ mod tests {
         store.save_note(&auto_note()).unwrap();
         store.fail_locks.store(true, std::sync::atomic::Ordering::SeqCst);
         let Looked::LockFailed(m) = recover(&sp, &store) else { panic!("should be a lock failure") };
-        assert!(m.contains("couldn't take the room's lock") && m.contains(&format!("memory/notes/{ME}.json")) && m.contains("--forget --room \"Fake Room\""), "{m}");
+        assert!(m.contains("couldn't take the room's lock") && m.contains(&format!("memory/notes/{ME}.json")) && m.contains(&format!("--forget --room {}", crate::app::regroup::shell_word("Fake Room"))), "{m}");
         assert!(sp.writes().is_empty());
         assert_eq!(store.note_count(), 1);
         store.fail_locks.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -633,15 +679,22 @@ mod tests {
 
 
     #[test]
-    fn a_room_name_with_quotes_makes_a_command_that_still_works() {
-        assert_eq!(in_double_quotes("Living Room"), "Living Room");
-        assert_eq!(in_double_quotes(r#"Tom's "Den""#), r#"Tom's \"Den\""#);
-        assert_eq!(in_double_quotes(r"a\b $HOME"), r"a\\b \$HOME");
-        let (sp, store) = (FakeSpeaker::with_room(r#"The "Den""#), MemStore::default());
-        store.save_note(&auto_note()).unwrap();
-        sp.fail_reads(true);
-        let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
-        assert!(m.contains(r#"sonostune recover --forget --room "The \"Den\"""#), "{m}");
+    fn a_room_name_with_odd_characters_makes_a_recover_command_that_still_works() {
+        use crate::app::regroup::shell_word;
+        for name in ["Living Room", "Tom's Den", "Den!", "Costs $5", r#"The "Den""#, "a`b\\c"] {
+            let (sp, store) = (FakeSpeaker::with_room(name), MemStore::default());
+            store.save_note(&auto_note()).unwrap();
+            sp.fail_reads(true);
+            let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
+            assert!(m.contains(&format!("sonostune recover --forget --room {}", shell_word(name))), "{name}: {m}");
+        }
+        if !cfg!(windows) {
+            let (sp, store) = (FakeSpeaker::with_room("Tom's Den!"), MemStore::default());
+            store.save_note(&auto_note()).unwrap();
+            sp.fail_reads(true);
+            let Recovery::Pending(m) = recover_locked(&sp, &store) else { panic!() };
+            assert!(m.contains(r"--room 'Tom'\''s Den!'"), "{m}");
+        }
     }
 
 }
