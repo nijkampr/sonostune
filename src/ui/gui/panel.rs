@@ -1409,10 +1409,10 @@ impl Session {
                 // only on a speaker that plays Atmos, and only while the TV sends something lesser
                 if let Some(why) = crate::app::atmos::why(st) {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&why.summary).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(&why.summary).color(MUTED)).wrap());
                     ui.collapsing(msg!("window-hud-why"), |ui| {
                         for cause in &why.causes {
-                            ui.label(RichText::new(format!("- {cause}")).color(MUTED));
+                            ui.add(egui::Label::new(RichText::new(format!("- {cause}")).color(MUTED)).wrap());
                         }
                     });
                 }

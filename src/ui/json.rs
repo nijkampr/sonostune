@@ -1090,6 +1090,14 @@ mod tests {
         plain.edit(|s| s.format = crate::domain::AudioFormat(2));
         let v: serde_json::Value = serde_json::from_str(&status(plain.player(), &plain.read().unwrap())).unwrap();
         assert!(v["atmos_why"].is_null());
+        // nor when we can't tell, nor when the speaker plays something other than the TV
+        let unsure = FakeSpeaker::new().without_height().with_model("");
+        unsure.edit(|s| s.format = crate::domain::AudioFormat(2));
+        let v: serde_json::Value = serde_json::from_str(&status(unsure.player(), &unsure.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
+        sp.edit(|s| (s.format, s.now, s.now_is_tv) = (crate::domain::AudioFormat(2), "Artist · Song".into(), false));
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+        assert!(v["atmos_why"].is_null());
     }
 
     #[test]
