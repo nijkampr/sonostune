@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::app::coded::{Code, Coded};
 use crate::adapters::upnp::http::is_local_address;
-use crate::app::ports::{BrokenNote, LockOutcome, Store, TuningStore};
+use crate::app::ports::{GroupStep, BrokenNote, LockOutcome, Store, TuningStore};
 use crate::domain::auto::AutoFile;
 use crate::domain::note::{Job, Layout, Note, MAX_NOTE};
 use crate::domain::tuning::{self, Tuning};
@@ -236,27 +236,34 @@ impl Store for FileStore {
         }
     }
 
-    fn save_group_undo(&self, room: &str, volumes: &[(String, i64)]) -> R<()> {
-        let text: String = volumes.iter().map(|(uuid, v)| format!("{uuid}={v}\n")).collect();
+    fn save_group_undo(&self, room: &str, step: &GroupStep) -> R<()> {
+        let mut text = format!("lead:{}\n", step.lead);
+        text.extend(step.volumes.iter().map(|(uuid, v)| format!("{uuid}={v}\n")));
         self.write(self.group_undo_path(room)?, &text)
     }
 
-    fn load_group_undo(&self, room: &str) -> R<Vec<(String, i64)>> {
-        let Ok(path) = self.group_undo_path(room) else { return Ok(Vec::new()) };
+    fn load_group_undo(&self, room: &str) -> R<Option<GroupStep>> {
+        let Ok(path) = self.group_undo_path(room) else { return Ok(None) };
         let text = match fs::read_to_string(&path) {
             Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(unreadable_undo(&path, &e.to_string())),
         };
+        let mut lead = None;
         let mut volumes = Vec::new();
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            if let Some(uuid) = line.strip_prefix("lead:") {
+                lead = Some(uuid.trim().to_string()).filter(|u| !u.is_empty());
+                continue;
+            }
             let parsed = line.split_once('=').and_then(|(uuid, v)| Some((uuid.trim().to_string(), v.trim().parse::<i64>().ok()?))).filter(|(uuid, v)| !uuid.is_empty() && (0..=100).contains(v));
             volumes.push(parsed.ok_or_else(|| unreadable_undo(&path, "a line is not a room and a volume"))?);
         }
+        let Some(lead) = lead else { return Err(unreadable_undo(&path, "it doesn't say which room led the group")) };
         if volumes.is_empty() {
             return Err(unreadable_undo(&path, "it holds no rooms"));
         }
-        Ok(volumes)
+        Ok(Some(GroupStep { lead, volumes }))
     }
 
     fn clear_group_undo(&self, room: &str) {
@@ -1008,14 +1015,14 @@ mod tests {
     #[test]
     fn a_group_undo_step_is_a_file_per_room_and_garbage_says_what_to_do() {
         let s = temp_store("undo-group");
-        let before = vec![("RINCON_K".to_string(), 10), ("RINCON_D".to_string(), 20)];
-        assert!(s.load_group_undo("RINCON_K").unwrap().is_empty(), "no step is an empty list");
+        let before = GroupStep { lead: "RINCON_D".into(), volumes: vec![("RINCON_K".to_string(), 10), ("RINCON_D".to_string(), 20)] };
+        assert_eq!(s.load_group_undo("RINCON_K").unwrap(), None, "no step is none");
         s.save_group_undo("RINCON_K", &before).unwrap();
-        assert_eq!(s.load_group_undo("RINCON_K").unwrap(), before);
-        assert!(s.load_group_undo("RINCON_D").unwrap().is_empty(), "another room has none");
+        assert_eq!(s.load_group_undo("RINCON_K").unwrap(), Some(before.clone()), "the lead comes back with the volumes");
+        assert_eq!(s.load_group_undo("RINCON_D").unwrap(), None, "another room has none");
         s.clear_group_undo("RINCON_K");
-        assert!(s.load_group_undo("RINCON_K").unwrap().is_empty());
-        for bad in ["RINCON_K=loud\n", "RINCON_K=101\n", "no equals sign\n", "=5\n", "\n"] {
+        assert_eq!(s.load_group_undo("RINCON_K").unwrap(), None);
+        for bad in ["lead:RINCON_D\nRINCON_K=loud\n", "lead:RINCON_D\nRINCON_K=101\n", "lead:RINCON_D\nno equals sign\n", "lead:RINCON_D\n=5\n", "lead:RINCON_D\n", "RINCON_K=10\n", "lead:\nRINCON_K=10\n", "\n"] {
             fs::write(s.dir().unwrap().join("undo-group").join("RINCON_K.kv"), bad).unwrap();
             let e = s.load_group_undo("RINCON_K").unwrap_err();
             assert_eq!(crate::app::coded::code_of(&*e), Code::UndoUnreadable, "{bad:?}");

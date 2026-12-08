@@ -43,11 +43,10 @@ pub fn change_text(sp: &dyn Speaker, store: &dyn Store, key: &str, raw: &str, un
 /// Put back the sound from before the last change.
 pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
     let Some(sound) = store.load_undo(&sp.player().uuid)? else {
-        let volumes = store.load_group_undo(&sp.player().uuid)?;
-        if volumes.is_empty() {
+        let Some(step) = store.load_group_undo(&sp.player().uuid)? else {
             return Err(Coded::boxed(Code::NothingToUndo, msg!("control-nothing-to-undo", room = sp.player().room.as_str())));
-        }
-        return super::volume::undo_group(sp, &volumes);
+        };
+        return super::volume::undo_group(sp, &step);
     };
     let failed = write_all(sp, &sound);
     finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)

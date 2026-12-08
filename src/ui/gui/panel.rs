@@ -729,6 +729,10 @@ impl Session {
         loop {
             match self.state_rx.try_recv() {
                 Ok(Ok(st)) => {
+                    // joining or leaving a group: what the reader says about levels starts over, so the note doesn't flash
+                    if self.state.as_ref().is_none_or(|old| old.grouped_with != st.grouped_with) {
+                        self.levels_seen = false;
+                    }
                     self.state = Some(st);
                     self.lost = None;
                     fresh = true;

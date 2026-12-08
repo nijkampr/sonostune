@@ -5,7 +5,7 @@
 
 use super::coded::{Code, Coded};
 use super::control::{change, finish};
-use super::ports::{Speaker, Store};
+use super::ports::{GroupStep, Speaker, Store};
 use crate::domain::now::clean_text;
 use crate::domain::{Player, Setting, Value};
 use crate::i18n::{list_and, msg};
@@ -81,13 +81,13 @@ fn read_levels(sp: &dyn Speaker, g: &Group) -> Option<Vec<(String, i64)>> {
 /// Keep those levels as this room's undo step. Only called once the change went through (at least in part): a change
 /// that never happened must not take away the step for the one before it. `before` is None when this change
 /// does not start a step (the middle of a slider drag).
-fn keep_levels(sp: &dyn Speaker, store: &dyn Store, before: Option<Option<Vec<(String, i64)>>>) {
+fn keep_levels(sp: &dyn Speaker, store: &dyn Store, lead: &Player, before: Option<Option<Vec<(String, i64)>>>) {
     let Some(before) = before else { return };
     let me = &sp.player().uuid;
     store.clear_undo(me);
     store.clear_group_undo(me);
-    if let Some(before) = before {
-        if store.save_group_undo(me, &before).is_err() {
+    if let Some(volumes) = before {
+        if store.save_group_undo(me, &GroupStep { lead: lead.uuid.clone(), volumes }).is_err() {
             store.clear_group_undo(me);
         }
     }
@@ -108,7 +108,10 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
             .iter()
             .filter_map(|p| sp.set_room_volume(p, volume).err().map(|e| msg!("control-write-failed", name = clean_text(&p.room), why = e.to_string())))
             .collect();
-        keep_levels(sp, store, before);
+        // nothing was set: nothing changed, so the step before this one is still the last change
+        if failed.len() < g.rooms.len() {
+            keep_levels(sp, store, &g.lead, before);
+        }
         return finish(
             msg!("volume-level-all-done", volume = volume, rooms = rooms.as_str()),
             msg!("volume-level-all-partly", volume = volume),
@@ -119,7 +122,7 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, volume: i64, way: Way, undoable:
     // Sonos wants the snapshot before every change: it is how the rooms keep their balance
     sp.snapshot_group_volume(&g.lead)?;
     sp.set_group_volume(&g.lead, volume)?;
-    keep_levels(sp, store, before);
+    keep_levels(sp, store, &g.lead, before);
     Ok(msg!("volume-group-set", volume = volume, rooms = rooms.as_str()))
 }
 
@@ -130,26 +133,30 @@ pub fn set_room(sp: &dyn Speaker, store: &dyn Store, room: &Player, volume: i64,
     if room.uuid == sp.player().uuid {
         return change(sp, store, Setting::Volume, Value::Level(volume), undoable);
     }
-    let before = group_of(sp).and_then(|g| undoable.then(|| read_levels(sp, &g)));
+    let group = group_of(sp);
+    let before = group.as_ref().and_then(|g| undoable.then(|| read_levels(sp, g)));
     sp.set_room_volume(room, volume)?;
-    keep_levels(sp, store, before);
+    if let Some(g) = &group {
+        keep_levels(sp, store, &g.lead, before);
+    }
     Ok(msg!("volume-room-set", volume = volume, room = clean_text(&room.room)))
 }
 
-/// Put every room back to the volumes of a group step (a room's unit id and its volume). A room that is not in the
-/// house any more, or that no longer plays with this room's group, is left alone and said so.
-pub fn undo_group(sp: &dyn Speaker, steps: &[(String, i64)]) -> R<String> {
+/// Put every room back to the volumes of a group step. Only rooms that the lead of that step still leads are touched,
+/// and none when this room is not one of them or the layout can't say: a room someone moved to another group, or took
+/// out, is left alone and said so. When we can't tell who leads whom, nothing is changed.
+pub fn undo_group(sp: &dyn Speaker, step: &GroupStep) -> R<String> {
     let me = sp.player();
     let rooms = sp.layout_rooms().map_err(|_| Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-rooms")))?;
-    // the group as it is now: a room that someone moved to another group, or took out, must not be set by us
-    let lead = sp.coordinator_of(&me.uuid).ok();
+    let led_by_then = |p: &Player| -> R<bool> { Ok(sp.coordinator_of(&p.uuid).map_err(|_| Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-group")))? == step.lead) };
+    if !led_by_then(me)? {
+        return Err(Coded::boxed(Code::Failed, msg!("volume-undo-left-group", room = clean_text(&me.room))));
+    }
     let mut failed = Vec::new();
-    for (uuid, volume) in steps {
+    for (uuid, volume) in &step.volumes {
         let room = rooms.iter().find(|p| p.uuid == *uuid).or(Some(me).filter(|m| m.uuid == *uuid));
         match room {
-            Some(p) if p.uuid != me.uuid && lead.is_some() && sp.coordinator_of(&p.uuid).ok() != lead => {
-                failed.push(msg!("volume-undo-room-moved", room = clean_text(&p.room)));
-            }
+            Some(p) if !led_by_then(p)? => failed.push(msg!("volume-undo-room-moved", room = clean_text(&p.room))),
             Some(p) => {
                 if let Err(e) = sp.set_room_volume(p, *volume) {
                     failed.push(msg!("control-write-failed", name = clean_text(&p.room), why = e.to_string()));
@@ -336,6 +343,44 @@ mod tests {
         assert_eq!(code_of(&*e), Code::PartlyDone);
         assert!(e.to_string().contains("Living") && e.to_string().contains("isn't in the group any more"), "{e}");
         assert_eq!(levels_of(&sp, &rooms), [10, 20, 60], "Kitchen and Den are back, Living stays where it is");
+    }
+
+    #[test]
+    fn a_level_all_that_sets_no_room_keeps_the_step_before_it() {
+        let (sp, store, rooms) = trio();
+        control::change_text(&sp, &store, "bass", "3", true).unwrap();
+        for p in &rooms {
+            sp.fail_volume_of(&p.uuid);
+        }
+        let e = set(&sp, &store, 25, Way::LevelAll, true).unwrap_err();
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30]);
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().bass, 1, "nothing changed, so the bass step is still the last change");
+    }
+
+    #[test]
+    fn undo_touches_nothing_when_it_cannot_tell_who_leads() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        sp.fail_coordinator(true);
+        let e = control::undo(&sp, &store).unwrap_err();
+        assert!(e.to_string().contains("Try again"), "{e}");
+        assert_eq!(levels_of(&sp, &rooms), [20, 40, 60], "no room was touched");
+        sp.fail_coordinator(false);
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30], "the step is still there for the next try");
+    }
+
+    #[test]
+    fn undo_touches_nothing_when_this_room_joined_another_group_with_a_former_mate() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        // Kitchen now plays with Living (who leads itself), not with Den
+        sp.join(&rooms[2].uuid).unwrap();
+        let e = control::undo(&sp, &store).unwrap_err();
+        assert!(e.to_string().contains("Kitchen") && e.to_string().contains("no volumes were put back"), "{e}");
+        assert_eq!(levels_of(&sp, &rooms), [20, 40, 60], "not even Living, a former mate, was set");
     }
 
     #[test]

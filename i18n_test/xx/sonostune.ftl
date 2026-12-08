@@ -822,6 +822,9 @@ volume-room-set = xx: volume -> { $volume } in { $room } only
 volume-undo-room-gone = xx: A room of the group isn't in the house any more, so its volume was left as it is
 # { $room } is the name of one room.
 volume-undo-room-moved = xx: { $room } isn't in the group any more, so its volume was left as it is
+volume-undo-cant-see-group = xx: Couldn't tell which rooms play together right now, so no volumes were put back. Try again in a moment.
+# { $room } is the name of the room undo was run for.
+volume-undo-left-group = xx: { $room } doesn't play in the group it was in when the volume changed, so no volumes were put back. Put it back in that group first, or set the volumes by hand.
 volume-undo-cant-see-rooms = xx: Couldn't see which rooms are in the house, so their volumes were not put back. Check that the speakers are on, then run sonostune undo again.
 # { $group } is the level of the whole group. { $rooms } lists each room with its level, for example "Kitchen 10, Den 20".
 cli-volume-group = xx: The whole group is at { $group }: { $rooms }.

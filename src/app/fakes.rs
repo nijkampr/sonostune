@@ -959,7 +959,7 @@ impl RoomTuning for FakeTuning {
 pub struct MemStore {
     tunings: Mutex<Vec<crate::domain::tuning::Tuning>>,
     undo: Mutex<BTreeMap<String, Sound>>,
-    group_undo: Mutex<BTreeMap<String, Vec<(String, i64)>>>,
+    group_undo: Mutex<BTreeMap<String, super::ports::GroupStep>>,
     /// Reading an undo step fails while this is set.
     pub fail_undo_loads: AtomicBool,
     profiles: Mutex<BTreeMap<String, Sound>>,
@@ -1044,15 +1044,15 @@ impl Store for MemStore {
     fn clear_undo(&self, room: &str) {
         self.undo.lock().unwrap().remove(room);
     }
-    fn save_group_undo(&self, room: &str, volumes: &[(String, i64)]) -> R<()> {
-        self.group_undo.lock().unwrap().insert(room.into(), volumes.to_vec());
+    fn save_group_undo(&self, room: &str, step: &super::ports::GroupStep) -> R<()> {
+        self.group_undo.lock().unwrap().insert(room.into(), step.clone());
         Ok(())
     }
-    fn load_group_undo(&self, room: &str) -> R<Vec<(String, i64)>> {
+    fn load_group_undo(&self, room: &str) -> R<Option<super::ports::GroupStep>> {
         if self.fail_undo_loads.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("can't read the undo step".into());
         }
-        Ok(self.group_undo.lock().unwrap().get(room).cloned().unwrap_or_default())
+        Ok(self.group_undo.lock().unwrap().get(room).cloned())
     }
     fn clear_group_undo(&self, room: &str) {
         self.group_undo.lock().unwrap().remove(room);

@@ -416,6 +416,15 @@ pub trait MediaServer: Send + Sync {
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Listing>;
 }
 
+/// How loud every room of a group was before a change to the group's volume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupStep {
+    /// The unit id of the room that led the group then. Undo only touches rooms that room still leads.
+    pub lead: String,
+    /// Each room's unit id and its volume.
+    pub volumes: Vec<(String, i64)>,
+}
+
 /// What sonostune keeps between runs.
 pub trait Store: Send + Sync {
     /// The undo step is kept per room, by its Sonos unit id, so undo in one room never applies another room's sound.
@@ -426,9 +435,9 @@ pub trait Store: Send + Sync {
     fn clear_undo(&self, room: &str);
     /// The other kind of undo step: a change to the volume of a whole group. It holds the volume of every room
     /// in the group (their Sonos unit ids) from before. A room has a sound step or a group step, never both.
-    fn save_group_undo(&self, room: &str, volumes: &[(String, i64)]) -> R<()>;
-    /// Empty when there is no step. A step that is there but can't be read is an error that says what to do.
-    fn load_group_undo(&self, room: &str) -> R<Vec<(String, i64)>>;
+    fn save_group_undo(&self, room: &str, step: &GroupStep) -> R<()>;
+    /// None when there is no step. A step that is there but can't be read is an error that says what to do.
+    fn load_group_undo(&self, room: &str) -> R<Option<GroupStep>>;
     fn clear_group_undo(&self, room: &str);
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
     fn load_profile(&self, name: &str) -> R<Option<Sound>>;

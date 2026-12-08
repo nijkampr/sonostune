@@ -471,7 +471,7 @@ In the window, a line under the room name shows who the room plays together with
 - `sonostune volume 20 --room-only` sets just the room you control. The others stay where they are.
 - `sonostune volume 20 --level-all` puts every room of the group at 20, whatever it was. If one room doesn't answer, we name it, and the others are still set.
 - `sonostune volume` with no number shows this room's volume, and for a group the group's volume and each room's.
-- `sonostune undo` puts every room of the group back to what it was before the change. A room that left the group since is left alone, and we say so. One change keeps one undo step: a change to the bass afterwards replaces it.
+- `sonostune undo` puts every room of the group back to what it was before the change. A room that left the group since is left alone, and we say so. If this room is no longer in that group, or the speakers can't say who plays with whom, undo changes nothing and says what to do. One change keeps one undo step: a change to the bass afterwards replaces it.
 
 If we can't tell whether the room is grouped (the speaker doesn't answer the question), `volume` sets this room only, as it always did.
 
