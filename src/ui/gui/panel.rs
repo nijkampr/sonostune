@@ -34,7 +34,7 @@ use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
-use crate::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
+use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
 use crate::app::clock;
 use crate::app::leader::Lead;
@@ -1978,7 +1978,7 @@ impl Session {
 /// group when `sp` plays together with others (asking a member would take it
 /// out of the group), else `sp` itself. With who plays, for the line to say.
 pub(super) fn direct(sp: &Arc<dyn Device>) -> crate::R<(Arc<dyn Device>, Lead)> {
-    let lead = crate::app::leader::lead(&UpnpNetwork, &**sp)?;
+    let lead = crate::app::leader::lead(super::network(), &**sp)?;
     // the room we picked leads (or plays alone): ask it. Otherwise the room that leads the group.
     Ok(if lead.player == *sp.player() { (sp.clone(), lead) } else { (Arc::new(UpnpSpeaker::new(lead.player.clone())), lead) })
 }

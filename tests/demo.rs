@@ -93,11 +93,30 @@ fn volume_profiles_now_and_rooms_work() {
 }
 
 #[test]
-fn the_demo_plays_the_tv_so_it_cannot_be_paused_like_a_real_one() {
-    let home = Home::new("pause");
-    let o = home.run(&["pause"]);
-    assert_eq!(o.status.code(), Some(1));
-    assert!(err(&o).contains("TV input"), "{}", err(&o));
+fn the_demo_starts_on_a_song_and_the_tv_is_one_command_away() {
+    let home = Home::new("music");
+    let o = home.run(&["now"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let text = out(&o);
+    assert!(text.contains("Evening Drive") && text.contains("The Lantern Club") && text.contains("Night Shift"), "{text}");
+    assert!(text.contains(" / "), "a position and a length are shown: {text}");
+    for args in [&["pause"][..], &["resume"], &["next"], &["tv"]] {
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
+    }
+    assert!(home.untouched());
+}
+
+#[test]
+fn a_room_is_ignored_in_the_demo_and_it_says_so() {
+    let home = Home::new("room");
+    let o = home.run(&["--room", "Kitchen", "status"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(out(&o).contains("--room is ignored"), "{}", out(&o));
+    // JSON stays one clean line
+    let j = home.run(&["--room", "Kitchen", "--json", "status"]);
+    assert_eq!(out(&j).trim().lines().count(), 1);
+    assert!(home.untouched());
 }
 
 #[test]

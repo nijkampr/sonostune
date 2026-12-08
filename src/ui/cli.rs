@@ -479,7 +479,7 @@ pub fn main() {
     if cli.demo {
         // from here on nothing opens a network connection (see adapters::demo), and no real speaker or settings folder is read
         crate::adapters::demo::enter();
-        return demo::main(cli.command, cli.json);
+        return demo::main(cli.command, cli.json, cli.room.is_some());
     }
     let room = cli.room.clone();
     if cli.json {

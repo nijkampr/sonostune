@@ -21,7 +21,8 @@ fn bump(hz: f64, centre: f64, width: f64, height: f64) -> f64 {
 /// (a room that was never tuned has no Trueplay to switch), so the demo teaches the same rules.
 pub fn measure(sp: &dyn Speaker, change: Change) -> R<Curve> {
     let st = sp.read()?;
-    if let Err(blocked) = preflight(&st, &sp.player().room, false, false, &change) {
+    // the demo plays no noise, so music playing is no reason to refuse (a real measurement asks for it to be paused)
+    if let Err(blocked) = preflight(&st, &sp.player().room, true, false, &change) {
         return Err(blocked.why.into());
     }
     let mut bands = Vec::new();

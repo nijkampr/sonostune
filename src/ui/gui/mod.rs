@@ -55,6 +55,15 @@ pub fn run_demo() -> R<()> {
     run_with(None, native_options())
 }
 
+/// How the window finds rooms: on the network, or in the demo, the one made-up room with no search.
+pub(super) fn network() -> &'static dyn crate::app::ports::Network {
+    if crate::adapters::demo::active() {
+        &crate::adapters::demo::DemoNetwork
+    } else {
+        &UpnpNetwork
+    }
+}
+
 /// What the window keeps between steps: the settings folder, or in the demo a memory that is gone when the window closes.
 pub(super) fn store() -> Arc<dyn crate::app::ports::Store> {
     if crate::adapters::demo::active() {
@@ -561,7 +570,7 @@ impl eframe::App for App {
                     let (tx, rx) = channel();
                     let (uuid, ctx2, kept) = (p.uuid.clone(), ctx.clone(), p);
                     thread::spawn(move || {
-                        let _ = tx.send(crate::app::connect::confirm_kept(&UpnpNetwork, &kept, std::time::Duration::from_secs(3)));
+                        let _ = tx.send(crate::app::connect::confirm_kept(network(), &kept, std::time::Duration::from_secs(3)));
                         ctx2.request_repaint();
                     });
                     self.checking = Some((uuid, rx));
@@ -594,6 +603,9 @@ impl eframe::App for App {
             }
         });
         if start_demo {
+            // Only the problem screen can get here, so no real session, search or loop exists that this could cut off:
+            // keep it that way. Entering the demo with a real room open would leave that room's loop and listeners running
+            // against a speaker the demo has just closed the doors on.
             // from here on nothing opens a network connection, and the speaker is made up
             crate::adapters::demo::enter();
             next = Some(Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));

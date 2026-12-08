@@ -2778,3 +2778,15 @@ window-try-demo-intro = No speaker yet? You can look around on a made-up one fir
 window-try-demo = Try it without a speaker
 # What the button says when the pointer rests on it.
 window-try-demo-tip = Opens the window on a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
+
+# Said in the demo when there is nothing in the queue to play, or the TV is the source.
+demo-nothing-queued = There is nothing queued to do that with. Press play on a song in the queue, or switch to the queue first.
+
+# Said in the demo when the queue changed since the window last looked.
+demo-queue-changed = The queue changed in the meantime. Look at the list again, then try once more.
+
+# Said in the demo when a track number is not in the queue.
+demo-no-such-track = That song is not in the queue. Look at the list again, then try once more.
+
+# Said in the demo when --room was given: the demo has one room.
+demo-room-ignored = The demo has one room, so --room is ignored.

@@ -99,6 +99,8 @@ impl Drop for FileServer {
 
 /// The speaker's own IP address, from an address or a host name.
 pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
+    // a host name is looked up here: no lookups in the demo
+    crate::adapters::demo::refuse()?;
     let (host, port) = endpoint(speaker);
     let host = host.trim_start_matches('[').trim_end_matches(']');
     Ok(match host.parse() {

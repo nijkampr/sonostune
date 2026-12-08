@@ -209,7 +209,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
 }
 
 /// `sonostune --demo ...`: the whole run, as `main` runs the real one.
-pub(super) fn main(cmd: Option<Cmd>, json: bool) {
+pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
     let w = World::new();
     let result = match cmd {
         None | Some(Cmd::Window) if json => Err(Box::new(crate::app::ports::SaidNo(msg!("cli-json-needs-command"))) as Box<dyn std::error::Error + Send + Sync>),
@@ -217,6 +217,9 @@ pub(super) fn main(cmd: Option<Cmd>, json: bool) {
         Some(cmd) => {
             if !json {
                 println!("{}", msg!("demo-banner"));
+                if room_given {
+                    println!("{}", msg!("demo-room-ignored"));
+                }
             }
             run(cmd, json, &w)
         }

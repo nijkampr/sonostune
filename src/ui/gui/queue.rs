@@ -17,7 +17,6 @@ use std::thread;
 use eframe::egui;
 
 use super::theme::{mono, mono_sized, primary, section, toggle, ACCENT, MUTED, PAPER};
-use crate::adapters::upnp::UpnpNetwork;
 use crate::app::queue_edit::{self, Emptying, Snapshot};
 use crate::domain::now::clean_text;
 use crate::domain::playqueue::{self as pq, Block};
@@ -71,7 +70,7 @@ pub struct QueuePanel {
 
 /// The queue to work on: this room's, or the room that leads its group.
 fn target(sp: &Arc<dyn Device>) -> R<(Arc<dyn Device>, Option<String>)> {
-    let t = queue_edit::target(&UpnpNetwork, &**sp)?;
+    let t = queue_edit::target(super::network(), &**sp)?;
     // the room we picked, when it leads or plays alone (always, in the demo); otherwise the room that leads
     let leader: Arc<dyn Device> = if t.player == *sp.player() { sp.clone() } else { Arc::new(crate::adapters::upnp::UpnpSpeaker::new(t.player)) };
     Ok((leader, t.note))
