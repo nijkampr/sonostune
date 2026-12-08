@@ -191,7 +191,8 @@ public class PlayerService extends Service {
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         // mutable: the system fills the key into the intent when it sends it
         session.setMediaButtonReceiver(mediaButtonIntent());
-        session.setActive(mayNotify());
+        // not active until the app names a speaker and the first answer comes (see show): a start for a widget tap alone has none
+        session.setActive(false);
         ContextCompat.registerReceiver(this, screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON), ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
@@ -199,6 +200,9 @@ public class PlayerService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_FAVOURITE.equals(action)) {
+            // a start like any other: a Hide player waiting to end the service must not end it under this tap, and a tap after
+            // Hide player (the service is still ending) is only for the tap, so it ends itself and leaves no notification behind
+            lastStartId = startId;
             return favourite(intent.getStringExtra(EXTRA_COMMAND), startId);
         }
         String given = intent == null ? null : intent.getStringExtra(EXTRA_ADDRESS);
@@ -412,7 +416,10 @@ public class PlayerService extends Service {
      * this service), the service ends when the tap is done.
      */
     private int favourite(String command, int startId) {
-        final boolean onlyForTheTap = address.isEmpty();
+        final boolean onlyForTheTap;
+        synchronized (lock) {
+            onlyForTheTap = address.isEmpty() || stopping;
+        }
         ServiceCompat.startForeground(this, NOTIFICATION, build(current), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         final Context app = getApplicationContext();
         final String word = command == null ? "now" : command;
