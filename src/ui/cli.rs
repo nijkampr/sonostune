@@ -69,6 +69,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
+    /// Try sonostune on a made-up speaker, with no network: nothing is searched or sent, and nothing is saved
+    #[arg(long, global = true)]
+    demo: bool,
+
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -529,6 +533,11 @@ pub fn main() {
         }
         Err(e) => e.exit(),
     };
+    if cli.demo {
+        // from here on nothing opens a network connection (see adapters::demo), and no real speaker or settings folder is read
+        crate::adapters::demo::enter();
+        return demo::main(cli.command, cli.json, cli.room.is_some());
+    }
     let room = cli.room.clone();
     // `events` keeps running and prints a line per change, so it takes --json itself
     if cli.json && !matches!(cli.command, Some(Cmd::Events { .. })) {
@@ -611,6 +620,22 @@ fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String 
         s += &format!("\n\n{}", msg!("cli-check-tip", command = "sonostune check"));
     }
     s
+}
+
+mod demo;
+
+#[cfg(feature = "gui")]
+fn open_window_demo() {
+    if let Err(e) = super::gui::run_demo() {
+        eprintln!("sonostune: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+fn open_window_demo() {
+    eprintln!("{}", msg!("cli-no-window", command1 = "sonostune --demo status", command2 = "sonostune --help"));
+    std::process::exit(2);
 }
 
 #[cfg(feature = "gui")]

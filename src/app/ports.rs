@@ -139,6 +139,12 @@ pub trait Speaker: Send + Sync {
     }
 }
 
+/// Everything the window asks of a speaker: the buttons and settings, the queue and the alarms. The UPnP speaker is
+/// one; so is the made-up speaker of the demo.
+pub trait Device: QueueSpeaker + AlarmClock {}
+
+impl<T: QueueSpeaker + AlarmClock> Device for T {}
+
 /// A speaker's own play queue (the list the Sonos app shows).
 pub trait QueueSpeaker: Speaker {
     /// How many tracks are in the queue now, asked fresh.

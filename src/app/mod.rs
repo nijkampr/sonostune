@@ -8,6 +8,8 @@ pub mod atmos;
 pub mod backup;
 pub mod check;
 pub mod coded;
+#[cfg(feature = "measure")]
+pub mod demo;
 pub mod connect;
 pub mod dropoff;
 pub mod control;

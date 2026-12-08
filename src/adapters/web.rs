@@ -209,6 +209,7 @@ fn header(answer: &ureq::http::Response<ureq::Body>, name: &str) -> Option<Strin
 
 impl Web for WebLinks {
     fn probe(&self, link: &Link, within: Duration) -> R<Probe> {
+        crate::adapters::demo::refuse()?;
         let end = Instant::now() + within;
         let answer = match self.open(link, end) {
             Err(b) if not_http(&b.0) => return icy_probe(&b.1, end),
@@ -219,6 +220,7 @@ impl Web for WebLinks {
     }
 
     fn read_playlist(&self, link: &Link, within: Duration) -> R<WebPage> {
+        crate::adapters::demo::refuse()?;
         let mut answer = self.get(link, within)?;
         let content_type = header(&answer, "content-type");
         let body = answer.body_mut().with_config().limit(MAX_PLAYLIST).read_to_vec().map_err(|e| match e {

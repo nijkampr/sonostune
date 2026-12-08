@@ -2934,6 +2934,56 @@ window-clock-skip = Skip
 window-clock-over = Its time is over.
 window-clock-dismiss = Got it
 
+# The one room of the demo, a made-up speaker.
+demo-room-name = Demo room
+# Said at the top of every command in the demo (sonostune --demo).
+demo-banner = DEMO: a made-up speaker. Nothing is sent to a real speaker and nothing is saved.
+# Said when something in the demo tries to reach the network.
+demo-no-network = The demo never uses the network. Close it and start sonostune without --demo to use your speaker.
+# { $name } is a setting, for example "sub".
+demo-not-on-this-speaker = The demo speaker has no { $name }, like some real ones. Try another setting.
+demo-no-sound = The demo plays no sound. Start sonostune without --demo to play on your speaker.
+demo-one-room = The demo has only one room, so there is nothing to group.
+# { $command } is a command to type, for example "sonostune --demo status".
+demo-not-here = That is not in the demo. Try { $command }. Start sonostune without --demo for everything else.
+# Said under the made-up result of "sonostune --demo measure".
+demo-measure-note = This result is made up. Nothing played and no microphone was used. A real measurement on your speaker looks like this, with your own numbers.
+# The heading of the made-up result in the demo.
+demo-measure-title = A MADE-UP MEASUREMENT (DEMO)
+
+# The name of the microphone in the made-up result of the demo.
+demo-mic-name = Demo microphone
+
+# Said when an alarm of the demo can't be found.
+demo-no-alarm = That alarm is not in the demo any more. Look at the list again.
+
+# Said in the window while the demo makes up a measurement.
+demo-measure-working = Making up a measurement. Nothing plays and nothing listens.
+
+# Said when the demo's made-up measurement is stopped.
+demo-measure-stopped = Stopped. Nothing was played. Press the button again to see the made-up result.
+
+# Shown at the top of every screen of the demo window.
+window-demo-banner = DEMO: a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
+# Said on the "no speaker found" screen, above the button that starts the demo.
+window-try-demo-intro = No speaker yet? You can look around on a made-up one first.
+# The button on the "no speaker found" screen that starts the demo.
+window-try-demo = Try it without a speaker
+# What the button says when the pointer rests on it.
+window-try-demo-tip = Opens the window on a made-up speaker. Nothing is searched or sent, and nothing is saved. Close the window to leave the demo.
+
+# Said in the demo when there is nothing in the queue to play, or the TV is the source.
+demo-nothing-queued = There is nothing queued to do that with. Press play on a song in the queue, or switch to the queue first.
+
+# Said in the demo when the queue changed since the window last looked.
+demo-queue-changed = The queue changed in the meantime. Look at the list again, then try once more.
+
+# Said in the demo when a track number is not in the queue.
+demo-no-such-track = That song is not in the queue. Look at the list again, then try once more.
+
+# Said in the demo when --room was given: the demo has one room.
+demo-room-ignored = The demo has one room, so --room is ignored.
+
 # Watch for speakers that drop off (sonostune check --watch).
 # { $count } is how many speakers. { $every } is how many seconds between looks. { $zone } is the time zone as an offset from UTC, for example UTC+01:00.
 dropoff-start = { $count ->
@@ -3223,3 +3273,12 @@ window-restore-no = Cancel
 window-restore-measuring = A measurement is running, so nothing was put back. Wait until it ends, then try again.
 window-restore-working = Putting the backup back. Please wait, it takes a few seconds.
 window-restore-blocks-measuring = A restore is running, so the measurement did not start. Wait until it ends, then try again.
+
+# Shown in the demo window where the favourites and the music servers would be.
+window-demo-no-music = Favourites and music servers are not in the demo. Your own speaker has them.
+
+# Said in the demo when pausing every room is asked for: the demo has one room.
+demo-no-everywhere = The demo has one room, so there is nothing to pause everywhere. Use the pause button on the song.
+
+# Said in the demo when a backup is asked for: the demo has no real rooms.
+demo-no-backup = The demo has no real rooms, so there is nothing to back up or put back. Your own speakers can do it.

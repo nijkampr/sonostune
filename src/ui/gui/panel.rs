@@ -7,6 +7,8 @@
 //! can't snap it back until a moment after the last touch. Controls for
 //! hardware the speaker doesn't have are left out.
 
+use super::store;
+use crate::app::ports::{Device, Events};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -30,10 +32,9 @@ use super::keys;
 use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
-use crate::adapters::store::FileStore;
 use crate::adapters::tags::FileTags;
 use crate::adapters::upnp::discovery::rooms as rooms_on_network;
-use crate::adapters::upnp::{leading, UpnpEvents, UpnpNetwork, UpnpSpeaker};
+use crate::adapters::upnp::{UpnpEvents, UpnpSpeaker};
 use crate::app::auto::{self, Channel, Ending, Handle};
 use crate::app::clock;
 use crate::app::leader::Lead;
@@ -51,7 +52,7 @@ use crate::app::playlist::{self, is_list, ListPlayer, Step};
 use crate::app::queue::{self, Mode, QueuePlayer};
 use crate::app::backup::Plan;
 use crate::app::pause_all;
-use crate::app::ports::{Served, Speaker, Store};
+use crate::app::ports::Served;
 use crate::ui::backup::{new_file_in, read as read_backup, House};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
@@ -110,7 +111,11 @@ enum Cmd {
 }
 
 /// Pause or resume every room of the house from the window: the use case over the rooms found now, said in one line.
-fn everywhere(sp: &UpnpSpeaker, which: pause_all::Which) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+fn everywhere(sp: &dyn Device, which: pause_all::Which) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    // the demo has one room and no network: nothing to pause everywhere
+    if crate::adapters::demo::active() {
+        return Err(Box::new(crate::app::ports::SaidNo(msg!("demo-no-everywhere"))));
+    }
     let found = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
     let report = crate::ui::everywhere::run(found, which);
     if report.any_failed() { Err(report.text().into()) } else { Ok(report.text()) }
@@ -126,7 +131,7 @@ struct RestoreAsk {
 }
 
 /// Read a backup file and the rooms, and give the preview to the window to ask about. Nothing is written.
-fn plan_restore(sp: &UpnpSpeaker, path: &std::path::Path, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk>) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let saved = read_backup(path)?;
     let players = rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms"))?;
     let plan = House::new(players.clone()).plan(&saved)?;
@@ -288,7 +293,7 @@ pub fn quit_anyway() -> bool {
 }
 
 pub struct Session {
-    pub sp: Arc<UpnpSpeaker>,
+    pub sp: Arc<dyn Device>,
     state: Option<State>,
     /// Why the last read failed, while it keeps failing.
     lost: Option<super::Trouble>,
@@ -388,7 +393,7 @@ pub struct Session {
     auto_say: Sender<Result<String, String>>,
     /// Clock rules that did not run while the app was closed, for the person to apply or skip (#88).
     clock_missed: Vec<clock::Waiting>,
-    auto_store: FileStore,
+    auto_store: Arc<dyn crate::app::ports::Store>,
     /// Of the rules file when we last read it, and when we last looked.
     auto_version: u64,
     auto_checked: Instant,
@@ -473,8 +478,14 @@ impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         // the phone may show a media notification for this speaker (no effect on a computer)
         crate::app::find::speaker_chosen(&player);
-        let sp = Arc::new(UpnpSpeaker::new(player));
-        let live = Live::start(Arc::new(UpnpEvents::new(&sp.player().address)));
+        // in the demo the speaker is made up, and nothing listens for its notices
+        let (sp, events): (Arc<dyn Device>, Arc<dyn Events>) = if crate::adapters::demo::active() {
+            (crate::adapters::demo::shared_speaker(), Arc::new(crate::adapters::demo::DemoEvents))
+        } else {
+            let events = Arc::new(UpnpEvents::new(&player.address));
+            (Arc::new(UpnpSpeaker::new(player)), events)
+        };
+        let live = Live::start(events);
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let favourites = Favourites::start(ctx, sp.clone());
@@ -496,7 +507,7 @@ impl Session {
             let (sp, ctx) = (sp.clone(), ctx.clone());
             Keeper::new(move |gauge| {
                 let (tx, ctx) = (volume_tx.clone(), ctx.clone());
-                VolumeActor::start_with(gauge, sp.clone(), Arc::new(FileStore::open()), move |done| {
+                VolumeActor::start_with(gauge, sp.clone(), store(), move |done| {
                     let _ = tx.send(done);
                     ctx.request_repaint();
                 })
@@ -507,7 +518,7 @@ impl Session {
         // nothing runs, and nothing is said, for someone who never switched it on
         // a loop from the room we just left may still be putting its sound back: wait for it first
         let after = LAST_LOOP.lock().ok().and_then(|mut l| l.take());
-        let (autopilot, retiring) = if FileStore::open().load_auto().is_ok_and(|f| f.on) {
+        let (autopilot, retiring) = if store().load_auto().is_ok_and(|f| f.on) {
             (launch_autopilot(&sp, &live, &auto_say, ctx, after.map(Ending::into_receiver)), None)
         } else {
             (None, after)
@@ -518,12 +529,12 @@ impl Session {
             thread::spawn(move || {
                 use crate::app::recover::Looked;
                 // a clock rule on the phone switched this room and its time is still on: that is not a dead run's leftover (#88)
-                let store = FileStore::open();
-                if clock::holds(&store, &sp.player().uuid, local_minute()) {
+                let store = store();
+                if clock::holds(&*store, &sp.player().uuid, local_minute()) {
                     return;
                 }
                 // a clock rule's profile whose time is over (or whose rule was taken out) is put back now, never started late
-                match clock::put_back_if_over(&*sp, &store, local_minute(), crate::app::recover::unix_now()) {
+                match clock::put_back_if_over(&*sp, &*store, local_minute(), crate::app::recover::unix_now()) {
                     clock::Outcome::PutBack(m) => {
                         let _ = say.send(Ok(m));
                         ctx.request_repaint();
@@ -536,7 +547,7 @@ impl Session {
                     }
                     _ => {}
                 }
-                match crate::app::recover::recover(&*sp, &FileStore::open()) {
+                match crate::app::recover::recover(&*sp, &*store) {
                     // a speaker that is not back is a problem, not news
                     Looked::Said(m) => {
                         let _ = say.send(Ok(m));
@@ -554,7 +565,7 @@ impl Session {
         // rooms are waiting to be started again by "resume what I paused": read again on every round of the reader,
         // so a `pause --all` or `resume --all` from the command line shows up too
         let busy = Busy::default();
-        let paused_any = Arc::new(AtomicBool::new(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty())));
+        let paused_any = Arc::new(AtomicBool::new(store().load_paused().is_ok_and(|l| !l.is_empty())));
         {
             let (sp, stop, ctx, paused_any) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone());
             let (wake_tx, wake_rx) = channel::<()>();
@@ -587,7 +598,7 @@ impl Session {
                     if levels_tx.send(if grouped { volume::levels(&*sp) } else { None }).is_err() {
                         break;
                     }
-                    paused_any.store(FileStore::open().load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
+                    paused_any.store(store().load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                     ctx.request_repaint();
                     match wake_rx.recv_timeout(pace.every(Duration::from_millis(1500))) {
                         // a burst of notices is one read
@@ -601,14 +612,14 @@ impl Session {
         {
             let (sp, ctx, listing, sharing, paused_any, busy) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), busy.clone());
             thread::spawn(move || {
-                let store = FileStore::open();
+                let store = store();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
                 // the list that is playing, asked about once a second
                 let mut list: Option<ListPlayer> = None;
                 // lists in the speaker's queue that we keep serving; each is asked about once a second too
                 // each with the room it was sent to: the one that leads the group, when the room we picked is a member
-                let mut queues: Vec<(QueuePlayer, Arc<UpnpSpeaker>)> = Vec::new();
+                let mut queues: Vec<(QueuePlayer, Arc<dyn Device>)> = Vec::new();
                 // the room the list plays on, which is watched and stopped
                 let mut list_sp = sp.clone();
                 let mut asked = Instant::now();
@@ -694,19 +705,20 @@ impl Session {
                             }
                             None => Ok(String::new()),
                         },
-                        Cmd::Set(s, v, undoable) => control::change(&*sp, &store, s, v, undoable),
+                        Cmd::Set(s, v, undoable) => control::change(&*sp, &*store, s, v, undoable),
                         Cmd::LevelAll(v) => {
-                            settle.once_settled(VOLUME_WAIT, || volume::set(&*sp, &store, v, volume::Way::LevelAll, true))
+                            settle.once_settled(VOLUME_WAIT, || volume::set(&*sp, &*store, v, volume::Way::LevelAll, true))
                         }
                         Cmd::Profile(n) => {
-                            settle.once_settled(VOLUME_WAIT, || control::apply_profile(&*sp, &store, &n))
+                            settle.once_settled(VOLUME_WAIT, || control::apply_profile(&*sp, &*store, &n))
                         }
-                        Cmd::Save(n) => control::save_profile(&*sp, &store, &n),
-                        Cmd::Import(text, name) => share::import(Some(&*sp), &store, &text, Some(&name)),
+                        Cmd::Save(n) => control::save_profile(&*sp, &*store, &n),
+                        Cmd::Import(text, name) => share::import(Some(&*sp), &*store, &text, Some(&name)),
+                        Cmd::BackUp(_) | Cmd::PlanRestore(_) if crate::adapters::demo::active() => Err(crate::app::ports::SaidNo(msg!("demo-no-backup")).into()),
                         Cmd::BackUp(folder) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|players| House::new(players).back_up(&new_file_in(&folder))),
-                        Cmd::PlanRestore(path) => plan_restore(&sp, &path, &restore_tx),
+                        Cmd::PlanRestore(path) => plan_restore(&*sp, &path, &restore_tx),
                         Cmd::PutBack(players, plan, stop) => {
                             // a measurement may have started since the dialog came up: it owns the room. The stopper
                             // checks again before every step, and closing the window presses it.
@@ -720,7 +732,7 @@ impl Session {
                         },
                         // a volume change still on its way must not land on top of the undo
                         Cmd::Undo => {
-                            settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &store))
+                            settle.once_settled(VOLUME_WAIT, || control::undo(&*sp, &*store))
                         }
                         Cmd::Group(to) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
@@ -730,7 +742,7 @@ impl Session {
                             .map_err(|_| msg!("window-cant-see-rooms").into())
                             .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to)),
                         Cmd::PauseAll | Cmd::ResumeAll => {
-                            let said = everywhere(&sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
+                            let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
                             said
                         }
@@ -775,7 +787,7 @@ impl Session {
             room_mirror: BTreeMap::new(),
             volume,
             volume_rx,
-            key_limit: FileStore::open().load_key_limit(),
+            key_limit: store().load_key_limit(),
             status_rx,
             rooms_rx,
             rooms: Vec::new(),
@@ -810,10 +822,10 @@ impl Session {
             import_text: String::new(),
             import_name: String::new(),
             link: String::new(),
-            auto_file: FileStore::open().load_auto().unwrap_or_default(),
-            auto_version: FileStore::open().auto_version(),
+            auto_file: store().load_auto().unwrap_or_default(),
+            auto_version: store().auto_version(),
             auto_checked: Instant::now(),
-            auto_store: FileStore::open(),
+            auto_store: store(),
             auto_say,
             auto_trigger: Trigger::Tv,
             auto_from: String::new(),
@@ -1286,8 +1298,15 @@ impl Session {
                 self.modes(ui);
                 self.profiles(ui);
                 self.automatic(ui);
-                self.favourites.ui(ui);
-                self.music.ui(ui);
+                // the demo has no favourites and no music servers to show
+                if crate::adapters::demo::active() {
+                    ui.add_space(8.0);
+                    ui.label(mono(msg!("window-demo-no-music")));
+                    ui.add_space(8.0);
+                } else {
+                    self.favourites.ui(ui);
+                    self.music.ui(ui);
+                }
                 self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
                     self.status = Some(Status::action(m));
@@ -1346,6 +1365,10 @@ impl Session {
     /// "Pause everywhere", and "Resume what I paused" while some rooms wait for it. Which was pressed, if any.
     fn everywhere_buttons(&self, ui: &mut egui::Ui, busy: bool) -> Option<Cmd> {
         let mut pressed = None;
+        // the demo has one room: no pause everywhere
+        if crate::adapters::demo::active() {
+            return None;
+        }
         ui.add_enabled_ui(!busy, |ui| {
             if toggle(ui, &msg!("window-pause-everywhere"), false).on_hover_text(msg!("window-pause-everywhere-tip")).clicked() {
                 pressed = Some(Cmd::PauseAll);
@@ -1446,7 +1469,7 @@ impl Session {
         if phone::wide_button(ui, &label).on_hover_text(msg!("window-auto-switch-tip")).clicked() {
             // pressing it is a new try, here
             self.auto_refused = false;
-            let result = auto::set_switch(&self.auto_store, !on);
+            let result = auto::set_switch(&*self.auto_store, !on);
             self.status = Some(Status::action(result.map_err(|e| e.to_string())));
             self.sync_auto(ui.ctx(), true);
         }
@@ -1475,7 +1498,7 @@ impl Session {
                         let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
                         let (minute, now) = (local_minute(), crate::app::recover::unix_now());
                         thread::spawn(move || {
-                            let out = clock::apply_missed(&*sp, &FileStore::open(), minute, now, w.at, w.minute);
+                            let out = clock::apply_missed(&*sp, &*store(), minute, now, w.at, w.minute);
                             let _ = say.send(match out {
                                 clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => Err(m),
                                 other => Ok(other.message()),
@@ -1485,13 +1508,13 @@ impl Session {
                         done = true;
                     }
                     if phone::wide_button(ui, &msg!("window-clock-skip")).clicked() {
-                        result = Some(clock::skip(&self.auto_store, w.at, w.minute));
+                        result = Some(clock::skip(&*self.auto_store, w.at, w.minute));
                         done = true;
                     }
                 } else {
                     ui.label(mono(msg!("window-clock-over")));
                     if phone::wide_button(ui, &msg!("window-clock-dismiss")).clicked() {
-                        let _ = clock::skip(&self.auto_store, w.at, w.minute);
+                        let _ = clock::skip(&*self.auto_store, w.at, w.minute);
                         done = true;
                     }
                 }
@@ -1509,14 +1532,14 @@ impl Session {
         for (number, says) in &mine {
             ui.label(mono(says.clone()));
             if phone::wide_button(ui, &msg!("window-auto-remove")).clicked() {
-                let r = auto::remove(&self.auto_store, &number.to_string());
+                let r = auto::remove(&*self.auto_store, &number.to_string());
                 changed = r.is_ok();
                 if changed {
                     // a profile this rule holds goes back at once, not at the next alarm
                     let (sp, say, ctx) = (self.sp.clone(), self.auto_say.clone(), ui.ctx().clone());
                     let (minute, now) = (local_minute(), crate::app::recover::unix_now());
                     thread::spawn(move || {
-                        match clock::put_back_if_over(&*sp, &FileStore::open(), minute, now) {
+                        match clock::put_back_if_over(&*sp, &*store(), minute, now) {
                             clock::Outcome::PutBack(m) => drop(say.send(Ok(m))),
                             clock::Outcome::Problem(m) | clock::Outcome::Away(m) | clock::Outcome::Busy(m) => drop(say.send(Err(m))),
                             _ => {}
@@ -1553,7 +1576,7 @@ impl Session {
             let r = if self.auto_from.trim().is_empty() || self.auto_to.trim().is_empty() {
                 Err(msg!("window-clock-need-times").into())
             } else {
-                auto::add_from_form(&self.auto_store, Trigger::Any, &self.auto_from, &self.auto_to, &self.auto_profile)
+                auto::add_from_form(&*self.auto_store, Trigger::Any, &self.auto_from, &self.auto_to, &self.auto_profile)
             };
             if r.is_ok() {
                 self.auto_from.clear();
@@ -1752,7 +1775,7 @@ impl Session {
     }
 
     fn save_key_limit(&mut self) {
-        if let Err(e) = FileStore::open().save_key_limit(self.key_limit) {
+        if let Err(e) = store().save_key_limit(self.key_limit) {
             self.status = Some(Status::action(Err(e.to_string())));
         }
     }
@@ -1982,7 +2005,7 @@ impl Session {
             }
         });
         if let Some(name) = shared {
-            self.status = Some(Status::action(share::export(&FileStore::open(), &name).map(|text| {
+            self.status = Some(Status::action(share::export(&*store(), &name).map(|text| {
                 ui.ctx().copy_text(text.clone());
                 self.shared_text = text;
                 msg!("window-share-copied", name = name.as_str())
@@ -2006,7 +2029,7 @@ impl Session {
     /// The clock rules that did not run (only where the phone's alarms exist: on a computer there are none).
     fn refresh_clock(&mut self) {
         if clock::may_be_late().is_some() {
-            self.clock_missed = clock::missed(&self.auto_store, local_minute(), crate::app::recover::unix_now());
+            self.clock_missed = clock::missed(&*self.auto_store, local_minute(), crate::app::recover::unix_now());
         }
     }
 
@@ -2089,7 +2112,7 @@ impl Session {
             {
                 // pressing it is a new try, here
                 self.auto_refused = false;
-                result = Some(auto::set_switch(&self.auto_store, !on));
+                result = Some(auto::set_switch(&*self.auto_store, !on));
             }
             ui.label(mono(if on { msg!("window-auto-following") } else { msg!("window-auto-not-switching") }));
         });
@@ -2112,7 +2135,7 @@ impl Session {
             });
         }
         if let Some(n) = remove {
-            result = Some(auto::remove(&self.auto_store, &n));
+            result = Some(auto::remove(&*self.auto_store, &n));
         }
         // only what this speaker has: no TV choice without a TV input, no line-in without one
         let options: Vec<Trigger> = [Trigger::Tv, Trigger::Atmos, Trigger::Surround, Trigger::Stereo, Trigger::Music, Trigger::LineIn, Trigger::Any]
@@ -2201,7 +2224,7 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            result = Some(auto::add_rule_from_form(&self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }));
+            result = Some(auto::add_rule_from_form(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();
@@ -2327,8 +2350,9 @@ impl Session {
                 }
             }
         });
+        // the demo has no real rooms and no network: nothing to back up or put back
         #[cfg(not(target_os = "android"))]
-        {
+        if !crate::adapters::demo::active() {
             let busy = self.measuring();
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!busy, |ui| {
@@ -2373,13 +2397,14 @@ impl Session {
 /// The speaker to ask to play something directly: the room that leads the
 /// group when `sp` plays together with others (asking a member would take it
 /// out of the group), else `sp` itself. With who plays, for the line to say.
-pub(super) fn direct(sp: &Arc<UpnpSpeaker>) -> crate::R<(Arc<UpnpSpeaker>, Lead)> {
-    let (lead, who) = leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?;
-    Ok(if lead.player() == sp.player() { (sp.clone(), who) } else { (Arc::new(lead), who) })
+pub(super) fn direct(sp: &Arc<dyn Device>) -> crate::R<(Arc<dyn Device>, Lead)> {
+    let lead = crate::app::leader::lead(super::network(), &**sp)?;
+    // the room we picked leads (or plays alone): ask it. Otherwise the room that leads the group.
+    Ok(if lead.player == *sp.player() { (sp.clone(), lead) } else { (Arc::new(UpnpSpeaker::new(lead.player.clone())), lead) })
 }
 
 /// Ask each list in the speaker's queue what it sees; one that is over is dropped (and stops being served).
-fn poll_queues(queues: &mut Vec<(QueuePlayer, Arc<UpnpSpeaker>)>, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
+fn poll_queues(queues: &mut Vec<(QueuePlayer, Arc<dyn Device>)>, sharing: &AtomicUsize, status: &Sender<Result<String, String>>, ctx: &egui::Context) {
     let mut said = Vec::new();
     queues.retain_mut(|(q, sp)| match q.poll(&**sp) {
         Ok(step) => {
@@ -2421,13 +2446,13 @@ fn finish_step(step: crate::R<Step>, list: &mut Option<ListPlayer>, listing: &At
 }
 
 /// The loop that switches profiles, if the switch is on.
-fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
+fn launch_autopilot(sp: &Arc<dyn Device>, live: &Live, say: &Sender<Result<String, String>>, ctx: &egui::Context, after: Option<Receiver<()>>) -> Option<Handle> {
     let (wake_tx, wake_rx) = channel::<()>();
     live.wake_on(wake_tx);
     let (say, ctx) = (say.clone(), ctx.clone());
     Handle::start_when_on(
         sp.clone(),
-        Arc::new(FileStore::open()),
+        store(),
         Box::new(Channel::new(wake_rx, live.pace())),
         Arc::new(LocalWall::new()),
         Box::new(move |told| {
@@ -2440,7 +2465,7 @@ fn launch_autopilot(sp: &Arc<UpnpSpeaker>, live: &Live, say: &Sender<Result<Stri
 }
 
 fn saved_profiles() -> Vec<String> {
-    control::profiles(&FileStore::open()).into_iter().filter(|(_, saved)| *saved).map(|(n, _)| n).collect()
+    control::profiles(&*store()).into_iter().filter(|(_, saved)| *saved).map(|(n, _)| n).collect()
 }
 
 /// Send a change once its control has been still long enough: a short pause
