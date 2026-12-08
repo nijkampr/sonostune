@@ -1,6 +1,6 @@
 //! Finding the speaker to control.
 
-use super::coded::{Code, Coded};
+use super::coded::{Code, Coded, Searched};
 use super::ports::{Network, NotASpeaker, Store};
 use super::rooms;
 use super::upnp_off::is_off;
@@ -16,7 +16,7 @@ pub fn not_found_text() -> String {
 
 /// Nothing answered on the network: the `no_speaker` error, with `not_found_text` as its text.
 pub fn not_found() -> Box<dyn std::error::Error + Send + Sync> {
-    Coded::boxed(Code::NoSpeaker, not_found_text())
+    Box::new(Searched(not_found_text()))
 }
 
 #[derive(Debug, PartialEq, Eq)]

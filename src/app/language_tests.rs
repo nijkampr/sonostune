@@ -265,6 +265,16 @@ fn json_errors_split_at_the_end_of_the_first_sentence_in_any_script() {
     // a language without capital letters, one that puts no space after its full stop, one with its own mark
     assert_eq!(split("\u{30B9}\u{30D4}\u{30FC}\u{30AB}\u{30FC}\u{304C}\u{3042}\u{308A}\u{307E}\u{305B}\u{3093}\u{3002}\u{3082}\u{3046}\u{4E00}\u{5EA6}\u{8A66}\u{3057}\u{3066}\u{304F}\u{3060}\u{3055}\u{3044}\u{3002}").0, "\u{30B9}\u{30D4}\u{30FC}\u{30AB}\u{30FC}\u{304C}\u{3042}\u{308A}\u{307E}\u{305B}\u{3093}\u{3002}");
     assert_eq!(split("\u{0644}\u{0645} \u{0646}\u{062C}\u{062F}\u{0647}\u{061F} \u{062D}\u{0627}\u{0648}\u{0644} \u{0645}\u{0631}\u{0629} \u{0623}\u{062E}\u{0631}\u{0649}.").0, "\u{0644}\u{0645} \u{0646}\u{062C}\u{062F}\u{0647}\u{061F}");
+    // the marks `sentence` accepts as an end are the ones the split cuts at: an ellipsis, a danda
+    assert_eq!(split("Wait\u{2026} Try again.").0, "Wait\u{2026}");
+    assert_eq!(split("\u{0930}\u{0941}\u{0915}\u{094B}\u{0964} \u{092B}\u{093F}\u{0930} \u{0915}\u{094B}\u{0936}\u{093F}\u{0936} \u{0915}\u{0930}\u{0947}\u{0902}\u{0964}").0, "\u{0930}\u{0941}\u{0915}\u{094B}\u{0964}");
+    for end in crate::i18n::SPACED_ENDS {
+        assert_eq!(split(&format!("One{end} Two.")).0, format!("One{end}"), "{end}");
+        assert_eq!(crate::i18n::sentence(&format!("One{end}")), format!("One{end}"));
+    }
+    // a question or an exclamation ends the message, and so does a digit after the mark
+    assert_eq!(split("Is it on? Check the cable.").0, "Is it on?");
+    assert_eq!(split("It failed! 3 tries are left.").0, "It failed!");
     // English stays as it was: no split in an address, none before a lower case word
     assert_eq!(split("Type 192.168.1.20 and try again").0, "Type 192.168.1.20 and try again");
     assert_eq!(split("It is e.g. this one. Try again.").0, "It is e.g. this one.");

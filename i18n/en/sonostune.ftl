@@ -7,6 +7,8 @@
 # the keys as they are and translate only the text after them. The line with * is the one used when no
 # key fits.
 
+## Putting the speaker back after a run was cut short
+
 # Said first in every message about a speaker that is not back. The window shows it as a problem.
 recover-stuck = The speaker is not back yet.
 
@@ -97,6 +99,8 @@ recover-held-unreadable = It couldn't be read ({ $why }), so we don't know what 
 # ------------------------------------------------------------------------------------------------
 
 # --- the start of the window and the screens before the speaker is chosen
+
+## The window
 
 # { $why } is the reason from the computer.
 window-cant-open = couldn't open the window: { $why }
@@ -479,12 +483,16 @@ window-month = { $month ->
    *[other] ?
   }
 
+## Joining lists
+
 # How a list of items is joined. { $head } is the items so far and { $tail } the next one: keep the comma or use your language's separator.
 list-comma = { $head }, { $tail }
 # Two items in a spoken list, for example "Mon and Fri".
 list-and-two = { $first } and { $second }
 # The last item of a spoken list of three or more. { $rest } is the items before it, already joined, for example "Mon, Wed" and { $last } is "Fri".
 list-and-last = { $rest } and { $last }
+
+## Domain texts: alarms, rules, libraries, tracks, profiles, sleep, sources and settings
 
 # Alarms typed on the command line or in the window (src/domain/alarm.rs).
 alarm-volume-zero = An alarm at volume 0 would not make a sound. Use a number from 1 to 100.
@@ -717,6 +725,8 @@ setting-value = { $value ->
    *[off] off
   }
 
+## Use cases: automatic profiles and everyday control
+
 # Automatic profiles, the loop that runs them (src/app/auto.rs).
 auto-unreachable = Couldn't reach the speaker, so automatic profiles are waiting. Check that it is on and on the same Wi-Fi. We keep trying.
 # Said first, then the next message.
@@ -793,6 +803,8 @@ control-source-tv = source -> TV
 control-write-failed = { $name }: { $why }
 # { $partly } says what went partly wrong, { $failed } lists the settings that failed and { $then } says what to do.
 control-partly = { $partly }: { $failed }. { $then }
+
+## Domain texts: web links, notes about a run and comparisons
 
 # Web links for radio streams (src/domain/link.rs). http:// and https:// are what to type: keep them. .mp3, .aac and .m3u are file endings: keep them.
 link-empty = Paste a link first. It starts with http:// or https://, for example the stream link of a radio station.
@@ -928,6 +940,8 @@ compare-change-between = { $region ->
        *[quieter] Treble from { $from } to { $to } is { $size } dB quieter
       }
   }
+
+## Use cases: alarms, comparing, groups, rooms, connecting, sleep, playing and the queue
 
 # Alarms (src/app/alarms.rs).
 alarm-cant-list = The speaker couldn't say what alarms it has. Check the Sonos app, then try again.
@@ -1114,6 +1128,8 @@ queue-saved = { $count ->
    *[other] Saved the queue in { $room } ({ $count } tracks) as the Sonos playlist "{ $name }". It shows with the other playlists in the Sonos app.
   }
 
+## Measuring
+
 # Measuring what Trueplay changed (src/app/measure.rs).
 measure-stopped = Stopped before the end, so nothing was saved. Measure again whenever you like.
 # { $min } and { $max } are whole numbers of rounds.
@@ -1150,6 +1166,8 @@ measure-done-group = The measurement is done, but the group is not back. { $fixe
 measure-also-speaker = { $why } Also, the speaker is not back the way it was. { $fixes }
 measure-only-group = { $why } { $fixes }
 measure-no-start = The speaker never started playing the test noise. Check that it is on and on the same network as this computer, that your firewall lets sonostune share files, then try again.
+
+## Adapters: files, network, microphone, speaker, music servers and web
 
 store-no-folder = sonostune can't find your home folder, so it has nowhere to keep its settings. Set the SONOSTUNE_CONFIG environment variable to a folder you can write to, then try again.
 
@@ -1397,6 +1415,8 @@ net-cant-reach = can't reach { $host }: { $why }
 
 # { $host } is the address or name of a device.
 net-not-a-speaker = { $host } doesn't look like a Sonos speaker
+
+## Use cases: music library, playback, playlists and loading the queue
 
 library-no-server = No music server found on this network. If you have a NAS or a media server app, turn on media sharing in its settings (it may be called DLNA, UPnP or media server). Make sure it is on the same network as this computer, then try again.
 
@@ -1651,6 +1671,8 @@ load-over-replace = Stopped the music and stopped sharing your songs. { $gone }
 # { $gone } is the sentence from load-gone.
 load-over-add = Stopped sharing your songs. { $gone } What was playing was left alone.
 
+## Tuning and audio formats
+
 # { $url } is a web address. Keep it exactly as it is.
 tuning-report = Please report this at { $url }
 
@@ -1789,6 +1811,8 @@ format-multichannel-pcm = Multichannel PCM 5.1
 # { $code } is the speaker's own number for a format.
 format-unknown = Unknown ({ $code })
 
+## Measurement log lines and files
+
 measure-mic-blocked = We heard only silence from the microphone, so it is probably blocked. On a Mac: System Settings > Privacy & Security > Microphone, then switch on sonostune (or the terminal app you started it from). On Windows: Settings > Privacy & security > Microphone, then allow desktop apps. Then try again.
 
 # The quiet room was recorded for less time than asked: the microphone stopped or was unplugged.
@@ -1865,6 +1889,8 @@ measure-put-back-group = put back: { $trueplay }, { $volume }, source { $source 
 
 measure-group-not-restored = group NOT restored
 
+## JSON errors
+
 # Said in --json output.
 json-cant-write = Couldn't write the answer as JSON.
 
@@ -1886,6 +1912,8 @@ json-refused-advice = { $command } keeps running, asks questions or is a change 
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = The speaker doesn't say.
 
+## Spectrum
+
 spectrum-no-audio = there is no audio in that file. Try an MP3, FLAC, WAV or M4A file.
 
 spectrum-cant-read = couldn't read any audio from that file. Try an MP3, FLAC, WAV or M4A file.
@@ -1894,6 +1922,8 @@ spectrum-too-short = that file is too short to show a spectrum
 
 # { $file } is a path. { $rate } is a number of hertz, { $secs } a number of seconds and { $bands } a number of bands.
 spectrum-header = spectrum of { $file }: { $rate } Hz, the first { $secs } s, { $bands } bands
+
+## The command line
 
 # Said when nothing answers on the network. The lines that start with { "  * " } are a list: keep each as its own line. { "  * " } is a bullet with two spaces before it.
 connect-none-found = We could not find a Sonos speaker on this network.
@@ -2113,11 +2143,11 @@ cli-queue-changed-asking = The queue changed while we asked. Run the command aga
 # { $server } is the name of a music server.
 cli-fetches = The speaker fetches the songs from { $server } itself, so you can close sonostune now.
 
-# { $noun } is a key the program picks: favourite or playlist. Keep the keys and translate only the text after them. { $command } is a command to type. Keep it exactly as it is.
-cli-no-entries = No Sonos { $noun ->
-    [favourite] favourites
-   *[playlist] playlists
-  } yet. Add one in the Sonos app, then run { $command } again.
+# { $command } is a command to type. Keep it exactly as it is.
+cli-no-favourites = No Sonos favourites yet. Add one in the Sonos app, then run { $command } again.
+
+# { $command } is a command to type. Keep it exactly as it is.
+cli-no-playlists = No Sonos playlists yet. Add one in the Sonos app, then run { $command } again.
 
 # { $one } and { $two } are commands to type. Keep them exactly as they are.
 cli-entries-hint = Play one with its number or its name: { $one }  or  { $two }
@@ -2404,6 +2434,8 @@ cli-curve-numbers = the numbers: { $file }
 
 # Shown as the Trueplay state on the status screen when the room has no tuning.
 cli-not-tuned = not tuned
+
+## More short texts for the use cases and adapters
 
 # { $room } is a room name.
 playback-paused = paused { $room }

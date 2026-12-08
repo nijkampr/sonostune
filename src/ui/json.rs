@@ -87,10 +87,12 @@ pub fn error_from(code: Code, text: &str) -> String {
 /// anything but a lower case letter. A language without capitals goes on with its own letters, so only a
 /// lower case letter (an abbreviation like "e.g. this") says the sentence is not over. A mark of the
 /// languages that write no space between sentences ends it where it stands. "192.168.1.20" has no space
-/// after its dots, and "3.5" none either.
+/// after its dots, and "3.5" none either. The marks are the ones `i18n::sentence` knows.
+///
+/// This is the one place that reads translated text, and only to cut a message from its advice for
+/// `--json`. Nothing decides what to do from it.
 fn split_advice(text: &str) -> (String, String) {
-    const SPACED: [char; 7] = ['.', '!', '?', '\u{0964}', '\u{061F}', '\u{1362}', '\u{2026}'];
-    const UNSPACED: [char; 3] = ['\u{3002}', '\u{FF01}', '\u{FF1F}'];
+    use crate::i18n::{SPACED_ENDS as SPACED, UNSPACED_ENDS as UNSPACED};
     let text = text.trim();
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (n, &(i, c)) in chars.iter().enumerate() {

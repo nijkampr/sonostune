@@ -460,7 +460,8 @@ pub fn main() {
 /// A speaker that was found with its UPnP switch off is the opposite of "none found", so it gets no address tip.
 fn failure_lines(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String {
     let mut s = format!("sonostune: {e}");
-    if code_of(e) == Code::NoSpeaker {
+    // only when we searched and found nothing: not for an address the person typed that nobody answered at
+    if e.downcast_ref::<crate::app::coded::Searched>().is_some() {
         s += &format!("\n\n{}", msg!("cli-address-tip", command = "sonostune use 192.168.1.20"));
     }
     s
@@ -733,11 +734,11 @@ fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Library { server, path, id, play, add, yes } => library_command(room, server, path, id, play, add, yes)?,
         Cmd::Favourites => {
             let sp = speaker(room)?;
-            print!("{}", library_table(&favourites::favourites(&sp)?, "favourite"));
+            print!("{}", library_table(&favourites::favourites(&sp)?, true));
         }
         Cmd::Playlists => {
             let sp = speaker(room)?;
-            print!("{}", library_table(&favourites::playlists(&sp)?, "playlist"));
+            print!("{}", library_table(&favourites::playlists(&sp)?, false));
         }
         Cmd::Play { favourite: Some(q), yes, .. } => play_library(room, true, &q, yes)?,
         Cmd::Play { playlist: Some(q), yes, .. } => play_library(room, false, &q, yes)?,
@@ -1138,9 +1139,12 @@ fn library_command(room: Option<&str>, server: Option<String>, path: Option<Stri
 }
 
 /// The numbered list of favourites or playlists, with a hint on how to play one.
-fn library_table(list: &[Entry], noun: &str) -> String {
+fn library_table(list: &[Entry], favourites: bool) -> String {
+    // the words to type, never translated
+    let noun = if favourites { "favourite" } else { "playlist" };
     if list.is_empty() {
-        return format!("{}\n", msg!("cli-no-entries", noun = noun, command = format!("sonostune {noun}s")));
+        let command = format!("sonostune {noun}s");
+        return format!("{}\n", if favourites { msg!("cli-no-favourites", command = command) } else { msg!("cli-no-playlists", command = command) });
     }
     let n_w = list.len().to_string().len();
     let kind_w = list.iter().map(|e| e.kind.shown().chars().count()).max().unwrap_or(5);
@@ -2181,6 +2185,20 @@ mod tests {
     }
 
     #[test]
+    fn the_address_tip_is_for_a_search_that_found_nothing_only() {
+        use crate::app::fakes::FakeNet;
+        let net = FakeNet::new(vec![]);
+        let store = crate::app::fakes::MemStore::default();
+        let searched = connect(&net, &store, None).unwrap_err();
+        assert_eq!(code_of(&*searched), Code::NoSpeaker);
+        assert!(failure_lines(&*searched).contains("To use an address"), "searched and found nothing");
+        let typed = connect(&net, &store, Some("192.0.2.99")).unwrap_err();
+        assert_eq!(code_of(&*typed), Code::NoSpeaker, "the code for a script is the same");
+        let said = failure_lines(&*typed);
+        assert!(!said.contains("To use an address") && said.contains("192.0.2.99"), "a typed address nobody answered at: {said}");
+    }
+
+    #[test]
     fn y_is_short_for_yes_wherever_yes_exists() {
         let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}"));
         assert!(matches!(parse(&["play", "a", "--queue", "-y"]).command, Some(Cmd::Play { yes: true, .. })));
@@ -2531,17 +2549,22 @@ mod tests {
     fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
         use crate::domain::library::Kind;
         let e = |title: &str, kind, service: &str| Entry { title: title.into(), kind, service: service.into(), ..Default::default() };
-        let t = library_table(&[e("Radio 2", Kind::Radio, "TuneIn"), e("Today's Top Hits", Kind::Playlist, ""), e("Kind of Blue", Kind::Album, "Spotify")], "favourite");
+        let t = library_table(&[e("Radio 2", Kind::Radio, "TuneIn"), e("Today's Top Hits", Kind::Playlist, ""), e("Kind of Blue", Kind::Album, "Spotify")], true);
         let lines: Vec<&str> = t.lines().collect();
         assert_eq!(lines[0], "  1  radio     Radio 2           TuneIn");
         assert_eq!(lines[1], "  2  playlist  Today's Top Hits");
         assert_eq!(lines[2], "  3  album     Kind of Blue      Spotify");
         assert!(t.contains("sonostune play --favourite 1") && t.contains("--favourite \"Radio 2\""), "{t}");
-        let none = library_table(&[], "playlist");
+        let none = library_table(&[], false);
+        let none_fav = library_table(&[], true);
+        assert!(none_fav.contains("favourites yet") && none_fav.contains("sonostune favourites") && !none.contains("favourites"), "{none_fav}");
+        crate::i18n::tests::in_language("xx", || {
+            assert!(library_table(&[], true).starts_with("xx: ") && library_table(&[], false).starts_with("xx: "));
+        });
         assert!(none.contains("Sonos app") && none.contains("sonostune playlists"), "{none}");
         // ten or more: the numbers line up on the right
         let many: Vec<Entry> = (0..10).map(|i| e(&format!("S{i}"), Kind::Radio, "")).collect();
-        let t = library_table(&many, "favourite");
+        let t = library_table(&many, true);
         assert!(t.lines().next().unwrap().starts_with("   1  ") && t.lines().nth(9).unwrap().starts_with("  10  "), "{t}");
     }
 
