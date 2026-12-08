@@ -66,15 +66,19 @@ mod tests {
     use crate::domain::measurement::{Band, Curve};
     use crate::domain::{Change, Setting};
 
-    /// A saved measurement of the speaker as it is, with a bump (or none) in the bass.
+    /// A saved measurement of the tuned speaker as it is, with a bump (or none) in the bass.
     fn saved(store: &MemStore, when: u64, bass_db: f64, wobble: f64) {
+        saved_with(store, when, bass_db, wobble, crate::domain::measurement::dials_of(&tuned().read().unwrap()));
+    }
+
+    fn saved_with(store: &MemStore, when: u64, bass_db: f64, wobble: f64, dials: Vec<(Setting, i64)>) {
         let band = |hz: f64| {
             let level = if hz < 90.0 { bass_db } else { 0.0 };
             let raw = level - 10.0 * (hz / 1000.0).log10();
             Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: wobble / 2.0, ci_db: wobble, snr_db: 20.0 }
         };
         let bands = crate::domain::measurement::band_centres(48_000).into_iter().map(band).collect();
-        let c = Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: Change::trueplay(), file: None };
+        let c = Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: Change::trueplay(), dials, file: None };
         store.save_curve(&c).unwrap();
     }
 
@@ -167,6 +171,36 @@ mod tests {
     }
 
     #[test]
+    fn trying_twice_is_refused_so_undo_always_reaches_the_original() {
+        let (store, sp, mem) = (MemStore::default(), tuned(), MemStore::default());
+        saved(&store, 1, 6.0, 0.5);
+        let first = run(&sp, &store, true).unwrap();
+        assert!(first.tried.is_some() && sp.read().unwrap().sub == 0);
+        // the measurement no longer describes the speaker: no second step, and nothing written
+        let second = run(&sp, &store, true).unwrap();
+        assert_eq!(second.suggested.verdict, Verdict::Changed(Setting::Sub));
+        assert!(second.tried.is_none());
+        assert_eq!(sp.writes(), vec![Setting::Sub], "one write in all");
+        // a stale Suggestion handed to try_it directly is refused too
+        let Verdict::Try(s) = first.suggested.verdict else { panic!("a suggestion") };
+        assert!(try_it(&sp, &mem, &s).is_err());
+        control::undo(&sp, &mem).ok();
+    }
+
+    #[test]
+    fn a_measurement_made_with_other_dials_than_the_speaker_has_now_is_not_used() {
+        let (store, sp) = (MemStore::default(), tuned());
+        saved(&store, 1, 6.0, 0.5);
+        for edit in [|s: &mut State| s.bass = 3, |s: &mut State| s.treble = -2, |s: &mut State| s.sub = 7] {
+            let fresh = tuned();
+            fresh.edit(edit);
+            let said = suggest_saved(&store, &fresh.read().unwrap()).unwrap().verdict;
+            assert!(matches!(said, Verdict::Changed(_)), "{said:?}");
+        }
+        assert!(matches!(suggest_saved(&store, &sp.read().unwrap()).unwrap().verdict, Verdict::Try(_)));
+    }
+
+    #[test]
     fn it_refuses_when_the_dial_is_no_longer_where_the_suggestion_started() {
         let (store, sp, mem) = (MemStore::default(), tuned(), MemStore::default());
         saved(&store, 1, 6.0, 0.5);
@@ -185,7 +219,7 @@ mod tests {
             s.trueplay = crate::domain::Trueplay::On;
             s.bass = 1;
         });
-        saved(&store, 1, 6.0, 0.5);
+        saved_with(&store, 1, 6.0, 0.5, crate::domain::measurement::dials_of(&sp.read().unwrap()));
         let Verdict::Try(s) = suggest_saved(&store, &sp.read().unwrap()).unwrap().verdict else { panic!("a suggestion") };
         assert_eq!((s.setting, s.to), (Setting::Bass, -1));
     }

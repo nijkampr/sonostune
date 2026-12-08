@@ -3299,7 +3299,7 @@ suggest-treble-louder = xx: The treble is { $db } dB louder than the rest of the
 suggest-treble-quieter = xx: The treble is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
 # { $wobble } is a number of dB: how much the measurement differs from itself.
 suggest-confidence = xx: The measurement differs from itself by about { $wobble } dB, and this is more than that. Rooms are rarely flat, so it may also be how you like it.
-suggest-flat = xx: Nothing in this measurement stands out by more than the measurement's own wobble, so there is nothing to try.
+suggest-flat = xx: Nothing in this measurement stands out clearly enough to act on. A difference smaller than the measurement's own wobble (how much it differs from itself when nothing changes) is left out. There is nothing to try.
 # { $command } is a command to type, keep it as it is.
 suggest-noisy = xx: This measurement is too noisy to suggest anything. Measure again in a quiet room with the microphone at your seat: { $command }
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
@@ -3310,7 +3310,7 @@ suggest-at-limit = xx: The setting "{ $name }" is already at { $value }, as far 
 # { $name } is the setting that was measured. { $command } is a command to type, keep it as it is.
 suggest-changed = xx: The setting "{ $name }" was changed after this measurement, so it no longer describes the speaker. Measure again: { $command }
 # { $command } is a command to type, keep it as it is.
-suggest-none-saved = xx: There is no saved measurement yet. Make one with: { $command }
+suggest-none-saved = xx: There is no saved measurement yet. Measuring plays a test sound in the room and listens with a microphone. Make one with: { $command }
 # { $skips } is lines about files that were skipped, each ending with a new line. { $command } is a command to type.
 suggest-skipped = xx: { $skips }A newer measurement could not be read, so a suggestion from an older one could be wrong. Measure again: { $command }
 # { $name } is the setting and { $value } the level it was suggested to be at.
@@ -3322,4 +3322,12 @@ cli-suggest-try = xx: To try it, type: { $command }
 cli-suggest-title = xx: A SUGGESTION FROM YOUR LAST MEASUREMENT
 # The button under a suggestion in the window, and what it says after it was pressed.
 window-suggest-try = xx: try it
-window-suggest-tried = xx: Tried it. Measure again to see what it did, or press undo to take it back.
+# { $change } is what was changed, for example "sub -> 0".
+window-suggest-tried = xx: Tried it: { $change }. Measure again to see what it did, or press undo to take it back.
+# { $command } is a command to type, keep it as it is.
+suggest-old = xx: This measurement is from an older version of sonostune and does not say where the sub, bass and treble were, so a suggestion from it could be wrong. Measure again: { $command }
+# { $db } is a whole number of dB and { $hz } a frequency in Hz.
+suggest-dip = xx: The sound is { $db } dB quieter than the rest around { $hz } Hz. A narrow dip like this is usually the room, and more bass barely fills it, so the dials are left alone. Try moving the speaker or your seat a little, then measure again.
+suggest-rolloff = xx: The top of the sound is { $db } dB quieter than the rest from about { $hz } Hz up. That can be the microphone and not your room, so the treble dial is left alone. Check with another microphone before you change anything.
+# The line under the chart in the window when a measurement has nothing to suggest.
+window-suggest-none = xx: Nothing to suggest from this measurement.

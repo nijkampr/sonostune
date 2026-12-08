@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use rustfft::{num_complex::Complex, FftPlanner};
 
 use super::player::{is_tv, Media};
-use super::Change;
+use super::{Change, Setting, State, Value};
 
 pub const WAV_SR: u32 = 44_100;
 pub const NFFT: usize = 32_768;
@@ -101,6 +101,9 @@ pub struct Curve {
     pub when: u64,
     /// What was switched: the result is the second value against the first.
     pub change: Change,
+    /// Where the sub, bass and treble were when it was measured (only the ones the speaker has). A suggestion
+    /// from it holds only while they are still there. Empty in files from before this was kept.
+    pub dials: Vec<(Setting, i64)>,
     /// Where it was saved, once it was.
     pub file: Option<PathBuf>,
 }
@@ -135,6 +138,18 @@ impl Curve {
         let mut v: Vec<f64> = self.bands.iter().filter(|b| b.snr_db >= 6.0).map(|b| b.null_db).collect();
         median(&mut v)
     }
+}
+
+/// The dials that shape the bass and treble, as the speaker has them now: what a measurement is made with.
+pub fn dials_of(st: &State) -> Vec<(Setting, i64)> {
+    [Setting::Sub, Setting::Bass, Setting::Treble]
+        .into_iter()
+        .filter(|&s| st.supports(s))
+        .filter_map(|s| match st.value(s) {
+            Some(Value::Level(n)) => Some((s, n)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The middle value, leaving out anything that isn't a number (those would break the sort).
@@ -569,7 +584,7 @@ mod tests {
     }
 
     fn curve_of(bands: Vec<Band>) -> Curve {
-        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, file: None, change: Change::trueplay() }
+        Curve { bands, offset_db: 0.0, pairs: 3, secs: 10.0, vol: 20, mic: "m".into(), mic_sr: 48_000, when: 0, dials: Vec::new(), file: None, change: Change::trueplay() }
     }
 
     #[test]

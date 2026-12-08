@@ -556,6 +556,14 @@ fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
     use crate::domain::measurement::{band_centres, Band, Curve};
     use crate::domain::suggest::Verdict;
     use crate::domain::{Change, Setting};
+    let tuned = || {
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| {
+            s.trueplay = crate::domain::Trueplay::On;
+            s.sub = 2;
+        });
+        sp
+    };
     let curve = |bass_db: f64, when: u64| {
         let bands = band_centres(48_000)
             .into_iter()
@@ -564,14 +572,10 @@ fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), file: None }
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned().read().unwrap()), file: None }
     };
     in_language("xx", || {
-        let sp = FakeSpeaker::new();
-        sp.edit(|s| {
-            s.trueplay = crate::domain::Trueplay::On;
-            s.sub = 2;
-        });
+        let sp = tuned();
         let store = MemStore::default();
         // nothing saved, and a newer file that can't be read
         assert!(marked(&suggest_saved(&store, &sp.read().unwrap()).err().unwrap().to_string()));
@@ -590,7 +594,7 @@ fn a_suggestion_from_a_measurement_says_everything_in_the_language() {
         let said = try_it(&sp, &MemStore::default(), s).unwrap();
         assert!(marked(&tried_text(&said)));
         // every other verdict
-        for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: 6.0 }, Verdict::NoSetting { hz: 800.0, db: -6.0 }, Verdict::AtLimit { setting: Setting::Sub, value: -15 }, Verdict::Changed(Setting::Sub)] {
+        for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: 6.0 }, Verdict::NoSetting { hz: 800.0, db: -6.0 }, Verdict::AtLimit { setting: Setting::Sub, value: -15 }, Verdict::Changed(Setting::Sub), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }] {
             assert!(marked(&v.say()), "{v:?}");
         }
     });

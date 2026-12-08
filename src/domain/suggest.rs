@@ -55,8 +55,15 @@ pub enum Verdict {
     NoSetting { hz: f64, db: f64 },
     /// The setting was already at the end of its range, in the direction that is needed.
     AtLimit { setting: Setting, value: i64 },
-    /// The measured setting is not where it was measured, so the curve no longer describes the speaker.
+    /// The measured setting, or the sub, bass or treble, is not where it was at the measurement, so the curve no
+    /// longer describes the speaker.
     Changed(Setting),
+    /// A file from before the dials were kept: it cannot say whether they have moved.
+    Old,
+    /// A narrow dip in the bass: usually the room, and more bass barely fills it.
+    Dip { hz: f64, db: f64 },
+    /// The top end falls away: it may be the microphone and not the room.
+    Rolloff { hz: f64, db: f64 },
 }
 
 impl Suggestion {
@@ -104,6 +111,9 @@ impl Verdict {
             }
             Verdict::AtLimit { setting, value } => msg!("suggest-at-limit", name = setting.name(), value = setting.shown(Value::Level(*value))),
             Verdict::Changed(setting) => msg!("suggest-changed", name = setting.name(), command = "sonostune measure"),
+            Verdict::Old => msg!("suggest-old", command = "sonostune measure"),
+            Verdict::Dip { hz, db } => msg!("suggest-dip", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
+            Verdict::Rolloff { hz, db } => msg!("suggest-rolloff", db = format!("{:.0}", db.abs()), hz = format!("{hz:.0}")),
         }
     }
 
@@ -116,6 +126,9 @@ impl Verdict {
             Verdict::NoSetting { .. } => "no_setting",
             Verdict::AtLimit { .. } => "at_limit",
             Verdict::Changed(_) => "changed",
+            Verdict::Old => "old_file",
+            Verdict::Dip { .. } => "room_dip",
+            Verdict::Rolloff { .. } => "rolloff",
         }
     }
 }
@@ -123,16 +136,48 @@ impl Verdict {
 /// A stretch of neighbouring bands that stand out the same way: (band hz, difference, wobble) for each.
 type Run = Vec<(f64, f64, f64)>;
 
-/// The setting that moves this part of the sound on this speaker, if there is one.
-fn setting_for(hz: f64, st: &State) -> Option<Setting> {
+/// A narrow dip is shorter than this many octaves from its lowest band to its highest.
+const NARROW_OCTAVES: f64 = 1.0;
+/// A fall that reaches this far up is taken for the microphone, not the room.
+const ROLLOFF_FROM_HZ: f64 = 8_000.0;
+
+/// What to do about a stretch that stands out.
+enum Plan {
+    /// Turn this dial.
+    Dial(Setting),
+    /// Say so and send the person to the room, not the dial.
+    Dip,
+    /// Say so and leave the dial alone.
+    Rolloff,
+    /// No dial moves that part of the sound.
+    Nothing,
+}
+
+/// The dial that moves a stretch of the sound on this speaker, or why not. A narrow dip in the bass is usually the
+/// room (a spot the speaker's bass cancels), and more bass barely fills it. A treble that falls away to the top is
+/// as likely the microphone as the room. Neither gets a dial.
+fn plan_for(run: &Run, st: &State) -> Plan {
+    let (hz, db, _) = peak(run);
+    let (low, high) = (run[0].0, run[run.len() - 1].0);
     let setting = if hz < BASS_BELOW_HZ {
+        if db < 0.0 && (high / low).log2() < NARROW_OCTAVES {
+            return Plan::Dip;
+        }
         if st.supports(Setting::Sub) { Setting::Sub } else { Setting::Bass }
     } else if hz >= TREBLE_FROM_HZ {
+        if db < 0.0 && high >= ROLLOFF_FROM_HZ {
+            return Plan::Rolloff;
+        }
         Setting::Treble
     } else {
-        return None;
+        return Plan::Nothing;
     };
-    (st.supports(setting) && matches!(st.value(setting), Some(Value::Level(_)))).then_some(setting)
+    if st.supports(setting) && matches!(st.value(setting), Some(Value::Level(_))) { Plan::Dial(setting) } else { Plan::Nothing }
+}
+
+/// The band of a stretch that is furthest from the middle.
+fn peak(r: &Run) -> (f64, f64, f64) {
+    *r.iter().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).expect("a run has bands")
 }
 
 /// Read a saved measurement against what the speaker is now, and say what to try, or why nothing.
@@ -141,6 +186,13 @@ pub fn judge(curve: &Curve, st: &State) -> Verdict {
     let change = &curve.change;
     if st.value(change.setting) != Some(change.second) {
         return Verdict::Changed(change.setting);
+    }
+    // the sub, bass and treble shape what was heard: an old file says nothing about them, and a moved one is another sound
+    if curve.dials.is_empty() {
+        return Verdict::Old;
+    }
+    if let Some(&(moved, _)) = curve.dials.iter().find(|&&(s, n)| s != change.setting && st.value(s) != Some(Value::Level(n))) {
+        return Verdict::Changed(moved);
     }
     let mut bands: Vec<&Band> = curve.bands.iter().filter(|b| b.hz.is_finite() && b.hz > 0.0 && b.hz <= TRUSTED_CEILING_HZ).collect();
     bands.sort_by(|a, b| a.hz.total_cmp(&b.hz));
@@ -174,17 +226,25 @@ pub fn judge(curve: &Curve, st: &State) -> Verdict {
         open = true;
     }
     runs.retain(|r| r.len() >= MIN_RUN);
-    let peak = |r: &Run| *r.iter().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).expect("a run has bands");
-    // the run with the biggest difference that a setting here can move
-    let best = runs.iter().filter(|r| setting_for(peak(r).0, st).is_some()).max_by(|a, b| peak(a).1.abs().total_cmp(&peak(b).1.abs()));
+    // the run with the biggest difference that a dial here can move
+    let biggest = |a: &&Run, b: &&Run| peak(a).1.abs().total_cmp(&peak(b).1.abs());
+    let best = runs.iter().filter(|r| matches!(plan_for(r, st), Plan::Dial(_))).max_by(biggest);
     let Some(run) = best else {
-        return match runs.iter().max_by(|a, b| peak(a).1.abs().total_cmp(&peak(b).1.abs())) {
-            Some(r) => Verdict::NoSetting { hz: peak(r).0, db: peak(r).1 },
+        // no dial helps: say why for the biggest stretch
+        return match runs.iter().max_by(biggest) {
+            Some(r) => {
+                let (hz, db, _) = peak(r);
+                match plan_for(r, st) {
+                    Plan::Dip => Verdict::Dip { hz, db },
+                    Plan::Rolloff => Verdict::Rolloff { hz, db },
+                    _ => Verdict::NoSetting { hz, db },
+                }
+            }
             None => Verdict::Flat,
         };
     };
     let (hz, db, wobble_db) = peak(run);
-    let setting = setting_for(hz, st).expect("filtered above");
+    let Plan::Dial(setting) = plan_for(run, st) else { unreachable!("filtered above") };
     let (Kind::Level { min, max }, Some(Value::Level(now))) = (setting.kind(), st.value(setting)) else { return Verdict::Flat };
     // louder than the rest: turn it down; quieter: turn it up
     let steps = ((db.abs() / DB_PER_STEP).round() as i64).clamp(1, MAX_STEPS);
@@ -198,7 +258,7 @@ pub fn judge(curve: &Curve, st: &State) -> Verdict {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::measurement::band_centres;
+    use crate::domain::measurement::{band_centres, dials_of};
     use crate::domain::{Capabilities, Change};
 
     /// A saved measurement of a room whose response is "shape" dB at each band (0 is flat).
@@ -210,7 +270,12 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: ci / 2.0, ci_db: ci, snr_db: snr }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 7, change, file: None }
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: "Fake Mic".into(), mic_sr: 48_000, when: 7, change, dials: dials_of(&speaker()), file: None }
+    }
+
+    /// The same measurement, made with the speaker as it is in this state.
+    fn made_with(shape: impl Fn(f64) -> f64, st: &State) -> Curve {
+        Curve { dials: dials_of(st), ..curve(shape) }
     }
 
     fn curve(shape: impl Fn(f64) -> f64) -> Curve {
@@ -245,7 +310,7 @@ mod tests {
 
     #[test]
     fn a_known_dip_in_the_treble_says_to_turn_the_treble_up() {
-        let s = tries(judge(&curve(bump(5_000.0, 9_000.0, -6.0)), &speaker()));
+        let s = tries(judge(&curve(bump(4_500.0, 7_000.0, -6.0)), &speaker()));
         assert_eq!((s.setting, s.from, s.to), (Setting::Treble, 1, 3));
         assert!(!s.louder());
         assert!(s.sentence().contains("quieter") && s.sentence().contains("treble"), "{}", s.sentence());
@@ -303,7 +368,7 @@ mod tests {
     #[test]
     fn only_settings_this_speaker_has_are_suggested() {
         let bar = State { caps: Capabilities { sub: false, ..Capabilities::default() }, bass: 3, ..speaker() };
-        let s = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &bar));
+        let s = tries(judge(&made_with(bump(45.0, 90.0, 6.0), &bar), &bar));
         assert_eq!((s.setting, s.from, s.to), (Setting::Bass, 3, 1), "no sub, no sub dial: the bass dial");
     }
 
@@ -322,7 +387,7 @@ mod tests {
     #[test]
     fn the_biggest_stand_out_that_a_dial_can_move_wins() {
         // a 5 dB bass bump and an 8 dB treble dip: the bigger one
-        let s = tries(judge(&curve(|hz| if hz < 90.0 { 5.0 } else if hz > 5_000.0 { -8.0 } else { 0.0 }), &speaker()));
+        let s = tries(judge(&curve(|hz| if hz < 90.0 { 5.0 } else if (5_000.0..7_500.0).contains(&hz) { -8.0 } else { 0.0 }), &speaker()));
         assert_eq!(s.setting, Setting::Treble);
         // and a bigger one in the middle does not hide a smaller one a dial can move
         let s = tries(judge(&curve(|hz| if (500.0..1_000.0).contains(&hz) { 12.0 } else if hz < 90.0 { 5.0 } else { 0.0 }), &speaker()));
@@ -332,12 +397,12 @@ mod tests {
     #[test]
     fn a_step_never_goes_past_the_end_of_the_dial() {
         let at_end = State { sub: -15, ..speaker() };
-        let v = judge(&curve(bump(45.0, 90.0, 9.0)), &at_end);
+        let v = judge(&made_with(bump(45.0, 90.0, 9.0), &at_end), &at_end);
         assert_eq!(v, Verdict::AtLimit { setting: Setting::Sub, value: -15 });
         assert!(v.say().contains("already") && !v.say().contains("Try"), "{}", v.say());
         // near the end it is held inside the range
         let near = State { sub: -14, ..speaker() };
-        assert_eq!(tries(judge(&curve(bump(45.0, 90.0, 9.0)), &near)).to, -15);
+        assert_eq!(tries(judge(&made_with(bump(45.0, 90.0, 9.0), &near), &near)).to, -15);
         // a small stand-out is one step, a huge one is three
         assert_eq!(tries(judge(&curve(bump(45.0, 90.0, 3.2)), &speaker())).to, 1);
         assert_eq!(tries(judge(&curve(bump(45.0, 90.0, 20.0)), &speaker())).to, -1);
@@ -358,11 +423,58 @@ mod tests {
     }
 
     #[test]
+    fn a_dial_that_moved_since_the_measurement_is_not_suggested_from_and_so_a_second_try_is_refused() {
+        let c = curve(bump(45.0, 90.0, 6.0));
+        assert!(matches!(judge(&c, &speaker()), Verdict::Try(_)));
+        // each of the three, moved on its own
+        for (moved, st) in [(Setting::Sub, State { sub: 0, ..speaker() }), (Setting::Bass, State { bass: 1, ..speaker() }), (Setting::Treble, State { treble: 3, ..speaker() })] {
+            assert_eq!(judge(&c, &st), Verdict::Changed(moved));
+        }
+        // after the suggestion was tried (sub 2 to 0) the same measurement says measure again, not another step
+        let Verdict::Try(s) = judge(&c, &speaker()) else { panic!("a suggestion") };
+        assert_eq!(judge(&c, &State { sub: s.to, ..speaker() }), Verdict::Changed(Setting::Sub));
+    }
+
+    #[test]
+    fn a_file_that_does_not_say_where_the_dials_were_is_not_used() {
+        let c = Curve { dials: Vec::new(), ..curve(bump(45.0, 90.0, 6.0)) };
+        let v = judge(&c, &speaker());
+        assert_eq!(v, Verdict::Old);
+        assert!(v.say().contains("older version") && v.say().contains("sonostune measure"), "{}", v.say());
+    }
+
+    #[test]
+    fn a_narrow_dip_in_the_bass_is_the_room_and_gets_no_dial() {
+        // 80 to 110 Hz, under an octave: the room, and more bass barely fills it
+        let v = judge(&curve(bump(78.0, 112.0, -8.0)), &speaker());
+        assert!(matches!(v, Verdict::Dip { hz, db } if (70.0..=120.0).contains(&hz) && db < -7.0), "{v:?}");
+        let said = v.say();
+        assert!(said.contains("room") && said.contains("moving the speaker or your seat") && !said.contains("try sub"), "{said}");
+        // a wide one is more than a spot: the sub may be set too low
+        let s = tries(judge(&curve(bump(50.0, 190.0, -6.0)), &speaker()));
+        assert_eq!((s.setting, s.to), (Setting::Sub, 4), "turned up, two steps");
+        // a bump of the same width is still a bump
+        assert!(matches!(judge(&curve(bump(78.0, 112.0, 8.0)), &speaker()), Verdict::Try(_)));
+        // and a dip that a dial could move still wins over nothing: a bump elsewhere is offered first
+        let s = tries(judge(&curve(|hz| if (78.0..112.0).contains(&hz) { -9.0 } else if (4_500.0..7_000.0).contains(&hz) { -4.0 } else { 0.0 }), &speaker()));
+        assert_eq!(s.setting, Setting::Treble);
+    }
+
+    #[test]
+    fn a_treble_that_falls_away_to_the_top_may_be_the_microphone() {
+        let v = judge(&curve(bump(6_500.0, 10_000.0, -7.0)), &speaker());
+        assert!(matches!(v, Verdict::Rolloff { db, .. } if db < -6.0), "{v:?}");
+        assert!(v.say().contains("microphone") && !v.say().contains("try treble"), "{}", v.say());
+        // a loud top end is not a microphone problem
+        assert!(matches!(judge(&curve(bump(6_500.0, 10_000.0, 7.0)), &speaker()), Verdict::Try(_)));
+    }
+
+    #[test]
     fn a_suggestion_that_follows_the_curve_in_the_made_up_language_is_marked() {
         crate::i18n::tests::in_language("xx", || {
             let s = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()));
             assert!(s.sentence().starts_with("xx: ") && s.confidence().starts_with("xx: "));
-            for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: -5.0 }, Verdict::AtLimit { setting: Setting::Sub, value: 3 }, Verdict::Changed(Setting::Bass)] {
+            for v in [Verdict::Flat, Verdict::Noisy, Verdict::NoSetting { hz: 800.0, db: -5.0 }, Verdict::AtLimit { setting: Setting::Sub, value: 3 }, Verdict::Changed(Setting::Bass), Verdict::Old, Verdict::Dip { hz: 90.0, db: -6.0 }, Verdict::Rolloff { hz: 9000.0, db: -6.0 }] {
                 assert!(v.say().starts_with("xx: "), "{v:?}");
             }
         });
@@ -371,7 +483,7 @@ mod tests {
     #[test]
     fn the_words_are_plain() {
         let s = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()));
-        for text in [s.sentence(), s.confidence(), Verdict::Flat.say(), Verdict::Noisy.say(), Verdict::NoSetting { hz: 800.0, db: 5.0 }.say(), Verdict::NoSetting { hz: 800.0, db: -5.0 }.say(), Verdict::AtLimit { setting: Setting::Sub, value: -15 }.say(), Verdict::Changed(Setting::Sub).say()] {
+        for text in [s.sentence(), s.confidence(), Verdict::Flat.say(), Verdict::Noisy.say(), Verdict::NoSetting { hz: 800.0, db: 5.0 }.say(), Verdict::NoSetting { hz: 800.0, db: -5.0 }.say(), Verdict::AtLimit { setting: Setting::Sub, value: -15 }.say(), Verdict::Changed(Setting::Sub).say(), Verdict::Old.say(), Verdict::Dip { hz: 90.0, db: -6.0 }.say(), Verdict::Rolloff { hz: 9000.0, db: -6.0 }.say()] {
             assert!(!text.contains(['\u{2014}', '\u{2013}']), "{text}");
         }
     }

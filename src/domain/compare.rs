@@ -273,6 +273,7 @@ mod tests {
             mic_sr: 48_000,
             when: 1,
             change: crate::domain::Change::trueplay(),
+            dials: Vec::new(),
             file: None,
         }
     }

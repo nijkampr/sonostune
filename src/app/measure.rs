@@ -11,7 +11,7 @@ use super::recover::{self, Recovery};
 use super::regroup;
 use super::retry::retry;
 use crate::domain::measurement::{
-    analyze, measurement_volume, needs_play, noise_seconds, offset_of, pink, restore_target, rms_db, wav_bytes, Curve,
+    analyze, dials_of, measurement_volume, needs_play, noise_seconds, offset_of, pink, restore_target, rms_db, wav_bytes, Curve,
     Opts, MAX_PAIRS, MAX_SECS, MIN_PAIRS, MIN_SECS, WAV_SR,
 };
 use crate::domain::note::{Job, Layout, Measure, Note};
@@ -469,6 +469,7 @@ fn run(
         mic_sr: mic.rate(),
         when,
         change,
+        dials: dials_of(before),
         file: None,
     })
 }
@@ -554,6 +555,23 @@ mod tests {
         assert!(ok.contains("Fake Mic") && ok.contains("48000 Hz"), "{ok}");
         let blocked = mic_check(&mut FakeMic { silent: true, ..FakeMic::default() }, 0.2).unwrap_err();
         assert_eq!(blocked.to_string(), mic_blocked());
+    }
+
+    #[test]
+    fn a_measurement_keeps_where_the_sub_bass_and_treble_were() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.edit(|s| {
+            s.sub = 3;
+            s.bass = -2;
+            s.treble = 4;
+        });
+        let c = measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(c.dials, vec![(Setting::Sub, 3), (Setting::Bass, -2), (Setting::Treble, 4)]);
+        // a speaker without a sub leaves the sub out
+        let bar = FakeSpeaker::new().without_surrounds_or_sub();
+        bar.edit(|s| s.bass = 1);
+        let c = measure(&bar, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert!(c.dials.iter().all(|(s, _)| *s != Setting::Sub) && c.dials.contains(&(Setting::Bass, 1)), "{:?}", c.dials);
     }
 
     #[test]

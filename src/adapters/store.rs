@@ -752,6 +752,10 @@ pub mod curve_csv {
             // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
             s += &format!("# setting={}\n# first={}\n# second={}\n", c.change.setting.key(), c.change.first.text(), c.change.second.text());
         }
+        // where the sub, bass and treble were: a suggestion from this file holds only while they are still there
+        if !c.dials.is_empty() {
+            s += &format!("# dials={}\n", c.dials.iter().map(|(d, n)| format!("{}:{n}", d.key())).collect::<Vec<_>>().join(","));
+        }
         s += "# on_db and off_db are band averages, so with pink noise they fall about 3 dB per octave.\n";
         s += "# room_on_db and room_off_db add that back (relative to 1 kHz): the room's response, flat when the room is.\n";
         s += "hz,on_db,off_db,diff_db,shape_db,ci95_db,null_db,snr_db,significant,room_on_db,room_off_db\n";
@@ -772,6 +776,19 @@ pub mod curve_csv {
             );
         }
         s
+    }
+
+    /// The dials line of a file, read as strictly as the rest: only the sub, bass and treble, only whole numbers in their
+    /// range. Anything else is left out, and a file with none is one without a record.
+    fn curve_dials(raw: &str) -> Vec<(Setting, i64)> {
+        raw.split(',')
+            .filter_map(|part| {
+                let (key, n) = part.trim().split_once(':')?;
+                let setting = Setting::from_key(key).filter(|s| matches!(s, Setting::Sub | Setting::Bass | Setting::Treble))?;
+                let n: i64 = n.trim().parse().ok()?;
+                setting.in_range(n).then_some((setting, n))
+            })
+            .collect()
     }
 
     /// Read a saved curve (older one-pass files load too, without statistics).
@@ -869,6 +886,7 @@ pub mod curve_csv {
             mic_sr: num("mic_sr").unwrap_or(0.0) as u32,
             when,
             change,
+            dials: meta.get("dials").map(|v| curve_dials(v)).unwrap_or_default(),
             file: Some(path.to_path_buf()),
         })
     }
@@ -876,6 +894,28 @@ pub mod curve_csv {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn the_dials_are_kept_and_a_bad_line_is_read_as_far_as_it_goes() {
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), dials: vec![(Setting::Sub, 2), (Setting::Bass, -1), (Setting::Treble, 0)], file: None };
+            let dir = std::env::temp_dir().join(format!("sonostune-dials-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("a.csv");
+            let csv = to_csv(&c);
+            assert!(csv.contains("# dials=sub:2,bass:-1,treble:0\n"), "{csv}");
+            fs::write(&path, &csv).unwrap();
+            assert_eq!(load(&path).unwrap().dials, c.dials);
+            // only the three dials, only numbers in their range (sub 99 and bass x are left out)
+            fs::write(&path, csv.replace("sub:2,bass:-1,treble:0", "sub:99,bass:x,volume:5,treble:3, bass : 2")).unwrap();
+            assert_eq!(load(&path).unwrap().dials, vec![(Setting::Treble, 3), (Setting::Bass, 2)], "spaces are let go, the rest is not");
+            // no record: no line, and an old file loads with none
+            c.dials.clear();
+            let csv = to_csv(&c);
+            assert!(!csv.contains("# dials"), "{csv}");
+            fs::write(&path, csv).unwrap();
+            assert!(load(&path).unwrap().dials.is_empty());
+            let _ = fs::remove_dir_all(&dir);
+        }
 
         #[test]
         fn csv_round_trips() {
@@ -892,6 +932,7 @@ pub mod curve_csv {
                 mic_sr: 48_000,
                 when: 1_700_000_000,
                 change: Change::trueplay(),
+                dials: Vec::new(),
                 file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
@@ -914,7 +955,7 @@ pub mod curve_csv {
         #[test]
         fn a_measurement_of_another_setting_keeps_what_it_switched() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), dials: Vec::new(), file: None };
             let csv = to_csv(&c);
             assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
             let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));

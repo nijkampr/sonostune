@@ -77,6 +77,9 @@ enum Cmd {
     /// A shared profile text, and the name to save it under if the person typed one.
     Import(String, String),
     Undo,
+    /// Try a suggestion from a measurement: the dials are read again first, and an undo step is kept.
+    #[cfg(feature = "measure")]
+    TrySuggestion(crate::domain::suggest::Suggestion),
     Play(PathBuf),
     /// A web link: a radio stream, an audio file on the internet, or a playlist holding one.
     PlayLink(String),
@@ -619,6 +622,9 @@ impl Session {
                             None => Ok(String::new()),
                         },
                         Cmd::Set(s, v, undoable) => control::change(&*sp, &*store, s, v, undoable),
+                        // "Tried it" is said only once the write went through
+                        #[cfg(feature = "measure")]
+                        Cmd::TrySuggestion(s) => crate::app::suggest::try_it(&*sp, &*store, &s).map(|done| msg!("window-suggest-tried", change = done)),
                         Cmd::LevelAll(v) => {
                             settle.once_settled(VOLUME_WAIT, || volume::set(&*sp, &*store, v, volume::Way::LevelAll, true))
                         }
@@ -1195,9 +1201,8 @@ impl Session {
                 self.room.ui(ui, &self.sp, st);
             }
             #[cfg(feature = "measure")]
-            if let Some((setting, value)) = self.room.take_try() {
-                // a change like any other, with an undo step first
-                self.send(Cmd::Set(setting, value, true));
+            if let Some(s) = self.room.take_try() {
+                self.send(Cmd::TrySuggestion(s));
             }
             #[cfg(feature = "measure")]
             if self.room.take_wanted() {
@@ -1327,8 +1332,8 @@ impl Session {
                         self.room.ui(ui, &self.sp, st);
                     }
                     #[cfg(feature = "measure")]
-                    if let Some((setting, value)) = self.room.take_try() {
-                        self.send(Cmd::Set(setting, value, true));
+                    if let Some(s) = self.room.take_try() {
+                        self.send(Cmd::TrySuggestion(s));
                     }
                     ui.response()
                 }

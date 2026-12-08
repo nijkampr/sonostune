@@ -2993,6 +2993,7 @@ mod tests {
             mic_sr: 48_000,
             when,
             change: crate::domain::Change::trueplay(),
+            dials: Vec::new(),
             file: None,
         };
         store.save_curve(&c).unwrap()

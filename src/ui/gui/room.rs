@@ -81,11 +81,8 @@ pub struct Room {
     wanted: bool,
     log: String,
     tz: i64,
-    /// "try it" was pressed under a suggestion: the setting and the level, for the window to send once.
-    try_wanted: Option<(Setting, Value)>,
-    /// The measurement (its time) whose suggestion was tried: it is not offered again, because the speaker no longer
-    /// sounds the way that measurement did.
-    tried: Option<u64>,
+    /// "try it" was pressed under a suggestion: for the window to hand on once.
+    try_wanted: Option<Suggestion>,
 }
 
 /// The demo's measurement: nothing plays and nothing listens. It waits a moment, like a real one would, and then
@@ -190,39 +187,49 @@ impl Room {
         std::mem::take(&mut self.wanted)
     }
 
-    /// The setting to change, once, after "try it" was pressed under a suggestion. The window sends it as a change
-    /// that keeps an undo step.
-    pub fn take_try(&mut self) -> Option<(Setting, Value)> {
+    /// The suggestion to try, once, after "try it" was pressed. The window hands it to the speaker's own worker, which
+    /// reads the dials again first and refuses when one has moved.
+    pub fn take_try(&mut self) -> Option<Suggestion> {
         self.try_wanted.take()
     }
 
-    /// The suggestion to show under the chart: from the newest measurement, for the speaker as it is now. Only a
-    /// real suggestion is shown: a flat or noisy measurement says nothing here (the command line says why).
-    /// Not while a measurement runs, and not again for a measurement whose suggestion was tried.
-    fn offered(&self, st: &State) -> Option<Suggestion> {
-        let newest = self.curves.first()?;
-        if self.running.is_some() || self.tried == Some(newest.when) {
+    /// What the newest measurement says for the speaker as it is now. Nothing while a measurement runs.
+    fn verdict(&self, st: &State) -> Option<Verdict> {
+        if self.running.is_some() {
             return None;
         }
-        match judge(newest, st) {
+        self.curves.first().map(|newest| judge(newest, st))
+    }
+
+    /// The suggestion to show under the chart, when there is one.
+    #[cfg(test)]
+    fn offered(&self, st: &State) -> Option<Suggestion> {
+        match self.verdict(st)? {
             Verdict::Try(s) => Some(s),
             _ => None,
         }
     }
 
-    /// The suggestion line, its confidence and its button; after it was tried, what to do next.
+    /// The suggestion line, its confidence and its button; when there is none, one quiet line says why. After a try the
+    /// speaker's dials have moved, so the same measurement is not offered again by itself.
     fn suggestion(&mut self, ui: &mut egui::Ui, st: &State) {
-        if self.tried.is_some_and(|w| self.curves.first().is_some_and(|c| c.when == w)) {
-            ui.add(egui::Label::new(mono_sized(msg!("window-suggest-tried"), 10.0)).wrap());
-            return;
-        }
-        let Some(s) = self.offered(st) else { return };
-        ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(s.sentence()).color(PAPER)).wrap());
-        ui.add(egui::Label::new(mono_sized(s.confidence(), 10.0)).wrap());
-        if toggle(ui, &msg!("window-suggest-try"), false).clicked() {
-            self.try_wanted = Some((s.setting, s.value()));
-            self.tried = self.curves.first().map(|c| c.when);
+        match self.verdict(st) {
+            Some(Verdict::Try(s)) => {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(s.sentence()).color(PAPER)).wrap());
+                ui.add(egui::Label::new(mono_sized(s.confidence(), 10.0)).wrap());
+                if toggle(ui, &msg!("window-suggest-try"), false).clicked() {
+                    self.try_wanted = Some(s);
+                }
+            }
+            // flat or too noisy: a short line, not the long explanation
+            Some(Verdict::Flat | Verdict::Noisy) => {
+                ui.add(egui::Label::new(mono_sized(msg!("window-suggest-none"), 10.0)).wrap());
+            }
+            Some(other) => {
+                ui.add(egui::Label::new(mono_sized(other.say(), 10.0)).wrap());
+            }
+            None => {}
         }
     }
 
@@ -656,7 +663,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), dials: Vec::new(), file: None }
     }
 
     #[test]
@@ -717,12 +724,16 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.2, ci_db: 0.5, snr_db: 20.0 }
             })
             .collect();
-        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), file: None }
+        Curve { bands, offset_db: 0.0, pairs: 4, secs: 10.0, vol: 12, mic: String::new(), mic_sr: 48_000, when, change: Change::trueplay(), dials: crate::domain::measurement::dials_of(&tuned()), file: None }
+    }
+
+    fn tuned() -> State {
+        State { trueplay: crate::domain::Trueplay::On, sub: 2, ..State::default() }
     }
 
     #[test]
     fn a_suggestion_is_offered_for_a_clear_bump_only_and_trying_it_asks_for_one_change() {
-        let st = State { trueplay: crate::domain::Trueplay::On, sub: 2, ..State::default() };
+        let st = tuned();
         let mut room = Room { curves: vec![bass_curve(6.0, 9)], ..Default::default() };
         let s = room.offered(&st).expect("a clear bump gives a suggestion");
         assert_eq!((s.setting, s.to), (Setting::Sub, 0));
@@ -738,19 +749,23 @@ mod tests {
         assert!(room.offered(&st).is_none());
         room.running = None;
         // pressing the button is the same as the person asking: it leaves one change for the window to send, once
-        room.try_wanted = Some((s.setting, s.value()));
-        room.tried = Some(9);
-        assert_eq!(room.take_try(), Some((Setting::Sub, Value::Level(0))));
+        room.try_wanted = Some(s.clone());
+        assert_eq!(room.take_try(), Some(s));
         assert_eq!(room.take_try(), None);
-        assert!(room.offered(&st).is_none(), "the same measurement does not suggest a second step");
-        room.curves.insert(0, bass_curve(6.0, 10));
-        assert!(room.offered(&st).is_some(), "a new measurement does");
+        // once the speaker's sub has moved (the try worked), the same measurement is not offered again
+        assert!(room.offered(&State { sub: 0, ..tuned() }).is_none(), "the same measurement does not suggest a second step");
+        assert!(matches!(room.verdict(&State { sub: 0, ..tuned() }), Some(Verdict::Changed(Setting::Sub))));
+        room.curves.insert(0, Curve { dials: crate::domain::measurement::dials_of(&State { sub: 0, ..tuned() }), ..bass_curve(6.0, 10) });
+        assert!(room.offered(&State { sub: 0, ..tuned() }).is_some(), "a new measurement does");
+        // flat and noisy say it in one short line, which is a message of its own
+        assert!(matches!(Room { curves: vec![bass_curve(0.0, 9)], ..Default::default() }.verdict(&st), Some(Verdict::Flat)));
+        assert!(matches!(Room { curves: vec![Curve { dials: Vec::new(), ..bass_curve(6.0, 9) }], ..Default::default() }.verdict(&st), Some(Verdict::Old)));
     }
 
     #[test]
     fn the_suggestion_words_come_out_in_the_chosen_language() {
         in_language("xx", || {
-            assert!(msg!("window-suggest-try").starts_with("xx: ") && msg!("window-suggest-tried").starts_with("xx: "));
+            assert!(msg!("window-suggest-try").starts_with("xx: ") && msg!("window-suggest-tried", change = "sub -> 0").starts_with("xx: ") && msg!("window-suggest-none").starts_with("xx: "));
         });
     }
 
