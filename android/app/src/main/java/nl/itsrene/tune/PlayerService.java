@@ -373,6 +373,12 @@ public class PlayerService extends Service {
         if (net == 0 || address.isEmpty()) {
             return;
         }
+        if (!Finder.localNetworkAllowed(this)) {
+            // Android 17 keeps the app off the home network until the person allows it: the key sends nothing, and the notification says why
+            Log.i(TAG, "volume keys: the home network is not allowed");
+            show(NowStatus.noLocalNetwork());
+            return;
+        }
         try {
             // the settings folder is the one the window's process uses (the files folder); the key limit is read from it
             // The first key of a burst checks the speaker again when the last read is old (the screen off reads rarely, and
@@ -439,6 +445,11 @@ public class PlayerService extends Service {
     }
 
     private void work(String address, String action) {
+        if (!Finder.localNetworkAllowed(this)) {
+            // Android 17 keeps the app off the home network until the person allows it: say so, and send nothing
+            show(NowStatus.noLocalNetwork());
+            return;
+        }
         if (address.isEmpty()) {
             show(NowStatus.noAddress());
             return;

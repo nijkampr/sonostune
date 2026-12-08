@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use super::live::Clock;
-use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore};
+use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web, WebPage, LockOutcome, About, AlarmClock, EventService, Events, MediaHost, Network, QueuePage, QueueSpeaker, Refused, RoomTuning, Served, ServedList, Speaker, Store, Subscription, Tags, TuningStore, BackupFiles};
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::note::Note;
@@ -78,8 +78,14 @@ pub struct FakeSpeaker {
     sleep: Mutex<Option<Duration>>,
     refuse_sleep: AtomicBool,
     fail_next_reads: AtomicUsize,
+    /// The software version it says it has; None: it can't say.
+    software: Mutex<Option<String>>,
     fail_all_writes: AtomicBool,
     fail_writes_of: Mutex<Vec<Setting>>,
+    /// The next write of this setting takes effect and then answers with an error (once).
+    fail_after_write: Mutex<Option<Setting>>,
+    /// The next write of this setting takes effect and then panics (once).
+    panic_after_write: Mutex<Option<Setting>>,
     queue: Mutex<Vec<QueueEntry>>,
     /// What was done to the queue, in order ("clear", "add 3", "play queue").
     queue_log: Mutex<Vec<String>>,
@@ -176,6 +182,11 @@ impl FakeSpeaker {
         });
         self
     }
+    /// Nothing plays.
+    pub fn stopped(self) -> Self {
+        self.edit(|s| s.transport = "STOPPED".into());
+        self
+    }
     /// What the speaker's description says its model is.
     pub fn with_model(self, model: &str) -> Self {
         self.edit(|s| s.model = model.into());
@@ -253,8 +264,11 @@ impl FakeSpeaker {
             sleep: Mutex::new(None),
             refuse_sleep: AtomicBool::new(false),
             fail_next_reads: AtomicUsize::new(0),
+            software: Mutex::new(None),
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
+            fail_after_write: Mutex::new(None),
+            panic_after_write: Mutex::new(None),
             queue: Mutex::new(Vec::new()),
             queue_log: Mutex::new(Vec::new()),
             fail_add: AtomicBool::new(false),
@@ -567,8 +581,20 @@ impl FakeSpeaker {
         self.fail_writes_of.lock().unwrap().clear();
     }
     /// The next `n` reads of the whole state fail, then they work again.
+    /// Say this software version from now on (None: can't say), like a speaker that updated.
+    pub fn set_software(&self, software: Option<&str>) {
+        *self.software.lock().unwrap() = software.map(String::from);
+    }
     pub fn fail_next_reads(&self, n: usize) {
         self.fail_next_reads.store(n, Ordering::SeqCst);
+    }
+    /// The next write of this setting is done, and then the program panics.
+    pub fn panic_after_writing(&self, setting: Setting) {
+        *self.panic_after_write.lock().unwrap() = Some(setting);
+    }
+    /// The next write of this setting is done, and then answered with an error.
+    pub fn fail_after_writing(&self, setting: Setting) {
+        *self.fail_after_write.lock().unwrap() = Some(setting);
     }
     pub fn fail_writes_of(&self, setting: Setting) {
         self.fail_writes_of.lock().unwrap().push(setting);
@@ -737,6 +763,9 @@ impl FakeSpeaker {
 }
 
 impl Speaker for FakeSpeaker {
+    fn software(&self) -> Option<String> {
+        self.software.lock().unwrap().clone()
+    }
     fn player(&self) -> &Player {
         &self.player
     }
@@ -801,6 +830,14 @@ impl Speaker for FakeSpeaker {
             (s, v) => return Err(format!("fake speaker: {s:?} can't take {v:?}").into()),
         }
         self.writes.lock().unwrap().push((setting, value));
+        let panics = self.panic_after_write.lock().unwrap().take_if(|s| *s == setting).is_some();
+        if panics {
+            drop(st);
+            panic!("the fake speaker was told to panic after writing");
+        }
+        if self.fail_after_write.lock().unwrap().take_if(|s| *s == setting).is_some() {
+            return Err(format!("Set{} failed after it was done (HTTP 500)", setting.key()).into());
+        }
         Ok(())
     }
     fn input_format(&self) -> R<AudioFormat> {
@@ -1335,6 +1372,9 @@ pub struct MemStore {
     /// Keeping the paused rooms fails while this is set (no settings folder).
     pub fail_paused_saves: AtomicBool,
     key_limit: Mutex<Option<i64>>,
+    update_told: Mutex<BTreeMap<String, String>>,
+    /// Keeping the software version the person was told about fails while this is set (no settings folder).
+    pub fail_update_told_saves: AtomicBool,
     /// The notes as text, by room, the way the real folder keeps them.
     notes: Mutex<BTreeMap<String, String>>,
     /// Taking a room's lock fails while this is set.
@@ -1382,6 +1422,35 @@ impl MemStore {
     #[cfg(feature = "measure")]
     pub fn curve_count(&self) -> usize {
         self.curves.lock().unwrap().len()
+    }
+}
+
+/// Backup files kept in memory, by path.
+#[derive(Default)]
+pub struct MemFiles {
+    files: Mutex<BTreeMap<PathBuf, String>>,
+}
+
+impl MemFiles {
+    pub fn put(&self, path: &str, text: &str) {
+        self.files.lock().unwrap().insert(path.into(), text.into());
+    }
+    pub fn get(&self, path: &str) -> Option<String> {
+        self.files.lock().unwrap().get(Path::new(path)).cloned()
+    }
+}
+
+impl BackupFiles for MemFiles {
+    fn write_new(&self, path: &Path, text: &str) -> R<()> {
+        let mut files = self.files.lock().unwrap();
+        if files.contains_key(path) {
+            return Err(crate::i18n::msg!("backup-file-exists", file = path.display().to_string()).into());
+        }
+        files.insert(path.into(), text.into());
+        Ok(())
+    }
+    fn read(&self, path: &Path) -> R<String> {
+        self.files.lock().unwrap().get(path).cloned().ok_or_else(|| crate::i18n::msg!("backup-cant-read", file = path.display().to_string(), why = "no such file").into())
     }
 }
 
@@ -1525,6 +1594,16 @@ impl Store for MemStore {
             return Err("can't save paused.txt".into());
         }
         *self.paused.lock().unwrap() = list.to_vec();
+        Ok(())
+    }
+    fn load_update_told(&self, room: &str) -> Option<String> {
+        self.update_told.lock().unwrap().get(room).cloned()
+    }
+    fn save_update_told(&self, room: &str, software: &str) -> R<()> {
+        if self.fail_update_told_saves.load(Ordering::SeqCst) {
+            return Err("can't save update_told".into());
+        }
+        self.update_told.lock().unwrap().insert(room.to_string(), software.to_string());
         Ok(())
     }
     fn history_enabled(&self) -> bool {
@@ -1843,6 +1922,7 @@ impl Drop for FakeServedList {
 /// room to code that opens speakers for itself and then looks at what happened.
 impl Speaker for Arc<FakeSpeaker> {
     fn player(&self) -> &Player { (**self).player() }
+    fn software(&self) -> Option<String> { (**self).software() }
     fn read(&self) -> R<State> { (**self).read() }
     fn write(&self, s: Setting, v: Value) -> R<()> { (**self).write(s, v) }
     fn input_format(&self) -> R<AudioFormat> { (**self).input_format() }

@@ -375,6 +375,11 @@ impl Speaker for UpnpSpeaker {
         &self.player
     }
 
+    fn software(&self) -> Option<String> {
+        // the one read the description is used for: only the version is kept, never the rest of it
+        crate::app::ports::RoomTuning::about(self).ok().map(|a| crate::domain::check::scrub(&a.software)).filter(|s| !s.is_empty())
+    }
+
     fn has_line_in(&self) -> Option<bool> {
         self.line_in_answer()
     }

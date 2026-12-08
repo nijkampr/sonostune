@@ -15,6 +15,8 @@ pub struct Compared {
     pub result: Comparison,
     /// Newer saved files that were skipped because they couldn't be read.
     pub skipped: Vec<String>,
+    /// Set when the two files come from different software versions.
+    pub software_note: Option<String>,
 }
 
 /// Two files (the one from before, then the one from after), or none to
@@ -46,7 +48,8 @@ pub fn compare_saved(store: &dyn CurveStore, files: Option<(&Path, &Path)>, whic
 /// The same, for two measurements that are already loaded (the window has them).
 pub fn compare_curves(before: Curve, after: Curve, which: Which) -> Compared {
     let result = compare(&before, &after, which);
-    Compared { before, after, result, skipped: Vec::new() }
+    let software_note = crate::domain::compare::software_note(&before, &after);
+    Compared { before, after, result, skipped: Vec::new(), software_note }
 }
 
 #[cfg(test)]
@@ -71,6 +74,7 @@ mod tests {
             mic_sr: 48_000,
             when,
             change: crate::domain::Change::trueplay(),
+            software: String::new(), room: String::new(),
             file: None,
         }
     }
@@ -103,6 +107,26 @@ mod tests {
         }
         let e = compare_saved(&store, None, Which::TrueplayOn).err().expect("needs two").to_string();
         assert!(e.contains("There are 0 saved Trueplay measurements, and comparing needs two") && e.contains("sonostune measure"), "{e}");
+    }
+
+    #[test]
+    fn two_software_versions_are_said_and_an_unknown_one_is_not_blamed() {
+        let store = MemStore::default();
+        let with = |when: u64, software: &str| Curve { software: software.into(), ..curve(when, 0.0) };
+        store.save_curve(&with(1, "98.1-83231")).unwrap();
+        store.save_curve(&with(2, "99.9-12345")).unwrap();
+        let c = compare_saved(&store, None, Which::TrueplayOn).unwrap();
+        let note = c.software_note.expect("different versions are said");
+        assert!(note.contains("98.1-83231") && note.contains("99.9-12345"), "{note}");
+        // the same version, or a file from before the version was kept: nothing to say
+        let same = MemStore::default();
+        same.save_curve(&with(1, "99.9-12345")).unwrap();
+        same.save_curve(&with(2, "99.9-12345")).unwrap();
+        assert_eq!(compare_saved(&same, None, Which::TrueplayOn).unwrap().software_note, None);
+        let old = MemStore::default();
+        old.save_curve(&with(1, "")).unwrap();
+        old.save_curve(&with(2, "99.9-12345")).unwrap();
+        assert_eq!(compare_saved(&old, None, Which::TrueplayOn).unwrap().software_note, None);
     }
 
     #[test]
