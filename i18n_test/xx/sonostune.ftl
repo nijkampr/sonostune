@@ -64,8 +64,8 @@ recover-now = xx: { $setting } is { $value } now
 recover-item-volume = xx: volume { $level }
 # { $state } is a key the program picks: is-on or is-off. Keep the keys.
 recover-item-trueplay = { $state ->
-    [is-on] Trueplay on
-   *[is-off] Trueplay off
+    [is-on] xx: Trueplay on
+   *[is-off] xx: Trueplay off
   }
 # { $label } is the name of a source, for example "TV".
 recover-item-source = xx: the source ({ $label })

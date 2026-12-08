@@ -15,6 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+// the phone's two bridge calls (what is playing, pause), run here against the fake speaker
+#[path = "../android/src/bridge.rs"]
+mod bridge;
+
 use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpEvents, UpnpNetwork, UpnpSpeaker};
 use sonostune::app::control;
@@ -2982,5 +2986,61 @@ mod upnp_switch_off {
         f.set("fail:GetVolume", "1");
         let e = f.speaker().read().unwrap_err();
         assert!(!is_off(&*e), "{e}");
+    }
+}
+
+// ------------------------------------------------------------------ the Android bridge (android/src/bridge.rs)
+
+fn json_of(line: &str) -> serde_json::Value {
+    assert_eq!(line.lines().count(), 1, "one line: {line:?}");
+    let v: serde_json::Value = serde_json::from_str(line).unwrap();
+    assert_eq!(v["version"], 1);
+    v
+}
+
+#[test]
+fn the_bridge_says_what_is_playing_in_the_json_of_the_command_line() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let v = json_of(&bridge::now(&fake.addr));
+    assert_eq!((v["state"].as_str(), v["title"].as_str(), v["artist"].as_str()), (Some("playing"), Some("Tom & Jerry"), Some("The Band")));
+    assert_eq!(v["controls"]["pause"], true);
+    // the same line the command line prints
+    let sp = fake.speaker();
+    assert_eq!(bridge::now(&fake.addr), sonostune::ui::json::now(sp.player(), &playback::now(&sp, None).unwrap()));
+    assert_eq!(fake.get("TransportState"), "PLAYING", "asking what is playing changes nothing");
+}
+
+#[test]
+fn the_bridge_pauses_the_speaker_and_says_so() {
+    let fake = Fake::start();
+    spotify_playing(&fake);
+    let v = json_of(&bridge::pause(&fake.addr));
+    assert_eq!(v["ok"], true);
+    assert!(!v["message"].as_str().unwrap().is_empty());
+    assert_eq!(fake.get("TransportState"), "PAUSED_PLAYBACK");
+    assert_eq!(json_of(&bridge::now(&fake.addr))["state"], "paused");
+}
+
+#[test]
+fn the_bridge_gives_a_json_error_with_what_to_do_when_the_speaker_says_no() {
+    // the TV input has no pause button: nothing is sent, and the answer is the error object
+    let fake = Fake::start();
+    let v = json_of(&bridge::pause(&fake.addr));
+    assert_eq!(fake.get("TransportState"), "PLAYING", "the TV was not paused");
+    assert!(v.get("ok").is_none());
+    assert!(v["error"]["message"].as_str().unwrap().starts_with("The TV input"), "{v}");
+    assert!(!v["error"]["what_to_do"].as_str().unwrap().is_empty());
+    assert!(!v["error"]["code"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn the_bridge_gives_a_json_error_for_an_address_nobody_answers() {
+    // a port nothing listens on, on this computer: no network is touched
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    for line in [bridge::now(&closed), bridge::pause(&closed), bridge::now(""), bridge::pause("  ")] {
+        let v = json_of(&line);
+        assert!(v["error"]["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+        assert!(v["error"]["code"].as_str().is_some(), "{v}");
     }
 }

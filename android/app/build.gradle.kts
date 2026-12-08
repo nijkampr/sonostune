@@ -15,6 +15,11 @@ android {
         versionName = "0.0.0-spike"
     }
 
+    buildFeatures {
+        // BuildConfig.DEBUG: the launch address is only read in debug builds
+        buildConfig = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -38,6 +43,13 @@ configurations.all {
     exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib-jdk8")
 }
 
+// the log of a test run lists each test, so a run that tested nothing shows
+tasks.withType<Test>().configureEach {
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
+}
+
 dependencies {
     // GameActivity 4.4.0 is the version android-activity 0.6 supports.
     // Do not turn on prefab: android-activity builds the C glue itself.
@@ -45,4 +57,7 @@ dependencies {
     // GameActivity builds on these, and the Java compiler needs to see them
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.core:core:1.16.0")
+    // plain JVM tests (./gradlew testDebugUnitTest); org.json is a stub in the Android jar, so the real one is added
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

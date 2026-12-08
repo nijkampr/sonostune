@@ -3874,6 +3874,7 @@ dependencies = [
  "accesskit_winit",
  "android-activity",
  "android_logger",
+ "jni",
  "log",
  "sonostune",
 ]

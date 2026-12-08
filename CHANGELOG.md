@@ -21,6 +21,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### Behind the scenes
 
 - **Messages can now be translated.** The "put the speaker back" messages live in one language file built into the program, chosen at start with `SONOSTUNE_LANGUAGE`, and the window no longer reads the words to know a speaker is not back. Only English exists so far, and nothing you read changes.
+- **Android test build: the core runs without the window.** The Android test build has a notification that shows what is playing and has a Pause button, run by a service that stays when you swipe the app away. It is a spike for the Android work (#5), not a feature: there is no search for speakers yet. The README in `android/` says what to check on a phone.
 - **An Android test build exists.** It only opens the window on a phone for now, and is not an app you can use. Nothing changes on the computer.
 
 ## 0.3.0 (2026-12-08)

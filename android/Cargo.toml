@@ -18,4 +18,6 @@ android-activity = { version = "0.6", features = ["game-activity"] }
 # the screen reader bridge (TalkBack); same version as egui-winit, so there is one copy
 accesskit_winit = { version = "0.34.3", features = ["accesskit_android"] }
 android_logger = "0.15"
+# the calls from Java; the same version android-activity uses, so there is one copy
+jni = "0.22"
 log = "0.4"
