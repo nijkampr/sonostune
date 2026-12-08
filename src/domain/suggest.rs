@@ -70,6 +70,15 @@ pub fn age_note(when: u64, now: u64, on: Surface) -> Option<String> {
     age_note_from_days(age_days(when, now), on)
 }
 
+/// The note for a verdict. A verdict that already says to measure again (a noisy one, a changed one, an old file) gets the age
+/// alone, so the line is not said twice.
+pub fn age_note_for(verdict: &Verdict, days: u64, on: Surface) -> Option<String> {
+    if verdict.asks_to_measure() {
+        return (days >= OLD_AFTER_DAYS).then(|| msg!("suggest-age", days = (days as i64)));
+    }
+    age_note_from_days(days, on)
+}
+
 /// The same, from a number of whole days.
 pub fn age_note_from_days(days: u64, on: Surface) -> Option<String> {
     (days >= OLD_AFTER_DAYS).then(|| format!("{} {}", msg!("suggest-age", days = (days as i64)), measure_again(on)))
@@ -170,6 +179,11 @@ impl Verdict {
         }
     }
 
+    /// Does its own text already end by asking for a new measurement?
+    pub fn asks_to_measure(&self) -> bool {
+        matches!(self, Verdict::Noisy | Verdict::Changed(_) | Verdict::Old)
+    }
+
     /// A fixed word for scripts, never translated.
     pub fn code(&self) -> &'static str {
         match self {
@@ -224,7 +238,8 @@ fn plan_for(run: &Run, st: &State) -> Plan {
         if (high / low).log2() < NARROW_OCTAVES {
             return if db < 0.0 { Plan::Dip } else { Plan::Peak };
         }
-        if db < 0.0 && low < TRUSTED_FLOOR_HZ {
+        // decided by where it is deepest, not by where it starts: a dip that bottoms out above the floor is the room's
+        if db < 0.0 && hz < TRUSTED_FLOOR_HZ {
             return Plan::LowRolloff;
         }
         if st.supports(Setting::Sub) { Setting::Sub } else { Setting::Bass }
@@ -525,19 +540,58 @@ mod tests {
 
     #[test]
     fn a_broad_dip_in_the_low_bass_may_be_the_microphone_and_gets_no_dial() {
-        // from 50 Hz up past the floor, wider than a room mode: laptop and phone microphones roll off there
-        let v = judge(&curve(bump(50.0, 190.0, -6.0)), &speaker());
-        assert!(matches!(v, Verdict::LowRolloff { db, .. } if db < -5.0), "{v:?}");
+        // from 50 Hz up past the floor, wider than a room mode, deepest down low: laptop and phone microphones roll off there
+        let dip = |hz: f64| if !(50.0..=190.0).contains(&hz) { 0.0 } else if hz < 120.0 { -7.0 } else { -4.0 };
+        let v = judge(&curve(dip), &speaker());
+        assert!(matches!(v, Verdict::LowRolloff { db, .. } if db < -6.0), "{v:?}");
         assert_eq!(v.code(), "low_rolloff");
         let said = v.say();
         assert!(said.contains("microphone") && said.contains("laptops and phones") && !said.contains("try sub"), "{said}");
         // the same on a speaker with no sub: the bass dial is left alone too
         let bar = State { caps: Capabilities { sub: false, ..Capabilities::default() }, ..speaker() };
-        assert!(matches!(judge(&made_with(bump(50.0, 190.0, -6.0), &bar), &bar), Verdict::LowRolloff { .. }));
+        assert!(matches!(judge(&made_with(dip, &bar), &bar), Verdict::LowRolloff { .. }));
         // a broad bass bump is not a microphone problem
         assert!(matches!(judge(&curve(bump(50.0, 190.0, 6.0)), &speaker()), Verdict::Try(_)));
         // the floor is a number the trusted range uses
         assert_eq!(TRUSTED_FLOOR_HZ, 150.0);
+    }
+
+    #[test]
+    fn a_broad_dip_that_bottoms_out_above_the_floor_is_a_normal_bass_suggestion() {
+        // 140 to 300 Hz, deepest at about 190 Hz: it starts below 150 but the deepest band is not in the microphone's range
+        let shape = |hz: f64| if !(140.0..=300.0).contains(&hz) { 0.0 } else if (170.0..=200.0).contains(&hz) { -8.0 } else { -4.0 };
+        let s = tries(judge(&curve(shape), &speaker()));
+        assert_eq!(s.setting, Setting::Sub, "{s:?}");
+        assert!(s.hz > TRUSTED_FLOOR_HZ && s.hz < 200.0 && !s.louder() && s.to > s.from, "turned up: {s:?}");
+        // the same width with the deepest band below the floor is the microphone
+        let low = |hz: f64| if !(100.0..=300.0).contains(&hz) { 0.0 } else if (110.0..=140.0).contains(&hz) { -8.0 } else { -4.0 };
+        assert!(matches!(judge(&curve(low), &speaker()), Verdict::LowRolloff { hz, .. } if hz < TRUSTED_FLOOR_HZ));
+    }
+
+    #[test]
+    fn the_confidence_line_does_not_say_bass_for_a_treble_suggestion() {
+        let treble = tries(judge(&curve(bump(4_500.0, 7_000.0, -6.0)), &speaker()));
+        let line = treble.confidence();
+        assert_eq!(treble.setting, Setting::Treble);
+        assert!(line.contains("the sound can be different a step away") && !line.to_lowercase().contains("bass"), "{line}");
+        let bass = tries(judge(&curve(bump(45.0, 90.0, 6.0)), &speaker()));
+        assert!(bass.confidence().contains("a step away") && bass.confidence().contains("at that one spot"), "{}", bass.confidence());
+    }
+
+    #[test]
+    fn the_age_is_not_said_with_a_second_measure_again() {
+        let day = 86_400;
+        for v in [Verdict::Changed(Setting::Sub), Verdict::Old, Verdict::Noisy] {
+            let all = format!("{} {}", v.say(), age_note_for(&v, 45, Surface::Command).unwrap());
+            assert_eq!(all.matches("sonostune measure").count(), 1, "said twice: {all}");
+            let window = format!("{} {}", v.say_window(), age_note_for(&v, 45, Surface::Window).unwrap());
+            assert_eq!(window.matches("measure the room").count(), 1, "said twice: {window}");
+            assert_eq!(age_note_for(&v, 29, Surface::Command), None);
+        }
+        // a verdict that does not ask to measure again gets the age with it
+        let flat = age_note_for(&Verdict::Flat, 45, Surface::Command).unwrap();
+        assert!(flat.contains("45 days old") && flat.contains("sonostune measure"), "{flat}");
+        let _ = day;
     }
 
     #[test]

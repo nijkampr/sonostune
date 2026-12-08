@@ -1056,7 +1056,7 @@ pub fn suggest(o: &crate::app::suggest::Outcome) -> String {
         message: text(&v.say()),
         measured_at: o.suggested.when,
         age_days: o.suggested.age_days,
-        note: o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_from_days(d, crate::domain::suggest::Surface::Command)).map(|n| text(&n)),
+        note: o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_for(v, d, crate::domain::suggest::Surface::Command)).map(|n| text(&n)),
         setting: s.map(|s| s.setting.key()),
         from: s.map(|s| s.from),
         to: s.map(|s| s.to),

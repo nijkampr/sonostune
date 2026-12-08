@@ -2714,7 +2714,7 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
 fn suggest_text(o: &crate::app::suggest::Outcome, paint: &Paint) -> String {
     use crate::domain::suggest::Verdict;
     let mut s = format!("\n  {}\n\n  {}\n", paint.bold(&msg!("cli-suggest-title")), o.suggested.verdict.say());
-    if let Some(old) = o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_from_days(d, crate::domain::suggest::Surface::Command)) {
+    if let Some(old) = o.suggested.age_days.and_then(|d| crate::domain::suggest::age_note_for(&o.suggested.verdict, d, crate::domain::suggest::Surface::Command)) {
         s += &format!("  {old}\n");
     }
     if let Verdict::Try(t) = &o.suggested.verdict {

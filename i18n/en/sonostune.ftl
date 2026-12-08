@@ -3442,7 +3442,7 @@ suggest-bass-quieter = At the spot where you measured, the bass is { $db } dB qu
 suggest-treble-louder = At the spot where you measured, the treble is { $db } dB louder than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
 suggest-treble-quieter = At the spot where you measured, the treble is { $db } dB quieter than the rest of the sound around { $hz } Hz. This is only a suggestion: try { $name } { $value }, then measure again.
 # { $wobble } is a number of dB: how much the measurement differs from itself.
-suggest-confidence = The measurement differs from itself by about { $wobble } dB at that one spot, and this is more than that. It only knows that spot: the bass can be different a step away, so listen where you sit. Rooms are rarely flat, so it may also be how you like it.
+suggest-confidence = The measurement differs from itself by about { $wobble } dB at that one spot, and this is more than that. It only knows that spot: the sound can be different a step away, so listen where you sit. Rooms are rarely flat, so it may also be how you like it.
 suggest-flat = Nothing in this measurement stands out clearly enough to act on. A difference smaller than the measurement's own wobble (how much it differs from itself when nothing changes) is left out. There is nothing to try.
 suggest-noisy = This measurement is too noisy to suggest anything.
 # { $db } is a whole number of dB and { $hz } a frequency in Hz.
