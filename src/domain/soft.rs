@@ -39,9 +39,10 @@ pub fn is_ours(alarm: &Alarm, to: u8) -> bool {
 }
 
 /// How many minutes ago the alarm started, when it is ringing now by the speaker's clock: its time was within the last
-/// `WINDOW_MINUTES`, today is one of its days, and it is on (a Once alarm that the Sonos app turned off as it rang counts).
-/// None for an alarm that is not ringing now. Music started by hand at any other time is never taken for an alarm.
-pub fn ringing(alarm: &Alarm, now: &SpeakerTime) -> Option<u16> {
+/// `WINDOW_MINUTES`, today is one of its days, and it is on. A Once alarm that is off counts when it was on the last time
+/// anyone looked (`was_on`): the Sonos app turns a Once alarm off as it rings. One that was off before its time never
+/// rings. None for an alarm that is not ringing now. Music started by hand at any other time is never taken for an alarm.
+pub fn ringing(alarm: &Alarm, now: &SpeakerTime, was_on: bool) -> Option<u16> {
     let start = alarm.time()?;
     let (n, s) = (u16::from(now.time.hour) * 60 + u16::from(now.time.minute), u16::from(start.hour) * 60 + u16::from(start.minute));
     let since = (n + 1440 - s) % 1440;
@@ -54,8 +55,19 @@ pub fn ringing(alarm: &Alarm, now: &SpeakerTime) -> Option<u16> {
     if !days.rings_on(day) {
         return None;
     }
-    let once = days == Recurrence::Once || alarm.recurrence.trim() == "ON_";
-    (alarm.enabled || once).then_some(since)
+    (alarm.enabled || (is_once(alarm) && was_on)).then_some(since)
+}
+
+/// Does the alarm ring once and then turn itself off?
+pub fn is_once(alarm: &Alarm) -> bool {
+    alarm.days() == Recurrence::Once || alarm.recurrence.trim() == "ON_"
+}
+
+/// The day an alarm that is ringing now started on (after midnight that is yesterday), counted like `SpeakerTime::date`.
+pub fn start_day(alarm: &Alarm, now: &SpeakerTime) -> Option<u32> {
+    let start = alarm.time()?;
+    let before = (now.time.hour, now.time.minute) < (start.hour, start.minute);
+    Some(if before { now.date.saturating_sub(1) } else { now.date })
 }
 
 /// The text kept in the settings folder: one soft alarm per line, "id room to seconds".
@@ -136,7 +148,7 @@ mod tests {
     }
 
     fn at(weekday: u8, hour: u8, minute: u8) -> SpeakerTime {
-        SpeakerTime { weekday, time: TimeOfDay { hour, minute } }
+        SpeakerTime::weekday_at(weekday, TimeOfDay { hour, minute })
     }
 
     fn alarm(days: &Recurrence, volume: u8) -> Alarm {
@@ -161,45 +173,61 @@ mod tests {
     #[test]
     fn an_alarm_rings_for_a_few_minutes_after_its_time() {
         let a = alarm(&Recurrence::Daily, 10);
-        assert_eq!(ringing(&a, &at(1, 7, 0)), Some(0));
-        assert_eq!(ringing(&a, &at(1, 7, 5)), Some(5));
-        assert_eq!(ringing(&a, &at(1, 7, 6)), None, "the window is over");
-        assert_eq!(ringing(&a, &at(1, 6, 59)), None, "not yet");
-        assert_eq!(ringing(&a, &at(1, 23, 30)), None, "music resumed at night");
+        assert_eq!(ringing(&a, &at(1, 7, 0), false), Some(0));
+        assert_eq!(ringing(&a, &at(1, 7, 5), false), Some(5));
+        assert_eq!(ringing(&a, &at(1, 7, 6), false), None, "the window is over");
+        assert_eq!(ringing(&a, &at(1, 6, 59), false), None, "not yet");
+        assert_eq!(ringing(&a, &at(1, 23, 30), false), None, "music resumed at night");
     }
 
     #[test]
     fn the_window_goes_over_midnight_and_the_day_is_the_one_it_started_on() {
         let late = Alarm::new(TimeOfDay { hour: 23, minute: 58 }, &Recurrence::Weekdays, "RINCON_A", 10);
         // Monday 00:01 is three minutes after a Sunday 23:58 alarm, which weekdays do not include
-        assert_eq!(ringing(&late, &at(1, 0, 1)), None);
+        assert_eq!(ringing(&late, &at(1, 0, 1), false), None);
         // Tuesday 00:01 follows Monday 23:58
-        assert_eq!(ringing(&late, &at(2, 0, 1)), Some(3));
+        assert_eq!(ringing(&late, &at(2, 0, 1), false), Some(3));
     }
 
     #[test]
     fn the_days_of_an_alarm_count() {
         let weekdays = alarm(&Recurrence::Weekdays, 10);
-        assert_eq!(ringing(&weekdays, &at(6, 7, 1)), None, "Saturday");
-        assert_eq!(ringing(&weekdays, &at(5, 7, 1)), Some(1));
+        assert_eq!(ringing(&weekdays, &at(6, 7, 1), false), None, "Saturday");
+        assert_eq!(ringing(&weekdays, &at(5, 7, 1), false), Some(1));
         let mon_wed = alarm(&Recurrence::parse_typed("mon,wed").unwrap(), 10);
-        assert_eq!(ringing(&mon_wed, &at(2, 7, 1)), None);
-        assert_eq!(ringing(&mon_wed, &at(3, 7, 1)), Some(1));
+        assert_eq!(ringing(&mon_wed, &at(2, 7, 1), false), None);
+        assert_eq!(ringing(&mon_wed, &at(3, 7, 1), false), Some(1));
     }
 
     #[test]
-    fn an_alarm_that_is_off_does_not_ring_unless_it_was_a_once_alarm_that_sonos_turned_off() {
-        assert_eq!(ringing(&alarm(&Recurrence::Daily, 10).with_enabled(false), &at(1, 7, 1)), None);
-        assert_eq!(ringing(&alarm(&Recurrence::Once, 10).with_enabled(false), &at(1, 7, 1)), Some(1));
-        assert_eq!(ringing(&Alarm { recurrence: "ON_".into(), enabled: false, ..alarm(&Recurrence::Once, 10) }, &at(1, 7, 1)), Some(1));
+    fn an_alarm_that_is_off_rings_only_when_it_is_a_once_alarm_that_was_on_when_last_looked_at() {
+        let off = |a: Alarm| a.with_enabled(false);
+        assert_eq!(ringing(&off(alarm(&Recurrence::Daily, 10)), &at(1, 7, 1), true), None, "a repeating alarm that is off is the person's");
+        assert_eq!(ringing(&off(alarm(&Recurrence::Once, 10)), &at(1, 7, 1), true), Some(1), "turned off as it rang");
+        assert_eq!(ringing(&off(alarm(&Recurrence::Once, 10)), &at(1, 7, 1), false), None, "off before its time");
+        let on_underscore = Alarm { recurrence: "ON_".into(), enabled: false, ..alarm(&Recurrence::Once, 10) };
+        assert_eq!(ringing(&on_underscore, &at(1, 7, 1), true), Some(1));
+        assert_eq!(ringing(&on_underscore, &at(1, 7, 1), false), None);
+        assert_eq!(ringing(&alarm(&Recurrence::Once, 10), &at(1, 7, 1), false), Some(1), "on is on");
+    }
+
+    #[test]
+    fn the_day_an_alarm_started_on_is_yesterday_after_midnight() {
+        let late = Alarm::new(TimeOfDay { hour: 23, minute: 58 }, &Recurrence::Daily, "RINCON_A", 10);
+        let now = SpeakerTime::on(20_000, TimeOfDay { hour: 0, minute: 1 });
+        assert_eq!(start_day(&late, &now), Some(19_999));
+        let now = SpeakerTime::on(20_000, TimeOfDay { hour: 23, minute: 59 });
+        assert_eq!(start_day(&late, &now), Some(20_000));
     }
 
     #[test]
     fn the_speakers_date_and_time_read_with_the_day_of_the_week() {
         // 2026-12-08 is a Tuesday, 2024-02-29 a Thursday, 2000-01-01 a Saturday
-        assert_eq!(SpeakerTime::parse("2026-12-08 07:01:12"), Some(at(2, 7, 1)));
-        assert_eq!(SpeakerTime::parse("2024-02-29 23:59:59"), Some(at(4, 23, 59)));
-        assert_eq!(SpeakerTime::parse(" 2000-01-01 00:00:00 "), Some(at(6, 0, 0)));
+        let t = |text: &str| SpeakerTime::parse(text).map(|t| (t.date, t.weekday, t.time.hour, t.time.minute));
+        assert_eq!(t("1970-01-01 00:00:00"), Some((0, 4, 0, 0)));
+        assert_eq!(t("2026-12-08 07:01:12"), Some((20_795, 2, 7, 1)));
+        assert_eq!(t("2024-02-29 23:59:59"), Some((19_782, 4, 23, 59)));
+        assert_eq!(t(" 2000-01-01 00:00:00 "), Some((10_957, 6, 0, 0)));
         for bad in ["", "07:01:12", "2026-13-08 07:01:12", "2026-12 07:01:12", "2026-12-08", "2026-12-08 25:00:00", "x-y-z 07:00:00"] {
             assert_eq!(SpeakerTime::parse(bad), None, "{bad:?}");
         }

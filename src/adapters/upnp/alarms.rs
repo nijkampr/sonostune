@@ -117,6 +117,12 @@ fn said_no(e: Box<dyn std::error::Error + Send + Sync>, words: &str) -> Box<dyn 
     Box::new(SaidNo(words.into()))
 }
 
+/// The speaker's local time from the answer to GetTimeNow (the AlarmClock service answers CurrentUTCTime, CurrentLocalTime,
+/// CurrentTimeZone and CurrentTimeGeneration). Only the local time is read. None when it is not there or does not read.
+fn parse_time_now(reply: &str) -> Option<crate::domain::alarm::SpeakerTime> {
+    crate::domain::alarm::SpeakerTime::parse(&tag(reply, "CurrentLocalTime")?)
+}
+
 impl AlarmClock for UpnpSpeaker {
     fn alarms(&self) -> R<AlarmList> {
         let reply = soap(&self.player().address, ALARM, "ListAlarms", "").map_err(|e| said_no(e, &cant_list()))?;
@@ -138,7 +144,7 @@ impl AlarmClock for UpnpSpeaker {
 
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         let reply = soap(&self.player().address, ALARM, "GetTimeNow", "")?;
-        Ok(tag(&reply, "CurrentLocalTime").and_then(|t| crate::domain::alarm::SpeakerTime::parse(&t)))
+        Ok(parse_time_now(&reply))
     }
 
     fn destroy(&self, id: &str) -> R<()> {
@@ -164,6 +170,22 @@ mod tests {
             r#"<Alarm ID="3" StartTime="06:45:00" Duration="00:30:00" Recurrence="ON_12345" Enabled="0" RoomUUID="RINCON_B01400" ProgramURI="x-rincon-cpcontainer:1006206cplaylist%3a3" ProgramMetaData="{}" PlayMode="NORMAL" Volume="12" IncludeLinkedZones="1"/>"#,
             escape(meta)
         )
+    }
+
+    /// What GetTimeNow answers (the argument names are the service's own, as listed by SoCo-like libraries; the values are made up).
+    const TIME_NOW: &str = "<CurrentUTCTime>2026-12-08 06:01:12</CurrentUTCTime><CurrentLocalTime>2026-12-08 07:01:12</CurrentLocalTime><CurrentTimeZone>FFFFFF</CurrentTimeZone><CurrentTimeGeneration>3</CurrentTimeGeneration>";
+
+    #[test]
+    fn the_speakers_local_time_is_read_from_get_time_now_and_not_the_utc_time() {
+        let t = parse_time_now(TIME_NOW).unwrap();
+        assert_eq!((t.time.hour, t.time.minute, t.weekday), (7, 1, 2), "local, not 06:01 UTC; 8 December 2026 is a Tuesday");
+        // the same answer with the parts in another order, and with space around the text
+        let swapped = "<CurrentLocalTime> 2026-12-08 07:01:12 </CurrentLocalTime><CurrentUTCTime>2026-12-08 06:01:12</CurrentUTCTime>";
+        assert_eq!(parse_time_now(swapped), parse_time_now(TIME_NOW));
+        // no local time, or one that does not read, is no answer, never a guess from the UTC time
+        assert_eq!(parse_time_now("<CurrentUTCTime>2026-12-08 06:01:12</CurrentUTCTime>"), None);
+        assert_eq!(parse_time_now("<CurrentLocalTime>soon</CurrentLocalTime>"), None);
+        assert_eq!(parse_time_now(""), None);
     }
 
     #[test]

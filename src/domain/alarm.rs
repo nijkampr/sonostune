@@ -47,27 +47,43 @@ pub fn parse_volume(text: &str) -> Result<u8, String> {
     }
 }
 
-/// What the speaker's own clock says: the day of the week (0 is Sunday, as for an alarm) and the time.
+/// What the speaker's own clock says: the day (counted from 1 January 1970), its day of the week (0 is Sunday, as for an
+/// alarm) and the time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpeakerTime {
+    pub date: u32,
     pub weekday: u8,
     pub time: TimeOfDay,
 }
 
 impl SpeakerTime {
+    /// A day (counted from 1 January 1970, a Thursday) and a time.
+    pub fn on(date: u32, time: TimeOfDay) -> SpeakerTime {
+        SpeakerTime { date, weekday: ((date + 4) % 7) as u8, time }
+    }
+
     /// The speaker's "2026-12-08 07:01:12". None when it does not read as a date and a time.
     pub fn parse(text: &str) -> Option<SpeakerTime> {
         let (date, time) = text.trim().split_once(' ')?;
         let mut d = date.split('-');
-        let (y, m, day): (i64, usize, i64) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
-        if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) || !(1900..=2999).contains(&y) {
+        let (y, m, day): (i64, i64, i64) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
+        if d.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&day) || !(1970..=2999).contains(&y) {
             return None;
         }
-        // the day of the week from the date (Sakamoto), 0 for Sunday
-        let t = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-        let y = if m < 3 { y - 1 } else { y };
-        let weekday = ((y + y / 4 - y / 100 + y / 400 + t[m - 1] + day) % 7) as u8;
-        Some(SpeakerTime { weekday, time: TimeOfDay::parse(time)? })
+        // days since 1970-01-01 (the civil calendar, March first)
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y / 400;
+        let yoe = y - era * 400;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = u32::try_from(era * 146_097 + doe - 719_468).ok()?;
+        Some(SpeakerTime::on(days, TimeOfDay::parse(time)?))
+    }
+
+    /// For tests: some day with this day of the week.
+    #[cfg(test)]
+    pub fn weekday_at(weekday: u8, time: TimeOfDay) -> SpeakerTime {
+        SpeakerTime::on(20_000 + (u32::from(weekday) + 2) % 7, time)
     }
 }
 

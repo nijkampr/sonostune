@@ -308,7 +308,7 @@ fn soft_alarms_speak_the_language() {
     in_language("xx", || {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 10);
-        sp.set_clock(Some(crate::domain::alarm::SpeakerTime { weekday: 2, time: TimeOfDay { hour: 7, minute: 1 } }));
+        sp.set_clock(Some(crate::domain::alarm::SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
         sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
         let at = TimeOfDay { hour: 7, minute: 0 };
         let said = soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
@@ -323,7 +323,7 @@ fn soft_alarms_speak_the_language() {
         // another sonostune holds the room: the line that says why
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| s.volume = 10);
-        sp.set_clock(Some(crate::domain::alarm::SpeakerTime { weekday: 2, time: TimeOfDay { hour: 7, minute: 1 } }));
+        sp.set_clock(Some(crate::domain::alarm::SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
         sp.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
         soft::add(&sp, &store, &sp.player().clone(), at, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
         let held = store.lock_auto(&sp.player().uuid).unwrap().got().unwrap();
