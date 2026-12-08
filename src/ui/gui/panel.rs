@@ -841,6 +841,8 @@ impl Session {
         if QUIT_ANYWAY.load(Ordering::SeqCst) {
             return;
         }
+        // a fade stops and puts the volume back on this path too, not only when the strip is dropped
+        self.strip.end_fade();
         #[cfg(feature = "measure")]
         self.room.stop_and_wait(auto::PUT_BACK_WAIT);
         if let Some(h) = &self.autopilot {

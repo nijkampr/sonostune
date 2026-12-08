@@ -78,11 +78,19 @@ impl RunningFade {
     }
 }
 
-impl Drop for Strip {
-    fn drop(&mut self) {
+impl Strip {
+    /// Stop a fade that runs and wait until the volume is back. The window's exit path calls this (see `Session::shut_down`):
+    /// the window may end the process without dropping the strip.
+    pub fn end_fade(&mut self) {
         if let Some(f) = self.fade.take() {
             f.end();
         }
+    }
+}
+
+impl Drop for Strip {
+    fn drop(&mut self) {
+        self.end_fade();
     }
 }
 
@@ -579,5 +587,28 @@ impl ArtCache {
                 let _ = self.ask.send(url.clone());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ending_a_fade_stops_it_and_waits_until_it_is_done() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = Arc::new(AtomicBool::new(false));
+        let (flag, finished) = (stop.clone(), done.clone());
+        // a stand-in for the fade: it runs until it is told to stop, then takes a moment to put the volume back
+        let thread = thread::spawn(move || {
+            while !flag.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(100));
+            finished.store(true, Ordering::SeqCst);
+        });
+        let (_tx, rx) = channel();
+        RunningFade { stop, rx, ends: Instant::now(), thread: Some(thread) }.end();
+        assert!(done.load(Ordering::SeqCst), "end() returned before the volume was back");
     }
 }

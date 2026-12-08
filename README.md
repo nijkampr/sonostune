@@ -524,10 +524,11 @@ sonostune fade in 10m --to 25    the same, up to volume 25
 
 The length is written like the sleep timer: 10m, 1h, 1h30m, or 90 for minutes, from 1 minute to 3 hours. A fade in is for starting quietly: it sets the volume to 0, starts the music if it is stopped, and climbs to the volume you asked for, never past it. If music is already playing, a fade in climbs from the volume it has now, and only when you ask for a louder one with `--to`. Music that plays at that volume or louder is refused, with what to do. A speaker that holds the volume below the one you asked for (a volume limit) ends the fade where it can.
 
-The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **fade** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
+The speaker has no fade we can count on, so sonostune sets the volume in small steps while it runs, never more often than every 5 seconds. **Keep sonostune open until the fade is done.** That means a terminal window for the command, or the window for the **Fade...** button. Close it early and the fade stops where it was; the next time sonostune starts it puts the volume back.
 
 The volume ends up where you expect, however the fade ends:
 
+- **Nothing plays.** A fade out on paused or stopped music says so and changes nothing.
 - **Done.** A fade in stays at the volume you asked for. A fade out pauses the music and puts the volume back to what it was, so the next song is not silent. If the music will not pause, the volume stays at 0 and we say so, so a loud volume never meets music that is still playing.
 - **Stopped** (Ctrl-C, or **Stop the fade** in the window). The volume goes back to what it was before the fade. Stopping a fade out leaves the music playing, at the volume it had. Music that a fade in started is paused. A fade in on music that was already playing has nothing to go back to: the volume stays where the fade got to, and we say so.
 - **Failed, or a bug.** Same as stopped. If the speaker does not answer, we say what the volume is and what to do.
