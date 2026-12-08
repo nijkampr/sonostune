@@ -34,6 +34,8 @@ use crate::domain::sleep as when;
 use crate::domain::strip;
 use crate::domain::{NowPlaying, Player, Source};
 
+/// What to type to fade up to a louder volume while music plays: the window only fades up to the volume the room has now.
+const FADE_UP_COMMAND: &str = "sonostune fade in 10m --to 25";
 const EVERY: Duration = Duration::from_secs(2);
 const ART: f32 = 64.0;
 
@@ -436,7 +438,7 @@ impl Strip {
             // a fade in on music that plays is always refused: greyed out, with the reason on hover
             let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
             for m in fading::MENU_MINUTES {
-                let item = ui.add_enabled(!playing, egui::Button::new(msg!("window-fade-in", time = when::menu_label(m)))).on_disabled_hover_text(msg!("window-fade-in-hover"));
+                let item = ui.add_enabled(!playing, egui::Button::new(msg!("window-fade-in", time = when::menu_label(m)))).on_disabled_hover_text(msg!("window-fade-in-hover", command = FADE_UP_COMMAND));
                 if item.clicked() {
                     chosen = Some(Some((fading::Way::In, m)));
                     ui.close();
@@ -472,7 +474,7 @@ impl Strip {
             })
             .map_err(|e| match e.downcast_ref::<fade::Refused>() {
                 // the window has no --to: it says its own thing, chosen by the kind of refusal
-                Some(fade::Refused::InPlaying { room, .. }) => msg!("window-fade-in-playing", room = room.as_str()),
+                Some(fade::Refused::InPlaying { room, .. }) => msg!("window-fade-in-playing", room = room.as_str(), command = FADE_UP_COMMAND),
                 Some(fade::Refused::BadTarget { room }) => msg!("window-fade-bad-target", room = room.as_str()),
                 None => e.to_string(),
             })

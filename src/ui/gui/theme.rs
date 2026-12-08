@@ -186,3 +186,89 @@ pub fn primary(ui: &mut egui::Ui, label: &str, solid: bool) -> egui::Response {
             .min_size(egui::vec2(0.0, 30.0)),
     )
 }
+
+fn fold_id(key: &str) -> egui::Id {
+    egui::Id::unique(("folded", key))
+}
+
+/// Is the part with this key open? Every folded part starts closed, and stays as the person left it while the window is open.
+pub fn is_open(ctx: &egui::Context, key: &str) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(fold_id(key))).unwrap_or(false)
+}
+
+pub fn set_open(ctx: &egui::Context, key: &str, open: bool) {
+    ctx.data_mut(|d| d.insert_temp(fold_id(key), open));
+}
+
+/// The arrow and the title of a part that folds away, with the room for `right` at the end of the line. True when it is open.
+fn fold_row(ui: &mut egui::Ui, key: &str, title: &str, right: Option<RichText>) -> bool {
+    let open = is_open(ui.ctx(), key);
+    let mut flip = false;
+    ui.horizontal(|ui| {
+        let (rect, arrow) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+        egui::collapsing_header::paint_default_icon(ui, if open { 1.0 } else { 0.0 }, &arrow.clone().with_new_rect(rect));
+        let name = ui.add(egui::Label::new(mono(title)).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+        flip = arrow.clicked() || name.clicked();
+        if let Some(r) = right {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(r);
+            });
+        }
+    });
+    if flip {
+        set_open(ui.ctx(), key, !open);
+    }
+    open != flip
+}
+
+/// A section head like `section`, but the part below it is folded away until the head is pressed. Draw the part only when
+/// this says it is open.
+pub fn folded(ui: &mut egui::Ui, key: &str, title: &str, right: Option<RichText>) -> bool {
+    ui.add_space(14.0);
+    hairline(ui);
+    ui.add_space(8.0);
+    let open = fold_row(ui, key, title, right);
+    ui.add_space(6.0);
+    open
+}
+
+/// The same for a part inside a section: only a small line, no hairline.
+pub fn folded_line(ui: &mut egui::Ui, key: &str, title: &str) -> bool {
+    ui.add_space(6.0);
+    fold_row(ui, key, title, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draw `folded` once in a bare context and say whether it came out open.
+    fn drawn(ctx: &egui::Context, key: &str) -> bool {
+        let mut open = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            open = Some(folded(ui, key, "title", None));
+        });
+        out.textures_delta.clear();
+        open.unwrap()
+    }
+
+    #[test]
+    fn a_folded_part_starts_closed_and_stays_as_it_was_left() {
+        let ctx = egui::Context::default();
+        assert!(!drawn(&ctx, "alarms"), "closed until someone opens it");
+        set_open(&ctx, "alarms", true);
+        assert!(drawn(&ctx, "alarms"));
+        assert!(!drawn(&ctx, "history"), "each part has its own state");
+        set_open(&ctx, "alarms", false);
+        assert!(!drawn(&ctx, "alarms"));
+    }
+
+    #[test]
+    fn a_folded_line_has_its_own_state_too() {
+        let ctx = egui::Context::default();
+        let mut line = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| line = Some(folded_line(ui, "share", "title")));
+        out.textures_delta.clear();
+        assert_eq!(line, Some(false));
+    }
+}

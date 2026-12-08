@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use eframe::egui;
 
-use super::theme::{mono, mono_sized, primary, section, toggle, MUTED, PAPER};
+use super::theme::{mono, mono_sized, primary, folded, toggle, MUTED, PAPER};
 use crate::app::alarms::{self, Listing};
 use crate::app::favourites;
 use crate::domain::library::Entry;
@@ -134,7 +134,9 @@ impl Alarms {
 
     /// Draws the section. Returns a sentence for the status line when what was typed can't be used.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
-        section(ui, &msg!("window-section-alarms"), None);
+        if !folded(ui, "alarms", &msg!("window-section-alarms"), None) {
+            return None;
+        }
         if let Some(p) = &self.problem {
             ui.label(mono_sized(msg!("window-alarms-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
         }

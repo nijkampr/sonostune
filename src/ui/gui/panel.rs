@@ -30,7 +30,7 @@ use super::queue::QueuePanel;
 use super::phone::{self, Part, Shell};
 use super::strip::Strip;
 use super::keys;
-use super::theme::{big, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
+use super::theme::{big, folded, folded_line, hairline, mono, mono_sized, section, toggle, ACCENT, ACCENT_DEEP, INK, INK_2, LINE, MUTED, PAPER};
 use crate::adapters::clock::LocalWall;
 use crate::adapters::fileserver::LocalServer;
 use crate::adapters::tags::FileTags;
@@ -1514,6 +1514,10 @@ impl Session {
 
         let mut leave = switch_room.then_some(Leave::SwitchRoom);
         let shell = phone::shell_for(ctx.content_rect().width());
+        // the undo and the status line stay at the bottom of the window, whatever the scroll shows
+        if shell != Shell::Phone {
+            self.pinned(ui, self.state.is_some() && !busy && !self.closing);
+        }
         // each phone screen keeps its own place in the scroll
         let mut area = egui::ScrollArea::vertical().id_salt(self.nav.screen() as u8).auto_shrink([false, false]);
         if let Some(y) = self.scroll {
@@ -1607,6 +1611,23 @@ impl Session {
         self.sync_auto(&ctx, false);
         self.flush(&ctx);
         leave
+    }
+
+    /// The bottom of the window, outside the scroll: what the last action did, and the undo next to it.
+    fn pinned(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        egui::Panel::bottom("pinned-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
+            hairline(ui);
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(enabled, |ui| {
+                    if toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip")).clicked() {
+                        self.send(Cmd::Undo);
+                    }
+                });
+                super::status_line(ui, &self.status);
+            });
+            ui.add_space(6.0);
+        });
     }
 
     /// Say it in the status line when the strip can't read the speaker, and take it
@@ -2334,8 +2355,9 @@ impl Session {
         if state == crate::app::tag::Writing::Missing {
             return;
         }
-        ui.add_space(6.0);
-        ui.label(mono(msg!("window-tag-title")));
+        if !folded_line(ui, "tag", &msg!("window-tag-title")) {
+            return;
+        }
         ui.label(msg!("window-tag-hint"));
         let mut chosen = None;
         ui.horizontal_wrapped(|ui| {
@@ -2376,8 +2398,9 @@ impl Session {
 
     /// Share a profile as a text, and take one in. Importing only saves it: the person applies it with the buttons above.
     fn share(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.label(mono(msg!("window-share-title")));
+        if !folded_line(ui, "share", &msg!("window-share-title")) {
+            return;
+        }
         let mut shared = None;
         ui.horizontal_wrapped(|ui| {
             let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
@@ -2585,7 +2608,9 @@ impl Session {
     }
 
     fn automatic(&mut self, ui: &mut egui::Ui) {
-        section(ui, &msg!("window-section-auto"), Some(mono(msg!("window-auto-only-open"))));
+        if !folded(ui, "automatic", &msg!("window-section-auto"), Some(mono(msg!("window-auto-only-open")))) {
+            return;
+        }
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
@@ -2801,9 +2826,6 @@ impl Session {
         hairline(ui);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if toggle(ui, &msg!("window-undo"), false).on_hover_text(msg!("window-undo-tip")).clicked() {
-                self.send(Cmd::Undo);
-            }
             // no file picker on a phone (picking files comes later)
             #[cfg(not(target_os = "android"))]
             {
@@ -2896,8 +2918,6 @@ impl Session {
                 }
             });
         }
-        ui.add_space(6.0);
-        super::status_line(ui, &self.status);
     }
 }
 

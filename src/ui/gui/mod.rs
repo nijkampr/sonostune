@@ -340,11 +340,16 @@ pub(super) struct Trouble {
     pub upnp_off: bool,
     /// Nothing answered the search: the check shows what we tried.
     pub not_found: bool,
+    /// The checklist for a search that found nothing, kept apart from `why` so the window can fold it away.
+    pub details: Option<String>,
 }
 
 impl Trouble {
     pub(super) fn of(e: &(dyn std::error::Error + 'static)) -> Trouble {
-        Trouble { why: e.to_string(), upnp_off: is_off(e), not_found: code_of(e) == Code::NoSpeaker }
+        match e.downcast_ref::<crate::app::coded::Searched>() {
+            Some(s) => Trouble { why: s.short.clone(), upnp_off: false, not_found: true, details: s.details.clone() },
+            None => Trouble { why: e.to_string(), upnp_off: is_off(e), not_found: code_of(e) == Code::NoSpeaker, details: None },
+        }
     }
 
     /// What the window says when it can't read the speaker. A speaker with its UPnP switch off is found
@@ -767,6 +772,12 @@ fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String, op
     ui.label(mono(trouble.heading()).color(ACCENT));
     ui.add_space(4.0);
     ui.label(RichText::new(&trouble.why).color(PAPER));
+    // the checklist (with its commands) stays folded away until someone asks for it
+    if let Some(d) = &trouble.details {
+        egui::CollapsingHeader::new(msg!("window-details")).id_salt("none-found-details").show(ui, |ui| {
+            ui.label(RichText::new(d).color(PAPER));
+        });
+    }
     ui.add_space(14.0);
     ui.label(mono(msg!("window-address-prompt")));
     let mut go = None;
@@ -968,6 +979,20 @@ mod tests {
             once.run(|| calls += 1);
         }
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn a_search_that_found_nothing_shows_a_short_sentence_and_folds_the_checklist_away() {
+        let none = crate::app::connect::not_found();
+        let t = Trouble::of(&*none);
+        assert!(t.not_found && !t.upnp_off);
+        assert!(!t.why.contains("ufw") && !t.why.contains('\n'), "{}", t.why);
+        assert!(t.details.as_deref().is_some_and(|d| d.contains("ufw")));
+        // a typed address nobody answered at is a different failure: its text stays whole
+        let typed: Box<dyn std::error::Error + Send + Sync> = Box::new(crate::app::coded::Coded(Code::NoSpeaker, "Nobody answered at 192.0.2.9.".into()));
+        let t = Trouble::of(&*typed);
+        assert!(t.not_found && t.details.is_none());
+        assert_eq!(t.why, "Nobody answered at 192.0.2.9.");
     }
 
     #[test]

@@ -149,6 +149,16 @@ fn preflight_with(st: &State, room: &str, force: bool, ungroup: bool, refused: O
 pub trait MeasureStore: CurveStore + Store {}
 impl<T: CurveStore + Store> MeasureStore for T {}
 
+/// Where a measurement is, for a caller that shows plain progress and not the numbers (the window). Chosen by the
+/// variant, never by the log text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Listening to the quiet room, before any noise.
+    Quiet,
+    /// Playing noise: pass `n` of `total`.
+    Noise { n: usize, total: usize },
+}
+
 /// Run the whole measurement and save the result. `open_mic` is called once
 /// the checks have passed. The caller holds the room's lock.
 pub fn measure(
@@ -159,6 +169,21 @@ pub fn measure(
     o: &Opts,
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
+) -> R<Curve> {
+    measure_staged(sp, host, store, open_mic, o, cancel, log, &mut |_| {})
+}
+
+/// `measure`, which also says which stage it is at (see `Stage`) as it goes.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_staged(
+    sp: &dyn Speaker,
+    host: &dyn MediaHost,
+    store: &dyn MeasureStore,
+    open_mic: &mut dyn FnMut() -> R<Box<dyn Microphone>>,
+    o: &Opts,
+    cancel: &AtomicBool,
+    log: &mut dyn FnMut(&str),
+    stage: &mut dyn FnMut(Stage),
 ) -> R<Curve> {
     check_opts(o)?;
     let notes: &dyn Store = store;
@@ -260,7 +285,7 @@ pub fn measure(
     // whatever happens inside, including a bug that panics, we get here and
     // put the speaker back
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(sp, host, open_mic, &before, o, cancel, log)
+        run(sp, host, open_mic, &before, o, cancel, log, stage)
     }))
     .unwrap_or_else(|_| Err(msg!("measure-internal").into()))
     // the seat is kept with the result on every way out, so a result that could not be saved shows it too
@@ -394,6 +419,7 @@ pub fn mic_check(mic: &mut dyn Microphone, secs: f64) -> R<String> {
     Ok(msg!("measure-mic-works", name = mic.name().to_string(), rate = mic.rate().to_string(), db = format!("{:.1}", rms_db(&x))))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     sp: &dyn Speaker,
     host: &dyn MediaHost,
@@ -402,6 +428,7 @@ fn run(
     o: &Opts,
     cancel: &AtomicBool,
     log: &mut dyn FnMut(&str),
+    stage: &mut dyn FnMut(Stage),
 ) -> R<Curve> {
     let stopped = || -> R<()> {
         if cancel.load(Ordering::SeqCst) {
@@ -415,6 +442,7 @@ fn run(
     let mut mic = open_mic()?;
     log(&msg!("measure-log-mic", name = mic.name().to_string(), rate = mic.rate().to_string()));
     log(&msg!("measure-log-silence", secs = format!("{:.0}", o.secs)));
+    stage(Stage::Quiet);
     let floor = mic.capture_or_stop(o.secs, cancel);
     stopped()?;
     if floor.iter().all(|&s| s == 0.0) {
@@ -454,6 +482,7 @@ fn run(
             let (n, state) = (i * 2 + if setting { 1 } else { 2 }, if o.null { msg!("measure-shown-same") } else { change.shown(change.at(setting)) });
             let total = o.pairs * 2;
             // said before listening, so the line always matches what the speaker is doing now
+            stage(Stage::Noise { n, total });
             log(&msg!("measure-log-pass", n = n.to_string(), total = total.to_string(), name = change.setting.name(), state = state.as_str()));
             nap(o.settle, cancel);
             stopped()?;
@@ -567,6 +596,24 @@ mod tests {
         assert!(e.to_string().contains("internal error"), "{e}");
         assert_eq!((sp.state().volume, sp.state().trueplay), (12, Trueplay::On));
         assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn the_stages_come_in_order_without_a_number_of_decibels() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        let mut stages = Vec::new();
+        let mut lines = Vec::new();
+        measure_staged(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string()), &mut |s| stages.push(s)).unwrap();
+        // two pairs: four passes, after the quiet room
+        let noise = |n| Stage::Noise { n, total: 4 };
+        assert_eq!(stages, vec![Stage::Quiet, noise(1), noise(2), noise(3), noise(4)]);
+        assert!(lines.iter().any(|l| l.contains("dBFS")), "the command line still gets its numbers");
+        // a run that is stopped before the first pass says only that it listened
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let e = measure_staged(&sp, &host, &store, &mut mic, &quick(), &cancel, &mut |_| cancel.store(true, Ordering::SeqCst), &mut |s| seen.push(s)).unwrap_err();
+        assert!(!e.to_string().is_empty());
+        assert!(seen.iter().all(|s| *s == Stage::Quiet), "{seen:?}");
     }
 
     #[test]

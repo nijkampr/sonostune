@@ -408,7 +408,7 @@ sonostune restore house.txt --yes   for scripts: no question
 - **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
 - **Anything from your account:** no tokens, no service details.
 
-**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **Back up** asks for a folder and **Put back** asks for the file, then shows the same list with **Put back** and **Cancel**.
+**Restore shows first and changes nothing until you say yes.** It lists, room by room, each setting that would change, then the alarms, groups, profiles, pinned rooms and rules. Settings that are already right are not listed. In the window, **Back up** asks for a folder and **Restore a backup** asks for the file, then shows the same list with **Put back** and **Cancel**.
 
 - **A room that is gone** (not on the network now) is skipped and named. So are its alarms.
 - **A room that is another model now**, or a different speaker with the same name, is skipped and named. Rooms are matched by the id the speaker keeps through a factory reset, never by name.
