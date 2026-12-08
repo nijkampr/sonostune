@@ -1051,6 +1051,11 @@ pub struct MemStore {
     remembered: Mutex<Option<Player>>,
     house: Mutex<Vec<Player>>,
     auto: Mutex<AutoFile>,
+    clock: Mutex<crate::domain::clock::ClockFile>,
+    /// Reading or keeping what the clock rules did fails while this is set.
+    pub fail_clock: AtomicBool,
+    /// Only keeping it fails while this is set.
+    pub fail_clock_saves: AtomicBool,
     pins: Mutex<Vec<String>>,
     key_limit: Mutex<Option<i64>>,
     /// The notes as text, by room, the way the real folder keeps them.
@@ -1256,6 +1261,19 @@ impl Store for MemStore {
     fn save_auto(&self, file: &AutoFile) -> R<()> {
         self.auto_saves.fetch_add(1, Ordering::SeqCst);
         *self.auto.lock().unwrap() = file.clone();
+        Ok(())
+    }
+    fn load_clock(&self) -> R<crate::domain::clock::ClockFile> {
+        if self.fail_clock.load(Ordering::SeqCst) {
+            return Err("can't read clock.txt".into());
+        }
+        Ok(self.clock.lock().unwrap().clone())
+    }
+    fn save_clock(&self, file: &crate::domain::clock::ClockFile) -> R<()> {
+        if self.fail_clock.load(Ordering::SeqCst) || self.fail_clock_saves.load(Ordering::SeqCst) {
+            return Err("can't write clock.txt".into());
+        }
+        *self.clock.lock().unwrap() = file.clone();
         Ok(())
     }
 }

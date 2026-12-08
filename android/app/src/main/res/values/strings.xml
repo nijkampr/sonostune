@@ -4,4 +4,9 @@
     <string name="player_pause">Pause</string>
     <string name="player_refresh">Refresh</string>
     <string name="player_stop">Stop</string>
+    <string name="clock_ask_title">Run clock rules on the minute?</string>
+    <string name="clock_ask_message">sonostune can switch your sound profile at the time you set, even when the app is closed. To do that on the minute, Android needs your OK for \"Alarms &amp; reminders\". Without it a rule can run up to an hour late. This works while your phone is at home on your Wi-Fi.</string>
+    <string name="clock_ask_open">Open settings</string>
+    <string name="clock_ask_not_now">Not now</string>
+    <string name="clock_late_toast">OK. Clock rules can run up to an hour late.</string>
 </resources>

@@ -27,6 +27,8 @@ public class MainActivity extends GameActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // before the Rust side starts: its search asks for the lock, the announcements and the network state
         Finder.start(this, BuildConfig.DEBUG && getIntent() != null && getIntent().getBooleanExtra(EXTRA_NO_LOCK, false));
+        // the clock rules' alarm (#88): the window can set it, and the question for the exact-alarm access is shown here
+        ClockAlarm.attach(this);
         // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
@@ -77,6 +79,7 @@ public class MainActivity extends GameActivity {
     protected void onDestroy() {
         // the multicast lock goes first: a search that is still running must not keep it held
         Finder.stop();
+        ClockAlarm.detach(this);
         // before the system tells the Rust side: it keeps calling into a dead activity if it is not told (#102)
         Bridge.windowGone();
         super.onDestroy();
