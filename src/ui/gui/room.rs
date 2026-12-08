@@ -66,6 +66,10 @@ pub struct Room {
     chosen: Option<Change>,
     force: bool,
     ungroup: bool,
+    /// The speaker's software changed since the last measurement (#125): asked once per window, in the background.
+    update: Option<crate::app::update_notice::Update>,
+    update_asked: bool,
+    update_rx: Option<Receiver<Option<crate::app::update_notice::Update>>>,
     /// The phone's microphone as last read: when, whether it may be used, and its name.
     mic_cache: Option<(Instant, crate::app::phone_mic::Access, String)>,
     /// "test without a change" was pressed instead of "play the noise".
@@ -249,6 +253,7 @@ impl Room {
         section(ui, &msg!("window-section-room"), Some(mono(msg!("window-room-what-changed"))));
         self.chart(ui);
         ui.add_space(6.0);
+        self.update_line(ui, sp, st);
 
         if let Some((t0, total)) = self.running {
             let el = t0.elapsed().as_secs_f64();
@@ -407,6 +412,56 @@ impl Room {
             });
     }
 
+    /// One line after a software update, with a way to measure again. Reading the version is a network call, so it
+    /// is done once on a thread; showing the line, and the buttons, never start the noise: "measure again" only opens
+    /// the box that asks first.
+    fn update_line(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
+        // the demo has no software, and a room without Trueplay has nothing to measure again
+        if !self.update_asked && !crate::adapters::demo::active() && st.supports(Setting::Trueplay) && st.value(Setting::Trueplay).is_some() {
+            self.update_asked = true;
+            let (tx, rx) = channel();
+            self.update_rx = Some(rx);
+            let (sp, ctx) = (sp.clone(), ui.ctx().clone());
+            thread::spawn(move || {
+                let kept = store_with_curves();
+                let _ = tx.send(crate::app::update_notice::check(&*sp, &kept, &kept));
+                ctx.request_repaint();
+            });
+        }
+        if let Some(rx) = &self.update_rx {
+            match rx.try_recv() {
+                Ok(found) => {
+                    self.update = found;
+                    self.update_rx = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.update_rx = None,
+            }
+        }
+        // not while measuring, and not once the box is open: the person is already on their way
+        if self.running.is_some() || self.confirm {
+            return;
+        }
+        let Some(update) = self.update.clone() else { return };
+        ui.add(egui::Label::new(RichText::new(update.window_text()).color(PAPER)).wrap());
+        ui.horizontal_wrapped(|ui| {
+            let measure = primary(ui, &msg!("window-update-measure"), false).clicked();
+            let later = toggle(ui, &msg!("window-update-dismiss"), false).clicked();
+            if measure || later {
+                // told once per update, whichever they pick
+                let _ = crate::app::update_notice::dismiss(&store_with_curves(), &update);
+                self.update = None;
+            }
+            if measure {
+                self.confirm = true;
+                self.null_run = false;
+                self.force = false;
+                self.ungroup = false;
+            }
+        });
+        ui.add_space(6.0);
+    }
+
     /// What the phone says about the microphone, and its name, read again only when 300 ms old.
     fn mic_now(&mut self, phone: Option<&std::sync::Arc<dyn crate::app::phone_mic::PhoneMic>>) -> (crate::app::phone_mic::Access, String) {
         let Some(p) = phone else { return (crate::app::phone_mic::Access::Granted, String::new()) };
@@ -453,6 +508,9 @@ impl Room {
         let Some((_, cmp)) = &self.shown else { return };
         plot::compare(ui, cmp, 170.0);
         ui.add(egui::Label::new(RichText::new(cmp.summary()).color(PAPER)).wrap());
+        if let Some(note) = crate::domain::compare::software_note(old, &self.curves[0]) {
+            ui.add(egui::Label::new(RichText::new(note).color(PAPER)).wrap());
+        }
         if let Some(note) = cmp.overall_note() {
             ui.add(egui::Label::new(mono_sized(note, 10.0)).wrap());
         }
@@ -613,7 +671,7 @@ mod tests {
         use crate::domain::measurement::Band;
         // a band is real when it differs by more than its interval
         let band = |i: usize| Band { hz: 100.0 * (i + 1) as f64, on_db: 0.0, off_db: 0.0, diff_db: if i < real { 6.0 } else { 0.0 }, null_db: 0.5, ci_db: 0.5, snr_db: 20.0 };
-        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), file: None }
+        Curve { bands: (0..bands).map(band).collect(), offset_db: 0.0, pairs, secs: 6.0, vol: 25, mic: String::new(), mic_sr: 48_000, when: 0, change: Change::trueplay(), software: String::new(), file: None }
     }
 
     #[test]

@@ -36,7 +36,7 @@ pub fn measure(sp: &dyn Speaker, change: Change) -> R<Curve> {
         bands.push(Band { hz, off_db: level, on_db: level + diff_db, diff_db, null_db: 0.3, ci_db: 2.0 * 0.3 / (PAIRS as f64).sqrt(), snr_db });
         hz *= 2.0_f64.powf(1.0 / 6.0);
     }
-    Ok(Curve { bands, offset_db: 0.4, pairs: PAIRS, secs: 10.0, vol: 20, mic: msg!("demo-mic-name"), mic_sr: 48_000, when: 0, change, file: None })
+    Ok(Curve { bands, offset_db: 0.4, pairs: PAIRS, secs: 10.0, vol: 20, mic: msg!("demo-mic-name"), mic_sr: 48_000, when: 0, change, software: String::new(), file: None })
 }
 
 #[cfg(test)]

@@ -28,6 +28,11 @@ pub trait Speaker: Send + Sync {
     /// default; a setting we failed to read fails the whole read.
     fn read(&self) -> R<State>;
     fn write(&self, setting: Setting, value: Value) -> R<()>;
+    /// The speaker's software version as it names it, read from its description (a read: nothing changes and nothing
+    /// plays). None when it can't say. Never anything else from the description.
+    fn software(&self) -> Option<String> {
+        None
+    }
     /// Just the TV audio format: cheap enough to poll.
     fn input_format(&self) -> R<AudioFormat>;
     fn media(&self) -> R<Media>;
@@ -510,6 +515,15 @@ pub trait Store: Send + Sync {
     }
     /// Keep the limit for the phone's volume keys; None takes it away.
     fn save_key_limit(&self, _limit: Option<i64>) -> R<()> {
+        Ok(())
+    }
+    /// The software version the person was last told about, or asked not to be told about again (#125). None when
+    /// there is none, and for a store that keeps nothing.
+    fn load_update_told(&self) -> Option<String> {
+        None
+    }
+    /// Keep the software version the person was told about, so the same update is not announced again.
+    fn save_update_told(&self, _software: &str) -> R<()> {
         Ok(())
     }
     /// Keep the note for a room (a Sonos unit id): what a use case is about to change on the speaker and

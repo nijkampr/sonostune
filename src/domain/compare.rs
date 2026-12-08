@@ -31,6 +31,21 @@ pub fn wobble_lines() -> [String; 8] {
     ]
 }
 
+/// Said when two measurements come from different software versions: a difference may come from the update.
+/// Nothing when either file doesn't know its version (files saved before it was kept), or the versions are the same.
+pub fn software_note(before: &Curve, after: &Curve) -> Option<String> {
+    let (b, a) = (before.software.trim(), after.software.trim());
+    (!b.is_empty() && !a.is_empty() && b != a).then(|| msg!("compare-software-changed", before = b, after = a))
+}
+
+/// True when software version `now` is plainly older than `last`: both are made of numbers and `now` comes first.
+/// Anything that can't be told (no numbers, one side without) is not older, so a change is still announced.
+pub fn software_is_older(now: &str, last: &str) -> bool {
+    let numbers = |v: &str| -> Vec<u64> { v.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse().unwrap_or(u64::MAX)).collect() };
+    let (n, l) = (numbers(now), numbers(last));
+    !n.is_empty() && !l.is_empty() && n < l
+}
+
 /// A difference smaller than this is never worth mentioning.
 const MIN_DIFF_DB: f64 = 0.5;
 /// Quieter than this above the room noise and a band can't be trusted.
@@ -273,6 +288,7 @@ mod tests {
             mic_sr: 48_000,
             when: 1,
             change: crate::domain::Change::trueplay(),
+            software: String::new(),
             file: None,
         }
     }

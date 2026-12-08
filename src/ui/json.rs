@@ -924,6 +924,9 @@ struct Compare {
     after_volume: i64,
     summary: String,
     note: Option<String>,
+    before_software: Option<String>,
+    after_software: Option<String>,
+    software_note: Option<String>,
     overall_db: Option<f64>,
     level_corrected: bool,
     bands_judged: usize,
@@ -955,6 +958,9 @@ pub fn compare(c: &crate::app::compare::Compared) -> String {
         after_volume: c.after.vol,
         summary: r.summary(),
         note: r.overall_note(),
+        before_software: Some(text(&c.before.software)).filter(|s| !s.is_empty()),
+        after_software: Some(text(&c.after.software)).filter(|s| !s.is_empty()),
+        software_note: c.software_note.clone(),
         overall_db: Some(r.overall_db).filter(|x| x.is_finite()).map(r2),
         level_corrected: r.level_corrected,
         bands_judged: r.judged,
@@ -1588,7 +1594,7 @@ mod tests {
                 Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
             };
             let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
-            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), file: file.map(Into::into) }
+            Curve { bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(), offset_db: 0.0, pairs: 3, secs: 10.0, vol, mic: "Fake Mic".into(), mic_sr: 48_000, when, change: crate::domain::Change::trueplay(), software: String::new(), file: file.map(Into::into) }
         }
 
         #[test]
@@ -1609,6 +1615,20 @@ mod tests {
             // the whole line is one object with a fixed start
             assert!(said.starts_with(r#"{"version":1,"compared":"trueplay_on","before":"trueplay-1.csv","after":"measurement 2","before_volume":12,"after_volume":14,"summary":"#), "{said}");
             assert!(said.ends_with(r#""skipped_files":[]}"#), "{said}");
+            // no version known in either file: nothing is claimed
+            assert!(v["before_software"].is_null() && v["after_software"].is_null() && v["software_note"].is_null(), "{said}");
+        }
+
+        #[test]
+        fn a_compare_says_which_software_versions_the_files_came_from() {
+            let (mut a, mut b) = (curve(1, 12, 0.0, None), curve(2, 12, 0.0, None));
+            (a.software, b.software) = ("98.1".into(), "99.9".into());
+            let v: serde_json::Value = serde_json::from_str(&compare(&compare_curves(a.clone(), b.clone(), Which::TrueplayOn))).unwrap();
+            assert_eq!((v["before_software"].as_str(), v["after_software"].as_str()), (Some("98.1"), Some("99.9")));
+            assert!(v["software_note"].as_str().is_some_and(|n| n.contains("98.1") && n.contains("99.9")));
+            b.software = "98.1".into();
+            let v: serde_json::Value = serde_json::from_str(&compare(&compare_curves(a, b, Which::TrueplayOn))).unwrap();
+            assert!(v["software_note"].is_null(), "the same version says nothing");
         }
 
         #[test]

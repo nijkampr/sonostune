@@ -2210,6 +2210,12 @@ fn measure_cmd(
     if ungroup && !st.grouped_with.is_empty() {
         println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));
     }
+    // told before the noise, never instead of asking: the measurement below still needs the person's yes
+    if change.is_trueplay() {
+        if let Some(update) = crate::app::update_notice::check(&sp, store, store) {
+            println!("{}", update.cli_text("sonostune compare"));
+        }
+    }
     println!("{}", msg!("cli-measure-switching", kind = change.kind_key(), name = change.setting.name(), first = change.shown(change.first), second = change.shown(change.second)));
     println!("{}", msg!("cli-measure-restores", name = change.setting.name()));
     if !yes && std::io::stdin().is_terminal() {
@@ -2416,7 +2422,11 @@ fn compare_text(store: &dyn crate::app::ports::CurveStore, files: Option<(PathBu
     if !c.skipped.is_empty() {
         s += "\n";
     }
-    s += &format!("  {}\n  {}\n\n", msg!("cli-compare-before", name = name(&c.before)), msg!("cli-compare-after", name = name(&c.after)));
+    s += &format!("  {}\n  {}\n", msg!("cli-compare-before", name = name(&c.before)), msg!("cli-compare-after", name = name(&c.after)));
+    if let Some(note) = &c.software_note {
+        s += &format!("  {note}\n");
+    }
+    s += "\n";
     s += &format!("  {}\n", c.result.summary());
     let changed: Vec<_> = c.result.bands.iter().filter(|b| b.counts).collect();
     if !changed.is_empty() {
@@ -2806,6 +2816,7 @@ mod tests {
             mic_sr: 48_000,
             when,
             change: crate::domain::Change::trueplay(),
+            software: String::new(),
             file: None,
         };
         store.save_curve(&c).unwrap()

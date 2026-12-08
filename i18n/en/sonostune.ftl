@@ -1171,6 +1171,19 @@ compare-need-two = { $count ->
 # { $name } is the name of a setting. { $command } is a command to type. Keep it exactly as it is.
 compare-only-trueplay = Comparing only works on Trueplay measurements for now, and one of these measured { $name }. Give two Trueplay files to compare, or measure Trueplay again. To look at one measurement on its own, run: { $command }
 
+# The software version of the speaker was not the same in two measurements. { $before } and { $after } are version names as the speaker gives them: keep them as they are.
+compare-software-changed = The speaker's software changed between these two measurements, from { $before } to { $after }. Part of the difference may come from the update and not from the room.
+
+# Said in the window when the speaker's software changed since the last measurement. { $before } and { $after } are version names as the speaker gives them: keep them as they are.
+update-changed = The speaker's software changed from { $before } to { $after } since you last measured. If the sound feels different, measure again and compare. Nothing plays until you say so.
+
+# Said before a measurement when the speaker's software changed since the last one. { $before } and { $after } are version names as the speaker gives them. { $command } is a command to type. Keep it exactly as it is.
+cli-measure-update = The speaker's software changed from { $before } to { $after } since you last measured. This measurement shows how it sounds now. To see what the update changed, run this afterwards: { $command }
+
+# Buttons under the message about a software update. The first opens the measure box (nothing plays yet), the second hides the message for this update.
+window-update-measure = measure again
+window-update-dismiss = not now
+
 # Putting rooms together (src/app/grouping.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 group-say-which = say which room { $room } should join. Rooms: { $rooms }
 group-join-itself = { $room } can't join itself. Pick another room, for example one of: { $rooms }

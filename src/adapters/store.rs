@@ -425,6 +425,15 @@ impl Store for FileStore {
         self.write(self.file("pinned.txt")?, &rooms::to_text(pinned))
     }
 
+    fn load_update_told(&self) -> Option<String> {
+        let text = fs::read_to_string(self.file("update_told.txt").ok()?).ok()?;
+        Some(crate::domain::check::scrub(text.lines().next()?.trim())).filter(|s| !s.is_empty())
+    }
+
+    fn save_update_told(&self, software: &str) -> R<()> {
+        self.write(self.file("update_told.txt")?, &format!("{}\n", crate::domain::check::scrub(software)))
+    }
+
     fn load_key_limit(&self) -> Option<i64> {
         let path = self.file("key_limit.txt").ok()?;
         let text = fs::read_to_string(path).ok()?;
@@ -636,6 +645,11 @@ pub mod curve_csv {
             c.mic_sr,
             c.offset_db
         );
+        // a speaker that could not say, and the files from before this was kept, have no line
+        let software = crate::domain::check::scrub(&c.software);
+        if !software.is_empty() {
+            s += &format!("# software={software}\n");
+        }
         if !c.change.is_trueplay() {
             // on_db is the second value, off_db the first; a file without these lines is a Trueplay measurement
             s += &format!("# setting={}\n# first={}\n# second={}\n", c.change.setting.key(), c.change.first.text(), c.change.second.text());
@@ -757,6 +771,8 @@ pub mod curve_csv {
             mic_sr: num("mic_sr").unwrap_or(0.0) as u32,
             when,
             change,
+            // read from a file anyone may have edited: scrubbed again, and one line
+            software: meta.get("software").map(|v| crate::domain::check::scrub(v)).unwrap_or_default(),
             file: Some(path.to_path_buf()),
         })
     }
@@ -764,6 +780,30 @@ pub mod curve_csv {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn the_software_version_is_kept_one_line_and_an_old_file_has_none() {
+            let mut c = Curve { bands: vec![Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 }], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Mic".into(), mic_sr: 48_000, when: 5, change: Change::trueplay(), software: "99.9-12345 (17.0)".into(), file: None };
+            let dir = std::env::temp_dir().join(format!("sonostune-sw-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("a.csv");
+            fs::write(&path, to_csv(&c)).unwrap();
+            assert_eq!(load(&path).unwrap().software, "99.9-12345 (17.0)");
+            // a version with a new line in it cannot start a line of its own (like "# setting=")
+            c.software = "1.0\n# setting=sub".into();
+            let csv = to_csv(&c);
+            assert!(!csv.lines().any(|l| l.starts_with("# setting=")), "{csv}");
+            // unknown: no line at all, and a file without one loads with an empty version
+            c.software = String::new();
+            let csv = to_csv(&c);
+            assert!(!csv.contains("# software"), "{csv}");
+            fs::write(&path, csv).unwrap();
+            assert_eq!(load(&path).unwrap().software, "");
+            // a file written by hand with an address in it is scrubbed on the way in
+            fs::write(&path, to_csv(&Curve { software: "1.0".into(), ..c }).replace("# software=1.0", "# software=1.0 192.168.1.77")).unwrap();
+            assert_eq!(load(&path).unwrap().software, "1.0 192.168.1.x");
+            let _ = fs::remove_dir_all(&dir);
+        }
 
         #[test]
         fn csv_round_trips() {
@@ -780,6 +820,7 @@ pub mod curve_csv {
                 mic_sr: 48_000,
                 when: 1_700_000_000,
                 change: Change::trueplay(),
+                software: "98.1-83231 (16.2)".into(),
                 file: None,
             };
             let path = std::env::temp_dir().join(format!("sonostune-test-{}.csv", std::process::id()));
@@ -794,6 +835,7 @@ pub mod curve_csv {
             assert_eq!(back.vol, 12);
             assert_eq!(back.when, 1_700_000_000);
             assert_eq!(back.mic, "Test Mic");
+            assert_eq!(back.software, "98.1-83231 (16.2)");
             assert!((back.offset_db - 0.5).abs() < 1e-9);
             assert!((back.bands[0].diff_db + 4.0).abs() < 1e-9);
             assert!(back.bands[0].significant(back.offset_db));
@@ -802,7 +844,7 @@ pub mod curve_csv {
         #[test]
         fn a_measurement_of_another_setting_keeps_what_it_switched() {
             let band = Band { hz: 100.0, on_db: -40.0, off_db: -36.0, diff_db: -4.0, null_db: 0.3, ci_db: 0.35, snr_db: 20.0 };
-            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), file: None };
+            let mut c = Curve { bands: vec![band], offset_db: 0.0, pairs: 3, secs: 10.0, vol: 12, mic: "Test Mic".into(), mic_sr: 48_000, when: 1_700_000_001, change: Change::levels(Setting::Sub, 0, 4).unwrap(), software: String::new(), file: None };
             let csv = to_csv(&c);
             assert!(csv.contains("# setting=sub\n# first=0\n# second=4\n"), "{csv}");
             let path = std::env::temp_dir().join(format!("sonostune-test-sub-{}.csv", std::process::id()));
