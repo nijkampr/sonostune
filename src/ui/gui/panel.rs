@@ -441,6 +441,11 @@ pub fn quit_anyway() -> bool {
     QUIT_ANYWAY.load(Ordering::SeqCst)
 }
 
+/// Is a held profile still running? `handle_done` is None when the window has no run (a measurement took it).
+fn hold_alive(held: bool, handle_done: Option<bool>) -> bool {
+    held && handle_done == Some(false)
+}
+
 /// A profile that is on for a while, and when it ends.
 struct Held {
     profile: String,
@@ -2370,6 +2375,8 @@ impl Session {
             }
             None => self.retiring.take().map(Ending::into_receiver),
         };
+        // the measurement took the hold's handle, which ends it: the window shows no hold from here
+        self.held = None;
         self.room.start(ctx, &self.sp, ending);
     }
 
@@ -2412,10 +2419,22 @@ impl Session {
         ctx.request_repaint_after(Duration::from_millis(250));
     }
 
+    /// The profiles a person can pick: the built-in ones, then the saved ones. A saved profile that has the name of a
+    /// built-in one is never reached (the built-in one wins), so it is not listed twice.
+    fn pickable(&self) -> Vec<String> {
+        let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
+        names.extend(self.saved.iter().filter(|s| !profile::BUILT_IN.contains(&s.to_lowercase().as_str())).cloned());
+        names
+    }
+
     /// A profile for a while, then back.
     fn hold(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
         ui.label(mono(msg!("window-hold-title")));
+        // whatever took the run away (a measurement, the end of it) ends the hold on the screen too
+        if !hold_alive(self.held.is_some(), self.autopilot.as_ref().map(|h| h.is_done())) {
+            self.held = None;
+        }
         if let Some(h) = &self.held {
             let left = h.ends.saturating_duration_since(Instant::now());
             let text = msg!("window-hold-running", profile = h.profile.as_str(), left = crate::domain::sleep::left(left));
@@ -2432,6 +2451,7 @@ impl Session {
             return;
         }
         ui.horizontal_wrapped(|ui| {
+            ui.label(mono(msg!("window-hold-length")));
             for m in crate::domain::hold::MENU_MINUTES {
                 if toggle(ui, &crate::domain::sleep::menu_label(m), self.hold_minutes == m).clicked() {
                     self.hold_minutes = m;
@@ -2441,9 +2461,7 @@ impl Session {
         let mut pick = None;
         ui.horizontal_wrapped(|ui| {
             ui.label(mono(msg!("window-hold-start")));
-            let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
-            names.extend(self.saved.iter().cloned());
-            for name in names {
+            for name in self.pickable() {
                 if toggle(ui, &name, false).on_hover_text(msg!("window-hold-tip")).clicked() {
                     pick = Some(name);
                 }
@@ -3215,6 +3233,14 @@ mod tests {
         let wide = 400.0;
         assert!(main_slider_width(wide, true) + BIG_NUMBER_WIDTH + BUTTONS_WIDTH <= wide);
         assert_eq!(room_row_widths(wide).0, 80.0, "a long name is held to 80");
+    }
+
+    #[test]
+    fn a_hold_shows_only_while_its_run_does() {
+        assert!(hold_alive(true, Some(false)), "running");
+        assert!(!hold_alive(true, Some(true)), "the run ended by itself or was ended");
+        assert!(!hold_alive(true, None), "a measurement took the run");
+        assert!(!hold_alive(false, Some(false)), "nothing was held");
     }
 
     #[test]

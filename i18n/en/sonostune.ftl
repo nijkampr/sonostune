@@ -3658,7 +3658,11 @@ demo-no-backup = The demo has no real rooms, so there is nothing to back up or p
 # { $text } is what the person typed.
 hold-unreadable = Couldn't read "{ $text }" as a length of time. Type it like 30m, 2h or 1h30m.
 hold-too-short = That is too short. Use at least 1 minute, for example 30m.
-hold-too-long = That is too long: a profile can be held for 12 hours at most. Use a shorter time, for example 2h.
+# { $hours } is the longest a profile can be held, a whole number made from the program's own limit.
+hold-too-long = { $hours ->
+    [one] That is too long: a profile can be held for { $hours } hour at most. Use a shorter time, for example 2h.
+   *[other] That is too long: a profile can be held for { $hours } hours at most. Use a shorter time, for example 2h.
+  }
 # { $profile } is the name of the profile, { $left } how long it stays on, made by the sleep-left messages.
 hold-on = '{ $profile }' is on for { $left }. Then the sound from before comes back. Anything you change yourself meanwhile stays as you set it.
 hold-time-up = Time is up.
@@ -3675,7 +3679,8 @@ cli-hold-waiting = still putting the sound back. Press Ctrl-C once more to quit 
 cli-hold-quitting = quitting without putting the sound back
 window-hold-title = for a while
 window-hold-needs-open = sonostune has to stay open for the sound to come back
-window-hold-start = use for
+window-hold-start = which profile
+window-hold-length = how long
 # { $profile } is the name of the profile, { $left } the time left, made by the sleep-left messages.
 window-hold-running = '{ $profile }' is on, { $left } left
 window-hold-end = end now

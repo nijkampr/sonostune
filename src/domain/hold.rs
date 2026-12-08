@@ -12,6 +12,11 @@ pub const MAX: Duration = Duration::from_secs(12 * 3600);
 /// The lengths the window's menu offers, in minutes.
 pub const MENU_MINUTES: [u64; 5] = [30, 60, 120, 240, 480];
 
+/// Said when a length is over the cap. The cap is passed in, so the sentence never goes stale.
+fn too_long() -> String {
+    msg!("hold-too-long", hours = ((MAX.as_secs() / 3600) as i64))
+}
+
 /// What was typed: "30m", "2h", "1h30m" or "90" (a bare number is minutes).
 pub fn parse(text: &str) -> Result<Duration, String> {
     let t: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
@@ -21,7 +26,7 @@ pub fn parse(text: &str) -> Result<Duration, String> {
     }
     let d = Duration::from_secs(minutes.saturating_mul(60));
     if d > MAX {
-        return Err(msg!("hold-too-long"));
+        return Err(too_long());
     }
     Ok(d)
 }
@@ -50,7 +55,9 @@ mod tests {
         }
         assert_eq!(parse("0").unwrap_err(), msg!("hold-too-short"));
         assert_eq!(parse("0h0m").unwrap_err(), msg!("hold-too-short"));
-        assert_eq!(parse("12h1m").unwrap_err(), msg!("hold-too-long"));
+        let long = parse("12h1m").unwrap_err();
+        assert_eq!(long, too_long());
+        assert!(long.contains("12 hours"), "{long}");
         assert_eq!(parse("99999999999999999999").unwrap_err(), msg!("hold-unreadable", text = "99999999999999999999"));
     }
 }
