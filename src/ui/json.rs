@@ -1510,6 +1510,22 @@ mod tests {
     }
 
     #[test]
+    fn auto_list_names_the_format_in_when() {
+        let store = MemStore::default();
+        for w in ["atmos", "surround", "stereo"] {
+            auto::add(&store, &[w, "film"]).unwrap();
+        }
+        let file = store.load_auto().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&auto_rules(&file, None)).unwrap();
+        let when: Vec<&str> = v["rules"].as_array().unwrap().iter().map(|r| r["when"].as_str().unwrap()).collect();
+        assert_eq!(when, ["atmos", "surround", "stereo"]);
+        assert!(v["rules"][0]["description"].as_str().unwrap().contains("Atmos"));
+        let no_tv = Capabilities { tv: false, ..Capabilities::default() };
+        let v: serde_json::Value = serde_json::from_str(&auto_rules(&file, Some(&no_tv))).unwrap();
+        assert!(v["rules"].as_array().unwrap().iter().all(|r| r["never_fires"].is_string()));
+    }
+
+    #[test]
     fn auto_rules_say_which_ones_this_speaker_can_never_use() {
         let store = MemStore::default();
         assert_eq!(auto_rules(&store.load_auto().unwrap(), None), r#"{"version":1,"rules":[],"unreadable_lines":[]}"#);
