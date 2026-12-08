@@ -1,0 +1,101 @@
+name: android-e2e
+
+# One end-to-end test of the Android app: the debug APK runs on an emulator, talks to a fake speaker on the
+# runner, and the test checks the fake got a Pause. It is a separate workflow from android-spike (that one
+# only builds the APK, by hand). Not in ci-ok and not on pull requests: an emulator is slow and can hiccup.
+# Make it required once it has been steady for a while (noted on #89). Run it on a branch by hand:
+# gh workflow run android-e2e.yml --ref <branch>
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-e2e-${{ github.ref }}
+  # every push to main gets its own run, so a red one is never cancelled unseen
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+
+jobs:
+  emulator:
+    name: pause on an emulator
+    # pinned, so a new default image can't change the test under us
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Gradle wrapper checksum
+        working-directory: android
+        run: echo "81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-android-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Linux packages for the fake speaker's build
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
+      - name: cargo-ndk
+        timeout-minutes: 5
+        run: cargo install cargo-ndk --locked --version 4.1.2
+      - name: Rust library for the emulator
+        timeout-minutes: 10
+        env:
+          CARGO_PROFILE_DEV_STRIP: symbols
+        run: cargo ndk -t x86_64 -o android/app/src/main/jniLibs build --locked -p sonostune-android
+      - name: APK
+        timeout-minutes: 10
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+      # the fake speaker is a test of the main crate, built here so the emulator step only has to run it
+      - name: Build the fake speaker
+        timeout-minutes: 10
+        run: cargo test --locked --test fake_device --no-run
+      # the emulator needs KVM, and the runner's user may not use it until this rule is set
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # google_apis (not the Play image) so that `adb root` works: the service is not exported
+      - name: Emulator test
+        timeout-minutes: 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-boot-timeout: 600
+          disable-animations: true
+          script: bash scripts/android-e2e.sh
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-e2e-logs
+          path: e2e-out/
+          if-no-files-found: warn
+          retention-days: 14

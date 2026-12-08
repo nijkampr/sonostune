@@ -69,8 +69,13 @@ struct Fake {
 
 impl Fake {
     fn start() -> Fake {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
+        Fake::start_at("127.0.0.1:0", None)
+    }
+    /// Listen on `bind`. `advertise` is the address the fake tells callers to use for itself, when that
+    /// differs from the one it listens on (the Android emulator reaches the computer at 10.0.2.2).
+    fn start_at(bind: &str, advertise: Option<&str>) -> Fake {
+        let listener = TcpListener::bind(bind).unwrap();
+        let addr = advertise.map_or_else(|| listener.local_addr().unwrap().to_string(), str::to_string);
         let mut map = defaults();
         map.insert("Layout".into(), layout(&addr, true));
         let store: Store = Arc::new(Mutex::new(map));
@@ -3043,4 +3048,34 @@ fn the_bridge_gives_a_json_error_for_an_address_nobody_answers() {
         assert!(v["error"]["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
         assert!(v["error"]["code"].as_str().is_some(), "{v}");
     }
+}
+
+/// Not a test: the fake speaker as a program, for the Android emulator test in CI (.github/workflows/android-e2e.yml).
+/// It plays a Spotify track, serves until it is killed (or SONOSTUNE_FAKE_SECONDS pass), and prints one line per
+/// request and per state change, so the log shows what the app did. Run: `cargo test --test fake_device
+/// serve_for_the_emulator -- --ignored --nocapture`. It listens on the computer's own loopback only.
+#[test]
+#[ignore = "serves until killed: it is the fake speaker for the Android emulator test, not a test"]
+fn serve_for_the_emulator() {
+    let bind = std::env::var("SONOSTUNE_FAKE_BIND").unwrap_or_else(|_| "127.0.0.1:1400".into());
+    let advertise = std::env::var("SONOSTUNE_FAKE_ADVERTISE").unwrap_or_else(|_| "10.0.2.2:1400".into());
+    let seconds: u64 = std::env::var("SONOSTUNE_FAKE_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(1500);
+    let fake = Fake::start_at(&bind, Some(&advertise));
+    spotify_playing(&fake);
+    println!("fake speaker: listening on {bind}, telling callers {advertise}");
+    let (mut seen, mut state) = (0, String::new());
+    for _ in 0..seconds * 10 {
+        let actions = fake.events.lock().unwrap().actions.clone();
+        for a in &actions[seen..] {
+            println!("fake speaker: asked {a}");
+        }
+        seen = actions.len();
+        let now = fake.get("TransportState");
+        if now != state {
+            println!("fake speaker: TransportState={now}");
+            state = now;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    println!("fake speaker: time is up, stopping");
 }
