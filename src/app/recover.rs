@@ -320,8 +320,10 @@ fn fade_back(sp: &dyn Speaker, f: &crate::domain::note::Fade, st: &crate::domain
     let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new() };
     // Music the fade started goes first, so the volume does not come back loud under it. Music that would not pause
     // keeps the volume where it is.
-    if f.started && sp.now_playing().is_ok_and(|n| n.state == crate::domain::Play::Playing) {
-        let paused = sp.pause().is_ok() && !sp.now_playing().is_ok_and(|n| n.state == crate::domain::Play::Playing);
+    // a read that fails counts as music that may be playing
+    let may_play = |sp: &dyn Speaker| sp.now_playing().map_or(true, |n| n.state == crate::domain::Play::Playing);
+    if f.started && may_play(sp) {
+        let paused = sp.pause().is_ok() && !may_play(sp);
         if paused {
             o.restored.push(msg!("recover-item-pause"));
         } else {

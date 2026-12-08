@@ -33,6 +33,8 @@ pub struct FakeSpeaker {
     cut_buttons: AtomicBool,
     /// Play is accepted and the speaker stays stopped (it never fetched what it was given).
     stays_stopped: AtomicBool,
+    /// Play starts the music and still answers with an error (the answer was lost on the way).
+    play_answers_no: AtomicBool,
     read_answers_no: AtomicBool,
     fail_group_check: AtomicBool,
     /// member uuid -> the uuid of the coordinator of its group (alone when absent)
@@ -216,6 +218,7 @@ impl FakeSpeaker {
             upnp_off: AtomicBool::new(false),
             cut_buttons: AtomicBool::new(false),
             stays_stopped: AtomicBool::new(false),
+            play_answers_no: AtomicBool::new(false),
             read_answers_no: AtomicBool::new(false),
             fail_group_check: AtomicBool::new(false),
             coordinators: Mutex::new(BTreeMap::new()),
@@ -667,6 +670,9 @@ impl FakeSpeaker {
         self.read_answers_no.store(on, Ordering::SeqCst)
     }
     /// Make the speaker not answer the buttons at all (reads keep working).
+    pub fn play_answers_no(&self, on: bool) {
+        self.play_answers_no.store(on, Ordering::SeqCst)
+    }
     pub fn stays_stopped(&self, on: bool) {
         self.stays_stopped.store(on, Ordering::SeqCst)
     }
@@ -806,6 +812,9 @@ impl Speaker for FakeSpeaker {
         self.edit(|s| s.transport = "PLAYING".into());
         self.now.lock().unwrap().state = Play::Playing;
         self.actions.lock().unwrap().push("play".into());
+        if self.play_answers_no.load(Ordering::SeqCst) {
+            return Err("Play failed (HTTP 500)".into());
+        }
         Ok(())
     }
     fn stop(&self) -> R<()> {

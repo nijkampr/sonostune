@@ -3291,7 +3291,7 @@ fade-log-note-stays = xx: Couldn't remove the note about the fade ({ $why }). Th
 fade-done-in = xx: The volume on { $room } is now { $to }. The fade is done.
 # { $was } is a volume (a number).
 fade-done-out = xx: { $room } faded out and paused. The volume is back at { $was }, ready for next time.
-fade-done-out-playing = xx: { $room } faded out, but the music is still playing, so the volume stays at 0. Pause the music in the Sonos app, then turn the volume up again.
+fade-done-out-playing = xx: { $room } faded out, but the music might still be playing, so the volume stays at 0. Pause the music in the Sonos app, then turn the volume up again.
 fade-stopped = xx: The fade on { $room } was stopped. The volume is back at { $was }.
 fade-stopped-left = xx: The fade on { $room } was stopped. The volume is left at { $now }, where the fade got to.
 # { $now } is a volume (a number), or fade-volume-unknown.
@@ -3322,6 +3322,12 @@ cli-fade-no-ctrlc = xx: Couldn't set up Ctrl-C, so the fade couldn't promise to 
 window-fade-out = xx: Fade out over { $time }
 # { $time } is a time, made by the sleep-left messages. Fades up to the volume the room has now, from quiet.
 window-fade-in = xx: Fade in to the volume it has now, over { $time }
+# Shown when the fade in menu is greyed out because music is playing.
+window-fade-in-hover = xx: A fade in is for starting quietly. Pause the music first.
+# { $room } is a room name. Said in the window when a fade in is asked for while music plays.
+window-fade-in-playing = xx: Music is already playing on { $room }. A fade in is for starting quietly. Pause the music first, then try again.
+# { $room } is a room name. Said in the window when there is no volume to fade up to.
+window-fade-bad-target = xx: The volume on { $room } is 0, so there is nothing to fade up to. Turn the volume up, then try again.
 window-fade-stop = xx: Stop the fade
 # { $time } is a time, made by the sleep-left messages. Shown while a fade runs.
 window-fade-left = xx: fading, { $time } left. Closing the window stops the fade.

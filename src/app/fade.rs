@@ -25,6 +25,30 @@ use crate::domain::Play;
 use crate::i18n::msg;
 use crate::R;
 
+/// Why a fade did not start, for a caller that has its own words for it (the window has no `--to`). Chosen by the
+/// variant, never by the text.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The volume to fade up to is not between 1 and 100.
+    BadTarget { room: String },
+    /// A fade in on music that already plays at the target volume or louder.
+    InPlaying { room: String, was: i64, to: i64 },
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&match self {
+            Refused::BadTarget { room } => msg!("fade-bad-target", room = room.as_str()),
+            Refused::InPlaying { room, was, to } => {
+                let (was, to): (i64, i64) = (*was, *to);
+                msg!("fade-in-playing", room = room.as_str(), was = was, to = to)
+            }
+        })
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// What a person asked for.
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
@@ -97,8 +121,9 @@ fn put(sp: &dyn Speaker, v: i64, high: i64) -> R<()> {
     sp.write(crate::domain::Setting::Volume, crate::domain::Value::Level(v.clamp(0, high)))
 }
 
-fn playing(sp: &dyn Speaker) -> bool {
-    sp.now_playing().is_ok_and(|n| n.state == Play::Playing)
+/// Might music be playing? A read that fails counts as yes: the volume is never put back loud under music that may still play.
+fn may_play(sp: &dyn Speaker) -> bool {
+    sp.now_playing().map_or(true, |n| n.state == Play::Playing)
 }
 
 /// Run a fade on one room until it is done, stopped or fails, and leave the volume right. `log` gets the
@@ -118,7 +143,8 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         Recovery::Pending(said) => return Err(said.into()),
     }
     let was = volume(sp).map_err(|_| wifi())?;
-    let music = playing(sp);
+    // the music is asked once, before anything changes: when that fails, nothing has been touched
+    let music = sp.now_playing().map_err(|_| wifi())?.state == Play::Playing;
     // `restore`: the volume goes back to `was` when the fade does not get to the end. A fade in on music that already
     // plays climbs from where it is, and a stop leaves it where the fade got to.
     let (from, to, restore) = match o.way {
@@ -127,12 +153,12 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         Way::In => {
             let to = o.to.unwrap_or(was);
             if !(1..=100).contains(&to) {
-                return Err(msg!("fade-bad-target", room = room.as_str()).into());
+                return Err(Box::new(Refused::BadTarget { room: room.clone() }));
             }
             match (music, was < to) {
                 (false, _) => (0, to, true),
                 (true, true) => (was, to, false),
-                (true, false) => return Err(msg!("fade-in-playing", room = room.as_str(), was = was, to = to).into()),
+                (true, false) => return Err(Box::new(Refused::InPlaying { room: room.clone(), was, to })),
             }
         }
     };
@@ -168,8 +194,10 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         put(sp, from, ceiling)?;
         last = volume(sp)?;
         if start_music {
-            sp.play()?;
-            started = true;
+            // a play that was answered with an error may have started anyway: the speaker says whether it did
+            let played = sp.play();
+            started = played.is_ok() || may_play(sp);
+            played?;
         }
         let mut at = Duration::ZERO;
         for (when, v) in plan {
@@ -218,13 +246,13 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         }
         // the speaker takes a moment to say it paused: ask a few times before deciding the music is still going
         for _ in 0..5 {
-            if !playing(sp) {
+            if !may_play(sp) {
                 break;
             }
             pace.settle();
         }
         // read it back rather than trust the answer: a loud volume must not meet music that is still going
-        still_playing = playing(sp);
+        still_playing = may_play(sp);
     }
     // where the volume should be now; None leaves it alone
     let want = match (&ended, o.way) {
@@ -400,7 +428,7 @@ mod tests {
         let d = run(&sp, &store, opts(Way::Out, 5, None), &on);
         assert_eq!(d.ended, Ended::Finished);
         assert!(d.trouble);
-        assert!(d.said.contains("still playing") && d.said.contains("Pause the music in the Sonos app"), "{}", d.said);
+        assert!(d.said.contains("might still be playing") && d.said.contains("Pause the music in the Sonos app"), "{}", d.said);
         assert_eq!(sp.state().volume, 0, "the loud volume never meets music that is still going");
     }
 
@@ -606,6 +634,51 @@ mod tests {
         assert_eq!(sp.state().volume, 10);
         assert_eq!(d.said, "The volume on Fake Room is now 10. The fade is done.");
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_refusal_is_a_kind_the_window_can_tell_from_the_command_line() {
+        let (sp, store) = room(30, true);
+        let e = fade(&sp, &store, &opts(Way::In, 5, None), &script(&on), &mut |_| {}).unwrap_err();
+        assert_eq!(e.downcast_ref::<Refused>(), Some(&Refused::InPlaying { room: "Fake Room".into(), was: 30, to: 30 }));
+        let e = fade(&sp, &store, &opts(Way::In, 5, Some(0)), &script(&on), &mut |_| {}).unwrap_err();
+        assert_eq!(e.downcast_ref::<Refused>(), Some(&Refused::BadTarget { room: "Fake Room".into() }));
+    }
+
+    #[test]
+    fn music_that_cannot_be_asked_about_counts_as_playing_so_the_volume_stays_down() {
+        let (sp, store) = room(30, true);
+        // the speaker stops saying what it plays half way, and the pause is refused
+        sp.fail_buttons(true);
+        let hook = |n: usize| {
+            if n == 2 {
+                sp.fail_read_answer(true);
+            }
+            true
+        };
+        let d = run(&sp, &store, opts(Way::Out, 5, None), &hook);
+        assert_eq!(d.ended, Ended::Finished);
+        assert!(d.trouble && d.said.contains("might still be playing"), "{}", d.said);
+        assert_eq!(sp.state().volume, 0, "never put back loud under music that may play");
+    }
+
+    #[test]
+    fn a_play_that_was_answered_with_an_error_but_started_is_paused_again() {
+        let (sp, store) = room(20, false);
+        sp.play_answers_no(true);
+        let d = run(&sp, &store, opts(Way::In, 5, None), &on);
+        assert_eq!(d.ended, Ended::Failed);
+        assert!(!d.trouble, "{}", d.said);
+        assert_eq!(sp.actions(), ["play", "pause"]);
+        assert_eq!(sp.state().volume, 20);
+        // a play that did not start anything has nothing to pause
+        let (sp, store) = room(20, false);
+        sp.stays_stopped(true);
+        sp.fail_buttons(true);
+        let d = run(&sp, &store, opts(Way::In, 5, None), &on);
+        assert_eq!(d.ended, Ended::Failed);
+        assert!(sp.actions().is_empty());
+        assert_eq!(sp.state().volume, 20);
     }
 
     #[test]

@@ -108,6 +108,8 @@ pub struct Strip {
     sp: Arc<dyn Device>,
     /// A fade that is running: the way to stop it, and where it says how it ended.
     fade: Option<RunningFade>,
+    /// Things to say that did not come from a worker (a fade the demo cannot run).
+    notices: Vec<Result<String, String>>,
     /// Where the bar is while it is dragged.
     drag: Option<f32>,
     /// Which track the drag belongs to.
@@ -222,6 +224,7 @@ impl Strip {
             msg_rx,
             sp: device,
             fade: None,
+            notices: Vec::new(),
             drag: None,
             track: Default::default(),
             art,
@@ -259,6 +262,7 @@ impl Strip {
         }
         self.art.follow(ctx, self.now.as_ref().and_then(|n| n.art.clone()));
         let mut said: Vec<_> = self.msg_rx.try_iter().collect();
+        said.append(&mut self.notices);
         let mut ended = false;
         for note in self.fade.iter().flat_map(|f| f.rx.try_iter()) {
             match note {
@@ -421,8 +425,11 @@ impl Strip {
                 }
             }
             ui.separator();
+            // a fade in on music that plays is always refused: greyed out, with the reason on hover
+            let playing = self.now.as_ref().is_some_and(|n| n.state == crate::domain::Play::Playing);
             for m in fading::MENU_MINUTES {
-                if ui.button(msg!("window-fade-in", time = when::menu_label(m))).clicked() {
+                let item = ui.add_enabled(!playing, egui::Button::new(msg!("window-fade-in", time = when::menu_label(m)))).on_disabled_hover_text(msg!("window-fade-in-hover"));
+                if item.clicked() {
                     chosen = Some(Some((fading::Way::In, m)));
                     ui.close();
                 }
@@ -442,8 +449,8 @@ impl Strip {
         let ends = Instant::now() + length;
         // the demo has no speaker to fade and must not wait or keep a note
         if crate::adapters::demo::active() {
-            let _ = tx.send(FadeNote::Ended(Err(msg!("window-fade-demo"))));
-            self.fade = Some(RunningFade { stop, rx, ends, thread: None });
+            // a plain notice: nothing runs, so the strip does not count as fading
+            self.notices.push(Ok(msg!("window-fade-demo")));
             return;
         }
         let (sp, ctx, flag) = (self.sp.clone(), ctx.clone(), stop.clone());
@@ -455,7 +462,12 @@ impl Strip {
                 let _ = said.send(FadeNote::Said(m.to_string()));
                 ctx.request_repaint();
             })
-            .map_err(|e| e.to_string())
+            .map_err(|e| match e.downcast_ref::<fade::Refused>() {
+                // the window has no --to: it says its own thing, chosen by the kind of refusal
+                Some(fade::Refused::InPlaying { room, .. }) => msg!("window-fade-in-playing", room = room.as_str()),
+                Some(fade::Refused::BadTarget { room }) => msg!("window-fade-bad-target", room = room.as_str()),
+                None => e.to_string(),
+            })
             .and_then(|d| if d.trouble { Err(d.said) } else { Ok(d.said) });
             let _ = tx.send(FadeNote::Ended(res));
             ctx.request_repaint();
