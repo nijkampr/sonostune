@@ -13,6 +13,9 @@ final class Bridge {
 
     private Bridge() {}
 
+    /** The window's activity is being destroyed: the Rust side puts the speaker back and ends the window's process. */
+    static native void windowGone();
+
     static native String now(String address);
 
     static native String pause(String address);

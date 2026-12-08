@@ -20,6 +20,8 @@ mod theme;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+#[cfg(target_os = "android")]
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::thread;
@@ -43,12 +45,102 @@ pub fn run(room: Option<String>) -> R<()> {
     run_with(room, native_options())
 }
 
-/// The window on Android: the activity hands us its `AndroidApp`, and the
-/// system decides the size.
+/// How many activities the system has destroyed in this process. The Java side adds one in `onDestroy`.
+#[cfg(target_os = "android")]
+static ACTIVITIES_DESTROYED: AtomicUsize = AtomicUsize::new(0);
+
+/// The activity is going away (called from Java, before the system tells the event loop). winit does not pass
+/// this on, and a loop that does not know keeps calling into the dead activity (#102).
+#[cfg(target_os = "android")]
+pub fn activity_destroyed() {
+    ACTIVITIES_DESTROYED.fetch_add(1, Ordering::SeqCst);
+}
+
+/// What the Android window does after each turn of its event loop.
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum Turn {
+    /// Nothing to do: wait for the next event.
+    Carry,
+    /// The activity was destroyed: put the speaker back, then stop. The loop's own exit would stop on a
+    /// missing window before it puts anything back.
+    PutBackAndStop,
+    /// The loop ended by itself (the window closed the proper way, which has put everything back).
+    Done,
+}
+
+/// `seen` is the destroyed count when this window started, `now` is the count after the turn. A destroy that
+/// came before this window started belongs to an earlier window and does not count.
+#[cfg(any(target_os = "android", test))]
+fn after_turn(ended: bool, seen: usize, now: usize) -> Turn {
+    match (ended, now != seen) {
+        (true, _) => Turn::Done,
+        (false, true) => Turn::PutBackAndStop,
+        (false, false) => Turn::Carry,
+    }
+}
+
+/// The window on Android: the activity hands us its `AndroidApp`, and the system decides the size.
+/// eframe's own `run_native` would never return after the activity is destroyed (winit ignores that
+/// event, so its loop spins and logs an error each turn), so the loop is turned here, one step at a time.
+/// Returns when the window is closed or the activity is destroyed. The caller must then end the process:
+/// winit builds one event loop per process, so a second window can only open in a new one.
 #[cfg(target_os = "android")]
 pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
-    let options = eframe::NativeOptions { android_app: Some(app), renderer: eframe::Renderer::Glow, ..native_options() };
-    run_with(None, options)
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use winit::platform::android::EventLoopBuilderExtAndroid as _;
+
+    let cant_open = |e: winit::error::EventLoopError| msg!("window-cant-open", why = e.to_string());
+    let seen = ACTIVITIES_DESTROYED.load(Ordering::SeqCst);
+    let mut builder = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event();
+    builder.with_android_app(app);
+    let mut event_loop = builder.build().map_err(cant_open)?;
+    // the loop keeps one handle on the window's state, so it can put the speaker back without a window
+    let state: Rc<RefCell<Option<Rc<RefCell<App>>>>> = Rc::default();
+    let keep = state.clone();
+    let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
+        let app = Rc::new(RefCell::new(App::new(cc, None)));
+        *keep.borrow_mut() = Some(app.clone());
+        Ok(Box::new(Shared(app)))
+    });
+    let options = eframe::NativeOptions { renderer: eframe::Renderer::Glow, ..native_options() };
+    let mut winit_app = eframe::create_native("sonostune", options, creator, &event_loop);
+    loop {
+        let ended = matches!(winit_app.pump_eframe_app(&mut event_loop, None), eframe::EframePumpStatus::Exit(_));
+        match after_turn(ended, seen, ACTIVITIES_DESTROYED.load(Ordering::SeqCst)) {
+            Turn::Carry => {}
+            Turn::Done => break,
+            Turn::PutBackAndStop => {
+                log::info!("the activity was destroyed: putting the speaker back and stopping");
+                if let Some(app) = state.borrow().as_ref() {
+                    app.borrow_mut().put_back();
+                }
+                break;
+            }
+        }
+    }
+    // no teardown of a window that is already gone; the process ends next
+    std::mem::forget(winit_app);
+    std::mem::forget(event_loop);
+    Ok(())
+}
+
+/// The window's state, shared with the Android loop (see `run_android`).
+#[cfg(target_os = "android")]
+struct Shared(std::rc::Rc<std::cell::RefCell<App>>);
+
+#[cfg(target_os = "android")]
+impl eframe::App for Shared {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        eframe::App::logic(&mut *self.0.borrow_mut(), ctx, frame)
+    }
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        eframe::App::ui(&mut *self.0.borrow_mut(), ui, frame)
+    }
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        eframe::App::on_exit(&mut *self.0.borrow_mut(), gl)
+    }
 }
 
 fn native_options() -> eframe::NativeOptions {
@@ -542,6 +634,21 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
 mod tests {
     use super::*;
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn a_destroyed_activity_puts_the_speaker_back_and_stops_the_loop() {
+        // nothing happened: carry on
+        assert_eq!(after_turn(false, 0, 0), Turn::Carry);
+        assert_eq!(after_turn(false, 3, 3), Turn::Carry);
+        // the activity was destroyed since this window started: put back, then stop
+        assert_eq!(after_turn(false, 0, 1), Turn::PutBackAndStop);
+        assert_eq!(after_turn(false, 2, 4), Turn::PutBackAndStop);
+        // an earlier window's destroy (already counted when this one started) is not this window's
+        assert_eq!(after_turn(false, 1, 1), Turn::Carry);
+        // a loop that ended on its own has put everything back through the window's own exit: nothing to repeat
+        assert_eq!(after_turn(true, 0, 0), Turn::Done);
+        assert_eq!(after_turn(true, 0, 1), Turn::Done);
+    }
 
     #[test]
     fn a_speaker_with_upnp_off_is_not_called_unreachable_or_missing() {

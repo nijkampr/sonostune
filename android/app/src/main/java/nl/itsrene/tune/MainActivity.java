@@ -28,6 +28,13 @@ public class MainActivity extends GameActivity {
     }
 
     @Override
+    protected void onDestroy() {
+        // before the system tells the Rust side: it keeps calling into a dead activity if it is not told (#102)
+        Bridge.windowGone();
+        super.onDestroy();
+    }
+
+    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         // now the notification can show: start again, which only refreshes it

@@ -21,6 +21,21 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = sonostune::ui::gui::run_android(app) {
         log::error!("{e}");
     }
+    // The window is over: closed, or the activity destroyed (the speaker is put back by now). winit makes one
+    // event loop per process, so a window that opens again needs a new process. End this one at once: no
+    // clean-up of a window that is gone. The notification's service lives in its own process (the manifest).
+    log::info!("the window is over, ending the window's process");
+    unsafe { _exit(0) }
+}
+
+extern "C" {
+    fn _exit(status: i32) -> !;
+}
+
+/// MainActivity.onDestroy calls this, so the Rust side knows to stop (winit does not pass the event on).
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowGone<'a>(_env: EnvUnowned<'a>, _class: JClass<'a>) {
+    sonostune::ui::gui::activity_destroyed();
 }
 
 // The two calls the foreground service makes (nl.itsrene.tune.Bridge). Each takes the speaker's address

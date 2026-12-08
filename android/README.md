@@ -35,10 +35,18 @@ Choices made for this spike:
   a layout for a phone screen ([#34]), the microphone, picking files.
   Expect a short search, then a screen headed "no speaker yet" with a message
   under it and a box for a room name or address, in a desktop-shaped window.
-- Not safe yet: swiping the app away skips the window's exit step (`on_exit`),
-  which is where the speaker is put back after a change. Automatic profiles on
+- Not safe yet: swiping the app away may kill the process before the window's exit step runs. When the system only closes the window, the speaker is put back first (see "When the window closes"). Automatic profiles on
   Android need [#80] and a service that outlives the window (the spike below) before they are switched on.
 
+## When the window closes ([#102])
+
+The system destroys the window's activity when you swipe the app away, or when it needs the memory. The window library (winit) is not told about that, so before this fix the Rust side kept running its loop and logged an error each turn ("Attempting to swap input buffers after GameActivity was destroyed").
+
+- `MainActivity.onDestroy` calls `Bridge.windowGone()` first. The window loop (`run_android` in `src/ui/gui/mod.rs`) is turned one step at a time, and after each step it checks that count. When the activity is gone it puts the speaker back (`put_back`, the same call as the window's exit step, which would stop on the missing window before it got there) and stops.
+- Then `android_main` ends the process. winit builds one event loop per process, so a window that opens again needs a new process. This is why the notification's service now runs in its own process (`android:process=":player"` in the manifest): swiping the app away still leaves the notification.
+- The emulator test (`scripts/android-e2e.sh`) turns on "Don't keep activities", presses Home, waits 20 seconds and fails if the error lines come back in numbers, then opens the app again and checks the window opens.
+
+[#102]: https://github.com/nijkampr/sonostune/issues/102
 [#34]: https://github.com/nijkampr/sonostune/issues/34
 [#35]: https://github.com/nijkampr/sonostune/issues/35
 [#80]: https://github.com/nijkampr/sonostune/issues/80

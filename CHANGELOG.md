@@ -21,6 +21,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Behind the scenes
 
+- **The Android test build stops when its window closes.** Before, the program kept running in a loop and logging errors after the system closed the window, which wastes battery. Now it puts the speaker back, ends, and the window opens fresh next time. The notification's service now runs in its own process so it stays. The emulator test checks for the loop. Nothing changes on the computer.
 - **Every word in the window can now be translated.** Buttons, hints, headings, the chart labels and the month names all come from the language file, as whole sentences with named values and real plurals. The window also no longer reads words to know that the UPnP switch is off or that the queue changed: it asks the kind of error. Only English exists so far, and nothing you read changes except the wording slips under Fixed.
 - **Messages can now be translated.** The "put the speaker back" messages live in one language file built into the program, chosen at start with `SONOSTUNE_LANGUAGE`, and the window no longer reads the words to know a speaker is not back. Only English exists so far, and nothing you read changes.
 - **The Android test build opens again.** The emulator test found that the test build closed the moment it started, because its window had the wrong theme. Nothing changes on the computer.
