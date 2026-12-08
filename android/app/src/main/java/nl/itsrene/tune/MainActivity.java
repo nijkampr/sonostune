@@ -144,6 +144,8 @@ public class MainActivity extends GameActivity {
                 .setMessage(R.string.notifications_reason)
                 .setPositiveButton(R.string.notifications_allow, (dialog, which) -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1))
                 .setNegativeButton(R.string.notifications_no, (dialog, which) -> Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show())
+                // Back or a tap outside the box is a Not now as well, and says the same
+                .setOnCancelListener(dialog -> Toast.makeText(this, R.string.notifications_declined, Toast.LENGTH_LONG).show())
                 .show();
     }
 

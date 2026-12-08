@@ -177,7 +177,8 @@ pub fn keys(sp: &dyn Speaker, store: &dyn Store, presses: i64, limit: Option<i64
 /// playing refuses the keys, so a press never moves the volume of a speaker that was stopped elsewhere.
 pub fn require_playing(sp: &dyn Speaker) -> R<()> {
     match sp.now_playing() {
-        Ok(n) if n.state == crate::domain::Play::Playing => Ok(()),
+        // starting (buffering a play) counts: the speaker is about to play, and a key then must not be refused
+        Ok(n) if matches!(n.state, crate::domain::Play::Playing | crate::domain::Play::Busy) => Ok(()),
         Ok(_) => Err(msg!("keys-not-playing").into()),
         Err(e) => Err(e),
     }
@@ -980,7 +981,7 @@ mod tests {
     fn keys_outside_the_window_need_a_speaker_that_plays_right_now() {
         use crate::domain::{NowPlaying, Play};
         let sp = FakeSpeaker::new();
-        for (state, ok) in [(Play::Playing, true), (Play::Paused, false), (Play::Stopped, false), (Play::Busy, false)] {
+        for (state, ok) in [(Play::Playing, true), (Play::Busy, true), (Play::Paused, false), (Play::Stopped, false)] {
             sp.set_now(NowPlaying { state, ..NowPlaying::default() });
             let said = require_playing(&sp);
             assert_eq!(said.is_ok(), ok, "{state:?}");

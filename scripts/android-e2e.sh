@@ -312,8 +312,15 @@ echo "PASSED: a clock rule switched the fake speaker with the app closed and put
 adb shell pm revoke "$PKG" android.permission.POST_NOTIFICATIONS > /dev/null 2>&1
 sleep 3
 adb shell am start-foreground-service -n "$PKG/nl.itsrene.tune.PlayerService" -a nl.itsrene.tune.REFRESH --es address "$ADDRESS" --es unit "$UNIT" > /dev/null 2>&1
-sleep 10
+# the player ends itself after its first read when there is no permission to show it (PlayerService.afterAnswer)
+sleep 1
 adb shell dumpsys notification --noredact > "$OUT/notifications-without-permission.txt" 2>&1
+sleep 10
+if adb shell dumpsys activity services "$PKG" | grep -q 'PlayerService'; then
+  echo "without the notification permission: the player is still running"
+else
+  echo "without the notification permission: the player ended by itself"
+fi
 if grep -q 'MediaStyle' "$OUT/notifications-without-permission.txt"; then
   echo "without the notification permission: the media notification IS listed"
 else

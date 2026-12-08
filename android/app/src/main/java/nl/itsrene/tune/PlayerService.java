@@ -77,6 +77,8 @@ public class PlayerService extends Service {
     private volatile boolean remote;
     /** When the person last used a notification button or opened the app (elapsedRealtime), or -1. A Play key from elsewhere needs it to be recent. */
     private volatile long lastUse = -1;
+    /** The speaker was given by the app or a notification button in this run (not only by a media key's intent): a Play may start it. */
+    private volatile boolean speakerFromApp;
     /** Has the receiver been named while the session was playing? Android only remembers it from the session that is playing. */
     private boolean receiverAnnounced;
     /** Net presses of the volume keys not sent yet (up positive). The worker sends them as one change. */
@@ -119,7 +121,7 @@ public class PlayerService extends Service {
                 // Only the system's own player counts as use: a car that sends Play at every connect must not renew its own leave.
                 long now = SystemClock.elapsedRealtime();
                 boolean ui = fromSystemUi();
-                if (PlayerRules.playKeyAllowed(ui, lastUse, now)) {
+                if (PlayerRules.playKeyAllowed(ui, speakerFromApp, lastUse, now)) {
                     if (ui) {
                         lastUse = now;
                     }
@@ -184,17 +186,38 @@ public class PlayerService extends Service {
         String given = intent == null ? null : intent.getStringExtra(EXTRA_ADDRESS);
         // only an address on the home network is used
         String valid = LocalAddress.clean(given);
-        if (valid != null) {
-            address = valid;
-        }
-        // the window names the unit for the address: a speaker that answers there as another unit later is refused (Rust)
         String unit = intent == null ? null : intent.getStringExtra(EXTRA_UNIT);
-        if (valid != null && unit != null && !unit.trim().isEmpty()) {
-            final String named = valid;
-            post(() -> Bridge.expect(named, unit.trim()));
-        }
-        if (unit != null && !unit.trim().isEmpty()) {
-            this.unit = unit.trim();
+        // A media key's intent carries the speaker it was made for, which can be an old one (the person picked another since,
+        // and the receiver was not rebuilt yet): it is believed only when the service has no speaker at all, and then only to read.
+        boolean mediaKey = Intent.ACTION_MEDIA_BUTTON.equals(action);
+        if (PlayerRules.takesSpeakerFromIntent(mediaKey, !address.isEmpty())) {
+            boolean changed = false;
+            if (valid != null && !valid.equals(address)) {
+                address = valid;
+                changed = true;
+            }
+            // the window names the unit for the address: a speaker that answers there as another unit later is refused (Rust)
+            if (unit != null && !unit.trim().isEmpty()) {
+                if (valid != null) {
+                    final String named = valid;
+                    final String unitId = unit.trim();
+                    post(() -> Bridge.expect(named, unitId));
+                }
+                if (!unit.trim().equals(this.unit)) {
+                    this.unit = unit.trim();
+                    changed = true;
+                }
+            }
+            if (valid != null && !mediaKey) {
+                speakerFromApp = true;
+            }
+            if (changed) {
+                // the receiver the system keeps must name the speaker now chosen, not the one before
+                synchronized (lock) {
+                    session.setMediaButtonReceiver(mediaButtonIntent());
+                    receiverAnnounced = false;
+                }
+            }
         }
         lastStartId = startId;
         // Hide player. The service is in the foreground already when its own button is pressed, so there is no
@@ -231,6 +254,8 @@ public class PlayerService extends Service {
             if (key != null) {
                 session.getController().dispatchMediaButtonEvent(key);
             }
+            // read the speaker, so the notification shows it (not "Asking the speaker..." for good) and the idle limit runs
+            request(null);
             return START_NOT_STICKY;
         }
         request(action);
@@ -313,6 +338,12 @@ public class PlayerService extends Service {
 
     private void sendPresses() {
         int net = presses.getAndSet(0);
+        synchronized (lock) {
+            // after Hide player (or the end of the service) no key moves the speaker
+            if (stopping || destroyed) {
+                return;
+            }
+        }
         if (net == 0 || address.isEmpty()) {
             return;
         }
@@ -388,6 +419,14 @@ public class PlayerService extends Service {
 
     /** The speaker answered (or not): go away if it has been quiet too long, else ask again after a while. */
     private void afterAnswer() {
+        // Without the notification permission nothing is shown and the session takes no keys, so there is nothing to keep up to date.
+        // Android would let a foreground service run with its notification hidden, but that is a speaker asked every few seconds for
+        // nobody. The service ends; the app starts it again when it is opened, or when the permission is given.
+        if (!mayNotify()) {
+            Log.i(TAG, "no permission to show the notification, so the player ends");
+            stopSelf();
+            return;
+        }
         boolean idle;
         long delay;
         synchronized (lock) {

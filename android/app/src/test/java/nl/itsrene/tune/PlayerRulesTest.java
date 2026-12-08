@@ -48,20 +48,36 @@ public class PlayerRulesTest {
 
     @Test
     public void theNotificationsOwnButtonsAlwaysPlay() {
-        assertTrue(PlayerRules.playKeyAllowed(true, -1, 0));
-        assertTrue(PlayerRules.playKeyAllowed(true, 0, 100 * MINUTE));
+        assertTrue(PlayerRules.playKeyAllowed(true, true, -1, 0));
+        assertTrue(PlayerRules.playKeyAllowed(true, true, 0, 100 * MINUTE));
     }
 
     @Test
     public void aPlayKeyFromAnywhereElseNeedsRecentUse() {
         long now = 100 * MINUTE;
-        assertFalse("a Bluetooth connect with nobody having touched anything", PlayerRules.playKeyAllowed(false, -1, now));
-        assertTrue("a button pressed a minute ago", PlayerRules.playKeyAllowed(false, now - MINUTE, now));
-        assertTrue("right at the limit", PlayerRules.playKeyAllowed(false, now - PlayerRules.RECENT_USE_MS, now));
-        assertFalse("just past it", PlayerRules.playKeyAllowed(false, now - PlayerRules.RECENT_USE_MS - 1, now));
-        assertFalse("long ago", PlayerRules.playKeyAllowed(false, 0, now));
-        assertFalse("a clock that went backwards is no use", PlayerRules.playKeyAllowed(false, now + 1, now));
+        assertFalse("a Bluetooth connect with nobody having touched anything", PlayerRules.playKeyAllowed(false, true, -1, now));
+        assertTrue("a button pressed a minute ago", PlayerRules.playKeyAllowed(false, true, now - MINUTE, now));
+        assertTrue("right at the limit", PlayerRules.playKeyAllowed(false, true, now - PlayerRules.RECENT_USE_MS, now));
+        assertFalse("just past it", PlayerRules.playKeyAllowed(false, true, now - PlayerRules.RECENT_USE_MS - 1, now));
+        assertFalse("long ago", PlayerRules.playKeyAllowed(false, true, 0, now));
+        assertFalse("a clock that went backwards is no use", PlayerRules.playKeyAllowed(false, true, now + 1, now));
         assertEquals(5 * MINUTE, PlayerRules.RECENT_USE_MS);
+    }
+
+    @Test
+    public void aSpeakerOnlyAMediaKeyNamedCanBeReadButNeverStarted() {
+        long now = 100 * MINUTE;
+        assertFalse("even the system's own player, and a button a second ago", PlayerRules.playKeyAllowed(true, false, now - 1_000, now));
+        assertFalse(PlayerRules.playKeyAllowed(false, false, now - 1_000, now));
+        assertTrue("the same press once the app or a button named the speaker", PlayerRules.playKeyAllowed(false, true, now - 1_000, now));
+    }
+
+    @Test
+    public void aMediaKeysSpeakerIsBelievedOnlyWhenTheServiceHasNone() {
+        assertTrue("a button or the app always names the speaker", PlayerRules.takesSpeakerFromIntent(false, true));
+        assertTrue(PlayerRules.takesSpeakerFromIntent(false, false));
+        assertFalse("the person picked another speaker since: the old receiver must not bring it back", PlayerRules.takesSpeakerFromIntent(true, true));
+        assertTrue("a fresh process knows nothing else", PlayerRules.takesSpeakerFromIntent(true, false));
     }
 
     @Test

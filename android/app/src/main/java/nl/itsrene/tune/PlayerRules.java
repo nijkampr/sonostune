@@ -39,13 +39,27 @@ final class PlayerRules {
      * Should a Play key resume the speaker? The notification's and the lock screen's own buttons always do
      * ({@code fromSystemUi}). Any other source (a headset button, a car, a Bluetooth connect that sends Play by itself) only
      * when the person used a notification button or opened the app within {@link #RECENT_USE_MS}
-     * ({@code lastUseMs} is when, on the same clock as {@code nowMs}; negative means never).
+     * ({@code lastUseMs} is when, on the same clock as {@code nowMs}; negative means never). Never when the speaker was
+     * not given by the app or a notification button ({@code speakerFromApp} false).
      */
-    static boolean playKeyAllowed(boolean fromSystemUi, long lastUseMs, long nowMs) {
+    static boolean playKeyAllowed(boolean fromSystemUi, boolean speakerFromApp, long lastUseMs, long nowMs) {
+        // A speaker that only a media key told the service about (a process that was ended and started again by a headset)
+        // is not one the person picked in this run: it can be read, never started.
+        if (!speakerFromApp) {
+            return false;
+        }
         if (fromSystemUi) {
             return true;
         }
         return lastUseMs >= 0 && nowMs - lastUseMs >= 0 && nowMs - lastUseMs <= RECENT_USE_MS;
+    }
+
+    /**
+     * Does an intent give the service its speaker? A media key's intent carries the speaker it was made for, which can be an old
+     * one (the person picked another since): it is believed only when the service has no speaker at all.
+     */
+    static boolean takesSpeakerFromIntent(boolean mediaButton, boolean haveSpeaker) {
+        return !(mediaButton && haveSpeaker);
     }
 
     /**
