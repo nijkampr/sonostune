@@ -159,6 +159,7 @@ mod tests {
             change: Change::trueplay(),
             software: String::new(),
             room: String::new(),
+            seat: String::new(),
             file: None,
         }
     }
