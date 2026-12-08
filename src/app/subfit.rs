@@ -188,8 +188,10 @@ impl Outcome {
     }
 }
 
-/// Set the sub to the level the person picked, and read it back. Only ever called for a pick.
-pub fn pick(sp: &dyn Speaker, level: i64) -> R<String> {
+/// Set the sub to the level the person picked, and read it back. Only ever called for a pick. The sub as it was is kept
+/// as the room's undo step first, so `undo` brings it back, like any other change of the sound.
+pub fn pick(sp: &dyn Speaker, store: &dyn Store, level: i64) -> R<String> {
+    super::control::keep_undo(store, &sp.player().uuid, sp.read().ok().map(|st| st.sound()).as_ref());
     let command = format!("sonostune sub {level}");
     let failed = |why: String| msg!("subfit-set-failed", level = shown(level), command = command.as_str(), why = why);
     sp.write(Setting::Sub, Value::Level(level)).map_err(|e| failed(e.to_string()))?;
@@ -408,12 +410,30 @@ mod tests {
     #[test]
     fn a_pick_is_the_only_thing_that_writes_the_sub_and_it_is_read_back() {
         let sp = bar();
-        assert_eq!(pick(&sp, 5).unwrap(), "The sub is now at +5.");
+        let store = MemStore::default();
+        assert_eq!(pick(&sp, &store, 5).unwrap(), "The sub is now at +5.");
         assert_eq!(sp.state().sub, 5);
         sp.fail_writes_of(Setting::Sub);
-        let e = pick(&sp, 1).unwrap_err().to_string();
+        let e = pick(&sp, &store, 1).unwrap_err().to_string();
         assert!(e.contains("Could not set the sub to +1") && e.contains("sonostune sub 1"), "{e}");
         assert_eq!(sp.state().sub, 5);
+    }
+
+    #[test]
+    fn a_pick_keeps_the_sub_as_it_was_for_undo() {
+        let (sp, store) = (bar(), MemStore::default());
+        pick(&sp, &store, 5).unwrap();
+        assert_eq!(sp.state().sub, 5);
+        let undo = store.load_undo(&sp.player().uuid).unwrap().expect("a step to undo to");
+        assert!(undo.contains(&(Setting::Sub, Value::Level(3))), "{undo:?}");
+        // the undo puts it back
+        crate::app::control::undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().sub, 3);
+        // a speaker that can't be read leaves no older step behind: it would undo an earlier change
+        pick(&sp, &store, 5).unwrap();
+        sp.fail_reads(true);
+        let _ = pick(&sp, &store, 1);
+        assert!(store.load_undo(&sp.player().uuid).unwrap().is_none());
     }
 
     /// Curves made up so the maths decides: the sub at +3 booms below 90 Hz, +1 takes it down 4 dB.
@@ -501,9 +521,9 @@ mod tests {
                 Ok(c)
             })
             .unwrap();
-            let set = pick(&sp, 5).unwrap();
+            let set = pick(&sp, &MemStore::default(), 5).unwrap();
             sp.fail_writes_of(Setting::Sub);
-            let failed = pick(&sp, 1).unwrap_err().to_string();
+            let failed = pick(&sp, &MemStore::default(), 1).unwrap_err().to_string();
             let all = [refused, range, edge, intro("Room", 3, &[1, 5], 60.0, 20), out.text(), wobbly.text(), same.text(), quiet.text(), set, failed];
             for text in all.iter().filter(|t| !t.is_empty()) {
                 assert!(marked(text), "{text}");

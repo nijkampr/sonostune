@@ -33,6 +33,8 @@ pub enum Refused {
     BadTarget { room: String },
     /// A fade in on music that already plays at the target volume or louder.
     InPlaying { room: String, was: i64, to: i64 },
+    /// A fade in that may only run on music that plays (`Opts::only_if_playing`), and nothing does.
+    NotPlaying { room: String },
 }
 
 impl std::fmt::Display for Refused {
@@ -43,6 +45,7 @@ impl std::fmt::Display for Refused {
                 let (was, to): (i64, i64) = (*was, *to);
                 msg!("fade-in-playing", room = room.as_str(), was = was, to = to)
             }
+            Refused::NotPlaying { room } => msg!("fade-not-playing", room = room.as_str()),
         })
     }
 }
@@ -56,6 +59,9 @@ pub struct Opts {
     pub length: Duration,
     /// How loud a fade in gets to. None: the volume the room has now. Not used by a fade out.
     pub to: Option<i64>,
+    /// A fade in goes ahead only when music plays; with nothing playing it is refused and nothing is changed, instead of
+    /// starting the music. For an alarm that was stopped meanwhile: it must stay stopped. Not used by a fade out.
+    pub only_if_playing: bool,
 }
 
 /// How a fade ended.
@@ -162,6 +168,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         // a fade out on music that is not playing has nothing to ramp, pause or put back
         Way::Out if !music => return Err(msg!("fade-nothing-playing", room = room.as_str()).into()),
         Way::Out => (was, 0, true),
+        Way::In if o.only_if_playing && !music => return Err(Box::new(Refused::NotPlaying { room: room.clone() })),
         Way::In => {
             let to = crate::domain::ceiling::capped(o.to.unwrap_or(real), cap);
             if !(1..=100).contains(&to) {
@@ -189,13 +196,10 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     // Written before the first change, taken away once the volume is back. If this process is killed in
     // between, the next start puts back what it finds still ours.
     let note = Note { room: uuid.clone(), name: room.clone(), since: recover::unix_now(), job: Job::Fade(Fade { before: was, low, high, started: start_music, restore }) };
-    let kept = match store.save_note(&note) {
-        Ok(()) => true,
-        Err(e) => {
-            log(&recover::no_note(&e.to_string()));
-            false
-        }
-    };
+    // without the note a kill could leave the volume changed, so nothing is changed
+    if let Err(e) = store.save_note(&note) {
+        return Err(recover::refuse_no_note(&e.to_string()).into());
+    }
 
     let mut started = false;
     // what the speaker said the volume was after our last write (it may clamp), and the write that may be in flight
@@ -305,7 +309,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         }
     }
     // the note goes once the volume is where it should be; otherwise it stays, and the next start tries again
-    if settled && kept && !music_left {
+    if settled && !music_left {
         if let Err(e) = store.clear_note(&uuid) {
             log(&msg!("fade-log-note-stays", why = e.to_string()));
         }
@@ -387,7 +391,7 @@ mod tests {
     }
 
     fn opts(way: Way, m: u64, to: Option<i64>) -> Opts {
-        Opts { way, length: mins(m), to }
+        Opts { way, length: mins(m), to, only_if_playing: false }
     }
 
     fn room(volume: i64, playing: bool) -> (FakeSpeaker, MemStore) {
@@ -423,6 +427,36 @@ mod tests {
         assert!(seen.get(), "the note was there while it ran");
         assert_eq!(store.note_count(), 0, "and is gone at the end");
         assert_eq!(sp.actions(), ["play"], "the music starts once the volume is low");
+    }
+
+    #[test]
+    fn without_a_note_a_fade_does_not_start_either_way() {
+        for way in [Way::In, Way::Out] {
+            let (sp, store) = room(30, way == Way::Out);
+            store.fail_note_saves.store(true, Ordering::SeqCst);
+            let e = fade(&sp, &store, &opts(way, 5, None), &script(&on), &mut |_| {}).unwrap_err().to_string();
+            assert!(e.contains("nothing was changed") && e.contains("try again"), "{e}");
+            assert!(sp.volumes_written().is_empty() && sp.actions().is_empty(), "{way:?}");
+            assert_eq!(sp.state().volume, 30);
+        }
+    }
+
+    #[test]
+    fn a_fade_in_that_may_only_run_on_music_does_not_start_it() {
+        let (sp, store) = room(20, false);
+        let o = Opts { only_if_playing: true, ..opts(Way::In, 5, Some(20)) };
+        let e = fade(&sp, &store, &o, &script(&on), &mut |_| {}).unwrap_err();
+        assert_eq!(e.downcast_ref::<Refused>(), Some(&Refused::NotPlaying { room: "Fake Room".into() }));
+        assert!(e.to_string().contains("did not start"), "{e}");
+        assert!(sp.volumes_written().is_empty() && sp.actions().is_empty());
+        assert_eq!((sp.state().volume, store.note_count()), (20, 0));
+        // on music that plays it climbs as usual, and the way without the option still starts the music
+        let (sp, store) = room(20, true);
+        sp.edit(|s| s.volume = 5);
+        assert_eq!(fade(&sp, &store, &o, &script(&on), &mut |_| {}).unwrap().ended, Ended::Finished);
+        let (sp, store) = room(20, false);
+        assert_eq!(run(&sp, &store, opts(Way::In, 5, None), &on).ended, Ended::Finished);
+        assert_eq!(sp.actions(), ["play"]);
     }
 
     #[test]

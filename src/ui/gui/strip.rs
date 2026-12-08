@@ -464,7 +464,7 @@ impl Strip {
         let (sp, ctx, flag) = (self.sp.clone(), ctx.clone(), stop.clone());
         let thread = thread::spawn(move || {
             let store = super::store();
-            let o = fade::Opts { way, length, to: None };
+            let o = fade::Opts { way, length, to: None, only_if_playing: false };
             let said = tx.clone();
             let res = fade::fade(&*sp, &*store, &o, &fade::Waiting(&flag), &mut |m| {
                 let _ = said.send(FadeNote::Said(m.to_string()));
@@ -474,7 +474,8 @@ impl Strip {
                 // the window has no --to: it says its own thing, chosen by the kind of refusal
                 Some(fade::Refused::InPlaying { room, .. }) => msg!("window-fade-in-playing", room = room.as_str()),
                 Some(fade::Refused::BadTarget { room }) => msg!("window-fade-bad-target", room = room.as_str()),
-                None => e.to_string(),
+                // the window never asks for `only_if_playing`, so its own words are the ones of the refusal
+                Some(fade::Refused::NotPlaying { .. }) | None => e.to_string(),
             })
             .and_then(|d| if d.trouble { Err(d.said) } else { Ok(d.said) });
             let _ = tx.send(FadeNote::Ended(res));

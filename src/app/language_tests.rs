@@ -497,7 +497,7 @@ fn a_fade_says_what_it_did_in_the_language() {
         }
     }
     in_language("xx", || {
-        let o = |way| Opts { way, length: Duration::from_secs(300), to: None };
+        let o = |way| Opts { way, length: Duration::from_secs(300), to: None, only_if_playing: false };
         for (way, carry_on) in [(Way::In, true), (Way::Out, true), (Way::Out, false)] {
             let (sp, store) = (FakeSpeaker::new(), MemStore::default());
             if way == Way::In {

@@ -281,7 +281,7 @@ pub fn step(sp: &dyn Speaker, ac: &dyn AlarmClock, store: &dyn Store, watch: &mu
     watch.looking = 0;
     // tried once: a climb that could not start (another sonostune holds the room, say) is not tried at every look
     watch.mark_done(&mine.id, day);
-    let o = Opts { way: Way::In, length: mine.length, to: Some(i64::from(mine.to)) };
+    let o = Opts { way: Way::In, length: mine.length, to: Some(i64::from(mine.to)), only_if_playing: true };
     match fade::fade(sp, store, &o, pace, log) {
         Ok(done) => {
             log(&done.said);
@@ -413,6 +413,23 @@ mod tests {
         set_state(sp, Play::Playing);
         let done = look(sp, store, &mut watch, hook, &mut lines);
         (done, lines)
+    }
+
+    #[test]
+    fn an_alarm_that_stopped_between_the_look_and_the_climb_is_not_started_again() {
+        let (sp, store) = room();
+        let mut watch = Watch::default();
+        let mut lines = Vec::new();
+        assert!(look(&sp, &store, &mut watch, &on, &mut lines).is_none());
+        set_state(&sp, Play::Playing);
+        // the look sees the alarm play; by the time the climb reads the room again, someone has stopped it
+        sp.script_play(&[Play::Playing, Play::Stopped]);
+        let done = look(&sp, &store, &mut watch, &on, &mut lines);
+        assert!(done.is_none(), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("Nothing is playing")), "{lines:?}");
+        assert!(sp.actions().is_empty(), "no play: {:?}", sp.actions());
+        assert!(sp.volumes_written().is_empty(), "the volume was left alone");
+        assert_eq!((sp.state().volume, store.note_count()), (START, 0));
     }
 
     #[test]

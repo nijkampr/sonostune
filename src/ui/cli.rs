@@ -2365,7 +2365,7 @@ fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<i64>, store
     let length = plan::parse(time)?;
     let sp = speaker(room)?;
     let stop = fade_stop_flag(&sp)?;
-    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to };
+    let o = Opts { way: if way == FadeWay::In { Way::In } else { Way::Out }, length, to, only_if_playing: false };
     let done = fade(&sp, store, &o, &Waiting(&stop), &mut |m| if json { say_err(m) } else { println!("{m}") })?;
     if done.trouble {
         return Err(done.said.into());
@@ -2997,7 +2997,7 @@ fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, se
         return Ok(());
     }
     if go {
-        println!("{}", subfit::pick(&sp, level)?);
+        println!("{}", subfit::pick(&sp, store, level)?);
     } else {
         println!("{}", msg!("subfit-left", now = now.as_str()));
         println!("{}", msg!("subfit-hint", level = Setting::Sub.shown(crate::domain::Value::Level(level)), command = format!("sonostune sub {level}")));

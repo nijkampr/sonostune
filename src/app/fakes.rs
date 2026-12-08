@@ -71,6 +71,8 @@ pub struct FakeSpeaker {
     reads_fail_after_break: AtomicBool,
     /// The next answers of `coordinator_of`, one for each call, before it answers from the real layout again.
     scripted: Mutex<std::collections::VecDeque<String>>,
+    /// The next states `now_playing` answers with, one for each call, before it answers from `set_now` again.
+    scripted_play: Mutex<std::collections::VecDeque<Play>>,
     /// Volume and Trueplay at the moment of each join, to see what was put back before the group.
     joined_at: Mutex<Vec<(i64, Trueplay)>>,
     fail_coordinator: AtomicBool,
@@ -269,6 +271,7 @@ impl FakeSpeaker {
             break_volume: Mutex::new(None),
             reads_fail_after_break: AtomicBool::new(false),
             scripted: Mutex::new(std::collections::VecDeque::new()),
+            scripted_play: Mutex::new(std::collections::VecDeque::new()),
             joined_at: Mutex::new(Vec::new()),
             fail_coordinator: AtomicBool::new(false),
             layout: Mutex::new(None),
@@ -711,6 +714,10 @@ impl FakeSpeaker {
         self.refuse_queue.store(on, Ordering::SeqCst)
     }
     /// Change what the speaker says is playing.
+    /// The states the next calls of `now_playing` say, one each: the music stopping between two looks.
+    pub fn script_play(&self, states: &[Play]) {
+        *self.scripted_play.lock().unwrap() = states.iter().copied().collect();
+    }
     pub fn set_now(&self, now: NowPlaying) {
         *self.now.lock().unwrap() = now;
     }
@@ -950,7 +957,11 @@ impl Speaker for FakeSpeaker {
         if self.fail_reads.load(Ordering::SeqCst) {
             return Err("GetPositionInfo failed (HTTP 500)".into());
         }
-        Ok(self.now.lock().unwrap().clone())
+        let mut now = self.now.lock().unwrap();
+        if let Some(state) = self.scripted_play.lock().unwrap().pop_front() {
+            now.state = state;
+        }
+        Ok(now.clone())
     }
     fn pause(&self) -> R<()> {
         self.press("pause".into())?;

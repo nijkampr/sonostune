@@ -16,6 +16,12 @@ recover-stuck = xx: The speaker is not back yet.
 # { $why } is the reason from the computer, for example "disk full".
 recover-no-note = xx: Couldn't keep a note of what the speaker had ({ $why }), so if sonostune is closed halfway it can't put things back by itself. It still puts them back when it finishes.
 
+# { $room } is a room name. { $age } is how long ago, for example "7 hours".
+recover-fade-old = xx: A fade on { $room } was cut short { $age } ago. That is too long ago to know what is yours now, so the music and the volume were left as they are. Check them in the Sonos app.
+
+# { $why } is the reason from the computer, for example "disk full".
+recover-refuse-no-note = xx: We couldn't save the note that lets sonostune put your speaker back after a crash ({ $why }). So we didn't start, and nothing was changed. Check that the settings folder can be written to, then try again.
+
 # { $file } is the path of the note file. { $command } is a command to type, for example sonostune recover --forget --room "Den". Keep it exactly as it is.
 recover-way-out-file = xx: To skip the put-back, delete { $file }. That works even when the speaker is off. Or run: { $command }. Either one leaves the speaker as it is now.
 # { $command } is a command to type. Keep it exactly as it is.
@@ -1244,6 +1250,10 @@ move-itself = xx: The music is in { $room } already. Pick another room, for exam
 # { $wanted } is the room name that was typed.
 move-no-other-room = xx: There's no room called '{ $wanted }' here, and no other room to move the music to. Check that the other speakers are on and on the same Wi-Fi.
 move-cant-check = xx: Couldn't check how { $room } is set up, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
+# { $room } is a room that something else is changing right now, for example a measurement or a fade.
+move-room-busy = xx: { $room } is busy with something else right now, so the music was not moved. Wait until it is finished, then try again.
+# { $room } is a room. { $why } is the reason from the computer, for example "disk full".
+move-room-cant-lock = xx: We couldn't claim { $room } for the move ({ $why }), so the music was not moved. Check that the settings folder can be used, then try again.
 move-target-cant-check = xx: Couldn't check { $other }, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
 # { $lead } is the room that leads the group. { $command } is a command to type: keep it exactly as it is.
 move-follows = xx: { $room } plays together with { $lead }, so the music is { $lead }'s. Nothing was moved. Move it from there instead. Run: { $command }
@@ -3491,6 +3501,12 @@ backup-stopped = xx: You stopped the restore.
 backup-blocked = xx: A measurement started, so the restore stopped. What was written is put back.
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = xx: Automatic profiles have changed the sound of { $room } and have not put it back yet. Turn automatic profiles off, wait until the sound is back, then put the backup back.
+# { $room } is a room that something else is changing right now, for example a measurement or a fade.
+backup-room-busy = xx: { $room } is busy with something else right now, so nothing was put back. Wait until it is finished, then put the backup back.
+# { $room } is a room. { $why } is the reason from the computer, for example "disk full".
+backup-room-cant-lock = xx: We couldn't claim { $room } for the restore ({ $why }), so nothing was put back. Check that the settings folder can be used, then try again.
+# { $room } is a room that something changed and did not put back. { $command } is a command to type. Keep it exactly as it is.
+backup-note-pending = xx: Something that was cut short has left { $room } changed. Put the room back first, then put the backup back. To put the room back, type: { $command }
 # { $command } is a command to type. Keep it exactly as it is.
 backup-join-skipped = xx: { $room } was not joined to { $lead } because { $lead }'s group is playing, or the speakers could not say whether it is. Join it yourself with: { $command }
 
@@ -3640,6 +3656,8 @@ fade-busy = xx: Another sonostune is already working with { $room }. Wait until 
 fade-already-quiet = xx: The volume on { $room } is 0, so there is nothing to fade out. Turn the volume up, then try again.
 # { $room } is a room name. Said when a fade out is asked for and no music plays.
 fade-nothing-playing = xx: Nothing is playing on { $room }, so there is nothing to fade out. Start the music, then try again.
+# { $room } is a room name. Said when a fade in may only run on music that plays, and no music plays.
+fade-not-playing = xx: Nothing is playing on { $room }, so the fade did not start. The volume was not changed.
 fade-bad-target = xx: The volume to fade up to must be between 1 and 100. When the volume on { $room } is 0, say how loud it should get, for example with --to 25.
 # { $room } is a room name. { $was } and { $to } are volumes (numbers).
 fade-in-playing = xx: Music is already playing on { $room } at volume { $was }, which is not quieter than { $to }. A fade in is for starting quietly. Pause the music first, or give a louder volume with --to.

@@ -237,8 +237,10 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
         since: recover::unix_now(),
         job: Job::Announce(Box::new(Announce { volumes: raised.clone(), ours: ours.clone(), back: back_of(&before.media, &now.source.word(), before.track, before.position), playing: before.playing })),
     };
+    // without the note a kill could leave the speaker changed, so nothing is changed
     if let Err(e) = store.save_note(&note) {
-        r.notes.push(recover::no_note(&e.to_string()));
+        r.failed.push(recover::refuse_no_note(&e.to_string()));
+        return r;
     }
     // whatever happens inside, including a bug that panics, we get here and put the speaker back
     // what each raised room really reads at once we set it: a volume limit can keep it lower than asked
@@ -674,6 +676,18 @@ mod tests {
         let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(60), &stop));
         let _ = std::fs::remove_file(&song);
         assert!(r.failed[0].contains("Couldn't share the sound") && r.failed[0].contains("try again"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.queue_log().is_empty());
+        assert_eq!((sp.state().volume, store.note_count()), (20, 0));
+    }
+
+    #[test]
+    fn without_a_note_the_announcement_does_not_start() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        let song = song("nonote.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(60), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("nothing was changed") && r.failed[0].contains("try again"), "{}", r.failed[0]);
         assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.queue_log().is_empty());
         assert_eq!((sp.state().volume, store.note_count()), (20, 0));
     }

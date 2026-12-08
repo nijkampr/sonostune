@@ -225,13 +225,10 @@ pub fn measure(
             group: layout.clone(),
         })),
     };
-    let kept = match notes.save_note(&note) {
-        Ok(()) => true,
-        Err(e) => {
-            log(&recover::no_note(&e.to_string()));
-            false
-        }
-    };
+    // without the note a kill could leave the speaker changed, so nothing is changed
+    if let Err(e) = notes.save_note(&note) {
+        return Err(recover::refuse_no_note(&e.to_string()).into());
+    }
     // Out of the group first, so the noise plays in this room only. Whatever goes wrong from here on,
     // the group is put back after everything else, so the volume and Trueplay go back on the right player.
     if let Some(l) = &layout {
@@ -252,7 +249,7 @@ pub fn measure(
     }
     let prev = sp.media().ok();
     // the source is read after the room left its group, so it joins the note only now
-    if let (true, Job::Measure(m)) = (kept, &mut note.job) {
+    if let Job::Measure(m) = &mut note.job {
         m.media = prev.clone();
         let _ = notes.save_note(&note);
     }
@@ -1672,14 +1669,14 @@ mod tests {
     }
 
     #[test]
-    fn without_a_place_for_notes_the_run_goes_on_and_says_so() {
+    fn without_a_place_for_notes_the_run_does_not_start() {
         let (sp, store) = (tuned_off(60), MemStore::default());
         store.fail_note_saves.store(true, Ordering::SeqCst);
-        let mut lines = Vec::new();
         let mut m = mic;
-        measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |l| lines.push(l.to_string())).unwrap();
-        assert!(lines.iter().any(|l| l.starts_with("Couldn't keep a note of what the speaker had")), "{lines:?}");
-        assert_eq!((sp.state().volume, sp.state().trueplay), (60, Trueplay::Off));
+        let e = measure(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("nothing was changed") && e.contains("try again"), "{e}");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "no noise, no change");
+        assert_eq!((sp.state().volume, sp.state().trueplay, store.note_count()), (60, Trueplay::Off, 0));
     }
 
     #[test]
