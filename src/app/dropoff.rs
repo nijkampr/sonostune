@@ -70,7 +70,12 @@ pub fn watch(survey: &dyn Survey, clock: &dyn Clock, every: Duration, wait: &mut
             break;
         }
     }
-    Ok(tracker.finish(clock.now().as_secs(), every.as_secs()))
+    // the last wait may have been a sleep too: a Ctrl-C after waking must still mark the gap that was open
+    let ended = clock.now();
+    if ended.saturating_sub(last) > asleep_after(every) {
+        tracker.paused(last.as_secs(), ended.as_secs(), every.as_secs());
+    }
+    Ok(tracker.finish(ended.as_secs(), every.as_secs()))
 }
 
 /// A speaker answers when its description comes and it is still the same unit: another device at that address
@@ -299,6 +304,20 @@ mod tests {
         });
         assert!(matches!(told.as_slice(), [Change::Gone { room, .. }] if room == "Kitchen"), "{told:?}");
         assert_eq!(summary.gaps.len(), 1);
+    }
+
+    #[test]
+    fn a_ctrl_c_right_after_waking_still_marks_the_gap_that_was_open() {
+        let survey = two_rooms();
+        // the speaker is gone from round 1; the lid closes in the last wait, which is the one Ctrl-C ends
+        let (summary, told) = run_with_sleeps(&survey, 4, |round, s| {
+            s.set_down("192.168.1.60:1400", round >= 1);
+            if round == 4 { 3600 } else { 30 }
+        });
+        assert!(matches!(told.as_slice(), [Change::Gone { .. }]), "{told:?}");
+        assert_eq!(summary.pauses.len(), 1);
+        assert!(summary.gaps[0].slept && summary.gaps[0].to.is_some(), "{:?}", summary.gaps);
+        assert!(summary.text(0).contains("(this computer slept during this gap)"));
     }
 
     #[test]

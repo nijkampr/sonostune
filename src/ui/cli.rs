@@ -515,7 +515,6 @@ fn check_watch(interval: u64) -> R<()> {
         return Err(msg!("dropoff-no-ctrlc", why = e.to_string()).into());
     }
     let every = Duration::from_secs(crate::domain::dropoff::clamp_every(interval));
-    eprintln!("{}", msg!("cli-check-working"));
     use crate::app::dropoff::Told;
     let summary = crate::app::dropoff::watch(
         &crate::adapters::upnp::UpnpSurvey,
@@ -532,7 +531,7 @@ fn check_watch(interval: u64) -> R<()> {
         &mut |told| {
             let line = match told {
                 Told::Started { count, missed } => {
-                    let start = msg!("dropoff-start", count = (*count as i64), every = (every.as_secs() as i64));
+                    let start = msg!("dropoff-start", count = (*count as i64), every = (every.as_secs() as i64), zone = crate::domain::dropoff::zone(crate::adapters::clock::local_offset()));
                     if missed.is_empty() { start } else { format!("{start}\n{}", msg!("dropoff-not-watched", count = (missed.len() as i64), list = list_comma(missed))) }
                 }
                 Told::Change(change) => crate::domain::dropoff::change_text(change, crate::adapters::clock::local_offset()),

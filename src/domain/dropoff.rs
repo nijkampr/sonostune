@@ -178,6 +178,12 @@ pub struct Summary {
     pub pauses: Vec<(u64, u64)>,
 }
 
+/// The offset of local time from UTC as people write it: UTC+01:00, UTC-03:30.
+pub fn zone(offset: i64) -> String {
+    let (sign, secs) = if offset < 0 { ('-', -offset) } else { ('+', offset) };
+    format!("UTC{sign}{:02}:{:02}", secs / 3600, secs / 60 % 60)
+}
+
 /// A date and time on this computer's clock, from seconds since 1970 and the offset of local time from UTC.
 pub fn stamp(unix: u64, offset: i64) -> String {
     let (y, mo, d, h, mi, s) = civil((unix as i64).saturating_add(offset).max(0) as u64);
@@ -206,18 +212,19 @@ pub fn change_text(c: &Change, offset: i64) -> String {
 }
 
 impl Summary {
-    /// The summary as plain text, for the screen and for pasting.
-    /// Two different speakers were gone at the same time at some point.
+    /// Every watched speaker (and there are at least two) was gone at the same moment at some point. Two of five
+    /// dropping together says nothing about this computer or the router.
     fn together(&self) -> bool {
         let span = |g: &Gap| (g.from, g.to.unwrap_or(self.ended));
-        self.gaps.iter().enumerate().any(|(i, a)| {
-            self.gaps[i + 1..].iter().any(|b| {
-                let ((a0, a1), (b0, b1)) = (span(a), span(b));
-                a.room != b.room && a0 <= b1 && b0 <= a1
+        self.speakers.len() >= 2
+            // if all are gone at once, they all are at the moment the last of them went
+            && self.gaps.iter().any(|a| {
+                let at = a.from;
+                self.speakers.iter().all(|room| self.gaps.iter().any(|g| &g.room == room && span(g).0 <= at && at <= span(g).1))
             })
-        })
     }
 
+    /// The summary as plain text, for the screen and for pasting.
     pub fn text(&self, offset: i64) -> String {
         let n = self.speakers.len() as i64;
         let mut out = vec![
@@ -350,6 +357,38 @@ mod tests {
     #[test]
     fn the_least_and_the_most_seconds_between_looks_are_kept() {
         assert_eq!([0, 1, 5, 30, 3600, 3601, u64::MAX].map(clamp_every), [5, 5, 5, 30, 3600, 3600, 3600]);
+    }
+
+    #[test]
+    fn two_of_five_dropping_together_says_nothing_but_all_five_do() {
+        let rooms: Vec<String> = ["A", "B", "C", "D", "E"].map(String::from).to_vec();
+        let drop = |who: &[usize]| {
+            let mut t = Tracker::new(&rooms, 1000);
+            for &s in who {
+                t.record(s, false, 1030);
+                t.record(s, false, 1060);
+            }
+            t.finish(1200, 30).text(0)
+        };
+        assert!(!drop(&[0, 1]).contains("the router"), "two of five");
+        assert!(!drop(&[0, 1, 2, 3]).contains("the router"), "four of five");
+        assert!(drop(&[0, 1, 2, 3, 4]).contains("the router"), "all five");
+        // all of them, but one after the other: never gone at the same time
+        let mut t = Tracker::new(&rooms[..2], 1000);
+        for (s, up, at) in [(0, false, 1030), (0, false, 1060), (0, true, 1090), (1, false, 1200), (1, false, 1230)] {
+            t.record(s, up, at);
+        }
+        assert!(!t.finish(1300, 30).text(0).contains("the router"));
+        // one speaker alone is no pattern
+        let mut t = Tracker::new(&rooms[..1], 1000);
+        t.record(0, false, 1030);
+        t.record(0, false, 1060);
+        assert!(!t.finish(1300, 30).text(0).contains("the router"));
+    }
+
+    #[test]
+    fn the_zone_is_written_the_way_people_write_it() {
+        assert_eq!([0, 3600, -10_800 - 1800, 19_800, 45_900].map(zone), ["UTC+00:00", "UTC+01:00", "UTC-03:30", "UTC+05:30", "UTC+12:45"]);
     }
 
     #[test]

@@ -2742,10 +2742,10 @@ window-clock-over = Its time is over.
 window-clock-dismiss = Got it
 
 # Watch for speakers that drop off (sonostune check --watch).
-# { $count } is how many speakers. { $every } is how many seconds between looks.
+# { $count } is how many speakers. { $every } is how many seconds between looks. { $zone } is the time zone as an offset from UTC, for example UTC+01:00.
 dropoff-start = { $count ->
-    [one] Watching one speaker. It is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary.
-   *[other] Watching { $count } speakers. Each is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary.
+    [one] Watching one speaker. It is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary. Times are local, { $zone }.
+   *[other] Watching { $count } speakers. Each is asked every { $every } seconds. Nothing changes and nothing plays. Press Ctrl-C to stop and see the summary. Press it twice to quit without the summary. Times are local, { $zone }.
   }
 # { $command } is a command to type. Keep it exactly as it is.
 dropoff-none = No speaker answered, so there is nothing to watch. Make sure the speakers are on and on the same network as this computer, then try again. To see what we tried, run { $command }.
@@ -2810,5 +2810,5 @@ dropoff-not-watched = { $count ->
   }
 # Added to a gap when this computer went to sleep in the middle of it.
 dropoff-gap-slept = (this computer slept during this gap)
-# Added when two different speakers were gone at the same time.
-dropoff-together = Speakers that drop off at the same time point to this computer or the router, not to the speakers.
+# Added when every watched speaker was gone at the same time.
+dropoff-together = Every speaker was gone at the same time. That points to this computer or the router, not to the speakers.
