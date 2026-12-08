@@ -252,6 +252,7 @@ sonostune announce bell.mp3   play a sound file the same way (a doorbell, say)
 sonostune measure             measure what Trueplay changed; --setting loudness or --setting sub --values 0,4 for another setting (see below)
 sonostune measure --show last --picture room.png   save your newest measurement as a picture to share (see below)
 sonostune compare             what changed between your two newest measurements (see below)
+sonostune blind loudness      listen blind to two values of a setting and pick the better one (see below)
 sonostune seats               your measured seats side by side (see below)
 sonostune paths               where sonostune keeps its files
 ```
@@ -348,6 +349,26 @@ Each seat is one normal measurement, so the speaker is put back each time, and y
 In the window, the measure section has a "compare newest with" row: pick an older run and it is drawn next to the newest one, with the bands that really differ marked.
 
 ---
+
+## A blind listening test
+
+Not sure whether loudness, Trueplay or a bit more sub really sounds better? Let the speaker decide without you knowing which is which.
+
+```sh
+sonostune blind loudness          # on against off
+sonostune blind sub 0 4           # two levels of a setting: sub at 0 against +4
+sonostune blind treble -2 3 --rounds 7
+```
+
+Start some music first. sonostune only changes the setting while your own music plays: it plays nothing itself, and if nothing is playing it says so and changes nothing. In each round you hear A, then B (press Enter after each), and type `a` or `b` for the one you like better, `s` if you heard no difference, `r` to hear both again or `q` to stop. Which value is A changes from round to round at random, and the names of the values stay hidden until the end. Then you see every round, the votes and the winner (a tie has none).
+
+Trueplay, loudness, night sound and the other switches take no values. A level (bass, treble, sub, surround, height) takes two numbers. A setting your speaker doesn't have, like the sub on a bar without one, is refused before anything changes. `--rounds` takes 3 to 10 (5 by default).
+
+**Your setting always goes back** to what it was when the test ends, when you stop it with `q` or Ctrl-C, when something fails, and after a kill or a power cut at the next start (the same note that automatic profiles keep, so `sonostune recover` says what it found). The one exception is the winner: when there is one, you are asked whether to keep it (`--keep` says yes up front), and `sonostune undo` goes back to what it was. Only one thing at a time works on a room, so this waits for a measurement or automatic profiles to finish.
+
+`--json` works here too: the questions go to stderr and are answered on stdin, and the one line on stdout is the result (see [for scripts](#for-scripts-and-home-automation)). Use `--keep` there, because a script has no one to ask.
+
+The window doesn't have a panel for this yet.
 
 ## Back up and put back
 
@@ -994,6 +1015,8 @@ The music, the TV and the volumes are back when the script ends. Leave out `--al
 
 `history` answers with `enabled`, `kept` (how many entries are kept), `matching` (how many match the words asked for) and `entries`, newest first, each with `at` (seconds since 1970), `time` (UTC text), `room`, `source` (`queue`, `spotify`, `radio`, `file` or `stream`), `title`, `artist` and `album` (the station's name for radio). `history on`, `off`, `clear` and `export` answer with `ok` and `message`.
 
+`blind` answers with `setting` (the key, like `loudness`), `first` and `second` (the two values compared), `was` (what the setting was before, and is again unless `kept`), `rounds` (each with `round`, `a`, `b`, `answer` as `a`, `b` or `same`, and `preferred`, null for `same`), `tally` (`first`, `second` and `same` are counts), `winner` (null for a tie or a test that was stopped), `stopped` and `kept`. A switch's values are `true` and `false`, a level's are numbers. The questions go to stderr and the answers are read from stdin, so only the result is on stdout. Pass `--keep` to keep a winner.
+
 In a group of rooms, a volume change also lists how loud the group and each room are now (`group_volume`, and `rooms` with `room`, `uuid` and `volume`). `sonostune --json volume` without a number does the same for a group, next to `value` (this room's own volume). A room on its own gets the answers above, without these fields. `volume 20 --room-only` and `--level-all` answer the same way, and `--level-all` that misses a room is a `partly_done` error that names the room.
 
 **Errors** come as JSON on the screen too, never on stderr, with a non-zero exit code (1 for a failed command, 2 for a command line sonostune can't read). `message` says what went wrong and `what_to_do` what to try. When a message is one sentence, both hold it. `code` is for your script: a short word that stays the same from one version to the next, so check it instead of reading the message.
@@ -1015,6 +1038,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
 | `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |
+| `nothing_playing` | `blind` needs your music to be playing, and nothing is |
 | `undo_unreadable` | The undo file for this room can't be read |
 | `speaker_said_no` | The speaker or a music server refused the request |
 | `upnp_off` | The speaker was found, but its UPnP switch in the Sonos app is off. See [the UPnP switch](#if-the-speaker-is-found-but-sonostune-says-upnp-is-off) |
