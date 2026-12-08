@@ -29,7 +29,8 @@ use eframe::egui::{self, RichText};
 use crate::adapters::store::FileStore;
 use crate::adapters::upnp::UpnpNetwork;
 use crate::app::connect::{connect, pick, Connected, NOT_FOUND};
-use crate::app::upnp_off::UPNP_OFF;
+use crate::app::upnp_off::is_off;
+use crate::i18n::msg;
 use crate::app::ports::Network;
 use crate::app::rooms::{self, Listed};
 use crate::domain::strip::Status;
@@ -67,7 +68,7 @@ fn native_options() -> eframe::NativeOptions {
 
 fn run_with(room: Option<String>, options: eframe::NativeOptions) -> R<()> {
     eframe::run_native("sonostune", options, Box::new(move |cc| Ok(Box::new(App::new(cc, room)))))
-        .map_err(|e| format!("couldn't open the window: {e}"))?;
+        .map_err(|e| msg!("window-cant-open", why = e.to_string()))?;
     Ok(())
 }
 
@@ -130,40 +131,58 @@ fn stop_on_signal(flag: &Arc<AtomicBool>, ctx: &egui::Context) -> Result<(), ctr
         let mut err = std::io::stderr();
         match what {
             Signal::Closing => {
-                let _ = writeln!(err, "\nclosing sonostune and putting the speaker back, one moment");
+                let _ = writeln!(err, "\n{}", msg!("window-signal-closing"));
             }
             Signal::Waiting => {
-                let _ = writeln!(err, "\nstill putting the speaker back. Press Ctrl-C once more to quit without that.");
+                let _ = writeln!(err, "\n{}", msg!("window-signal-waiting"));
             }
             Signal::Quit => {
-                let _ = writeln!(err, "\nquitting without putting the speaker back. Check it in the Sonos app.");
+                let _ = writeln!(err, "\n{}", msg!("window-signal-quit"));
                 std::process::exit(130);
             }
         }
     })
 }
 
-/// What the window says when it can't read the speaker. A speaker with its UPnP switch off is found
-/// and answering, so it gets its own words, not "can't reach".
-pub(super) fn lost_text(why: &str) -> &str {
-    if why == UPNP_OFF {
-        UPNP_OFF
-    } else {
-        "We can't reach the speaker right now. Check that it's on and on the same Wi-Fi. We keep trying."
-    }
+/// Why the speaker couldn't be found or read. Whether its UPnP switch is off is decided by the kind of
+/// error when it happens, never by what the error says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Trouble {
+    /// What the error said.
+    pub why: String,
+    /// The speaker was found and answers, but its UPnP switch is off.
+    pub upnp_off: bool,
 }
 
-/// The small heading over a problem: the speaker is not "missing" when it is found and UPnP is off.
-fn problem_heading(msg: &str) -> &'static str {
-    if msg == UPNP_OFF {
-        "speaker found, UPnP is off"
-    } else {
-        "no speaker yet"
+impl Trouble {
+    pub(super) fn of(e: &(dyn std::error::Error + 'static)) -> Trouble {
+        Trouble { why: e.to_string(), upnp_off: is_off(e) }
+    }
+
+    /// What the window says when it can't read the speaker. A speaker with its UPnP switch off is found
+    /// and answering, so it gets its own words, not "can't reach".
+    pub(super) fn lost_text(&self) -> String {
+        if self.upnp_off {
+            self.why.clone()
+        } else {
+            msg!("window-lost")
+        }
+    }
+
+    /// The small heading over a problem: the speaker is not "missing" when it is found and UPnP is off.
+    fn heading(&self) -> String {
+        if self.upnp_off {
+            msg!("window-problem-heading-upnp-off")
+        } else {
+            msg!("window-problem-heading-missing")
+        }
     }
 }
 
 /// Said when a thread behind a part of the window ended on its own: it crashed (the window keeps the other end of its jobs).
-pub(super) const WORKER_GONE: &str = "Part of sonostune stopped working. Close this window and open it again.";
+pub(super) fn worker_gone() -> String {
+    msg!("window-worker-gone")
+}
 
 /// Everything a worker has sent, and whether the worker is gone for good.
 pub(super) fn take_all<T>(rx: &Receiver<T>) -> (Vec<T>, bool) {
@@ -184,10 +203,10 @@ enum Found {
 }
 
 enum Phase {
-    Searching(Receiver<Result<Found, String>>),
+    Searching(Receiver<Result<Found, Trouble>>),
     /// The rooms to pick from, and a sentence about the last pin that didn't work.
     Pick(Vec<Listed>, Option<String>),
-    Problem(String),
+    Problem(Trouble),
     Ready(Box<Session>),
 }
 
@@ -223,7 +242,7 @@ fn search(ctx: &egui::Context, wanted: Option<String>, list_all: bool) -> Phase 
                 Connected::Pick(list) => several(list),
             })
         };
-        let _ = tx.send(found.map_err(|e| e.to_string()));
+        let _ = tx.send(found.map_err(|e| Trouble::of(&*e)));
         ctx.request_repaint();
     });
     Phase::Searching(rx)
@@ -235,7 +254,7 @@ impl App {
         let signal = Arc::new(AtomicBool::new(false));
         if let Err(e) = stop_on_signal(&signal, &cc.egui_ctx) {
             // the window still works; only a signal can't put the speaker back
-            let _ = writeln!(std::io::stderr(), "sonostune: couldn't set up Ctrl-C ({e}). Close the window to put the speaker back, not the terminal.");
+            let _ = writeln!(std::io::stderr(), "{}", msg!("window-ctrlc-failed", why = e.to_string()));
         }
         App { signal, leftover_waiting: false, leftover_quit_asked: false, phase: search(&cc.egui_ctx, room, false), address: String::new(), shot: Shot::from_env() }
     }
@@ -313,7 +332,7 @@ impl eframe::App for App {
             }
         }
         if self.leftover_waiting {
-            ui.label(RichText::new(panel::CLOSING).color(ACCENT));
+            ui.label(RichText::new(panel::closing()).color(ACCENT));
             if self.leftover_quit_asked {
                 match panel::quit_dialog(ui, false) {
                     Some(true) => panel::close_anyway(&ctx, false),
@@ -333,8 +352,8 @@ impl eframe::App for App {
                     });
                 }
             }
-            Phase::Problem(msg) => {
-                if let Some(wanted) = problem_screen(ui, msg, &mut self.address) {
+            Phase::Problem(trouble) => {
+                if let Some(wanted) = problem_screen(ui, trouble, &mut self.address) {
                     next = Some(search(&ctx, wanted, false));
                 }
             }
@@ -366,7 +385,7 @@ fn searching(ui: &mut egui::Ui) {
     title(ui);
     ui.horizontal(|ui| {
         ui.spinner();
-        ui.label(RichText::new("Looking for Sonos speakers on this network. This takes a few seconds.").color(PAPER));
+        ui.label(RichText::new(msg!("window-searching")).color(PAPER));
     });
 }
 
@@ -374,9 +393,9 @@ fn searching(ui: &mut egui::Ui) {
 /// at once, so the list is changed in place.
 fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<String>) -> Option<Option<Player>> {
     title(ui);
-    ui.label(mono("which room?").color(ACCENT));
+    ui.label(mono(msg!("window-pick-title")).color(ACCENT));
     ui.add_space(4.0);
-    ui.label(RichText::new("sonostune remembers your choice. You can switch rooms later from the top of the window.").color(PAPER));
+    ui.label(RichText::new(msg!("window-pick-hint")).color(PAPER));
     ui.add_space(10.0);
     let mut chosen = None;
     let mut pin = None;
@@ -389,8 +408,8 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
             if ui.add_sized([room_width, 40.0], b).on_hover_text(&p.address).clicked() {
                 chosen = Some(Some(p.clone()));
             }
-            let r = toggle(ui, if l.pinned { "pinned" } else { "pin" }, l.pinned)
-                .on_hover_text(if l.pinned { "Pinned rooms come first. Click to unpin." } else { "Pin this room to put it at the top of the list." });
+            let r = toggle(ui, &if l.pinned { msg!("window-pinned") } else { msg!("window-pin") }, l.pinned)
+                .on_hover_text(if l.pinned { msg!("window-pinned-tip") } else { msg!("window-pin-tip") });
             if r.clicked() {
                 pin = Some(p.clone());
             }
@@ -414,32 +433,32 @@ fn pick_screen(ui: &mut egui::Ui, list: &mut Vec<Listed>, notice: &mut Option<St
         ui.label(RichText::new(n).color(PAPER));
     }
     ui.add_space(10.0);
-    if toggle(ui, "look again", false).clicked() {
+    if toggle(ui, &msg!("window-look-again"), false).clicked() {
         chosen = Some(None);
     }
     chosen
 }
 
 /// What to try next: `Some(None)` searches again, `Some(Some(x))` tries that room or address.
-fn problem_screen(ui: &mut egui::Ui, msg: &str, address: &mut String) -> Option<Option<String>> {
+fn problem_screen(ui: &mut egui::Ui, trouble: &Trouble, address: &mut String) -> Option<Option<String>> {
     title(ui);
-    ui.label(mono(problem_heading(msg)).color(ACCENT));
+    ui.label(mono(trouble.heading()).color(ACCENT));
     ui.add_space(4.0);
-    ui.label(RichText::new(msg).color(PAPER));
+    ui.label(RichText::new(&trouble.why).color(PAPER));
     ui.add_space(14.0);
-    ui.label(mono("room name or speaker address, like 192.168.1.20"));
+    ui.label(mono(msg!("window-address-prompt")));
     let mut go = None;
     ui.horizontal(|ui| {
         let field = ui.add(
             egui::TextEdit::singleline(address).hint_text("192.168.1.20").desired_width((ui.available_width() - 110.0).max(120.0)),
         );
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if (primary(ui, "connect", true).clicked() || entered) && !address.trim().is_empty() {
+        if (primary(ui, &msg!("window-connect"), true).clicked() || entered) && !address.trim().is_empty() {
             go = Some(Some(address.trim().to_string()));
         }
     });
     ui.add_space(6.0);
-    if toggle(ui, "look again", false).clicked() {
+    if toggle(ui, &msg!("window-look-again"), false).clicked() {
         go = Some(None);
     }
     go
@@ -467,8 +486,8 @@ impl Shot {
                 let c2 = ctx.clone();
                 ctx.request_screenshot(move |img| {
                     match write_bmp(&path, &img) {
-                        Ok(()) => eprintln!("screenshot: {} ({}x{})", path.display(), img.width(), img.height()),
-                        Err(e) => eprintln!("screenshot failed: {e}"),
+                        Ok(()) => eprintln!("{}", msg!("window-shot-saved", path = path.display().to_string(), width = (img.width() as i64), height = (img.height() as i64))),
+                        Err(e) => eprintln!("{}", msg!("window-shot-failed", why = e.to_string())),
                     }
                     c2.send_viewport_cmd(egui::ViewportCommand::Close);
                     c2.request_repaint();
@@ -522,16 +541,34 @@ fn status_line(ui: &mut egui::Ui, status: &Option<Status>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::tests::in_language;
 
     #[test]
     fn a_speaker_with_upnp_off_is_not_called_unreachable_or_missing() {
-        assert_eq!(lost_text(UPNP_OFF), UPNP_OFF);
-        assert_eq!(problem_heading(UPNP_OFF), "speaker found, UPnP is off");
-        assert!(lost_text("GetVolume failed (HTTP 500)").contains("can't reach"));
-        assert_eq!(problem_heading(NOT_FOUND), "no speaker yet");
-        // what the reading thread sends for the real error is exactly this text
-        let e: Box<dyn std::error::Error + Send + Sync> = Box::new(crate::app::upnp_off::UpnpOff);
-        assert_eq!(lost_text(&e.to_string()), UPNP_OFF);
+        use crate::app::upnp_off::UPNP_OFF;
+        // the kind of error decides, not what it says
+        let off: Box<dyn std::error::Error + Send + Sync> = Box::new(crate::app::upnp_off::UpnpOff);
+        let off = Trouble::of(&*off);
+        assert!(off.upnp_off);
+        assert_eq!(off.lost_text(), UPNP_OFF);
+        assert_eq!(off.heading(), "speaker found, UPnP is off");
+        let other: Box<dyn std::error::Error + Send + Sync> = "GetVolume failed (HTTP 500)".into();
+        let other = Trouble::of(&*other);
+        assert!(!other.upnp_off);
+        assert!(other.lost_text().contains("can't reach"));
+        assert_eq!(other.heading(), "no speaker yet");
+        // words that look like the UPnP text do not make it so
+        let lookalike: Box<dyn std::error::Error + Send + Sync> = UPNP_OFF.into();
+        assert!(!Trouble::of(&*lookalike).upnp_off);
+        // and the same texts come out in another language
+        in_language("xx", || {
+            assert_eq!(off.heading(), "xx: speaker found, UPnP is off");
+            assert_eq!(other.heading(), "xx: no speaker yet");
+            assert!(other.lost_text().starts_with("xx: We can't reach"));
+            assert_eq!(off.lost_text(), UPNP_OFF, "the UPnP sentence is still the one from the app (#97)");
+            assert_eq!(worker_gone(), "xx: Part of sonostune stopped working. Close this window and open it again.");
+            assert_eq!(msg!("window-signal-closing"), "xx: closing sonostune and putting the speaker back, one moment");
+        });
     }
 
     #[test]

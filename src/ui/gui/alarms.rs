@@ -17,6 +17,7 @@ use crate::adapters::upnp::UpnpSpeaker;
 use crate::app::alarms::{self, Listing};
 use crate::app::ports::Speaker;
 use crate::domain::alarm::{Recurrence, TimeOfDay, DEFAULT_VOLUME};
+use crate::i18n::msg;
 
 const EVERY: Duration = Duration::from_secs(15);
 
@@ -90,53 +91,48 @@ impl Alarms {
 
     /// Draws the section. Returns a sentence for the status line when what was typed can't be used.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<Result<String, String>> {
-        section(ui, "alarms", None);
+        section(ui, &msg!("window-section-alarms"), None);
         if let Some(p) = &self.problem {
-            ui.label(mono_sized("can't read the alarms right now. we keep trying.", 10.5).color(PAPER)).on_hover_text(p);
+            ui.label(mono_sized(msg!("window-alarms-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
         }
         let Some(listing) = self.listing.clone() else {
             if self.problem.is_none() {
-                ui.label(mono("reading the alarms"));
+                ui.label(mono(msg!("window-alarms-reading")));
             }
             return None;
         };
         let mut job = None;
         if listing.rows.is_empty() {
-            ui.label(mono("no alarms"));
+            ui.label(mono(msg!("window-alarms-none")));
         }
         for r in &listing.rows {
             let a = &r.alarm;
             ui.horizontal(|ui| {
                 let on = a.enabled;
-                if toggle(ui, if on { "on" } else { "off" }, on).on_hover_text(if on { "Turn this alarm off." } else { "Turn this alarm on." }).clicked() {
+                if toggle(ui, &if on { msg!("window-switch-on") } else { msg!("window-switch-off") }, on).on_hover_text(if on { msg!("window-alarm-turn-off-tip") } else { msg!("window-alarm-turn-on-tip") }).clicked() {
                     job = Some(Job::Set(a.id.clone(), !on));
                 }
                 ui.label(mono(a.time_words()).color(if on { PAPER } else { MUTED }));
                 ui.label(mono_sized(a.days().words(), 10.5).color(if on { PAPER } else { MUTED }));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.confirm.as_deref() == Some(a.id.as_str()) {
-                        if toggle(ui, "keep", false).clicked() {
+                        if toggle(ui, &msg!("window-alarm-keep"), false).clicked() {
                             self.confirm = None;
                         }
-                        if primary(ui, "yes, remove", false).clicked() {
+                        if primary(ui, &msg!("window-alarm-yes-remove"), false).clicked() {
                             job = Some(Job::Remove(a.id.clone()));
                             self.confirm = None;
                         }
-                    } else if toggle(ui, "remove", false).on_hover_text("Remove this alarm. It asks once more first.").clicked() {
+                    } else if toggle(ui, &msg!("window-alarm-remove"), false).on_hover_text(msg!("window-alarm-remove-tip")).clicked() {
                         self.confirm = Some(a.id.clone());
                     }
                 });
             });
-            let volume = a.volume_percent().map(|v| format!(", volume {v}")).unwrap_or_default();
-            let room = r.room.as_ref().map(|n| format!(", in {n}")).unwrap_or_default();
-            ui.label(mono_sized(format!("{}{volume}{room}", a.plays()), 10.0).color(MUTED));
+            ui.label(mono_sized(alarm_detail(&a.plays(), a.volume_percent().map(|v| v as i64), r.room.as_deref()), 10.0).color(MUTED));
             ui.add_space(4.0);
         }
         if listing.unreadable > 0 {
-            ui.label(mono_sized(format!(
-                    "{} can't be shown here, see sonostune alarm list or the Sonos app.",
-                    if listing.unreadable == 1 { "1 alarm".to_string() } else { format!("{} alarms", listing.unreadable) }
-                ), 10.0).color(MUTED));
+            ui.label(mono_sized(unreadable_note(listing.unreadable), 10.0).color(MUTED));
         }
 
         let mut said = None;
@@ -149,7 +145,7 @@ impl Alarms {
                     ui.selectable_value(&mut self.days, i, p.words());
                 }
             });
-            if primary(ui, "add alarm", false).on_hover_text("Adds an alarm in this room that plays the Sonos chime at a gentle volume.").clicked() {
+            if primary(ui, &msg!("window-alarm-add"), false).on_hover_text(msg!("window-alarm-add-tip")).clicked() {
                 match TimeOfDay::parse_typed(&self.time) {
                     Ok(t) => {
                         job = Some(Job::Add(t, presets[self.days].clone()));
@@ -159,14 +155,60 @@ impl Alarms {
                 }
             }
         });
-        ui.label(mono_sized(
-            format!("times are the speaker's own clock. new alarms play the sonos chime at volume {DEFAULT_VOLUME}."),
-            10.0,
-        )
-        .color(MUTED));
+        ui.label(mono_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 10.0).color(MUTED));
         if let Some(j) = job {
             let _ = self.job_tx.send(j);
         }
         said
+    }
+}
+
+/// What an alarm plays, with its volume and room when it has them.
+fn alarm_detail(plays: &str, volume: Option<i64>, room: Option<&str>) -> String {
+    match (volume, room) {
+        (Some(volume), Some(room)) => msg!("window-alarm-plays-volume-room", plays = plays, volume = volume, room = room),
+        (Some(volume), None) => msg!("window-alarm-plays-volume", plays = plays, volume = volume),
+        (None, Some(room)) => msg!("window-alarm-plays-room", plays = plays, room = room),
+        (None, None) => plays.to_string(),
+    }
+}
+
+/// How many alarms the window can't show, and where to see them.
+fn unreadable_note(count: usize) -> String {
+    msg!("window-alarms-unreadable", count = (count as i64), command = "sonostune alarm list")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::tests::in_language;
+
+    #[test]
+    fn what_an_alarm_plays_is_one_whole_message_in_every_case() {
+        assert_eq!(alarm_detail("the Sonos chime", None, None), "the Sonos chime");
+        assert_eq!(alarm_detail("the Sonos chime", Some(20), None), "the Sonos chime, volume 20");
+        assert_eq!(alarm_detail("the Sonos chime", None, Some("Den")), "the Sonos chime, in Den");
+        assert_eq!(alarm_detail("the Sonos chime", Some(20), Some("Den")), "the Sonos chime, volume 20, in Den");
+        in_language("xx", || {
+            assert_eq!(alarm_detail("the Sonos chime", None, None), "the Sonos chime");
+            assert_eq!(alarm_detail("the Sonos chime", Some(20), None), "xx: the Sonos chime, volume 20");
+            assert_eq!(alarm_detail("the Sonos chime", None, Some("Den")), "xx: the Sonos chime, in Den");
+            assert_eq!(alarm_detail("the Sonos chime", Some(20), Some("Den")), "xx: the Sonos chime, volume 20, in Den");
+        });
+    }
+
+    #[test]
+    fn the_alarms_that_cannot_be_shown_are_counted_with_a_plural() {
+        assert_eq!(unreadable_note(1), "1 alarm can't be shown here, see sonostune alarm list or the Sonos app.");
+        assert_eq!(unreadable_note(2), "2 alarms can't be shown here, see sonostune alarm list or the Sonos app.");
+        in_language("xx", || {
+            assert_eq!(unreadable_note(1), "xx: 1 alarm can't be shown here, see sonostune alarm list or the Sonos app.");
+            assert_eq!(unreadable_note(3), "xx: 3 alarms can't be shown here, see sonostune alarm list or the Sonos app.");
+        });
+    }
+
+    #[test]
+    fn the_footnote_names_the_volume() {
+        assert_eq!(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), format!("times are the speaker's own clock. new alarms play the sonos chime at volume {DEFAULT_VOLUME}."));
     }
 }

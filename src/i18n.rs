@@ -193,6 +193,30 @@ pub mod tests {
     }
 
     #[test]
+    fn every_window_message_in_the_made_up_language_is_marked() {
+        let made_up = String::from_utf8(MadeUp::get("xx/sonostune.ftl").unwrap().data.to_vec()).unwrap();
+        // a message is its first line and the lines that go on under it
+        let mut messages: Vec<Vec<&str>> = Vec::new();
+        for line in made_up.lines() {
+            if line.starts_with("window-") {
+                messages.push(vec![line]);
+            } else if line.starts_with(' ') {
+                if let Some(last) = messages.last_mut().filter(|m| m.first().is_some_and(|f| f.starts_with("window-"))) {
+                    last.push(line);
+                }
+            } else {
+                // a comment or a blank line ends the message above it
+                messages.push(Vec::new());
+            }
+        }
+        let messages: Vec<String> = messages.into_iter().filter(|m| !m.is_empty()).map(|m| m.join("\n")).collect();
+        assert!(messages.len() > 100, "only {} window messages found", messages.len());
+        for m in messages {
+            assert!(m.contains("xx: "), "not marked in the made-up language: {m}");
+        }
+    }
+
+    #[test]
     fn a_made_up_language_is_used_for_one_thread_only() {
         in_language("xx", || {
             assert_eq!(msg!("recover-stuck"), "xx: The speaker is not back yet.");
