@@ -212,8 +212,20 @@ fn measuring_and_comparing_speak_the_language() {
         let sp = FakeSpeaker::new();
         let mut st = sp.state();
         st.mute = true;
-        assert!(marked(&preflight(&st, "Den", false, false).unwrap_err().why));
+        assert!(marked(&preflight(&st, "Den", false, false, &crate::domain::Change::trueplay()).unwrap_err().why));
         assert!(marked(&stopped_text()));
+        // the setting to measure: the refusals, the notes and the results speak the language too
+        use crate::domain::{Change, Setting, Value};
+        assert!(marked(&Change::parse(Setting::Sub, None).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Sub, Some("0,99")).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Sub, Some("3,3")).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Loudness, Some("0,4")).unwrap_err()));
+        assert!(marked(&Change::parse(Setting::Light, None).unwrap_err()));
+        let bar = crate::domain::State { caps: crate::domain::Capabilities { sub: false, ..Default::default() }, ..Default::default() };
+        assert!(marked(&Change::levels(Setting::Sub, 0, 4).unwrap().refuse(&bar).unwrap()));
+        let note = crate::domain::note::Measure { volume: 30, set_volume: 20, change: Change::trueplay(), was: Value::On(true), media: None, fallback: String::new(), ours: None, group: None };
+        let held = crate::domain::note::Note { room: "R".into(), name: "Den".into(), since: 1, job: crate::domain::note::Job::Measure(Box::new(note)) }.held();
+        assert!(marked(&held), "{held}");
         assert!(wobble_lines().iter().all(|l| marked(l)));
         assert!(marked(&Which::TrueplayOn.describe()));
         assert!(marked(&crate::app::grouping::tv_gone("Den")));
