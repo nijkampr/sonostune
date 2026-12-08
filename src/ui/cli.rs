@@ -1525,10 +1525,10 @@ fn json_volume(room: Option<&str>, store: &FileStore, value: Option<String>, way
     })
 }
 
-/// The room to compare an imported profile with, when one can be found: without one, the import still works and
-/// just can't say what the room is missing. It reads only.
+/// The room to compare an imported profile with: the one asked for, or last time's, if it answers within a moment. It
+/// never searches, so an import with no speaker around is not slowed down. It reads only.
 fn import_room(room: Option<&str>) -> Option<UpnpSpeaker> {
-    speaker_without_recovery(room).ok()
+    share::room_to_compare(&UpnpNetwork, &FileStore::open(), room, share::ROOM_WAIT).map(UpnpSpeaker::new)
 }
 
 fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {

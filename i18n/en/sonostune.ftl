@@ -2721,11 +2721,12 @@ share-damaged = That profile text is damaged or cut short. Ask for it again and 
 share-empty = That profile has no sound settings in it. Ask for a new copy and try again.
 # { $name } is the name of a profile.
 share-nothing-to-share = There is nothing in '{ $name }' to share.
-share-needs-name = That profile has no name this program can use. Give it one and import it again (with --name on the command line, or the name box in the window).
+share-needs-name = That profile has no name sonostune can use. Give it one and import it again (with --name on the command line, or the name box in the window).
 share-name-taken = You already have a profile called '{ $name }'. Import it again under another name (with --name on the command line, or the name box in the window).
 share-imported = Saved '{ $name }'. It sets { $sets }. Apply it with: sonostune profile { $name }
-# { $sets } is a list like "Bass 3, Sub -2". { $skipped } is a list of settings this room doesn't have.
+# { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list).
 share-imported-skipped = Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: sonostune profile { $name }
+share-imported-unchecked = Saved '{ $name }'. It sets { $sets }. The room couldn't be checked, so a setting it doesn't have is left out when you apply it. Apply it with: sonostune profile { $name }
 share-imported-nothing = Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
 
 window-share-title = share a profile (copies its text)

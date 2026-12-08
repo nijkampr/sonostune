@@ -517,10 +517,10 @@ A profile can travel as a short text, for the same sound on two computers or pho
 
 ```
 sonostune export evening
-sonostune import sonostune1:... 
+sonostune import sonostune1:...
 ```
 
-`export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If you have a speaker on the network, it also says which settings the profile sets in that room and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
+`export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If the room you used last answers within two seconds (or the one you name with `--room`), it also says which settings the profile sets there and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). It never searches the network for this: with no room that answers, it saves the profile and says the room couldn't be checked. The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
 
 In the window, the **profiles** part has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
 
@@ -653,6 +653,8 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
+| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:` |
+| `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
 | `library` | `servers`: a list of `number`, `name`, `address`, `id` |
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated` |
