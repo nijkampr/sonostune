@@ -1,0 +1,38 @@
+//! Alarms on the command line.
+
+use super::*;
+
+/// Make an alarm from what was typed. Everything typed is read, and the favourite looked up (one that is
+/// gone, or that matches twice, is said), before the speaker is asked to make anything.
+pub(super) fn alarm_add(sp: &UpnpSpeaker, time: &str, days: &str, volume: &str, play: Option<&str>) -> R<String> {
+    let (time, days, volume) = (TimeOfDay::parse_typed(time)?, Recurrence::parse_typed(days)?, parse_volume(volume)?);
+    let program = play.map(|q| alarms::resolve(sp, q)).transpose()?;
+    alarms::add_under(sp, &FileStore::open(), sp.player(), time, &days, volume, program.as_ref())
+}
+
+/// The alarms as lines of text: number, on or off, time, days, what it plays, and the room when it isn't this one.
+pub(super) fn alarm_table(l: &alarms::Listing) -> String {
+    let mut out = String::new();
+    if l.rows.is_empty() {
+        out += &format!("{}\n{}\n", msg!("cli-alarms-none"), msg!("cli-alarms-add", command = "sonostune alarm add 07:30 --days weekdays"));
+    }
+    let id_w = l.rows.iter().map(|r| r.alarm.id.chars().count()).max().unwrap_or(1);
+    let time_w = l.rows.iter().map(|r| r.alarm.time_words().chars().count()).max().unwrap_or(5);
+    let days_w = l.rows.iter().map(|r| r.alarm.days().words().chars().count()).max().unwrap_or(4);
+    let (on, off) = (msg!("cli-alarm-on"), msg!("cli-alarm-off"));
+    let state_w = on.chars().count().max(off.chars().count());
+    for r in &l.rows {
+        let a = &r.alarm;
+        let volume = a.volume_percent().map(|v| msg!("cli-alarm-volume", volume = v.to_string())).unwrap_or_default();
+        let room = r.room.as_ref().map(|n| format!("   {}", msg!("cli-alarm-in", room = n.as_str()))).unwrap_or_default();
+        let state = if a.enabled { &on } else { &off };
+        out += &format!("  {:>id_w$}  {state:state_w$}  {:time_w$}  {:days_w$}  {}{volume}{room}\n", a.id, a.time_words(), a.days().words(), a.plays());
+    }
+    if l.unreadable > 0 {
+        out += &format!("\n  {}\n", msg!("cli-alarms-unreadable", count = (l.unreadable as i64)));
+    }
+    if !l.rows.is_empty() {
+        out += &format!("\n  {}\n", msg!("cli-alarms-footer", command = "sonostune alarm on|off|remove <number>"));
+    }
+    out
+}

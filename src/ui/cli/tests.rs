@@ -1,0 +1,984 @@
+use super::*;
+use crate::domain::Capabilities;
+
+#[test]
+fn get_prints_the_fixed_key_in_every_language() {
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    let st = FakeSpeaker::new().read().unwrap();
+    let en = get_line(&st, Setting::Volume);
+    assert!(en.starts_with("vol is "), "{en}");
+    let xx = crate::i18n::tests::in_language("xx", || get_line(&st, Setting::Volume));
+    assert!(xx.contains("vol is "), "the key is not translated: {xx}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn the_sub_helper_has_its_own_command_with_a_range_and_a_step() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { range, step, apply, yes, .. }))) = parse(&["sub-helper"]) else { panic!("should parse") };
+    assert_eq!((range, step, apply, yes), (4, 2, false, false), "nothing is set unless asked");
+    let Ok(Some(Cmd::Measure(MeasureCmd::SubHelper { range, step, apply, .. }))) = parse(&["sub-helper", "--range", "6", "--step", "3", "--apply"]) else { panic!("should parse") };
+    assert_eq!((range, step, apply), (6, 3, true));
+    assert!(parse(&["sub-helper", "--range", "x"]).is_err());
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn measure_takes_a_setting_and_two_values_for_a_level() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    let Ok(Some(Cmd::Measure(MeasureCmd::Measure { setting, values, .. }))) = parse(&["measure", "--setting", "sub", "--values", "0,4"]) else { panic!("should parse") };
+    assert_eq!((setting.as_deref(), values.as_deref()), (Some("sub"), Some("0,4")));
+    let Ok(Some(Cmd::Measure(MeasureCmd::Measure { setting, values, .. }))) = parse(&["measure"]) else { panic!("should parse") };
+    assert_eq!((setting, values), (None, None), "Trueplay as before");
+    let Ok(Some(Cmd::Measure(MeasureCmd::Measure { values, .. }))) = parse(&["measure", "--setting", "bass", "--values", "-3,3"]) else { panic!("a negative first value should parse") };
+    assert_eq!(values.as_deref(), Some("-3,3"));
+    assert!(parse(&["measure", "--values", "0,4"]).is_err(), "values without a setting is a mistake");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn noise_needs_a_person_at_the_keyboard_or_yes() {
+    assert!(ask_first(false, true).is_ok(), "at a keyboard, Enter is the question");
+    assert!(ask_first(true, false).is_ok(), "--yes says it up front");
+    let e = ask_first(false, false).unwrap_err().to_string();
+    assert!(e.contains("--yes") && e.contains("try again"), "{e}");
+}
+
+#[test]
+fn blind_takes_a_setting_two_levels_and_a_number_of_rounds() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    let Ok(Some(Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }))) = parse(&["blind", "loudness"]) else { panic!("should parse") };
+    assert_eq!((setting.as_str(), values.len(), rounds, keep), ("loudness", 0, 5, false));
+    let Ok(Some(Cmd::Profile(ProfileCmd::Blind { values, rounds, keep, .. }))) = parse(&["blind", "bass", "-2", "3", "--rounds", "7", "--keep"]) else { panic!("negative values should parse") };
+    assert_eq!((values, rounds, keep), (vec!["-2".to_string(), "3".to_string()], 7, true));
+    assert!(parse(&["blind"]).is_err(), "a setting is needed");
+    assert!(parse(&["blind", "sub", "1", "2", "3"]).is_err(), "two values at most");
+}
+
+/// Every command is on one side: answered in JSON, or refused by name. json_answer names the refused ones
+/// too, so a new command doesn't compile until it is put on a side; this keeps the two lists agreeing.
+#[test]
+fn every_command_is_answered_in_json_or_refused_by_name() {
+    let answered: &[&[&str]] = &[
+        &["rooms"], &["check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
+        &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
+        &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
+        &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["queue"], &["queue", "list"],
+        &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
+        &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
+        #[cfg(feature = "measure")]
+        &["compare"],
+        #[cfg(feature = "measure")]
+        &["suggest"],
+        #[cfg(feature = "measure")]
+        &["suggest", "--try"],
+    ];
+    let refused: &[(&[&str], &str)] = &[
+        (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
+        (&["tuning", "save"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
+        (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
+        (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
+        #[cfg(feature = "measure")]
+        (&["measure"], "measure"),
+        #[cfg(feature = "spectrum")]
+        (&["spectrum", "a.mp3"], "spectrum"),
+    ];
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}")).command.unwrap();
+    for args in answered {
+        assert_eq!(not_for_json(&parse(args)), None, "{args:?} should have a JSON answer");
+    }
+    for (args, name) in refused {
+        assert_eq!(not_for_json(&parse(args)), Some(*name), "{args:?} should be refused");
+        assert!(json::REFUSED.contains(name), "{name} is refused but not in json::REFUSED, so the README list would miss it");
+    }
+}
+
+#[test]
+fn events_say_each_change_in_the_language() {
+    use crate::domain::{AudioFormat, Play, Source};
+    crate::i18n::tests::in_language("xx", || {
+        let all = [
+            Change::Volume(3), Change::Muted(true), Change::Muted(false), Change::State(Play::Paused), Change::State(Play::Busy),
+            Change::Track { title: "T".into(), artist: "A".into(), album: "".into() }, Change::Track { title: "".into(), artist: "".into(), album: "".into() },
+            Change::Source(Source::Radio), Change::Group(vec!["Den".into(), "Hall".into()]), Change::Group(vec![]), Change::Format(AudioFormat(59)), Change::Reachable(false), Change::Reachable(true),
+        ];
+        for c in &all {
+            let said = change_text(c);
+            assert!(said.starts_with("xx: "), "{c:?}: {said}");
+        }
+        assert_eq!(change_text(&all[5]), "xx: track: T - A");
+        assert!(change_text(&all[8]).ends_with("Den, Hall"));
+    });
+    assert_eq!(change_text(&Change::Muted(true)), "muted");
+}
+
+/// The list the refusal and the README both come from: every name in it is one the command line can give,
+/// and the README says each one.
+#[test]
+fn the_refused_commands_are_one_list_and_the_readme_names_each() {
+    let readme = include_str!("../../../README.md");
+    for name in json::REFUSED {
+        assert!(readme.contains(&format!("`{name}`")), "the README doesn't list `{name}` among the commands --json refuses");
+    }
+    // and nothing else is claimed: a command the README calls refused is in the list
+    let line = readme.lines().find(|l| l.starts_with("`--json` works with the commands that answer once.")).expect("the README refusal paragraph");
+    let refused = line.split("It refuses ").nth(1).and_then(|r| r.split(", because").next()).expect("the sentence that lists them");
+    for word in refused.split('`').skip(1).step_by(2) {
+        assert!(json::REFUSED.contains(&word), "the README refuses `{word}` but json::REFUSED doesn't");
+    }
+}
+
+#[test]
+fn a_question_with_no_one_to_answer_is_an_error_not_a_no() {
+    let e = ask_from("Replace the queue?", false, &mut "y\n".as_bytes()).unwrap_err();
+    assert_eq!(code_of(&*e), Code::NeedsYes, "even a piped yes is not an answer");
+    assert!(e.to_string().contains("--yes") && e.to_string().contains("-y"), "{e}");
+    assert!(ask_from("Replace the queue?", true, &mut "yes\n".as_bytes()).unwrap());
+    assert!(!ask_from("Replace the queue?", true, &mut "n\n".as_bytes()).unwrap());
+    assert!(!ask_from("Replace the queue?", true, &mut "".as_bytes()).unwrap(), "a closed input at a terminal is a no");
+}
+
+#[test]
+fn a_speaker_with_upnp_off_gets_its_own_message_and_never_the_no_speaker_one() {
+    use crate::app::fakes::{FakeNet, FakeSpeaker};
+    use crate::app::ports::{Network, Speaker, Store};
+    let p = crate::domain::Player::new("192.0.2.49", "RINCON_FAKE", "Living Room");
+    let net = FakeNet::with_upnp_off(vec![p.clone()]);
+    let store = crate::app::fakes::MemStore::default();
+    // searching: found, and it won't take control calls
+    let e = connect(&net, &store, None).unwrap_err();
+    assert_eq!(code_of(&*e), Code::UpnpOff);
+    let said = failure_lines(&*e);
+    assert!(said.contains("UPnP") && said.contains("Sonos app") && said.contains("Sonos advises"), "{said}");
+    assert!(!said.contains("To use an address") && !said.contains("could not find"), "{said}");
+    // by address, and by name
+    for wanted in ["192.0.2.49", "Living Room"] {
+        let e = connect(&net, &store, Some(wanted)).unwrap_err();
+        assert_eq!(code_of(&*e), Code::UpnpOff, "{wanted}: {e}");
+    }
+    let e = net.find().unwrap_err();
+    assert_eq!(failure_lines(&*e), format!("sonostune: {}", crate::app::upnp_off::text()));
+    // a control call on a speaker that was already picked
+    let sp = FakeSpeaker::with_player(p);
+    sp.upnp_off(true);
+    let e = sp.read().unwrap_err();
+    assert_eq!(code_of(&*e), Code::UpnpOff);
+    assert!(store.remembered().is_none(), "nothing is remembered about a speaker we can't use");
+    // and the plain "none found" still has its tip
+    assert!(failure_lines(&*not_found()).contains("To use an address"));
+}
+
+#[test]
+fn nothing_found_points_to_the_check_and_a_speaker_with_upnp_off_does_not() {
+    use crate::app::fakes::FakeNet;
+    let store = crate::app::fakes::MemStore::default();
+    let searched = connect(&FakeNet::new(vec![]), &store, None).unwrap_err();
+    let typed = connect(&FakeNet::new(vec![]), &store, Some("192.0.2.99")).unwrap_err();
+    for e in [searched, typed] {
+        let said = failure_lines(&*e);
+        assert!(said.contains("Run sonostune check to see what we tried"), "{said}");
+        assert!(!said.contains(['\u{2014}', '\u{2013}']));
+    }
+    let p = crate::domain::Player::new("192.0.2.49", "RINCON_FAKE", "Living Room");
+    let off = connect(&FakeNet::with_upnp_off(vec![p]), &store, None).unwrap_err();
+    assert!(!failure_lines(&*off).contains("sonostune check"), "found, so not a search that found nothing");
+}
+
+#[test]
+fn the_address_tip_is_for_a_search_that_found_nothing_only() {
+    use crate::app::fakes::FakeNet;
+    let net = FakeNet::new(vec![]);
+    let store = crate::app::fakes::MemStore::default();
+    let searched = connect(&net, &store, None).unwrap_err();
+    assert_eq!(code_of(&*searched), Code::NoSpeaker);
+    assert!(failure_lines(&*searched).contains("To use an address"), "searched and found nothing");
+    let typed = connect(&net, &store, Some("192.0.2.99")).unwrap_err();
+    assert_eq!(code_of(&*typed), Code::NoSpeaker, "the code for a script is the same");
+    let said = failure_lines(&*typed);
+    assert!(!said.contains("To use an address") && said.contains("192.0.2.99"), "a typed address nobody answered at: {said}");
+}
+
+#[test]
+fn y_is_short_for_yes_wherever_yes_exists() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+    assert!(matches!(parse(&["play", "a", "--queue", "-y"]).command, Some(Cmd::More(MoreCmd::Play { yes: true, .. }))));
+    assert!(matches!(parse(&["play", "--favourite", "1", "-y"]).command, Some(Cmd::More(MoreCmd::Play { yes: true, .. }))));
+    assert!(matches!(parse(&["queue", "clear", "-y"]).command, Some(Cmd::More(MoreCmd::Queue { action: Some(QueueCmd::Clear { yes: true }) }))));
+    assert!(matches!(parse(&["queue", "remove", "1", "-y"]).command, Some(Cmd::More(MoreCmd::Queue { action: Some(QueueCmd::Remove { yes: true, .. }) }))));
+    assert!(matches!(parse(&["queue", "move", "1", "to", "2", "-y"]).command, Some(Cmd::More(MoreCmd::Queue { action: Some(QueueCmd::Move { yes: true, .. }) }))));
+    assert!(matches!(parse(&["queue", "save", "x", "-y"]).command, Some(Cmd::More(MoreCmd::Queue { action: Some(QueueCmd::Save { yes: true, .. }) }))));
+    assert!(matches!(parse(&["library", "nas", "a", "--play", "-y"]).command, Some(Cmd::More(MoreCmd::Library { yes: true, .. }))));
+}
+
+#[test]
+fn rooms_with_one_name_are_offered_by_address() {
+    let a = Player { address: "192.0.2.5".into(), uuid: "A".into(), room: "Kitchen".into() };
+    let b = Player { address: "192.0.2.6".into(), uuid: "B".into(), room: "kitchen".into() };
+    let den = Player { address: "192.0.2.7".into(), uuid: "C".into(), room: "Den".into() };
+    let said = pick_message(&[a, b, den]);
+    assert!(said.contains("sonostune use 192.0.2.5") && said.contains("sonostune use 192.0.2.6") && said.contains("sonostune use \"Den\""), "{said}");
+    assert!(!said.contains("use \"Kitchen\"") && !said.contains("use \"kitchen\""), "{said}");
+}
+
+#[test]
+fn the_servers_are_numbered_with_a_hint_and_a_folder_shows_its_songs_with_how_to_play_them() {
+    use crate::app::fakes::FakeMediaServer;
+    use crate::domain::musicserver::{Folder, FolderKind, Track};
+    let s = FakeMediaServer::new("Living room NAS");
+    let t = servers_table(&[s.info()]);
+    assert!(t.contains("1  Living room NAS  192.0.2.50:8200") && t.contains("sonostune library 1") && t.contains("sonostune library \"Living room NAS\""), "{t}");
+    s.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17) }), Node::Track(Track { id: "t".into(), title: "Loose".into(), artist: "X".into(), duration: Some(Duration::from_secs(201)), ..Default::default() })]);
+    let top = music::look(&s, None, None).unwrap();
+    let t = music_table(&s.info(), "", &top);
+    assert!(t.contains("1  album  Abbey Road  17 items") && t.contains("2  song   Loose") && t.contains("X  3:21"), "{t}");
+    assert!(t.contains("sonostune library \"Living room NAS\" 1") && !t.contains("--play"), "{t}");
+    s.put("a", vec![]);
+    let inside = music::look(&s, Some("Abbey Road"), None).unwrap();
+    let t = music_table(&s.info(), "Abbey Road", &inside);
+    assert!(t.contains("Abbey Road is empty"), "{t}");
+    let song = music::look(&s, Some("2"), None).unwrap();
+    let t = music_table(&s.info(), "2", &song);
+    assert!(t.contains("song  Loose") && t.contains("--play") && t.contains("--add"), "{t}");
+}
+
+#[test]
+fn a_library_command_reads_its_flags() {
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    assert!(p(&["library", "nas", "Music", "--play", "--yes"]).is_ok());
+    assert!(p(&["library", "nas", "--id", "5", "--add"]).is_ok());
+    assert!(p(&["library", "nas", "Music", "--play", "--add"]).is_err(), "play and add are two different things");
+    assert!(p(&["library", "--play"]).is_err(), "play needs a server");
+    assert!(p(&["library", "nas", "--yes"]).is_err(), "--yes belongs to --play");
+    assert!(p(&["library", "nas", "Music", "--id", "5"]).is_err());
+}
+
+#[test]
+fn status_shows_the_home_theatre_extras_only_where_they_are() {
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    let names = |st: &State| status_lines(st).into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+    let bar = FakeSpeaker::new().read().unwrap();
+    let n = names(&bar);
+    assert!(["surrounds", "music at back", "music level", "TV delay"].iter().all(|l| n.iter().any(|x| x == l)), "{n:?}");
+    assert!(!n.iter().any(|x| x == "crossover"), "a bar has no crossover");
+    let amp = FakeSpeaker::new().amp().read().unwrap();
+    let line = status_lines(&amp).into_iter().find(|(n, _)| n == "crossover").unwrap();
+    assert_eq!(line.1, "80 Hz");
+    let plain = FakeSpeaker::new().without_surrounds_or_sub().read().unwrap();
+    let n = names(&plain);
+    assert!(!n.iter().any(|x| matches!(x.as_str(), "surrounds" | "music at back" | "music level" | "crossover")), "{n:?}");
+    assert!(n.iter().any(|x| x == "TV delay"));
+}
+
+#[test]
+fn the_home_theatre_commands_read_their_values() {
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    for args in [&["surrounds", "off"][..], &["music-mode", "full"], &["musicmode"], &["music-surround", "-3"], &["musicsurround", "4"], &["delay", "2"], &["crossover", "80"], &["crossover"]] {
+        assert!(p(args).is_ok(), "{args:?}");
+    }
+    assert!(p(&["delay", "2", "3"]).is_err(), "one value at most");
+}
+
+#[test]
+fn status_hides_hardware_the_speaker_lacks() {
+    let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false, line_in: false }, ..Default::default() };
+    let names: Vec<String> = status_lines(&st).into_iter().map(|(n, _)| n).collect();
+    assert!(names.iter().any(|n| n == "sub"));
+    assert!(!names.iter().any(|n| n == "surround" || n == "height"));
+    assert!(!names.iter().any(|n| n == "night"), "night sound is a TV feature");
+}
+
+#[cfg(feature = "measure")]
+fn saved(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64) -> PathBuf {
+    saved_as(store, when, bass_db, "", "")
+}
+
+#[cfg(feature = "measure")]
+fn saved_as(store: &crate::app::fakes::MemStore, when: u64, bass_db: f64, software: &str, room: &str) -> PathBuf {
+    use crate::app::ports::CurveStore;
+    use crate::domain::measurement::{Band, Curve};
+    let band = |hz: f64, level: f64| {
+        let raw = level - 10.0 * (hz / 1000.0).log10();
+        Band { hz, on_db: raw, off_db: raw, diff_db: 0.0, null_db: 0.3, ci_db: 0.5, snr_db: 20.0 }
+    };
+    let bands = [(63.0, bass_db), (100.0, 0.0), (200.0, 0.0), (400.0, 0.0), (800.0, 0.0), (1600.0, 0.0)];
+    let c = Curve {
+        bands: bands.iter().map(|&(hz, l)| band(hz, l)).collect(),
+        offset_db: 0.0,
+        pairs: 3,
+        secs: 10.0,
+        vol: 12,
+        mic: "Fake Mic".into(),
+        mic_sr: 48_000,
+        when,
+        change: crate::domain::Change::trueplay(),
+        software: software.into(),
+        room: room.into(),
+        dials: Vec::new(), seat: String::new(), file: None,
+    };
+    store.save_curve(&c).unwrap()
+}
+
+#[cfg(feature = "measure")]
+fn saved_with(store: &crate::app::fakes::MemStore, when: u64, software: &str, room: &str) {
+    saved_as(store, when, 0.0, software, room);
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn compare_says_when_the_files_come_from_different_software() {
+    let store = crate::app::fakes::MemStore::default();
+    saved_with(&store, 1, "98.1-83231", "");
+    saved_with(&store, 2, "99.9-12345", "");
+    let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+    assert!(text.lines().any(|l| l.contains("software changed") && l.contains("98.1-83231") && l.contains("99.9-12345")), "{text}");
+    let same = crate::app::fakes::MemStore::default();
+    saved_with(&same, 1, "98.1-83231 (16.2)", "");
+    saved_with(&same, 2, "98.1-83231", "");
+    let text = compare_text(&same, None, false, false, &Paint { on: false }).unwrap();
+    assert!(!text.contains("software changed"), "the same build is the same software: {text}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn measure_says_an_update_before_the_noise_and_only_for_trueplay() {
+    use crate::domain::{Change, Setting};
+    let (sp, store) = (crate::app::fakes::FakeSpeaker::new(), crate::app::fakes::MemStore::default());
+    saved_with(&store, 1, "98.1-83231", &sp.player().uuid);
+    sp.set_software(Some("99.9-12345"));
+    let said = update_line(&sp, &store, &store, &Change::trueplay()).expect("the update is said");
+    assert!(said.contains("98.1-83231") && said.contains("99.9-12345") && said.contains("sonostune compare"), "{said}");
+    assert_eq!(update_line(&sp, &store, &store, &Change::levels(Setting::Sub, 0, 4).unwrap()), None, "compare is for Trueplay only");
+    sp.set_software(Some("98.1-83231 (16.2)"));
+    assert_eq!(update_line(&sp, &store, &store, &Change::trueplay()), None);
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn suggest_reads_its_flag_and_prints_a_sentence_a_button_and_how_to_try() {
+    use crate::app::suggest::Outcome;
+    use crate::app::suggest::Suggested;
+    use crate::domain::suggest::{Suggestion, Verdict};
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command.unwrap());
+    assert!(matches!(parse(&["suggest"]).unwrap(), Cmd::Measure(MeasureCmd::Suggest { try_it: false })));
+    assert!(matches!(parse(&["suggest", "--try"]).unwrap(), Cmd::Measure(MeasureCmd::Suggest { try_it: true })));
+    assert!(parse(&["suggest", "--now"]).is_err());
+    let s = Suggestion { setting: Setting::Sub, from: 2, to: 0, hz: 63.0, from_hz: 50.0, to_hz: 80.0, db: 6.0, wobble_db: 0.5 };
+    let asked = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s.clone()) }, tried: None };
+    let text = suggest_text(&asked, &Paint { on: false });
+    assert!(text.contains("the bass is 6 dB louder") && text.contains("only a suggestion") && text.contains("sonostune suggest --try") && text.contains("differs from itself by about 0.5 dB at that one spot") && text.contains("a step away"), "{text}");
+    assert!(!text.contains('\x1b'));
+    let tried = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Try(s) }, tried: Some("sub -> 0".into()) };
+    let text = suggest_text(&tried, &Paint { on: false });
+    assert!(text.contains("Tried it: sub -> 0") && text.contains("sonostune undo") && !text.contains("To try it"), "{text}");
+    let none = Outcome { suggested: Suggested { when: 1, age_days: Some(0), verdict: Verdict::Flat }, tried: None };
+    // an old one says how old, in words that name a command
+    let old = Outcome { suggested: Suggested { when: 1, age_days: Some(45), verdict: Verdict::Flat }, tried: None };
+    let text = suggest_text(&old, &Paint { on: false });
+    assert!(text.contains("45 days old") && text.contains("sonostune measure"), "{text}");
+    let young = Outcome { suggested: Suggested { when: 1, age_days: Some(29), verdict: Verdict::Flat }, tried: None };
+    assert!(!suggest_text(&young, &Paint { on: false }).contains("days old"));
+    let text = suggest_text(&none, &Paint { on: false });
+    assert!(text.contains("nothing to try") && !text.contains("--try"), "{text}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn compare_tells_what_moved_between_the_newest_two() {
+    let store = crate::app::fakes::MemStore::default();
+    saved(&store, 1, 0.0);
+    saved(&store, 2, 0.0);
+    saved(&store, 3, 4.0);
+    let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+    assert!(text.contains("Bass around 63 Hz is 4 dB louder, and no other band changed enough to count."), "{text}");
+    assert!(text.contains("before  measurement 2") && text.contains("after   measurement 3"), "{text}");
+    assert!(text.contains("Trueplay on"), "{text}");
+    assert!(text.contains("how much a measurement differs from itself") && text.contains("same seat"), "{text}");
+    assert!(!text.contains('\x1b'), "no colour codes when not on a terminal");
+    let room = compare_text(&store, None, true, false, &Paint { on: false }).unwrap();
+    assert!(room.contains("Trueplay off (the room itself)"), "{room}");
+}
+
+/// Save a seat measurement (a bump of `bass_db` at 63 Hz) and let `tweak` change it before it is saved.
+#[cfg(feature = "measure")]
+fn put_seat(store: &crate::app::fakes::MemStore, name: &str, when: u64, bass_db: f64, tweak: impl FnOnce(&mut crate::domain::measurement::Curve)) {
+    use crate::app::ports::CurveStore;
+    let mut c = store.load_curve(&saved_as(store, when, bass_db, "", "R")).unwrap();
+    c.seat = name.into();
+    c.when = when + 100;
+    tweak(&mut c);
+    store.save_curve(&c).unwrap();
+}
+
+#[cfg(feature = "measure")]
+fn plain() -> Paint {
+    Paint { on: false }
+}
+
+/// The rows of the table in the text: the frequency and then a level per seat.
+#[cfg(feature = "measure")]
+fn table_rows(text: &str) -> Vec<Vec<String>> {
+    text.lines().map(|l| l.split_whitespace().map(str::to_string).collect::<Vec<_>>()).filter(|w| w.len() >= 3 && w.iter().all(|t| t.trim_end_matches('k').parse::<f64>().is_ok())).collect()
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn seats_show_side_by_side_and_name_where_they_differ_most() {
+    let store = crate::app::fakes::MemStore::default();
+    put_seat(&store, "Desk", 1, 0.0, |_| {});
+    put_seat(&store, "Sofa", 2, 6.0, |_| {});
+    let text = seats_text(&store, false, &plain()).unwrap();
+    assert!(text.contains("The seats differ most around 63 Hz: Sofa is 6 dB louder than Desk there."), "{text}");
+    assert_eq!(table_rows(&text), vec![vec!["63", "0.0", "6.0"]], "{text}");
+    assert!(!text.contains('\x1b'));
+    assert!(!text.contains("same microphone") && !text.contains("different speaker software"), "nothing to flag: {text}");
+    // one seat is not a map, and the error says what to do
+    let one = crate::app::fakes::MemStore::default();
+    put_seat(&one, "Desk", 1, 0.0, |_| {});
+    let e = seats_text(&one, false, &plain()).unwrap_err().to_string();
+    assert!(e.contains("sonostune measure --seat"), "{e}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn three_seats_have_every_level_on_the_scale_of_the_sentence() {
+    let store = crate::app::fakes::MemStore::default();
+    // Bed is 3 dB louder overall, which is not a difference of the seat; Sofa has 6 dB more bass
+    put_seat(&store, "Bed", 1, 0.0, |c| c.bands.iter_mut().for_each(|b| (b.on_db, b.off_db) = (b.on_db + 3.0, b.off_db + 3.0)));
+    put_seat(&store, "Desk", 2, 0.0, |_| {});
+    put_seat(&store, "Sofa", 3, 6.0, |_| {});
+    let text = seats_text(&store, false, &plain()).unwrap();
+    assert!(text.contains("Sofa is 6 dB louder than"), "{text}");
+    // only the bass row differs; the seats come in name order, each on the scale of the first (Bed)
+    assert_eq!(table_rows(&text), vec![vec!["63", "3.0", "3.0", "9.0"]], "{text}");
+    let header = text.lines().find(|l| l.contains("Bed") && l.contains("Desk") && l.contains("Sofa")).expect("a header with the seat names");
+    assert!(header.find("Bed") < header.find("Desk") && header.find("Desk") < header.find("Sofa"), "{header}");
+    // a seat's own line says its volume and file
+    assert_eq!(text.lines().filter(|l| l.contains("was measured at volume 12")).count(), 3, "{text}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn seats_say_when_nothing_can_be_judged_or_a_band_was_too_quiet() {
+    let none = crate::app::fakes::MemStore::default();
+    for (name, when) in [("Desk", 1), ("Sofa", 2)] {
+        put_seat(&none, name, when, 6.0 * (when - 1) as f64, |c| c.bands.iter_mut().for_each(|b| b.ci_db = f64::NAN));
+    }
+    let text = seats_text(&none, false, &plain()).unwrap();
+    assert!(text.contains("older version") && text.contains("nothing could be judged"), "{text}");
+    assert!(!text.contains("differ most"), "no claim without a wobble: {text}");
+    assert!(table_rows(&text).is_empty(), "{text}");
+
+    let quiet = crate::app::fakes::MemStore::default();
+    put_seat(&quiet, "Desk", 1, 0.0, |_| {});
+    put_seat(&quiet, "Sofa", 2, 6.0, |c| c.bands.iter_mut().filter(|b| b.hz > 1000.0).for_each(|b| b.snr_db = 2.0));
+    let text = seats_text(&quiet, false, &plain()).unwrap();
+    assert!(text.contains("1 band was too quiet to judge"), "{text}");
+    assert!(text.contains("Sofa is 6 dB louder than Desk"), "the quiet band does not stop the others: {text}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn seats_say_when_the_microphone_or_the_software_was_not_the_same() {
+    let store = crate::app::fakes::MemStore::default();
+    put_seat(&store, "Desk", 1, 0.0, |c| c.software = "98.1-83231".into());
+    put_seat(&store, "Sofa", 2, 6.0, |c| (c.mic, c.software) = ("Headset".into(), "99.9-12345".into()));
+    let text = seats_text(&store, false, &plain()).unwrap();
+    assert!(text.contains("not measured with the same microphone") && text.contains("may come from the microphone"), "{text}");
+    assert!(text.contains("different speaker software") && text.contains("update"), "{text}");
+    assert!(text.contains("Sofa is 6 dB louder"), "the result is still shown: {text}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn the_next_seat_hint_has_a_real_name_in_it() {
+    assert_eq!(another_seat("sofa"), "desk");
+    assert_eq!(another_seat("Desk"), "sofa");
+    assert_eq!(another_seat("a b"), "desk");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn the_whole_seats_text_and_the_measure_hints_come_from_the_language_file() {
+    let store = crate::app::fakes::MemStore::default();
+    let wide = |c: &mut crate::domain::measurement::Curve| c.bands.iter_mut().filter(|b| b.hz <= 100.0).for_each(|b| (b.on_db, b.off_db) = (b.on_db + 6.0, b.off_db + 6.0));
+    put_seat(&store, "Cabin", 0, 0.0, |c| c.room = "OTHER".into());
+    put_seat(&store, "Desk", 1, 0.0, |c| c.software = "98.1-83231".into());
+    put_seat(&store, "Sofa", 2, 0.0, |c| {
+        wide(c);
+        c.mic = "Headset".into();
+        c.software = "99.9-12345".into();
+        c.bands.iter_mut().filter(|b| b.hz > 1000.0).for_each(|b| b.snr_db = 2.0);
+    });
+    let marked = |text: &str| -> Vec<String> { text.lines().filter(|l| !l.trim().is_empty()).filter(|l| !l.contains(" Hz") || l.contains("xx:")).filter(|l| !l.trim_start().starts_with("xx: ") && table_rows(l).is_empty()).map(str::to_string).collect() };
+    let text = crate::i18n::tests::in_language("xx", || seats_text(&store, false, &plain()).unwrap());
+    assert!(text.contains("xx: The seats differ most between 63 and 100 Hz"), "{text}");
+    assert!(text.contains("xx: 1 seat was measured in another room"), "{text}");
+    assert!(text.contains("xx: THE SEATS, SIDE BY SIDE") && text.contains("xx: 1 band was too quiet"), "{text}");
+    let unmarked = marked(&text);
+    // what is left is the header of the table (the seat names), not a message
+    assert!(unmarked.iter().all(|l| l.contains("Desk") && l.contains("Sofa")), "{unmarked:?}");
+    // one band wide
+    let one = crate::app::fakes::MemStore::default();
+    put_seat(&one, "Desk", 1, 0.0, |_| {});
+    put_seat(&one, "Sofa", 2, 6.0, |_| {});
+    let single = crate::i18n::tests::in_language("xx", || seats_text(&one, true, &plain()).unwrap());
+    assert!(single.contains("xx: The seats differ most around 63 Hz"), "{single}");
+    // no seats: the error and the other messages
+    let said = crate::i18n::tests::in_language("xx", || {
+        let e = seats_text(&crate::app::fakes::MemStore::default(), false, &plain()).unwrap_err().to_string();
+        [e, msg!("seat-bad-name", max = 40, command = "x"), msg!("cli-measure-seat", seat = "Sofa"), msg!("cli-measure-seat-saved", seat = "Sofa", next = "sonostune measure --seat desk", compare = "sonostune seats"), msg!("seats-no-bands"), msg!("seats-cant-judge"), msg!("seats-none-differ")]
+    });
+    for m in &said {
+        assert!(m.starts_with("xx: "), "{m}");
+    }
+    assert!(said[3].contains("sonostune measure --seat desk") && !said[3].contains('<'), "{}", said[3]);
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn the_seat_flag_and_the_seats_command_parse() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    let Ok(Some(Cmd::Measure(MeasureCmd::Measure { seat, .. }))) = parse(&["measure", "--seat", "sofa left"]) else { panic!("should parse") };
+    assert_eq!(seat.as_deref(), Some("sofa left"));
+    let Ok(Some(Cmd::Measure(MeasureCmd::Measure { seat, .. }))) = parse(&["measure"]) else { panic!("should parse") };
+    assert_eq!(seat, None);
+    assert!(matches!(parse(&["seats"]), Ok(Some(Cmd::Measure(MeasureCmd::Seats { room_only: false })))));
+    assert!(matches!(parse(&["seats", "--room-only"]), Ok(Some(Cmd::Measure(MeasureCmd::Seats { room_only: true })))));
+    // a seat name that is empty is refused before anything is asked of the speaker
+    assert!(crate::domain::seats::clean_name("  ").is_err());
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn compare_explains_only_when_it_matters_or_when_asked() {
+    let store = crate::app::fakes::MemStore::default();
+    saved(&store, 1, 0.0);
+    saved(&store, 2, 0.0);
+    let plain = Paint { on: false };
+    let short = compare_text(&store, None, false, false, &plain).unwrap();
+    assert!(short.contains("Run sonostune compare --explain for what the numbers mean."), "{short}");
+    assert!(!short.contains("Wobble:") && !short.contains("same seat"), "{short}");
+    let asked = compare_text(&store, None, false, true, &plain).unwrap();
+    assert!(asked.contains("Wobble:") && asked.contains("same seat") && !asked.contains("--explain"), "{asked}");
+    // something marked: explained without asking
+    saved(&store, 3, 4.0);
+    let marked = compare_text(&store, None, false, false, &plain).unwrap();
+    assert!(marked.contains("Wobble:") && !marked.contains("--explain"), "{marked}");
+    // something that couldn't be judged: explained too
+    let quiet = crate::app::fakes::MemStore::default();
+    saved(&quiet, 1, 0.0);
+    saved(&quiet, 2, 0.0);
+    let mut c = crate::app::ports::CurveStore::curves(&quiet, 1).remove(0);
+    c.bands[0].snr_db = 1.0;
+    c.when = 3;
+    crate::app::ports::CurveStore::save_curve(&quiet, &c).unwrap();
+    let text = compare_text(&quiet, None, false, false, &plain).unwrap();
+    assert!(text.contains("too quiet") && text.contains("Wobble:"), "{text}");
+    let cli = <Cli as clap::Parser>::try_parse_from(["sonostune", "compare", "--explain"]).unwrap();
+    assert!(matches!(cli.command, Some(Cmd::Measure(MeasureCmd::Compare { explain: true, .. }))));
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn compare_says_when_it_skipped_a_file() {
+    let store = crate::app::fakes::MemStore::default();
+    saved(&store, 1, 0.0);
+    saved(&store, 2, 4.0);
+    store.unreadable.lock().unwrap().push("Skipped trueplay-9.csv: it is broken.".into());
+    let text = compare_text(&store, None, false, false, &Paint { on: false }).unwrap();
+    assert!(text.contains("Skipped trueplay-9.csv: it is broken."), "{text}");
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn compare_with_two_files_and_with_too_few() {
+    let store = crate::app::fakes::MemStore::default();
+    let empty = compare_text(&store, None, false, false, &Paint { on: false }).unwrap_err().to_string();
+    assert!(empty.contains("sonostune measure"), "{empty}");
+    let a = saved(&store, 1, 4.0);
+    let b = saved(&store, 2, 0.0);
+    let text = compare_text(&store, Some((a, b)), false, false, &Paint { on: false }).unwrap();
+    assert!(text.contains("is 4 dB quieter"), "{text}");
+    let missing = compare_text(&store, Some((PathBuf::from("nope.csv"), PathBuf::from("memory/2.csv"))), false, false, &Paint { on: false });
+    assert!(missing.unwrap_err().to_string().contains("nope.csv"));
+}
+
+#[cfg(feature = "measure")]
+#[test]
+fn compare_is_its_own_command_that_takes_files_and_a_flag() {
+    use clap::Parser;
+    let cli = Cli::try_parse_from(["sonostune", "compare", "a.csv", "b.csv", "--room-only"]).unwrap();
+    assert!(matches!(cli.command, Some(Cmd::Measure(MeasureCmd::Compare { before: Some(_), after: Some(_), room_only: true, explain: false }))));
+    let cli = Cli::try_parse_from(["sonostune", "compare"]).unwrap();
+    assert!(matches!(cli.command, Some(Cmd::Measure(MeasureCmd::Compare { before: None, after: None, room_only: false, explain: false }))));
+}
+
+#[test]
+fn pin_and_unpin_take_a_room_name() {
+    assert!(matches!(Cli::try_parse_from(["sonostune", "pin", "Living Room"]).unwrap().command, Some(Cmd::Room(RoomCmd::Pin { room })) if room == "Living Room"));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "unpin", "Den"]).unwrap().command, Some(Cmd::Room(RoomCmd::Unpin { room })) if room == "Den"));
+    assert!(Cli::try_parse_from(["sonostune", "pin"]).is_err(), "pin needs a room");
+    assert!(Cli::try_parse_from(["sonostune", "unpin"]).is_err(), "unpin needs a room");
+}
+
+#[test]
+fn several_rooms_say_how_to_pick() {
+    let list = vec![
+        Player { address: "192.0.2.10".into(), uuid: "A".into(), room: "Den".into() },
+        Player { address: "192.0.2.11".into(), uuid: "B".into(), room: "Kitchen".into() },
+    ];
+    let m = pick_message(&list);
+    assert!(m.contains("sonostune use \"Den\"") && m.contains("sonostune use \"Kitchen\"") && m.contains("--room"), "{m}");
+}
+
+#[test]
+fn now_shows_what_the_speaker_said_and_the_buttons_that_work() {
+    use crate::domain::{Play, Source};
+    use std::time::Duration;
+    let s = Duration::from_secs;
+    let n = NowPlaying {
+        title: "Song".into(),
+        artist: "Band".into(),
+        art: Some("http://192.0.2.1:1400/getaa?s=1".into()),
+        position: Some(s(83)),
+        duration: Some(s(296)),
+        state: Play::Paused,
+        ..Default::default()
+    }
+    .with_source(Source::Spotify);
+    let l = now_lines(&n);
+    let get = |k: &str| l.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+    assert_eq!(get("source"), Some("Spotify"));
+    assert_eq!(get("time"), Some("1:23 / 4:56"));
+    assert_eq!(get("state"), Some("paused"));
+    assert_eq!(get("controls"), Some("pause, next, previous, seek"));
+    assert_eq!(get("art"), Some("http://192.0.2.1:1400/getaa?s=1"));
+    assert_eq!(get("album"), None, "an album the speaker didn't give is not shown");
+    let tv = now_lines(&NowPlaying::default().with_source(Source::Tv));
+    assert!(tv.iter().any(|(k, v)| *k == "controls" && v == "none for this source"));
+    assert!(!tv.iter().any(|(k, _)| matches!(k.as_str(), "title" | "time" | "art")));
+    let radio = now_lines(&NowPlaying { position: Some(s(720)), ..Default::default() }.with_source(Source::Radio));
+    assert!(radio.iter().any(|(k, v)| *k == "time" && v == "12:00"), "radio shows how long you've listened");
+    assert!(radio.iter().any(|(k, v)| *k == "controls" && v == "pause"));
+}
+
+#[test]
+fn rooms_with_quotes_or_hidden_characters_are_named_by_address() {
+    let list = [
+        Player { address: "192.0.2.5".into(), uuid: "A".into(), room: "Den".into() },
+        Player { address: "192.0.2.6".into(), uuid: "B".into(), room: "The \"Big\" Room".into() },
+        Player { address: "192.0.2.7".into(), uuid: "C".into(), room: "Kit\x1b[2Jchen".into() },
+    ];
+    let m = pick_message(&list);
+    assert!(m.contains("sonostune use \"Den\"") && m.contains("sonostune use 192.0.2.6\n") && m.contains("sonostune use 192.0.2.7\n"), "{m}");
+    assert!(!m.contains("Big") && !m.chars().any(|c| c == '\x1b'), "{m:?}");
+    let odd_first = pick_message(&list[1..]);
+    assert!(odd_first.contains("--room 192.0.2.6 status"), "{odd_first}");
+    assert!(pick_message(&list).contains("--room \"Den\" status"));
+}
+
+#[test]
+fn seek_takes_a_time_from_the_start_and_says_so_otherwise() {
+    assert_eq!(seek_time("1:23").unwrap(), Duration::from_secs(83));
+    assert_eq!(seek_time("83").unwrap(), Duration::from_secs(83));
+    for bad in ["-5", " -1:23", "-0"] {
+        assert_eq!(seek_time(bad).unwrap_err().to_string(), "Use a time from the start of the track, like 1:23.", "{bad}");
+    }
+    let e = seek_time("soon").unwrap_err().to_string();
+    assert!(e.starts_with("Couldn't read \"soon\" as a time.") && e.contains("1:23"), "{e}");
+}
+
+#[test]
+fn now_explains_the_line_in_and_calls_a_stream_an_internet_stream() {
+    use crate::domain::Source;
+    let src = |s| now_lines(&NowPlaying::default().with_source(s)).remove(0).1;
+    assert_eq!(src(Source::LineIn), "the line-in (a cable plugged into the speaker)");
+    assert_eq!(src(Source::Stream), "an internet stream");
+    assert_eq!(src(Source::Tv), "TV");
+}
+
+#[test]
+fn bars_stay_inside() {
+    assert_eq!(bar(-99, -10, 10).find('●'), Some(0));
+    assert!(bar(99, -10, 10).ends_with('●'));
+    assert_eq!(bar(0, -10, 10).chars().position(|c| c == '●'), Some(8));
+}
+
+#[test]
+fn tuning_can_be_saved_and_shown_and_there_is_no_way_to_send_one_back() {
+    assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "save"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Save }))));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "tuning", "show", "a.txt"]).unwrap().command, Some(Cmd::More(MoreCmd::Tuning { action: TuningCmd::Show { .. } }))));
+    assert!(Cli::try_parse_from(["sonostune", "tuning", "show"]).is_err(), "show needs a file");
+    for word in ["restore", "load", "apply", "set", "write"] {
+        assert!(Cli::try_parse_from(["sonostune", "tuning", word, "a.txt"]).is_err(), "{word}");
+        // `restore` is the backup's (it never touches tuning: see app/backup.rs), so only the other words are checked at the top
+        if word != "restore" {
+            assert!(Cli::try_parse_from(["sonostune", word, "a.txt"]).is_err(), "{word}");
+        }
+    }
+}
+
+#[test]
+fn backup_and_restore_take_a_file_and_restore_takes_yes() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    assert!(matches!(parse(&["backup"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Backup { file: None }))));
+    assert!(matches!(parse(&["backup", "my backup.txt"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Backup { file: Some(f) })) if f.as_os_str() == "my backup.txt"));
+    assert!(matches!(parse(&["restore"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Restore { file: None, yes: false }))));
+    assert!(matches!(parse(&["restore", "a.txt", "--yes"]).unwrap(), Some(Cmd::Profile(ProfileCmd::Restore { file: Some(_), yes: true }))));
+    assert!(parse(&["backup", "--yes"]).is_err(), "a backup asks nothing");
+    // a backup covers every room
+    assert!(back_up(Some("Kitchen"), None).unwrap_err().to_string().contains("--room can't be used"));
+    assert!(restore(Some("Kitchen"), None, true, false).unwrap_err().to_string().contains("--room can't be used"));
+}
+
+#[test]
+fn history_has_one_command_with_words_and_a_limit() {
+    let h = |args: &[&str]| Cli::try_parse_from(["sonostune", "history"].into_iter().chain(args.iter().copied()));
+    assert!(matches!(h(&[]).unwrap().command, Some(Cmd::More(MoreCmd::History { cmd: None, limit: 20, .. }))));
+    assert!(matches!(h(&["miles", "blue", "--limit", "5"]).unwrap().command, Some(Cmd::More(MoreCmd::History { cmd: None, ref words, limit: 5 })) if words == &["miles", "blue"]), "words straight after history search too");
+    assert!(h(&["clear", "--limit", "5"]).is_err(), "a subcommand takes no search options");
+    assert!(matches!(h(&["show", "miles", "blue"]).unwrap().command, Some(Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Show { ref words, limit: 20 }), .. })) if words == &["miles", "blue"]));
+    assert!(matches!(h(&["search", "--limit", "0"]).unwrap().command, Some(Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Show { limit: 0, .. }), .. }))));
+    assert!(matches!(h(&["export", "out.csv"]).unwrap().command, Some(Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Export { .. }), .. }))));
+    assert!(matches!(h(&["record"]).unwrap().command, Some(Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Record), .. }))));
+    assert!(h(&["export"]).is_err(), "a file name is needed");
+    for word in ["on", "off", "clear"] {
+        assert!(h(&[word]).is_ok(), "{word}");
+    }
+}
+
+#[test]
+fn play_takes_queue_add_and_yes() {
+    let play = |args: &[&str]| Cli::try_parse_from(["sonostune", "play"].into_iter().chain(args.iter().copied()));
+    assert!(matches!(play(&["Music"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { queue: false, add: false, yes: false, .. }))));
+    assert!(matches!(play(&["Music", "--queue"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { queue: true, add: false, yes: false, .. }))));
+    assert!(matches!(play(&["Music", "--queue", "--yes", "--shuffle"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { queue: true, yes: true, shuffle: true, .. }))));
+    assert!(matches!(play(&["Music", "--add"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { queue: false, add: true, .. }))));
+    assert!(play(&["Music", "--queue", "--add"]).is_err(), "replace or add, not both");
+}
+
+#[test]
+fn the_command_line_parses() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
+    let c = Cli::try_parse_from(["sonostune", "--room", "Den", "sub", "-3"]).unwrap();
+    assert_eq!(c.room.as_deref(), Some("Den"));
+    assert!(matches!(c.command, Some(Cmd::Sound(SoundCmd::Sub { value: Some(ref v) })) if v == "-3"));
+    assert!(Cli::try_parse_from(["sonostune", "vol", "20"]).is_ok());
+    assert!(Cli::try_parse_from(["sonostune"]).unwrap().command.is_none());
+    assert!(matches!(Cli::try_parse_from(["sonostune", "prev"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Previous))));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "seek", "1:23"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Seek { ref time })) if time == "1:23"));
+    assert!(Cli::try_parse_from(["sonostune", "seek"]).is_err(), "seek needs a time");
+    assert!(matches!(Cli::try_parse_from(["sonostune", "seek", "-5"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Seek { ref time })) if time == "-5"), "-5 is read as a value");
+    let c = Cli::try_parse_from(["sonostune", "seek", "1:23", "--room", "Den"]).unwrap();
+    assert_eq!(c.room.as_deref(), Some("Den"), "a flag after the time is still a flag");
+    let c = Cli::try_parse_from(["sonostune", "--room", "Den", "seek", "1:23"]).unwrap();
+    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Seek { ref time })) if time == "1:23"));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: None }))));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "1h30m"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "1h30m"));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "off"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "off"));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "sleep", "-5"]).unwrap().command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "-5"), "-5 reaches our own message");
+    assert!(crate::domain::sleep::parse("-5").unwrap_err().starts_with("Couldn't read \"-5\""));
+    let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den"]).unwrap();
+    assert_eq!(c.room.as_deref(), Some("Den"), "--room is the room, not the time");
+    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: None }))));
+    let c = Cli::try_parse_from(["sonostune", "sleep", "30m", "--room", "Den"]).unwrap();
+    assert_eq!(c.room.as_deref(), Some("Den"));
+    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "30m"));
+    let c = Cli::try_parse_from(["sonostune", "sleep", "--room", "Den", "off"]).unwrap();
+    assert_eq!(c.room.as_deref(), Some("Den"));
+    assert!(matches!(c.command, Some(Cmd::Playback(PlaybackCmd::Sleep { time: Some(ref t) })) if t == "off"));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "auto"]).unwrap().command, Some(Cmd::More(MoreCmd::Auto { cmd: None }))));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "list"]).unwrap().command, Some(Cmd::More(MoreCmd::Auto { cmd: Some(AutoCmd::List) }))));
+    assert!(matches!(Cli::try_parse_from(["sonostune", "auto", "remove", "2"]).unwrap().command, Some(Cmd::More(MoreCmd::Auto { cmd: Some(AutoCmd::Remove { ref number }) })) if number == "2"));
+    let c = Cli::try_parse_from(["sonostune", "auto", "add", "tv", "22:00-07:00", "Late"]).unwrap();
+    assert!(matches!(c.command, Some(Cmd::More(MoreCmd::Auto { cmd: Some(AutoCmd::Add { ref rule }) })) if rule == &["tv", "22:00-07:00", "Late"]));
+    let c = Cli::try_parse_from(["sonostune", "auto", "add", "any", "Movie night", "--room", "Den"]).unwrap();
+    assert_eq!(c.room.as_deref(), Some("Den"), "--room after a rule is still the room");
+    assert!(matches!(c.command, Some(Cmd::More(MoreCmd::Auto { cmd: Some(AutoCmd::Add { ref rule }) })) if rule == &["any", "Movie night"]));
+    assert!(Cli::try_parse_from(["sonostune", "auto", "add"]).is_err(), "a rule needs words");
+    let (stop, presses) = (AtomicBool::new(false), std::sync::atomic::AtomicU8::new(0));
+    assert_eq!(stop_signal(&stop, &presses), Signal::Stopping);
+    assert!(stop.load(Ordering::SeqCst), "the first signal sets the flag the loop watches");
+    assert_eq!(stop_signal(&stop, &presses), Signal::Waiting);
+    assert_eq!(stop_signal(&stop, &presses), Signal::Quit);
+    for word in ["now", "pause", "resume", "next", "previous"] {
+        assert!(Cli::try_parse_from(["sonostune", word]).is_ok(), "{word}");
+    }
+}
+
+#[test]
+fn favourites_and_playlists_parse_and_play_takes_one_thing_at_a_time() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    assert!(matches!(p(&["favourites"]).unwrap().command, Some(Cmd::More(MoreCmd::Favourites))));
+    assert!(matches!(p(&["playlists"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists))));
+    assert!(matches!(p(&["play", "--favourite", "Radio 2"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { favourite: Some(ref f), file: None, yes: false, .. })) if f == "Radio 2"));
+    assert!(matches!(p(&["play", "--playlist", "3", "--yes"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { playlist: Some(ref f), yes: true, .. })) if f == "3"));
+    assert!(matches!(p(&["play", "song.flac"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { file: Some(_), favourite: None, playlist: None, .. }))));
+    assert!(p(&["play"]).is_err(), "play needs something to play");
+    assert!(p(&["play", "song.flac", "--favourite", "1"]).is_err());
+    assert!(p(&["play", "--favourite", "1", "--playlist", "2"]).is_err());
+    assert!(p(&["play", "--favourite", "1", "--shuffle"]).is_err());
+    assert!(p(&["play", "--favourite", "1", "--queue"]).is_err() && p(&["play", "--playlist", "1", "--add"]).is_err());
+}
+
+#[test]
+fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
+    use crate::domain::library::Kind;
+    let e = |title: &str, kind, service: &str| Entry { title: title.into(), kind, service: service.into(), ..Default::default() };
+    let t = library_table(&[e("Radio 2", Kind::Radio, "TuneIn"), e("Today's Top Hits", Kind::Playlist, ""), e("Kind of Blue", Kind::Album, "Spotify")], true);
+    let lines: Vec<&str> = t.lines().collect();
+    assert_eq!(lines[0], "  1  radio     Radio 2           TuneIn");
+    assert_eq!(lines[1], "  2  playlist  Today's Top Hits");
+    assert_eq!(lines[2], "  3  album     Kind of Blue      Spotify");
+    assert!(t.contains("sonostune play --favourite 1") && t.contains("--favourite \"Radio 2\""), "{t}");
+    let none = library_table(&[], false);
+    let none_fav = library_table(&[], true);
+    assert!(none_fav.contains("favourites yet") && none_fav.contains("sonostune favourites") && !none.contains("favourites"), "{none_fav}");
+    crate::i18n::tests::in_language("xx", || {
+        assert!(library_table(&[], true).starts_with("xx: ") && library_table(&[], false).starts_with("xx: "));
+    });
+    assert!(none.contains("Sonos app") && none.contains("sonostune playlists"), "{none}");
+    // ten or more: the numbers line up on the right
+    let many: Vec<Entry> = (0..10).map(|i| e(&format!("S{i}"), Kind::Radio, "")).collect();
+    let t = library_table(&many, true);
+    assert!(t.lines().next().unwrap().starts_with("   1  ") && t.lines().nth(9).unwrap().starts_with("  10  "), "{t}");
+}
+
+#[test]
+fn alarm_commands_parse() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap().command;
+    assert!(matches!(p(&["alarm"]), Some(Cmd::More(MoreCmd::Alarm { action: None }))));
+    assert!(matches!(p(&["alarm", "list"]), Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::List) }))));
+    match p(&["alarm", "add", "07:30"]) {
+        Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Add { time, days, volume, .. }) })) => assert_eq!((time.as_str(), days.as_str(), volume.as_str()), ("07:30", "once", "20")),
+        _ => panic!("not an add"),
+    }
+    match p(&["--room", "Kitchen", "alarm", "add", "6:45", "--days", "mon,wed", "--volume", "-3"]) {
+        Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Add { time, days, volume, .. }) })) => assert_eq!((time.as_str(), days.as_str(), volume.as_str()), ("6:45", "mon,wed", "-3"), "-3 reaches our own message"),
+        _ => panic!("not an add"),
+    }
+    match p(&["alarm", "add", "07:30", "--play", "Morning radio"]) {
+        Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Add { play, .. }) })) => assert_eq!(play.as_deref(), Some("Morning radio")),
+        _ => panic!("not an add"),
+    }
+    for bad in [&["alarm", "add", "7:00", "--play"][..], &["alarm", "add", "7:00", "--playlist", "Rise"], &["alarm", "add", "7:00", "--link", "http://x.example/"]] {
+        assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+    }
+    assert!(matches!(p(&["alarm", "on", "14"]), Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::On { ref id }) })) if id == "14"));
+    assert!(matches!(p(&["alarm", "off", "14"]), Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Off { .. }) }))));
+    assert!(matches!(p(&["alarm", "remove", "14"]), Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Remove { .. }) }))));
+    for bad in [&["alarm", "add"][..], &["alarm", "on"], &["alarm", "remove"], &["alarm", "wake"]] {
+        assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_alarm_list_reads_as_a_table() {
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    let mk = |id: &str, h, on: bool, days: Recurrence, room: Option<&str>| alarms::Row {
+        alarm: Alarm { id: id.into(), ..Alarm::new(TimeOfDay { hour: h, minute: 30 }, &days, "RINCON_A", 25).with_enabled(on) },
+        room: room.map(Into::into),
+    };
+    let l = alarms::Listing {
+        rows: vec![mk("4", 7, true, Recurrence::Weekdays, None), mk("12", 9, false, Recurrence::Once, Some("Kitchen"))],
+        unreadable: 0,
+    };
+    let want = [
+        "   4  on   07:30  Mon to Fri  the Sonos chime, volume 25",
+        "  12  off  09:30  Once        the Sonos chime, volume 25   in Kitchen",
+        "",
+        "  Times are the speaker's own clock. Change one with: sonostune alarm on|off|remove <number>",
+        "",
+    ];
+    assert_eq!(alarm_table(&l), want.join("\n"));
+}
+
+#[test]
+fn an_empty_list_says_how_to_add_one_and_unreadable_ones_are_counted() {
+    let t = alarm_table(&alarms::Listing::default());
+    assert_eq!(t, "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n");
+    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 2 });
+    assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
+    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1 });
+    assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
+}
+
+#[test]
+fn queue_commands_parse_and_numbers_are_read_before_the_speaker_is_asked() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
+    let plan = |args: &[&str]| -> R<QueuePlan> {
+        match Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).unwrap().command {
+            Some(Cmd::More(MoreCmd::Queue { action })) => queue_plan(action.unwrap_or(QueueCmd::List)),
+            _ => panic!("not a queue command"),
+        }
+    };
+    assert_eq!(plan(&["queue"]).unwrap(), QueuePlan::List);
+    assert_eq!(plan(&["queue", "list"]).unwrap(), QueuePlan::List);
+    assert_eq!(plan(&["queue", "play", "4"]).unwrap(), QueuePlan::Play(4));
+    assert_eq!(plan(&["queue", "remove", "4"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: false, expect: None });
+    assert_eq!(plan(&["queue", "remove", "4-6"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 6 }, yes: false, expect: None });
+    assert_eq!(plan(&["queue", "move", "5", "to", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+    assert_eq!(plan(&["queue", "move", "5", "2"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: false, expect: None });
+    assert_eq!(plan(&["queue", "remove", "4", "--yes", "--expect", "So What"]).unwrap(), QueuePlan::Remove { block: Block { first: 4, last: 4 }, yes: true, expect: Some("So What".into()) });
+    assert_eq!(plan(&["queue", "move", "5", "to", "2", "--yes", "--expect", "Blue"]).unwrap(), QueuePlan::Move { from: 5, to: 2, yes: true, expect: Some("Blue".into()) });
+    assert!(Cli::try_parse_from(["sonostune", "queue", "remove", "4", "--expect", "x"]).is_err(), "--expect goes with --yes");
+    assert_eq!(plan(&["queue", "clear"]).unwrap(), QueuePlan::Clear { yes: false });
+    assert_eq!(plan(&["queue", "clear", "--yes"]).unwrap(), QueuePlan::Clear { yes: true });
+    assert_eq!(plan(&["queue", "save", "Friday", "night"]).unwrap(), QueuePlan::Save { name: "Friday night".into(), yes: false });
+    assert_eq!(plan(&["queue", "save", "Mix"]).unwrap(), QueuePlan::Save { name: "Mix".into(), yes: false });
+    // our own sentence for a number that can't be a track, not clap's
+    assert!(plan(&["queue", "play", "-2"]).unwrap_err().to_string().contains("Couldn't read \"-2\""));
+    assert!(plan(&["queue", "play", "0"]).unwrap_err().to_string().starts_with("Track numbers start at 1"));
+    assert!(plan(&["queue", "remove", "5-3"]).unwrap_err().to_string().contains("like 3-5"));
+    assert!(plan(&["queue", "move", "5", "into", "2"]).unwrap_err().to_string().contains("queue move 5 to 2"));
+    assert!(plan(&["queue", "save", " "]).unwrap_err().to_string().contains("Give the playlist a name"));
+    for bad in [&["queue", "play"][..], &["queue", "remove"], &["queue", "move", "5"], &["queue", "save"], &["queue", "juggle"]] {
+        assert!(Cli::try_parse_from(std::iter::once("sonostune").chain(bad.iter().copied())).is_err(), "{bad:?}");
+    }
+    let c = Cli::try_parse_from(["sonostune", "queue", "play", "3", "--room", "Den"]).unwrap();
+    assert_eq!(c.room.as_deref(), Some("Den"), "--room after the number is still the room");
+}
+
+#[test]
+fn the_queue_reads_as_a_numbered_list_with_the_playing_track_marked() {
+    use crate::domain::tracklist::TrackInfo;
+    let t = |title: &str, artist: &str, secs: u64| TrackInfo { title: title.into(), artist: artist.into(), duration: (secs > 0).then(|| Duration::from_secs(secs)), ..Default::default() };
+    let mut tracks: Vec<TrackInfo> = (0..9).map(|i| t(&format!("Song {i}"), "", 0)).collect();
+    tracks.push(t("So What", "Miles Davis", 562));
+    let s = Snapshot { room: "Kitchen".into(), tracks, update_id: 1, current: Some(10) };
+    let out = queue_table(&s);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "  Queue in Kitchen: 10 tracks");
+    assert_eq!(lines[2], "   1  Song 0");
+    assert_eq!(lines[11], "> 10  Miles Davis - So What  9:22");
+    assert!(out.contains("> is playing.") && out.contains("sonostune queue play"), "{out}");
+    let quiet = queue_table(&Snapshot { current: None, ..s.clone() });
+    assert!(!quiet.contains("> is playing") && !quiet.lines().any(|l| l.starts_with('>')), "{quiet}");
+    let empty = queue_table(&Snapshot { room: "Kitchen".into(), ..Default::default() });
+    assert_eq!(empty, "The queue in Kitchen is empty.\nPut songs in it with: sonostune play <folder> --queue\n");
+}
+
+#[test]
+fn pause_and_resume_everywhere_parse_and_there_is_no_tv_option() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command.unwrap());
+    assert!(matches!(parse(&["pause"]).unwrap(), Cmd::Playback(PlaybackCmd::Pause { all: false })));
+    assert!(matches!(parse(&["pause", "--all"]).unwrap(), Cmd::Playback(PlaybackCmd::Pause { all: true })));
+    assert!(matches!(parse(&["resume", "--all"]).unwrap(), Cmd::Playback(PlaybackCmd::Resume { all: true })));
+    assert!(parse(&["pause", "--all", "--tv"]).is_err(), "a TV can't be paused, so there is no option for it");
+}
+
+#[test]
+fn everywhere_with_a_room_is_refused_before_anything_is_searched_for() {
+    for which in [pause_all::Which::Pause, pause_all::Which::Resume] {
+        let e = everywhere(Some("Den"), which).unwrap_err().to_string();
+        assert!(e.contains("--all") && e.contains("--room") && e.contains("Leave one of them out"), "{e}");
+    }
+}

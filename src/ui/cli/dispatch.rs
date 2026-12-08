@@ -1,0 +1,325 @@
+//! Runs a parsed command: one arm per command, each calling a use case and printing the answer.
+
+use super::*;
+
+pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
+    let store = FileStore::open();
+    let paint = Paint::stdout();
+    match cmd {
+        Cmd::Room(RoomCmd::Rooms) => {
+            let found = UpnpNetwork.find()?;
+            if found.is_empty() {
+                return Err(not_found());
+            }
+            let last = store.remembered().map(|p| p.uuid);
+            let (listed, warning) = rooms::list(&store, found);
+            let unreadable = warning.is_some();
+            if let Some(w) = warning {
+                eprintln!("{w}");
+            }
+            let width = listed.iter().map(|l| l.player.room.chars().count()).max().unwrap_or(4).max(4);
+            for l in &listed {
+                let p = &l.player;
+                let marks: Vec<String> = [(l.pinned, msg!("cli-room-pinned")), (last.as_deref() == Some(p.uuid.as_str()), msg!("cli-room-in-use"))].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
+                let mark = if marks.is_empty() { String::new() } else { format!("  ({})", list_comma(&marks)) };
+                println!("  {:width$}  {}{}", p.room, paint.dim(&p.address), mark);
+            }
+            if listed.len() > 1 && last.is_none() {
+                println!("\n  {}", msg!("cli-rooms-pick", command = format!("sonostune use \"{}\"", listed[0].player.room)));
+            }
+            if listed.len() > 1 && !unreadable && !listed.iter().any(|l| l.pinned) {
+                println!("  {}", msg!("cli-rooms-pin", command = format!("sonostune pin \"{}\"", listed[0].player.room)));
+            }
+        }
+        Cmd::Room(RoomCmd::Pin { room }) => println!("{}", rooms::pin(&store, &found_rooms()?, &room)?),
+        Cmd::Room(RoomCmd::Unpin { room }) => println!("{}", rooms::unpin(&store, &room)?),
+        Cmd::Room(RoomCmd::Use { room }) => match connect(&UpnpNetwork, &store, Some(&room))? {
+            Connected::Ready(p) => println!("{}", msg!("cli-now-controls", room = p.room.as_str(), address = p.address.as_str())),
+            Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
+        },
+        Cmd::Room(RoomCmd::Check { watch: true, interval }) => check_watch(interval)?,
+        Cmd::Room(RoomCmd::Check { .. }) => {
+            // on stderr, so `sonostune check > report.txt` holds only the report
+            eprintln!("{}", msg!("cli-check-working"));
+            println!("{}", run_check().text());
+        }
+        Cmd::Room(RoomCmd::Paths) => {
+            match (store.dir(), store.curves_dir(), store.tuning_dir()) {
+                (Some(dir), Some(curves), Some(tuning)) => {
+                    println!("  {}", msg!("cli-paths-settings", path = dir.display().to_string()));
+                    println!("  {}", msg!("cli-paths-profiles", path = dir.join("profiles").display().to_string()));
+                    println!("  {}", msg!("cli-paths-measurements", path = curves.display().to_string()));
+                    println!("  {}", msg!("cli-paths-tuning", path = tuning.display().to_string()));
+                    println!("\n  {}", msg!("cli-paths-footer"));
+                }
+                _ => println!("  {}", msg!("cli-paths-none", variable = "SONOSTUNE_CONFIG")),
+            }
+        }
+        Cmd::Room(RoomCmd::Status { why }) => {
+            let sp = speaker(room)?;
+            let st = sp.read()?;
+            show_status(sp.player(), &st, &paint);
+            if why {
+                println!();
+                for line in crate::app::atmos::lines(&st) {
+                    println!("  {line}");
+                }
+            }
+        }
+        Cmd::Room(RoomCmd::Watch { interval }) => {
+            let sp = speaker(room)?;
+            println!("{}", msg!("cli-watch-start", room = sp.player().room.as_str()));
+            let t0 = Instant::now();
+            control::watch(&sp, Duration::from_secs(interval.max(1)), |f| {
+                let s = t0.elapsed().as_secs();
+                println!("  {}", msg!("cli-watch-line", time = format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60), format = f.name()));
+            })?;
+        }
+
+        Cmd::Room(RoomCmd::Events { initial }) => events_cmd(room, false, initial)?,
+
+        Cmd::Sound(SoundCmd::Volume { value, room_only, level_all }) => volume_cmd(room, &store, value, volume_way(room_only, level_all))?,
+        Cmd::Sound(SoundCmd::Bass { value }) => setting(room, &store, Setting::Bass, value)?,
+        Cmd::Sound(SoundCmd::Treble { value }) => setting(room, &store, Setting::Treble, value)?,
+        Cmd::Sound(SoundCmd::Sub { value }) => setting(room, &store, Setting::Sub, value)?,
+        Cmd::Sound(SoundCmd::Surround { value }) => setting(room, &store, Setting::Surround, value)?,
+        Cmd::Sound(SoundCmd::Height { value }) => setting(room, &store, Setting::Height, value)?,
+        Cmd::Sound(SoundCmd::Surrounds { value }) => setting(room, &store, Setting::SurroundsOn, value)?,
+        Cmd::Sound(SoundCmd::MusicMode { value }) => setting(room, &store, Setting::MusicMode, value)?,
+        Cmd::Sound(SoundCmd::MusicSurround { value }) => setting(room, &store, Setting::MusicSurround, value)?,
+        Cmd::Sound(SoundCmd::Delay { value }) => setting(room, &store, Setting::AudioDelay, value)?,
+        Cmd::Sound(SoundCmd::Crossover { value }) => setting(room, &store, Setting::Crossover, value)?,
+        Cmd::Sound(SoundCmd::Loudness { value }) => setting(room, &store, Setting::Loudness, value)?,
+        Cmd::Sound(SoundCmd::Night { value }) => setting(room, &store, Setting::Night, value)?,
+        Cmd::Sound(SoundCmd::Speech { value }) => setting(room, &store, Setting::Speech, value)?,
+        Cmd::Sound(SoundCmd::Light { value }) => setting(room, &store, Setting::Light, value)?,
+        Cmd::Sound(SoundCmd::Lock { value }) => setting(room, &store, Setting::Lock, value)?,
+        Cmd::Sound(SoundCmd::Trueplay { value }) => setting(room, &store, Setting::Trueplay, value)?,
+        Cmd::Sound(SoundCmd::TvVolume { value }) => setting(room, &store, Setting::TvVolume, Some(value))?,
+        Cmd::Sound(SoundCmd::Tv) => println!("{}", control::select_tv(&speaker(room)?)?),
+        Cmd::Sound(SoundCmd::LineIn { from }) => println!("{}", select_line_in(room, from.as_deref())?),
+
+        Cmd::Profile(ProfileCmd::Film(hold)) => apply_or_hold(room, &store, "film", &hold)?,
+        Cmd::Profile(ProfileCmd::Music(hold)) => apply_or_hold(room, &store, "music", &hold)?,
+        Cmd::Profile(ProfileCmd::Late(hold)) => apply_or_hold(room, &store, "late", &hold)?,
+        Cmd::Profile(ProfileCmd::Party(hold)) => apply_or_hold(room, &store, "party", &hold)?,
+        Cmd::Profile(ProfileCmd::Profile { name, hold }) => apply_or_hold(room, &store, &name, &hold)?,
+        Cmd::Profile(ProfileCmd::Save { name }) => println!("{}", control::save_profile(&speaker(room)?, &store, &name)?),
+        Cmd::Profile(ProfileCmd::Profiles) => {
+            for (name, saved) in control::profiles(&store) {
+                let about = if saved { msg!("cli-profile-saved") } else { profile::about(&name).unwrap_or_default() };
+                println!("  {name:14} {}", paint.dim(&about));
+            }
+            println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
+        }
+        Cmd::Profile(ProfileCmd::Export { name }) => println!("{}", share::export(&store, &name)?),
+        Cmd::Profile(ProfileCmd::Import { text, name }) => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
+        Cmd::Profile(ProfileCmd::Undo) => println!("{}", control::undo(&speaker(room)?, &store)?),
+        Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }) => {
+            blind_cmd(room, &store, &setting, &values, rounds, keep, false)?;
+        }
+        Cmd::Profile(ProfileCmd::Backup { file }) => println!("{}", back_up(room, file)?),
+        Cmd::Profile(ProfileCmd::Restore { file, yes }) => println!("{}", restore(room, file, yes, false)?),
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat }) => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat)?
+        }
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::SubHelper { volume, secs, pairs, range, step, force, ungroup, yes, apply }) => {
+            sub_helper_cmd(room, &store, volume, secs, pairs, range, step, force, ungroup, yes, apply)?
+        }
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Seats { room_only }) => print!("{}", seats_text(&store, room_only, &paint)?),
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Compare { before, after, room_only, explain }) => {
+            let files = compare_files(before, after)?;
+            print!("{}", compare_text(&store, files, room_only, explain, &paint)?);
+        }
+
+        #[cfg(feature = "measure")]
+        Cmd::Measure(MeasureCmd::Suggest { try_it }) => print!("{}", suggest_text(&crate::app::suggest::run(&speaker(room)?, &store, try_it)?, &paint)),
+
+        Cmd::Playback(PlaybackCmd::Now) => {
+            let sp = speaker(room)?;
+            let rooms = || UpnpNetwork.find().unwrap_or_default();
+            let (n, leader) = playback::now_with_leader(&sp, &ours, &rooms, &open)?;
+            println!();
+            println!("  {}  {}", paint.bold(&clean_text(&sp.player().room)), paint.dim(&clean_text(&sp.player().address)));
+            if let Some(leader) = leader {
+                println!("  {}", msg!("cli-plays-with", leader = leader.as_str()));
+            }
+            for (name, val) in now_lines(&n) {
+                println!("  {name:9} {val}");
+            }
+            println!();
+        }
+        Cmd::Playback(PlaybackCmd::Pause { all: true }) => {
+            let report = everywhere(room, pause_all::Which::Pause)?;
+            println!("{}", report.text());
+            report_ok(&report)?
+        }
+        Cmd::Playback(PlaybackCmd::Resume { all: true }) => {
+            let report = everywhere(room, pause_all::Which::Resume)?;
+            println!("{}", report.text());
+            report_ok(&report)?
+        }
+        Cmd::Playback(PlaybackCmd::Pause { .. }) => do_action(room, Action::Pause)?,
+        Cmd::Playback(PlaybackCmd::Resume { .. }) => do_action(room, Action::Resume)?,
+        Cmd::Playback(PlaybackCmd::Next) => do_action(room, Action::Next)?,
+        Cmd::Playback(PlaybackCmd::Previous) => do_action(room, Action::Previous)?,
+        Cmd::Playback(PlaybackCmd::Seek { time }) => {
+            do_action(room, Action::Seek(seek_time(&time)?))?
+        }
+
+        Cmd::Playback(PlaybackCmd::Group { other_room }) => {
+            let sp = speaker(room)?;
+            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                .map_err(|_| msg!("cli-cant-see-rooms"))?;
+            println!("{}", grouping::group(&sp, &rooms, &other_room)?);
+        }
+        Cmd::Playback(PlaybackCmd::Ungroup) => println!("{}", grouping::ungroup(&speaker(room)?)?),
+        Cmd::Playback(PlaybackCmd::Move { to_room }) => println!("{}", move_music_to(room, &to_room)?),
+        Cmd::Playback(PlaybackCmd::Recover { forget }) => recover_cmd(room, forget)?,
+        Cmd::More(MoreCmd::Tuning { action }) => match action {
+            TuningCmd::Save => {
+                let sp = speaker(room)?;
+                println!("{}", msg!("cli-tuning-asking", room = clean_text(&sp.player().room)));
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let saved = tuning::save(&sp, &UpnpEvents::new(&sp.player().address), &store, now, FIRST_NOTICE)?;
+                for w in &saved.warnings {
+                    println!("{w}");
+                }
+                println!("{}", msg!("cli-tuning-saved", file = saved.path.display().to_string()));
+                println!("{}", saved.tuning.summary());
+            }
+            TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
+        },
+        Cmd::Playback(PlaybackCmd::Fade { way, time, to }) => println!("{}", fade_cmd(room, way, &time, to, &store, false)?),
+        Cmd::Playback(PlaybackCmd::Ceiling { level }) => match level.as_deref().map(str::trim) {
+            Some(w) if w.eq_ignore_ascii_case("watch") => ceiling_watch(room, &store)?,
+            Some(raw) => println!("{}", ceiling::set(&speaker(room)?, &store, crate::domain::ceiling::parse(raw)?, ceiling::Via::Terminal)?),
+            None => println!("{}", ceiling::show(&store)?),
+        },
+        Cmd::Playback(PlaybackCmd::Sleep { time }) => {
+            let sp = speaker(room)?;
+            println!(
+                "{}",
+                match time {
+                    Some(t) => sleep::set(&sp, crate::domain::sleep::parse(&t)?)?,
+                    None => sleep::status(&sp)?,
+                }
+            );
+        }
+
+        Cmd::More(MoreCmd::Queue { action }) => queue_command(room, queue_plan(action.unwrap_or(QueueCmd::List))?)?,
+
+        Cmd::More(MoreCmd::History { cmd: Some(HistoryCmd::Record), .. }) => history_record(room)?,
+        Cmd::More(MoreCmd::History { cmd, words, limit }) => history_cmd(&store, cmd.unwrap_or(HistoryCmd::Show { words, limit }))?,
+        Cmd::More(MoreCmd::Auto { cmd }) => match cmd {
+            Some(AutoCmd::Add { rule }) => println!("{}", auto::add(&store, &rule.iter().map(String::as_str).collect::<Vec<_>>())?),
+            Some(AutoCmd::Remove { number }) => println!("{}", auto::remove(&store, &number)?),
+            Some(AutoCmd::List) => auto_list(room, &store)?,
+            None => auto_run(room, &store)?,
+        },
+        Cmd::More(MoreCmd::Alarm { action }) => {
+            let sp = speaker(room)?;
+            match action.unwrap_or(AlarmCmd::List) {
+                AlarmCmd::List => print!("{}", alarm_table(&alarms::list(&sp, sp.player())?)),
+                AlarmCmd::Add { time, days, volume, play } => println!("{}", alarm_add(&sp, &time, &days, &volume, play.as_deref())?),
+                AlarmCmd::On { id } => println!("{}", alarms::set_enabled(&sp, &id, true)?),
+                AlarmCmd::Off { id } => println!("{}", alarms::set_enabled(&sp, &id, false)?),
+                AlarmCmd::Remove { id } => println!("{}", alarms::remove(&sp, &id)?),
+            }
+        }
+
+        Cmd::More(MoreCmd::Library { server, path, id, play, add, yes }) => library_command(room, server, path, id, play, add, yes)?,
+        Cmd::More(MoreCmd::Favourites) => {
+            let sp = speaker(room)?;
+            print!("{}", library_table(&favourites::favourites(&sp)?, true));
+        }
+        Cmd::More(MoreCmd::Playlists) => {
+            let sp = speaker(room)?;
+            print!("{}", library_table(&favourites::playlists(&sp)?, false));
+        }
+        Cmd::More(MoreCmd::Play { favourite: Some(q), yes, .. }) => play_library(room, true, &q, yes)?,
+        Cmd::More(MoreCmd::Play { playlist: Some(q), yes, .. }) => play_library(room, false, &q, yes)?,
+        Cmd::More(MoreCmd::Play { file, timing, shuffle, queue, add, yes, .. }) => {
+            let file = file.ok_or_else(|| msg!("cli-say-what-to-play"))?;
+            if link::looks_like_link(&file.to_string_lossy()) {
+                let used: Vec<String> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n.to_string()).collect();
+                if !used.is_empty() {
+                    return Err(msg!("cli-link-only", flags = list_comma(&used), count = (used.len() as i64)).into());
+                }
+                // checked before the speaker is asked anything
+                let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
+                let (sp, lead) = playing_speaker(room)?;
+                web::start(&sp, &ready)?;
+                println!("{}", lead.playing(&ready.title).unwrap_or_else(|| msg!("cli-playing-on", title = ready.title.as_str(), room = sp.player().room.as_str())));
+                println!("{}", paint.dim(&msg!("cli-web-hint", command = "sonostune pause")));
+                return Ok(());
+            }
+            if queue || add {
+                if yes && add {
+                    return Err(msg!("cli-add-no-yes").into());
+                }
+                if timing {
+                    return Err(msg!("cli-timing-queue").into());
+                }
+                return queue_list(room, &file, shuffle, if add { Mode::Add } else { Mode::Replace }, yes, &paint);
+            }
+            if yes {
+                return Err(msg!("cli-yes-needs").into());
+            }
+            if is_list(&file) {
+                if timing {
+                    return Err(msg!("cli-timing-one").into());
+                }
+                return play_list(room, &file, shuffle, &paint);
+            }
+            if shuffle {
+                return Err(msg!("cli-shuffle-needs").into());
+            }
+            let (sp, lead) = playing_speaker(room)?;
+            let served = play_file(&sp, &LocalServer, &file)?;
+            println!("{}", lead.playing(&name_of(&file)).unwrap_or_else(|| msg!("cli-playing-on", title = name_of(&file), room = sp.player().room.as_str())));
+            println!("{}", paint.dim(&msg!("cli-keep-open")));
+            let hint = crate::app::play::firewall_hint(&*served, crate::app::play::FETCH_WAIT);
+            if timing {
+                match served.first_fetch_ms() {
+                    0 => println!("{}", msg!("cli-timing-never")),
+                    ms => println!("{}", msg!("cli-timing-ms", ms = ms.to_string())),
+                }
+            }
+            if let Some(h) = hint {
+                eprintln!("{h}");
+            }
+            hold(&*served);
+        }
+        Cmd::More(MoreCmd::Serve { file }) => {
+            // only used to pick the right network; nothing is sent
+            let toward = speaker(room).map(|s| s.player().address.clone()).unwrap_or_else(|_| "1.1.1.1".into());
+            let srv = start_file_server(&file, &toward)?;
+            println!("{}", msg!("cli-sharing", name = name_of(&file), url = srv.url.as_str()));
+            println!("{}", paint.dim(&msg!("cli-share-warning")));
+            hold(&srv);
+        }
+        Cmd::More(MoreCmd::Say { text, all, volume }) => {
+            let words = text.join(" ");
+            if words.trim().is_empty() {
+                return Err(msg!("cli-say-what", command = "sonostune say dinner is ready").into());
+            }
+            announce_done(&announced(room, all, volume, Heard::Words(words))?)?
+        }
+        Cmd::More(MoreCmd::Announce { file, all, volume }) => announce_done(&announced(room, all, volume, Heard::File(file))?)?,
+
+        #[cfg(feature = "spectrum")]
+        Cmd::More(MoreCmd::Spectrum { file, bands }) => crate::ui::spectrum::terminal_spectrum(&file, bands.clamp(4, 200))?,
+
+        Cmd::More(MoreCmd::Window) => unreachable!("handled in main"),
+    }
+    Ok(())
+}

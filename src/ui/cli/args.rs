@@ -1,0 +1,672 @@
+//! The command line as clap reads it: the options, the commands in groups, and what the commands take.
+
+use super::*;
+
+#[derive(Parser)]
+#[command(
+    name = "sonostune",
+    version,
+    about = "Control a Sonos speaker from your computer: volume, EQ, sub and surround levels, speech enhancement, \
+undo, profiles, the TV audio format, playing local files, and measuring what Trueplay changed.",
+    after_help = "Run sonostune without a command to open the window.\n\
+Examples:\n  sonostune status\n  sonostune sub 4\n  sonostune film\n  sonostune undo\n  sonostune --room Kitchen volume 20"
+)]
+pub struct Cli {
+    /// Which room to control: its name, or the speaker's address. Without it,
+    /// sonostune uses the speaker from last time, or the only one it finds.
+    #[arg(long, global = true, value_name = "ROOM")]
+    pub(super) room: Option<String>,
+
+    /// Print the answer as one line of JSON for scripts, and errors as JSON too. Works with the commands that show or change something once
+    #[arg(long, global = true)]
+    pub(super) json: bool,
+
+    /// Try sonostune on a made-up speaker, with no network: nothing is searched or sent, and nothing is saved
+    #[arg(long, global = true)]
+    pub(super) demo: bool,
+
+    #[command(subcommand)]
+    pub(super) command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+pub(super) enum HistoryCmd {
+    /// Show what played, newest first. Words narrow it down: every word has to be in the song, the artist, the album, the room or the source
+    #[command(visible_alias = "search")]
+    Show {
+        /// Words to look for, in any case
+        words: Vec<String>,
+        /// How many to show at most (0 shows all)
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Start keeping a history of what plays (on this computer only)
+    On,
+    /// Stop keeping it. What was kept stays until you run "history clear"
+    Off,
+    /// Empty the history for good
+    Clear,
+    /// Save the history to a new file for a spreadsheet (CSV). It never replaces a file that is there
+    Export { file: std::path::PathBuf },
+    /// Stay running and keep what this room plays, until Ctrl-C. The history only sees what plays while this or the window runs
+    Record,
+}
+
+#[derive(Subcommand)]
+pub(super) enum AutoCmd {
+    /// Add a rule, for example: auto add tv 22:00-07:00 Late
+    Add {
+        /// tv, atmos, surround, stereo (what the TV sends), music, line-in or any; an optional time window like 22:00-07:00; then a profile, +join ROOM, +lead ROOM, ROOM, and/or +light on|off (status light) and +lock on|off (button lock); a tv rule can end with +regroup
+        #[arg(required = true, num_args = 1.., value_name = "WHEN [HH:MM-HH:MM] PROFILE")]
+        rule: Vec<String>,
+    },
+    /// Show the rules, in the order they are tried
+    List,
+    /// Remove a rule by its number from "auto list"
+    Remove { number: String },
+}
+
+/// A profile for a while: `late --for 2h`.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub(super) struct Hold {
+    /// Keep it on for this long (for example 30m, 2h or 1h30m, at most 12h), then put back the sound from before. Only what is still as the profile left it is put back. Keep sonostune running until then; Ctrl-C ends it early.
+    #[arg(long = "for", value_name = "TIME")]
+    pub(super) for_a_while: Option<String>,
+}
+
+/// The commands, in a few groups so that no one function builds the whole list (clap's generated code for it
+/// takes a stack frame that grows with every command). The groups are flattened: the command line is one list.
+#[derive(Subcommand)]
+pub(super) enum Cmd {
+    #[command(flatten)]
+    Room(RoomCmd),
+    #[command(flatten)]
+    Sound(SoundCmd),
+    #[command(flatten)]
+    Profile(ProfileCmd),
+    #[command(flatten)]
+    #[cfg(feature = "measure")]
+    Measure(MeasureCmd),
+    #[command(flatten)]
+    Playback(PlaybackCmd),
+    #[command(flatten)]
+    More(MoreCmd),
+}
+
+#[derive(Subcommand)]
+pub(super) enum RoomCmd {
+    /// Show everything: volume, EQ, the TV audio format, what's playing
+    Status {
+        /// On a speaker that plays Atmos: why the TV is not sending it, and what to check
+        #[arg(long)]
+        why: bool,
+    },
+    /// List the rooms sonostune can see on the network
+    #[command(alias = "discover")]
+    Rooms,
+    /// Control this room from now on (a room name or the speaker's address)
+    Use { room: String },
+    /// Put a room at the top of the list of rooms (pinned rooms come first, in the order you pinned them)
+    Pin { room: String },
+    /// Take a room off the top of the list of rooms
+    Unpin { room: String },
+    /// Show where sonostune keeps its settings, profiles and measurements
+    Paths,
+    /// Check what sonostune can see on your network, and make a report you can copy to ask for help. Changes nothing and makes no sound
+    Check {
+        /// Keep watching and write down when a speaker stops answering and when it is back. Ctrl-C stops it and shows the summary
+        #[arg(long)]
+        watch: bool,
+        /// With --watch: seconds between looks, 5 to 3600. Less than 5 becomes 5 and more than 3600 becomes 3600
+        #[arg(long, default_value_t = crate::domain::dropoff::DEFAULT_EVERY, requires = "watch")]
+        interval: u64,
+    },
+    /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
+    Watch {
+        /// Seconds between checks
+        #[arg(short, long, default_value_t = 2)]
+        interval: u64,
+    },
+
+    /// Print one line for each change on the speaker: volume, mute, play state, track, source, group and TV audio format. With --json, one line of JSON each, for scripts. Ctrl-C stops it
+    Events {
+        /// Start with the current value of every kind of change, marked "initial"
+        #[arg(long)]
+        initial: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SoundCmd {
+    /// Volume, 0 to 100 (no number: show it). In a group of rooms it sets the whole group and keeps the balance
+    #[command(alias = "vol")]
+    Volume {
+        value: Option<String>,
+        /// Change only this room, not the rooms it plays together with
+        #[arg(long, requires = "value", conflicts_with = "level_all")]
+        room_only: bool,
+        /// Put every room it plays together with at this same volume
+        #[arg(long, requires = "value")]
+        level_all: bool,
+    },
+    /// Bass, -10 to 10
+    Bass {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Treble, -10 to 10
+    Treble {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Sub level, -15 to 15 (needs a Sonos Sub)
+    Sub {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Surround level, -15 to 15 (needs surround speakers)
+    Surround {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Height (Atmos) level, -10 to 10 (needs a speaker with up-firing drivers)
+    Height {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// Surround speakers: on or off (needs surround speakers)
+    Surrounds { value: Option<String> },
+    /// How the surround speakers play music: ambient (quiet, at the back) or full (needs surround speakers)
+    #[command(name = "music-mode", alias = "musicmode")]
+    MusicMode { value: Option<String> },
+    /// Surround level for music, -15 to 15 (needs surround speakers). The `surround` command is the level for TV.
+    #[command(name = "music-surround", alias = "musicsurround")]
+    MusicSurround {
+        #[arg(allow_negative_numbers = true)]
+        value: Option<String>,
+    },
+    /// TV delay (dialog sync), 0 to 5: holds the sound back so it lines up with the picture (needs a soundbar)
+    Delay { value: Option<String> },
+    /// Sub crossover in Hz, 50 to 110: sounds below this pitch go to the sub (a Sonos Amp only)
+    Crossover { value: Option<String> },
+    /// Loudness: on or off
+    Loudness { value: Option<String> },
+    /// Night sound (quiet sounds louder, loud ones softer): on or off
+    Night { value: Option<String> },
+    /// Speech enhancement: off, low, med, high or max
+    Speech { value: Option<String> },
+    /// The status light on the speaker: on or off
+    Light { value: Option<String> },
+    /// Lock the buttons on the speaker: on or off
+    Lock { value: Option<String> },
+    /// Trueplay room tuning: on or off (to hear the difference)
+    Trueplay { value: Option<String> },
+    /// The volume the speaker jumps to when the TV turns on, 0 to 100, or off
+    #[command(name = "tv-volume", alias = "tvvol")]
+    TvVolume { value: String },
+    /// Switch the speaker back to the TV
+    Tv,
+    /// Play the line-in (a cable plugged into the speaker), or with --from another room's line-in
+    #[command(name = "line-in", alias = "linein")]
+    LineIn {
+        /// The room whose line-in to play here, for example "Shed". Without it, this room's own.
+        #[arg(long, value_name = "ROOM")]
+        from: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum ProfileCmd {
+    /// Film profile: more sub and height
+    Film(Hold),
+    /// Music profile: close to flat, a little sub
+    Music(Hold),
+    /// Late profile: night sound and clearer speech
+    Late(Hold),
+    /// Party profile: more sub and bass
+    Party(Hold),
+    /// Apply a profile by name (built in or one you saved)
+    Profile {
+        name: String,
+        #[command(flatten)]
+        hold: Hold,
+    },
+    /// Save the current sound as a profile
+    Save { name: String },
+    /// List the profiles
+    #[command(alias = "ls")]
+    Profiles,
+    /// Turn a profile into a short text to send to someone, or to use on another computer or phone
+    Export { name: String },
+    /// Save a profile from a text made by export. It only saves: apply it with profile <name>
+    Import {
+        /// The text that starts with sonostune1:
+        text: String,
+        /// Save it under this name instead of the one it came with
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Put back the sound from before the last change
+    Undo,
+    /// A blind listening test of a setting. Your own music keeps playing and sonostune plays nothing.
+    /// It switches the setting between two values at random and you say which you like better.
+    /// At the end it tells you which was which.
+    Blind {
+        /// The setting: trueplay, loudness, night, bass, treble, sub, surround or height
+        setting: String,
+        /// For a level (bass, treble, sub, ...): the two values to compare, like 0 4. A switch takes none
+        #[arg(num_args = 0..=2, allow_negative_numbers = true)]
+        values: Vec<String>,
+        /// How many rounds (3 to 10)
+        #[arg(long, default_value_t = 5)]
+        rounds: usize,
+        /// Keep the winner without asking (when there is one)
+        #[arg(long)]
+        keep: bool,
+    },
+    /// Save what sonostune can read of every room (sound settings, groups), your profiles, alarms, pinned rooms and automatic rules in one text file. Trueplay tuning can't be written back, so it is not in it
+    Backup {
+        /// Where to save it. Nothing is replaced: a name that is taken is refused (default: sonostune-backup.txt)
+        file: Option<PathBuf>,
+    },
+    /// Put a backup back. It shows what would change, room by room, and asks first. A room that is gone or is another model is skipped and named
+    Restore {
+        /// The backup file (default: sonostune-backup.txt)
+        file: Option<PathBuf>,
+        /// Put it back without asking, for scripts
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum MeasureCmd {
+    /// Measure what a setting changed (Trueplay unless you name another): plays pink noise, switches the setting
+    /// and listens with this computer's microphone. Everything is put back at the end.
+    #[cfg(feature = "measure")]
+    Measure {
+        /// Volume to measure at (default: the current volume; never above 40)
+        #[arg(long)]
+        volume: Option<i64>,
+        /// Seconds of noise per pass
+        #[arg(long, default_value_t = 10.0)]
+        secs: f64,
+        /// How many on/off pairs (at least 2)
+        #[arg(long, default_value_t = 3)]
+        pairs: usize,
+        /// Measure even though the TV or music is playing
+        #[arg(long)]
+        force: bool,
+        /// If the room is grouped, take it out of the group for the measurement and put it back after
+        #[arg(long)]
+        ungroup: bool,
+        /// Start without asking first
+        #[arg(long, short)]
+        yes: bool,
+        /// Only check the microphone; nothing plays
+        #[arg(long, conflicts_with_all = ["show", "picture"])]
+        mic_test: bool,
+        /// Show a saved measurement instead ("last", or the path of a .csv)
+        #[arg(long, value_name = "WHICH")]
+        show: Option<String>,
+        /// With --show: save the chart as a picture (a .png file) instead of printing it. Nothing plays.
+        #[arg(long, value_name = "FILE", requires = "show")]
+        picture: Option<PathBuf>,
+        /// The setting to measure: trueplay (the default), loudness, night, sub, surround, height, bass or treble
+        #[arg(long, value_name = "SETTING")]
+        setting: Option<String>,
+        /// For a level (sub, surround, height, bass, treble): the two values to compare, like 0,4
+        #[arg(long, value_name = "A,B", requires = "setting", allow_hyphen_values = true)]
+        values: Option<String>,
+        /// Name the seat you measure at (like sofa), to compare seats later with: sonostune seats
+        #[arg(long, value_name = "NAME")]
+        seat: Option<String>,
+    },
+
+    /// Put the seats you measured side by side and say where they differ most. Reads saved files only: it never
+    /// touches a speaker or the microphone. Measure each seat with: sonostune measure --seat sofa
+    #[cfg(feature = "measure")]
+    Seats {
+        /// Compare the room itself (Trueplay off) instead of what you hear now (Trueplay on)
+        #[arg(long)]
+        room_only: bool,
+    },
+
+    /// Step the sub through a few levels, measure each, and say which is flattest where the sub and the bar meet (50 to 150 Hz).
+    /// Plays pink noise and listens with this computer's microphone. The sub is put back at the end unless you pick a result.
+    #[cfg(feature = "measure")]
+    SubHelper {
+        /// Volume to measure at (default: the current volume; never above 40)
+        #[arg(long)]
+        volume: Option<i64>,
+        /// Seconds of noise per pass
+        #[arg(long, default_value_t = 8.0)]
+        secs: f64,
+        /// How many pairs of passes per level (at least 2)
+        #[arg(long, default_value_t = 3)]
+        pairs: usize,
+        /// How far either side of the sub's level to go, 1 to 8
+        #[arg(long, default_value_t = 4)]
+        range: i64,
+        /// The size of a step, 1 to 4 and not more than the range
+        #[arg(long, default_value_t = 2)]
+        step: i64,
+        /// Measure even though the TV or music is playing
+        #[arg(long)]
+        force: bool,
+        /// If the room is grouped, take it out of the group for the measurement and put it back after
+        #[arg(long)]
+        ungroup: bool,
+        /// Start without asking first
+        #[arg(long, short)]
+        yes: bool,
+        /// Set the sub to the flattest level when one is clearly the flattest, without asking
+        #[arg(long)]
+        apply: bool,
+    },
+
+    /// Compare two saved measurements, for example before and after moving the sofa. Reads saved files only:
+    /// it never touches a speaker or the microphone. No files: the newest against the one before it.
+    #[cfg(feature = "measure")]
+    Compare {
+        /// The measurement from before (a .csv file)
+        before: Option<PathBuf>,
+        /// The measurement from after (a .csv file)
+        after: Option<PathBuf>,
+        /// Compare the room itself (Trueplay off) instead of what you hear now (Trueplay on)
+        #[arg(long)]
+        room_only: bool,
+        /// Always explain what the numbers mean (otherwise only when something is marked or couldn't be judged)
+        #[arg(long)]
+        explain: bool,
+    },
+
+    /// Say what stands out in your newest measurement and one small thing to try. It is only a suggestion: it reads
+    /// saved measurements and the speaker's settings, never plays a sound, and changes nothing unless you add --try.
+    #[cfg(feature = "measure")]
+    Suggest {
+        /// Try the suggestion now. Undo takes it back
+        #[arg(long = "try")]
+        try_it: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum PlaybackCmd {
+    /// Show what's playing: the track, where it comes from and how far in it is
+    Now,
+    /// Pause what's playing. With --all: every room that is playing (rooms playing the TV are left alone, because a TV can't be paused)
+    Pause {
+        /// Pause every room that is playing, a group once. Remembers which, for `resume --all`
+        #[arg(long)]
+        all: bool,
+    },
+    /// Carry on playing after a pause. With --all: start again only the rooms that `pause --all` paused
+    Resume {
+        /// Start again the rooms `pause --all` paused, except any you started or changed since
+        #[arg(long)]
+        all: bool,
+    },
+    /// Skip to the next track
+    Next,
+    /// Go back to the previous track
+    #[command(alias = "prev")]
+    Previous,
+    /// Jump to a time in the track: seconds (83) or minutes and seconds (1:23)
+    Seek {
+        #[arg(allow_hyphen_values = true)]
+        time: String,
+    },
+
+    /// Play together with another room: the selected room joins it
+    Group {
+        /// The room to join, for example "Kitchen"
+        other_room: String,
+    },
+    /// Leave the group and play on this room's own
+    Ungroup,
+    /// Move what plays here to another room: it goes on there, and stops here
+    Move {
+        /// The room to move the music to, for example "Kitchen"
+        to_room: String,
+    },
+    /// Look for a note that a killed measurement or automatic loop left, and put the speaker back. `--forget` throws the note away instead
+    Recover {
+        /// Remove the note and put nothing back: the speaker stays as it is now
+        #[arg(long)]
+        forget: bool,
+    },
+    /// Change the volume slowly: "in" starts quiet and gets louder (waking up), "out" gets quieter and then pauses (winding down).
+    /// Give the length: 10m, 1h, 1h30m or 90 (minutes). Keep this open until it is done; Ctrl-C stops it and puts the volume back
+    Fade {
+        #[arg(value_enum)]
+        way: FadeWay,
+        // a minus sign stays a value, so our own message can explain it
+        #[arg(allow_negative_numbers = true)]
+        time: String,
+        /// For "in": how loud it gets to, 1 to 100. Without it, the volume the room has now
+        #[arg(long)]
+        to: Option<i64>,
+    },
+    /// A highest volume for a room: "ceiling 40" sets it, "ceiling off" takes it away, "ceiling" shows them, and "ceiling watch" keeps them (it stays running). Only works while sonostune runs. It only ever turns a volume down
+    Ceiling {
+        // a minus sign stays a value, so our own message can explain it; "--room" is still the room
+        #[arg(allow_negative_numbers = true, value_name = "40|off|watch")]
+        level: Option<String>,
+    },
+    /// Stop the music after a while: 30m, 1h, 1h30m or 90 (minutes). "off" cancels it; with nothing it shows the time left
+    Sleep {
+        // a minus sign stays a value, so our own message can explain it; "--room" is still the room
+        #[arg(allow_negative_numbers = true)]
+        time: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum MoreCmd {
+    /// See the speaker's queue and change it: play a track, remove, move, empty, save. Alone, it lists the tracks
+    Queue {
+        #[command(subcommand)]
+        action: Option<QueueCmd>,
+    },
+
+    /// A history of what each room played, kept on this computer when you turn it on. Alone, it shows the newest
+    #[command(args_conflicts_with_subcommands = true)]
+    History {
+        #[command(subcommand)]
+        cmd: Option<HistoryCmd>,
+        /// Words to look for, in any case: every word has to be in the song, the artist, the album, the room or the source
+        words: Vec<String>,
+        /// How many to show at most (0 shows all)
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+
+    /// Switch profiles by themselves while this runs, following your rules. Ctrl-C ends it and puts the sound back.
+    Auto {
+        #[command(subcommand)]
+        cmd: Option<AutoCmd>,
+    },
+
+    /// See and set the speaker's alarms (the Sonos app shows the same ones). Alone, it lists them
+    Alarm {
+        #[command(subcommand)]
+        action: Option<AlarmCmd>,
+    },
+
+    /// Browse a music server on your network, such as a NAS (a storage box) or a computer sharing its music, and play from it. On its own, lists the servers it finds
+    #[command(alias = "nas")]
+    Library {
+        /// The server, by its number or its name (see: sonostune library)
+        server: Option<String>,
+        /// Where to look in it: names or numbers with a / between, like Music/Beatles/1. Leave it out for the top
+        path: Option<String>,
+        /// A folder by its own id (--json shows them) instead of a path
+        #[arg(long, value_name = "ID", conflicts_with = "path")]
+        id: Option<String>,
+        /// Play it now: an album or folder replaces the queue (and asks first when the queue holds songs), one song plays on its own
+        #[arg(long, requires = "server", conflicts_with = "add")]
+        play: bool,
+        /// Put it at the end of the speaker's queue instead, and leave what plays alone
+        #[arg(long, requires = "server")]
+        add: bool,
+        /// With --play: replace the queue without asking
+        #[arg(long, short, requires = "play")]
+        yes: bool,
+    },
+    /// List the speaker's Sonos favourites, numbered. Play one with: sonostune play --favourite 2
+    Favourites,
+    /// List the Sonos playlists the speaker keeps. Play one with: sonostune play --playlist Friday
+    Playlists,
+
+    /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning. Changes nothing
+    Tuning {
+        #[command(subcommand)]
+        action: TuningCmd,
+    },
+
+    /// Play an audio file from this computer on the speaker, a web radio link, or a Sonos favourite or playlist
+    Play {
+        /// A file, a folder of songs, a playlist file (.m3u or .m3u8), or a web link (http:// or https://) to a radio stream or an audio file
+        #[arg(required_unless_present_any = ["favourite", "playlist"])]
+        file: Option<PathBuf>,
+        /// Show how long the speaker took to start fetching it
+        #[arg(long)]
+        timing: bool,
+        /// Play a folder or playlist in a random order
+        #[arg(long)]
+        shuffle: bool,
+        /// Put the songs in the speaker's own queue (the Sonos app shows them) and play from the first. Replaces what is in the queue
+        #[arg(long, conflicts_with_all = ["add", "favourite", "playlist"])]
+        queue: bool,
+        /// Put the songs at the end of the speaker's queue instead, and leave what plays alone
+        #[arg(long, conflicts_with_all = ["favourite", "playlist"])]
+        add: bool,
+        /// Play a Sonos favourite, by its number or its name (see: sonostune favourites)
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "playlist", "timing", "shuffle"])]
+        favourite: Option<String>,
+        /// Play a Sonos playlist, by its number or its name (see: sonostune playlists)
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["file", "timing", "shuffle"])]
+        playlist: Option<String>,
+        /// With --queue, --favourite or --playlist: replace the queue without asking
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Share an audio file on the network without playing it
+    Serve { file: PathBuf },
+    /// Say something through the speaker, in this room or with --all in every room, then put the music back. Uses the voice of this computer
+    Say {
+        text: Vec<String>,
+        /// Say it in every room (a group once, through its leader)
+        #[arg(long)]
+        all: bool,
+        /// How loud it is, 0 to 100 (default: each room's own volume). The volume goes back afterwards
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..=100))]
+        volume: Option<i64>,
+    },
+    /// Play a sound file as an announcement (a doorbell, say), then put the music back at its place and volume
+    Announce {
+        file: PathBuf,
+        /// Play it in every room (a group once, through its leader)
+        #[arg(long)]
+        all: bool,
+        /// How loud it is, 0 to 100 (default: each room's own volume). The volume goes back afterwards
+        #[arg(long, value_parser = clap::value_parser!(i64).range(0..=100))]
+        volume: Option<i64>,
+    },
+
+    /// Show a scrolling spectrum of an audio file in the terminal
+    #[cfg(feature = "spectrum")]
+    Spectrum {
+        file: PathBuf,
+        /// How many frequency bands
+        #[arg(short, long, default_value_t = 32)]
+        bands: usize,
+    },
+
+    /// Open the window (the same as running sonostune on its own)
+    #[command(alias = "gui")]
+    Window,
+}
+
+#[derive(Subcommand)]
+pub(super) enum TuningCmd {
+    /// Ask the speaker for its room tuning and save it to a file. Nothing on the speaker changes
+    Save,
+    /// Show a saved file in a readable way
+    Show { file: PathBuf },
+}
+
+// A minus sign stays a value in these, so our own message can explain it; "--room" is still the room.
+#[derive(Subcommand)]
+pub(super) enum QueueCmd {
+    /// Show the tracks in the queue, numbered, with the one that plays marked
+    List,
+    /// Play the queue from this track on
+    Play {
+        #[arg(allow_negative_numbers = true)]
+        number: String,
+    },
+    /// Take a track out of the queue, or a block of them, for example: queue remove 4 or queue remove 4-6
+    Remove {
+        #[arg(allow_negative_numbers = true)]
+        tracks: String,
+        /// Don't ask. The tracks that go are still named
+        #[arg(long, short)]
+        yes: bool,
+        /// With --yes: the name of the first track you mean. If track N has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
+    },
+    /// Move a track to another place, for example: queue move 5 to 2
+    Move {
+        #[arg(num_args = 2..=3, allow_negative_numbers = true, value_names = ["FROM", "to", "TO"])]
+        words: Vec<String>,
+        /// Don't ask
+        #[arg(long, short)]
+        yes: bool,
+        /// With --yes: the name of the track you mean to move. If it has another name, nothing changes
+        #[arg(long, requires = "yes", value_name = "TITLE")]
+        expect: Option<String>,
+    },
+    /// Empty the queue. It asks first, because it can't be put back
+    Clear {
+        /// Don't ask
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Keep the queue as a Sonos playlist, for example: queue save Friday night
+    Save {
+        #[arg(required = true, num_args = 1..)]
+        name: Vec<String>,
+        /// Don't ask when a playlist with this name exists (a second one is made)
+        #[arg(long, short)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum AlarmCmd {
+    /// Show every alarm, in every room
+    List,
+    /// Add an alarm in this room. It plays the Sonos chime, or a Sonos favourite you pick, for example: alarm add 07:30 --days weekdays --play "Morning radio"
+    Add {
+        /// The time on the speaker's own clock, 24 hours: 07:30
+        time: String,
+        /// once, daily, weekdays, weekends, or days like mon,wed,fri
+        #[arg(long, default_value = "once")]
+        days: String,
+        /// 1 to 100
+        #[arg(long, default_value = "20", allow_negative_numbers = true)]
+        volume: String,
+        /// Play a Sonos favourite, by its number or its name (see: sonostune favourites), instead of the chime
+        #[arg(long, value_name = "FAVOURITE")]
+        play: Option<String>,
+    },
+    /// Turn an alarm on (the number is in alarm list)
+    On { id: String },
+    /// Turn an alarm off without removing it
+    Off { id: String },
+    /// Remove an alarm for good
+    Remove { id: String },
+}
