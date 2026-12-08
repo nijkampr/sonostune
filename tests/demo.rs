@@ -100,7 +100,7 @@ fn the_demo_starts_on_a_song_and_the_tv_is_one_command_away() {
     let text = out(&o);
     assert!(text.contains("Evening Drive") && text.contains("The Lantern Club") && text.contains("Night Shift"), "{text}");
     assert!(text.contains(" / "), "a position and a length are shown: {text}");
-    for args in [&["pause"][..], &["resume"], &["next"], &["tv"]] {
+    for args in [&["pause"][..], &["resume"], &["next"], &["previous"], &["seek", "1:00"], &["tv"]] {
         let o = home.run(args);
         assert_eq!(o.status.code(), Some(0), "{args:?}: {}", err(&o));
     }

@@ -82,12 +82,18 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
         return Ok(());
     }
     match cmd {
-        Cmd::Status => {
+        Cmd::Status { why } => {
             let st = sp.read()?;
             if json {
                 say_line(&mark_json(&json::status(sp.player(), &st)));
             } else {
                 show_status(sp.player(), &st, &paint);
+                if why {
+                    println!();
+                    for line in crate::app::atmos::lines(&st) {
+                        println!("  {line}");
+                    }
+                }
             }
         }
         Cmd::Rooms => {
@@ -176,8 +182,14 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 println!();
             }
         }
-        Cmd::Pause | Cmd::Resume => {
-            let action = if matches!(cmd, Cmd::Pause) { Action::Pause } else { Action::Resume };
+        Cmd::Pause | Cmd::Resume | Cmd::Next | Cmd::Previous | Cmd::Seek { .. } => {
+            let action = match &cmd {
+                Cmd::Pause => Action::Pause,
+                Cmd::Next => Action::Next,
+                Cmd::Previous => Action::Previous,
+                Cmd::Seek { time } => Action::Seek(seek_time(time)?),
+                _ => Action::Resume,
+            };
             let said = playback::act(sp, None, action)?;
             if json {
                 say_line(&mark_json(&json::ok(&said)));
