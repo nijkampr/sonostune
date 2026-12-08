@@ -221,6 +221,7 @@ impl Auto {
         let input = Input {
             source: &playing.source,
             tv_sound: st.caps.tv && st.format.family() != Family::Silent,
+            layout: st.caps.tv.then(|| st.format.layout()).flatten(),
             active: playing.state != Play::Stopped,
             minute,
         };
@@ -233,6 +234,21 @@ impl Auto {
             self.watch_group(sp, &st, chosen, now);
         }
         let in_charge = self.active.as_ref().map(|a| a.rule.clone());
+        // a format that flickers (a film that drops to stereo for a moment) doesn't switch the profile: the rule in
+        // charge keeps it until the format has stayed away for the grace period, like a source that goes away.
+        // Only the format counts: the TV still sends sound and only the layout differs. A format we don't know
+        // is let go after the same 90 seconds. Another source switches at once, and so does the end of a time window while the format stays the same.
+        // The clock is quiet_since, shared with the "no rule fits" wait: a TV that was silent for a while
+        // before the new format came has already used up part of the 90 seconds.
+        if let (Some(cur), Some(next)) = (&in_charge, chosen) {
+            let format_only = input.source == &crate::domain::Source::Tv && input.tv_sound && input.layout != cur.trigger.layout();
+            if cur.trigger.layout().is_some() && format_only && next != cur && rules.contains(cur) {
+                let since = *self.quiet_since.get_or_insert(now);
+                if now.saturating_sub(since) < GRACE {
+                    return Ok(None);
+                }
+            }
+        }
         match (chosen, in_charge) {
             (Some(rule), Some(cur)) if cur == *rule => {
                 self.quiet_since = None;
@@ -2067,7 +2083,7 @@ mod tests {
     fn bad_rules_and_numbers_say_what_to_do() {
         let store = MemStore::default();
         assert!(add(&store, &["tv", "ghost"]).unwrap_err().to_string().contains("no profile called 'ghost'"));
-        assert!(add(&store, &["radio", "late"]).unwrap_err().to_string().contains("tv, music, line-in or any"));
+        assert!(add(&store, &["radio", "late"]).unwrap_err().to_string().contains("tv, atmos, surround, stereo, music, line-in or any"));
         assert!(add(&store, &["tv", "late"]).is_ok());
         assert!(add(&store, &["tv", "late"]).unwrap_err().to_string().contains("already there"));
         for bad in ["0", "2", "x", "-1", ""] {
@@ -2619,6 +2635,181 @@ mod tests {
         assert_eq!(lines, ["any 22:00-07:00 +light off", "tv Film +light on +lock off +regroup", "music +join Den"], "a group rule has none");
         let e = add_rule_from_form(&store, Trigger::Any, "", "", Choice::Nothing, false, Switches::default()).unwrap_err().to_string();
         assert!(e.contains("no profile has to do something else"), "{e}");
+    }
+
+    fn film_and_music() -> Vec<Rule> {
+        rules(&["atmos film", "stereo late"])
+    }
+    fn send(sp: &FakeSpeaker, code: i64) {
+        sp.edit(|s| s.format = AudioFormat(code));
+    }
+
+    #[test]
+    fn a_format_rule_switches_when_the_format_changes_and_stays_a_while_when_it_flickers() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = film_and_music();
+        let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'film'") && said.contains("the TV sends Dolby Atmos"), "{said}");
+        assert_eq!(sp.state().sub, 5);
+        // stereo for a moment: nothing is undone or redone
+        let writes = sp.writes().len();
+        send(&sp, 2);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(30)).unwrap(), None);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(30) + GRACE - Duration::from_secs(1)).unwrap(), None);
+        assert_eq!((sp.state().sub, sp.writes().len()), (5, writes), "still film");
+        // Atmos is back: the clock starts over
+        send(&sp, 59);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(30) + GRACE).unwrap(), None);
+        send(&sp, 2);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(30) + GRACE + Duration::from_secs(10)).unwrap(), None);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(30) + GRACE + Duration::from_secs(10) + GRACE - Duration::from_secs(1)).unwrap(), None, "the grace period started again");
+        // stereo stays: now the stereo rule takes over
+        let said = auto.tick(&sp, &store, &r, MIN, at(30) + GRACE + Duration::from_secs(10) + GRACE).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'late'") && said.contains("the TV sends stereo"), "{said}");
+        assert_eq!((sp.state().sub, sp.state().night), (0, true));
+        send(&sp, 0);
+        auto.tick(&sp, &store, &r, MIN, at(400)).unwrap();
+        auto.tick(&sp, &store, &r, MIN, at(400) + GRACE).unwrap();
+        assert_eq!((sp.state().sub, sp.state().night, sp.state().height), (4, false, 2), "the sound from before the first switch");
+        assert!(!auto.switched());
+    }
+
+    #[test]
+    fn a_format_nobody_knows_holds_the_rule_for_the_grace_period_and_then_lets_go() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["atmos film"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        send(&sp, 123_456);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(10)).unwrap(), None);
+        let said = auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap().unwrap();
+        assert!(said.starts_with("No rule fits any more"), "{said}");
+        assert_eq!(sp.state().sub, 4);
+    }
+
+    #[test]
+    fn a_format_rule_goes_back_when_the_tv_goes_off_and_when_the_rule_is_taken_out() {
+        for how in ["tv off", "rule removed"] {
+            let (sp, store) = rig();
+            let mut auto = Auto::default();
+            let r = rules(&["atmos film"]);
+            auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+            assert_eq!(sp.state().sub, 5);
+            if how == "tv off" {
+                tv_off(&sp);
+                assert_eq!(auto.tick(&sp, &store, &r, MIN, at(10)).unwrap(), None);
+                auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap();
+            } else {
+                let said = auto.tick(&sp, &store, &[], MIN, at(10)).unwrap().unwrap();
+                assert!(said.contains("That rule is gone"), "{said}");
+            }
+            assert_eq!(sp.state().sub, 4, "{how}");
+            assert!(!auto.switched(), "{how}");
+        }
+    }
+
+    #[test]
+    fn a_format_rule_is_put_back_when_the_loop_stops_fails_or_panics() {
+        // stopped
+        let (sp, store) = rig();
+        with_rules(&store, &["atmos film"]);
+        let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+        let mut said = Vec::new();
+        run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
+            if m.starts_with("Switched") {
+                assert_eq!(sp.state().sub, 5);
+                stop.store(true, Ordering::SeqCst);
+            }
+            said.push(m);
+        })
+        .unwrap();
+        assert_eq!(sp.state().sub, 4);
+        assert!(said.last().unwrap().starts_with("Put the sound back"), "{said:?}");
+        // panicked
+        let (sp, store) = rig();
+        with_rules(&store, &["atmos film"]);
+        let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+        let mut boom = true;
+        let res = run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            if m.text().starts_with("Switched") && std::mem::take(&mut boom) {
+                panic!("a bug in the code that says things");
+            }
+        });
+        assert!(res.unwrap_err().to_string().contains("internal error"));
+        assert_eq!(sp.state().sub, 4);
+        // the window's switch turned off
+        let (sp, store) = rig();
+        with_rules(&store, &["atmos film"]);
+        let (wall, clock, stop) = (FixedWall::at(MIN), FakeClock::default(), AtomicBool::new(false));
+        let mut gated = env(&sp, &store, &wall, &clock, &stop);
+        gated.gated = true;
+        run(&gated, &mut FakeWake::advancing(&clock, GRACE / 3), &mut |m| {
+            let m = m.text().to_string();
+            if m.starts_with("Switched") {
+                let mut f = store.load_auto().unwrap();
+                f.on = false;
+                store.save_auto(&f).unwrap();
+            } else if m.starts_with("Automatic profiles are off.") {
+                stop.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap();
+        assert_eq!(sp.state().sub, 4);
+        // finished by the caller
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["atmos film"]), MIN, at(0)).unwrap();
+        assert!(auto.switched());
+        assert!(auto.finish(&sp, &store).is_some());
+        assert!(!auto.switched());
+        assert_eq!(sp.state().sub, 4);
+    }
+
+    #[test]
+    fn a_speaker_without_a_tv_input_never_fires_a_format_rule() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.caps.tv = false);
+        let mut auto = Auto::default();
+        assert_eq!(auto.tick(&sp, &store, &rules(&["atmos film", "stereo film", "surround film"]), MIN, at(0)).unwrap(), None);
+        assert!(sp.writes().is_empty() && !auto.switched());
+    }
+
+    #[test]
+    fn a_format_rule_is_left_at_once_for_another_source_or_when_its_window_ends() {
+        // the person starts music while the TV input still reads as Atmos
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["atmos film", "music late"]);
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        music(&sp);
+        let said = auto.tick(&sp, &store, &r, MIN, at(5)).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'late'") && said.contains("music is playing"), "{said}");
+        // the window of the format rule ends and a later rule fits: no waiting
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["atmos 22:00-07:00 late", "tv film"]);
+        auto.tick(&sp, &store, &r, 23 * 60, at(0)).unwrap();
+        assert_eq!((sp.state().sub, sp.state().night), (0, true));
+        let said = auto.tick(&sp, &store, &r, 8 * 60, at(5)).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'film'"), "{said}");
+        assert_eq!((sp.state().sub, sp.state().night), (5, false));
+    }
+
+    #[test]
+    fn the_wait_for_a_new_format_counts_from_when_the_old_one_went_quiet() {
+        // intended: one clock for "the format that fitted is gone", silent or not
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = film_and_music();
+        auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+        tv_off(&sp);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(10)).unwrap(), None);
+        send(&sp, 2);
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(10) + GRACE - Duration::from_secs(1)).unwrap(), None, "still held");
+        let said = auto.tick(&sp, &store, &r, MIN, at(10) + GRACE).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'late'"), "90 seconds after the format went, not after stereo came: {said}");
     }
 
     #[test]
