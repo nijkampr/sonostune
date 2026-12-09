@@ -2122,7 +2122,7 @@ tuning-part-none = xx: none of the ID, coefficients or mode
 tuning-warn-incomplete = xx: The speaker reported { $has }, but not { $lacks }. A copy without all three is incomplete.
 
 # { $names } is a list of names from the speaker.
-tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list, and the notice itself is saved whole.
+tuning-warn-unreadable = xx: These parts of the notice had no value we could read: { $names }. They are left out of the list. Only the calibration values and the names of the other parts are saved.
 
 # { $why } is the reason from the computer.
 tuning-warn-no-status = xx: Couldn't ask the speaker for its tuning status ({ $why }). The rest is saved.

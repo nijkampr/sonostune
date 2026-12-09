@@ -10,7 +10,7 @@
 ## Putting the speaker back after a run was cut short
 
 # Said first in every message about a speaker that is not back. The window shows it as a problem.
-recover-stuck = De speaker staat nog niet terug.
+recover-stuck = De speaker is nog niet terug.
 
 # { $why } is the reason from the computer, for example "disk full".
 recover-no-note = Kon geen notitie bewaren van hoe de speaker stond ({ $why }). Als sonostune halverwege wordt afgesloten, kan het dus niets zelf terugzetten. Aan het eind zet het alles wel terug.
@@ -161,7 +161,7 @@ window-closing = Het geluid wordt teruggezet, daarna sluit dit venster. Dat kan 
 window-check-measuring = Controleer het volume, de geluidsinstellingen en wat er speelde in de Sonos-app.
 window-check-sound = Controleer het volume, de bas, de hoge tonen en de andere geluidsinstellingen in de Sonos-app.
 window-check-restoring = Controleer de geluidsinstellingen, groepen en wekkers van je kamers in de Sonos-app, want er werd een back-up teruggezet.
-window-quit-title = de speaker staat nog niet terug
+window-quit-title = de speaker is nog niet terug
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = Toch sluiten? { $check }
 window-keep-waiting = blijf wachten
@@ -811,9 +811,9 @@ profile-name-bad = '{ $name }' werkt niet als profielnaam: gebruik maximaal 40 t
 profile-name-built-in = '{ $name }' is een ingebouwd profiel. Kies een andere naam.
 # Sleep timer (src/domain/sleep.rs). 30m, 1h, 1h30m, 90 and off are what to type: keep them.
 # { $text } is what was typed.
-sleep-unreadable = Kon "{ $text }" niet lezen als slaaptijd. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of off om hem te annuleren.
-sleep-too-short = Een slaaptimer moet minstens 1 minuut duren. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of off om hem te annuleren.
-sleep-too-long = De langste slaaptimer is 23 uur en 59 minuten. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of off om hem te annuleren.
+sleep-unreadable = Kon "{ $text }" niet lezen als slaaptijd. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of typ het woord off om hem te annuleren.
+sleep-too-short = Een slaaptimer moet minstens 1 minuut duren. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of typ het woord off om hem te annuleren.
+sleep-too-long = De langste slaaptimer is 23 uur en 59 minuten. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of typ het woord off om hem te annuleren.
 # Time left, in short form. { $hours } and { $minutes } are whole numbers.
 sleep-left-none = minder dan een minuut
 sleep-left-minutes = { $minutes } min
@@ -2121,7 +2121,7 @@ tuning-part-none = geen van het ID, de coëfficiënten of de stand
 tuning-warn-incomplete = De speaker meldde { $has }, maar niet { $lacks }. Een kopie zonder alle drie is onvolledig.
 
 # { $names } is a list of names from the speaker.
-tuning-warn-unreadable = Deze delen van de melding hadden geen waarde die we konden lezen: { $names }. Ze zijn weggelaten uit de lijst, en de melding zelf is helemaal bewaard.
+tuning-warn-unreadable = Deze delen van de melding hadden geen waarde die we konden lezen: { $names }. Ze zijn weggelaten uit de lijst. Alleen de kalibratiewaarden en de namen van de andere delen worden bewaard.
 
 # { $why } is the reason from the computer.
 tuning-warn-no-status = Kon de speaker niet om zijn afstemmingsstatus vragen ({ $why }). De rest is bewaard.

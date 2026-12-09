@@ -432,7 +432,7 @@ pub mod tests {
     fn dutch_is_used_when_asked_for_and_reads_as_dutch() {
         in_language("nl", || {
             assert_eq!(loader().current_language().to_string(), "nl");
-            assert_eq!(msg!("recover-stuck"), "De speaker staat nog niet terug.");
+            assert_eq!(msg!("recover-stuck"), "De speaker is nog niet terug.");
             // values come out whole, with no invisible marks
             let said = msg!("recover-forget-none", room = "Den");
             assert_eq!(said, "Er is geen notitie voor Den. Er valt niets te vergeten.");
