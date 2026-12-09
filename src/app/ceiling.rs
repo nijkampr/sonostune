@@ -24,8 +24,10 @@ const WATCH: &str = "sonostune ceiling watch";
 pub enum Via {
     /// The command line: keeping it means leaving `sonostune ceiling watch` (or auto) running.
     Terminal,
-    /// The window: it keeps the ceiling while it is open.
+    /// The window: it keeps the ceiling while it is open, or the background service runs.
     Window,
+    /// The phone: only while the app is open, there is no background service.
+    Phone,
 }
 
 /// Set the ceiling of the room `sp` talks to, or take it away with None. Nothing is sent to the speaker, so taking
@@ -45,6 +47,7 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>, via: Via) ->
             let said = match via {
                 Via::Terminal => msg!("ceiling-set", room = room.as_str(), level = level, command = WATCH, service = super::service::INSTALL),
                 Via::Window => msg!("ceiling-set-window", room = room.as_str(), level = level),
+                Via::Phone => msg!("ceiling-set-phone", room = room.as_str(), level = level),
             };
             match sp.room_volume(me).ok().filter(|v| *v > level) {
                 Some(volume) => format!("{said} {}", msg!("ceiling-set-above", volume = volume, level = level)),
@@ -486,6 +489,13 @@ mod tests {
         store.fail_ceiling_loads.store(true, Ordering::SeqCst);
         let e = standing(&store, &sp.player().uuid).unwrap_err().to_string();
         assert!(e.contains("ceilings.txt"), "{e}");
+    }
+
+    #[test]
+    fn the_phone_message_never_names_the_background_service() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        let said = set(&sp, &store, Some(40), Via::Phone).unwrap();
+        assert!(said.contains("while sonostune is open") && !said.contains("service") && !said.contains("sonostune ceiling watch"), "{said}");
     }
 
     #[test]

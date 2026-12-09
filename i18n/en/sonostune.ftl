@@ -1027,7 +1027,7 @@ auto-pick-room = Type the name of the room first. Several rooms are separated by
 # { $checkbox } is the label of the box in the window.
 auto-keep-needs-regroup = A rule with no profile has to do something else. Set the status light or the buttons, tick '{ $checkbox }' for a TV rule, or pick a profile.
 # { $service } is a command to type: keep it exactly as it is.
-auto-switch-on = Automatic profiles are on. The rules switch the sound while sonostune is open or the background service runs. To start the service, type: { $service }
+auto-switch-on = Automatic profiles are on. The rules switch the sound while sonostune is open. To keep them going without a window, install the background service with { $service }.
 auto-switch-off = Automatic profiles are off. If a rule had switched the sound, it is put back.
 auto-no-rules = There are no rules to remove.
 # { $text } is what was typed. { $count } is how many rules there are.
@@ -3564,6 +3564,8 @@ cli-ceiling-stopping = stopping
 # Window: the switch for a room's volume ceiling, and its hover help.
 window-ceiling = volume ceiling
 window-ceiling-tip = The volume in this room is turned down when it goes above this level, whoever raised it. It works while this window is open, whether the automatic profiles are on or off, and while sonostune runs on a computer or as the background service. With sonostune closed and no service, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
+# Said on the phone, which has no background service.
+window-ceiling-tip-phone = The volume in this room is turned down when it goes above this level, whoever raised it. It works while sonostune is open. With sonostune closed, nothing keeps it. Off means no ceiling, and turning it off changes nothing on the speaker.
 ## Back up the whole system and put it back (src/app/backup.rs)
 ## { $command } is a command to type. Keep it exactly as it is.
 
@@ -3951,6 +3953,8 @@ voice-stopped = Stopped before the message was ready. Nothing was played.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
 ceiling-set-window = The volume in { $room } will not stay above { $level } while this window is open or the background service runs, whether the automatic profiles are on or off. With both closed, nothing keeps it.
+# { $room } is a room name. { $level } is the ceiling. Said on the phone, which has no background service.
+ceiling-set-phone = The volume in { $room } will not stay above { $level } while sonostune is open. With it closed, nothing keeps it.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Line { $number } of { $file } isn't a ceiling. It should be a volume from 1 to 100, the room's id and its name. Fix that line, or delete the file and set the ceilings again.
 # { $why } is the reason the ceilings could not be read, with what to do.
@@ -4340,7 +4344,7 @@ soft-not-kept-alarm-stays = Sonostune couldn't keep the soft alarm ({ $why }), a
 soft-capped = { $room } has a volume ceiling of { $level }, so the alarm climbs to { $level } and not to { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
 # { $service } is a command to type: keep it exactly as it is.
-soft-added = It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is running: with the window open, with the background service (install it with { $service }), or with { $command } left running on a computer that stays on. Without one of them the alarm still rings, but only at volume { $start }, softer than you asked for.
+soft-added = It starts at volume { $start } and climbs to { $to } over { $length } while sonostune runs: keep the window open, install the background service ({ $service }) or leave { $command } running. Without one of them the alarm still rings, but only at volume { $start }.
 # { $why } is the reason from the computer.
 soft-log-cant-read = Couldn't read the soft alarms, so none was brought up ({ $why }).
 # { $room } is a room name. { $why } is the reason, a whole sentence.
@@ -4597,10 +4601,14 @@ window-measure-blind-busy = A blind test is using this room. Finish or stop it f
 
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
 soft-added-window = It starts at volume { $start } and climbs to { $to } over { $length }, but only while this window is open or the background service runs. Without them the alarm still rings, but only at volume { $start }, softer than you asked for.
+# { $to } and { $start } are volumes (numbers). { $length } is a time. Said on the phone, which has no background service.
+soft-added-phone = It starts at volume { $start } and climbs to { $to } over { $length }, but only while sonostune is open. If it is closed, the alarm still rings, but only at volume { $start }, softer than you asked for.
 # The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
 window-alarm-soft = start soft, over { $time }
 # Shown under the alarm row while the soft choice is on.
 window-alarm-soft-note = A soft alarm starts quiet and climbs to its volume, but only while sonostune is open or the background service runs. Without them, the alarm still rings, but only at its start volume, softer than you asked for.
+# Said on the phone, which has no background service.
+window-alarm-soft-note-phone = A soft alarm starts quiet and climbs to its volume, but only while sonostune is open. If it is closed, the alarm still rings, but only at its start volume, softer than you asked for.
 # The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
 window-sleep-fade = fade out over the last { $time }
 # Shown when the pointer rests on the sleep fade choice.

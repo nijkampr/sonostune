@@ -52,7 +52,7 @@
 - **Safer files and links.** Files are private and capped, and a web link can't lead to your own network ([#74](https://github.com/nijkampr/sonostune/issues/74)).
 - **A start that fits on Windows.** More stack for the program at start ([#155](https://github.com/nijkampr/sonostune/issues/155)).
 - **Old Shoutcast stations.** Radio stations that answer in the old Shoutcast way play ([#65](https://github.com/nijkampr/sonostune/issues/65)).
-- **A background service.** `service install` keeps the rules, the volume ceilings, the soft alarms and the history going without a window. See [The background service](service.md).
+- **A background service.** Not tried on a real computer yet. `service install` keeps the rules, the volume ceilings, the soft alarms and the history going without a window. See [The background service](service.md).
 - **Tab completion.** `completions` prints a script for bash, zsh, fish and PowerShell.
 - **A profile as a QR code.** `export --qr` and the window's **share a profile** show a code a phone can scan.
 - **More in rules and alarms.** A rule can start music (`+play`) and run on some days (`+days`), and an alarm can ring in more rooms (`alarm add --with`).

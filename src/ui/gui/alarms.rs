@@ -159,7 +159,7 @@ fn make(sp: &dyn Device, store: &dyn Store, me: &Player, time: TimeOfDay, days: 
             if sp.has_fixed_volume() == Some(true) {
                 return Err(msg!("fade-volume-fixed", room = clean_text(&me.room)).into());
             }
-            soft::add_where(sp, store, me, time, days, DEFAULT_VOLUME, program, length, soft::Where::Window)
+            soft::add_where(sp, store, me, time, days, DEFAULT_VOLUME, program, length, if cfg!(target_os = "android") { soft::Where::Phone } else { soft::Where::Window })
         }
     }
 }
@@ -376,7 +376,7 @@ impl Alarms {
         let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
         ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 13.0))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if self.soft {
-            ui.label(mono_sized(msg!("window-alarm-soft-note"), 10.0).color(MUTED));
+            ui.label(mono_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 10.0).color(MUTED));
         }
         ui.label(mono_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 10.0).color(MUTED));
         if let Some(j) = job {
@@ -489,7 +489,7 @@ impl Alarms {
         let rooms_asked = !self.with.is_empty() && presets[self.days] != Recurrence::Once;
         ui.add_enabled(!rooms_asked, egui::Checkbox::new(&mut self.soft, mono_sized(msg!("window-alarm-soft", time = crate::domain::sleep::left(SOFT_LENGTH)), 11.0))).on_disabled_hover_text(msg!("window-alarm-soft-or-rooms"));
         if self.soft {
-            ui.label(mono_sized(msg!("window-alarm-soft-note"), 10.0).color(MUTED));
+            ui.label(mono_sized(if cfg!(target_os = "android") { msg!("window-alarm-soft-note-phone") } else { msg!("window-alarm-soft-note") }, 10.0).color(MUTED));
         }
         ui.label(mono_sized(msg!("window-alarm-footnote", volume = (DEFAULT_VOLUME as i64)), 10.0).color(MUTED));
         if let Some(j) = job {

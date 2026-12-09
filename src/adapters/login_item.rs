@@ -79,7 +79,13 @@ fn write_file(path: &Path, bytes: &[u8]) -> R<()> {
 fn write_new_file(path: &Path, bytes: &[u8]) -> R<()> {
     let said = |e: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> { msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()).into() };
     let mut file = private_options().write(true).create_new(true).open(path).map_err(said)?;
-    file.write_all(bytes).map_err(said)
+    if let Err(e) = file.write_all(bytes) {
+        // the file is ours, made a moment ago: do not leave half of it behind
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(said(e));
+    }
+    Ok(())
 }
 
 /// Open options for a file only this person may read or write (on Windows the folder's own rights apply).

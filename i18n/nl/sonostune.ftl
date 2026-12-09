@@ -1027,7 +1027,7 @@ auto-pick-room = Typ eerst de naam van de kamer. Meer kamers scheid je met komma
 # { $checkbox } is the label of the box in the window.
 auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Stel het statuslampje of de knoppen in, vink '{ $checkbox }' aan voor een tv-regel, of kies een profiel.
 # { $service } is a command to type: keep it exactly as it is.
-auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is of de achtergronddienst draait. Typ dit om de dienst te starten: { $service }
+auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is. Installeer de achtergronddienst met { $service } om ze zonder venster te laten doorgaan.
 auto-switch-off = De automatische profielen staan uit. Als een regel het geluid had gewisseld, is het teruggezet.
 auto-no-rules = Er zijn geen regels om te verwijderen.
 # { $text } is what was typed. { $count } is how many rules there are.
@@ -3567,6 +3567,9 @@ cli-ceiling-stopping = stoppen
 # Window: the switch for a room's volume ceiling, and its hover help.
 window-ceiling = volumegrens
 window-ceiling-tip = Het volume in deze kamer wordt zachter gezet als het boven dit niveau komt, wie het ook hoger zette. Het werkt zolang dit venster open is, ook als de automatische profielen aan of uit staan, en zolang sonostune op een computer draait of als achtergronddienst. Als sonostune dicht is en er geen dienst draait, houdt niets de grens vast. Uit betekent geen grens, en uitzetten verandert niets op de speaker.
+
+# Said on the phone, which has no background service.
+window-ceiling-tip-phone = Het volume in deze kamer wordt zachter gezet als het boven dit niveau komt, wie het ook hoger zette. Het werkt zolang sonostune open is. Als sonostune dicht is, houdt niets de grens vast. Uit betekent geen grens, en uitzetten verandert niets op de speaker.
 ## Back up the whole system and put it back (src/app/backup.rs)
 ## { $command } is a command to type. Keep it exactly as it is.
 
@@ -3959,6 +3962,9 @@ voice-stopped = Gestopt voordat de boodschap klaar was. Er is niets afgespeeld.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
 ceiling-set-window = Het volume in { $room } komt niet boven { $level } zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
+
+# { $room } is a room name. { $level } is the ceiling. Said on the phone, which has no background service.
+ceiling-set-phone = Het volume in { $room } komt niet boven { $level } zolang sonostune open is. Als het dicht is, houdt niets de grens vast.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Regel { $number } van { $file } is geen grens. Het hoort een volume van 1 tot 100 te zijn, het id van de kamer en zijn naam. Herstel die regel, of verwijder het bestand en stel de grenzen opnieuw in.
 # { $why } is the reason the ceilings could not be read, with what to do.
@@ -4348,7 +4354,7 @@ soft-not-kept-alarm-stays = Sonostune kon de zachte wekker niet bewaren ({ $why 
 soft-capped = { $room } heeft een volumegrens van { $level }, dus de wekker stijgt naar { $level } en niet naar { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
 # { $service } is a command to type: keep it exactly as it is.
-soft-added = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang sonostune draait: met het venster open, met de achtergronddienst (installeer die met { $service }), of met { $command } dat blijft draaien op een computer die aan blijft staan. Zonder een van die drie gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
+soft-added = Hij begint op volume { $start } en stijgt in { $length } naar { $to } zolang sonostune draait: houd het venster open, installeer de achtergronddienst ({ $service }) of laat { $command } draaien. Zonder een van die drie gaat de wekker nog steeds af, maar alleen op volume { $start }.
 # { $why } is the reason from the computer.
 soft-log-cant-read = Kon de zachte wekkers niet lezen, dus er is er geen opgebracht ({ $why }).
 # { $room } is a room name. { $why } is the reason, a whole sentence.
@@ -4645,10 +4651,16 @@ window-measure-blind-busy = Een blinde test gebruikt deze kamer. Maak hem af of 
 
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
 soft-added-window = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang dit venster open is of de achtergronddienst draait. Zonder die twee gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
+
+# { $to } and { $start } are volumes (numbers). { $length } is a time. Said on the phone, which has no background service.
+soft-added-phone = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
 # The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
 window-alarm-soft = zacht beginnen, over { $time }
 # Shown under the alarm row while the soft choice is on.
 window-alarm-soft-note = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is of de achtergronddienst draait. Zonder die twee gaat de wekker nog steeds af, maar alleen op het beginvolume, zachter dan je vroeg.
+
+# Said on the phone, which has no background service.
+window-alarm-soft-note-phone = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op het beginvolume, zachter dan je vroeg.
 # The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
 window-sleep-fade = uitfaden over de laatste { $time }
 # Shown when the pointer rests on the sleep fade choice.
