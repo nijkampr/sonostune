@@ -505,6 +505,27 @@ mod tests {
     }
 
     #[test]
+    fn the_dutch_picture_has_every_word_in_the_font_and_is_not_the_english_one() {
+        let sub = Curve { change: Change::levels(Setting::Sub, 0, 4).unwrap(), ..curve() };
+        let english = picture_pixels(&curve());
+        in_language("nl", || {
+            assert_eq!(legend(&curve()), "Trueplay aan − uit");
+            assert_ne!(english, picture_pixels(&curve()));
+            assert!(png(&sub, 0).is_ok());
+            let mut said = vec![msg!("picture-real"), msg!("picture-noise"), msg!("picture-axis-db"), msg!("picture-footer"), msg!("window-plot-axis-hz")];
+            for c in [curve(), sub.clone()] {
+                said.extend([legend(&c), summary(&c), date_label(c.when, 0)]);
+            }
+            for s in &said {
+                assert!(!s.contains('?'), "{s}");
+                for ch in s.chars() {
+                    assert_ne!(font().glyph_id(ch).0, 0, "{ch:?} in {s:?} is not in the font");
+                }
+            }
+        });
+    }
+
+    #[test]
     fn letters_with_marks_and_other_alphabets_are_drawn_not_replaced() {
         let font = font();
         for word in ["é", "ü", "ß", "ø", "ñ", "Привет", "ЖжЩщЫы", "αβγΩ", "±−…"] {
