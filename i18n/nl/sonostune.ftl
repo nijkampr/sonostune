@@ -4459,6 +4459,74 @@ auto-play-volume-stays = Het volume blijft waar het is, zodat het niet luider wo
 # In the list of what was left alone because it changed since: the music a rule started.
 recover-item-music = de muziek
 
+# { $word } is +days, keep it exactly as it is.
+rule-days-value = { $word } heeft dagen nodig, zoals: any 06:57-08:00 +lead Kitchen { $word } weekdays, of { $word } mon,wed,fri
+# { $rule } is the rule in a sentence, made by the rule-says messages. { $days } says which days, like "Mon to Fri".
+rule-says-days = { $rule }, maar alleen op { $days }
+# { $room } is a room name.
+alarm-with-itself = { $room } is de kamer waar de wekker in staat. Noem de andere kamers die mee moeten afgaan.
+# { $room } is a room name.
+alarm-with-comma = De kamer '{ $room }' heeft een komma in de naam en kan hier daarom niet worden gebruikt. Hernoem hem in de Sonos-app en probeer het dan opnieuw.
+# --with is a flag: keep it exactly as it is.
+alarm-with-none = --with heeft de namen van andere kamers nodig, zoals: --with Kitchen, Bathroom
+# --days is a flag: keep it exactly as it is.
+alarm-with-once = Een wekker die één keer afgaat, kan geen andere kamers meenemen, omdat het groeperen elke week terugkomt. Voeg --days daily, --days weekdays of --days mon,wed,fri toe.
+# --with and --soft are flags: keep them exactly as they are.
+alarm-with-soft = --with en --soft kunnen nog niet samen worden gebruikt. Kies er een voor deze wekker.
+# { $why } is the reason from the computer.
+alarm-with-not-kept = De wekker is niet gemaakt, omdat sonostune de groepering niet kon bewaren ({ $why }). Zorg dat sonostune in zijn instellingenmap mag schrijven en probeer het opnieuw.
+# { $why } is the reason from the computer. { $command } is a command, shown as it is.
+alarm-with-not-kept-alarm-stays = Sonostune kon de groepering niet bewaren ({ $why }) en de wekker die het maakte kon niet meer worden weggehaald. Hij gaat alleen in zijn eigen kamer af. Om hem te zien, voer je uit: { $command }
+# { $command } is a command, shown as it is.
+alarm-with-runs = De kamers doen alleen mee zolang sonostune de regels uitvoert, dus laat { $command } draaien op een computer die aan blijft. Als het niet draait, gaat de wekker alleen af in de kamers die op dat moment toevallig met hem zijn gegroepeerd.
+# { $command } is a command, shown as it is.
+alarm-with-hidden = Een andere regel geldt voor hetzelfde tijdstip en de eerste regel die past wint, dus de kamers doen misschien niet mee. Bekijk de volgorde met: { $command }
+# { $command } is a command, shown as it is.
+alarm-with-rule-stays = De groepering kon niet worden verwijderd. Het is een regel: bekijk je regels met { $command } en verwijder hem daar.
+# Said after an alarm is removed.
+alarm-with-rule-removed = De groepering is ook verwijderd.
+# { $rooms } is a list of room names. It follows an alarm in the list.
+cli-alarm-also = ook in { $rooms }
+# It follows an alarm in the list: the alarm rings in whichever rooms are grouped with its room.
+cli-alarm-also-grouped = ook in de kamers die met hem zijn gegroepeerd
+# { $rooms } is a list of room names. It sits under an alarm in the window.
+window-alarm-also = Gaat ook af in { $rooms }
+# Under an alarm in the window: the speaker's switch is on, so it rings in whichever rooms are grouped with its room.
+window-alarm-also-grouped = Gaat ook af in de kamers die met hem zijn gegroepeerd
+# The menu in the add row, when no other room is picked: the alarm rings in this room only.
+window-alarm-with-none = Alleen deze kamer
+# { $rooms } is a list of room names. It is the menu in the add row, with the rooms that were picked.
+window-alarm-with-picked = Met { $rooms }
+# The hover text of the room menu in the add row.
+window-alarm-with-tip = Kies andere kamers die met de nieuwe wekker afgaan. Ze voegen zich een paar minuten ervoor bij deze kamer en gaan daarna terug naar hun eigen groepen. Dat gebeurt alleen zolang sonostune de regels uitvoert.
+# Said in the add row when a soft start and other rooms are both asked for, and as the hover text of the one that is switched off while the other is on.
+window-alarm-soft-or-rooms = Een zachte start en andere kamers kunnen nog niet samen worden gebruikt. Zet een van de twee uit.
+# { $rooms } is a list of room names. { $room } is a room name. { $minutes } is a number of minutes.
+alarm-with-added = { $minutes ->
+    [one] Hij gaat ook af in { $rooms }. { $minutes } minuut voordat hij begint voegen ze zich bij { $room } en daarna gaan ze terug naar hun eigen groepen.
+   *[other] Hij gaat ook af in { $rooms }. { $minutes } minuten voordat hij begint voegen ze zich bij { $room } en daarna gaan ze terug naar hun eigen groepen.
+  }
+
+# { $rule } is the rule in a sentence, made by the rule-says messages. It is a rule that is switched off.
+rule-says-off = { $rule } (uitgezet)
+# { $on } is a key the program picks: is-on or is-off. Keep the keys.
+alarm-with-rule-switched = { $on ->
+    [is-on] De groepering staat weer aan.
+   *[is-off] De groepering is ook uitgezet, dus de kamers doen niet mee.
+  }
+# { $on } is a key the program picks: is-on or is-off. Keep the keys. { $command } is a command, shown as it is.
+alarm-with-rule-not-switched = { $on ->
+    [is-on] De groepering kon niet worden aangezet, dus de kamers doen niet mee. Bekijk je regels met: { $command }
+   *[is-off] De groepering kon niet worden uitgezet, dus de kamers doen op dat moment nog steeds mee. Bekijk je regels met { $command } en verwijder of wijzig hem daar.
+  }
+
+# { $word } is +alarm, keep it exactly as it is.
+rule-alarm-value = { $word } heeft het nummer van een wekker nodig, zoals: { $word } 12. Alleen het commando alarm add --with schrijft het, dus je hebt het zelden nodig.
+# Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms. { $command } is a command, shown as it is.
+alarm-with-no-id = De speaker zei niet welk nummer de wekker kreeg, dus sonostune heeft de regel die de andere kamers groepeert niet toegevoegd. De wekker gaat af in deze kamer. Verwijder hem met { $command } en probeer het opnieuw, of groepeer de kamers zelf met een regel (zie sonostune auto add).
+# Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
+cli-with-last = --with neemt elk woord erna als kamer, dus zet het als laatste, na de tijd en de andere opties, zoals: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom
+
 ## Window: blind test, sub helper and seats (#203)
 window-section-seats = plekken
 window-seats-what = dezelfde kamer op verschillende plekken
