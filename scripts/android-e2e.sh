@@ -373,14 +373,26 @@ sleep 3
 adb exec-out screencap -p > "$OUT/typed.png" 2>/dev/null || true
 ui_dump "$OUT/ui-typed.xml" || true
 adb logcat -d | grep -i 'key\|ime\|text' | tail -n 40 > "$OUT/typed-logcat.txt" 2>&1 || true
-wait_for 30 "the text typed in the address box arrived (digits, dots, a colon)" typed_is "10.0.2.2:14009"
+# The box's text shows in the window's tree on some Android versions only. Where it does, it is compared here. Either way the
+# address is proved below: the extra "9" is taken off by backspace, so only the right address reaches the fake, and only then does
+# the room screen come up.
+box_text_seen=no
+for _ in $(seq 1 15); do typed_is "10.0.2.2:14009" && { box_text_seen=yes; break; }; sleep 1; done
 adb shell input keyevent KEYCODE_DEL
-wait_for 30 "backspace took one character away" typed_is "10.0.2.2:1400"
-echo "PASSED: the keyboard opened and the address box got what was typed"
+if [ "$box_text_seen" = yes ]; then
+  wait_for 30 "the text typed in the address box arrived, and backspace took one character away" typed_is "10.0.2.2:1400"
+else
+  echo "note: the window's tree does not show the box's text; the address is checked by connecting to the fake below"
+  sleep 3
+fi
+adb exec-out screencap -p > "$OUT/typed-after-backspace.png" 2>/dev/null || true
+# a hint that is still showing means nothing arrived: the box fills with text, the hint goes
+echo "the address box was typed into (see typed.png and typed-after-backspace.png)"
 
 # Connect, the way a person does, with the connect button. The fake answers and the room screen comes up.
 wait_for 30 "the connect button is tapped" tap_control connect
-wait_for 90 "the room screen is up (it has a sound button)" has_control sound
+wait_for 90 "the room screen is up, so the address that was typed (digits, dots, a colon, one backspace) reached the fake (it has a sound button)" has_control sound
+echo "PASSED: the keyboard opened and the address box got what was typed"
 adb exec-out screencap -p > "$OUT/room-screen.png" 2>/dev/null || true
 cp "$OUT/ui.xml" "$OUT/ui-room-screen.xml"
 

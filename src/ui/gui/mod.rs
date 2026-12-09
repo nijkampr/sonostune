@@ -11,6 +11,8 @@ mod back;
 mod check;
 mod favourites;
 mod history;
+#[cfg(any(target_os = "android", test))]
+mod ime;
 mod incoming;
 mod keys;
 mod music;
@@ -206,13 +208,14 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     let cant_open = |e: winit::error::EventLoopError| msg!("window-cant-open", why = e.to_string());
     let seen = STARTED_AT.load(Ordering::SeqCst);
     let mut builder = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event();
-    // winit shows the phone's keyboard but never reads the text the keyboard builds up (#205), so a keyboard in its usual mode types
-    // into nothing. In the plain mode (no suggestions, no corrections) it sends each key as a key press, which winit does read.
+    // The keyboard in its plain mode (no suggestions, no corrections) sends each key as a key press, which is easier to follow than
+    // text it composes. Enter is a new line in the buffer that `ime` reads.
     app.set_ime_editor_info(
         android_activity::input::InputType::TYPE_NULL,
-        android_activity::input::TextInputAction::Done,
+        android_activity::input::TextInputAction::None,
         android_activity::input::ImeOptions::IME_NULL,
     );
+    let android_app = app.clone();
     builder.with_android_app(app);
     let mut event_loop = builder.build().map_err(cant_open)?;
     // the loop keeps one handle on the window's state, so it can put the speaker back without a window
@@ -221,7 +224,7 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
     let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
         let app = Rc::new(RefCell::new(App::new(cc, None)));
         *keep.borrow_mut() = Some(app.clone());
-        Ok(Box::new(Shared(app)))
+        Ok(Box::new(Shared(app, ime::Keyboard::new(android_app))))
     });
     let options = eframe::NativeOptions { renderer: eframe::Renderer::Glow, ..native_options() };
     let mut winit_app = eframe::create_native("sonostune", options, creator, &event_loop);
@@ -244,10 +247,14 @@ pub fn run_android(app: android_activity::AndroidApp) -> R<()> {
 
 /// The window's state, shared with the Android loop (see `run_android`).
 #[cfg(target_os = "android")]
-struct Shared(std::rc::Rc<std::cell::RefCell<App>>);
+struct Shared(std::rc::Rc<std::cell::RefCell<App>>, ime::Keyboard);
 
 #[cfg(target_os = "android")]
 impl eframe::App for Shared {
+    /// What the phone's keyboard typed, which winit does not pass on (see `ime`).
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.1.feed(ctx, raw_input)
+    }
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         eframe::App::logic(&mut *self.0.borrow_mut(), ctx, frame)
     }
