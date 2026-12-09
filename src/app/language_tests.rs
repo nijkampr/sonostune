@@ -95,6 +95,25 @@ fn the_system_check_says_everything_in_the_language() {
         assert!(marked(text.lines().next().unwrap()));
         assert!(text.contains("xx: Part of a stereo pair.") && text.contains("xx: Plays together with xx: Den and Attic."), "{text}");
         let none = check(&FakeSurvey::with(vec![]), &|_| Box::new(events.clone()), std::time::Duration::from_millis(20)).text();
+        // the connection and the setup notice
+        use crate::domain::dropoff::Link;
+        let left = FakeUnit { address: "192.168.1.5".into(), described: Some(Described { unit: "L".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::Answers(Pairing { stereo_pair: true, sub: true, pair_partner: Some("R".into()), ..Pairing::default() }) };
+        let right = FakeUnit { address: "192.168.1.6".into(), described: Some(Described { unit: "R".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::Answers(Pairing { satellite: true, pair_half: true, ..Pairing::default() }) };
+        let mut survey = FakeSurvey::with(vec![left, right]);
+        survey.links.insert("192.168.1.5".into(), Link::Wifi);
+        survey.links.insert("192.168.1.6".into(), Link::Cable);
+        survey.signals.insert("192.168.1.5".into(), crate::domain::check::Signal::Fair);
+        let store = MemStore::default();
+        crate::app::check::check_setup(&survey, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 1_000, 0);
+        survey.units[0].pairing = FakePairing::Answers(Pairing::default());
+        let text = crate::app::check::check_setup(&survey, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 2_000, 0).text();
+        assert!(text.lines().map(|l| l.trim().trim_start_matches("* ")).filter(|l| !l.is_empty() && *l != "Kitchen").all(|l| l.starts_with("xx:")), "not in the language:\n{text}");
+        assert!(text.contains("xx: Connection:") && text.contains("xx: Your setup has changed. It was last as before on 1970-01-01 00:16:40."), "{text}");
+        let mut off = FakeSurvey::with(vec![FakeUnit { address: "192.168.1.5".into(), described: Some(Described { unit: "O".into(), room: "Den".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::UpnpOff }]);
+        off.links.clear();
+        let off_text = crate::app::check::check_setup(&off, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 3_000, 0).text();
+        assert!(off_text.contains("xx: We did not compare your setup, because the UPnP setting of Den is off."), "{off_text}");
+        assert!(text.contains("xx: The stereo pair in Kitchen has come apart.") && text.contains("xx: The sub of Kitchen is gone."), "{text}");
         assert!(none.contains("xx: What we tried:") && none.contains("xx: What to check:") && none.contains("xx: Is the speaker plugged in"), "{none}");
     });
 }

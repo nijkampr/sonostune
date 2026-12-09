@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **`check` says how each speaker is connected, and whether your setup changed.** Each speaker shows Wi-Fi or network cable. Two speakers of a stereo pair on different kinds of connection get a line of their own. `check` also keeps a note of your rooms, pairs, surround speakers and subs, and the next check and the window say what is different and when it was last as before. It only reads: nothing is repaired. `--json` has both (`connection` and `setup`). The Wi-Fi signal is not shown yet, because we have not found where a speaker reports it.
+
 ### Better
 
 - **The README is shorter and has pictures.** It now covers installing (including how to open the Mac app the first time), the first run, the window with screenshots, the command line, rules and timers, measuring, what sonostune puts back and troubleshooting. The long parts moved to their own pages in the `docs` folder, and every one of them is linked from the README. The commands are listed by task.
