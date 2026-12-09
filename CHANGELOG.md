@@ -40,7 +40,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Behind the scenes
 
-- **The emulator test opens the four phone screens.** The Android emulator test now starts with a test speaker that has favourites, queued songs and an alarm, opens the sleep timer, alarms, queue and favourites screens from the room screen, takes one step on each, and checks what the test speaker received. Not run on an emulator yet.
+- **The emulator test opens the four phone screens.** The Android emulator test now starts with a test speaker that has favourites, queued songs and an alarm, opens the sleep timer, alarms, queue and favourites screens from the room screen, takes one step on each, and checks what the test speaker received. It passed on the emulator at API 34 and 36.
 - **The test speaker can be in more states.** It now plays Spotify from the Spotify app and through Sonos, AirPlay, a radio station with and without a track title, music while the TV input is idle, and the TV on. It can refuse to load a source again or to seek in it, hand out album art, and send its notices twice, late, or all at once when the subscription starts. Each state has a test that follows it from the speaker's answer to what the window shows and to what is put back after an announcement. The demo has the same states, for tests and screenshots.
 
 ## 0.4.0 (2026-12-08)

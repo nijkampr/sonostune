@@ -14,9 +14,9 @@ ADDRESS=10.0.2.2:1400
 # the fake speaker's unit id: the window names it for the address, and the buttons only act on that speaker
 UNIT=RINCON_FAKE01400
 FAKE_LOG="$OUT/fake.log"
-# a file at this path makes the fake put itself back as it started (step 6c changes it)
-FAKE_RESET="$OUT/fake-reset"
 mkdir -p "$OUT"
+# a file at this path makes the fake put itself back as it started (step 6c changes it); absolute, as the fake runs elsewhere
+FAKE_RESET="$(cd "$OUT" && pwd)/fake-reset"
 rm -f "$FAKE_RESET"
 
 finish() {
@@ -444,6 +444,20 @@ wait_for 30 "Back on the sound screen went to the room screen" has_control sound
 [ "$(back_lines 'back: one screen back')" -gt "$back_before" ] || fail "the room screen came up, but the app did not log that it took Back"
 ours_on_top || fail "Back on the sound screen left the app"
 echo "ok: Back stayed in the app"
+
+leave_before=$(back_lines 'back: nothing to go back to')
+adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the room screen"
+wait_for 30 "the app took Back on the room screen as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
+gone() { ! ours_on_top; }
+wait_for 30 "the app is not on top any more" gone
+echo "PASSED: Back went from the sound screen to the room screen, and from there out of the app"
+
+# the app left with Back: open it again, so step 7 starts with the window open as it did before step 6b
+mark_logcat
+adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again after Back"
+wait_for 60 "the window is open again after Back" ours_on_top
+sleep 5
+
 # 6c. The four phone screens (#229): sleep timer, alarms, queue and favourites, each opened from the room screen with one step
 # taken on it, and the step checked by what the fake speaker received (the fake prints a line for each change it takes).
 # egui's controls can't be driven through uiautomator by id, but each button has its words in the tree, as the sound button does.
@@ -489,7 +503,7 @@ open_screen "sleep timer" "30 min"
 asks=$(fake_acts ConfigureSleepTimer)
 wait_for 60 "the 30 min button is tapped" tap_scrolled "30 min"
 wait_for 60 "the fake speaker was asked for a sleep timer" more_acts ConfigureSleepTimer "$asks"
-wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "SleepTimer=00:30:00"
+wait_for 30 "the fake speaker holds a sleep timer of 30 minutes" fake_said "SleepTimer=00:30:00$"
 wait_for 30 "the sleep screen shows the time left" has_control "30 min left"
 back_to_room
 
@@ -498,7 +512,7 @@ open_screen "alarms" "remove"
 asks=$(fake_acts UpdateAlarm)
 wait_for 60 "the alarm's on button is tapped" tap_scrolled on
 wait_for 60 "the fake speaker was asked to change the alarm" more_acts UpdateAlarm "$asks"
-wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0"
+wait_for 30 "the fake speaker holds the alarm switched off" fake_said "AlarmsOn=0$"
 back_to_room
 
 # the queue: take the first track out, after the question
@@ -509,7 +523,7 @@ wait_for 60 "the screen asks first" has_control "yes, remove this track"
 [ "$(removes)" -eq "$asks" ] || fail "a track was taken out before the second press"
 wait_for 60 "the yes button is tapped" tap_scrolled "yes, remove this track"
 wait_for 60 "the fake speaker was asked to take a track out" more_removes "$asks"
-wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2"
+wait_for 30 "the fake speaker's queue changed" fake_said "QueueUpdateID=2$"
 back_to_room
 
 # the favourites: a radio station plays at once (a playlist would ask about the queue first)
@@ -525,20 +539,6 @@ adb logcat -d | grep -q 'FATAL EXCEPTION' && fail "the app crashed on one of the
 touch "$FAKE_RESET"
 wait_for 30 "the fake speaker was put back as it started" fake_said "put back as it started"
 echo "PASSED: sleep timer, alarms, queue and favourites each took one step, and the fake speaker received it"
-
-
-leave_before=$(back_lines 'back: nothing to go back to')
-adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the room screen"
-wait_for 30 "the app took Back on the room screen as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
-gone() { ! ours_on_top; }
-wait_for 30 "the app is not on top any more" gone
-echo "PASSED: Back went from the sound screen to the room screen, and from there out of the app"
-
-# the app left with Back: open it again, so step 7 starts with the window open as it did before step 6b
-mark_logcat
-adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again after Back"
-wait_for 60 "the window is open again after Back" ours_on_top
-sleep 5
 
 # 7. The widget's and the tile's way in (#40). Both work with the room last used, which the window keeps in the settings
 # folder. This window never found the fake by itself (the emulator's network passes no multicast), so write the file the
