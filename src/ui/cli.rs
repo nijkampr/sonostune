@@ -20,6 +20,7 @@ use crate::app::library::{self as music, Started as MusicStarted, Target};
 use crate::app::ports::{QueueSpeaker, Servers};
 use crate::domain::musicserver::{self, Node, Server};
 use crate::app::coded::{code_of, Code, Coded};
+use crate::app::session::CantPutBack;
 use crate::app::connect::{connect, connect_once, not_found, Connected};
 use crate::i18n::{list_comma, msg};
 use crate::app::favourites::{self, Started};

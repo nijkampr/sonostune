@@ -212,6 +212,8 @@ pub fn measure_staged(
     }
     let allowed = if o.null { preflight_null(&before, room, o.force, o.ungroup) } else { preflight(&before, room, o.force, o.ungroup, &o.change) };
     allowed.map_err(|b| b.why)?;
+    // a session from another app can't be loaded again: said before anything changes, even when it is paused or --force is given
+    super::session::check(sp, o.anyway)?;
     // the preflight has seen that the speaker has it; reading it is what we put back
     let setting = o.change.setting;
     // A test without a change never writes the setting, so it may run where the setting can't be read (Trueplay in a room
@@ -327,7 +329,7 @@ pub fn measure_staged(
     // read it back rather than trust the write
     let now = sp.media().map(|x| x.uri).unwrap_or_default();
     let stuck = ours.as_deref().is_some_and(|o| now.starts_with(o));
-        let label = clean_text(&source_label(&target.uri));
+    let label = clean_text(&source_label(&target.uri));
     // what is not back, in words for the person, each with what to do; the log line below keeps the short form
     let mut problems: Vec<String> = Vec::new();
     let source = if let Err(e) = set {
@@ -2167,4 +2169,31 @@ mod tests {
         assert!(e.contains("Sonos app"), "{e}");
         assert!(sp.writes().is_empty());
     }
+
+    #[test]
+    fn a_session_from_another_app_is_not_interrupted_by_a_measurement_without_a_yes() {
+        use crate::app::coded::{code_of, Code};
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        let mut mic = mic;
+        // --force is about the music playing, not about this: it does not answer the question
+        let o = Opts { force: true, ..quick() };
+        let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err();
+        assert_eq!(code_of(&*e), Code::CantPutBack);
+        assert_untouched(&sp, &store, "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        assert_eq!(store.note_count(), 0);
+        assert!(sp.actions().is_empty(), "{:?}", sp.actions());
+    }
+
+    #[test]
+    fn going_on_anyway_measures_and_says_which_source_did_not_come_back() {
+        let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        let mut mic = mic;
+        let o = Opts { force: true, anyway: true, ..quick() };
+        let e = measure(&sp, &host, &store, &mut mic, &o, &AtomicBool::new(false), &mut |_| {}).unwrap_err().to_string();
+        assert!(e.contains("not back on Spotify"), "{e}");
+        assert!(!e.contains("6f3a9c") && !e.contains("vli"), "the address is never shown: {e}");
+    }
+
 }

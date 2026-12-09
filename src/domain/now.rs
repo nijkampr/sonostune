@@ -343,7 +343,8 @@ fn is_spotify_radio(low: &str) -> bool {
 
 /// What the Spotify app sends to a speaker: "x-sonos-vli:RINCON_X:2,spotify:abc". The part after the comma names the service.
 fn is_spotify_connect(low: &str) -> bool {
-    low.strip_prefix("x-sonos-vli:").and_then(|rest| rest.split_once(',')).is_some_and(|(_, service)| service.starts_with("spotify:") || service.starts_with("spotify%3a"))
+    // one parser for these addresses: `Session::of`
+    crate::domain::Session::of(low) == Some(crate::domain::Session::SpotifyApp)
 }
 
 /// A Spotify track the speaker streams itself: "x-sonosapi-hls-static:spotify%3atrack%3a1?sid=12". Another service

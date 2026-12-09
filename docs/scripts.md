@@ -57,6 +57,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `several_rooms` | More than one room, and none picked yet: use `--room` or `use` |
 | `duplicate_room` | Two rooms have that name: use `--room` with the address or the id (`rooms` shows both) |
 | `needs_yes` | A question needs a yes and no one is there to answer: add `--yes` |
+| `cant_put_back` | What plays came from another app (the Spotify app, AirPlay) and sonostune can't put it back, or a move may stop it. Nothing was changed. Add `--anyway` to go on |
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
 | `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |
@@ -127,7 +128,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 
 | Command | What you get |
 | --- | --- |
-| `check` | `sonostune`, `system`, `speakers` (`number`, `room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) and `text` (the same report as plain text) |
+| `check` | `sonostune`, `system`, `speakers` (`number`, `room`, `model`, `software`, `address` masked, `control`: `answers`, `upnp_off` or `no_answer`, `reaches_us`: `yes`, `no`, `failed` or `not_checked`, `connection`: `wifi`, `cable` or null, `signal`: `good`, `fair`, `weak` or null, `pair_other_connection` (only for a pair whose other half is connected differently), `stereo_pair`, `sub`, `surrounds`, `grouped_with`), `tried` (only when no speaker was found: `searched_from`, `connections_known`, `vpn_may_be_on`, `search_failed`, `sonos_answered`) `setup` (`state`: `first`, `same`, `changed` or `not_compared`; `last_whole`, the local date and time, only when it changed; `changes`, each with `part`, `room` and `change`, which is `gone` or `new`; `upnp_off_rooms`; `not_kept`) and `text` (the same report as plain text) |
 | `rooms` | `rooms`: a list of `room`, `address`, `uuid`, `in_use`, `pinned`, pinned rooms first |
 | `status` | `room`, `address`, `volume`, `muted`, `bass`, `treble`, `sub`, `surround`, `height`, `loudness`, `night_sound`, `speech_enhancement`, `surrounds_on`, `music_surround_mode`, `music_surround`, `audio_delay`, `sub_crossover_hz`, `status_light`, `touch_lock`, `trueplay`, `tv_input`, `atmos_why`, `transport`, `now_playing` |
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
