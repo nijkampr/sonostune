@@ -103,7 +103,9 @@ impl State {
 
     /// Why `s` can't be changed on this speaker, if it can't.
     pub fn missing(&self, s: Setting) -> Option<String> {
-        if self.supports(s) {
+        if s == Setting::Volume && self.caps.fixed_volume {
+            Some(msg!("volume-fixed"))
+        } else if self.supports(s) {
             None
         } else if self.has_hardware(s) {
             Some(msg!("setting-not-said", name = s.name()))
@@ -182,6 +184,9 @@ mod tests {
         assert!(st.missing(Setting::Height).unwrap().contains("height"));
         assert!(st.missing(Setting::Trueplay).unwrap().contains("Sonos app"));
         assert_eq!(st.missing(Setting::Volume), None);
+        let fixed = State { caps: Capabilities { fixed_volume: true, ..st.caps }, ..st.clone() };
+        assert!(fixed.missing(Setting::Volume).unwrap().contains("fixed"), "a fixed volume is refused like hardware that is not there");
+        assert_eq!(fixed.missing(Setting::Bass), None);
         assert_eq!(st.missing(Setting::Night), None);
     }
 

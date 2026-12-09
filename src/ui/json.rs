@@ -1457,7 +1457,7 @@ mod tests {
     #[test]
     fn a_volume_change_in_a_group_lists_the_group_and_each_room() {
         let (kitchen, den) = (Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }, Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den".into() });
-        let l = Levels { group: 25, rooms: vec![(kitchen, 20), (den, 30)] };
+        let l = Levels { group: 25, rooms: vec![(kitchen, 20), (den, 30)], fixed: Vec::new() };
         assert_eq!(
             ok_in_group("volume -> 25 for the whole group", &l),
             r#"{"version":1,"ok":true,"message":"volume -> 25 for the whole group","group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#

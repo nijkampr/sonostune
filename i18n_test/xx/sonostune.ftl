@@ -3360,6 +3360,15 @@ announce-volume-fixed = xx: The volume of { $room } is fixed, so the announcemen
 # Said in the window instead of the volume slider, when the volume of the room is fixed.
 window-volume-fixed = xx: The volume of this room is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of this room.
 
+# Said when a change of the volume is asked for and the volume of the room is fixed.
+volume-fixed = xx: The volume of this room is fixed, so it can't be changed. In the Sonos app, open the settings of this room and set its volume to variable, then try again.
+# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
+auto-volume-fixed = xx: The volume of this room is fixed, so the volume of the profile was left out. To use it, set the volume to variable in the Sonos app.
+# Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
+window-volume-fixed-group = xx: The volume of every room in this group is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of the rooms.
+# Said in the window next to a room of a group whose volume is fixed, in place of its slider.
+window-volume-room-fixed = xx: volume fixed
+
 # { $why } is the reason from the computer.
 announce-note-stays = xx: Everything is back, but the note about the announcement could not be removed ({ $why }). It is harmless: the next command clears it.
 

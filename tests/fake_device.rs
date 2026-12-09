@@ -4775,6 +4775,11 @@ fn a_fixed_volume_is_read_hides_the_slider_and_refuses_fade_and_ceiling() {
     assert!(e.contains("is fixed") && e.contains("Sonos app"), "{e}");
     assert_eq!(ceiling::standing(&st.0, &sp.player().uuid).unwrap(), None);
     assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    // one failed read keeps the last answer, so the window's slider doesn't come and go
+    f.set("fail:GetOutputFixed", "1");
+    assert_eq!(sp.has_fixed_volume(), Some(true));
+    assert!(sp.read().unwrap().caps.fixed_volume);
+    f.unset("fail:GetOutputFixed");
     // and a command that goes through anyway changes nothing on a fixed volume
     sp.write(sonostune::domain::Setting::Volume, sonostune::domain::Value::Level(40)).unwrap();
     assert_eq!(f.get("Volume"), "12");

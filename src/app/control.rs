@@ -28,6 +28,9 @@ pub fn change(sp: &dyn Speaker, store: &dyn Store, setting: Setting, value: Valu
             return Err(why.into());
         }
         keep_undo(store, &sp.player().uuid, read.map(|st| st.sound()).as_ref());
+    } else if setting == Setting::Volume && sp.has_fixed_volume() == Some(true) {
+        // the same refusal without a read of everything: a slider or a key press must not write to a fixed volume either
+        return Err(msg!("volume-fixed").into());
     }
     sp.write(setting, value)?;
     Ok(setting.describe(value))
@@ -238,6 +241,18 @@ mod tests {
         assert_eq!((sp.state().sub, sp.state().bass), (9, -3));
         undo(&sp, &store).unwrap();
         assert_eq!((sp.state().sub, sp.state().bass), (4, 1));
+    }
+
+    #[test]
+    fn a_fixed_volume_is_refused_in_plain_words_and_nothing_is_written() {
+        for undoable in [true, false] {
+            let (sp, store) = (FakeSpeaker::new().with_fixed_volume(), MemStore::default());
+            let e = change_text(&sp, &store, "volume", "30", undoable).unwrap_err().to_string();
+            assert!(e.contains("volume of this room is fixed") && e.contains("Sonos app") && e.contains("try again"), "{e}");
+            assert!(sp.writes().is_empty());
+            // everything else still changes
+            assert!(change_text(&sp, &store, "bass", "2", undoable).is_ok());
+        }
     }
 
     #[test]

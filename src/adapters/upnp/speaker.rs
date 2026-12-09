@@ -29,6 +29,8 @@ pub struct UpnpSpeaker {
     wired: Mutex<Option<(Instant, Layout)>>,
     /// Whether the speaker has a line-in: asked once, the answer does not change.
     line_in: Mutex<Option<bool>>,
+    /// The last answer to whether the volume is fixed. Kept when a later ask fails, so the window's slider doesn't come and go.
+    fixed: Mutex<Option<bool>>,
     /// The model name (is it a Sonos Amp, does it play Atmos): asked once, the answer does not change.
     amp: Mutex<AmpKnown>,
 }
@@ -75,7 +77,7 @@ pub fn leading(net: &dyn Network, picked: UpnpSpeaker) -> R<(UpnpSpeaker, Lead)>
 
 impl UpnpSpeaker {
     pub fn new(player: Player) -> Self {
-        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), amp: Mutex::new(AmpKnown::Unknown) }
+        UpnpSpeaker { player, wired: Mutex::new(None), line_in: Mutex::new(None), fixed: Mutex::new(None), amp: Mutex::new(AmpKnown::Unknown) }
     }
 
     /// The room layout, from the cache when it's recent.
@@ -113,9 +115,15 @@ impl UpnpSpeaker {
     /// that has no such question, or can't answer right now, counts as not fixed: hiding the slider of a speaker that has one
     /// is worse than showing one that does nothing.
     fn fixed_volume_answer(&self) -> Option<bool> {
-        let b = self.call(RENDER, "GetOutputFixed", "<InstanceID>0</InstanceID>").ok()?;
-        let v = tag(&b, "CurrentFixed")?;
-        Some(matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        let mut known = self.fixed.lock().unwrap_or_else(|e| e.into_inner());
+        match self.call(RENDER, "GetOutputFixed", "<InstanceID>0</InstanceID>") {
+            Ok(b) => *known = tag(&b, "CurrentFixed").map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")).or(*known),
+            // the speaker answered that it has no such question: it is not fixed
+            Err(e) if soap_error(e.as_ref()).is_some_and(|s| s.is_absent()) => *known = Some(false),
+            // it could not be reached or failed this time right now: the last answer stands
+            Err(_) => {}
+        }
+        *known
     }
     fn known_line_in(&self) -> bool {
         self.line_in_answer().unwrap_or(true)
