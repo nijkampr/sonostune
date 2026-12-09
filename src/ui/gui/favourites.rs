@@ -118,6 +118,70 @@ impl Favourites {
         notes
     }
 
+    /// The phone's screen: each favourite is one button the width of the screen, and a tap plays it. The reading, the
+    /// replace question and the job are the same as in `ui`.
+    pub fn phone_ui(&mut self, ui: &mut egui::Ui) {
+        section(ui, &msg!("window-section-favourites"), None);
+        if let Some(p) = &self.problem {
+            ui.label(mono_sized(msg!("window-favourites-cant-read"), 10.5).color(PAPER)).on_hover_text(p);
+            if super::phone::wide_button(ui, &msg!("window-try-again")).clicked() {
+                let _ = self.job_tx.send(Job::Reload);
+            }
+        }
+        let Some(list) = &self.list else {
+            if self.problem.is_none() {
+                ui.label(mono(msg!("window-favourites-reading")));
+            }
+            return;
+        };
+        if list.is_empty() {
+            ui.label(mono(msg!("window-favourites-none")));
+            ui.label(mono_sized(msg!("window-favourites-none-hint"), 10.0).color(MUTED));
+        }
+        let mut play = None;
+        for e in list {
+            if super::phone::wide_button(ui, &clean_text(&e.title)).on_hover_text(msg!("window-play-tip", title = clean_text(&e.title))).clicked() {
+                play = Some(e.clone());
+            }
+            ui.label(mono_sized(e.kind.label(), 10.0).color(MUTED));
+        }
+        let mut agreed = None;
+        if let Some((e, r)) = &self.ask {
+            ui.add_space(4.0);
+            ui.label(mono(msg!("window-replace-and-play-question", notice = r.notice(), title = clean_text(&e.title))).color(ACCENT));
+            if super::phone::wide_button(ui, &msg!("window-replace-and-play")).clicked() {
+                agreed = Some(true);
+            }
+            if super::phone::wide_button(ui, &msg!("window-keep-queue")).clicked() {
+                agreed = Some(false);
+            }
+        }
+        ui.add_space(6.0);
+        if super::phone::wide_button(ui, &msg!("window-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
+            let _ = self.job_tx.send(Job::Reload);
+        }
+        self.answer(agreed, play);
+    }
+
+    /// What a press of the replace question, or of a favourite, starts.
+    fn answer(&mut self, agreed: Option<bool>, play: Option<Entry>) {
+        match agreed {
+            Some(yes) => {
+                if let (true, Some((e, _))) = (yes, self.ask.take()) {
+                    let _ = self.job_tx.send(Job::Play(e, true));
+                } else {
+                    self.ask = None;
+                }
+            }
+            None => {
+                if let Some(e) = play {
+                    self.ask = None;
+                    let _ = self.job_tx.send(Job::Play(Box::new(e), false));
+                }
+            }
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         section(ui, &msg!("window-section-favourites"), Some(mono(msg!("window-favourites-source"))));
         if let Some(p) = &self.problem {
@@ -170,20 +234,107 @@ impl Favourites {
                 let _ = self.job_tx.send(Job::Reload);
             }
         });
-        match agreed {
-            Some(yes) => {
-                if let (true, Some((e, _))) = (yes, self.ask.take()) {
-                    let _ = self.job_tx.send(Job::Play(e, true));
-                } else {
-                    self.ask = None;
-                }
-            }
-            None => {
-                if let Some(e) = play {
-                    self.ask = None;
-                    let _ = self.job_tx.send(Job::Play(Box::new(e), false));
-                }
-            }
+        self.answer(agreed, play);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::favourites::FAVOURITES;
+    use crate::app::ports::Speaker;
+    use crate::domain::library::Kind;
+    use crate::ui::gui::phone::narrow;
+    use std::time::{Duration, Instant};
+
+    fn radio(n: usize) -> Entry {
+        Entry { id: format!("FV:2/{n}"), title: format!("Station {n}"), uri: format!("x-sonosapi-stream:s{n}?sid=254&flags=8224&sn=0"), meta: format!("<DIDL-Lite><item id=\"R:{n}\"/></DIDL-Lite>"), kind: Kind::Radio, ..Default::default() }
+    }
+
+    /// A panel that has read these favourites from a fake speaker.
+    fn read(entries: Vec<Entry>) -> (Arc<FakeSpeaker>, Favourites) {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.put_library(FAVOURITES, entries);
+        let mut f = Favourites::start(&egui::Context::default(), sp.clone());
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.list.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(f.list.is_some(), "the favourites were read");
+        (sp, f)
+    }
+
+    #[test]
+    fn the_phone_screen_is_one_button_for_each_favourite_in_a_narrow_window() {
+        let (_sp, mut f) = read((0..8).map(radio).collect());
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        // all of them, not the first six, and the reload button
+        assert_eq!(frame.pressable.len(), 8 + 1);
+        assert_eq!(narrow::problem(&frame), None);
+    }
+
+    #[test]
+    fn one_tap_on_a_favourite_plays_it() {
+        let (sp, mut f) = read(vec![radio(0), radio(1)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        // the second favourite is the second button
+        window.tap(frame.pressable[1].center(), &mut |ui| f.phone_ui(ui));
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut said = Vec::new();
+        while said.is_empty() && Instant::now() < until {
+            said = f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(said.as_slice(), [Ok(note)] if note.contains("Station 1")), "{said:?}");
+        assert!(sp.transport().unwrap().contains("PLAYING"));
+    }
+
+    #[test]
+    fn a_speaker_with_no_favourites_says_so_and_how_to_add_one() {
+        let (_sp, mut f) = read(Vec::new());
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        assert_eq!(frame.pressable.len(), 1, "only reload");
+        assert_eq!(narrow::problem(&frame), None);
+    }
+
+    #[test]
+    fn a_favourite_that_would_replace_the_queue_asks_first_with_two_big_buttons() {
+        let (sp, mut f) = read(vec![Entry { kind: Kind::Playlist, uri: "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a1?sid=9".into(), ..radio(0) }]);
+        sp.fill_queue(3);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui));
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.ask.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(f.ask.is_some(), "it asks before it replaces three songs");
+        assert_eq!(sp.queue().len(), 3, "nothing changed yet");
+        let asked = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        // the favourite, the two answers and reload
+        assert_eq!(asked.pressable.len(), 4);
+        assert_eq!(narrow::problem(&asked), None);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_offers_to_try_again() {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.refuse_library(true);
+        let mut f = Favourites::start(&egui::Context::default(), sp);
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.problem.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui));
+        assert_eq!(frame.pressable.len(), 1, "try again");
+        assert_eq!(narrow::problem(&frame), None);
     }
 }

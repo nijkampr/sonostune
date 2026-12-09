@@ -197,3 +197,23 @@ fn room_names_come_from_the_kept_house_and_nothing_is_kept_means_nothing_is_offe
     assert_eq!(home.tab(&["sonostune", "use"], ""), ["Kitchen", "Living Room"]);
     assert_eq!(home.tab(&["sonostune", "--room"], "li"), ["Living Room"]);
 }
+
+#[test]
+fn a_with_before_the_time_says_where_with_goes_in_text_and_in_json() {
+    let home = Home::new("with-last");
+    let o = home.run(&["alarm", "add", "--with", "Kitchen"]);
+    let (err, code) = (String::from_utf8_lossy(&o.stderr).to_string(), o.status.code());
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("--with takes every word after it as a room, so put it last"), "{err}");
+    // the same hint is the advice in the JSON error
+    let o = home.run(&["--json", "alarm", "add", "--with", "Kitchen"]);
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    assert_eq!(o.status.code(), Some(2), "{out}");
+    assert!(out.contains("\"code\":\"usage\"") && out.contains("put it last, after the time"), "{out}");
+    // another missing argument gets no such hint, in either mode
+    for args in [vec!["alarm", "add"], vec!["--json", "alarm", "add"]] {
+        let o = home.run(&args);
+        let all = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!all.contains("put it last"), "{all}");
+    }
+}

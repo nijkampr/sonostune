@@ -65,7 +65,7 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
     let start = soft::start_for(to);
     // looked at before anything is made: a list that can't be read must not leave an alarm that nothing watches
     let list = store.load_soft()?;
-    let (mut said, id) = alarms::make(ac, me, time, days, start, program)?;
+    let (mut said, id) = alarms::make(ac, me, time, days, start, program, false)?;
     if id.is_empty() {
         said.push(msg!("soft-no-number", start = i64::from(start)));
         return Ok(said.join(" "));
@@ -91,8 +91,8 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
 }
 
 /// Remove an alarm, and forget that it was a soft one.
-pub fn remove(ac: &dyn AlarmClock, store: &dyn Store, id: &str) -> R<String> {
-    let said = alarms::remove(ac, id)?;
+pub fn remove(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str) -> R<String> {
+    let said = alarms::remove_under(ac, store, me, id)?;
     // the alarm is gone either way: an entry that can't be taken out is ignored (the watch only acts on an alarm it finds)
     if let Ok(list) = store.load_soft() {
         let trimmed = soft::without(&list, id.trim());
@@ -554,11 +554,11 @@ mod tests {
     fn removing_an_alarm_forgets_that_it_was_soft() {
         let (sp, store) = room();
         let id = sp.stored_alarms()[0].id.clone();
-        remove(&sp, &store, &id).unwrap();
+        remove(&sp, &store, sp.player(), &id).unwrap();
         assert!(store.load_soft().unwrap().is_empty() && sp.stored_alarms().is_empty());
         // an alarm that is not there is an error and leaves the list alone
         let (sp, store) = room();
-        assert!(remove(&sp, &store, "99").is_err());
+        assert!(remove(&sp, &store, sp.player(), "99").is_err());
         assert_eq!(store.load_soft().unwrap().len(), 1);
     }
 

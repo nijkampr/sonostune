@@ -6,12 +6,17 @@ There is no phone app to install yet. The Android test build is for trying thing
 
 A window narrower than 600 points shows one screen at a time instead of the whole column. The window opens wider than that on a computer, so you only see it when you make the window narrow, and on a phone. Try it with `SONOSTUNE_SIZE=480x1200 sonostune`.
 
-- **The room screen** has what plays, the volume (for a group: the group's slider and one for each room), your profiles and **undo**. The room's name is at the top, and **rooms** next to it takes you to the list of rooms.
+- **The room screen** has what plays, the volume (for a group: the group's slider and one for each room), the buttons for favourites, the sleep timer, alarms and the queue, your profiles and **undo**. The room's name is at the top, and **rooms** next to it takes you to the list of rooms.
 - **Sound** is one tap from there. It has bass, treble and the rest, and **back** returns to the room. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
 - Every button and slider is at least 48 points tall, so a thumb can hit it. On a phone the text follows the text size you set in the phone's settings.
 - Turning the phone keeps you on the screen you were on.
 - While automatic profiles are on, the room screen has a button to switch them off. The rules themselves are made on a computer for now.
-- Playing a file or a folder from this computer, the queue and the rest are not on the phone screens yet.
+- **Favourites, sleep timer, alarms and queue** are each one tap from the room screen, with **back** to return. Every button is at least 48 points tall.
+  - **Favourites:** one button for each favourite. A tap plays it. A playlist or an album that would replace songs in the queue asks first.
+  - **Sleep timer:** the same lengths as on the computer, and **off**. The time left shows at the top. The button is not there when nothing plays, or when the speaker said no to a timer for this music.
+  - **Alarms:** each alarm has its time and days, a button to switch it on or off and one to remove it (it asks once more). Below them you type a time, pick the days and what plays, and tap **add**.
+  - **Queue:** tap a track to play it, or **remove** to take it out. Moving tracks, emptying the queue and saving it as a playlist stay on the computer.
+- Playing a file or a folder from this computer is not on the phone screens, and rules are made on a computer.
 
 ## Measuring with the phone's microphone (Android test build)
 

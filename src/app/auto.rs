@@ -45,7 +45,12 @@ pub fn unreachable() -> String {
 /// The time of day on this computer's clock.
 pub trait Wall: Send + Sync {
     /// Minutes after midnight, local time.
-    fn minute(&self) -> u16;
+    /// The minute and the day of the week (0 is Sunday) read from one instant, so a look across midnight can't pair
+    /// 23:59 with the next day.
+    fn when(&self) -> (u16, u8);
+    fn minute(&self) -> u16 {
+        self.when().0
+    }
 }
 
 /// What wakes the loop up besides the clock.
@@ -126,6 +131,9 @@ struct Active {
 
 #[derive(Default)]
 pub struct Auto {
+    /// The day of the week the loop last looked at (0 is Sunday), for rules that only fit on some days. The loop
+    /// sets it before each look; it starts as Sunday.
+    pub weekday: u8,
     active: Option<Active>,
     before: Option<Before>,
     /// Since when no rule has fitted.
@@ -218,7 +226,7 @@ impl Auto {
     /// wrong or what could not be kept (None when all is well): the hold says the rest.
     pub fn hold_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Option<String>> {
         let st = sp.read().map_err(|_| unreachable())?;
-        let rule = Rule { trigger: Trigger::Any, window: None, action: Action::Profile(name.to_string()), regroup: false, light: None, lock: None, ceiling: None, play: None };
+        let rule = Rule { trigger: Trigger::Any, window: None, action: Action::Profile(name.to_string()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None, off: false, alarm: None };
         self.holding = true;
         let said = self.switch(sp, store, &st, &rule, Duration::ZERO);
         self.holding = false;
@@ -263,6 +271,7 @@ impl Auto {
             layout: st.caps.tv.then(|| st.format.layout()).flatten(),
             active: playing.state != Play::Stopped,
             minute,
+            weekday: self.weekday,
         };
         let chosen = pick(rules, &st.caps, &input);
         // the ceiling of every rule that fits counts, not only the one that picks the profile
@@ -1070,11 +1079,12 @@ fn watch(env: &Env, auto: &mut Auto, wake: &mut dyn Wake, say: &mut dyn FnMut(To
             notice = wake.wait(env.tick);
             continue;
         }
-        let minute = env.wall.minute();
+        let (minute, weekday) = env.wall.when();
         let due = notice || changed || last_minute != Some(minute) || last_look.elapsed() >= wake.every(FAST);
         if due {
             last_minute = Some(minute);
             last_look = Instant::now();
+            auto.weekday = weekday;
             match auto.tick(env.sp, env.store, &rules, minute, env.clock.now()) {
                 Ok(m) => {
                     told = None;
@@ -2014,6 +2024,25 @@ mod tests {
         .unwrap();
         assert_eq!(sp.state().sub, 4);
         assert!(said.last().unwrap().starts_with("Put the sound back"), "{said:?}");
+    }
+
+    #[test]
+    fn the_loop_reads_the_day_of_the_week_from_the_wall_for_a_rule_with_days() {
+        let (sp, store) = rig();
+        with_rules(&store, &["any film +days sat"]);
+        // a Saturday: the rule fits, and it is switched
+        let (wall, clock, stop) = (FixedWall::at(MIN).on(6), FakeClock::default(), AtomicBool::new(false));
+        let mut said = Vec::new();
+        run(&env(&sp, &store, &wall, &clock, &stop), &mut FakeWake::default(), &mut |m| {
+            let m = m.text().to_string();
+            if m.starts_with("Switched") {
+                stop.store(true, Ordering::SeqCst);
+            }
+            said.push(m);
+        })
+        .unwrap();
+        assert!(said.iter().any(|m| m.starts_with("Switched")), "{said:?}");
+        assert_eq!(sp.state().sub, 4, "and put back on the way out");
     }
 
     #[test]

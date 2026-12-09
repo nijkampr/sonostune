@@ -45,6 +45,62 @@ pub enum Screen {
     Room,
     /// Bass, treble and the rest of the sound.
     Sound,
+    /// The speaker's favourites: one tap plays.
+    Favourites,
+    /// The sleep timer: the same lengths as the computer, and off.
+    Sleep,
+    /// The alarms: the list, on or off, and a new one.
+    Alarms,
+    /// The queue: the tracks, tap one to play it, take one out.
+    Queue,
+}
+
+/// What this room has to offer on the phone's list of screens. Alarms and the queue are always there; the others
+/// are left out when they would have nothing to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    /// The demo has no favourites.
+    pub favourites: bool,
+    /// Something plays, and the speaker has not turned the timer down for it.
+    pub sleep: bool,
+}
+
+/// The button label and the hover text for a screen the room screen opens. Only the four lists have one.
+pub fn list_labels(screen: Screen) -> (String, String) {
+    use crate::i18n::msg;
+    match screen {
+        Screen::Favourites => (msg!("window-phone-favourites"), msg!("window-phone-favourites-tip")),
+        Screen::Sleep => (msg!("window-phone-sleep"), msg!("window-phone-sleep-tip")),
+        Screen::Alarms => (msg!("window-phone-alarms"), msg!("window-phone-alarms-tip")),
+        Screen::Queue => (msg!("window-phone-queue"), msg!("window-phone-queue-tip")),
+        Screen::Room | Screen::Sound => (msg!("window-phone-back"), String::new()),
+    }
+}
+
+/// The screen a picture is asked for by name (`SONOSTUNE_SCREEN`, with `SONOSTUNE_SHOT`).
+pub fn screen_named(name: &str) -> Option<Screen> {
+    Some(match name {
+        "sound" => Screen::Sound,
+        "favourites" => Screen::Favourites,
+        "sleep" => Screen::Sleep,
+        "alarms" => Screen::Alarms,
+        "queue" => Screen::Queue,
+        _ => return None,
+    })
+}
+
+/// The screens one tap from the room screen, in the order of their buttons.
+pub fn lists(offer: Offer) -> Vec<Screen> {
+    let mut v = Vec::new();
+    if offer.favourites {
+        v.push(Screen::Favourites);
+    }
+    if offer.sleep {
+        v.push(Screen::Sleep);
+    }
+    v.push(Screen::Alarms);
+    v.push(Screen::Queue);
+    v
 }
 
 /// Where the person is on the phone. It lives as long as the room's window and does not depend on the width.
@@ -59,7 +115,11 @@ impl Nav {
     }
 
     pub fn open_sound(&mut self) {
-        self.screen = Screen::Sound;
+        self.open(Screen::Sound);
+    }
+
+    pub fn open(&mut self, screen: Screen) {
+        self.screen = screen;
     }
 
     pub fn back(&mut self) {
@@ -80,6 +140,13 @@ pub enum Part {
     Volume,
     /// The button that opens [Screen::Sound].
     SoundButton,
+    /// The buttons that open favourites, the sleep timer, alarms and the queue (see [lists]).
+    Lists,
+    /// The body of [Screen::Favourites], [Screen::Sleep], [Screen::Alarms] and [Screen::Queue].
+    FavouritesList,
+    SleepTimer,
+    AlarmList,
+    QueueList,
     Profiles,
     /// The switch for automatic profiles, shown while they are on or running: they change the speaker by themselves,
     /// so the phone must be able to turn them off.
@@ -106,11 +173,15 @@ pub fn parts(screen: Screen, running: Running) -> &'static [Part] {
         return &[Measurement, Status];
     }
     match (screen, running.automatic, running.clock) {
-        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Measurement, Undo, Status],
-        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Measurement, Undo, Status],
-        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Measurement, Undo, Status],
-        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Measurement, Undo, Status],
+        (Screen::Room, false, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Measurement, Undo, Status],
+        (Screen::Room, true, false) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Measurement, Undo, Status],
+        (Screen::Room, false, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Clock, Measurement, Undo, Status],
+        (Screen::Room, true, true) => &[Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Undo, Status],
         (Screen::Sound, _, _) => &[Back, Eq, Modes, Status],
+        (Screen::Favourites, _, _) => &[Back, FavouritesList, Status],
+        (Screen::Sleep, _, _) => &[Back, SleepTimer, Status],
+        (Screen::Alarms, _, _) => &[Back, AlarmList, Status],
+        (Screen::Queue, _, _) => &[Back, QueueList, Status],
     }
 }
 
@@ -140,6 +211,25 @@ pub fn eq_shown(caps: &Capabilities, setting: Setting) -> bool {
         Setting::Bass | Setting::Treble => true,
         _ => false,
     }
+}
+
+/// The width of each of `n` boxes side by side in `available`, with `gap` between them, so a row of buttons never
+/// spills over a narrow screen.
+pub fn share_width(available: f32, n: usize, gap: f32) -> f32 {
+    if n == 0 {
+        return 0.0;
+    }
+    ((available - gap * (n as f32 - 1.0)) / n as f32).max(0.0)
+}
+
+/// A button `width` wide and [TOUCH] tall, for a row that holds more than one.
+pub fn button_of_width(ui: &mut egui::Ui, label: &str, width: f32, on: bool) -> egui::Response {
+    let colour = if on { super::theme::ACCENT } else { super::theme::PAPER };
+    let mut b = egui::Button::new(super::theme::mono_sized(label, 13.0).color(colour)).fill(super::theme::INK).corner_radius(2).min_size(egui::vec2(width, TOUCH));
+    if on {
+        b = b.stroke(egui::Stroke::new(1.0, super::theme::ACCENT));
+    }
+    ui.add(b)
 }
 
 /// A button the whole width of the screen and [TOUCH] tall, for the things a thumb reaches for.
@@ -192,6 +282,74 @@ pub fn follow_text_size(ctx: &egui::Context, applied: &mut f32) {
     }
 }
 
+/// Drawing a phone screen in a narrow window, for the tests of the screens: where a finger can press, how far the
+/// screen reaches, and a tap.
+#[cfg(test)]
+pub(super) mod narrow {
+    use eframe::egui;
+
+    /// A phone upright, in points.
+    pub const WIDTH: f32 = 360.0;
+
+    pub struct Frame {
+        /// Everything that senses a press, in the order it was added.
+        pub pressable: Vec<egui::Rect>,
+        /// How far the contents reach.
+        pub used: egui::Rect,
+        /// All the text drawn, one piece after the other.
+        pub text: String,
+    }
+
+    pub struct Window {
+        ctx: egui::Context,
+    }
+
+    impl Window {
+        pub fn new() -> Window {
+            let ctx = egui::Context::default();
+            // text you can select senses presses too: only what is made to be pressed is counted
+            ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
+            Window { ctx }
+        }
+
+        /// One frame of the screen in a window [WIDTH] wide, drawn with the phone's spacing, as the window does.
+        pub fn frame(&self, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Frame {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(WIDTH, 2000.0))), events, ..Default::default() };
+            let mut seen = None;
+            let mut out = self.ctx.run_ui(input, |ui| {
+                super::touch_spacing(ui.spacing_mut());
+                add(ui);
+                let layer = ui.layer_id();
+                let pressable = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(layer).filter(|w| w.sense.interactive()).map(|w| w.rect).collect::<Vec<_>>());
+                seen = Some(Frame { pressable, used: ui.min_rect(), text: String::new() });
+            });
+            out.textures_delta.clear();
+            let text: String = out.shapes.iter().filter_map(|c| if let egui::epaint::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>().join("\n");
+            seen.map(|f| Frame { text, ..f }).expect("the frame was drawn")
+        }
+
+        /// Press and let go at a point, drawing a frame for each step as a finger does.
+        pub fn tap(&self, at: egui::Pos2, add: &mut dyn FnMut(&mut egui::Ui)) {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.frame(vec![egui::Event::PointerMoved(at)], add);
+            self.frame(vec![button(true)], add);
+            self.frame(vec![button(false)], add);
+            self.frame(vec![], add);
+        }
+    }
+
+    /// Say what is wrong with a frame of a phone screen, if anything: a thing too small for a finger, or a screen wider than the window.
+    pub fn problem(f: &Frame) -> Option<String> {
+        if let Some(r) = f.pressable.iter().find(|r| r.height() < super::TOUCH - 0.5) {
+            return Some(format!("{:?} is only {} points tall", r, r.height()));
+        }
+        if f.used.right() > WIDTH + 0.5 {
+            return Some(format!("the screen reaches {} in a window {WIDTH} wide", f.used.right()));
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,17 +385,123 @@ mod tests {
     fn the_room_screen_has_what_the_issue_lists_and_nothing_from_this_computer() {
         use Part::*;
         let idle = Running::default();
-        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, idle), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Measurement, Undo, Status]);
         // sound is one tap from now playing, and back is one tap from sound
         assert!(parts(Screen::Room, idle).contains(&SoundButton));
         assert_eq!(parts(Screen::Sound, idle), [Back, Eq, Modes, Status]);
     }
 
     #[test]
+    fn each_list_is_one_tap_from_the_room_screen_and_back_is_one_tap_from_it() {
+        use Part::*;
+        let idle = Running::default();
+        assert!(parts(Screen::Room, idle).contains(&Lists));
+        assert_eq!(parts(Screen::Favourites, idle), [Back, FavouritesList, Status]);
+        assert_eq!(parts(Screen::Sleep, idle), [Back, SleepTimer, Status]);
+        assert_eq!(parts(Screen::Alarms, idle), [Back, AlarmList, Status]);
+        assert_eq!(parts(Screen::Queue, idle), [Back, QueueList, Status]);
+        // the room screen is not where a list is drawn, and no list shows on the sound screen
+        for part in [FavouritesList, SleepTimer, AlarmList, QueueList] {
+            assert!(!parts(Screen::Room, idle).contains(&part) && !parts(Screen::Sound, idle).contains(&part));
+        }
+        // a measurement that is running still takes the window over, from every screen
+        let measuring = Running { measuring: true, ..Running::default() };
+        for screen in [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
+            assert_eq!(parts(screen, measuring), [Measurement, Status]);
+        }
+    }
+
+    #[test]
+    fn a_list_is_left_out_when_the_speaker_has_nothing_for_it() {
+        let all = Offer { favourites: true, sleep: true };
+        assert_eq!(lists(all), [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue]);
+        // the demo has no favourites; nothing playing (or a source that turned the timer down) has no sleep timer
+        assert_eq!(lists(Offer { favourites: false, sleep: true }), [Screen::Sleep, Screen::Alarms, Screen::Queue]);
+        assert_eq!(lists(Offer { favourites: true, sleep: false }), [Screen::Favourites, Screen::Alarms, Screen::Queue]);
+        assert_eq!(lists(Offer::default()), [Screen::Alarms, Screen::Queue]);
+    }
+
+    #[test]
+    fn opening_a_list_and_going_back_returns_to_the_room_and_turning_keeps_the_place() {
+        let mut nav = Nav::default();
+        for screen in [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
+            nav.open(screen);
+            assert_eq!(nav.screen(), screen);
+            let _ = shell_for(900.0);
+            assert_eq!(nav.screen(), screen, "turning the phone leaves the person where they were");
+            nav.back();
+            assert_eq!(nav.screen(), Screen::Room);
+        }
+    }
+
+    #[test]
+    fn a_picture_can_be_asked_for_each_screen_by_name() {
+        assert_eq!(screen_named("sound"), Some(Screen::Sound));
+        assert_eq!(screen_named("favourites"), Some(Screen::Favourites));
+        assert_eq!(screen_named("sleep"), Some(Screen::Sleep));
+        assert_eq!(screen_named("alarms"), Some(Screen::Alarms));
+        assert_eq!(screen_named("queue"), Some(Screen::Queue));
+        assert_eq!(screen_named("room"), None);
+        assert_eq!(screen_named(""), None);
+    }
+
+    #[test]
+    fn every_list_has_its_own_label_and_hover_text() {
+        let screens = [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue];
+        let labels: Vec<_> = screens.iter().map(|s| list_labels(*s)).collect();
+        for (i, (label, tip)) in labels.iter().enumerate() {
+            assert!(!label.is_empty() && !tip.is_empty());
+            assert!(labels.iter().skip(i + 1).all(|(l, _)| l != label), "two lists share the label {label}");
+        }
+    }
+
+    #[test]
+    fn the_buttons_for_the_lists_speak_the_chosen_language() {
+        crate::i18n::tests::in_language("xx", || {
+            for s in [Screen::Favourites, Screen::Sleep, Screen::Alarms, Screen::Queue] {
+                let (label, tip) = list_labels(s);
+                assert!(label.starts_with("xx: ") && tip.starts_with("xx: "), "{label} / {tip}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_row_of_buttons_shares_the_width_and_never_spills() {
+        assert_eq!(share_width(300.0, 2, 8.0), 146.0);
+        assert_eq!(share_width(300.0, 1, 8.0), 300.0);
+        assert_eq!(share_width(300.0, 0, 8.0), 0.0);
+        assert_eq!(share_width(4.0, 3, 8.0), 0.0, "no room: nothing, not a negative width");
+        for avail in [136.0, 200.0, 360.0] {
+            assert!(2.0 * share_width(avail, 2, 8.0) + 8.0 <= avail.max(8.0));
+        }
+    }
+
+    #[test]
+    fn the_buttons_for_a_row_and_the_whole_width_are_as_tall_as_a_finger() {
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| {
+            wide_button(ui, "one");
+            let half = share_width(ui.available_width(), 2, ui.spacing().item_spacing.x);
+            ui.horizontal(|ui| {
+                button_of_width(ui, "two", half, false);
+                button_of_width(ui, "three", half, true);
+            });
+        });
+        assert_eq!(frame.pressable.len(), 3);
+        assert_eq!(narrow::problem(&frame), None);
+        assert!(frame.pressable.iter().all(|r| r.height() >= TOUCH));
+        // a screen that is too wide is noticed
+        let wide = narrow::Frame { pressable: vec![], used: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 10.0)), text: String::new() };
+        assert!(narrow::problem(&wide).is_some());
+        let small = narrow::Frame { pressable: vec![egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 30.0))], used: egui::Rect::NOTHING, text: String::new() };
+        assert!(narrow::problem(&small).is_some());
+    }
+
+    #[test]
     fn automatic_profiles_can_be_switched_off_while_they_are_on() {
         use Part::*;
         let auto = Running { measuring: false, automatic: true, clock: false };
-        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, auto), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Measurement, Undo, Status]);
         // off: no switch on the phone, nothing to stop
         assert!(!parts(Screen::Room, Running::default()).contains(&Automatic));
         // the sound screen is only sound
@@ -248,9 +512,9 @@ mod tests {
     fn clock_rules_are_on_the_room_screen_only_where_the_phone_has_alarms() {
         use Part::*;
         let clock = Running { measuring: false, automatic: false, clock: true };
-        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Clock, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, clock), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Clock, Measurement, Undo, Status]);
         let both = Running { measuring: false, automatic: true, clock: true };
-        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, SoundButton, Profiles, Automatic, Clock, Measurement, Undo, Status]);
+        assert_eq!(parts(Screen::Room, both), [Group, NowPlaying, Hud, Volume, SoundButton, Lists, Profiles, Automatic, Clock, Measurement, Undo, Status]);
         assert!(!parts(Screen::Room, Running::default()).contains(&Clock), "not on a computer");
         assert!(!parts(Screen::Sound, clock).contains(&Clock), "the sound screen is only sound");
     }
