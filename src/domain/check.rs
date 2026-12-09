@@ -216,6 +216,9 @@ pub struct Pairing {
     pub group: Vec<String>,
     /// This unit is the second half of a stereo pair (a satellite that holds a channel of a pair, not a sub or a surround).
     pub pair_half: bool,
+    /// For the main unit of a stereo pair: the unit id of the other half. Used to match the two and then dropped:
+    /// it is never kept in a speaker line, because a unit id holds the speaker's hardware address.
+    pub pair_partner: Option<String>,
 }
 
 /// What a speaker reports about the signal of its Wi-Fi, in three steps. Never a network name.
@@ -273,7 +276,7 @@ impl SpeakerLine {
             address: mask_address(address),
             control,
             reach,
-            pairing: Pairing { group: pairing.group.iter().map(|n| scrub(n)).collect(), ..pairing.clone() },
+            pairing: Pairing { group: pairing.group.iter().map(|n| scrub(n)).collect(), pair_partner: None, ..pairing.clone() },
             link: Link::Unknown,
             signal: None,
             pair_link: None,

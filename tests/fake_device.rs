@@ -4142,7 +4142,7 @@ mod system_check {
         assert_eq!((d.room.as_str(), d.model.as_str(), d.software.as_str(), d.unit.as_str()), ("Fake Room", "Made Up Bar", "99.9-12345", "RINCON_FAKE01400"));
         // the fake's room has a sub and two surrounds
         let p = UpnpSurvey.pairing(&f.addr, &d.unit).unwrap();
-        assert_eq!(p, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: true, group: vec![], pair_half: false });
+        assert_eq!(p, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: true, group: vec![], pair_half: false, pair_partner: None });
         assert!(UpnpSurvey.pairing(&f.addr, "RINCON_SUB").unwrap().satellite, "the sub is part of the room");
         assert_eq!(f.get("Volume"), "12", "nothing was changed");
     }

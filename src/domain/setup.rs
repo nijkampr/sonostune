@@ -4,7 +4,7 @@
 //! Only names of rooms are kept, already cleaned by `scrub` when the speaker line was made. Nothing the speaker says
 //! beyond that goes in: no address, no unit id, no network name.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::check::SpeakerLine;
 use super::dropoff::stamp;
@@ -42,11 +42,17 @@ impl Setup {
     }
 }
 
+/// A room that is missing from this many checks in a row is gone. One search can miss a speaker (the search is a
+/// broadcast and some answers are lost) and a speaker can be switched off for a while, so once is not enough.
+pub const MISSING_AFTER: u32 = 2;
+
 /// The setup as it was, and the last time a check saw it so. Times are seconds since 1970.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub setup: Setup,
     pub seen: u64,
+    /// Rooms of `setup` that the last checks did not find, and in how many checks in a row.
+    pub missing: BTreeMap<String, u32>,
 }
 
 fn one_line(name: &str) -> String {
@@ -57,6 +63,9 @@ impl Saved {
     /// The note as text for a file: one line for the time, then one line for each room, pair, surround and sub.
     pub fn to_text(&self) -> String {
         let mut out = format!("seen\t{}\n", self.seen);
+        for (room, n) in &self.missing {
+            out.push_str(&format!("missing\t{n}\t{}\n", one_line(room)));
+        }
         for (word, names) in [("room", &self.setup.rooms), ("pair", &self.setup.pairs), ("surrounds", &self.setup.surrounds), ("sub", &self.setup.subs)] {
             for name in names {
                 out.push_str(&format!("{word}\t{}\n", one_line(name)));
@@ -69,11 +78,17 @@ impl Saved {
     pub fn from_text(text: &str) -> Option<Saved> {
         let mut setup = Setup::default();
         let mut seen = None;
+        let mut missing = BTreeMap::new();
         for line in text.lines().take(MOST_LINES) {
             let (word, name) = line.split_once('\t')?;
             let set = match word {
                 "seen" => {
                     seen = Some(name.trim().parse().ok()?);
+                    continue;
+                }
+                "missing" => {
+                    let (n, room) = name.split_once('\t')?;
+                    missing.insert(room.to_string(), n.parse().ok()?);
                     continue;
                 }
                 "room" => &mut setup.rooms,
@@ -84,7 +99,7 @@ impl Saved {
             };
             set.insert(name.to_string());
         }
-        Some(Saved { setup, seen: seen? })
+        Some(Saved { setup, seen: seen?, missing })
     }
 }
 
@@ -182,13 +197,31 @@ impl SetupState {
     }
 }
 
-/// The state from the note of before and the setup now. `offset` is the offset of local time from UTC, in seconds.
-pub fn state(before: Option<&Saved>, now: &Setup, offset: i64) -> SetupState {
-    match before {
-        None => SetupState::First,
-        Some(saved) if saved.setup == *now => SetupState::Same,
-        Some(saved) => SetupState::Changed { when: stamp(saved.seen, offset), changes: compare(&saved.setup, now) },
+/// The state from the note of before and the setup now, and the note to keep for the next check. `offset` is the
+/// offset of local time from UTC, in seconds.
+///
+/// A room that the note has and this check did not find is held in the note, with its pair, surrounds and sub, until
+/// it has been missing from `MISSING_AFTER` checks in a row. Only then is it gone, said once and dropped from the
+/// note. While a room is held, the time the note was last whole does not move.
+pub fn track(before: Option<&Saved>, now: &Setup, at: u64, offset: i64) -> (SetupState, Saved) {
+    let Some(saved) = before else { return (SetupState::First, Saved { setup: now.clone(), seen: at, missing: BTreeMap::new() }) };
+    let mut kept = now.clone();
+    let mut missing = BTreeMap::new();
+    for room in saved.setup.rooms.difference(&now.rooms) {
+        let n = saved.missing.get(room).copied().unwrap_or(0) + 1;
+        if n < MISSING_AFTER {
+            missing.insert(room.clone(), n);
+            kept.rooms.insert(room.clone());
+            for (from, to) in [(&saved.setup.pairs, &mut kept.pairs), (&saved.setup.surrounds, &mut kept.surrounds), (&saved.setup.subs, &mut kept.subs)] {
+                if from.contains(room) {
+                    to.insert(room.clone());
+                }
+            }
+        }
     }
+    let state = if kept == saved.setup { SetupState::Same } else { SetupState::Changed { when: stamp(saved.seen, offset), changes: compare(&saved.setup, &kept) } };
+    let seen = if missing.is_empty() { at } else { saved.seen };
+    (state, Saved { setup: kept, seen, missing })
 }
 
 impl SetupReport {
@@ -225,7 +258,7 @@ mod tests {
 
     #[test]
     fn the_note_is_read_back_as_it_was_written() {
-        let saved = Saved { setup: den(), seen: 1_700_000_000 };
+        let saved = Saved { setup: den(), seen: 1_700_000_000, missing: [("Attic".to_string(), 1)].into() };
         assert_eq!(Saved::from_text(&saved.to_text()), Some(saved));
     }
 
@@ -241,7 +274,7 @@ mod tests {
 
     #[test]
     fn a_name_cannot_break_the_note_into_more_lines() {
-        let saved = Saved { setup: Setup { rooms: set(&["Den\nsub\tFake\tx"]), ..Setup::default() }, seen: 1 };
+        let saved = Saved { setup: Setup { rooms: set(&["Den\nsub\tFake\tx"]), ..Setup::default() }, seen: 1, missing: BTreeMap::new() };
         let back = Saved::from_text(&saved.to_text()).unwrap();
         assert!(back.setup.subs.is_empty() && back.setup.rooms.len() == 1);
     }
@@ -270,13 +303,45 @@ mod tests {
 
     #[test]
     fn the_state_names_the_last_time_it_was_whole() {
-        assert_eq!(state(None, &den(), 0), SetupState::First);
-        let saved = Saved { setup: den(), seen: 86_400 + 3_600 };
-        assert_eq!(state(Some(&saved), &den(), 0), SetupState::Same);
+        assert_eq!(track(None, &den(), 5, 0).0, SetupState::First);
+        let saved = Saved { setup: den(), seen: 86_400 + 3_600, missing: BTreeMap::new() };
+        let (same, kept) = track(Some(&saved), &den(), 9, 0);
+        assert_eq!((same, kept.seen), (SetupState::Same, 9));
         let mut now = den();
         now.subs.clear();
-        let SetupState::Changed { when, changes } = state(Some(&saved), &now, 3_600) else { panic!("changed") };
+        let (state, kept) = track(Some(&saved), &now, 9, 3_600);
+        let SetupState::Changed { when, changes } = state else { panic!("changed") };
         assert_eq!(when, "1970-01-02 02:00:00");
         assert_eq!(changes.len(), 1);
+        assert_eq!(kept.setup, now, "the new setup is the one kept");
+    }
+
+    #[test]
+    fn a_room_missing_once_changes_nothing_and_twice_in_a_row_is_gone() {
+        let saved = Saved { setup: den(), seen: 100, missing: BTreeMap::new() };
+        let mut without_den = den();
+        without_den.rooms.remove("Den");
+        without_den.surrounds.clear();
+        without_den.subs.clear();
+        // once: no message, the note keeps the room with what it had, and the time does not move
+        let (state, once) = track(Some(&saved), &without_den, 200, 0);
+        assert_eq!(state, SetupState::Same);
+        assert_eq!((once.setup.clone(), once.seen, once.missing.get("Den")), (den(), 100, Some(&1)));
+        // it is back: the count starts over and the time moves
+        let (state, back) = track(Some(&once), &den(), 300, 0);
+        assert_eq!((state, back.seen, back.missing.is_empty()), (SetupState::Same, 300, true));
+        // twice in a row: gone, said once, and the time is the last time it was whole
+        let (state, twice) = track(Some(&once), &without_den, 300, 0);
+        let SetupState::Changed { when, changes } = state else { panic!("changed") };
+        assert_eq!(when, "1970-01-01 00:01:40");
+        assert_eq!(changes, vec![Change { part: Part::Room, room: "Den".into(), gone: true }]);
+        assert!(!twice.setup.rooms.contains("Den") && twice.missing.is_empty() && twice.seen == 300);
+        assert_eq!(track(Some(&twice), &without_den, 400, 0).0, SetupState::Same);
+        // a held room still shows another change that is real
+        let mut other = without_den.clone();
+        other.pairs.clear();
+        let (state, _) = track(Some(&saved), &other, 300, 0);
+        let SetupState::Changed { changes, .. } = state else { panic!("changed") };
+        assert_eq!(changes, vec![Change { part: Part::Pair, room: "Kitchen".into(), gone: true }]);
     }
 }

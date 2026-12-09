@@ -1717,10 +1717,10 @@ mod tests {
         use crate::domain::setup::{Saved, Setup};
         let store = temp_store("setup");
         assert_eq!(store.load_setup(), None);
-        let saved = Saved { setup: Setup { rooms: ["Den".to_string(), "Kitchen".to_string()].into(), subs: ["Den".to_string()].into(), ..Setup::default() }, seen: 1_700_000_000 };
+        let saved = Saved { setup: Setup { rooms: ["Den".to_string(), "Kitchen".to_string()].into(), subs: ["Den".to_string()].into(), ..Setup::default() }, seen: 1_700_000_000, missing: [("Kitchen".to_string(), 1)].into() };
         store.save_setup(&saved).unwrap();
         assert_eq!(store.load_setup(), Some(saved));
-        assert_eq!(fs::read_to_string(store.dir().unwrap().join("setup.txt")).unwrap(), "seen\t1700000000\nroom\tDen\nroom\tKitchen\nsub\tDen\n");
+        assert_eq!(fs::read_to_string(store.dir().unwrap().join("setup.txt")).unwrap(), "seen\t1700000000\nmissing\t1\tKitchen\nroom\tDen\nroom\tKitchen\nsub\tDen\n");
         fs::write(store.dir().unwrap().join("setup.txt"), "not a note").unwrap();
         assert_eq!(store.load_setup(), None);
         sparse(&store.dir().unwrap().join("setup.txt"), MAX_SMALL_FILE + 1);

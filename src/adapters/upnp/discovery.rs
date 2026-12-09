@@ -431,8 +431,16 @@ pub fn pairing_in(layout: &str, uuid: &str) -> Pairing {
     // "RINCON_A:LF,LF;RINCON_B:RF,RF": two units share the room's two channels
     let stereo_pair = member.and_then(|m| attr(m, "ChannelMapSet")).is_some_and(|map| map.split(';').filter(|e| e.contains(':')).count() >= 2);
     // the second half of a pair is a hidden unit that holds a channel of a pair, in the map of whichever unit carries it
-    let pair_half = satellite && members.iter().filter_map(|m| attr(m, "ChannelMapSet")).any(|map| map.split(';').filter(|e| e.contains(':')).count() >= 2 && map.split(';').any(|e| e.split(':').next() == Some(uuid)));
-    Pairing { satellite, stereo_pair, sub, surrounds, group: group_mates(layout, uuid).unwrap_or_default(), pair_half }
+    // the second half of a pair is a hidden unit that holds the right channel in the map of a pair (a sub in the same map is not a half)
+    let pair_half = satellite && members.iter().filter_map(|m| attr(m, "ChannelMapSet")).any(|map| pair_units(&map).len() >= 2 && pair_units(&map).contains(&uuid));
+    let pair_partner = member.and_then(|m| attr(m, "ChannelMapSet")).filter(|_| stereo_pair).and_then(|map| pair_units(&map).into_iter().find(|u| *u != uuid).map(str::to_string));
+    Pairing { satellite, stereo_pair, sub, surrounds, group: group_mates(layout, uuid).unwrap_or_default(), pair_half, pair_partner }
+}
+
+/// The units of a map like "RINCON_A:LF,LF;RINCON_B:RF,RF;RINCON_S:SW" that hold the left or the right channel of a
+/// pair. A sub (or anything else) in the same map is left out.
+fn pair_units(map: &str) -> Vec<&str> {
+    map.split(';').filter_map(|e| e.split_once(':')).filter(|(_, roles)| matches!(*roles, "LF,LF" | "RF,RF")).map(|(u, _)| u).collect()
 }
 
 /// How the speaker at `address` is connected, from the room layout: a cable when the layout says the network cable
@@ -471,12 +479,13 @@ mod tests {
     fn pairing_is_read_from_the_layout() {
         // a bar with a sub: the sub is hidden, the bar is the room
         let bar = pairing_in(LAYOUT, "RINCON_BAR01400");
-        assert_eq!(bar, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: false, group: vec![], pair_half: false });
+        assert_eq!(bar, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: false, group: vec![], pair_half: false, pair_partner: None });
         let sub = pairing_in(LAYOUT, "RINCON_SUB01400");
         assert!(sub.satellite && !sub.sub, "the sub is part of the room, not a room");
         // a stereo pair: the left one is the room, the right one is hidden
         let left = pairing_in(LAYOUT, "RINCON_L01400");
         assert!(left.stereo_pair && !left.satellite && !left.sub && !left.surrounds);
+        assert_eq!(left.pair_partner.as_deref(), Some("RINCON_R01400"), "the other half, by its unit id");
         let right = pairing_in(LAYOUT, "RINCON_R01400");
         assert!(right.satellite && right.pair_half, "the second half of a pair");
         assert!(!left.pair_half && !sub.pair_half, "a sub is not half of a pair");
@@ -487,6 +496,33 @@ mod tests {
         let den = pairing_in(g, "A");
         assert!(den.surrounds && !den.sub && !den.stereo_pair);
         assert_eq!(den.group, ["Kitchen"]);
+    }
+
+    #[test]
+    fn a_sub_in_the_map_of_a_pair_is_not_a_half_of_the_pair() {
+        let layout = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_L" ID="RINCON_L:1">
+<ZoneGroupMember UUID="RINCON_L" Location="http://192.168.1.60:1400/xml/device_description.xml" ZoneName="Den" ChannelMapSet="RINCON_L:LF,LF;RINCON_R:RF,RF;RINCON_S:SW,SW"/>
+<ZoneGroupMember UUID="RINCON_R" Location="http://192.168.1.61:1400/xml/device_description.xml" ZoneName="Den" Invisible="1"/>
+<ZoneGroupMember UUID="RINCON_S" Location="http://192.168.1.62:1400/xml/device_description.xml" ZoneName="Den" Invisible="1"/>
+</ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+        let left = pairing_in(layout, "RINCON_L");
+        assert!(left.stereo_pair && !left.pair_half);
+        assert_eq!(left.pair_partner.as_deref(), Some("RINCON_R"));
+        let right = pairing_in(layout, "RINCON_R");
+        assert!(right.satellite && right.pair_half && right.pair_partner.is_none());
+        let sub = pairing_in(layout, "RINCON_S");
+        assert!(sub.satellite && !sub.pair_half, "the sub holds neither channel of the pair");
+        // two units with one room name: the partner is named by id, not by the room
+        assert_eq!(pair_units("A:LF,LF;B:RF,RF;S:SW,SW"), ["A", "B"]);
+        assert!(pair_units("S:SW").is_empty() && pair_units("").is_empty());
+    }
+
+    #[test]
+    fn the_connection_comes_from_the_unit_s_own_tag_and_not_from_what_is_inside_it() {
+        // MADE UP: the main unit says nothing, the sub inside it is on a cable
+        let layout = r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="A" ID="A:1"><ZoneGroupMember UUID="A" Location="http://192.168.1.49:1400/xml/device_description.xml" ZoneName="Den"><Satellite UUID="S" Location="http://192.168.1.50:1400/xml/device_description.xml" Invisible="1" EthLink="1"/></ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#;
+        assert_eq!(link_in(layout, "192.168.1.49"), Link::Unknown, "the sub's cable is not the main unit's");
+        assert_eq!(link_in(layout, "192.168.1.50"), Link::Cable);
     }
 
     #[test]

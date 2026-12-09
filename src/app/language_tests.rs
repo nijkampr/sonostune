@@ -97,7 +97,7 @@ fn the_system_check_says_everything_in_the_language() {
         let none = check(&FakeSurvey::with(vec![]), &|_| Box::new(events.clone()), std::time::Duration::from_millis(20)).text();
         // the connection and the setup notice
         use crate::domain::dropoff::Link;
-        let left = FakeUnit { address: "192.168.1.5".into(), described: Some(Described { unit: "L".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::Answers(Pairing { stereo_pair: true, sub: true, ..Pairing::default() }) };
+        let left = FakeUnit { address: "192.168.1.5".into(), described: Some(Described { unit: "L".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::Answers(Pairing { stereo_pair: true, sub: true, pair_partner: Some("R".into()), ..Pairing::default() }) };
         let right = FakeUnit { address: "192.168.1.6".into(), described: Some(Described { unit: "R".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::Answers(Pairing { satellite: true, pair_half: true, ..Pairing::default() }) };
         let mut survey = FakeSurvey::with(vec![left, right]);
         survey.links.insert("192.168.1.5".into(), Link::Wifi);
