@@ -608,6 +608,31 @@ mod tests {
     }
 
     #[test]
+    fn a_measurement_cannot_start_in_a_room_while_an_announcement_plays_in_it() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        let uuid = sp.player().uuid.clone();
+        let refused = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let (store, refused, uuid) = (store.clone(), refused.clone(), uuid.clone());
+            let sp = sp.clone();
+            Hooked { hook: Arc::new(move |_, n| {
+                if n == 1 {
+                    refused.lock().unwrap().push(crate::app::auto::measure_guard(&*store, &uuid, "Fake Room").is_err());
+                }
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("lock.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert_eq!(*refused.lock().unwrap(), [true], "the room's lock is ours while it plays");
+        assert!(crate::app::auto::measure_guard(&*store, &uuid, "Fake Room").is_ok(), "free again once it is back");
+    }
+
+    #[test]
     fn music_in_the_queue_comes_back_at_its_track_its_place_and_its_volume() {
         let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
         let during = Arc::new(Mutex::new(Vec::new()));
