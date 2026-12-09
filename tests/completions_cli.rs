@@ -197,3 +197,15 @@ fn room_names_come_from_the_kept_house_and_nothing_is_kept_means_nothing_is_offe
     assert_eq!(home.tab(&["sonostune", "use"], ""), ["Kitchen", "Living Room"]);
     assert_eq!(home.tab(&["sonostune", "--room"], "li"), ["Living Room"]);
 }
+
+#[test]
+fn a_with_before_the_time_says_where_with_goes() {
+    let home = Home::new("with-last");
+    let o = home.run(&["alarm", "add", "--with", "Kitchen"]);
+    let (err, code) = (String::from_utf8_lossy(&o.stderr).to_string(), o.status.code());
+    assert_eq!(code, Some(2), "{err}");
+    assert!(err.contains("--with takes every word after it as a room, so put it last"), "{err}");
+    // another missing argument gets no such hint
+    let o = home.run(&["alarm", "add"]);
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("put it last"));
+}

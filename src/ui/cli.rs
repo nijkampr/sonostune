@@ -102,7 +102,17 @@ pub fn main() {
             say_line(&json::usage_error(&e.to_string()));
             std::process::exit(2);
         }
-        Err(e) => e.exit(),
+        Err(e) => {
+            // "alarm add --with Kitchen 07:00" reads the time as a room: say where --with goes (found by what was typed
+            // and the kind of the error, never by its text)
+            let typed: Vec<_> = std::env::args_os().skip(1).take_while(|a| a != "--").collect();
+            if e.kind() == clap::error::ErrorKind::MissingRequiredArgument && typed.iter().any(|a| a == "--with") {
+                let _ = e.print();
+                eprintln!("{}", msg!("cli-with-last"));
+                std::process::exit(e.exit_code());
+            }
+            e.exit()
+        }
     };
     if cli.demo {
         // from here on nothing opens a network connection (see adapters::demo), and no real speaker or settings folder is read

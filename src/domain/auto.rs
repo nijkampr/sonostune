@@ -166,6 +166,9 @@ const VOLUME: &str = "+volume";
 const DAYS: &str = "+days";
 /// "+off" ends a rule too: the rule is kept but never fits. An alarm that is turned off switches its rooms rule off this way.
 const OFF: &str = "+off";
+/// "+alarm 12" ends a rule too: the rule belongs to the speaker's alarm with that number. Only "alarm add --with" writes
+/// it; "alarm remove", "alarm off" and "alarm on" look for it, and a rule without it is never touched by them.
+const ALARM: &str = "+alarm";
 
 /// The music a clock rule starts when its time begins.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,6 +201,8 @@ pub struct Rule {
     pub days: Option<u8>,
     /// The rule is switched off: it stays in the file but never fits (and starts nothing).
     pub off: bool,
+    /// The number the speaker gave the alarm this rule groups rooms for. None for a rule written by hand.
+    pub alarm: Option<String>,
 }
 
 /// What a rule looks at: what the speaker is doing, and the time.
@@ -231,11 +236,12 @@ impl Rule {
         // +regroup, +light on|off and +lock on|off end the rule, in any order
         let (mut regroup, mut light, mut lock, mut ceiling) = (false, None, None, None::<i64>);
         // +play takes every word up to the next ending word, so its name can hold spaces
-        let is_end = |w: &str| [REGROUP, LIGHT, LOCK, CEILING, VOLUME, DAYS, OFF].iter().any(|k| w.eq_ignore_ascii_case(k));
+        let is_end = |w: &str| [REGROUP, LIGHT, LOCK, CEILING, VOLUME, DAYS, OFF, ALARM].iter().any(|k| w.eq_ignore_ascii_case(k));
         let mut play: Option<String> = None;
         let mut volume: Option<i64> = None;
         let mut days: Option<u8> = None;
         let mut off = false;
+        let mut alarm: Option<String> = None;
         let mut rebuilt: Vec<&str> = Vec::new();
         if let Some(at) = name.iter().rposition(|w| w.eq_ignore_ascii_case(PLAY)) {
             let tail = &name[at + 1..];
@@ -292,6 +298,15 @@ impl Rule {
                     name = before;
                 }
                 [.., last] if is(last, DAYS) => return Err(msg!("rule-days-value", word = DAYS)),
+                [before @ .., key, value] if is(key, ALARM) => {
+                    let number = Some(value.to_string()).filter(|v| v.len() <= 20 && v.bytes().all(|b| b.is_ascii_alphanumeric()));
+                    let number = number.ok_or_else(|| msg!("rule-alarm-value", word = ALARM))?;
+                    if alarm.replace(number).is_some() {
+                        return Err(msg!("rule-extras-twice", word = ALARM));
+                    }
+                    name = before;
+                }
+                [.., last] if is(last, ALARM) => return Err(msg!("rule-alarm-value", word = ALARM)),
                 [before @ .., key, value] if is(key, LIGHT) || is(key, LOCK) => {
                     let (slot, word) = if is(key, LIGHT) { (&mut light, LIGHT) } else { (&mut lock, LOCK) };
                     let on = match value.to_lowercase().as_str() {
@@ -315,7 +330,7 @@ impl Rule {
         if name.iter().any(|w| w.eq_ignore_ascii_case(REGROUP)) {
             return Err(msg!("rule-regroup-last"));
         }
-        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING) || w.eq_ignore_ascii_case(VOLUME) || w.eq_ignore_ascii_case(DAYS) || w.eq_ignore_ascii_case(OFF)) {
+        if name.iter().any(|w| w.eq_ignore_ascii_case(LIGHT) || w.eq_ignore_ascii_case(LOCK) || w.eq_ignore_ascii_case(CEILING) || w.eq_ignore_ascii_case(VOLUME) || w.eq_ignore_ascii_case(DAYS) || w.eq_ignore_ascii_case(OFF) || w.eq_ignore_ascii_case(ALARM)) {
             return Err(msg!("rule-extras-last"));
         }
         let sets = light.is_some() || lock.is_some();
@@ -360,7 +375,7 @@ impl Rule {
             return Err(msg!("rule-play-join", word = PLAY));
         }
         let play = play.map(|favourite| Start { favourite, volume });
-        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling, play, days, off })
+        Ok(Rule { trigger, window, action, regroup, light, lock, ceiling, play, days, off, alarm })
     }
 
     /// What was done, in the past tense, for the light or the lock set to `v`: "turned the status light off".
@@ -421,6 +436,9 @@ impl Rule {
         }
         if let Some(mask) = self.days {
             words.push(format!("{DAYS} {}", Recurrence::of_mask(mask).typed()));
+        }
+        if let Some(number) = &self.alarm {
+            words.push(format!("{ALARM} {number}"));
         }
         if self.off {
             words.push(OFF.to_string());
@@ -649,7 +667,7 @@ mod tests {
 
     #[test]
     fn a_rule_is_read_from_words_and_written_back_the_same() {
-        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None, off: false });
+        assert_eq!(rule("tv 22:00-07:00 Late"), Rule { trigger: Trigger::Tv, window: Window::parse("22:00-07:00").ok(), action: Action::Profile("Late".into()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None, off: false, alarm: None });
         assert_eq!(rule("music film").window, None);
         assert_eq!(rule("LINE-IN music").trigger, Trigger::LineIn);
         assert_eq!(rule("tv   22:00-07:00   Movie  night").profile(), Some("Movie night"), "names can have spaces");
@@ -798,7 +816,7 @@ mod tests {
             assert_eq!(rule(line).to_line(), line);
             assert_eq!(AutoFile::from_text(&AutoFile { on: true, rules: vec![rule(line)], unread: vec![] }.to_text()).rules, vec![rule(line)]);
         }
-        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None, play: None, days: None, off: false });
+        assert_eq!(rule("TV +REGROUP"), Rule { trigger: Trigger::Tv, window: None, action: Action::Nothing, regroup: true, light: None, lock: None, ceiling: None, play: None, days: None, off: false, alarm: None });
     }
 
     #[test]

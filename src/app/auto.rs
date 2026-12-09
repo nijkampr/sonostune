@@ -226,7 +226,7 @@ impl Auto {
     /// wrong or what could not be kept (None when all is well): the hold says the rest.
     pub fn hold_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Option<String>> {
         let st = sp.read().map_err(|_| unreachable())?;
-        let rule = Rule { trigger: Trigger::Any, window: None, action: Action::Profile(name.to_string()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None, off: false };
+        let rule = Rule { trigger: Trigger::Any, window: None, action: Action::Profile(name.to_string()), regroup: false, light: None, lock: None, ceiling: None, play: None, days: None, off: false, alarm: None };
         self.holding = true;
         let said = self.switch(sp, store, &st, &rule, Duration::ZERO);
         self.holding = false;

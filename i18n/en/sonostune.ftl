@@ -4412,3 +4412,10 @@ alarm-with-rule-not-switched = { $on ->
     [is-on] The rule that groups its rooms could not be switched on, so the rooms won't join. See your rules with: { $command }
    *[is-off] The rule that groups its rooms could not be switched off, so the rooms still join at that time. See your rules with { $command } and remove or change it there.
   }
+
+# { $word } is +alarm, keep it exactly as it is.
+rule-alarm-value = { $word } needs the number of an alarm after it, like: { $word } 12. Only the command alarm add --with writes it, so you rarely need it.
+# Said when the speaker did not say which number the new alarm got, so no rule was made for the other rooms.
+alarm-with-no-id = The speaker did not say which number the alarm got, so sonostune did not add the rule that groups the other rooms. The alarm rings in this room. Remove it and try again, or group the rooms yourself with a rule (see sonostune auto add).
+# Said under a command line that has --with before the time. --with and the example are commands: keep them exactly as they are.
+cli-with-last = --with takes every word after it as a room, so put it last, after the time and the other options, like: sonostune alarm add 07:00 --days weekdays --with Kitchen, Bathroom
