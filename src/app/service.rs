@@ -69,8 +69,10 @@ pub const RETRY: Duration = Duration::from_secs(5);
 
 /// How long the service waits, when it ends, for the loops to put the sound back. The login items allow more
 /// (`ExitTimeOut` and `TimeoutStopSec`: see `domain::service::STOP_SECONDS`).
-/// More than the longest a loop waits to get its room back from a job (`lease::PATIENCE`), so a stop that comes while a
-/// job has the room lent still ends after the sound is put back.
+/// More than the 40 s a loop waits to get its room back from a job (`lease::PATIENCE`), so a stop that comes while a job
+/// has the room lent usually still ends after the sound is put back. The worst case (that wait plus up to
+/// `PUT_BACK_WAIT` for the calls that put the sound back) can still be longer: the loop's note stays then, and the next
+/// start of the service (or `service remove`, or `sonostune recover`) puts the sound back.
 const END_WAIT: Duration = Duration::from_secs(50);
 
 /// How long a job waits for the service to stand down.

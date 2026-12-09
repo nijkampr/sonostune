@@ -985,7 +985,7 @@ auto-group-several = twee kamers heten '{ $wanted }'. Schrijf het adres of het i
 auto-group-leads = { $room } leidt een eigen groep en verplaatsen zou die kamers meenemen. Haal hem eerst uit zijn groep.
 # { $room } and { $other } are room names.
 auto-group-taken = { $room } zit in een groep die de regel van { $other } heeft gemaakt, en die is er nog. Twee regels kunnen niet tegelijk dezelfde kamer verplaatsen.
-auto-group-busy = Een andere regel was op hetzelfde moment kamers aan het verplaatsen. Probeer het over een minuut opnieuw.
+auto-group-busy = Een andere regel was op hetzelfde moment kamers aan het verplaatsen. Deze regel probeert het zo opnieuw.
 auto-group-failed = { $room } kon niet worden gegroepeerd: de speaker nam het niet aan. Controleer of de kamers aanstaan en op hetzelfde wifi-netwerk zitten.
 # { $because } is why the rule is in charge, made by the rule-because messages.
 auto-grouped = Uit zichzelf gegroepeerd: { $room } speelt nu samen met { $rooms } ({ $because }). Het wordt teruggezet als de regel voorbij is.

@@ -70,7 +70,8 @@ impl Recorder {
     /// be put together with the old others. Reading all of it together can't mix them.
     pub fn observe_speaker(&mut self, store: &dyn Store, sp: &dyn Speaker, ours: Option<&str>, at: u64) -> R<bool> {
         let now = playback::now(sp, ours)?;
-        self.playing = now.state == Play::Playing;
+        // starting up or switching track is not idle: the next look should come soon
+        self.playing = matches!(now.state, Play::Playing | Play::Busy);
         self.observe(store, &clean_text(&sp.player().room), &Heard::of(&now), at)
     }
 }
@@ -178,6 +179,9 @@ mod tests {
         sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
         rec.observe_speaker(&s, &sp, None, 300).unwrap();
         assert!(!rec.playing(), "stopped");
+        sp.set_now(NowPlaying { state: Play::Busy, title: "Song".into(), ..Default::default() });
+        rec.observe_speaker(&s, &sp, None, 400).unwrap();
+        assert!(rec.playing(), "switching track is not idle");
     }
 
     #[test]

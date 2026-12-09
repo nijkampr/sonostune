@@ -985,7 +985,7 @@ auto-group-several = two rooms are called '{ $wanted }'. Write the address or th
 auto-group-leads = { $room } leads a group of its own, and moving it would take those rooms along. Take it out of its group first.
 # { $room } and { $other } are room names.
 auto-group-taken = { $room } is in a group that the rule of { $other } made, and it is still there. Two rules can't move the same room at once.
-auto-group-busy = Another rule was moving rooms at the same moment. Try again in a minute.
+auto-group-busy = Another rule was moving rooms at the same moment. This rule tries again in a moment.
 auto-group-failed = { $room } could not be grouped: the speaker didn't take it. Check that the rooms are on and on the same Wi-Fi.
 # { $because } is why the rule is in charge, made by the rule-because messages.
 auto-grouped = Grouped by itself: { $room } now plays together with { $rooms } ({ $because }). It is put back when the rule ends.

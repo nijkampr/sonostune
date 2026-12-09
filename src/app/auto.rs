@@ -42,14 +42,15 @@ const GROUPING: &str = "grouping";
 /// How long a rule waits for another rule that is moving rooms at this moment (a few calls to the speakers).
 const GROUPING_WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
 
-fn grouping_lock(store: &dyn Store) -> R<Box<dyn Send>> {
+/// The grouping lock; None when another rule still has it after the wait.
+fn grouping_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
     let until = Instant::now() + GROUPING_WAIT;
     loop {
         if let LockOutcome::Got(lock) = store.lock_raw(GROUPING)? {
-            return Ok(lock);
+            return Ok(Some(lock));
         }
         if Instant::now() >= until {
-            return Err(msg!("auto-group-busy").into());
+            return Ok(None);
         }
         sleep(Duration::from_millis(25));
     }
@@ -197,6 +198,8 @@ pub struct Auto {
     leftover_played: Option<String>,
     /// The person was told once that the music could not be paused yet.
     music_said: bool,
+    /// The person was told once that another rule was moving rooms, so this one waits for a later look.
+    busy_said: bool,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -444,20 +447,21 @@ impl Auto {
         let room = crate::domain::now::clean_text(&sp.player().room);
         // said once: with the rule recorded, the next look doesn't try again
         let hold = |me: &mut Auto| me.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
-        // a rule that moves rooms looks and moves with this lock held, so two of them never both see a room as free
-        let _grouping = match &rule.action {
-            Action::Lead(_) => match grouping_lock(store) {
-                Ok(l) => Some(l),
-                Err(e) => {
-                    hold(self);
-                    return Err(e);
-                }
-            },
-            _ => None,
+        // a rule that moves rooms (a join moves this room, a lead moves the others) looks and moves with this lock held, so
+        // two of them never both see a room as free
+        let _grouping = match grouping_lock(store) {
+            Ok(Some(l)) => l,
+            // another rule is in the middle of it: not held, so the next look tries again. Said once.
+            Ok(None) => return Ok(if std::mem::replace(&mut self.busy_said, true) { None } else { Some(msg!("auto-group-busy")) }),
+            Err(e) => {
+                hold(self);
+                return Err(e);
+            }
         };
+        self.busy_said = false;
         let plan = match rulegroup::prepare(sp, rule).and_then(|p| match &p {
-            Some(plan) if matches!(rule.action, Action::Lead(_)) => rulegroup::taken(store, sp, rule, plan).map(|_| p),
-            _ => Ok(p),
+            Some(plan) => rulegroup::taken(store, sp, rule, plan).map(|_| p),
+            None => Ok(p),
         }) {
             Ok(Some(p)) => p,
             Ok(None) => {
