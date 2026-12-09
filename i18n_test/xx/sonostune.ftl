@@ -2979,6 +2979,8 @@ check-setup-surrounds-gone = xx: The surround speakers of { $room } are gone. Ch
 check-setup-surrounds-new = xx: { $room } has surround speakers now.
 check-setup-sub-gone = xx: The sub of { $room } is gone. Check that it is plugged in and on.
 check-setup-sub-new = xx: { $room } has a sub now.
+# { $rooms } is the names of the rooms whose UPnP setting is off, for example "Den and Attic".
+check-setup-upnp-off = xx: We did not compare your setup, because the UPnP setting of { $rooms } is off. Switch it on in the Sonos app and run the check again. The README says where.
 check-setup-not-compared = xx: We did not compare your setup with the last check, because a speaker did not answer. Run the check again when every speaker is on.
 # { $why } is the reason, a whole sentence that says what to do.
 check-setup-not-kept = xx: We could not keep a note of your setup for the next check. { $why }

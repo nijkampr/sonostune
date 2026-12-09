@@ -101,6 +101,8 @@ struct CheckSetup {
     /// When the setup was last as before, as local date and time. Only when it changed.
     last_whole: Option<String>,
     changes: Vec<CheckChange>,
+    /// The rooms whose UPnP setting is off, when that is why nothing was compared.
+    upnp_off_rooms: Vec<String>,
     /// True when the note of this setup could not be kept for the next check.
     not_kept: bool,
 }
@@ -154,11 +156,15 @@ pub fn check(r: &crate::domain::check::Report) -> String {
         .collect();
     let tried = r.tried.as_ref().map(|t| CheckTried { searched_from: t.sources.clone(), connections_known: t.sources_known, vpn_may_be_on: t.vpn_may_be_on, search_failed: t.search_failed, sonos_answered: t.answered });
     let setup = r.setup.as_ref().map(|s| {
+        let upnp_off_rooms = match &s.state {
+            SetupState::NotCompared { upnp_off, .. } => upnp_off.iter().map(|r| text(r)).collect(),
+            _ => Vec::new(),
+        };
         let (last_whole, changes) = match &s.state {
             SetupState::Changed { when, changes } => (Some(when.clone()), changes.iter().map(|c| CheckChange { part: c.part.key(), room: text(&c.room), change: if c.gone { "gone" } else { "new" } }).collect()),
             _ => (None, Vec::new()),
         };
-        CheckSetup { state: s.state.key(), last_whole, changes, not_kept: s.not_kept.is_some() }
+        CheckSetup { state: s.state.key(), last_whole, changes, upnp_off_rooms, not_kept: s.not_kept.is_some() }
     });
     line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, text: r.text() })
 }

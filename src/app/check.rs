@@ -86,7 +86,9 @@ fn track_setup(speakers: &[SpeakerLine], store: &dyn Store, now: u64, offset: i6
         return None;
     }
     if speakers.iter().any(|s| s.control != Control::Answers) {
-        return Some(SetupReport { state: SetupState::NotCompared, not_kept: None });
+        let upnp_off: Vec<String> = speakers.iter().filter(|s| s.control == Control::UpnpOff && !s.room.is_empty()).map(|s| s.room.clone()).collect();
+        let silent = speakers.iter().any(|s| s.control == Control::NoAnswer);
+        return Some(SetupReport { state: SetupState::NotCompared { upnp_off, silent }, not_kept: None });
     }
     let (state, keep) = setup::track(store.load_setup().as_ref(), &Setup::of(speakers), now, offset);
     let not_kept = store.save_setup(&keep).err().map(|e| e.to_string());
@@ -486,13 +488,32 @@ Playing a file from this computer was not tried, because that makes a sound on t
     }
 
     #[test]
+    fn a_speaker_with_upnp_off_is_named_and_told_to_switch_it_on_and_not_to_run_the_check_again() {
+        let store = MemStore::default();
+        let off = |a: &str, room: &str| unit(a, room, "Sonos Beam", FakePairing::UpnpOff);
+        let survey = FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers()), off("192.168.1.61", "Den"), off("192.168.1.62", "Attic")]);
+        let r = setup_run(&survey, &store, 1_000);
+        assert_eq!(r.setup.as_ref().unwrap().state, SetupState::NotCompared { upnp_off: vec!["Den".into(), "Attic".into()], silent: false });
+        let text = r.text();
+        assert!(text.contains("We did not compare your setup, because the UPnP setting of Den and Attic is off. Switch it on in the Sonos app and run the check again. The README says where."), "{text}");
+        assert!(!text.contains("did not answer"), "that advice is for a speaker that is off or out of reach:\n{text}");
+        assert!(store.load_setup().is_none(), "nothing was kept");
+        let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
+        assert_eq!((v["setup"]["state"].as_str(), v["setup"]["upnp_off_rooms"].clone()), (Some("not_compared"), serde_json::json!(["Den", "Attic"])));
+        // one that is off and one that did not answer: both are said
+        let survey = FakeSurvey::with(vec![off("192.168.1.61", "Den"), FakeUnit { address: "192.168.1.70".into(), described: None, pairing: FakePairing::Silent }]);
+        let text = setup_run(&survey, &store, 2_000).text();
+        assert!(text.contains("UPnP setting of Den is off") && text.contains("because a speaker did not answer"), "{text}");
+    }
+
+    #[test]
     fn a_speaker_that_did_not_answer_is_not_a_change_and_no_speaker_keeps_the_note() {
         let store = MemStore::default();
         setup_run(&two_rooms(Pairing::default(), true), &store, 1_000);
         // one speaker did not answer: the note is neither compared nor changed
         let quiet = FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers()), unit("192.168.1.61", "Den", "Sonos Beam", FakePairing::Silent)]);
         let r = setup_run(&quiet, &store, 2_000);
-        assert_eq!(r.setup.as_ref().unwrap().state, SetupState::NotCompared);
+        assert_eq!(r.setup.as_ref().unwrap().state, SetupState::NotCompared { upnp_off: vec![], silent: true });
         assert!(r.text().contains("We did not compare your setup with the last check, because a speaker did not answer. Run the check again"), "{}", r.text());
         assert_eq!(store.load_setup().unwrap().seen, 1_000, "nothing was kept");
         // no speaker at all says nothing about the setup and keeps the note

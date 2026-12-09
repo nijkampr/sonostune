@@ -109,6 +109,10 @@ fn the_system_check_says_everything_in_the_language() {
         let text = crate::app::check::check_setup(&survey, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 2_000, 0).text();
         assert!(text.lines().map(|l| l.trim().trim_start_matches("* ")).filter(|l| !l.is_empty() && *l != "Kitchen").all(|l| l.starts_with("xx:")), "not in the language:\n{text}");
         assert!(text.contains("xx: Connection:") && text.contains("xx: Your setup has changed. It was last as before on 1970-01-01 00:16:40."), "{text}");
+        let mut off = FakeSurvey::with(vec![FakeUnit { address: "192.168.1.5".into(), described: Some(Described { unit: "O".into(), room: "Den".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::UpnpOff }]);
+        off.links.clear();
+        let off_text = crate::app::check::check_setup(&off, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 3_000, 0).text();
+        assert!(off_text.contains("xx: We did not compare your setup, because the UPnP setting of Den is off."), "{off_text}");
         assert!(text.contains("xx: The stereo pair in Kitchen has come apart.") && text.contains("xx: The sub of Kitchen is gone."), "{text}");
         assert!(none.contains("xx: What we tried:") && none.contains("xx: What to check:") && none.contains("xx: Is the speaker plugged in"), "{none}");
     });

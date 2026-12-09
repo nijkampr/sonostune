@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::check::SpeakerLine;
 use super::dropoff::stamp;
-use crate::i18n::msg;
+use crate::i18n::{list_and, msg};
 
 /// The most lines read back from the note: a note this long was not written by us.
 const MOST_LINES: usize = 2000;
@@ -174,8 +174,10 @@ pub enum SetupState {
     Same,
     /// Not the same. `when` is the last time it was as before, as a date and time in this computer's time zone.
     Changed { when: String, changes: Vec<Change> },
-    /// Not compared, because a speaker did not answer and its part of the setup is not known.
-    NotCompared,
+    /// Not compared, because a speaker did not take our question and its part of the setup is not known. `upnp_off`
+    /// names the rooms whose UPnP setting is off (that is not fixed by running the check again); `silent` is true
+    /// when some other speaker did not answer.
+    NotCompared { upnp_off: Vec<String>, silent: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,7 +194,7 @@ impl SetupState {
             SetupState::First => "first",
             SetupState::Same => "same",
             SetupState::Changed { .. } => "changed",
-            SetupState::NotCompared => "not_compared",
+            SetupState::NotCompared { .. } => "not_compared",
         }
     }
 }
@@ -235,7 +237,16 @@ impl SetupReport {
                 lines.extend(changes.iter().map(|c| format!("  * {}", c.text())));
                 lines
             }
-            SetupState::NotCompared => vec![msg!("check-setup-not-compared")],
+            SetupState::NotCompared { upnp_off, silent } => {
+                let mut lines = Vec::new();
+                if !upnp_off.is_empty() {
+                    lines.push(msg!("check-setup-upnp-off", rooms = list_and(upnp_off)));
+                }
+                if *silent || upnp_off.is_empty() {
+                    lines.push(msg!("check-setup-not-compared"));
+                }
+                lines
+            }
         };
         if let Some(why) = &self.not_kept {
             out.push(msg!("check-setup-not-kept", why = why.as_str()));
