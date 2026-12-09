@@ -357,7 +357,8 @@ mod tests {
         assert_eq!(item.check(exe).unwrap(), Installed::Yes);
         assert_eq!(files_under(&home), vec![plist.clone()]);
         let calls = run.calls();
-        assert!(calls.iter().any(|c| c == &format!("launchctl bootstrap gui/501 {}", plist.display())), "{calls:?}");
+        // compared as paths: Windows spells the separators of a joined path in two ways
+        assert!(calls.iter().any(|c| c.strip_prefix("launchctl bootstrap gui/501 ").is_some_and(|p| Path::new(p) == plist)), "{calls:?}");
         // twice is the same one file
         item.install(exe).unwrap();
         assert_eq!(files_under(&home), vec![plist.clone()]);
