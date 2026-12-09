@@ -61,7 +61,7 @@ Pushing a tag `vX.Y.Z` (matching `version` in `Cargo.toml`) makes `.github/workf
 To release:
 
 1. Everything for the release is merged, and main is green, including the macOS run.
-2. Open a release PR with the version bump in `Cargo.toml` and `Cargo.lock`, a new `CHANGELOG.md` section written for people who use sonostune (not a commit list), and the README roadmap brought up to date. CI fails if the changelog has no section for the version. `scripts/changelog-section.sh <version>` prints that section; CI, the release check and the release notes all use it.
+2. Open a release PR with the version bump in `Cargo.toml` and `Cargo.lock`, a new `CHANGELOG.md` section written for people who use sonostune (not a commit list), and `docs/roadmap.md` brought up to date. CI fails if the changelog has no section for the version. `scripts/changelog-section.sh <version>` prints that section; CI, the release check and the release notes all use it.
 3. Get the review and green CI.
 4. Merge the PR.
 5. Tag `vX.Y.Z` on that merge commit and push the tag.

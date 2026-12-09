@@ -90,7 +90,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
     }
     for (args, name) in refused {
         assert_eq!(not_for_json(&parse(args)), Some(*name), "{args:?} should be refused");
-        assert!(json::REFUSED.contains(name), "{name} is refused but not in json::REFUSED, so the README list would miss it");
+        assert!(json::REFUSED.contains(name), "{name} is refused but not in json::REFUSED, so the list in docs/scripts.md would miss it");
     }
 }
 
@@ -113,19 +113,19 @@ fn events_say_each_change_in_the_language() {
     assert_eq!(change_text(&Change::Muted(true)), "muted");
 }
 
-/// The list the refusal and the README both come from: every name in it is one the command line can give,
-/// and the README says each one.
+/// The list the refusal and docs/scripts.md both come from: every name in it is one the command line can give,
+/// and docs/scripts.md says each one.
 #[test]
 fn the_refused_commands_are_one_list_and_the_readme_names_each() {
-    let readme = include_str!("../../../README.md");
+    let readme = include_str!("../../../docs/scripts.md");
     for name in json::REFUSED {
-        assert!(readme.contains(&format!("`{name}`")), "the README doesn't list `{name}` among the commands --json refuses");
+        assert!(readme.contains(&format!("`{name}`")), "docs/scripts.md doesn't list `{name}` among the commands --json refuses");
     }
-    // and nothing else is claimed: a command the README calls refused is in the list
-    let line = readme.lines().find(|l| l.starts_with("`--json` works with the commands that answer once.")).expect("the README refusal paragraph");
+    // and nothing else is claimed: a command docs/scripts.md calls refused is in the list
+    let line = readme.lines().find(|l| l.starts_with("`--json` works with the commands that answer once.")).expect("the docs/scripts.md refusal paragraph");
     let refused = line.split("It refuses ").nth(1).and_then(|r| r.split(", because").next()).expect("the sentence that lists them");
     for word in refused.split('`').skip(1).step_by(2) {
-        assert!(json::REFUSED.contains(&word), "the README refuses `{word}` but json::REFUSED doesn't");
+        assert!(json::REFUSED.contains(&word), "docs/scripts.md refuses `{word}` but json::REFUSED doesn't");
     }
 }
 
