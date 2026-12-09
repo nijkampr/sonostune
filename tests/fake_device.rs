@@ -57,6 +57,8 @@ struct Subs {
     /// Notices (service name part, body) it sends right after it says yes to a SUBSCRIBE for that service, as a real
     /// speaker does, one after the other with counting SEQ numbers.
     first: Vec<(String, String)>,
+    /// How many of the `first` notices it has sent so far.
+    first_sent: usize,
     /// Every SOAP action it was asked, in order.
     actions: Vec<String>,
     /// Volume changes being answered right now, and the most that ever were at once.
@@ -339,11 +341,12 @@ fn subscribe(method: &str, path: &str, h: &HashMap<String, String>, ev: &EventLo
             ev.live.insert(sid.clone(), (path.to_string(), cb.clone()));
             let bodies: Vec<String> = ev.first.iter().filter(|(service, _)| path.contains(service.as_str())).map(|(_, b)| b.clone()).collect();
             if !bodies.is_empty() {
-                let (cb, sid) = (cb.clone(), sid.clone());
+                let (cb, sid, sent) = (cb.clone(), sid.clone(), log.clone());
                 thread::spawn(move || {
                     thread::sleep(Duration::from_millis(100));
                     for (seq, body) in bodies.iter().enumerate() {
                         send_notice_seq(&cb, &sid, seq as u32, body);
+                        sent.lock().unwrap().first_sent += 1;
                     }
                 });
             }
@@ -4946,8 +4949,6 @@ fn a_source_that_refuses_to_be_loaded_again_is_not_put_back_and_the_announcement
     let r = announce_and_put_back(&f);
     assert!(r.any_failed() && !r.problems.is_empty(), "{r:?}");
     assert_eq!(f.get("MediaURI"), ANNOUNCEMENT, "nothing else was loaded");
-    assert_ne!(f.get("TransportState"), "PLAYING");
-    assert_eq!(f.get("MediaURI"), ANNOUNCEMENT, "nothing else was loaded");
     assert_ne!(f.get("TransportState"), "PLAYING", "and nothing was played in the room's name");
     // a queue and the TV are still taken
     f.refuse_to_load("x-sonosapi-");
@@ -4989,7 +4990,7 @@ fn avt_notice(state: &str, track: &str) -> String {
 }
 
 #[test]
-fn notices_with_the_same_number_wake_the_window_once_and_a_new_number_wakes_it_again() {
+fn notices_that_come_before_the_window_looks_are_one_wake_up_and_a_new_number_wakes_it_again() {
     let f = Fake::start();
     states::spotify_from_the_app(&f);
     let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), StillClock::default());
@@ -5046,8 +5047,12 @@ fn notices_that_all_arrive_when_the_subscription_starts_are_one_wake_up_and_the_
     f.first_notices("AVTransport", &[note("TRANSITIONING", 1), note("PLAYING", 2), note("PLAYING", 3)]);
     f.first_notices("RenderingControl", &[PLAIN_BODY.to_string()]);
     let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), StillClock::default());
-    // they come right after the yes, one after the other; let all four land, so they are one burst
-    thread::sleep(Duration::from_millis(500));
+    // they come right after the yes, one after the other; wait (at most 10 s) until all four have landed, so they are one burst
+    let t0 = std::time::Instant::now();
+    while f.events.lock().unwrap().first_sent < 4 {
+        assert!(t0.elapsed() < Duration::from_secs(10), "the four notices never all came");
+        thread::sleep(Duration::from_millis(10));
+    }
     assert!(w.wait(Duration::from_secs(2)));
     assert!(!w.wait(Duration::ZERO), "one wake-up for the burst");
     assert!(w.slow(), "and notices are coming in, so the reads slow down");
