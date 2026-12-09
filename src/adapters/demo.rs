@@ -18,6 +18,7 @@ use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::auto::AutoFile;
 use crate::domain::clock::ClockFile;
 use crate::domain::note::Note;
+use crate::domain::now::Quality;
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::{AudioFormat, Capabilities, Media, NowPlaying, Play, Player, Setting, Sound, Source, Speech, State, Trueplay, Value};
 use crate::i18n::msg;
@@ -331,7 +332,7 @@ impl Speaker for DemoSpeaker {
             return Ok(NowPlaying { uri: self.player.tv_uri(), state: p.play, ..Default::default() }.with_source(Source::Tv));
         };
         let uri = p.playing_uri().unwrap_or_default();
-        Ok(NowPlaying { title: song.title.clone(), artist: song.artist.clone(), album: song.album.clone(), uri, state: p.play, position: Some(p.position()), duration: song.duration, ..Default::default() }.with_source(Source::Queue))
+        Ok(NowPlaying { title: song.title.clone(), artist: song.artist.clone(), album: song.album.clone(), uri, state: p.play, position: Some(p.position()), duration: song.duration, quality: Quality::from_parts("audio/flac", Some(16), Some(44100), None), ..Default::default() }.with_source(Source::Queue))
     }
     fn pause(&self) -> R<()> {
         self.playing().set(Play::Paused);

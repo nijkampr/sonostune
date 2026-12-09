@@ -1577,7 +1577,8 @@ impl Session {
                 return;
             }
             // the buttons stay off while a measurement plays its noise
-            ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui));
+            let card = self.card();
+            ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card));
             ui.add_enabled_ui(!busy, |ui| self.grouping(ui));
             self.hud(ui);
             ui.add_enabled_ui(!busy, |ui| {
@@ -1725,7 +1726,10 @@ impl Session {
         for part in phone::parts(self.nav.screen(), running) {
             match part {
                 Part::Group => ui.add_enabled_ui(!busy, |ui| self.grouping(ui)).response,
-                Part::NowPlaying => ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui)).response,
+                Part::NowPlaying => {
+                    let card = self.card();
+                    ui.add_enabled_ui(!busy, |ui| self.strip.ui(ui, &card)).response
+                }
                 Part::Hud => {
                     self.hud(ui);
                     ui.response()
@@ -1996,10 +2000,25 @@ impl Session {
         }
     }
 
+    /// What the one card shows besides the track: the speaker's status, and the TV's format while the TV plays.
+    fn card(&self) -> super::strip::Card {
+        let Some(st) = &self.state else { return Default::default() };
+        let tv = (st.caps.tv && self.strip.on_tv()).then(|| {
+            let (word, colour, line) = tv_words(st);
+            let why = crate::app::atmos::why(st).map(|w| (w.summary, w.causes));
+            super::strip::TvCard { word, colour, line, live: st.format.family() == Family::Atmos, why }
+        });
+        super::strip::Card { status: status_words(st), tv }
+    }
+
     fn hud(&mut self, ui: &mut egui::Ui) {
+        // what plays is on the card above; this one is for a speaker that plays nothing
+        if self.strip.shows() {
+            return;
+        }
         let Some(st) = &self.state else { return };
         let (word, col, line) = hud_words(st);
-        let live = st.caps.tv && st.format.family() == Family::Atmos;
+        let live = on_tv_input(st) && st.format.family() == Family::Atmos;
         egui::Frame::new()
             .fill(INK_2)
             .stroke(egui::Stroke::new(1.0, if live { ACCENT_DEEP } else { LINE }))
@@ -2008,16 +2027,10 @@ impl Session {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(mono(if st.caps.tv { msg!("window-hud-tv-input") } else { msg!("window-hud-now") }));
+                    ui.label(mono(if on_tv_input(st) { msg!("window-hud-tv-input") } else { msg!("window-hud-now") }));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let tp = match st.trueplay {
-                            Trueplay::On => mono(msg!("window-trueplay-on")).color(ACCENT),
-                            Trueplay::Off => mono(msg!("window-trueplay-off")),
-                            Trueplay::NotTuned => mono(msg!("window-trueplay-not-tuned")),
-                        };
-                        ui.label(tp);
-                        if st.mute {
-                            ui.label(mono(msg!("window-muted")).color(PAPER)).on_hover_text(msg!("window-muted-tip"));
+                        for (text, colour) in status_words(st).into_iter().rev() {
+                            ui.label(mono(text).color(colour));
                         }
                     });
                 });
@@ -3101,17 +3114,28 @@ fn starts_burst(last_sent: Option<Instant>, now: Instant) -> bool {
 }
 
 
+/// Is the TV input what the speaker is on? Having a TV input is not enough: a soundbar playing music is not on it.
+fn on_tv_input(st: &State) -> bool {
+    st.caps.tv && st.now_is_tv
+}
+
+/// The labels on the card: whether Trueplay is on, and whether the speaker is muted.
+fn status_words(st: &State) -> Vec<(String, egui::Color32)> {
+    let mut out = vec![match st.trueplay {
+        Trueplay::On => (msg!("window-trueplay-on"), ACCENT),
+        Trueplay::Off => (msg!("window-trueplay-off"), MUTED),
+        Trueplay::NotTuned => (msg!("window-trueplay-not-tuned"), MUTED),
+    }];
+    if st.mute {
+        out.push((msg!("window-muted"), PAPER));
+    }
+    out
+}
+
 /// The big word of the box at the top and the line under it, with the colour of the word.
 fn hud_words(st: &State) -> (String, egui::Color32, String) {
-    if st.caps.tv {
-        let line = if st.format.family() == Family::Silent { msg!("window-hud-no-tv-sound") } else { st.format.name() };
-        match st.format.family() {
-            Family::Atmos => (msg!("window-hud-atmos"), ACCENT, line),
-            Family::Dolby => (msg!("window-hud-dolby"), PAPER, line),
-            Family::Pcm => (msg!("window-hud-pcm"), PAPER, line),
-            Family::Silent => (msg!("window-hud-idle"), MUTED, line),
-            Family::Other => (msg!("window-hud-signal"), PAPER, line),
-        }
+    if on_tv_input(st) {
+        tv_words(st)
     } else {
         // the speaker's own transport states, not words we show
         match st.transport.as_str() {
@@ -3120,6 +3144,18 @@ fn hud_words(st: &State) -> (String, egui::Color32, String) {
             "TRANSITIONING" => (msg!("window-hud-loading"), MUTED, String::new()),
             _ => (msg!("window-hud-stopped"), MUTED, String::new()),
         }
+    }
+}
+
+/// The TV's format: the big word, its colour and the line under it.
+fn tv_words(st: &State) -> (String, egui::Color32, String) {
+    let line = if st.format.family() == Family::Silent { msg!("window-hud-no-tv-sound") } else { st.format.name() };
+    match st.format.family() {
+        Family::Atmos => (msg!("window-hud-atmos"), ACCENT, line),
+        Family::Dolby => (msg!("window-hud-dolby"), PAPER, line),
+        Family::Pcm => (msg!("window-hud-pcm"), PAPER, line),
+        Family::Silent => (msg!("window-hud-idle"), MUTED, line),
+        Family::Other => (msg!("window-hud-signal"), PAPER, line),
     }
 }
 
@@ -3566,5 +3602,29 @@ mod tests {
         // anything else is "stopped", also a made-up state
         st.transport = "playing".into();
         assert_eq!(hud_words(&st).0, "stopped");
+    }
+
+    #[test]
+    fn the_tv_word_needs_the_tv_input_to_be_the_source_not_just_to_exist() {
+        let mut st = State { transport: "PLAYING".into(), now: "Band - Song".into(), ..Default::default() };
+        st.caps.tv = true;
+        assert_eq!(hud_words(&st).0, "playing", "a soundbar playing music is not idle TV");
+        st.now_is_tv = true;
+        let mut none = State { now_is_tv: true, ..Default::default() };
+        none.caps.tv = false;
+        assert!(!on_tv_input(&none), "no TV input, no TV word");
+        assert_eq!(hud_words(&st).0, "idle");
+    }
+
+    #[test]
+    fn the_card_status_is_trueplay_and_mute_and_nothing_else() {
+        let mut st = State { trueplay: Trueplay::On, ..Default::default() };
+        assert_eq!(status_words(&st), vec![("trueplay on".to_string(), ACCENT)]);
+        st.trueplay = Trueplay::NotTuned;
+        st.mute = true;
+        assert_eq!(status_words(&st), vec![("room not tuned".to_string(), MUTED), ("muted".to_string(), PAPER)]);
+        crate::i18n::tests::in_language("xx", || {
+            assert!(status_words(&st).iter().all(|(t, _)| t.starts_with("xx: ")));
+        });
     }
 }
