@@ -69,6 +69,10 @@ impl VersionCheck {
 
     /// The button and the answer under it.
     pub fn ui(&self, ui: &mut egui::Ui) {
+        // the phone app has no download page to send you to (it is a test build), so the row would ask a question it can't answer
+        if cfg!(target_os = "android") {
+            return;
+        }
         let asking = matches!(*self.lock(), State::Asking);
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!asking, |ui| {

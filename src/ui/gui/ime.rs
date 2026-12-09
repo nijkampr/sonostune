@@ -52,19 +52,34 @@ pub fn topped_up(now: &str) -> Option<String> {
     (now.chars().count() < LOW).then(|| format!("{GUARD}{now}"))
 }
 
+/// How long after the last typed change the buffer is still read ten times a second.
+const BUSY_FOR: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How soon to look at the buffer again: quickly while a person is typing, slowly once nothing has changed for a few seconds
+/// (the keyboard may be hidden by then while the box still has focus, and the window should not wake ten times a second for it).
+pub fn poll_after(quiet_for: std::time::Duration) -> std::time::Duration {
+    if quiet_for < BUSY_FOR {
+        std::time::Duration::from_millis(100)
+    } else {
+        std::time::Duration::from_millis(500)
+    }
+}
+
 /// The buffer as the window last saw it, and whether a box was asking for typing.
 #[cfg(target_os = "android")]
 pub struct Keyboard {
     app: android_activity::AndroidApp,
     seen: String,
     typing: bool,
+    /// When the buffer last changed, or the box was tapped.
+    changed: std::time::Instant,
 }
 
 #[cfg(target_os = "android")]
 impl Keyboard {
     pub fn new(app: android_activity::AndroidApp) -> Self {
         app.set_text_input_state(Self::state(GUARD.to_string()));
-        Keyboard { app, seen: GUARD.to_string(), typing: false }
+        Keyboard { app, seen: GUARD.to_string(), typing: false, changed: std::time::Instant::now() }
     }
 
     fn state(text: String) -> android_activity::input::TextInputState {
@@ -86,16 +101,18 @@ impl Keyboard {
         if !was_typing {
             // a box was just tapped: what the buffer holds belongs to the last one
             self.seen = now;
+            self.changed = std::time::Instant::now();
         } else if now != self.seen {
             let (removed, added) = changes(&self.seen, &now);
             input.events.extend(events(removed, &added));
             self.seen = now;
+            self.changed = std::time::Instant::now();
         }
         if let Some(more) = topped_up(&self.seen) {
             self.app.set_text_input_state(Self::state(more.clone()));
             self.seen = more;
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        ctx.request_repaint_after(poll_after(self.changed.elapsed()));
     }
 }
 
@@ -150,6 +167,15 @@ mod tests {
         assert!(matches!(&e[3], egui::Event::Text(t) if t == "cd"));
         assert_eq!(e.len(), 6);
         assert!(!e.iter().any(|x| matches!(x, egui::Event::Text(t) if t.contains('\n'))));
+    }
+
+    #[test]
+    fn the_buffer_is_read_fast_while_typing_and_slowly_when_nothing_changes() {
+        use std::time::Duration;
+        assert_eq!(poll_after(Duration::ZERO), Duration::from_millis(100));
+        assert_eq!(poll_after(BUSY_FOR - Duration::from_millis(1)), Duration::from_millis(100));
+        assert_eq!(poll_after(BUSY_FOR), Duration::from_millis(500));
+        assert_eq!(poll_after(Duration::from_secs(3600)), Duration::from_millis(500));
     }
 
     #[test]

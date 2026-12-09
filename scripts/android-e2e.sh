@@ -237,7 +237,16 @@ wait_destroyed() {
   destroyed
 }
 # the app's task id (the first match: the emulator runs one app), from the system's list of tasks ("Task{4f1c2 #57 type=standard A=10150:nl.itsrene.tune.debug ...")
-task_id() { adb shell dumpsys activity activities | tr -d '\r' | grep -o 'Task{[^}]*' | grep -F "$PKG" | grep -o '#[0-9]*' | head -n 1 | tr -d '#'; }
+# The format of that line differs between Android versions (an API 34 run once gave nothing), so there are three ways in: the Task{} line,
+# the activity records ("ActivityRecord{... nl.itsrene.tune.debug/.MainActivity t8}"), and the stacks ("taskId=8: nl.itsrene.tune.debug/..."). The dumps are kept in $OUT.
+task_id() {
+  adb shell dumpsys activity activities | tr -d '\r' > "$OUT/activities.txt" 2>&1
+  adb shell am stack list | tr -d '\r' > "$OUT/stack-list.txt" 2>&1
+  id=$(grep -o 'Task{[^}]*' "$OUT/activities.txt" | grep -F "$PKG" | grep -o '#[0-9]*' | head -n 1 | tr -d '#')
+  [ -n "$id" ] || id=$(grep -F "$PKG/" "$OUT/activities.txt" | grep -o ' t[0-9][0-9]*[ }]' | head -n 1 | tr -d ' t}')
+  [ -n "$id" ] || id=$(grep -F "$PKG/" "$OUT/stack-list.txt" | grep -o 'taskId=[0-9]*' | head -n 1 | cut -d= -f2)
+  echo "$id"
+}
 : > "$OUT/swipe.txt"
 swiped=no
 # The card of the most recent app sits in the middle; flick it up and off the screen. Different speeds and
@@ -248,7 +257,7 @@ if [ "${E2E_SKIP_FLICKS:-}" = 1 ]; then
   echo "E2E_SKIP_FLICKS is set: skipping the flicks" | tee -a "$OUT/swipe.txt"
 else
   for round in 1 2 3; do
-    for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40" "$((height * 11 / 20)) $((height / 12)) 80"; do
+    for flick in "$((height / 2)) $((height / 24)) 60" "$((height * 5 / 8)) $((height / 48)) 100" "$((height * 4 / 10)) $((height / 24)) 40" "$((height * 11 / 20)) $((height / 12)) 80" "$((height * 11 / 20)) $((height / 40)) 250"; do
       attempt=$((attempt + 1))
       read -r from_y to_y ms <<< "$flick"
       adb shell input keyevent KEYCODE_HOME || fail "could not press Home"
@@ -276,7 +285,6 @@ if [ "$swiped" = no ]; then
   echo "the app's task id: '$id'" | tee -a "$OUT/swipe.txt"
   [ -n "$id" ] || fail "could not find the app's task to remove"
   # API 34 has no "cmd activity remove-task" ("cmd activity help" lists "stack remove <STACK_ID>" only), so find the stack that holds the task
-  adb shell am stack list | tr -d '\r' > "$OUT/stack-list.txt" 2>&1
   stack=$(awk -v t="taskId=$id:" '/^[[:space:]]*(RootTask|Stack)/ { for (i = 1; i <= NF; i++) if ($i ~ /^id=/) sid = substr($i, 4) } index($0, t) { print sid; exit }' "$OUT/stack-list.txt")
   echo "the stack of task $id: '$stack' (am stack list is in stack-list.txt)" | tee -a "$OUT/swipe.txt"
   [ -n "$stack" ] || fail "could not find the stack of the app's task"
@@ -370,6 +378,23 @@ cp "$OUT/ui.xml" "$OUT/ui-address-screen.xml"
 wait_for 30 "the address box is tapped" tap_box
 wait_for 30 "the keyboard came up after tapping the address box" ime_shown
 adb exec-out screencap -p > "$OUT/keyboard.png" 2>/dev/null || true
+# the box a person types in must sit above the keyboard (the window is padded by the keyboard's height). Exit 2: not ready yet.
+box_above_keyboard() {
+  ui_dump "$OUT/ui-keyboard.xml" || return 1
+  adb shell dumpsys window > "$OUT/window-keyboard.txt" 2>&1
+  $UI above-ime "$OUT/ui-keyboard.xml" "$OUT/window-keyboard.txt" "$PKG" > "$OUT/above-ime.txt" 2>&1
+  code=$?
+  return "$code"
+}
+# Exit 1 can be a layout that is still moving as the keyboard slides up, so it is retried for 30 seconds like "not ready".
+ime_ok=no
+for _ in $(seq 1 30); do
+  if box_above_keyboard; then ime_ok=yes; break; fi
+  sleep 1
+done
+cat "$OUT/above-ime.txt"
+[ "$ime_ok" = yes ] || fail "the address box does not sit above the keyboard (last answer above, see keyboard.png and above-ime.txt)"
+echo "ok: the address box sits above the keyboard"
 adb shell input text "10.0.2.2:14009"
 typed_is() { [ "$(box_text | tr -d '\r\n')" = "$1" ]; }
 sleep 3
