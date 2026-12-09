@@ -42,6 +42,9 @@ public class ShareActivity extends Activity {
             String link = ShareIntent.profileLink(in.getAction(), in.getDataString());
             if (link != null) {
                 start(new Intent(this, MainActivity.class).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link));
+            } else {
+                // not a profile link: nothing is passed on. The address is not logged, it is the sender's.
+                Log.i("sonostune", "a link was opened that is not a profile link, ignored");
             }
             return;
         }

@@ -367,6 +367,17 @@ cp "$OUT/ui.xml" "$OUT/ui-address-screen.xml"
 wait_for 30 "the address box is tapped" tap_box
 wait_for 30 "the keyboard came up after tapping the address box" ime_shown
 adb exec-out screencap -p > "$OUT/keyboard.png" 2>/dev/null || true
+# the box a person types in must sit above the keyboard (the window is padded by the keyboard's height). Exit 2: not ready yet.
+box_above_keyboard() {
+  ui_dump "$OUT/ui-keyboard.xml" || return 1
+  adb shell dumpsys window > "$OUT/window-keyboard.txt" 2>&1
+  $UI above-ime "$OUT/ui-keyboard.xml" "$OUT/window-keyboard.txt" "$PKG" > "$OUT/above-ime.txt" 2>&1
+  code=$?
+  cat "$OUT/above-ime.txt"
+  [ "$code" -ne 1 ] || fail "the address box lies under the keyboard (see keyboard.png and above-ime.txt)"
+  return "$code"
+}
+wait_for 30 "the address box sits above the keyboard" box_above_keyboard
 adb shell input text "10.0.2.2:14009"
 typed_is() { [ "$(box_text | tr -d '\r\n')" = "$1" ]; }
 sleep 3

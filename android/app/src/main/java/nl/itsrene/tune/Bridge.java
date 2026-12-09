@@ -16,8 +16,11 @@ final class Bridge {
     /** The window's activity is being created: remember how many have been destroyed so far, before the Rust side starts. */
     static native void windowCreated();
 
-    /** The phone's language as a tag such as {@code nl-NL} ({@code Locale.getDefault().toLanguageTag()}). Called before the Rust side starts: it picks its language from it. */
-    static native void language(String tag);
+    /**
+     * The phone's language as a tag such as {@code nl-NL} ({@code Locale.getDefault().toLanguageTag()}), and the app's files folder (where the
+     * settings folder is, with the language picked in the window). Called by {@link App} in every process, before the first message is made.
+     */
+    static native void language(String tag, String filesDir);
 
     /** The phone's text size setting ({@code fontScale}, 1.0 is normal). The window zooms its text by it. Called at creation and when it changes. */
     static native void textScale(float scale);

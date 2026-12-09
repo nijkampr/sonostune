@@ -4,6 +4,8 @@ Only the standard library; the emulator test runs it as `python3 -I scripts/andr
 
   find  <ui.xml> <package> <word>...   print "x y", the middle of the first control named by one of the words
   text  <ui.xml> <package>             print the text of the first text box
+  above-ime <ui.xml> <window.txt> <package>
+                                       fail when the text box lies under the keyboard
   edges <ui.xml> <window.txt> <package> <portrait|landscape> [density]
                                        fail when a control is drawn under the status bar or the navigation bar
 
@@ -167,12 +169,58 @@ def edges(ui, window, package, orientation, density):
     return 1 if bad else 0
 
 
+IME = re.compile(r"ITYPE_IME|InputMethod|imeInsets")
+
+
+def ime_frames(window_dump, height):
+    """The frames the system gives the keyboard: in the lower half of the screen, and not the whole width of nothing."""
+    out = []
+    for line in window_dump.splitlines():
+        if not IME.search(line):
+            continue
+        for m in FRAME.finditer(line):
+            r = tuple(int(g) for g in m.groups())
+            if r[2] > r[0] and r[3] > r[1] and r[1] > height // 2 and r not in out:
+                out.append(r)
+    return out
+
+
+def above_ime(ui, window, package):
+    """The focused text box must sit above the keyboard's frame, or what a person types is hidden. The window is padded by the
+    keyboard's height (MainActivity.keepClearOfTheBars), so a box under it means the padding did not arrive."""
+    found = nodes(ui, package)
+    if not found:
+        print("not ready: no window tree")
+        return 2
+    boxes = [rect(n.get("bounds")) for n in found if "EditText" in n.get("class", "")]
+    boxes = [b for b in boxes if b]
+    if not boxes:
+        print("not ready: no text box in the tree")
+        return 2
+    height = max(r[3] for n in found for r in [rect(n.get("bounds"))] if r)
+    try:
+        with open(window, errors="replace") as f:
+            frames = ime_frames(f.read(), height)
+    except OSError:
+        frames = []
+    if not frames:
+        print("WARNING: the system did not give the keyboard's frame, so the box was not checked against it")
+        return 0
+    bad = [(b, f) for b in boxes for f in frames if meets(b, f)]
+    for b, f in bad:
+        print(f"the text box at {b} lies under the keyboard at {f}")
+    print(f"{len(boxes)} text box(es), keyboard frames {frames}")
+    return 1 if bad else 0
+
+
 def main(argv):
     try:
         if argv[0] == "find":
             return find(argv[1], argv[2], argv[3:])
         if argv[0] == "text":
             return text(argv[1], argv[2])
+        if argv[0] == "above-ime":
+            return above_ime(argv[1], argv[2], argv[3])
         if argv[0] == "edges":
             return edges(argv[1], argv[2], argv[3], argv[4], int(argv[5]) if len(argv) > 5 else 0)
     except IndexError:

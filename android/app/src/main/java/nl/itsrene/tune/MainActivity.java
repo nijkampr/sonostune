@@ -71,8 +71,6 @@ public class MainActivity extends GameActivity {
         ClockAlarm.attach(this);
         // the microphone's question and settings page (#38)
         MicAccess.attach(this);
-        // before the Rust side starts: its messages are made in the phone's language (or the one picked in the window)
-        Bridge.language(java.util.Locale.getDefault().toLanguageTag());
         // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
@@ -247,7 +245,12 @@ public class MainActivity extends GameActivity {
      */
     private void keepClearOfTheBars() {
         // the strips the window does not draw on show the window's own colour, the app's dark one
+        // The window is always dark, whatever the phone's theme is (see ui/gui/theme.rs), so the strips stay dark too and the clock and
+        // the battery are drawn in light icons: on a phone in the light theme the system would draw dark ones, which vanish on this colour.
         getWindow().getDecorView().setBackgroundColor(0xFF0A0B0D);
+        androidx.core.view.WindowInsetsControllerCompat bars = androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        bars.setAppearanceLightStatusBars(false);
+        bars.setAppearanceLightNavigationBars(false);
         View content = findViewById(android.R.id.content);
         ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
             Insets space = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
