@@ -705,6 +705,42 @@ pub trait Store: Send + Sync {
     fn save_paused(&self, _list: &[Paused]) -> R<()> {
         Err(msg!("store-no-folder").into())
     }
+    /// Ask the background service to stand down in this room (put its sound back, let go of the lock) for a job that
+    /// cannot lend: a measurement, a blind test, a restore, a move. It stays asked as long as the marker lives.
+    /// None when someone else is asking right now. A store with no service has nothing to ask.
+    fn ask_service_for_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+    /// The background service says it holds this room, for as long as the marker lives. A job in the same program as a
+    /// loop that holds the room only waits for the service when the service is the one that holds it.
+    fn mark_service_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+    /// Does the background service hold this room now?
+    fn service_holds(&self, _room: &str) -> bool {
+        false
+    }
+    /// Has a job asked the service to stand down in this room?
+    fn service_asked(&self, _room: &str) -> bool {
+        false
+    }
+    /// When (seconds since 1970) someone asked the running service to end. A service that started later ignores it.
+    fn service_stop_request(&self) -> Option<u64> {
+        None
+    }
+    /// Ask the running service to end (Some), or take the request back (None).
+    fn set_service_stop_request(&self, _at: Option<u64>) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
+    /// Until when (seconds since 1970) the background service is paused, if it is. Read each time it matters, so a
+    /// pause from a command reaches the running service at once.
+    fn service_pause_until(&self) -> Option<u64> {
+        None
+    }
+    /// Pause the background service until then, or end the pause (None). Fails when there is nowhere to keep it.
+    fn set_service_pause(&self, _until: Option<u64>) -> R<()> {
+        Err(msg!("store-no-folder").into())
+    }
     /// Is the history of what played switched on? Off until the person turns it on. Read each time it matters,
     /// never kept, so turning it off stops the writing at once, in every running copy.
     fn history_enabled(&self) -> bool {

@@ -124,6 +124,8 @@ sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 9
 sonostune fade out 20m        lower the volume over 20 minutes, then pause; fade in 10m starts quiet and gets louder
 sonostune ceiling 40          a highest volume for this room, turned down to it while sonostune runs (off, or watch to keep it)
 sonostune auto                switch profiles by themselves, following your rules (see Rules and timers)
+sonostune auto on             switch the rules on (the window's switch); auto off switches them off
+sonostune service install     start sonostune at every sign-in with no window (also: remove, status, pause, resume, run)
 sonostune alarm               list the alarms; alarm add 07:30, alarm on|off|remove 14
 ```
 

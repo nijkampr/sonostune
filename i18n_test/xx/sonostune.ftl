@@ -302,6 +302,8 @@ window-profiles-save = xx: save
 
 window-section-auto = xx: automatic profiles
 window-auto-only-open = xx: only while sonostune is open
+# Shown beside the title of the automatic profiles when the background service runs.
+window-auto-by-service = xx: kept going by the background service
 window-switch-on = xx: on
 window-switch-off = xx: off
 window-auto-switch-tip = xx: Switch profiles by themselves, following the rules below. The sound from before is put back when no rule fits.
@@ -4656,3 +4658,97 @@ version-no-release = xx: GitHub says there is no release to show yet. Try again 
 version-github-wait = xx: GitHub asks to wait a while before asking again. Try again in about an hour.
 # Said when GitHub did not answer in time.
 version-timeout = xx: GitHub did not answer in time. Check that this computer is online, then try again.
+
+# The background service (#199). { $command } is a command to type: keep it exactly as it is.
+service-install-done = xx: The background service is installed and running. It starts every time you sign in, and keeps your rules, volume ceilings and soft alarms going when sonostune is closed, and the history when it is on. To take it away, type: { $command }
+# { $command } is a command to type: keep it exactly as it is.
+service-install-already = xx: The background service is already installed, so nothing was changed. To take it away, type: { $command }
+# { $command } is a command to type: keep it exactly as it is.
+service-install-moved = xx: The background service was set up for another copy of sonostune. It now starts this one, and it is running. To take it away, type: { $command }
+service-remove-none = xx: The background service is not installed, so there is nothing to remove.
+# { $command } is a command to type: keep it exactly as it is.
+service-remove-done = xx: The background service is stopped and removed. Rules, ceilings and soft alarms work only while sonostune is open again. To install it again, type: { $command }
+service-status-running = xx: The background service is running. It keeps your rules, volume ceilings and soft alarms going, and the history when it is on.
+# { $command } is a command to type: keep it exactly as it is.
+service-status-by-hand = xx: The background service is running, but it was started by hand and stops when that terminal closes. To start it at every sign-in, type: { $command }
+# { $command } is a command to type: keep it exactly as it is.
+service-status-running-moved = xx: The background service is running, but the one that starts at sign-in points to another copy of sonostune. To point it here, type: { $command }
+service-status-off = xx: The background service is installed but not running right now. It starts the next time you sign in.
+# { $command } is a command to type: keep it exactly as it is.
+service-status-moved = xx: The background service is installed, but it points to another copy of sonostune (the app may have moved). To point it here, type: { $command }
+# { $command } is a command to type: keep it exactly as it is.
+service-status-none = xx: The background service is not installed, so rules, ceilings and soft alarms stop when sonostune closes. To install it, type: { $command }
+# { $minutes } is how many minutes of the pause are left. { $command } is a command to type: keep it exactly as it is.
+service-status-paused = { $minutes ->
+    [one] xx: It is paused for one more minute. To end the pause now, type: { $command }
+   *[other] xx: It is paused for { $minutes } more minutes. To end the pause now, type: { $command }
+  }
+# One line in the window, shown while a background service runs.
+service-window-running = xx: The background service runs: rules, ceilings and soft alarms keep going when this window is closed.
+# One line in the window, shown while no background service runs. { $command } is a command to type: keep it exactly as it is.
+service-window-off = xx: The background service is off: rules, ceilings and soft alarms stop when this window closes. To keep them going, type: { $command }
+# { $most } is the longest pause in minutes.
+service-pause-length = xx: A pause takes 1 to { $most } minutes. Try a number of minutes in that range.
+# { $minutes } is the length of the pause in minutes. { $command } is a command to type: keep it exactly as it is.
+service-pause-done = { $minutes ->
+    [one] xx: The background service is paused for one minute. It lets go of the rooms and puts the sound back. To end the pause sooner, type: { $command }
+   *[other] xx: The background service is paused for { $minutes } minutes. It lets go of the rooms and puts the sound back. To end the pause sooner, type: { $command }
+  }
+service-resume-done = xx: The pause is over. The background service takes the rooms again.
+service-resume-none = xx: The background service was not paused, so nothing changed.
+# { $room } is a room name. { $command } is a command to type: keep it exactly as it is.
+service-keeps-room = xx: The background service already looks after { $room }, so nothing was started here. It keeps the rules and ceilings going and reads them again when they change. To use the room yourself for a while, type: { $command }
+service-already-running = xx: The background service is already running on this computer. Only one runs at a time.
+service-no-rooms = xx: The background service does not know your speakers yet. Open the window once, or type any sonostune command, so that it learns your rooms. It looks again every few seconds.
+# { $room } is a room name. { $said } is what happened there, as a sentence.
+service-room-said = xx: { $room }: { $said }
+# { $room } is a room name. { $remove } and { $install } are commands to type: keep them exactly as they are.
+service-worker-fell = xx: Something went wrong with the soft alarms or the history in { $room }, and they stopped. The rules and ceilings keep going. To start them again, type { $remove }, then { $install }.
+service-run-header = xx: The background service is running. It keeps rules, volume ceilings, soft alarms and the history going for your rooms. Press Ctrl-C to end it.
+service-run-stopping = xx: Stopping the background service and putting the sound back.
+service-cant-find-program = xx: Couldn't find out where sonostune is. Start it by its full path, then try again.
+# { $file } is a file. { $why } is the reason from the computer, for example "disk full".
+service-cant-write = xx: Couldn't write { $file } ({ $why }). Check that you may write there, then try again.
+# { $file } is a file. { $why } is the reason from the computer.
+service-cant-remove = xx: Couldn't remove { $file } ({ $why }). Check that you may change it, then try again.
+# { $program } is the name of a program of the system. { $why } is the reason from the computer.
+service-cant-run = xx: Couldn't run { $program } ({ $why }). Check that it works on this computer, then try again.
+# { $program } is the name of a program of the system. { $said } is what it said. { $command } is a command to type: keep it exactly as it is.
+service-system-said = xx: { $program } did not accept it: { $said } Try again, or type { $command } to see where things stand.
+service-no-home = xx: Couldn't find your home folder, so the background service can't be installed. Check that you are signed in as a normal user, then try again.
+# { $command } is a command to type: keep it exactly as it is.
+service-unsupported = xx: The background service can't be installed on this system. Keep sonostune open, or run it by hand: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-repaired = xx: The background service was installed, but not loaded, so it was not running. It is loaded now. To take it away, type: { $command }
+
+service-remove-killed = xx: It did not stop in time, so it was ended by force.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-unloaded = xx: The background service is installed, but not loaded, so it is not running. To load it, type: { $command }
+
+# { $room } is the name of the room the rules follow (the one used last).
+service-status-room = xx: The rules follow { $room }.
+
+# One line in the window, shown while a background service runs. { $room } is the room the rules follow.
+service-window-running-room = xx: The background service runs: rules, ceilings and soft alarms keep going when this window is closed. The rules follow { $room }.
+
+# Said in the window when the background service has the room. { $room } is a room name.
+service-keeps-room-window = xx: The background service looks after { $room }, so the rules and ceilings keep going and this window leaves them to it.
+
+# Said after service-remove-killed when every room was fine.
+service-remove-killed-clean = xx: Nothing needed putting back.
+
+service-bad-path = xx: The place where sonostune is kept has a line break or another control character in its name, so it can't be set up to start at sign-in. Move sonostune to a folder with a plain name, then try again.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-unsteady-volume = xx: Careful: sonostune is on a disk image or an outside drive. When that is ejected, the service stops working. Move sonostune somewhere permanent (the Applications folder, for example), then type { $command } again.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-unsteady-downloads = xx: Careful: sonostune is in the Downloads folder. If it is moved or cleaned out, the service stops working. Move sonostune somewhere permanent (the Applications folder, for example), then type { $command } again.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-unsteady-build = xx: Careful: sonostune is in a build folder. A new build replaces it, and then the service stops working. Copy sonostune somewhere permanent, then type { $command } again.
+
+# Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
+service-asking = xx: Asking the background service to make room. One moment.

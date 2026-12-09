@@ -106,7 +106,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         both.sort();
         let mut held = Vec::new();
         for (uuid, room) in both {
-            match store.lock_auto(uuid) {
+            match super::service::lock_for_job(store, uuid) {
                 Ok(LockOutcome::Got(lock)) => held.push(lock),
                 Ok(_) => return Err(msg!("move-room-busy", room = room).into()),
                 Err(e) => return Err(msg!("move-room-cant-lock", room = room, why = e.to_string()).into()),
@@ -428,6 +428,14 @@ mod tests {
         assert!(sp.changes().is_empty(), "no join, no hand over: {:?}", sp.changes());
         assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME)), (10, 30));
         assert_eq!(sp.state().transport, "PLAYING", "this room still plays");
+    }
+
+    #[test]
+    fn the_background_service_is_asked_for_both_rooms_and_gets_them_back() {
+        let (sp, store) = (house(Source::Queue), MemStore::default());
+        let (done, seen) = crate::app::service::with_service_standing_in(&store, &[ME, "RINCON_K"], || move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false));
+        assert!(done.is_ok(), "{:?}", done.err().map(|e| e.to_string()));
+        assert!(seen.asked && seen.took_back);
     }
 
     #[test]

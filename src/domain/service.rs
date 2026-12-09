@@ -1,0 +1,263 @@
+//! What the login item holds: the text that makes each system start `sonostune service run` when a person signs in.
+//! Pure text, so it is the same on every system and a test can read it. Nothing here touches a disk or a program.
+
+/// The name of the login item on a Mac (the same id as the app's).
+pub const LABEL: &str = "io.github.nijkampr.sonostune.service";
+
+/// The name of the user service on Linux.
+pub const UNIT: &str = "sonostune.service";
+
+/// The name of the task on Windows.
+pub const TASK: &str = "sonostune";
+
+/// How long the system waits for the service to end by itself before it stops it the hard way. The service puts the
+/// sound back in every room first, which can take a while when a speaker does not answer: this is more than that wait.
+pub const STOP_SECONDS: u32 = 40;
+
+/// The words after the program that start the service.
+pub const ARGS: [&str; 2] = ["service", "run"];
+
+/// Text that is safe between XML tags and inside XML quotes.
+pub fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// The Mac's LaunchAgent: starts at sign-in, and again after a crash (not after a clean end, so `service remove` and
+/// a person's Ctrl-C stay ended). It keeps no log file: nothing is left behind, and no notice can end up in one.
+pub fn mac_plist(exe: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>Label</key><string>{label}</string>\n\
+  <key>ProgramArguments</key>\n\
+  <array>\n\
+    <string>{exe}</string>\n\
+    <string>{a}</string>\n\
+    <string>{b}</string>\n\
+  </array>\n\
+  <key>RunAtLoad</key><true/>\n\
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n\
+  <key>ThrottleInterval</key><integer>30</integer>\n\
+  <key>ExitTimeOut</key><integer>{stop}</integer>\n\
+  <key>ProcessType</key><string>Background</string>\n\
+  <key>StandardOutPath</key><string>/dev/null</string>\n\
+  <key>StandardErrorPath</key><string>/dev/null</string>\n\
+</dict>\n\
+</plist>\n",
+        label = LABEL,
+        stop = STOP_SECONDS,
+        exe = xml_escape(exe),
+        a = ARGS[0],
+        b = ARGS[1]
+    )
+}
+
+/// Text read back from XML: the five names that `xml_escape` writes, and numbers like `&#39;` (a system may write a quote its own way).
+pub fn xml_unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let Some(end) = tail.find(';').filter(|e| *e <= 10) else {
+            out.push('&');
+            rest = &tail[1..];
+            continue;
+        };
+        let name = &tail[1..end];
+        let ch = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => name.strip_prefix('#').and_then(|n| match n.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                None => n.parse().ok(),
+            }).and_then(char::from_u32),
+        };
+        match ch {
+            Some(c) => out.push(c),
+            None => out.push_str(&tail[..=end]),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What program a task's XML starts: the text of its `Command` tag, read back. None when there is none.
+pub fn task_command(xml: &str) -> Option<String> {
+    let start = xml.find("<Command>")? + "<Command>".len();
+    let end = xml[start..].find("</Command>")? + start;
+    Some(xml_unescape(xml[start..end].trim()))
+}
+
+/// A path as one word in a systemd command line: in double quotes, with the characters systemd reads inside them
+/// written out (a backslash, a quote, and a percent sign that would start a specifier).
+pub fn systemd_word(path: &str) -> String {
+    let mut out = String::from("\"");
+    for c in path.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '%' => out.push_str("%%"),
+            '$' => out.push_str("$$"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => out.push_str(&format!("\\x{:02x}", c as u32 & 0xff)),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The Linux user service: starts with the person's session (`default.target` of the user manager), restarts after a
+/// failure, and writes to no file of its own.
+pub fn systemd_unit(exe: &str) -> String {
+    format!(
+        "[Unit]\n\
+Description=sonostune: rules, volume ceilings and soft alarms for your speakers\n\
+\n\
+[Service]\n\
+Type=simple\n\
+ExecStart={exe} {a} {b}\n\
+Restart=on-failure\n\
+RestartSec=30\n\
+TimeoutStopSec={stop}\n\
+\n\
+[Install]\n\
+WantedBy=default.target\n",
+        exe = systemd_word(exe),
+        stop = STOP_SECONDS,
+        a = ARGS[0],
+        b = ARGS[1]
+    )
+}
+
+/// What a Windows command line needs around a path: in double quotes (a path can't hold a double quote).
+pub fn windows_word(path: &str) -> String {
+    format!("\"{path}\"")
+}
+
+/// The Windows task, as the XML that `schtasks /Create /XML` reads: one trigger, when this person signs in; it runs as
+/// this person with the least rights (no admin), is not stopped on battery, has no time limit and starts again after a
+/// failure. `user` is `DOMAIN\\name`.
+pub fn windows_task_xml(exe: &str, user: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n\
+<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n\
+  <Triggers>\n\
+    <LogonTrigger>\n\
+      <Enabled>true</Enabled>\n\
+      <UserId>{user}</UserId>\n\
+    </LogonTrigger>\n\
+  </Triggers>\n\
+  <Principals>\n\
+    <Principal id=\"Author\">\n\
+      <UserId>{user}</UserId>\n\
+      <LogonType>InteractiveToken</LogonType>\n\
+      <RunLevel>LeastPrivilege</RunLevel>\n\
+    </Principal>\n\
+  </Principals>\n\
+  <Settings>\n\
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n\
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n\
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n\
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n\
+    <StartWhenAvailable>true</StartWhenAvailable>\n\
+    <Hidden>true</Hidden>\n\
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>\n\
+  </Settings>\n\
+  <Actions Context=\"Author\">\n\
+    <Exec>\n\
+      <Command>{exe}</Command>\n\
+      <Arguments>{a} {b}</Arguments>\n\
+    </Exec>\n\
+  </Actions>\n\
+</Task>\n",
+        user = xml_escape(user),
+        exe = xml_escape(exe),
+        a = ARGS[0],
+        b = ARGS[1]
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mac_file_starts_the_program_with_the_service_words_and_escapes_the_path() {
+        let text = mac_plist("/Apps/Sono & Co/<sonostune>");
+        assert!(text.contains("<string>/Apps/Sono &amp; Co/&lt;sonostune&gt;</string>"), "{text}");
+        assert!(text.contains("<string>service</string>\n<string>run</string>"), "{text}");
+        assert!(text.contains("<key>RunAtLoad</key><true/>"), "{text}");
+        // a clean end stays ended
+        assert!(text.contains("<key>SuccessfulExit</key><false/>"), "{text}");
+        assert!(text.contains(LABEL));
+    }
+
+    #[test]
+    fn the_linux_unit_quotes_the_path() {
+        let text = systemd_unit("/home/a b/50%/sono\"tune");
+        assert!(text.contains("ExecStart=\"/home/a b/50%%/sono\\\"tune\" service run\n"), "{text}");
+        assert!(text.contains("WantedBy=default.target"), "{text}");
+        assert_eq!(systemd_word("/x/$y\\z"), "\"/x/$$y\\\\z\"");
+    }
+
+    #[test]
+    fn the_windows_task_runs_as_the_person_without_admin_rights() {
+        let text = windows_task_xml("C:\\Program Files\\sono&tune\\sonostune.exe", "PC\\rene");
+        assert!(text.contains("<RunLevel>LeastPrivilege</RunLevel>"), "{text}");
+        assert!(text.contains("<LogonTrigger>") && text.contains("<UserId>PC\\rene</UserId>"), "{text}");
+        assert!(text.contains("<Command>C:\\Program Files\\sono&amp;tune\\sonostune.exe</Command>"), "{text}");
+        assert!(text.contains("<Arguments>service run</Arguments>"), "{text}");
+        assert_eq!(windows_word("C:\\a b\\c.exe"), "\"C:\\a b\\c.exe\"");
+    }
+
+    #[test]
+    fn a_path_with_a_line_break_cannot_start_a_new_line_in_the_unit() {
+        let text = systemd_unit("/x/a\nExecStart=/bin/evil\tb");
+        assert_eq!(text.lines().filter(|l| l.starts_with("ExecStart=")).count(), 1, "{text}");
+        assert!(text.contains("\\n") && !text.contains("network-online"), "{text}");
+    }
+
+    #[test]
+    fn the_stop_time_is_in_both_files() {
+        assert!(mac_plist("/x").contains("<key>ExitTimeOut</key><integer>40</integer>"));
+        assert!(systemd_unit("/x").contains("TimeoutStopSec=40\n"));
+    }
+
+    #[test]
+    fn the_program_of_a_task_is_read_back_whatever_the_quotes() {
+        let path = "C:\\Users\\Zoë\\O'Neil & Co\\sonostune.exe";
+        let xml = windows_task_xml(path, "PC\\zoe");
+        assert_eq!(task_command(&xml).as_deref(), Some(path));
+        // a system that writes the quote as a number, and the letter as a number
+        let other = "<Task><Command>C:\\Users\\Zo&#235;\\O&#39;Neil &amp; Co\\sonostune.exe</Command></Task>";
+        assert_eq!(task_command(other).as_deref(), Some(path));
+        assert_eq!(task_command("<Task></Task>"), None);
+        assert_eq!(xml_unescape("a &bogus; b & c &#xZZ;"), "a &bogus; b & c &#xZZ;");
+    }
+
+    #[test]
+    fn xml_text_cannot_break_out() {
+        assert_eq!(xml_escape("a&b<c>\"d'"), "a&amp;b&lt;c&gt;&quot;d&apos;");
+    }
+}

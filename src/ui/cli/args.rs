@@ -66,6 +66,29 @@ pub(super) enum AutoCmd {
     List,
     /// Remove a rule by its number from "auto list"
     Remove { number: String },
+    /// Switch the rules on (the switch the window has). The background service only follows the rules while this is on
+    On,
+    /// Switch the rules off. What they changed is put back
+    Off,
+}
+
+#[derive(Subcommand)]
+pub(super) enum ServiceCmd {
+    /// Start sonostune at every sign-in and now, without a window: it keeps the rules, volume ceilings and soft alarms going, and the history when it is on
+    Install,
+    /// Stop the background service and take it away
+    Remove,
+    /// Say whether the background service is installed and running (also the default)
+    Status,
+    /// Let go of every room for a while (the sound is put back first), for a measurement, a restore or a move. It takes the rooms again by itself
+    Pause {
+        /// How many minutes (1 to 1440, 30 when left out)
+        minutes: Option<u64>,
+    },
+    /// End a pause now
+    Resume,
+    /// Run the service in this terminal. This is what the sign-in starts; Ctrl-C ends it and puts the sound back
+    Run,
 }
 
 /// A profile for a while: `late --for 2h`.
@@ -504,6 +527,12 @@ pub(super) enum MoreCmd {
         /// How many to show at most (0 shows all)
         #[arg(long, default_value_t = 20)]
         limit: usize,
+    },
+
+    /// The background service: one process that starts at sign-in and keeps the rules, volume ceilings, soft alarms and history going with no window open. Alone, it says how it is
+    Service {
+        #[command(subcommand)]
+        cmd: Option<ServiceCmd>,
     },
 
     /// Switch profiles by themselves while this runs, following your rules. Ctrl-C ends it and puts the sound back.

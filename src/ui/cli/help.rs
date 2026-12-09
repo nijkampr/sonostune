@@ -13,7 +13,7 @@ pub(super) const GROUPS: &[(&str, &[&str])] = &[
     ("Measure", &["measure", "seats", "sub-helper", "compare", "suggest", "blind", "spectrum"]),
     ("Play", &["now", "pause", "resume", "next", "previous", "seek", "play", "tv", "line-in", "say", "announce", "serve", "queue", "favourites", "playlists", "library", "history"]),
     ("Rooms", &["status", "rooms", "use", "pin", "unpin", "group", "ungroup", "move", "tuning", "watch", "events"]),
-    ("Rules and timers", &["auto", "alarm", "sleep", "fade", "ceiling"]),
+    ("Rules and timers", &["auto", "alarm", "sleep", "fade", "ceiling", "service"]),
     ("Help", &["check", "recover", "paths", "window", "completions", "version", "help"]),
 ];
 

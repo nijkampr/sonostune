@@ -443,7 +443,7 @@ fn lock_rooms(plan: &Plan, rooms: &[&dyn Speaker], store: &dyn Store) -> Result<
     let mut held = Vec::new();
     for (uuid, room) in each {
         let name = Some(room).filter(|n| !n.is_empty()).unwrap_or_else(|| clean_text(&uuid));
-        match store.lock_auto(&uuid) {
+        match super::service::lock_for_job(store, &uuid) {
             Ok(LockOutcome::Got(lock)) => held.push(lock),
             Ok(_) => return Err(msg!("backup-room-busy", room = name)),
             Err(e) => return Err(msg!("backup-room-cant-lock", room = name, why = e.to_string())),
@@ -1360,6 +1360,17 @@ mod tests {
         store.fail_note_reads.store(true, std::sync::atomic::Ordering::SeqCst);
         let report = apply_now(&p, &rooms, &l, &store);
         assert!(!report.is_ok() && l.writes().is_empty() && k.writes().is_empty(), "{}", report.text());
+    }
+
+    #[test]
+    fn the_background_service_is_asked_for_the_rooms_and_gets_them_back() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let (report, seen) = crate::app::service::with_service_standing_in(&store, &["RINCON_L", "RINCON_K"], || apply_now(&p, &rooms, &l, &store));
+        assert!(report.is_ok(), "{}", report.text());
+        assert!(seen.asked && seen.took_back);
     }
 
     #[test]
