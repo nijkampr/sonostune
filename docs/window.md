@@ -20,6 +20,10 @@ The window only shows what your speaker has. No sub, no sub slider. No TV input,
 
 The window changes at once when the track, the volume or a setting changes, also from the Sonos app. The speaker tells sonostune about the change and the window reads it again right away. It still checks every 10 seconds as a safety net. For this the speaker has to reach your computer, so the first time your Mac may ask whether sonostune may accept incoming connections. Saying no is fine: the window then checks every 2 seconds instead, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
 
+## Language
+
+sonostune comes in English and Dutch (Nederlands). It starts in the language your computer is set to, and in English when it has no text for that language. To pick one yourself, use the **language** row at the bottom of the window: **this computer's language**, **English** or **Nederlands**. The choice is kept in the settings folder (`language.txt`) and applies the next time you open sonostune, and the window tells you so. On a command line, `SONOSTUNE_LANGUAGE=nl sonostune status` (or `en`) wins over everything else, for that one run. Everything you read follows the language: the window, the messages and errors, the chart and the picture of a measurement. The commands, the options, the words you type in rules and the `--json` field names and error codes stay the same in every language, and so does the help text of `--help`, which is English.
+
 ## A narrow window
 
 A window narrower than 600 points, and a phone, shows one screen at a time. See [The phone](phone.md).

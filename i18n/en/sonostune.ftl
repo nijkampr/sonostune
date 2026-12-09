@@ -3633,6 +3633,14 @@ window-put-back = restore a backup
 window-put-back-tip = Put a backup file back. You see what would change first, and nothing changes until you say yes.
 window-backup-title = Pick the folder for the backup
 window-put-back-title = Pick a backup file
+
+# Window: the choice of language, kept in the settings. The names of the languages themselves ("English", "Nederlands") are not messages.
+window-language = language
+window-language-auto = this computer's language
+window-language-auto-tip = Use the language this computer is set to. If you picked a language before, this goes back to following the computer.
+# { $language } is the name of a language written in that language, for example "Nederlands". Said after picking one in the window.
+window-language-restart = Saved. Close sonostune and open it again to read it in { $language }.
+window-language-restart-auto = Saved. Close sonostune and open it again to use the language of this computer.
 window-restore-title = Put this back?
 window-restore-yes = put back
 window-restore-no = cancel

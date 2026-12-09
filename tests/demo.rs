@@ -15,7 +15,7 @@ impl Home {
 
     /// Run the program in the demo. English, no colour, and a settings folder we can check is still empty afterwards.
     fn run(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_sonostune"))
+        Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en")
             .arg("--demo")
             .args(args)
             .env("SONOSTUNE_CONFIG", &self.0)
@@ -50,7 +50,7 @@ fn err(o: &Output) -> String {
 fn a_closed_pipe_ends_quietly_like_sonostune_status_piped_to_head() {
     use std::process::Stdio;
     let home = Home::new("pipe");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sonostune")).env("SONOSTUNE_LANGUAGE", "en")
         .args(["--demo", "status"])
         .env("SONOSTUNE_CONFIG", &home.0)
         .env("LC_ALL", "en_US.UTF-8")
