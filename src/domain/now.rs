@@ -42,7 +42,7 @@ impl Source {
             Source::Queue
         } else if low.starts_with("x-rincon:") {
             Source::Following(uri["x-rincon:".len()..].to_string())
-        } else if low.starts_with("x-sonos-spotify:") || is_spotify_radio(&low) {
+        } else if low.starts_with("x-sonos-spotify:") || is_spotify_radio(&low) || is_spotify_connect(&low) || is_spotify_hls(&low) {
             Source::Spotify
         } else if ["x-rincon-mp3radio:", "x-sonosapi-stream:", "x-sonosapi-radio:", "x-sonosapi-hls:", "aac:", "hls-radio:"]
             .iter()
@@ -341,6 +341,47 @@ fn is_spotify_radio(low: &str) -> bool {
     low.strip_prefix("x-sonosapi-radio:spotify").is_some_and(|rest| rest.starts_with(':') || rest.starts_with("%3a"))
 }
 
+/// What the Spotify app sends to a speaker: "x-sonos-vli:RINCON_X:2,spotify:abc". The part after the comma names the service.
+fn is_spotify_connect(low: &str) -> bool {
+    low.strip_prefix("x-sonos-vli:").and_then(|rest| rest.split_once(',')).is_some_and(|(_, service)| service.starts_with("spotify:") || service.starts_with("spotify%3a"))
+}
+
+/// A Spotify track the speaker streams itself: "x-sonosapi-hls-static:spotify%3atrack%3a1?sid=12". Another service
+/// also uses these addresses, so it must be Spotify's own name in the path, or Spotify's service number (9 or 12).
+fn is_spotify_hls(low: &str) -> bool {
+    let Some(rest) = low.strip_prefix("x-sonosapi-hls-static:").or_else(|| low.strip_prefix("x-sonosapi-hls:")) else { return false };
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let named = path.strip_prefix("spotify").is_some_and(|r| r.starts_with(':') || r.starts_with("%3a"));
+    named || query.split('&').any(|p| p == "sid=9" || p == "sid=12")
+}
+
+/// The speaker keeps its own copy of the art for what it plays, and hands it out on its own address. Spotify names its art
+/// on the internet (https), which the window never fetches, so for Spotify the speaker's copy is asked for instead. `track`
+/// is the address of what is playing; `art` is what `art_url` made of the track's own art.
+pub fn art_from_speaker(source: &Source, art: Option<String>, track: &str, base: &str) -> Option<String> {
+    let base = base.trim_end_matches('/');
+    let on_speaker = art.as_deref().is_some_and(|a| a.len() > base.len() && a[..base.len()].eq_ignore_ascii_case(base) && a[base.len()..].starts_with('/'));
+    let track = track.trim();
+    if *source != Source::Spotify || on_speaker || track.is_empty() || track.chars().any(|c| c.is_control() || is_spoofing(c)) {
+        return art;
+    }
+    let mut encoded = String::new();
+    for b in track.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => encoded.push(b as char),
+            _ => encoded.push_str(&format!("%{b:02X}")),
+        }
+    }
+    Some(format!("{base}/getaa?s=1&u={encoded}"))
+}
+
+/// An art address as it may be shown or written down: scheme, host, port and path, and no query. The query of a speaker's
+/// picture address holds the address of what plays, which can carry the account serial number (`sn=`) in any spelling, so all of
+/// it goes. The address the speaker is asked for keeps it.
+pub fn art_for_show(art: &str) -> String {
+    art.split(['?', '#']).next().unwrap_or_default().to_string()
+}
+
 /// A web address for the album art. `base` is the speaker's own address
 /// ("http://192.168.1.20:1400"), for art given as a path on the speaker.
 /// Anything that isn't a web address or such a path gives None.
@@ -379,6 +420,23 @@ mod tests {
         assert_eq!(c("x-sonosapi-radio:spotifyfoo"), Source::Radio, "a word that merely starts with spotify");
         assert_eq!(c("x-sonosapi-radio:spotify"), Source::Radio, "no delimiter, no id");
         assert_eq!(c("x-sonos-spotifyfoo:1"), Source::Stream);
+        assert_eq!(c("x-sonos-vli:RINCON_X01400:2,spotify:6f3a9c"), Source::Spotify, "playing from the Spotify app");
+        assert_eq!(c("X-SONOS-VLI:RINCON_X01400:2,SPOTIFY%3A6f3a"), Source::Spotify);
+        assert_eq!(c("x-sonos-vli:RINCON_X01400:2,amazon:6f3a9c"), Source::Stream, "another service");
+        assert_eq!(c("x-sonos-vli:RINCON_X01400:2,notspotify:1"), Source::Stream);
+        assert_eq!(c("x-sonos-vli:spotify:1"), Source::Stream, "no service part after a comma");
+        assert_eq!(c("x-sonosapi-hls-static:spotify%3atrack%3a1?sid=12&flags=8232&sn=1"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-hls-static:ST%3a1?sid=12&flags=8"), Source::Spotify, "Spotify's service number");
+        assert_eq!(c("x-sonosapi-hls-static:ST%3a1?sid=9"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-hls-static:ST%3a1?sid=129"), Source::Stream, "another service number");
+        assert_eq!(c("x-sonosapi-hls-static:ST%3a1?sid=254"), Source::Stream);
+        assert_eq!(c("x-sonosapi-hls-static:spotifyfoo?sid=254"), Source::Stream);
+        assert_eq!(c("x-sonosapi-hls:spotify%3atrack%3a1"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-hls:r%3a123?sid=9&flags=8"), Source::Spotify, "Spotify's number on the plain hls address");
+        assert_eq!(c("x-sonosapi-hls-static:ST%3a1?SID=12&flags=8"), Source::Spotify, "the key in capitals");
+        assert_eq!(c("x-sonosapi-hls:r%3a123?SID=9"), Source::Spotify);
+        assert_eq!(c("x-sonosapi-hls:r%3a123?sid=90"), Source::Radio);
+        assert_eq!(c("x-sonosapi-hls:r%3a123?sid=254"), Source::Radio, "radio stays radio");
         assert_eq!(c("x-rincon-mp3radio://stream.example/live"), Source::Radio);
         assert_eq!(c("x-sonosapi-stream:s1234?sid=254"), Source::Radio);
         assert_eq!(c("x-sonosapi-radio:ST%3a1"), Source::Radio);
@@ -515,6 +573,44 @@ mod tests {
         assert_eq!(clock_for_speaker(s(83)), "0:01:23");
         assert_eq!(clock_for_speaker(s(3723)), "1:02:03");
         assert_eq!(parse_clock(&clock_for_speaker(s(4000))), Some(s(4000)));
+    }
+
+    #[test]
+    fn spotify_art_comes_from_the_speaker_not_the_internet() {
+        let base = "http://192.168.1.20:1400";
+        let track = "x-sonos-vli:RINCON_X01400:2,spotify:6f3a";
+        let want = "http://192.168.1.20:1400/getaa?s=1&u=x-sonos-vli%3ARINCON_X01400%3A2%2Cspotify%3A6f3a";
+        let web = Some("https://i.scdn.co/image/abc".to_string());
+        assert_eq!(art_from_speaker(&Source::Spotify, web.clone(), track, base).as_deref(), Some(want), "an internet address is swapped for the speaker's copy");
+        assert_eq!(art_from_speaker(&Source::Spotify, None, track, base).as_deref(), Some(want), "no art named: ask the speaker anyway");
+        let own = Some("http://192.168.1.20:1400/getaa?s=1&u=x".to_string());
+        assert_eq!(art_from_speaker(&Source::Spotify, own.clone(), track, base), own, "art on the speaker stays");
+        let lookalike = Some("http://192.168.1.20:14000/x".to_string());
+        assert_eq!(art_from_speaker(&Source::Spotify, lookalike, track, base).as_deref(), Some(want), "another port is not the speaker");
+        assert_eq!(art_from_speaker(&Source::Spotify, web.clone(), "", base), web, "nothing to ask for");
+        assert_eq!(art_from_speaker(&Source::Spotify, None, "a\u{1b}b", base), None, "no control characters in an address");
+        assert_eq!(art_from_speaker(&Source::Radio, web.clone(), track, base), web, "only Spotify is rewritten");
+        assert_eq!(art_from_speaker(&Source::Queue, None, track, base), None);
+        let q = art_from_speaker(&Source::Spotify, None, "x-sonos-spotify:spotify%3atrack%3a1?sid=9&flags=8232", "http://192.168.1.20:1400/").unwrap();
+        assert_eq!(q, "http://192.168.1.20:1400/getaa?s=1&u=x-sonos-spotify%3Aspotify%253atrack%253a1%3Fsid%3D9%26flags%3D8232");
+        assert!(art_url(&q, base).is_some(), "what we build is a plain address");
+    }
+
+    #[test]
+    fn the_account_serial_never_shows_in_an_art_address() {
+        // plain, double-encoded, an encoded separator and encoded key letters: none of them gets through
+        for q in ["sn=SECRET1", "u=x%3Fsid%3D9%26sn%3DSECRET1", "u=x%253Fsn%253DSECRET1", "u=x%3Bsn%3DSECRET1", "u=x%26%73n%3DSECRET1", "u=x&SN=SECRET1"] {
+            let shown = art_for_show(&format!("http://h:1400/getaa?s=1&{q}"));
+            assert_eq!(shown, "http://h:1400/getaa", "{q}");
+        }
+        assert_eq!(art_for_show("https://i.scdn.co/image/abc?sn=SECRET1#top"), "https://i.scdn.co/image/abc");
+        assert_eq!(art_for_show("http://h:1400/a.jpg"), "http://h:1400/a.jpg", "no query, nothing to cut");
+        assert_eq!(art_for_show("http://h:1400/ä"), "http://h:1400/ä");
+        assert_eq!(art_for_show(""), "");
+        // the address we ask the speaker for keeps it
+        let ask = art_from_speaker(&Source::Spotify, None, "x-sonos-spotify:spotify%3atrack%3a1?sid=9&sn=SECRET1", "http://h:1400").unwrap();
+        assert!(ask.contains("sn%3DSECRET1"), "{ask}");
+        assert_eq!(art_for_show(&ask), "http://h:1400/getaa");
     }
 
     #[test]

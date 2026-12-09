@@ -534,6 +534,7 @@ struct Now {
     position_s: Option<u64>,
     duration_s: Option<u64>,
     controls: Buttons,
+    /// For showing only: the picture's address without its query, so a script can't fetch it (the query can hold account details).
     art: Option<String>,
 }
 
@@ -564,7 +565,7 @@ pub fn now(p: &Player, n: &NowPlaying) -> String {
         position_s: n.position.map(|d| d.as_secs()),
         duration_s: n.duration.map(|d| d.as_secs()),
         controls: Buttons { pause: n.controls.pause, next: n.controls.next, previous: n.controls.previous, seek: n.controls.seek },
-        art: n.art.as_deref().and_then(some),
+        art: n.art.as_deref().map(crate::domain::now::art_for_show).as_deref().and_then(some),
     })
 }
 
@@ -1646,8 +1647,19 @@ mod tests {
         .with_source(Source::Queue));
         assert_eq!(
             now(sp.player(), &playback::now(&sp, None).unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"queue","state":"paused","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":"/getaa?u=1"}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","source":"queue","state":"paused","title":"Song","artist":"Band","album":"Record","position_s":83,"duration_s":200,"controls":{"pause":true,"next":true,"previous":true,"seek":true},"art":"/getaa"}"#
         );
+    }
+
+    #[test]
+    fn now_never_shows_the_account_serial_in_the_art() {
+        let sp = FakeSpeaker::new();
+        for q in ["sn=SECRET1", "u=x%3Fsid%3D9%26sn%3DSECRET1", "u=x%253Fsn%253DSECRET1", "u=x%3Bsn%3DSECRET1", "u=x%26%73n%3DSECRET1"] {
+            sp.set_now(NowPlaying { art: Some(format!("http://192.0.2.49:1400/getaa?s=1&{q}")), ..Default::default() }.with_source(Source::Spotify));
+            let out = now(sp.player(), &playback::now(&sp, None).unwrap());
+            assert!(!out.contains("SECRET1"), "{q}: {out}");
+            assert!(out.contains(r#""art":"http://192.0.2.49:1400/getaa""#), "{out}");
+        }
     }
 
     #[test]
