@@ -7,6 +7,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### New
 
 - **Tab completion.** `sonostune completions bash` (also `zsh`, `fish` and `powershell`) prints a script for your shell. Once it is loaded, Tab finishes commands and options, and room names and profile names too. It reads only the settings folder, never the speaker. The command line page in the docs says where to put the script.
+- **A question before music from the Spotify app or AirPlay is interrupted.** `say`, `announce`, `line-in`, `move` and `measure` used to put your music back by loading it again, which does not work for music you started in the Spotify app or over AirPlay. You heard the announcement and then silence. Now sonostune looks first, says that it can't put that back, and asks "Go on?". Answer no and nothing changes. The window asks too. Scripts add `--anyway` to go on, and get the error code `cant_put_back` without it. A message about something that did not come back now names the source, and the note after a kill says that only the TV, the line-in and the queue come back by themselves.
+- **`check` says how each speaker is connected, and whether your setup changed.** Each speaker shows Wi-Fi or network cable. Two speakers of a stereo pair on different kinds of connection get a line of their own. `check` also keeps a note of your rooms, pairs, surround speakers and subs, and the next check and the window say what is different and when it was last as before. It only reads: nothing is repaired. `--json` has both (`connection` and `setup`). The Wi-Fi signal is not shown yet, because we have not found where a speaker reports it.
 
 ### Better
 
@@ -18,6 +20,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **The volume buttons line up on a phone.** The plus button sat a few pixels lower than the minus button on a narrow screen. Both are now the same size and on the same line. On the desktop the row also uses its width better: the slider is longer, because the row now counts the real size of the buttons.
 - **Spotify shows its album art in the window, and says it is Spotify.** When you played from the Spotify app, the art was a plain square and the source read "an internet stream". The window now asks the speaker for its own copy of the art, and the source reads Spotify. Not tried on a real speaker yet. If the square is still there, open an issue on GitHub. `now` and `now --json` show the art address without its query, so your account number never shows. The `art` field in `--json` is for display only: with no query, a script can't fetch the picture from it.
+
+### Behind the scenes
+
+- **The test speaker can be in more states.** It now plays Spotify from the Spotify app and through Sonos, AirPlay, a radio station with and without a track title, music while the TV input is idle, and the TV on. It can refuse to load a source again or to seek in it, hand out album art, and send its notices twice, late, or all at once when the subscription starts. Each state has a test that follows it from the speaker's answer to what the window shows and to what is put back after an announcement. The demo has the same states, for tests and screenshots.
 
 ## 0.4.0 (2026-12-08)
 

@@ -3,11 +3,12 @@
 
 use std::time::Duration;
 
-use super::discovery::{interfaces, local_ipv4s, msearch_to, sonos_addresses, topology_within, vpn_looks_on, pairing_in};
+use super::discovery::{interfaces, local_ipv4s, msearch_to, sonos_addresses, topology_within, vpn_looks_on, pairing_in, link_in};
 use super::http::get_within;
 use super::xml::tag;
 use crate::app::ports::{Described, NotASpeaker, Searched, Survey};
 use crate::domain::check::Pairing;
+use crate::domain::dropoff::Link;
 use crate::R;
 
 /// How long to listen for answers to the search.
@@ -49,4 +50,12 @@ impl Survey for UpnpSurvey {
     fn pairing(&self, address: &str, unit: &str) -> R<Pairing> {
         Ok(pairing_in(&topology_within(address, ASK_ONE)?, unit))
     }
+
+    /// From the room layout, which any speaker of the house gives. Unknown when the speaker doesn't answer or doesn't say.
+    fn link(&self, address: &str) -> Link {
+        topology_within(address, ASK_ONE).map_or(Link::Unknown, |layout| link_in(&layout, address))
+    }
+
+    // The Wi-Fi signal is not in the room layout, and we do not know a read of the speaker that gives it. Until one is
+    // confirmed on a real speaker nothing is shown, rather than a guess (#209).
 }
