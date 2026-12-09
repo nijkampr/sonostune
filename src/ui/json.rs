@@ -534,6 +534,7 @@ struct Now {
     position_s: Option<u64>,
     duration_s: Option<u64>,
     controls: Buttons,
+    /// For showing only: the picture's address without its query, so a script can't fetch it (the query can hold account details).
     art: Option<String>,
 }
 
