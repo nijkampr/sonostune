@@ -16,10 +16,14 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.View;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.Toast;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -74,6 +78,7 @@ public class MainActivity extends GameActivity {
         // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
         current = this;
         super.onCreate(savedInstanceState);
+        keepClearOfTheBars();
         // Android 16 and newer ignore the opt-out in the manifest for an app built for them and send Back here instead of to onBackPressed
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
@@ -222,6 +227,23 @@ public class MainActivity extends GameActivity {
             }
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    /**
+     * Android 15 and newer draw every app edge to edge: under the status bar, the gesture bar and the camera hole, and under the keyboard
+     * (the manifest's resize is gone). The window library draws where it is given and knows nothing of those, so its title and buttons
+     * landed under the clock (found by the emulator test on Android 16, #205). The view that holds the window gets the space as padding.
+     * Older Androids already keep the window clear of the bars: the padding is then nothing.
+     */
+    private void keepClearOfTheBars() {
+        // the strips the window does not draw on show the window's own colour, the app's dark one
+        getWindow().getDecorView().setBackgroundColor(0xFF0A0B0D);
+        View content = findViewById(android.R.id.content);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
+            Insets space = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(space.left, space.top, space.right, space.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
     }
 
     /**
