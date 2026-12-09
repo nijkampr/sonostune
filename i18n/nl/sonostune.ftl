@@ -1026,7 +1026,8 @@ auto-pick-profile = Kies eerst een profiel voor de regel, of kies 'geen profiel'
 auto-pick-room = Typ eerst de naam van de kamer. Meer kamers scheid je met komma's, zoals Keuken, Kantoor.
 # { $checkbox } is the label of the box in the window.
 auto-keep-needs-regroup = Een regel zonder profiel moet iets anders doen. Stel het statuslampje of de knoppen in, vink '{ $checkbox }' aan voor een tv-regel, of kies een profiel.
-auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is.
+# { $service } is a command to type: keep it exactly as it is.
+auto-switch-on = De automatische profielen staan aan. De regels wisselen het geluid zolang sonostune open is of de achtergronddienst draait. Typ dit om de dienst te starten: { $service }
 auto-switch-off = De automatische profielen staan uit. Als een regel het geluid had gewisseld, is het teruggezet.
 auto-no-rules = Er zijn geen regels om te verwijderen.
 # { $text } is what was typed. { $count } is how many rules there are.
@@ -3524,7 +3525,8 @@ net-guard = Het netwerk is uitgezet omdat { $var } is ingesteld, dus er is niets
 # { $raw } is what the person typed.
 ceiling-bad = '{ $raw }' is geen volumegrens. Typ een getal van 1 tot 100, of off om de grens weg te halen.
 # { $room } is a room name. { $level } is the ceiling. { $command } is a command to type: keep it exactly as it is.
-ceiling-set = Het volume in { $room } komt niet boven { $level }. Dit werkt alleen zolang sonostune draait: laat het venster open, of voer { $command } uit en laat dat draaien.
+# { $service } is a command to type: keep it exactly as it is.
+ceiling-set = Het volume in { $room } komt niet boven { $level }. Dit werkt alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
 # { $volume } is the volume now. { $level } is the ceiling.
 ceiling-set-above = Het staat nu op { $volume } en gaat naar { $level } zodra sonostune meekijkt.
 # { $room } is a room name.
@@ -3535,7 +3537,8 @@ ceiling-none-set = Geen enkele kamer heeft een grens. Typ { $command } om er een
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.
 ceiling-item = { $room } op { $level }
 # { $list } is the rooms with their ceilings. { $command } is a command to type: keep it exactly as it is.
-ceiling-list = Grenzen: { $list }. Ze werken alleen zolang sonostune draait: laat het venster open, of voer { $command } uit en laat dat draaien.
+# { $service } is a command to type: keep it exactly as it is.
+ceiling-list = Grenzen: { $list }. Ze werken alleen zolang sonostune draait: laat het venster open, voer { $command } uit en laat dat draaien, of installeer de achtergronddienst met { $service }.
 # { $room } is a room name.
 ceiling-room-missing = Kan { $room } niet vinden op het netwerk, dus de grens ervan wordt voorlopig niet bewaakt. Controleer of de speaker aanstaat.
 ceiling-cant-see-rooms = Kan de andere kamers niet zien, dus hun grenzen worden voorlopig niet bewaakt. Controleer of de speakers aanstaan en op hetzelfde netwerk zitten.
@@ -3719,7 +3722,8 @@ history-what = { $shape ->
 # One line of the history. { $time } is a date and a time like 2026-12-08 21:14, { $room } a room name, { $what } what was played.
 history-line = { $time } { $room }: { $what }
 # { $command } is a command to type.
-history-now-on = De geschiedenis staat aan. sonostune bewaart wat er speelt, met de kamer en de tijd, alleen op deze computer. Het ziet alleen wat er speelt zolang sonostune draait: houd het venster open, of voer { $command } uit.
+# { $service } is a command to type: keep it exactly as it is.
+history-now-on = De geschiedenis staat aan. sonostune bewaart wat er speelt, met de kamer en de tijd, alleen op deze computer. Het ziet alleen wat er speelt zolang sonostune draait: houd het venster open, voer { $command } uit, of installeer de achtergronddienst met { $service }.
 # { $command } is a command to type.
 history-now-off = De geschiedenis staat uit. Er wordt niets nieuws bewaard. Wat bewaard was, blijft staan totdat je het leegmaakt met { $command }.
 # { $count } is a number.
@@ -3730,7 +3734,8 @@ history-cleared = { $count ->
 # { $query } is the words the person looked for.
 history-no-match = Niets in de geschiedenis past bij "{ $query }". Probeer minder woorden, of laat de woorden weg om alles te zien.
 # { $command } is a command to type.
-history-empty-on = Er is nog niets bewaard. De geschiedenis ziet alleen wat er speelt zolang sonostune draait: houd het venster open, of voer { $command } uit.
+# { $service } is a command to type: keep it exactly as it is.
+history-empty-on = Er is nog niets bewaard. De geschiedenis ziet alleen wat er speelt zolang sonostune draait: houd het venster open, voer { $command } uit, of installeer de achtergronddienst met { $service }.
 # { $command } is a command to type.
 history-empty-off = De geschiedenis staat uit, dus er is niets bewaard. Zet hem aan met { $command }.
 # { $shown } and { $total } are numbers. { $flag } is an option to type.
@@ -3756,11 +3761,11 @@ cli-history-recording = Wat er speelt in { $room } wordt bewaard. Druk op Ctrl-C
 window-history = geschiedenis
 window-history-reading = de geschiedenis wordt gelezen
 window-history-on = Bewaar een geschiedenis van wat er speelt
-window-history-on-tip = Bewaart de titel, artiest, het album, de kamer en de tijd van elk nummer, alleen op deze computer. Er wordt niets ergens heen gestuurd. Het ziet alleen wat er speelt zolang dit venster open is.
+window-history-on-tip = Bewaart de titel, artiest, het album, de kamer en de tijd van elk nummer, alleen op deze computer. Er wordt niets ergens heen gestuurd. Het ziet alleen wat er speelt zolang dit venster open is of de achtergronddienst draait.
 window-history-search = zoeken
 window-history-search-tip = Typ een paar woorden, zoals een nummer, een artiest of een kamer. Elk woord moet passen.
 window-history-empty-off = De geschiedenis staat uit. Zet hem hierboven aan en wat er vanaf dan speelt, wordt hier bewaard.
-window-history-empty-on = Er is nog niets bewaard. Wat er speelt zolang dit venster open is, wordt hier bewaard.
+window-history-empty-on = Er is nog niets bewaard. Wat er speelt zolang dit venster open is of de achtergronddienst draait, wordt hier bewaard.
 window-history-no-match = Niets past. Probeer minder woorden.
 # { $shown } and { $total } are numbers.
 window-history-more = De nieuwste { $shown } van { $total } worden getoond. Gebruik "zoeken" om het te beperken.
@@ -3953,7 +3958,7 @@ announce-leader-missing = Kon de kamer die de groep van { $room } leidt niet vin
 voice-stopped = Gestopt voordat de boodschap klaar was. Er is niets afgespeeld.
 
 # { $room } is a room name. { $level } is the ceiling. Said in the window, which keeps the ceiling while it is open.
-ceiling-set-window = Het volume in { $room } komt niet boven { $level } zolang dit venster open is, ook als de automatische profielen aan of uit staan. Als het venster dicht is, houdt niets de grens vast.
+ceiling-set-window = Het volume in { $room } komt niet boven { $level } zolang dit venster open is of de achtergronddienst draait, ook als de automatische profielen aan of uit staan. Als beide uit zijn, houdt niets de grens vast.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Regel { $number } van { $file } is geen grens. Het hoort een volume van 1 tot 100 te zijn, het id van de kamer en zijn naam. Herstel die regel, of verwijder het bestand en stel de grenzen opnieuw in.
 # { $why } is the reason the ceilings could not be read, with what to do.
@@ -4342,7 +4347,8 @@ soft-not-kept-alarm-stays = Sonostune kon de zachte wekker niet bewaren ({ $why 
 # { $asked } is the volume that was asked for. { $level } is the volume the alarm climbs to. { $room } is a room name.
 soft-capped = { $room } heeft een volumegrens van { $level }, dus de wekker stijgt naar { $level } en niet naar { $asked }.
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. { $command } is a command, shown as it is.
-soft-added = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang sonostune draait. Laat dit open op een computer die aan blijft staan: { $command }. Zonder dat gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
+# { $service } is a command to type: keep it exactly as it is.
+soft-added = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang sonostune draait: met het venster open, met de achtergronddienst (installeer die met { $service }), of met { $command } dat blijft draaien op een computer die aan blijft staan. Zonder een van die drie gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
 # { $why } is the reason from the computer.
 soft-log-cant-read = Kon de zachte wekkers niet lezen, dus er is er geen opgebracht ({ $why }).
 # { $room } is a room name. { $why } is the reason, a whole sentence.
@@ -4638,11 +4644,11 @@ window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling sta
 window-measure-blind-busy = Een blinde test gebruikt deze kamer. Maak hem af of stop hem en probeer het dan opnieuw.
 
 # { $to } and { $start } are volumes (numbers). { $length } is a time, made by the sleep-left messages. Said in the window after a soft alarm is made.
-soft-added-window = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
+soft-added-window = Hij begint op volume { $start } en stijgt in { $length } naar { $to }, maar alleen zolang dit venster open is of de achtergronddienst draait. Zonder die twee gaat de wekker nog steeds af, maar alleen op volume { $start }, zachter dan je vroeg.
 # The choice next to the add button for a soft alarm. { $time } is a time, made by the sleep-left messages.
 window-alarm-soft = zacht beginnen, over { $time }
 # Shown under the alarm row while the soft choice is on.
-window-alarm-soft-note = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is. Als het dicht is, gaat de wekker nog steeds af, maar alleen op het beginvolume, zachter dan je vroeg.
+window-alarm-soft-note = Een zachte wekker begint stil en stijgt naar zijn volume, maar alleen zolang sonostune open is of de achtergronddienst draait. Zonder die twee gaat de wekker nog steeds af, maar alleen op het beginvolume, zachter dan je vroeg.
 # The choice in the sleep menu. { $time } is a time, made by the sleep-left messages.
 window-sleep-fade = uitfaden over de laatste { $time }
 # Shown when the pointer rests on the sleep fade choice.

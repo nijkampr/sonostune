@@ -84,7 +84,7 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
     }
     let length = crate::domain::sleep::left(length);
     said.push(match runs {
-        Where::Command => msg!("soft-added", to = i64::from(to), length = length, command = COMMAND, start = i64::from(start)),
+        Where::Command => msg!("soft-added", to = i64::from(to), length = length, command = COMMAND, service = super::service::INSTALL, start = i64::from(start)),
         Where::Window => msg!("soft-added-window", to = i64::from(to), length = length, start = i64::from(start)),
     });
     Ok(said.join(" "))
@@ -468,7 +468,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         let store = MemStore::default();
         let said = add_where(&sp, &store, &sp.player().clone(), at(7, 0), &Recurrence::Weekdays, 30, None, mins(10), Where::Window).unwrap();
-        assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while sonostune is open"), "{said}");
+        assert!(said.contains("climbs to 30 over 10 min") && said.contains("only while this window is open or the background service runs"), "{said}");
         assert!(!said.contains(COMMAND), "the window has no command to keep running: {said}");
         assert_eq!(store.load_soft().unwrap().len(), 1);
         assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(10));

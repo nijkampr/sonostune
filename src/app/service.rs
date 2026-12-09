@@ -37,6 +37,9 @@ use crate::R;
 /// The name of the service's lock, next to the rooms' locks. It can't be a room's unit id.
 pub const LOCK: &str = "service";
 
+/// The command that puts the service in.
+pub const INSTALL: &str = "sonostune service install";
+
 /// The command the login item starts.
 pub const RUN: &str = "sonostune service run";
 
@@ -196,7 +199,7 @@ pub fn remove(item: &dyn LoginItem, store: &dyn Store, exe: &Path, patience: Dur
     }
     match removed {
         Ok(()) => {
-            let said = msg!("service-remove-done", command = "sonostune service install");
+            let said = msg!("service-remove-done", command = INSTALL);
             Ok(if left.is_empty() { said } else { format!("{said} {left}") })
         }
         Err(e) if left.is_empty() => Err(e),

@@ -751,7 +751,7 @@ mod tests {
     fn a_soft_alarm_from_the_add_row_climbs_and_says_it_needs_the_window_open() {
         let (sp, store, a) = rig();
         let said = added(&a, Some(SOFT_LENGTH)).unwrap();
-        assert!(said.contains("climbs to 20 over 10 min") && said.contains("only while sonostune is open"), "{said}");
+        assert!(said.contains("climbs to 20 over 10 min") && said.contains("only while this window is open or the background service runs"), "{said}");
         assert_eq!(store.load_soft().unwrap().len(), 1, "the climb has something to watch");
         assert_eq!(sp.stored_alarms().len(), 1);
         assert_eq!(sp.stored_alarms()[0].volume_percent(), Some(6), "it rings quietly on its own");

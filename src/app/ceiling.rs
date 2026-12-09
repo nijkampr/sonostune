@@ -43,7 +43,7 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>, via: Via) ->
     Ok(match level {
         Some(level) => {
             let said = match via {
-                Via::Terminal => msg!("ceiling-set", room = room.as_str(), level = level, command = WATCH),
+                Via::Terminal => msg!("ceiling-set", room = room.as_str(), level = level, command = WATCH, service = super::service::INSTALL),
                 Via::Window => msg!("ceiling-set-window", room = room.as_str(), level = level),
             };
             match sp.room_volume(me).ok().filter(|v| *v > level) {
@@ -68,7 +68,7 @@ pub fn show(store: &dyn Store) -> R<String> {
         return Ok(msg!("ceiling-none-set", command = "sonostune ceiling 40"));
     }
     let each: Vec<String> = list.iter().map(|c| msg!("ceiling-item", room = clean_text(&c.room), level = c.level)).collect();
-    Ok(msg!("ceiling-list", list = list_and(&each), command = WATCH))
+    Ok(msg!("ceiling-list", list = list_and(&each), command = WATCH, service = super::service::INSTALL))
 }
 
 /// The ceiling kept for this room, on its own. A file that can't be read is an error that says what to do
