@@ -278,9 +278,16 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     };
     // what a rule grouped and could not be put back: the note keeps only that, so the next try starts from there
     let mut left_group = None;
+    let mut left_played = None;
     let done = match &note.job {
-        Job::Auto { before, wrote, group } => {
+        Job::Auto { before, wrote, group, played } => {
             let mut plan = plan_sound(before, wrote, &st);
+            // the music a rule started is paused first, when it is still that, so the volume does not go back up under it.
+            // When it can't be paused the volume stays where it is.
+            let music = played.as_ref().map(|d| super::ruleplay::pause_if_ours(sp, d));
+            if matches!(music, Some(Err(_)) | Some(Ok(super::ruleplay::Paused::Theirs))) {
+                plan.write.retain(|(s, _)| *s != Setting::Volume);
+            }
             // the volume from before comes back, but never above the room's ceiling (the same as the loop's own going back).
             // When the ceilings can't be read the volume is left where it is, and we say so.
             let mut info = Vec::new();
@@ -308,6 +315,18 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             let mut theirs: Vec<String> = plan.theirs.iter().map(|(s, v)| msg!("recover-now", setting = s.name(), value = v.shown())).collect();
             let mut failed: Vec<String> = failed.iter().map(|&(s, v)| describe(s, v)).collect();
             let mut by_hand = Vec::new();
+            match music {
+                Some(Ok(super::ruleplay::Paused::Done)) => restored.push(msg!("recover-item-pause")),
+                Some(Ok(super::ruleplay::Paused::Theirs)) => {
+                    theirs.push(msg!("recover-item-music"));
+                    info.push(msg!("auto-play-volume-stays"));
+                }
+                Some(Err(_)) => {
+                    failed.push(msg!("recover-item-pause"));
+                    left_played = played.clone();
+                }
+                Some(Ok(super::ruleplay::Paused::Nothing)) | None => {}
+            }
             // the group a rule made goes last, like the end of a measurement; it is taken apart only while it is still ours
             if let Some(g) = group {
                 match unconfirmed_players(sp, &group_players(g)) {
@@ -338,7 +357,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
         Job::Announce(a) => announce_back(sp, a, &media.uri),
     };
     if let (Some(left), Job::Auto { before, wrote, .. }) = (left_group, &note.job) {
-        let _ = store.save_note(&Note { job: Job::Auto { before: before.clone(), wrote: wrote.clone(), group: Some(left) }, ..note.clone() });
+        let _ = store.save_note(&Note { job: Job::Auto { before: before.clone(), wrote: wrote.clone(), group: Some(left), played: left_played }, ..note.clone() });
     }
     finish(store, &uuid, &room, done)
 }
@@ -617,7 +636,7 @@ mod tests {
     const ME: &str = "RINCON_FAKE01400";
 
     fn auto_note() -> Note {
-        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None } }
+        Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(0))], group: None, played: None } }
     }
 
     fn job_note() -> Note {
@@ -822,7 +841,7 @@ mod tests {
     }
 
     fn volume_note(before: i64, wrote: i64) -> Note {
-        Note { job: Job::Auto { before: vec![(Setting::Volume, Value::Level(before))], wrote: vec![(Setting::Volume, Value::Level(wrote))], group: None }, ..auto_note() }
+        Note { job: Job::Auto { before: vec![(Setting::Volume, Value::Level(before))], wrote: vec![(Setting::Volume, Value::Level(wrote))], group: None, played: None }, ..auto_note() }
     }
 
     fn ceiling_of(store: &MemStore, level: i64) {
@@ -853,7 +872,7 @@ mod tests {
         sp.edit(|s| s.volume = 5);
         store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
         // a sub in the same note still goes back
-        store.save_note(&Note { job: Job::Auto { before: vec![(Setting::Volume, Value::Level(60)), (Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Volume, Value::Level(5)), (Setting::Sub, Value::Level(0))], group: None }, ..auto_note() }).unwrap();
+        store.save_note(&Note { job: Job::Auto { before: vec![(Setting::Volume, Value::Level(60)), (Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Volume, Value::Level(5)), (Setting::Sub, Value::Level(0))], group: None, played: None }, ..auto_note() }).unwrap();
         sp.edit(|s| s.sub = 0);
         let Recovery::Done(Some(m)) = recover_locked(&sp, &store) else { panic!("should be said") };
         assert!(sp.values_written(Setting::Volume).is_empty() && sp.state().volume == 5, "{m}");

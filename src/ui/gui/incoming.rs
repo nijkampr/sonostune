@@ -5,13 +5,17 @@
 use eframe::egui::{self, RichText};
 
 use super::theme::{mono, toggle, ACCENT, PAPER};
-use crate::app::incoming::{self, Answer, Tap};
+use crate::app::incoming::{self, Answer, Tap, Thing};
 use crate::i18n::msg;
 
 /// Above the list of rooms: what was shared, that a room is to be picked, and a way to drop it.
 pub fn pick_banner(ui: &mut egui::Ui) {
     let Some(thing) = incoming::pending() else { return };
-    ui.label(RichText::new(msg!("incoming-pick", what = thing.label())).color(PAPER));
+    let said = match thing {
+        Thing::Profile { .. } => msg!("incoming-profile-pick", name = thing.label()),
+        _ => msg!("incoming-pick", what = thing.label()),
+    };
+    ui.label(RichText::new(said).color(PAPER));
     if toggle(ui, &msg!("window-cancel"), false).clicked() {
         incoming::answer(Some(Tap::No), false);
     }
@@ -22,18 +26,22 @@ pub fn pick_banner(ui: &mut egui::Ui) {
 pub fn dialog(ctx: &egui::Context, room: &str, busy: bool) -> Answer {
     let Some(thing) = incoming::pending() else { return Answer::Wait };
     let mut tap = None;
-    egui::Window::new(msg!("incoming-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+    // a profile is only saved, so a measurement does not stop it and there is no other room to choose
+    let profile = matches!(thing, Thing::Profile { .. });
+    let (title, busy) = if profile { (msg!("incoming-profile-title"), false) } else { (msg!("incoming-title"), busy) };
+    egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         if busy {
             ui.label(RichText::new(msg!("window-measuring-link")).color(ACCENT));
         } else {
-            ui.label(mono(msg!("incoming-question", what = thing.label(), room = room)).color(PAPER));
+            let question = if profile { msg!("incoming-profile-question", name = thing.label(), room = room) } else { msg!("incoming-question", what = thing.label(), room = room) };
+            ui.label(mono(question).color(PAPER));
         }
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
-            if !busy && toggle(ui, &msg!("incoming-play"), false).clicked() {
+            if !busy && toggle(ui, &if profile { msg!("incoming-profile-save") } else { msg!("incoming-play") }, false).clicked() {
                 tap = Some(Tap::Play);
             }
-            if toggle(ui, &msg!("incoming-other-room"), false).clicked() {
+            if !profile && toggle(ui, &msg!("incoming-other-room"), false).clicked() {
                 tap = Some(Tap::OtherRoom);
             }
             if toggle(ui, &msg!("window-cancel"), false).clicked() {
