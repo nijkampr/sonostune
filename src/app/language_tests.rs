@@ -14,6 +14,7 @@ fn marked(text: &str) -> bool {
 fn the_version_check_says_everything_in_the_language() {
     use crate::app::fakes::FakeReleases;
     use crate::app::version::{check, current_text};
+    use crate::i18n::msg;
     in_language("xx", || {
         for (tag, mine) in [("v0.5.0", "0.4.0"), ("v0.4.0", "0.4.0"), ("v0.4.0", "0.5.0")] {
             let f = check(&FakeReleases::answering(tag, "- A change"), mine).unwrap();
@@ -24,6 +25,7 @@ fn the_version_check_says_everything_in_the_language() {
         }
         assert!(marked(&check(&FakeReleases::answering("nightly", ""), "0.4.0").unwrap_err().to_string()));
         assert!(current_text("0.4.0").lines().all(marked));
+        assert!(marked(&msg!("window-version-failed")) && marked(&msg!("version-github-wait")) && marked(&msg!("version-timeout")) && marked(&msg!("version-no-release", url = "x")));
     });
 }
 

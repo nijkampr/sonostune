@@ -4400,3 +4400,11 @@ window-check-version-tip = xx: Asks GitHub once, only when you press it. Nothing
 window-version-asking = xx: Asking GitHub, one moment.
 # Opens the web page where the newest version is downloaded.
 window-version-open = xx: open the download page
+# Said in the window when the question could not be finished, so the button works again.
+window-version-failed = xx: Something went wrong while asking GitHub. Press the button to try again.
+# Said when GitHub has no release to show (answer 404). { $url } is the page to look at.
+version-no-release = xx: GitHub says there is no release to show yet. Try again later, or open { $url } to look yourself.
+# Said when GitHub asks to be asked less often (answer 403 or 429).
+version-github-wait = xx: GitHub asks to wait a while before asking again. Try again in about an hour.
+# Said when GitHub did not answer in time.
+version-timeout = xx: GitHub did not answer in time. Check that this computer is online, then try again.

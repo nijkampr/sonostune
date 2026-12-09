@@ -43,14 +43,28 @@ impl VersionCheck {
             *state = State::Asking;
         }
         let (state, ctx) = (self.state.clone(), ctx.clone());
-        Some(thread::spawn(move || {
-            let answer = version::check(&*releases, env!("CARGO_PKG_VERSION"));
-            *state.lock().unwrap_or_else(|p| p.into_inner()) = match answer {
-                Ok(found) => State::Found(found),
-                Err(e) => State::Failed(e.to_string()),
-            };
-            ctx.request_repaint();
-        }))
+        let work = {
+            let (state, ctx) = (state.clone(), ctx.clone());
+            move || {
+                // a worker that panics must not leave the window waiting for ever
+                let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| version::check(&*releases, env!("CARGO_PKG_VERSION"))));
+                *state.lock().unwrap_or_else(|p| p.into_inner()) = match answer {
+                    Ok(Ok(found)) => State::Found(found),
+                    Ok(Err(e)) => State::Failed(e.to_string()),
+                    Err(_) => State::Failed(msg!("window-version-failed")),
+                };
+                ctx.request_repaint();
+            }
+        };
+        match thread::Builder::new().name("version-check".into()).spawn(work) {
+            Ok(handle) => Some(handle),
+            Err(_) => {
+                // no thread to ask on: say so, and the button works again
+                *state.lock().unwrap_or_else(|p| p.into_inner()) = State::Failed(msg!("window-version-failed"));
+                ctx.request_repaint();
+                None
+            }
+        }
     }
 
     /// The button and the answer under it.
@@ -129,6 +143,23 @@ mod tests {
         let v = VersionCheck::new();
         v.ask(Arc::new(FakeReleases::failing("Check that this computer is online, then try again.")), &egui::Context::default()).unwrap().join().unwrap();
         assert_eq!(result(&v), "failed Check that this computer is online, then try again.");
+    }
+
+    struct Panics;
+    impl Releases for Panics {
+        fn latest(&self) -> crate::R<crate::app::ports::Release> {
+            panic!("made-up failure of the worker")
+        }
+    }
+
+    #[test]
+    fn a_worker_that_panics_leaves_asking_with_a_message_and_the_button_works_again() {
+        let v = VersionCheck::new();
+        v.ask(Arc::new(Panics), &egui::Context::default()).unwrap().join().unwrap();
+        assert!(result(&v).starts_with("failed ") && result(&v).contains("try again"), "{}", result(&v));
+        let r = Arc::new(FakeReleases::answering("v9.0.0", ""));
+        v.ask(r.clone(), &egui::Context::default()).unwrap().join().unwrap();
+        assert_eq!(result(&v), "found 9.0.0 true");
     }
 
     #[test]

@@ -27,6 +27,15 @@ fn read(body: &[u8]) -> R<Release> {
     Ok(Release { tag: tag.to_string(), notes: notes.to_string() })
 }
 
+/// What to say for an answer that is not 200: no release yet (404), asked too often (403, 429), or anything else.
+fn said_for(status: u16) -> String {
+    match status {
+        404 => msg!("version-no-release", url = RELEASES_PAGE),
+        403 | 429 => msg!("version-github-wait"),
+        _ => msg!("version-github-busy", code = status.to_string()),
+    }
+}
+
 impl Releases for GithubReleases {
     fn latest(&self) -> R<Release> {
         crate::adapters::demo::refuse()?;
@@ -39,10 +48,10 @@ impl Releases for GithubReleases {
             .get(ADDRESS)
             .header("Accept", "application/vnd.github+json")
             .call()
-            .map_err(|_| Box::<dyn std::error::Error + Send + Sync>::from(msg!("version-offline")))?;
+            .map_err(|e| Box::<dyn std::error::Error + Send + Sync>::from(if matches!(e, ureq::Error::Timeout(_)) { msg!("version-timeout") } else { msg!("version-offline") }))?;
         let status = answer.status().as_u16();
         if status != 200 {
-            return Err(msg!("version-github-busy", code = status.to_string()).into());
+            return Err(said_for(status).into());
         }
         let body = answer.body_mut().with_config().limit(MOST).read_to_vec().map_err(|_| Box::<dyn std::error::Error + Send + Sync>::from(msg!("version-github-odd", url = RELEASES_PAGE)))?;
         read(&body)
@@ -57,6 +66,18 @@ mod tests {
     fn the_tag_and_the_notes_are_all_that_is_kept() {
         let r = read(br#"{"tag_name":"v0.5.0","body":"New\n- x","html_url":"https://evil.example/","author":{"login":"x"},"assets":[]}"#).unwrap();
         assert_eq!(r, Release { tag: "v0.5.0".into(), notes: "New\n- x".into() });
+    }
+
+    #[test]
+    fn each_kind_of_refusal_has_its_own_words() {
+        assert!(said_for(404).contains("no release") && said_for(404).contains(RELEASES_PAGE));
+        for s in [403, 429] {
+            assert!(said_for(s).contains("wait a while"), "{}", said_for(s));
+        }
+        assert!(said_for(503).contains("503"));
+        for s in [404, 403, 429, 503] {
+            assert!(said_for(s).contains("try again") || said_for(s).contains("Try again") || said_for(s).contains("Open"), "{}", said_for(s));
+        }
     }
 
     #[test]

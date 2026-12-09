@@ -47,9 +47,15 @@ pub fn parse(text: &str) -> Option<[u64; 3]> {
 }
 
 /// The version we run against the newest published one. None when either can't be read.
+/// A pre-release has a name after a hyphen ("0.4.0-rc1"). It sorts before the release of the same numbers.
+fn is_pre(text: &str) -> bool {
+    text.trim().split('+').next().is_some_and(|t| t.contains('-'))
+}
+
 pub fn compare(current: &str, latest: &str) -> Option<Standing> {
+    let (pre_now, pre_latest) = (is_pre(current), is_pre(latest));
     let (current, latest) = (parse(current)?, parse(latest)?);
-    Some(match latest.cmp(&current) {
+    Some(match latest.cmp(&current).then_with(|| pre_now.cmp(&pre_latest)) {
         std::cmp::Ordering::Greater => Standing::Newer,
         std::cmp::Ordering::Equal => Standing::Same,
         std::cmp::Ordering::Less => Standing::Ahead,
@@ -79,9 +85,14 @@ pub fn tidy_notes(body: &str) -> String {
         out.pop();
     }
     let cut = out.len() > MOST_LINES || out.iter().map(|l| l.chars().count() + 1).sum::<usize>() > MOST_CHARS;
-    let mut text = String::new();
+    let (mut text, mut in_line) = (String::new(), false);
     for line in out.iter().take(MOST_LINES) {
         if text.chars().count() + line.chars().count() + 1 > MOST_CHARS {
+            // a first line that is too long on its own is cut in the line, not dropped
+            if text.is_empty() {
+                text = line.chars().take(MOST_CHARS).collect();
+                in_line = true;
+            }
             break;
         }
         if !text.is_empty() {
@@ -90,7 +101,7 @@ pub fn tidy_notes(body: &str) -> String {
         text.push_str(line);
     }
     if cut {
-        text.push_str("\n...");
+        text.push_str(if in_line { "..." } else { "\n..." });
     }
     text
 }
@@ -125,7 +136,12 @@ mod tests {
         assert_eq!(compare("0.4.0", "v0.4.0"), Some(Standing::Same));
         assert_eq!(compare("0.4", "0.4.0"), Some(Standing::Same));
         assert_eq!(compare("0.4.1", "0.4.2"), Some(Standing::Newer));
-        assert_eq!(compare("0.4.0", "0.4.0-rc1"), Some(Standing::Same));
+        // a pre-release sorts before its release
+        assert_eq!(compare("0.4.0-rc1", "0.4.0"), Some(Standing::Newer));
+        assert_eq!(compare("0.4.0", "0.4.0-rc1"), Some(Standing::Ahead));
+        assert_eq!(compare("0.4.0-rc1", "0.4.0-rc2"), Some(Standing::Same));
+        assert_eq!(compare("0.4.0-rc1", "0.3.9"), Some(Standing::Ahead));
+        assert_eq!(compare("0.4.0+build5", "0.4.0"), Some(Standing::Same));
     }
 
     #[test]
@@ -157,5 +173,9 @@ mod tests {
         assert!(t.ends_with("\n..."), "cut");
         assert!(t.chars().count() <= MOST_CHARS + 4);
         assert_eq!(tidy_notes("short"), "short");
+        let huge = "y".repeat(5000);
+        let t = tidy_notes(&format!("{huge}\nnext"));
+        assert_eq!(t, format!("{}...", "y".repeat(MOST_CHARS)));
+        assert_eq!(tidy_notes(&huge), format!("{}...", "y".repeat(MOST_CHARS)));
     }
 }
