@@ -15,6 +15,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **The volume buttons line up on a phone.** The plus button sat a few pixels lower than the minus button on a narrow screen. Both are now the same size and on the same line. On the desktop the row also uses its width better: the slider is longer, because the row now counts the real size of the buttons.
 - **Spotify shows its album art in the window, and says it is Spotify.** When you played from the Spotify app, the art was a plain square and the source read "an internet stream". The window now asks the speaker for its own copy of the art, and the source reads Spotify. Not tried on a real speaker yet. If the square is still there, open an issue on GitHub. `now` and `now --json` show the art address without its query, so your account number never shows. The `art` field in `--json` is for display only: with no query, a script can't fetch the picture from it.
 
+### Behind the scenes
+
+- **The test speaker can be in more states.** It now plays Spotify from the Spotify app and through Sonos, AirPlay, a radio station with and without a track title, music while the TV input is idle, and the TV on. It can refuse to load a source again or to seek in it, hand out album art, and send its notices twice, late, or all at once when the subscription starts. Each state has a test that follows it from the speaker's answer to what the window shows and to what is put back after an announcement. The demo has the same states, for tests and screenshots.
+
 ## 0.4.0 (2026-12-08)
 
 This is a big one: fades, announcements, a volume ceiling, backups, measurement helpers, more rules and a calmer window. There is still **no phone app to install**. The Android build is a test build (see the end).
