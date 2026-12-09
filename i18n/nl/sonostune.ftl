@@ -4488,3 +4488,62 @@ window-sleep-fade-busy = Er loopt al een fade of er wacht er een. Stop die eerst
 window-sleep-fade-now = nu aan het uitfaden
 # Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
 window-soft-climb-stopped = Een zachte wekker is gestopt met stijgen door een probleem in sonostune. Sluit het venster en open het opnieuw om hem weer te starten. Tot dan gaat een zachte wekker af op zijn stille beginvolume.
+
+
+# The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
+version-newer = Er is een nieuwere versie van sonostune: { $latest }. Jij hebt { $current }.
+
+# Said when this is the newest version. { $current } is the version, like 0.4.0.
+version-same = Je hebt de nieuwste versie van sonostune, { $current }.
+
+# Said when the person runs a version that is newer than the newest published one, for example a test build.
+version-ahead = Je hebt versie { $current }. De nieuwste gepubliceerde versie is { $latest }, dus die van jou is een nieuwere testversie en er valt niets bij te werken.
+
+# The title above what is new in a version. { $latest } is the version, like 0.5.0.
+version-notes-title = Wat is er nieuw in { $latest }:
+
+# Where to download. { $url } is a web address, kept as it is.
+version-page = Je kunt hem downloaden via { $url }.
+
+# Said with the download page: the program only shows the page and changes nothing on this computer.
+version-do-it-yourself = sonostune downloadt en installeert zelf niets. Open de pagina, download het bestand voor je computer en zet het op de plek van het oude.
+
+# Said when the published version could not be read as a version number. { $tag } is what GitHub sent, { $url } is the page to look at.
+version-unreadable = GitHub stuurde de versie "{ $tag }", die sonostune niet kan vergelijken met die van jou. Open { $url } om zelf de nieuwste versie te zien.
+
+# Said when GitHub could not be reached.
+version-offline = sonostune kon GitHub niet bereiken om naar een nieuwe versie te zoeken. Controleer of deze computer online is en probeer het opnieuw.
+
+# Said when GitHub answered with an error. { $code } is the number it sent, like 503.
+version-github-busy = GitHub antwoordt nu niet (het zei { $code }). Wacht een paar minuten en probeer het dan opnieuw.
+
+# Said when GitHub's answer was not what the program expected. { $url } is the page to look at.
+version-github-odd = Het antwoord van GitHub was niet wat sonostune verwachtte. Probeer het later opnieuw, of open { $url } om zelf te kijken.
+
+# Said by "sonostune version". { $version } is the version, like 0.4.0.
+version-line = sonostune { $version }
+
+# A hint under the version. { $command } is the command to type, kept as it is.
+version-check-hint = Wil je weten of er een nieuwere versie is? Voer { $command } uit.
+
+# The window's footer: the button that asks GitHub for the newest version, and its hover text.
+window-check-version = zoek een nieuwe versie
+
+window-check-version-tip = Vraagt GitHub één keer, alleen als je erop drukt. Er wordt niets gedownload of geïnstalleerd.
+
+window-version-asking = GitHub wordt gevraagd, een ogenblik.
+
+# Opens the web page where the newest version is downloaded.
+window-version-open = open de downloadpagina
+
+# Said in the window when the question could not be finished, so the button works again.
+window-version-failed = Er ging iets mis bij het vragen aan GitHub. Druk nog een keer op de knop om het opnieuw te proberen.
+
+# Said when GitHub has no release to show (answer 404). { $url } is the page to look at.
+version-no-release = GitHub zegt dat er nog geen release is om te tonen. Probeer het later opnieuw, of open { $url } om zelf te kijken.
+
+# Said when GitHub asks to be asked less often (answer 403 or 429).
+version-github-wait = GitHub vraagt om even te wachten voordat je opnieuw vraagt. Probeer het over ongeveer een uur opnieuw.
+
+# Said when GitHub did not answer in time.
+version-timeout = GitHub antwoordde niet op tijd. Controleer of deze computer online is en probeer het opnieuw.

@@ -23,6 +23,7 @@ mod room;
 mod shown;
 mod strip;
 mod theme;
+mod version;
 
 /// What the window decides to draw for what a speaker says: the box at the top, its word, and the TV's card. Made public so a
 /// test can walk from a fake speaker's answer to what the window shows without drawing it; the window uses the same functions.

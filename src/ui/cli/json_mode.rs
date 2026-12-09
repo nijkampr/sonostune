@@ -280,6 +280,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             json_announced(room, all, volume, Heard::Words(words), anyway)?
         }
         Cmd::More(MoreCmd::Announce { file, all, volume, anyway }) => json_announced(room, all, volume, Heard::File(file), anyway)?,
+        Cmd::More(MoreCmd::Version { check: false }) => json::version(env!("CARGO_PKG_VERSION"), None),
+        Cmd::More(MoreCmd::Version { check: true }) => json::version(env!("CARGO_PKG_VERSION"), Some(&crate::app::version::check(&crate::adapters::releases::GithubReleases, env!("CARGO_PKG_VERSION"))?)),
         Cmd::More(MoreCmd::Favourites) => json::favourites(&favourites::favourites(&speaker(room)?)?),
         Cmd::More(MoreCmd::Playlists) => json::playlists(&favourites::playlists(&speaker(room)?)?),
 
