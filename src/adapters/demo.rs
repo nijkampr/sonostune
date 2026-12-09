@@ -214,9 +214,11 @@ pub enum Scene {
     RadioWithTrack,
     /// A radio station that gives its name and nothing more.
     RadioAlone,
-    /// Music from the queue while the TV input has nothing coming in.
+    /// Music from the demo's own queue while the TV input has nothing coming in. It has no words of its own: the queue
+    /// answers, and `showing` only sets the format the TV input reports.
     MusicWhileTvIdle,
-    /// The TV is the source and sends Dolby Digital 5.1.
+    /// The demo's own TV input is the source and sends Dolby Digital 5.1. Like `MusicWhileTvIdle`, it has no words of its own:
+    /// `showing` loads the TV and sets the format.
     TvOn,
 }
 
@@ -231,7 +233,7 @@ impl Scene {
         }
     }
 
-    /// What the speaker would say plays, or None where the demo's own queue and TV answer.
+    /// What the speaker would say plays, or None for the two scenes that are the demo's own queue and TV (see `Scene`).
     fn now(self, room: &str, play: Play) -> Option<NowPlaying> {
         let (title, artist, album, source, length) = match self {
             Scene::SpotifyApp => ("Night Bus", "The Lantern Club", "Night Shift", Source::Spotify, Some(Duration::from_secs(201))),

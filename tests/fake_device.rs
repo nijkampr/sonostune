@@ -198,13 +198,15 @@ impl Fake {
     fn set(&self, k: &str, v: &str) {
         self.store.lock().unwrap().insert(k.into(), v.into());
     }
-    /// A source that refuses to be loaded again: every address that starts with `prefix` is turned away (UPnP 701).
+    /// A source that refuses to be loaded again: every address that starts with `prefix` is turned away with UPnP 701.
+    /// Assumed, not seen on a speaker: which error a real speaker gives, and which sources it turns away, is on the real-speaker list.
     fn refuse_to_load(&self, prefix: &str) {
         let mut s = self.store.lock().unwrap();
         let all = format!("{}{prefix}\n", s.get("refuse:load").cloned().unwrap_or_default());
         s.insert("refuse:load".into(), all);
     }
-    /// A source that is playing but refuses to move to another place in it (UPnP 701 to a seek).
+    /// A source that is playing but refuses to move to another place in it: UPnP 701 to a seek.
+    /// Assumed, not seen on a speaker: the code, and which sources do this.
     fn refuse_seek(&self) {
         self.set("refuse:Seek", "1");
     }
@@ -575,7 +577,8 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "SetAVTransportURI" => {
             s.insert("last:SetAVTransportURI".into(), body.to_string());
             let uri = unescape(&arg("CurrentURI")?);
-            // a source that refuses to be loaded again: any address that starts as one of these (see `Fake::refuse_to_load`)
+            // a source that refuses to be loaded again: any address that starts as one of these (see `Fake::refuse_to_load`);
+            // 701 is assumed, not seen on a speaker
             if s.get("refuse:load").is_some_and(|w| w.lines().any(|p| uri.starts_with(p))) {
                 return Err(701);
             }
@@ -642,7 +645,7 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "Play" => put(s, "TransportState", "PLAYING".into()),
         // the real speaker refuses these when the source has no such button (UPnP 701)
         "Pause" | "Next" | "Previous" | "Seek" if s.get("TrackURI").is_some_and(|u| u.starts_with("x-sonos-htastream:")) => return Err(701),
-        // a source that has a place in it but refuses to be moved in it
+        // a source that has a place in it but refuses to be moved in it; 701 is assumed, not seen on a speaker
         "Seek" if s.contains_key("refuse:Seek") && arg("Unit").is_ok_and(|u| u == "REL_TIME") => return Err(701),
         "Pause" => put(s, "TransportState", "PAUSED_PLAYBACK".into()),
         "Next" | "Previous" => put(s, "Pressed", action.to_lowercase()),
@@ -4542,20 +4545,20 @@ fn blind_runs_from_the_command_line_and_puts_the_setting_back_or_keeps_the_winne
 // ---- The states a speaker can be in (#200) ----
 //
 // Every state is written by hand from the names of the fields (SoCo and the community's Sonos API notes), never copied from a
-// real notice, and holds nothing of an account: where an address has an account number it says \`sn=0\`. A test that needs the
-// speaker in one of these states calls its function in \`states\`; \`#198\` and later work put theirs there too.
+// real notice, and holds nothing of an account: where an address has an account number it says `sn=0`. A test that needs the
+// speaker in one of these states calls its function in `states`; `#198` and later work put theirs there too.
 // What each one sets is in its doc comment. None of these shapes has been checked on a speaker yet (the real-speaker list does).
 
 mod states {
     use super::*;
 
     /// Spotify started through Sonos (a track of the speaker's own queue): the queue is loaded, the track's address starts
-    /// \`x-sonos-spotify:\`, the art is a path on the speaker. 1:23 into 4:56. (The same as \`spotify_playing\`.)
+    /// `x-sonos-spotify:`, the art is a path on the speaker. 1:23 into 4:56. (The same as `spotify_playing`.)
     pub fn spotify_through_sonos(f: &Fake) {
         spotify_playing(f);
     }
 
-    /// Spotify started from the Spotify app: no queue, a \`x-sonos-vli:\` address that names the service after a comma, and art
+    /// Spotify started from the Spotify app: no queue, a `x-sonos-vli:` address that names the service after a comma, and art
     /// that lives on the internet (https), which the window never fetches. 0:42 into 3:10.
     pub fn spotify_from_the_app(f: &Fake) {
         let uri = "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c";
@@ -4568,7 +4571,7 @@ mod states {
         f.set("TrackDuration", "0:03:10");
     }
 
-    /// AirPlay: a \`x-sonos-vli:\` address that names \`airplay\` after the comma, the track's words and its art from the speaker,
+    /// AirPlay: a `x-sonos-vli:` address that names `airplay` after the comma, the track's words and its art from the speaker,
     /// and no length or place (the sending phone keeps those).
     pub fn airplay(f: &Fake) {
         let uri = "x-sonos-vli:RINCON_FAKE01400:2,airplay:5d1e8c";
@@ -4581,8 +4584,8 @@ mod states {
         f.set("TrackDuration", "0:00:00");
     }
 
-    /// A radio station. The station's name is kept with what was loaded (\`MediaMeta\`), the track's own words with the track.
-    /// With a track title the stream says what plays ("Artist - Title", \`r:streamContent\`); without one it says nothing, as
+    /// A radio station. The station's name is kept with what was loaded (`MediaMeta`), the track's own words with the track.
+    /// With a track title the stream says what plays ("Artist - Title", `r:streamContent`); without one it says nothing, as
     /// between songs or on a talk station. The logo is on the internet.
     pub fn radio(f: &Fake, track_title: Option<&str>) {
         let uri = "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=0";
@@ -4597,13 +4600,13 @@ mod states {
         f.set("TrackDuration", "NOT_IMPLEMENTED");
     }
 
-    /// A soundbar that plays music (a track in its queue) while its TV input has nothing coming in (\`HTAudioIn\` 22, "no audio").
+    /// A soundbar that plays music (a track in its queue) while its TV input has nothing coming in (`HTAudioIn` 22, "no audio").
     pub fn music_while_the_tv_is_idle(f: &Fake) {
         spotify_playing(f);
         f.set("HTAudioIn", "22");
     }
 
-    /// The TV is the source and sends Dolby Digital 5.1 (\`HTAudioIn\` 18): the TV input's address, no track.
+    /// The TV is the source and sends Dolby Digital 5.1 (`HTAudioIn` 18): the TV input's address, no track.
     pub fn tv_on(f: &Fake) {
         f.set("MediaURI", "x-sonos-htastream:RINCON_FAKE01400:spdif");
         f.set("TrackURI", "x-sonos-htastream:RINCON_FAKE01400:spdif");
@@ -4616,24 +4619,72 @@ mod states {
     }
 }
 
-/// An announcement that was played in the room: our own address is what is loaded now, and the music is not.
+/// An announcement that was played in the room: our own address is what is loaded while it plays, and the music is not.
 const ANNOUNCEMENT: &str = "http://127.0.0.1:5000/say-1.wav";
 
-/// What an announcement does to a room and what the put-back does after: the source as the speaker holds it (the address and
-/// its description) before, the announcement loaded, then \`put_source_back\` the way \`say\` and \`announce\` call it.
-/// Returns the put-back's answer.
-fn announce_and_put_back(f: &Fake) -> sonostune::R<()> {
-    use sonostune::app::announce::put_source_back;
-    use sonostune::app::ports::QueueSpeaker;
-    let sp = f.speaker();
-    let now = playback::now(&sp, None).unwrap();
-    let before = sp.media().unwrap();
-    let on_queue = before.uri.to_ascii_lowercase().starts_with("x-rincon-queue:");
-    let track = if on_queue { sp.current_track().ok().flatten() } else { None };
-    let position = now.position.filter(|_| track.is_some() || now.duration.is_some());
-    sp.set_media(&sonostune::domain::Media { uri: ANNOUNCEMENT.into(), meta: String::new() }).unwrap();
-    assert_eq!(f.get("MediaURI"), ANNOUNCEMENT, "the announcement is what is loaded");
-    put_source_back(&sp, &before, track, position, now.state == Play::Playing)
+/// A file server that serves nothing: the fake speaker never fetches, so the file is "fetched" at once. Only the address matters.
+struct StubHost;
+struct StubServed;
+
+impl sonostune::app::ports::Served for StubServed {
+    fn url(&self) -> &str {
+        ANNOUNCEMENT
+    }
+    fn first_fetch_ms(&self) -> u64 {
+        5
+    }
+}
+
+impl sonostune::app::ports::MediaHost for StubHost {
+    fn serve_list(&self, _: &[PathBuf], _: &str) -> sonostune::R<Box<dyn sonostune::app::ports::ServedList>> {
+        Err("not used".into())
+    }
+    fn serve_file(&self, _: &std::path::Path, _: &str) -> sonostune::R<Box<dyn sonostune::app::ports::Served>> {
+        Ok(Box::new(StubServed))
+    }
+    fn serve_bytes(&self, _: &str, _: Vec<u8>, _: &str) -> sonostune::R<Box<dyn sonostune::app::ports::Served>> {
+        Err("not used".into())
+    }
+    fn url_prefix(&self, _: &str) -> Option<String> {
+        Some("http://127.0.0.1:5000/".into())
+    }
+}
+
+/// Run `announce::announce` itself against the fake, as `say` and `announce` do: the file is "served" by a stub host, and
+/// the announcement ends the way a real one does, with the speaker going to STOPPED a moment after it started playing.
+/// What the stub does not do: serve a real file, or have the speaker fetch it (so `first_fetch_ms` is made up).
+fn announce_and_put_back(f: &Fake) -> sonostune::app::announce::Report {
+    use sonostune::app::announce::{announce, Options};
+    use sonostune::app::ports::{QueueSpeaker, Store};
+    // one folder per run: the tests run side by side
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let (sp, st) = (f.speaker(), store(&format!("announce-{}", RUNS.fetch_add(1, Ordering::SeqCst))));
+    std::fs::create_dir_all(&st.1).unwrap();
+    let file = st.1.join("say-1.wav");
+    std::fs::write(&file, b"RIFF").unwrap();
+    let stop = AtomicBool::new(false);
+    let mut o = Options::new(None, &stop);
+    o.poll = Duration::from_millis(20);
+    let state = f.store.clone();
+    let ender = thread::spawn(move || {
+        for _ in 0..500 {
+            thread::sleep(Duration::from_millis(10));
+            let mut s = state.lock().unwrap();
+            if s.get("MediaURI").is_some_and(|u| u == ANNOUNCEMENT) && s.get("TransportState").is_some_and(|t| t == "PLAYING") {
+                s.insert("TransportState".into(), "STOPPED".into());
+                return;
+            }
+        }
+    });
+    let report = announce(&[&sp as &dyn QueueSpeaker], &StubHost, &st.0 as &dyn Store, &file, &o);
+    ender.join().unwrap();
+    report
+}
+
+/// The announcement played in Fake Room and everything is back: nothing failed, nothing is left to do by hand.
+fn assert_clean(r: &sonostune::app::announce::Report) {
+    assert!(!r.any_failed(), "{r:?}");
+    assert_eq!(r.heard, ["Fake Room"], "{r:?}");
 }
 
 /// What the window shows for what the speaker says: the strip's lines and buttons, the TV card, and the box at the top.
@@ -4705,7 +4756,7 @@ fn spotify_through_sonos_goes_from_the_answer_to_the_screen_and_back_after_an_an
         assert_eq!(s.tv_card, None);
     }
     // the queue is loaded again, the place in the track found again, and it plays
-    announce_and_put_back(&f).unwrap();
+    assert_clean(&announce_and_put_back(&f));
     assert_eq!(f.get("MediaURI"), "x-rincon-queue:RINCON_FAKE01400#0");
     assert_eq!((f.get("TransportState"), f.get("Pressed")), ("PLAYING".to_string(), "seek 0:01:23".to_string()));
 }
@@ -4744,7 +4795,7 @@ fn spotify_from_the_app_goes_from_the_answer_to_the_screen_with_its_picture_from
 fn spotify_from_the_app_is_put_back_by_its_address_and_where_it_was() {
     let f = Fake::start();
     states::spotify_from_the_app(&f);
-    announce_and_put_back(&f).unwrap();
+    assert_clean(&announce_and_put_back(&f));
     assert_eq!(f.get("MediaURI"), "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
     assert_eq!((f.get("TransportState"), f.get("Pressed")), ("PLAYING".to_string(), "seek 0:00:42".to_string()));
 }
@@ -4772,7 +4823,7 @@ fn airplay_goes_from_the_answer_to_the_screen() {
         assert_eq!(s.tv_card, None);
     }
     // loaded again by the same address; what plays on is up to the phone
-    announce_and_put_back(&f).unwrap();
+    assert_clean(&announce_and_put_back(&f));
     assert_eq!(f.get("MediaURI"), "x-sonos-vli:RINCON_FAKE01400:2,airplay:5d1e8c");
     assert_eq!(f.get("TransportState"), "PLAYING");
 }
@@ -4797,7 +4848,7 @@ fn a_radio_station_with_a_track_title_shows_the_track_and_the_station() {
         assert!(s.buttons.play_pause && !s.buttons.next && !s.buttons.previous && !s.buttons.seek);
     }
     // the station is loaded again with its name
-    announce_and_put_back(&f).unwrap();
+    assert_clean(&announce_and_put_back(&f));
     assert_eq!(f.get("MediaURI"), "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=0");
     assert_eq!(f.get("MediaMeta"), "<DIDL-Lite><item><dc:title>Radio Two</dc:title></item></DIDL-Lite>");
     assert_eq!(f.get("TransportState"), "PLAYING");
@@ -4872,7 +4923,7 @@ fn a_soundbar_with_the_tv_on_shows_the_tv_card_and_why_when_it_is_not_atmos() {
         assert_eq!(s.box_line, "Dolby 5.1");
     }
     // the TV comes back after an announcement, and nothing is sought in it
-    announce_and_put_back(&f).unwrap();
+    assert_clean(&announce_and_put_back(&f));
     assert_eq!(f.get("MediaURI"), "x-sonos-htastream:RINCON_FAKE01400:spdif");
     assert_eq!(f.get("Pressed"), "");
 }
@@ -4889,6 +4940,13 @@ fn a_source_that_refuses_to_be_loaded_again_is_not_put_back_and_the_announcement
     let before = sonostune::domain::Media { uri: "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c".into(), meta: String::new() };
     let e = sonostune::app::announce::put_source_back(&sp, &before, None, Some(Duration::from_secs(42)), true).unwrap_err().to_string();
     assert!(!e.is_empty());
+    // and `announce` itself says that the room is not back, and does not claim it is
+    f.set("MediaURI", "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+    f.set("TransportState", "PLAYING");
+    let r = announce_and_put_back(&f);
+    assert!(r.any_failed() && !r.problems.is_empty(), "{r:?}");
+    assert_eq!(f.get("MediaURI"), ANNOUNCEMENT, "nothing else was loaded");
+    assert_ne!(f.get("TransportState"), "PLAYING");
     assert_eq!(f.get("MediaURI"), ANNOUNCEMENT, "nothing else was loaded");
     assert_ne!(f.get("TransportState"), "PLAYING", "and nothing was played in the room's name");
     // a queue and the TV are still taken
@@ -4904,7 +4962,7 @@ fn a_source_that_refuses_to_seek_is_still_put_back_and_played() {
     states::spotify_from_the_app(&f);
     f.refuse_seek();
     // the place in it is not worth failing the rest for
-    announce_and_put_back(&f).unwrap();
+    assert_clean(&announce_and_put_back(&f));
     assert_eq!(f.get("MediaURI"), "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
     assert_eq!(f.get("TransportState"), "PLAYING");
     assert_eq!(f.get("Pressed"), "", "the seek was turned away");
@@ -4931,18 +4989,31 @@ fn avt_notice(state: &str, track: &str) -> String {
 }
 
 #[test]
-fn notices_that_arrive_twice_wake_the_window_once_and_the_window_reads_the_speaker() {
+fn notices_with_the_same_number_wake_the_window_once_and_a_new_number_wakes_it_again() {
     let f = Fake::start();
     states::spotify_from_the_app(&f);
     let mut w = Watcher::start(Arc::new(UpnpEvents::new(&f.addr)), StillClock::default());
     let secs = Duration::from_secs;
-    // the same notice twice, with the same number: the speaker repeats itself
+    // the speaker repeats itself: the same notice, with the same number, twice before the window looks
     let body = avt_notice("PLAYING", "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
     assert_eq!(f.notify_service("AVTransport", 3, &body), "HTTP/1.1 200 OK");
     assert_eq!(f.notify_service("AVTransport", 3, &body), "HTTP/1.1 200 OK");
     assert!(w.wait(secs(2)));
-    assert!(!w.wait(Duration::ZERO), "two notices, one wake-up");
-    assert_eq!(playback::now(&f.speaker(), None).unwrap().title, "Song From The App");
+    assert!(!w.wait(Duration::ZERO), "two notices that came before the window looked are one wake-up");
+    assert_eq!(w.take_note(), None);
+    assert!(w.slow(), "notices are coming in, so the reads slow down");
+    // the speaker moves on and says so with the next number: the window wakes again and shows it
+    states::radio(&f, Some("Miles - So What"));
+    f.notify_service("AVTransport", 4, &avt_notice("PLAYING", "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=0"));
+    assert!(w.wait(secs(2)), "a new number is a new notice");
+    assert_eq!(playback::now(&f.speaker(), None).unwrap().title, "Radio Two");
+    #[cfg(feature = "gui")]
+    assert_eq!(screen(&f).headline, "Radio Two");
+    // The product does not read the number: a repeat that comes after the window looked wakes it once more, which costs one
+    // read of the speaker and shows the same thing.
+    f.notify_service("AVTransport", 4, &avt_notice("PLAYING", "x-sonosapi-stream:s6534?sid=254&flags=8224&sn=0"));
+    assert!(w.wait(secs(2)));
+    assert_eq!(playback::now(&f.speaker(), None).unwrap().title, "Radio Two");
     w.finish();
 }
 
@@ -4955,8 +5026,15 @@ fn a_notice_that_arrives_late_does_not_make_the_window_show_old_news() {
     states::radio(&f, Some("Miles - So What"));
     f.notify_service("AVTransport", 0, &avt_notice("PLAYING", "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c"));
     assert!(w.wait(Duration::from_secs(2)));
+    assert_eq!(w.take_note(), None);
     let n = playback::now(&f.speaker(), None).unwrap();
     assert_eq!((n.source, n.title.as_str()), (Source::Radio, "Radio Two"), "what is shown is what the speaker says now, not what the notice says");
+    #[cfg(feature = "gui")]
+    {
+        let s = screen(&f);
+        assert!(s.strip && !s.box_drawn, "{s:?}");
+        assert_eq!((s.headline.as_str(), s.byline.as_str(), s.source_word.as_str()), ("Radio Two", "Miles - So What", "radio"));
+    }
     w.finish();
 }
 
@@ -4974,6 +5052,17 @@ fn notices_that_all_arrive_when_the_subscription_starts_are_one_wake_up_and_the_
     assert!(!w.wait(Duration::ZERO), "one wake-up for the burst");
     assert!(w.slow(), "and notices are coming in, so the reads slow down");
     assert_eq!(playback::now(&f.speaker(), None).unwrap().title, "Song From A Phone");
+    #[cfg(feature = "gui")]
+    {
+        let s = screen(&f);
+        assert!(s.strip && !s.box_drawn, "{s:?}");
+        assert_eq!(s.headline, "Song From A Phone");
+    }
+    // the next notice has the next number, and wakes the window again
+    f.notify_service("AVTransport", 3, &avt_notice("PAUSED_PLAYBACK", "x-sonos-vli:RINCON_FAKE01400:2,airplay:5d1e8c"));
+    f.set("TransportState", "PAUSED_PLAYBACK");
+    assert!(w.wait(Duration::from_secs(2)));
+    assert_eq!(playback::now(&f.speaker(), None).unwrap().state, Play::Paused);
     assert_eq!(w.take_note(), None);
     w.finish();
 }
