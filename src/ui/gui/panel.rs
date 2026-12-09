@@ -23,6 +23,7 @@ use eframe::egui::{self, RichText};
 use crate::i18n::msg;
 
 use super::alarms::Alarms;
+use super::back;
 use super::favourites::Favourites;
 use super::history::History;
 use super::music::Music;
@@ -695,6 +696,7 @@ impl Drop for Session {
         self.stop.store(true, Ordering::SeqCst);
         // no speaker any more: the phone's volume keys are the phone's again
         keys::set_ours(false, None);
+        back::set_on_sound(false, None);
         // the window stays free: the loop puts the sound back on its own thread
         let leaving = self
             .autopilot
@@ -1219,6 +1221,11 @@ impl Session {
         // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
         // (a measurement, or the window closing); they move the speaker, and not the phone.
         keys::set_ours(self.state.is_some() && !self.closing && !self.measuring(), Some(ctx));
+        // Back on the sound screen goes to the room
+        back::set_on_sound(self.nav.screen() == phone::Screen::Sound, Some(ctx));
+        if back::take() {
+            self.nav.back();
+        }
         let presses = keys::take();
         if presses != 0 {
             self.press_keys(presses);

@@ -71,6 +71,12 @@ final class Bridge {
     static native boolean volumeKey(int direction);
 
     /**
+     * Back was pressed (#205). True when the window went one screen back (the sound screen to the room), so the activity stays open;
+     * false when there is no screen to go back to. Only sets a flag and wakes the window, so it is safe on the main thread.
+     */
+    static native boolean backPressed();
+
+    /**
      * The window is off the screen ({@code onStop}, #38): any measurement is stopped and the speaker put back. The Rust side waits
      * up to 2.5 seconds for that, so this is called on the main thread knowingly. The answer is a line of JSON (stopped, back).
      */

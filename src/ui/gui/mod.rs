@@ -6,6 +6,7 @@
 //! to check and lets you type the speaker's address.
 
 mod alarms;
+mod back;
 mod check;
 mod favourites;
 mod history;
@@ -87,6 +88,12 @@ pub(super) fn store() -> Arc<dyn crate::app::ports::Store> {
 /// for down. True when the window took it and the phone's own volume must stay as it is.
 pub fn volume_key(direction: i32) -> bool {
     keys::press(direction)
+}
+
+/// The phone's Back was pressed (the activity calls this from its own thread). True when the window took it and went one
+/// screen back; false when there is no screen to go back to, and the activity does what Back does anywhere else.
+pub fn back_key() -> bool {
+    back::press()
 }
 
 /// Set when the phone was given what a search was missing (the person allowed the home network in the settings and came back).
