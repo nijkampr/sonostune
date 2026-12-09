@@ -600,8 +600,8 @@ pub struct Session {
 
 /// Below this width the minus and plus buttons go on a row of their own, under the slider, so nothing clips on a narrow screen.
 const BUTTONS_BESIDE: f32 = 300.0;
-/// What the two buttons and the space between them take.
-const BUTTONS_WIDTH: f32 = 112.0;
+/// How wide and tall the minus and plus buttons are beside the slider, on a screen that does not ask for more.
+const STEP_BUTTON: f32 = 32.0;
 /// The least a slider shrinks to. Below this a row would be useless, and the screen is too small for it anyway.
 const SLIDER_MIN: f32 = 40.0;
 /// What the big number beside the main slider takes, with the space around it.
@@ -612,8 +612,18 @@ const ROOM_ROW_GAPS: f32 = 24.0;
 
 /// The main slider's width: what is left of the row after the number (and the buttons, when they are beside it).
 /// It shrinks as far as it must, so nothing spills over a narrow screen.
-fn main_slider_width(available: f32, buttons_beside: bool) -> f32 {
-    (available - BIG_NUMBER_WIDTH - if buttons_beside { BUTTONS_WIDTH } else { 0.0 }).max(SLIDER_MIN)
+fn main_slider_width(available: f32, buttons_beside: Option<f32>) -> f32 {
+    (available - BIG_NUMBER_WIDTH - buttons_beside.map_or(0.0, buttons_width)).max(SLIDER_MIN)
+}
+
+/// The side of the minus and plus buttons beside the slider: [STEP_BUTTON], or a fingertip on a touch screen.
+fn step_button_size(ui: &egui::Ui) -> f32 {
+    STEP_BUTTON.max(ui.spacing().interact_size.y)
+}
+
+/// What the two square buttons of this size take on a row, with the gap before the first and the gap between them.
+fn buttons_width(size: f32) -> f32 {
+    2.0 * size + 2.0 * 8.0
 }
 
 /// A room's row: the width of its name and of its slider. The name gets a third of the row, between 48 and 80.
@@ -2059,7 +2069,7 @@ impl Session {
         }
         section(ui, &msg!("window-section-volume"), None);
         let full = ui.available_width();
-        let beside = full >= BUTTONS_BESIDE;
+        let beside = (full >= BUTTONS_BESIDE).then(|| step_button_size(ui));
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = main_slider_width(full, beside);
             let r = ui.add(egui::Slider::new(&mut self.mirror.volume, 0..=100).show_value(false).trailing_fill(true));
@@ -2068,11 +2078,11 @@ impl Session {
             if r.changed() {
                 self.change_volume(Aim::Own, self.mirror.volume);
             }
-            if beside {
-                self.step_buttons(ui, 32.0);
+            if let Some(size) = beside {
+                self.step_buttons(ui, size);
             }
         });
-        if !beside {
+        if beside.is_none() {
             ui.horizontal(|ui| self.step_buttons(ui, phone::TOUCH));
         }
         self.key_limit_row(ui);
@@ -2087,8 +2097,17 @@ impl Session {
     /// Minus and plus: one step each tap, from wherever the speaker is.
     fn step_buttons(&mut self, ui: &mut egui::Ui, size: f32) {
         for (label, tip, delta) in [("-", msg!("window-volume-down"), -STEP), ("+", msg!("window-volume-up"), STEP)] {
-            let button = egui::Button::new(mono_sized(label, 16.0).color(PAPER)).fill(INK).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2);
-            let r = ui.add_sized([size, size], button).on_hover_text(&tip);
+            // exactly size by size: with no padding and no minimum of its own the button can't grow taller than its twin
+            let r = ui
+                .scope(|ui| {
+                    let spacing = ui.spacing_mut();
+                    spacing.button_padding = egui::Vec2::ZERO;
+                    spacing.interact_size = egui::vec2(size, size);
+                    let button = egui::Button::new(mono_sized(label, 16.0).color(PAPER)).fill(INK).stroke(egui::Stroke::new(1.0, LINE)).corner_radius(2).min_size(egui::vec2(size, size));
+                    ui.add_sized([size, size], button)
+                })
+                .inner
+                .on_hover_text(&tip);
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
             if r.clicked() {
                 self.step_volume(delta);
@@ -2161,7 +2180,7 @@ impl Session {
     fn group_volume(&mut self, ui: &mut egui::Ui, rooms: &[Player]) {
         section(ui, &msg!("window-section-volume-group"), None);
         let full = ui.available_width();
-        let beside = full >= BUTTONS_BESIDE;
+        let beside = (full >= BUTTONS_BESIDE).then(|| step_button_size(ui));
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = main_slider_width(full, beside);
             let before = self.group_mirror;
@@ -2175,11 +2194,11 @@ impl Session {
                 }
                 self.change_volume(Aim::Group, self.group_mirror);
             }
-            if beside {
-                self.step_buttons(ui, 32.0);
+            if let Some(size) = beside {
+                self.step_buttons(ui, size);
             }
         });
-        if !beside {
+        if beside.is_none() {
             ui.horizontal(|ui| self.step_buttons(ui, phone::TOUCH));
         }
         self.key_limit_row(ui);
@@ -3480,7 +3499,7 @@ mod tests {
         for width in [180.0_f32, 230.0, 290.0] {
             // buttons are under the slider below 300, so the main row holds the slider and the number
             assert!(width < BUTTONS_BESIDE);
-            let slider = main_slider_width(width, false);
+            let slider = main_slider_width(width, None);
             assert!(slider >= SLIDER_MIN && slider + BIG_NUMBER_WIDTH <= width, "main row at {width}: slider {slider}");
             let (name, slider) = room_row_widths(width);
             assert!(slider >= SLIDER_MIN, "room row at {width}: slider {slider}");
@@ -3490,7 +3509,11 @@ mod tests {
         }
         // on a wide screen the buttons sit beside the slider and the row still fits
         let wide = 400.0;
-        assert!(main_slider_width(wide, true) + BIG_NUMBER_WIDTH + BUTTONS_WIDTH <= wide);
+        for size in [STEP_BUTTON, phone::TOUCH] {
+            assert!(main_slider_width(wide, Some(size)) + BIG_NUMBER_WIDTH + buttons_width(size) <= wide, "buttons of {size}");
+        }
+        // the row is sized to the buttons it has: bigger buttons leave less for the slider, and no more than that
+        assert_eq!(main_slider_width(wide, Some(STEP_BUTTON)) - main_slider_width(wide, Some(phone::TOUCH)), 2.0 * (phone::TOUCH - STEP_BUTTON));
         assert_eq!(room_row_widths(wide).0, 80.0, "a long name is held to 80");
     }
 
