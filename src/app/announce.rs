@@ -22,6 +22,7 @@ use super::recover::{self, Recovery};
 use super::regroup;
 use super::retry::retry;
 use super::session::{self, CantPutBack};
+use crate::domain::ceiling;
 use crate::domain::note::{back_of, Announce, Job, Layout, Note, Raised};
 use crate::domain::now::clean_text;
 use crate::domain::{Media, Play, Player, Session};
@@ -239,9 +240,22 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     let before = Before { media, track, position, playing: matches!(now.state, Play::Playing | Play::Busy), members };
     let mut raised: Vec<Raised> = Vec::new();
     if let Some(v) = o.volume {
+        // a room's volume ceiling holds for an announcement too: it plays at the ceiling at most. A ceiling that can't be
+        // read must not read as "no ceiling", so nothing is played.
+        let limits = match store.load_ceilings() {
+            Ok(l) => l,
+            Err(e) => {
+                r.failed.push(msg!("announce-ceiling-unread", room = room.as_str(), why = e.to_string()));
+                return r;
+            }
+        };
         for p in &heard {
+            let set = ceiling::capped(v, ceiling::of(&limits, &p.uuid));
+            if set < v {
+                r.notes.push(msg!("announce-capped", room = clean_text(&p.room), level = set));
+            }
             match sp.room_volume(p) {
-                Ok(was) if was != v => raised.push(Raised { room: p.clone(), was, set: v }),
+                Ok(was) if was != set => raised.push(Raised { room: p.clone(), was, set }),
                 Ok(_) => {}
                 Err(_) => {
                     // without it we can't know that the announcement is not louder than asked: nothing has changed yet
@@ -809,6 +823,45 @@ mod tests {
         // without --volume nothing is read, so nothing stops it
         let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song_again(), &quick(None, &stop));
         assert!(!r.any_failed(), "{}", r.text());
+    }
+
+    #[test]
+    fn an_announcement_never_plays_above_the_ceiling_of_the_room() {
+        let (sp, store, stop) = (music(), Arc::new(MemStore::default()), AtomicBool::new(false));
+        store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 35 }]).unwrap();
+        let during = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let (sp, during) = (sp.clone(), during.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                during.lock().unwrap().push(sp.state().volume);
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("ceiling-cap.mp3");
+        let r = announce(&rooms(&sp), &host, &*store, &song, &quick(Some(80), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert!(during.lock().unwrap().iter().all(|v| *v == 35), "{:?}", during.lock().unwrap());
+        assert!(r.notes.iter().any(|n| n.contains("Fake Room") && n.contains("35")), "{}", r.text());
+        assert_eq!(sp.state().volume, 20, "and the volume is back");
+        // a volume under the ceiling is left as asked, and says nothing
+        let song = self::song("ceiling-under.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &*store, &song, &quick(Some(30), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.notes.is_empty(), "{}", r.text());
+    }
+
+    #[test]
+    fn a_ceiling_that_cannot_be_read_plays_nothing_when_a_volume_was_asked() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+        let song = song("ceiling-unread.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(30), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed.len() == 1 && r.failed[0].contains("volume limit of Fake Room") && r.failed[0].contains("try again"), "{}", r.text());
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && store.note_count() == 0);
     }
 
     fn song_again() -> PathBuf {
