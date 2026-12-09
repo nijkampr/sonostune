@@ -57,6 +57,7 @@ fn a_script_is_made_for_each_shell_and_the_program_names_every_command() {
 }
 
 /// The script must at least parse in the shells that are installed here; the others are skipped.
+#[cfg(unix)]
 #[test]
 fn the_scripts_parse_in_the_shells_that_are_installed() {
     let home = Home::new("syntax");
@@ -81,6 +82,7 @@ fn an_option_of_a_nested_command_and_the_room_of_line_in_complete() {
 
 /// Tricky names through the real bash script, with a fake `sonostune` that prints them: they must come back whole,
 /// escaped for the command line, with nothing run and nothing expanded to file names.
+#[cfg(unix)]
 #[test]
 fn bash_gets_tricky_names_back_escaped_and_never_runs_or_expands_them() {
     if Command::new("bash").arg("--version").output().is_err() {
@@ -127,7 +129,41 @@ fn powershell_quotes_tricky_names_so_they_are_never_code() {
     let driver = ". ./script.ps1\n$r = [System.Management.Automation.CommandCompletion]::CompleteInput('sonostune use ', 14, $null)\n$r.CompletionMatches | ForEach-Object { $_.CompletionText }\n";
     std::fs::write(home.0.join("driver.ps1"), driver).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let o = Command::new("pwsh").args(["-NoProfile", "-NonInteractive", "-File", "driver.ps1"]).current_dir(&home.0).env("PATH", path).output().unwrap();
+    let mut child = Command::new("pwsh")
+        .args(["-NoProfile", "-NonInteractive", "-File", "driver.ps1"])
+        .current_dir(&home.0)
+        .env("PATH", path)
+        .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
+        .env("POWERSHELL_UPDATECHECK", "Off")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // read the pipes on threads so a full pipe cannot hold pwsh up, and give it a minute
+    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let out_thread = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        std::io::Read::read_to_end(&mut out, &mut v).ok();
+        v
+    });
+    let err_thread = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        std::io::Read::read_to_end(&mut err, &mut v).ok();
+        v
+    });
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if started.elapsed() > std::time::Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("pwsh did not finish in 60 seconds and was stopped");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let o = Output { status, stdout: out_thread.join().unwrap(), stderr: err_thread.join().unwrap() };
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let got = String::from_utf8(o.stdout).unwrap();
     let got: Vec<&str> = got.lines().collect();
