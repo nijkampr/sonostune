@@ -731,7 +731,8 @@ mod tests {
         let said = weekday_alarm(&sp, &store, &["kitchen", "Office"]);
         assert!(said.starts_with("added alarm "), "{said}");
         assert!(said.contains("It also rings in Kitchen and Office. 3 minutes before it starts, they join Fake Room, and afterwards they go back to their own groups."), "{said}");
-        assert!(said.contains("keep sonostune --room 'Fake Room' auto running on a computer that stays on."), "{said}");
+        let command = format!("sonostune --room {} auto", regroup::shell_word("Fake Room"));
+        assert!(said.contains(&format!("keep {command} running on a computer that stays on.")), "{said}");
         assert!(!said.contains("Another rule"), "no other rule covers the time: {said}");
         let stored = sp.stored_alarms();
         assert_eq!(stored.len(), 1);
