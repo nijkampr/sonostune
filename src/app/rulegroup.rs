@@ -653,6 +653,16 @@ mod tests {
     }
 
     #[test]
+    fn a_busy_lock_is_said_again_when_the_rule_is_another_one() {
+        let (sp, store) = trio();
+        let _busy = store.lock_raw("grouping").unwrap().got().unwrap();
+        let mut auto = Auto::default();
+        assert!(auto.tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(0)).unwrap().is_some());
+        assert_eq!(auto.tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(1)).unwrap(), None);
+        assert!(auto.tick(&sp, &store, &rules(&["any +lead Office"]), NOON, at(2)).unwrap().is_some(), "another rule is told again");
+    }
+
+    #[test]
     fn a_join_rule_is_refused_when_a_lead_rule_of_another_room_moved_this_room_already() {
         let (sp, store) = trio();
         kitchen_group(&sp);
