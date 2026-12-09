@@ -37,6 +37,8 @@ const FINISH_WAIT: Duration = Duration::from_secs(4);
 /// How long the last chance to put the sound back waits (the window's Cmd-Q): each call to the
 /// speaker is tried three times, so a slow speaker needs this long.
 pub const PUT_BACK_WAIT: Duration = Duration::from_secs(40);
+/// A music start that waited for its group (another rule was moving rooms) still runs this many minutes after the rule began.
+const DEFERRED_MUSIC_MINUTES: u16 = 5;
 /// The lock that a rule takes while it looks at other rooms and moves them (next to the rooms' locks, and not a room's unit id).
 const GROUPING: &str = "grouping";
 /// How long a rule waits for another rule that is moving rooms at this moment (a few calls to the speakers).
@@ -372,12 +374,15 @@ impl Auto {
                 // the music starts once, in the minute the rule begins: starting the loop later, or turning the rules on
                 // inside the time, makes no noise. A group that had to wait for another rule's move starts it when it is made
                 // (and not before: music with no group would be paused at the next look as the music of a rule that is over).
+                // The deferred start runs only within DEFERRED_MUSIC_MINUTES of the rule's start. Taking it here also drops it when
+                // the switch fails after a busy start: on purpose, no music is the safe outcome.
+                let late_ok = rule.window.is_some_and(|w| (minute + 1440 - w.from) % 1440 <= DEFERRED_MUSIC_MINUTES);
+                let deferred = self.music_due.take().is_some() && late_ok;
                 if std::mem::take(&mut self.group_busy) {
-                    if rule.play.is_some() && (begins || self.music_due.is_some()) {
+                    if rule.play.is_some() && (begins || deferred) {
                         self.music_due = Some(rule.clone());
                     }
-                } else if rule.play.is_some() && (begins || self.music_due.take().is_some()) && switched.is_ok() {
-                    self.music_due = None;
+                } else if rule.play.is_some() && (begins || deferred) && switched.is_ok() {
                     let music = self.start_music(sp, store, rule);
                     switched = Ok(match (switched.unwrap_or(None), music) {
                         (Some(s), Some(m)) => Some(format!("{s} {m}")),

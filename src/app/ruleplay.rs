@@ -537,6 +537,43 @@ mod tests {
     }
 
     #[test]
+    fn a_start_that_waited_for_the_group_runs_within_five_minutes_of_the_rule_and_not_after() {
+        use crate::app::ports::Store;
+        for (late, music) in [(5u16, true), (6, false)] {
+            let (sp, store) = rig();
+            sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);
+            sp.will_group_with(&["Kitchen"]);
+            let r = rules(&["any 07:00-09:00 +lead Kitchen +play \"Morning radio\""]);
+            let busy = store.lock_raw("grouping").unwrap().got().unwrap();
+            let mut auto = Auto::default();
+            auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap();
+            auto.tick(&sp, &store, &r, SEVEN + late - 1, at(10)).unwrap();
+            drop(busy);
+            let said = auto.tick(&sp, &store, &r, SEVEN + late, at(20)).unwrap().unwrap();
+            assert!(said.contains("Grouped"), "{said}");
+            assert_eq!(sp.media().unwrap().uri == RADIO, music, "{late} minutes after the start: {said}");
+            assert_eq!(pauses(&sp), 0);
+        }
+    }
+
+    #[test]
+    fn a_switch_that_fails_after_a_busy_start_drops_the_deferred_music() {
+        use crate::app::ports::Store;
+        let (sp, store) = rig();
+        // there is no room called Nowhere: the group can't be made once the lock is free
+        let r = rules(&["any 07:00-09:00 +lead Nowhere +play \"Morning radio\""]);
+        let busy = store.lock_raw("grouping").unwrap().got().unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap();
+        drop(busy);
+        assert!(auto.tick(&sp, &store, &r, SEVEN + 1, at(10)).is_err());
+        assert_ne!(sp.media().unwrap().uri, RADIO, "no group, no music");
+        auto.tick(&sp, &store, &r, SEVEN + 2, at(20)).ok();
+        assert_ne!(sp.media().unwrap().uri, RADIO, "and it is not started later");
+        assert_eq!(pauses(&sp), 0);
+    }
+
+    #[test]
     fn a_start_that_waited_for_the_group_is_forgotten_when_the_rule_is_over() {
         use crate::app::ports::Store;
         let (sp, store) = rig();
