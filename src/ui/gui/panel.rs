@@ -3108,12 +3108,12 @@ fn starts_burst(last_sent: Option<Instant>, now: Instant) -> bool {
 
 
 /// The box for a speaker that plays nothing is drawn only while the card is not.
-fn hud_wanted(card_shows: bool) -> bool {
+pub fn hud_wanted(card_shows: bool) -> bool {
     !card_shows
 }
 
 /// Is the TV input what the speaker is on? Having a TV input is not enough: a soundbar playing music is not on it.
-fn on_tv_input(st: &State) -> bool {
+pub fn on_tv_input(st: &State) -> bool {
     st.caps.tv && st.now_is_tv
 }
 
@@ -3132,7 +3132,7 @@ fn status_words(st: &State) -> Vec<Chip> {
 }
 
 /// The one card for what plays: the speaker's status, and the TV's format while the TV input is the source.
-fn build_card(st: &State, source_is_tv: bool) -> super::strip::Card {
+pub fn build_card(st: &State, source_is_tv: bool) -> super::strip::Card {
     let tv = (st.caps.tv && source_is_tv).then(|| {
         let (word, colour, line) = tv_words(st);
         let why = crate::app::atmos::why(st).map(|w| (w.summary, w.causes));
@@ -3142,7 +3142,7 @@ fn build_card(st: &State, source_is_tv: bool) -> super::strip::Card {
 }
 
 /// The big word of the box at the top and the line under it, with the colour of the word.
-fn hud_words(st: &State) -> (String, egui::Color32, String) {
+pub fn hud_words(st: &State) -> (String, egui::Color32, String) {
     if on_tv_input(st) {
         tv_words(st)
     } else {
