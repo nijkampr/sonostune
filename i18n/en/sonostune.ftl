@@ -4378,7 +4378,7 @@ window-announce-wait-held = A profile is held for a while and changes the sound.
 window-announce-wait-fade = A fade is changing the volume. Try again when the fade ends.
 
 # Said next to the volume, the fade and the profile buttons while an announcement plays and the room is put back afterwards.
-window-announcing-hold = An announcement is playing. This comes back when it ends.
+window-announcing-hold = The volume and profiles are locked while the announcement plays. They come back when it ends.
 
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.

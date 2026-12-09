@@ -779,6 +779,20 @@ impl Drop for Session {
     }
 }
 
+/// Draw a part greyed out, with the hint under it, while an announcement holds the room (#223).
+fn while_held(ui: &mut egui::Ui, held: bool, part: impl FnOnce(&mut egui::Ui)) {
+    ui.add_enabled_ui(!held, part);
+    if held {
+        ui.label(mono_sized(msg!("window-announcing-hold"), 10.0).color(MUTED));
+    }
+}
+
+/// Are the phone's volume keys ours? While a speaker is shown and nothing else is changing its volume: not during a
+/// measurement, the window closing or an announcement.
+fn keys_ours(has_speaker: bool, closing: bool, measuring: bool, announcing: bool) -> bool {
+    has_speaker && !closing && !measuring && !announcing
+}
+
 impl Session {
     pub fn start(ctx: &egui::Context, player: Player) -> Session {
         // the phone may show a media notification for this speaker (no effect on a computer)
@@ -1312,7 +1326,7 @@ impl Session {
         }
         // The phone's volume keys are ours while a speaker is shown and nothing else is changing its volume
         // (a measurement, or the window closing); they move the speaker, and not the phone.
-        keys::set_ours(self.state.is_some() && !self.closing && !self.measuring(), Some(ctx));
+        keys::set_ours(keys_ours(self.state.is_some(), self.closing, self.measuring(), self.announcer.holds_room()), Some(ctx));
         // Back on the sound screen goes to the room
         back::set_on_sound(self.nav.screen() == phone::Screen::Sound, Some(ctx));
         if back::take() {
@@ -1400,6 +1414,11 @@ impl Session {
     /// reads the speaker again; if it dies a second time nothing is sent any more. Either way this change is not
     /// sent and the sliders go back to what the speaker said last, so they never show a level that was not set.
     fn volume_ready(&mut self) -> bool {
+        // an announcement puts the volume back when it ends: a change now would fight it (#223)
+        if self.announcer.holds_room() {
+            self.resync_volume();
+            return false;
+        }
         let said = match self.volume.ready() {
             Ready::Go => return true,
             Ready::Restarted => msg!("volume-restarted"),
@@ -1781,6 +1800,8 @@ impl Session {
 
     /// The bottom of the window, outside the scroll: what the last action did, and the undo next to it.
     fn pinned(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        // an undo would change the volume the put-back is about to restore
+        let enabled = enabled && !self.announcer.holds_room();
         egui::Panel::bottom("pinned-status").frame(egui::Frame::new().fill(INK)).show_separator_line(false).show(ui, |ui| {
             hairline(ui);
             ui.add_space(6.0);
@@ -1916,7 +1937,8 @@ impl Session {
                 Part::Clock => ui.add_enabled_ui(!busy, |ui| self.phone_clock(ui)).response,
                 Part::Undo => {
                     ui.add_space(10.0);
-                    if phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip")).clicked() {
+                    let held = self.announcer.holds_room();
+                    if ui.add_enabled_ui(!held, |ui| phone::wide_button(ui, &msg!("window-undo")).on_hover_text(msg!("window-undo-tip"))).inner.clicked() {
                         self.send(Cmd::Undo);
                     }
                     ui.response()
@@ -2223,10 +2245,7 @@ impl Session {
     /// would fight the change (#223). The fade buttons do the same through the strip.
     fn held_while_announcing(&mut self, ui: &mut egui::Ui, part: impl FnOnce(&mut Self, &mut egui::Ui)) {
         let held = self.announcer.holds_room();
-        ui.add_enabled_ui(!held, |ui| part(self, ui));
-        if held {
-            ui.label(mono_sized(msg!("window-announcing-hold"), 10.0).color(MUTED));
-        }
+        while_held(ui, held, |ui| part(self, ui));
     }
 
     fn volume(&mut self, ui: &mut egui::Ui) {
@@ -3634,6 +3653,60 @@ mod tests {
 
     use super::*;
     use crate::i18n::tests::in_language;
+
+    #[test]
+    fn the_phones_volume_keys_are_not_ours_while_an_announcement_plays() {
+        assert!(keys_ours(true, false, false, false));
+        assert!(!keys_ours(true, false, false, true), "a key would change the volume the put-back restores");
+        assert!(!keys_ours(false, false, false, false), "no speaker shown");
+        assert!(!keys_ours(true, true, false, false), "the window closes");
+        assert!(!keys_ours(true, false, true, false), "a measurement plays");
+    }
+
+    /// A slider, two step buttons and a profile button, as the volume and profile sections draw them: what a tap
+    /// on each did.
+    fn tap_parts(held: bool) -> (i64, usize, usize, String) {
+        use super::super::phone::narrow;
+        let (mut volume, mut steps, mut profiles) = (50i64, 0usize, 0usize);
+        let window = narrow::Window::new();
+        let mut draw = |ui: &mut egui::Ui| {
+            while_held(ui, held, |ui| {
+                ui.add(egui::Slider::new(&mut volume, 0..=100));
+                if ui.button("-").clicked() {
+                    steps += 1;
+                }
+                if ui.button("Evening").clicked() {
+                    profiles += 1;
+                }
+            });
+        };
+        // where the slider, the minus and the profile button sit when nothing holds them
+        let spots = {
+            let (mut v, free) = (50i64, narrow::Window::new());
+            free.frame(vec![], &mut |ui| while_held(ui, false, |ui| {
+                ui.add(egui::Slider::new(&mut v, 0..=100));
+                let _ = (ui.button("-"), ui.button("Evening"));
+            }))
+            .pressable
+        };
+        for (i, r) in spots.iter().enumerate() {
+            // the slider is tapped near its left end: the middle would be the 50 it starts at
+            let at = if i == 0 { egui::pos2(r.min.x + 8.0, r.center().y) } else { r.center() };
+            window.tap(at, &mut draw);
+        }
+        let text = window.frame(vec![], &mut draw).text;
+        (volume, steps, profiles, text)
+    }
+
+    #[test]
+    fn while_an_announcement_plays_the_slider_the_step_buttons_and_the_profiles_do_not_react_and_say_why() {
+        let (volume, steps, profiles, text) = tap_parts(true);
+        assert_eq!((volume, steps, profiles), (50, 0, 0), "nothing changed");
+        assert!(text.to_lowercase().contains("locked while the announcement plays"), "{text}");
+        let (volume, steps, profiles, text) = tap_parts(false);
+        assert!(volume != 50 && steps == 1 && profiles == 1, "free again: {volume} {steps} {profiles}");
+        assert!(!text.to_lowercase().contains("announcement"), "no hint when free: {text}");
+    }
 
     #[cfg(not(target_os = "android"))]
     #[test]

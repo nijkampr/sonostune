@@ -4402,7 +4402,7 @@ window-announce-wait-held = Een profiel wordt een tijdje vastgehouden en verande
 window-announce-wait-fade = Een fade verandert het volume. Probeer het opnieuw als de fade klaar is.
 
 # Said next to the volume, the fade and the profile buttons while an announcement plays and the room is put back afterwards.
-window-announcing-hold = Er speelt een mededeling. Dit komt terug als die klaar is.
+window-announcing-hold = Het volume en de profielen zitten op slot zolang de mededeling speelt. Ze komen terug als die klaar is.
 
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.

@@ -30,8 +30,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
-- **The window leaves the volume alone while an announcement plays.** The volume slider and its buttons, the fade menu, the sleep fade box and the profile buttons are greyed out, with a short line saying why, from the moment an announcement starts until the room is put back. Before, a change made in between could fight the put-back, and the report said the volume didn't match.
-
+- **The window leaves the volume alone while an announcement plays.** The volume slider and its buttons, the phone's volume keys, undo, the fade menu, the sleep fade box and the profile buttons are locked, with a short line saying why, from the moment an announcement starts until the room is put back. This holds for every room. Before, a change made in between could fight the put-back, and the report said the volume didn't match.
 - **Typing on the phone works.** Tapping the address box opened the keyboard, but nothing you typed reached the box. The window now reads what the keyboard types, and the Enter key and backspace work too. Tested on the emulator's keyboard (Gboard), not yet on a real phone. Found by the emulator test.
 - **Back on the sound screen goes back to the room.** On the phone, Back used to leave the app from the sound screen. Now it goes to the room screen first, and from there it leaves the app.
 - **On Android 15 and newer the window keeps clear of the status bar, the gesture bar and the keyboard.** The title used to be drawn under the clock. Found by the emulator test on Android 16.
