@@ -504,17 +504,14 @@ mod tests {
 
     #[test]
     fn the_volume_and_the_fades_are_held_from_the_start_until_everything_is_put_back() {
-        let a = {
-            let job: Job = Arc::new(|_, stop| {
-                while !stop.load(Ordering::SeqCst) {
-                    thread::sleep(Duration::from_millis(2));
-                }
-                thread::sleep(Duration::from_millis(100));
-                Outcome::Done(Report::default())
-            });
-            Announcer::with_job(&egui::Context::default(), job)
-        };
-        let mut a = a;
+        let job: Job = Arc::new(|_, stop| {
+            while !stop.load(Ordering::SeqCst) {
+                thread::sleep(Duration::from_millis(2));
+            }
+            thread::sleep(Duration::from_millis(100));
+            Outcome::Done(Report::default())
+        });
+        let mut a = Announcer::with_job(&egui::Context::default(), job);
         assert!(!a.holds_room(), "nothing runs, nothing is held");
         a.begin(words("hello"));
         assert!(a.holds_room(), "held as soon as it starts");
