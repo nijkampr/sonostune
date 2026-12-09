@@ -90,6 +90,7 @@ fn write_new_file(path: &Path, bytes: &[u8]) -> R<()> {
 
 /// Open options for a file only this person may read or write (on Windows the folder's own rights apply).
 fn private_options() -> fs::OpenOptions {
+    #[allow(unused_mut)] // only changed on Unix
     let mut options = fs::OpenOptions::new();
     #[cfg(unix)]
     {
