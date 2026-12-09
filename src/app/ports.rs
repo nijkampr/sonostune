@@ -711,6 +711,15 @@ pub trait Store: Send + Sync {
     fn ask_service_for_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
         Ok(None)
     }
+    /// The background service says it holds this room, for as long as the marker lives. A job in the same program as a
+    /// loop that holds the room only waits for the service when the service is the one that holds it.
+    fn mark_service_room(&self, _room: &str) -> R<Option<Box<dyn Send>>> {
+        Ok(None)
+    }
+    /// Does the background service hold this room now?
+    fn service_holds(&self, _room: &str) -> bool {
+        false
+    }
     /// Has a job asked the service to stand down in this room?
     fn service_asked(&self, _room: &str) -> bool {
         false

@@ -1350,6 +1350,9 @@ fn the_background_service_says_everything_in_the_language() {
         }
         assert!(marked(&service::window_line(true, None)) && marked(&service::window_line(true, Some("Den"))) && marked(&service::window_line(false, None)));
         assert!(marked(&service::keeps_room_for_window("Den")));
+        assert!(marked(&service::install(&Item(Installed::No), Path::new("/Volumes/x/sonostune")).unwrap()));
+        assert!(marked(&service::install(&Item(Installed::No), Path::new("/a/b\nc")).unwrap_err().to_string()));
+        assert!(marked(&crate::i18n::msg!("service-asking")) && marked(&crate::i18n::msg!("service-remove-killed-clean")));
         assert!(marked(&service::pause(&store, 1, 0).unwrap()) && marked(&service::pause(&store, 5, 0).unwrap()));
         assert!(marked(&service::pause(&store, 0, 0).unwrap_err().to_string()));
         assert!(marked(&service::resume(&store, 0).unwrap()) && marked(&service::resume(&store, 0).unwrap()));

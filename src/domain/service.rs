@@ -116,6 +116,10 @@ pub fn systemd_word(path: &str) -> String {
             '"' => out.push_str("\\\""),
             '%' => out.push_str("%%"),
             '$' => out.push_str("$$"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if c.is_control() => out.push_str(&format!("\\x{:02x}", c as u32 & 0xff)),
             _ => out.push(c),
         }
     }
@@ -129,8 +133,6 @@ pub fn systemd_unit(exe: &str) -> String {
     format!(
         "[Unit]\n\
 Description=sonostune: rules, volume ceilings and soft alarms for your speakers\n\
-After=network-online.target\n\
-Wants=network-online.target\n\
 \n\
 [Service]\n\
 Type=simple\n\
@@ -227,6 +229,13 @@ mod tests {
         assert!(text.contains("<Command>C:\\Program Files\\sono&amp;tune\\sonostune.exe</Command>"), "{text}");
         assert!(text.contains("<Arguments>service run</Arguments>"), "{text}");
         assert_eq!(windows_word("C:\\a b\\c.exe"), "\"C:\\a b\\c.exe\"");
+    }
+
+    #[test]
+    fn a_path_with_a_line_break_cannot_start_a_new_line_in_the_unit() {
+        let text = systemd_unit("/x/a\nExecStart=/bin/evil\tb");
+        assert_eq!(text.lines().filter(|l| l.starts_with("ExecStart=")).count(), 1, "{text}");
+        assert!(text.contains("\\n") && !text.contains("network-online"), "{text}");
     }
 
     #[test]

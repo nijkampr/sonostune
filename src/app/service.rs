@@ -55,8 +55,9 @@ pub const EVERY: Duration = Duration::from_secs(5);
 /// How often it looks at what there is to do (files only), so a job that asks for a room is answered quickly.
 pub const LOOK: Duration = Duration::from_millis(250);
 
-/// How long a loop that was turned away (a window or a terminal has the room) waits before the service asks again.
-pub const RETRY: Duration = Duration::from_secs(60);
+/// How long a loop that was turned away (a window, a terminal or a job has the room) waits before the service asks again.
+/// A refusal is not said, so asking often costs a look at a lock file.
+pub const RETRY: Duration = Duration::from_secs(5);
 
 /// How long the service waits, when it ends, for the loops to put the sound back. The login items allow more
 /// (`ExitTimeOut` and `TimeoutStopSec`: see `domain::service::STOP_SECONDS`).
@@ -95,6 +96,26 @@ pub trait LoginItem: Send + Sync {
 /// one that is there but not loaded is loaded.
 pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
     let command = "sonostune service remove";
+    // a path with a line break or another control character can't be written into the login item safely
+    if exe.to_string_lossy().chars().any(char::is_control) {
+        return Err(msg!("service-bad-path").into());
+    }
+    let said = install_item(item, exe, command)?;
+    Ok(if unsteady_place(exe) { format!("{said} {}", msg!("service-install-unsteady", command = "sonostune service install")) } else { said })
+}
+
+/// Is the program somewhere that goes away: a mounted disk image, the Downloads folder or a build folder?
+pub fn unsteady_place(exe: &Path) -> bool {
+    // split by hand: a Windows path read on another system is still a path
+    let text = exe.to_string_lossy().to_lowercase();
+    let parts: Vec<&str> = text.split(['/', '\\']).collect();
+    let in_volumes = parts.first().is_some_and(|p| p.is_empty()) && parts.get(1) == Some(&"volumes");
+    let in_downloads = parts.contains(&"downloads");
+    let in_build = parts.windows(2).any(|w| w[0] == "target" && (w[1] == "debug" || w[1] == "release"));
+    in_volumes || in_downloads || in_build
+}
+
+fn install_item(item: &dyn LoginItem, exe: &Path, command: &str) -> R<String> {
     match item.check(exe)? {
         Installed::Yes => Ok(msg!("service-install-already", command = command)),
         Installed::Unloaded => {
@@ -134,17 +155,29 @@ pub fn remove(item: &dyn LoginItem, store: &dyn Store, exe: &Path, patience: Dur
         }
         let _ = store.set_service_stop_request(None);
     }
-    item.remove()?;
+    let removed = item.remove();
     // a pause belongs to the service: nothing of it is left. A store with nowhere to keep it has none to take away.
     let _ = store.set_service_pause(None);
-    let mut said = msg!("service-remove-done", command = "sonostune service install");
+    // a service that was stopped the hard way left what it left, whether or not the item could be taken away
+    let mut left = String::new();
     if was_running && !clean {
-        said = format!("{said} {}", msg!("service-remove-killed"));
-        for line in after_kill() {
-            said = format!("{said} {line}");
+        left = msg!("service-remove-killed");
+        let lines = after_kill();
+        if lines.is_empty() {
+            left = format!("{left} {}", msg!("service-remove-killed-clean"));
+        }
+        for line in lines {
+            left = format!("{left} {line}");
         }
     }
-    Ok(said)
+    match removed {
+        Ok(()) => {
+            let said = msg!("service-remove-done", command = "sonostune service install");
+            Ok(if left.is_empty() { said } else { format!("{said} {left}") })
+        }
+        Err(e) if left.is_empty() => Err(e),
+        Err(e) => Err(format!("{e} {left}").into()),
+    }
 }
 
 /// Does a service run on this computer now (a login item, or one started by hand)? A look at its lock.
@@ -267,6 +300,11 @@ pub fn lock_for_job_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<L
     if matches!(last, LockOutcome::Got(_)) || !running(store) {
         return Ok(last);
     }
+    // something in this very program has the room, and it is not the service: nothing to ask, and nothing to wait for
+    if matches!(last, LockOutcome::HeldHere) && !store.service_holds(uuid) {
+        return Ok(last);
+    }
+    say_asking();
     let until = Instant::now() + wait;
     let mut ask: Option<Box<dyn Send>> = None;
     loop {
@@ -283,6 +321,28 @@ pub fn lock_for_job_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<L
             return Ok(last);
         }
     }
+}
+
+/// What a person sees while a job waits for the service to make room.
+static ASKING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static PRINT_ASKING: AtomicBool = AtomicBool::new(false);
+
+/// The command line prints the line when a job waits; the window shows it (see `take_asking`).
+pub fn print_when_asking() {
+    PRINT_ASKING.store(true, Ordering::SeqCst);
+}
+
+/// The line a job said when it began to wait for the service, once: the window shows it.
+pub fn take_asking() -> Option<String> {
+    ASKING.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn say_asking() {
+    let line = msg!("service-asking");
+    if PRINT_ASKING.load(Ordering::SeqCst) {
+        eprintln!("{line}");
+    }
+    *ASKING.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
 }
 
 /// What the service needs from the outside, for each room.
@@ -417,10 +477,16 @@ struct Room {
     /// When the rules' loop may be started again after it was turned away or ended.
     retry_at: Option<Instant>,
     soft: Option<Worker>,
+    /// The climb that was stopped is still ending: the next one waits for it.
+    soft_ending: Option<Receiver<()>>,
+    /// Says the service holds this room, for a job that has to know whom to wait for.
+    serving: Option<Box<dyn Send>>,
     history: Option<Worker>,
     /// Puts back what a killed run left here. No loop starts in the room before it is done.
     recovery: Option<Worker>,
     recovered: Arc<AtomicBool>,
+    /// When the room was last looked at for a note that nobody is looking after.
+    noted_at: Instant,
 }
 
 /// The supervisor: looks at what there is to do for each room, starts what is missing and stops what is not wanted.
@@ -537,7 +603,7 @@ impl Service {
                 let recovered = Arc::new(AtomicBool::new(false));
                 let (r_sp, r_store, r_say, r_name, r_done) = (sp.clone(), store.clone(), say.clone(), clean_text(&p.room), recovered.clone());
                 let recovery = Worker::start(move |stop| recover_room(&*r_sp, &*r_store, stop, every, &r_done, &|s| r_say(&msg!("service-room-said", room = r_name.as_str(), said = s))), || {});
-                Room { player: p.clone(), sp, rules: None, ending: None, retry_at: None, soft: None, history: None, recovery: Some(recovery), recovered }
+                Room { player: p.clone(), sp, rules: None, ending: None, retry_at: None, soft: None, soft_ending: None, serving: None, history: None, recovery: Some(recovery), recovered, noted_at: Instant::now() }
             });
             let name = clean_text(&p.room);
             // a pause, or a job that asked this room to stand down, stops the loops that write to it
@@ -551,23 +617,41 @@ impl Service {
                 };
             if room.rules.as_ref().is_some_and(|h| h.refused() || h.is_done()) {
                 room.rules = None;
+                room.serving = None;
                 room.retry_at = Some(Instant::now() + self.retry);
+            }
+            // a note in a room that no loop of ours holds and no live run holds is a killed run's (a job killed in a room with
+            // no rule or ceiling, say): it is put back now, not at the next start
+            if room.rules.is_none() && room.recovered.load(Ordering::SeqCst) && room.noted_at.elapsed() >= self.every {
+                room.noted_at = Instant::now();
+                let kept = |slot: &str| matches!(store.load_note(slot), Ok(Some(_)) | Err(_));
+                if kept(&p.uuid) || kept(&super::ports::job_slot(&p.uuid)) {
+                    room.recovered.store(false, Ordering::SeqCst);
+                    let (r_sp, r_store, r_say, r_name, r_done) = (room.sp.clone(), store.clone(), self.say.clone(), name.clone(), room.recovered.clone());
+                    let every = self.every;
+                    room.recovery = Some(Worker::start(move |stop| recover_room(&*r_sp, &*r_store, stop, every, &r_done, &|s| r_say(&msg!("service-room-said", room = r_name.as_str(), said = s))), || {}));
+                }
             }
             if want {
                 let ready = room.recovered.load(Ordering::SeqCst) && room.retry_at.is_none_or(|t| Instant::now() >= t);
                 if room.rules.is_none() && ready {
                     let (say, room_name) = (self.say.clone(), name.clone());
                     let said: Box<dyn FnMut(Told) + Send> = Box::new(move |t| say(&msg!("service-room-said", room = room_name.as_str(), said = t.text())));
-                    room.rules = Some(Handle::start(room.sp.clone(), store.clone(), make.wake(p), self.wall.clone(), said, room.ending.take()));
+                    room.rules = Some(Handle::start_silent(room.sp.clone(), store.clone(), make.wake(p), self.wall.clone(), said, room.ending.take()));
+                    room.serving = store.mark_service_room(&p.uuid).ok().flatten();
                 }
             } else if let Some(h) = room.rules.take() {
                 // the loop puts the sound back on its own thread; the next one waits for it
                 room.ending = Some(h.release());
+                room.serving = None;
             }
             // the climb of the soft alarms stops while the room is held back, and the history goes on: it only reads
             if hold {
-                room.soft = None;
-            } else if room.soft.as_ref().is_none_or(|w| !w.alive() && !w.fell()) {
+                if let Some(w) = room.soft.take() {
+                    room.soft_ending = w.into_done();
+                }
+            } else if room.soft.as_ref().is_none_or(|w| !w.alive() && !w.fell()) && room.soft_ending.as_ref().is_none_or(|rx| !matches!(rx.try_recv(), Err(TryRecvError::Empty))) {
+                room.soft_ending = None;
                 let (sp, st, say, room_name) = (room.sp.clone(), store.clone(), self.say.clone(), name.clone());
                 let (pace, every) = (make.clone(), self.every);
                 let (fall, fall_room) = (say.clone(), room_name.clone());
@@ -576,7 +660,7 @@ impl Service {
                         let pace = pace.pace(stop.clone());
                         climb(&*sp, &*st, stop, &*pace, every, &|s| say(&msg!("service-room-said", room = room_name.as_str(), said = s)));
                     },
-                    move || fall(&msg!("service-worker-fell", room = fall_room.as_str())),
+                    move || fall(&msg!("service-worker-fell", room = fall_room.as_str(), remove = "sonostune service remove", install = "sonostune service install")),
                 ));
             }
             if room.history.as_ref().is_none_or(|w| !w.alive() && !w.fell()) {
@@ -585,7 +669,7 @@ impl Service {
                 let (fall, fall_room) = (say.clone(), room_name.clone());
                 room.history = Some(Worker::start(
                     move |stop| record(&*sp, &*st, stop, every, ours.as_deref(), &|s| say(&msg!("service-room-said", room = room_name.as_str(), said = s))),
-                    move || fall(&msg!("service-worker-fell", room = fall_room.as_str())),
+                    move || fall(&msg!("service-worker-fell", room = fall_room.as_str(), remove = "sonostune service remove", install = "sonostune service install")),
                 ));
             }
         }
@@ -691,6 +775,7 @@ pub(crate) fn with_service_standing_in<T>(store: &crate::app::fakes::MemStore, r
     let (stop, asked, back, ready) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
     let out = thread::scope(|sc| {
         sc.spawn(|| {
+            let _serving: Vec<_> = rooms.iter().map(|r| store.mark_service_room(r).unwrap()).collect();
             let mut locks: Vec<(String, Option<Box<dyn Send>>)> = rooms.iter().map(|r| (r.to_string(), store.lock_auto(r).unwrap().got())).collect();
             ready.store(true, Ordering::SeqCst);
             while !stop.load(Ordering::SeqCst) {
@@ -1133,8 +1218,10 @@ mod tests {
         ready(&mut r.service);
         assert!(r.service.rooms.values().all(|room| room.soft.is_none()), "no climb while a job has the room");
         drop(ask);
-        ready(&mut r.service);
-        assert!(r.service.rooms.values().all(|room| room.soft.is_some()), "and it comes back");
+        eventually("the climb comes back", || {
+            r.service.pass();
+            r.service.rooms.values().all(|room| room.soft.is_some())
+        });
         pause(&*r.store, 5, unix_now()).unwrap();
         ready(&mut r.service);
         assert!(r.service.rooms.values().all(|room| room.soft.is_none()));
@@ -1213,6 +1300,177 @@ mod tests {
             assert!(run.is_finished(), "a new one ends it");
             stop.store(true, Ordering::SeqCst);
         });
+    }
+
+    /// A login item that can't be taken away.
+    struct Stuck2(Item);
+
+    impl LoginItem for Stuck2 {
+        fn check(&self, exe: &Path) -> R<Installed> {
+            self.0.check(exe)
+        }
+        fn install(&self, exe: &Path) -> R<()> {
+            self.0.install(exe)
+        }
+        fn remove(&self) -> R<()> {
+            Err("Access is denied.".into())
+        }
+    }
+
+    #[test]
+    fn a_login_item_that_cannot_be_taken_away_still_gets_the_rooms_looked_at_and_the_pause_ended() {
+        let store = MemStore::default();
+        let item = Stuck2(Item(Mutex::new(Some("/a/sonostune".into()))));
+        let _stubborn = take_lock(&store).unwrap().unwrap();
+        pause(&store, 10, unix_now()).unwrap();
+        let mut looked = 0;
+        let e = remove(&item, &store, Path::new("/a/sonostune"), Duration::from_millis(100), &mut || {
+            looked += 1;
+            vec!["Den: put back.".to_string()]
+        })
+        .unwrap_err()
+        .to_string();
+        assert_eq!(looked, 1);
+        assert!(e.starts_with("Access is denied.") && e.contains("hard way") && e.ends_with("Den: put back."), "{e}");
+        assert_eq!(store.service_pause_until(), None);
+        // a service that ended by itself and an item that can't go: the plain error
+        drop(_stubborn);
+        let e = remove(&item, &store, Path::new("/a/sonostune"), Duration::from_millis(100), &mut || panic!("nothing ran")).unwrap_err().to_string();
+        assert_eq!(e, "Access is denied.");
+    }
+
+    #[test]
+    fn when_every_room_was_fine_the_hard_stop_says_nothing_needed_putting_back() {
+        let store = MemStore::default();
+        let item = Item(Mutex::new(Some("/a/sonostune".into())));
+        let _stubborn = take_lock(&store).unwrap().unwrap();
+        let said = remove(&item, &store, Path::new("/a/sonostune"), Duration::from_millis(50), &mut Vec::new).unwrap();
+        assert!(said.contains("hard way. Every room was looked at. Nothing needed putting back."), "{said}");
+    }
+
+    #[test]
+    fn a_note_left_by_a_job_killed_in_a_room_with_no_rule_is_put_back_while_the_service_runs() {
+        use crate::app::auto::Auto;
+        let (mut r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        ready(&mut r.service);
+        // no rule and no ceiling: nothing of ours holds the room. A run that was killed leaves its note now.
+        let mut run = Auto::default();
+        run.tick(&*sp, &*r.store, &[Rule::parse_line("tv late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*sp, &*r.store);
+        std::mem::forget(run);
+        assert!(sp.state().night && r.store.note_count() == 1);
+        eventually("the note was put back without a restart", || {
+            r.service.pass();
+            !sp.state().night && r.store.note_count() == 0
+        });
+        r.service.end();
+    }
+
+    #[test]
+    fn a_room_that_a_live_run_holds_keeps_its_note() {
+        use crate::app::auto::Auto;
+        let (mut r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        ready(&mut r.service);
+        let mut run = Auto::default();
+        run.tick(&*sp, &*r.store, &[Rule::parse_line("tv late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*sp, &*r.store);
+        let _alive = r.store.lock_auto(&den().uuid).unwrap().got().unwrap();
+        for _ in 0..5 {
+            r.service.pass();
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(sp.state().night && r.store.note_count() == 1, "a live holder's note is its own");
+        r.service.end();
+    }
+
+    #[test]
+    fn a_job_in_this_program_is_not_waited_for_unless_the_service_holds_the_room() {
+        let store = MemStore::default();
+        let _service = take_lock(&store).unwrap().unwrap();
+        let _job = store.lock_auto("RINCON_A").unwrap().got().unwrap();
+        let at = Instant::now();
+        let e = lock_for_job_within(&store, "RINCON_A", Duration::from_secs(5)).unwrap();
+        assert!(matches!(e, LockOutcome::HeldHere));
+        assert!(at.elapsed() < Duration::from_millis(500), "{:?}", at.elapsed());
+        assert!(!store.service_asked("RINCON_A"), "nothing was asked");
+    }
+
+    #[test]
+    fn two_jobs_back_to_back_and_the_service_resumes_soon_after_without_talking_to_itself() {
+        let (r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        tv_rule(&r.store);
+        let Rig { store, mut service, said, .. } = r;
+        let _service_lock = take_lock(&*store).unwrap().unwrap();
+        let stop = AtomicBool::new(false);
+        let uuid = den().uuid;
+        thread::scope(|sc| {
+            let run = sc.spawn(|| service.run(&stop));
+            eventually("the rule switched", || sp.state().night);
+            let a = crate::app::auto::measure_guard(&*store, &uuid, "Den").unwrap();
+            drop(a);
+            // the second job takes the lock before the service has seen that the first one is done
+            let b = lock_for_job(&*store, &uuid).unwrap();
+            assert!(matches!(b, LockOutcome::Got(_)));
+            thread::sleep(Duration::from_millis(300));
+            assert!(!sp.state().night);
+            drop(b);
+            let at = Instant::now();
+            eventually("the service has the room again", || sp.state().night);
+            assert!(at.elapsed() < Duration::from_secs(3), "{:?}", at.elapsed());
+            stop.store(true, Ordering::SeqCst);
+            run.join().unwrap();
+        });
+        assert!(said.lock().unwrap().iter().all(|l| !l.contains("looks after")), "{:?}", said.lock().unwrap());
+    }
+
+    #[test]
+    fn a_climb_that_was_stopped_is_waited_for_before_the_next_one_starts() {
+        let (mut r, _sp) = one();
+        ready(&mut r.service);
+        // a climb that takes a while to end
+        let slow = Worker::start(|_| thread::sleep(Duration::from_millis(400)), || {});
+        r.service.rooms.values_mut().next().unwrap().soft = Some(slow);
+        let ask = r.store.ask_service_for_room(&den().uuid).unwrap().unwrap();
+        r.service.pass();
+        assert!(r.service.rooms.values().all(|room| room.soft.is_none() && room.soft_ending.is_some()));
+        drop(ask);
+        r.service.pass();
+        assert!(r.service.rooms.values().all(|room| room.soft.is_none()), "the old climb is still ending");
+        thread::sleep(Duration::from_millis(500));
+        r.service.pass();
+        assert!(r.service.rooms.values().all(|room| room.soft.is_some()));
+        r.service.end();
+    }
+
+    #[test]
+    fn a_program_in_a_place_that_goes_away_is_warned_about_and_a_path_with_a_line_break_is_refused() {
+        for place in ["/Volumes/sonostune/sonostune.app/Contents/MacOS/sonostune", "/Users/me/Downloads/sonostune", "/home/me/code/sonostune/target/debug/sonostune", "C:\\Users\\me\\Downloads\\sonostune.exe"] {
+            assert!(unsteady_place(Path::new(place)), "{place}");
+        }
+        for place in ["/Applications/sonostune.app/Contents/MacOS/sonostune", "/usr/local/bin/sonostune", "/home/me/target/sonostune", "/opt/volumes/sonostune"] {
+            assert!(!unsteady_place(Path::new(place)), "{place}");
+        }
+        let item = Item(Mutex::new(None));
+        let said = install(&item, Path::new("/Volumes/x/sonostune")).unwrap();
+        assert!(said.contains("installed and running") && said.contains("disk image") && said.contains("sonostune service install"), "{said}");
+        assert!(!install(&Item(Mutex::new(None)), Path::new("/Applications/sonostune")).unwrap().contains("disk image"));
+        let bad = Item(Mutex::new(None));
+        assert!(install(&bad, Path::new("/a/b\nc")).unwrap_err().to_string().contains("control character"));
+        assert_eq!(bad.check(Path::new("/a/b\nc")).unwrap(), Installed::No, "nothing was written");
+    }
+
+    #[test]
+    fn a_job_that_waits_for_the_service_says_so_once_for_the_window() {
+        let store = MemStore::default();
+        let _service = take_lock(&store).unwrap().unwrap();
+        let _room = store.lock_auto("RINCON_Z").unwrap().got().unwrap();
+        // not held here by the service: the ask is made and given up
+        store.foreign.lock().unwrap().push("RINCON_Z".to_string());
+        let _ = lock_for_job_within(&store, "RINCON_Z", Duration::from_millis(60)).unwrap();
+        assert_eq!(take_asking().as_deref(), Some("Asking the background service to make room. One moment."));
     }
 
     #[test]

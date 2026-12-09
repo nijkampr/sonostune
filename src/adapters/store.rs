@@ -772,6 +772,14 @@ impl Store for FileStore {
         super::lock::ask_kind(self.dir.as_deref().ok_or_else(no_folder)?, room, "stand-down")
     }
 
+    fn mark_service_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        super::lock::ask_kind(self.dir.as_deref().ok_or_else(no_folder)?, room, "serving")
+    }
+
+    fn service_holds(&self, room: &str) -> bool {
+        self.dir.as_deref().is_some_and(|d| super::lock::asked_kind(d, room, "serving"))
+    }
+
     fn service_asked(&self, room: &str) -> bool {
         self.dir.as_deref().is_some_and(|d| super::lock::asked_kind(d, room, "stand-down"))
     }

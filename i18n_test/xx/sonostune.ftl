@@ -4684,8 +4684,8 @@ service-already-running = xx: The background service is already running on this 
 service-no-rooms = xx: The background service does not know your speakers yet. Open the window once, or type any sonostune command, so that it learns your rooms. It looks again every few seconds.
 # { $room } is a room name. { $said } is what happened there, as a sentence.
 service-room-said = xx: { $room }: { $said }
-# { $room } is a room name.
-service-worker-fell = xx: Something went wrong with the soft alarms or the history in { $room }, and they stopped. The rules and ceilings keep going. Sign out and in again to start them again.
+# { $room } is a room name. { $remove } and { $install } are commands to type: keep them exactly as they are.
+service-worker-fell = xx: Something went wrong with the soft alarms or the history in { $room }, and they stopped. The rules and ceilings keep going. To start them again, type { $remove }, then { $install }.
 service-run-header = xx: The background service is running. It keeps rules, volume ceilings, soft alarms and the history going for your rooms. Press Ctrl-C to end it.
 service-run-stopping = xx: Stopping the background service and putting the sound back.
 service-cant-find-program = xx: Couldn't find out where sonostune is. Start it by its full path, then try again.
@@ -4704,7 +4704,7 @@ service-unsupported = xx: The background service can't be installed on this syst
 # { $command } is a command to type: keep it exactly as it is.
 service-install-repaired = xx: The background service was installed, but not loaded, so it was not running. It is loaded now. To take it away, type: { $command }
 
-service-remove-killed = xx: It did not end by itself in time, so it was stopped the hard way. Here is what was looked at in each room:
+service-remove-killed = xx: It did not end by itself in time, so it was stopped the hard way. Every room was looked at.
 
 # { $command } is a command to type: keep it exactly as it is.
 service-status-unloaded = xx: The background service is installed, but not loaded, so it is not running. To load it, type: { $command }
@@ -4717,3 +4717,14 @@ service-window-running-room = xx: The background service runs: rules, ceilings a
 
 # Said in the window when the background service has the room. { $room } is a room name.
 service-keeps-room-window = xx: The background service looks after { $room }, so the rules and ceilings keep going and this window leaves them to it.
+
+# Said after service-remove-killed when every room was fine.
+service-remove-killed-clean = xx: Nothing needed putting back.
+
+service-bad-path = xx: The place where sonostune is kept has a line break or another control character in its name, so it can't be set up to start at sign-in. Move sonostune to a folder with a plain name, then try again.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-unsteady = xx: Careful: sonostune is in a place that can go away: a disk image, the Downloads folder or a build folder. If it moves, the service stops working. Move it somewhere permanent (the Applications folder, for example), then type { $command } again.
+
+# Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
+service-asking = xx: Asking the background service to make room. One moment.

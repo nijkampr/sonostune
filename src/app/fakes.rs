@@ -1492,6 +1492,7 @@ pub struct MemStore {
     service_pause: Mutex<Option<u64>>,
     service_stop: Mutex<Option<u64>>,
     service_asks: Arc<Mutex<Vec<String>>>,
+    service_serving: Arc<Mutex<Vec<String>>>,
     history: Mutex<Vec<crate::domain::history::Entry>>,
     /// Reading the history fails while this is set.
     pub fail_history_loads: AtomicBool,
@@ -1847,6 +1848,23 @@ impl Store for MemStore {
             }
         }
         Ok(Some(Box::new(Marker(self.service_asks.clone(), room.to_string()))))
+    }
+    fn mark_service_room(&self, room: &str) -> R<Option<Box<dyn Send>>> {
+        let mut serving = self.service_serving.lock().unwrap();
+        if serving.iter().any(|r| r == room) {
+            return Ok(None);
+        }
+        serving.push(room.to_string());
+        struct Marker(Arc<Mutex<Vec<String>>>, String);
+        impl Drop for Marker {
+            fn drop(&mut self) {
+                self.0.lock().unwrap().retain(|r| *r != self.1);
+            }
+        }
+        Ok(Some(Box::new(Marker(self.service_serving.clone(), room.to_string()))))
+    }
+    fn service_holds(&self, room: &str) -> bool {
+        self.service_serving.lock().unwrap().iter().any(|r| r == room)
     }
     fn service_asked(&self, room: &str) -> bool {
         self.service_asks.lock().unwrap().iter().any(|r| r == room)

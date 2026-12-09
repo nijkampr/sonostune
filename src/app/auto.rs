@@ -1233,12 +1233,22 @@ impl Handle {
     pub fn start(
         sp: Arc<dyn Speaker>,
         store: Arc<dyn Store>,
-        mut wake: Box<dyn Wake + Send>,
+        wake: Box<dyn Wake + Send>,
         wall: Arc<dyn Wall>,
         say: Box<dyn FnMut(Told) + Send>,
         after: Option<Receiver<()>>,
     ) -> Handle {
-        Handle::spawn(sp, store, say, after, Quiet::Here, move |sp, store, stop, on_air, say, lease| {
+        Handle::start_quiet(sp, store, wake, wall, say, after, Quiet::Here)
+    }
+
+    /// The same for the background service: a refusal is never said (the service asks again by itself, and it must not
+    /// tell itself that the service has the room).
+    pub fn start_silent(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, wake: Box<dyn Wake + Send>, wall: Arc<dyn Wall>, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>) -> Handle {
+        Handle::start_quiet(sp, store, wake, wall, say, after, Quiet::All)
+    }
+
+    fn start_quiet(sp: Arc<dyn Speaker>, store: Arc<dyn Store>, mut wake: Box<dyn Wake + Send>, wall: Arc<dyn Wall>, say: Box<dyn FnMut(Told) + Send>, after: Option<Receiver<()>>, quiet: Quiet) -> Handle {
+        Handle::spawn(sp, store, say, after, quiet, move |sp, store, stop, on_air, say, lease| {
             let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, switched: Some(on_air), lease: Some(lease) };
             if let Err(e) = run(&env, &mut *wake, say) {
                 say(Told::News(e.to_string()));

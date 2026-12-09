@@ -1571,6 +1571,10 @@ impl Session {
             self.levels_seen = true;
             levels_fresh = true;
         }
+        // a job (a measurement, a restore, a move) is waiting for the background service to let go of a room
+        if let Some(line) = crate::app::service::take_asking() {
+            self.status = Some(Status::action(Ok(line)));
+        }
         while let Ok(m) = self.status_rx.try_recv() {
             self.status = Some(Status::action(m));
             self.saved = saved_profiles();

@@ -4,6 +4,8 @@ use super::*;
 
 pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
     let store = FileStore::open();
+    // a job that waits for the background service to let go of a room says so
+    crate::app::service::print_when_asking();
     let paint = Paint::stdout();
     match cmd {
         Cmd::Room(RoomCmd::Rooms) => {

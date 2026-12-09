@@ -4773,8 +4773,8 @@ service-no-rooms = De achtergronddienst kent je speakers nog niet. Open één ke
 # { $room } is a room name. { $said } is what happened there, as a sentence.
 service-room-said = { $room }: { $said }
 
-# { $room } is a room name.
-service-worker-fell = Er ging iets mis met de zachte wekkers of de geschiedenis in { $room }, en ze zijn gestopt. De regels en grenzen blijven draaien. Meld je af en weer aan om ze opnieuw te starten.
+# { $room } is a room name. { $remove } and { $install } are commands to type: keep them exactly as they are.
+service-worker-fell = Er ging iets mis met de zachte wekkers of de geschiedenis in { $room }, en ze zijn gestopt. De regels en grenzen blijven draaien. Typ { $remove } en daarna { $install } om ze opnieuw te starten.
 
 service-run-header = De achtergronddienst draait. Hij houdt regels, volumegrenzen, zachte wekkers en de geschiedenis voor je kamers draaiend. Druk op Ctrl-C om hem te stoppen.
 
@@ -4802,7 +4802,7 @@ service-unsupported = De achtergronddienst kan op dit systeem niet worden geïns
 # { $command } is a command to type: keep it exactly as it is.
 service-install-repaired = De achtergronddienst was geïnstalleerd maar niet geladen, dus hij draaide niet. Nu is hij geladen. Typ dit om hem weg te halen: { $command }
 
-service-remove-killed = Hij stopte niet op tijd uit zichzelf en is hard gestopt. Dit is wat in elke kamer is nagekeken:
+service-remove-killed = Hij stopte niet op tijd uit zichzelf en is hard gestopt. Elke kamer is nagekeken.
 
 # { $command } is a command to type: keep it exactly as it is.
 service-status-unloaded = De achtergronddienst is geïnstalleerd, maar niet geladen, dus hij draait niet. Typ dit om hem te laden: { $command }
@@ -4815,3 +4815,14 @@ service-window-running-room = De achtergronddienst draait: regels, grenzen en za
 
 # Said in the window when the background service has the room. { $room } is a room name.
 service-keeps-room-window = De achtergronddienst zorgt voor { $room }, dus de regels en grenzen blijven draaien en dit venster laat ze aan hem over.
+
+# Said after service-remove-killed when every room was fine.
+service-remove-killed-clean = Er hoefde niets teruggezet te worden.
+
+service-bad-path = De plek waar sonostune staat heeft een regeleinde of een ander besturingsteken in de naam, dus het kan niet worden ingesteld om bij het aanmelden te starten. Zet sonostune in een map met een gewone naam en probeer het opnieuw.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-unsteady = Let op: sonostune staat op een plek die kan verdwijnen: een schijfkopie, de map Downloads of een bouwmap. Als het wordt verplaatst, werkt de dienst niet meer. Zet het ergens vast neer (bijvoorbeeld in de map Programma's) en typ dan nogmaals { $command }.
+
+# Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
+service-asking = De achtergronddienst wordt gevraagd ruimte te maken. Een moment.

@@ -42,7 +42,7 @@ Jobs ask the service for the room, and you type nothing:
 
 ## The ways out
 
-Stopping the service (`service remove`, Ctrl-C or the stop signal of `service run`, a pause) puts back what a rule changed. When it is killed or the power goes, the note that every loop keeps is used: when the service starts it looks in every room for a note, whether or not a rule wants that room, and puts the sound back before anything new is switched. The login items give it 40 seconds to end by itself. `sonostune service run` runs it in a terminal, which is also how to see what it says.
+Stopping the service (`service remove`, Ctrl-C or the stop signal of `service run`, a pause) puts back what a rule changed. When it is killed or the power goes, the note that every loop keeps is used: when the service starts it looks in every room for a note, whether or not a rule wants that room, and puts the sound back before anything new is switched. A note written while the service is running (a loop that was killed) is put back too, as soon as no loop holds that room. If `service remove` cannot stop the service in time, it puts the rooms back from their notes itself. The login items give it 40 seconds to end by itself. `sonostune service run` runs it in a terminal, which is also how to see what it says.
 
 **Windows.** The stop reaches the service for Ctrl-C and for the console closing. A **sign-out or a shutdown does not reach it** (the program only listens for those two), so there the system ends it, and the sound is put back at the next start from the note. We have not seen what Task Scheduler sends to a hidden task at sign-out, so this is not tried.
 
@@ -68,8 +68,10 @@ This is how it is tried by hand. It runs nothing in the tests.
 
 **Windows**
 1. `sonostune service install` in a normal (not admin) terminal. Expect no admin prompt, and the `sonostune` task in Task Scheduler.
-2. The same tries as above with the window closed. Note whether a console window shows when you sign in.
-3. Sign out and in. Move the app and run `service status`.
-4. Switch a rule on, let it switch the profile, then `sonostune service remove`. Expect the profile put back, and the task gone.
+2. Install from a Downloads folder or a drive that can go away: `service install` should warn that the program may move. A path with a line break in it is refused.
+3. While a measurement or a restore runs, the command says it is asking the service to step aside, and the service gives the room back.
+4. The same tries as above with the window closed. Note whether a console window shows when you sign in.
+5. Sign out and in. Move the app and run `service status`.
+6. Switch a rule on, let it switch the profile, then `sonostune service remove`. Expect the profile put back, and the task gone.
 
 Not tried on a real system yet: whether the Windows task is accepted without admin rights on every Windows setup, the console window at sign-in on Windows, and the Mac network question after a restart.
