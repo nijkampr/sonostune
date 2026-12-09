@@ -4802,7 +4802,7 @@ service-unsupported = De achtergronddienst kan op dit systeem niet worden geïns
 # { $command } is a command to type: keep it exactly as it is.
 service-install-repaired = De achtergronddienst was geïnstalleerd maar niet geladen, dus hij draaide niet. Nu is hij geladen. Typ dit om hem weg te halen: { $command }
 
-service-remove-killed = Hij stopte niet op tijd uit zichzelf en is hard gestopt. Elke kamer is nagekeken.
+service-remove-killed = Hij stopte niet op tijd, dus is hij met geweld beëindigd.
 
 # { $command } is a command to type: keep it exactly as it is.
 service-status-unloaded = De achtergronddienst is geïnstalleerd, maar niet geladen, dus hij draait niet. Typ dit om hem te laden: { $command }
@@ -4821,8 +4821,11 @@ service-remove-killed-clean = Er hoefde niets teruggezet te worden.
 
 service-bad-path = De plek waar sonostune staat heeft een regeleinde of een ander besturingsteken in de naam, dus het kan niet worden ingesteld om bij het aanmelden te starten. Zet sonostune in een map met een gewone naam en probeer het opnieuw.
 
-# { $command } is a command to type: keep it exactly as it is.
-service-install-unsteady = Let op: sonostune staat op een plek die kan verdwijnen: een schijfkopie, de map Downloads of een bouwmap. Als het wordt verplaatst, werkt de dienst niet meer. Zet het ergens vast neer (bijvoorbeeld in de map Programma's) en typ dan nogmaals { $command }.
+service-install-unsteady-volume = Let op: sonostune staat op een schijfkopie of een externe schijf. Als die wordt uitgeworpen, werkt de dienst niet meer. Zet sonostune ergens vast neer (bijvoorbeeld in de map Programma's) en typ dan nogmaals { $command }.
+
+service-install-unsteady-downloads = Let op: sonostune staat in de map Downloads. Als het wordt verplaatst of opgeruimd, werkt de dienst niet meer. Zet sonostune ergens vast neer (bijvoorbeeld in de map Programma's) en typ dan nogmaals { $command }.
+
+service-install-unsteady-build = Let op: sonostune staat in een bouwmap. Een nieuwe bouw vervangt het, en dan werkt de dienst niet meer. Kopieer sonostune naar een vaste plek en typ dan nogmaals { $command }.
 
 # Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
 service-asking = De achtergronddienst wordt gevraagd ruimte te maken. Een moment.

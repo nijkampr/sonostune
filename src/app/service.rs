@@ -64,6 +64,8 @@ pub const RETRY: Duration = Duration::from_secs(5);
 const END_WAIT: Duration = Duration::from_secs(20);
 
 /// How long a job waits for the service to stand down.
+/// How long a job waits for the service's marker on a room before it takes the room to be busy with something else.
+const SERVING_GRACE: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(3) };
 pub const JOB_WAIT: Duration = if cfg!(test) { Duration::from_secs(5) } else { Duration::from_secs(25) };
 
 /// How long `service remove` waits for the service to end by itself before it stops it the hard way.
@@ -101,18 +103,40 @@ pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
         return Err(msg!("service-bad-path").into());
     }
     let said = install_item(item, exe, command)?;
-    Ok(if unsteady_place(exe) { format!("{said} {}", msg!("service-install-unsteady", command = "sonostune service install")) } else { said })
+    let command = "sonostune service install";
+    Ok(match unsteady_place(exe) {
+        Some(Unsteady::Volume) => format!("{said} {}", msg!("service-install-unsteady-volume", command = command)),
+        Some(Unsteady::Downloads) => format!("{said} {}", msg!("service-install-unsteady-downloads", command = command)),
+        Some(Unsteady::Build) => format!("{said} {}", msg!("service-install-unsteady-build", command = command)),
+        None => said,
+    })
+}
+
+/// Where a program sits that can go away.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unsteady {
+    Volume,
+    Downloads,
+    Build,
 }
 
 /// Is the program somewhere that goes away: a mounted disk image, the Downloads folder or a build folder?
-pub fn unsteady_place(exe: &Path) -> bool {
+pub fn unsteady_place(exe: &Path) -> Option<Unsteady> {
     // split by hand: a Windows path read on another system is still a path
     let text = exe.to_string_lossy().to_lowercase();
     let parts: Vec<&str> = text.split(['/', '\\']).collect();
     let in_volumes = parts.first().is_some_and(|p| p.is_empty()) && parts.get(1) == Some(&"volumes");
     let in_downloads = parts.contains(&"downloads");
     let in_build = parts.windows(2).any(|w| w[0] == "target" && (w[1] == "debug" || w[1] == "release"));
-    in_volumes || in_downloads || in_build
+    if in_volumes {
+        Some(Unsteady::Volume)
+    } else if in_downloads {
+        Some(Unsteady::Downloads)
+    } else if in_build {
+        Some(Unsteady::Build)
+    } else {
+        None
+    }
 }
 
 fn install_item(item: &dyn LoginItem, exe: &Path, command: &str) -> R<String> {
@@ -304,6 +328,9 @@ pub fn lock_for_job_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<L
     if matches!(last, LockOutcome::HeldHere) && !store.service_holds(uuid) {
         return Ok(last);
     }
+    // the service runs but does not hold this room: after a short grace (the serving marker may be on its way) the room is simply busy
+    let grace = Instant::now() + wait.min(SERVING_GRACE);
+    let mut confirmed = store.service_holds(uuid);
     say_asking();
     let until = Instant::now() + wait;
     let mut ask: Option<Box<dyn Send>> = None;
@@ -315,6 +342,10 @@ pub fn lock_for_job_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<L
         match store.lock_auto(uuid)? {
             LockOutcome::Got(lock) => return Ok(LockOutcome::Got(Box::new(Held(lock, ask)))),
             busy => last = busy,
+        }
+        confirmed = confirmed || store.service_holds(uuid);
+        if !confirmed && Instant::now() >= grace {
+            return Ok(last);
         }
         if Instant::now() >= until {
             // the ask is withdrawn as `ask` goes out of scope
@@ -625,7 +656,9 @@ impl Service {
             if room.rules.is_none() && room.recovered.load(Ordering::SeqCst) && room.noted_at.elapsed() >= self.every {
                 room.noted_at = Instant::now();
                 let kept = |slot: &str| matches!(store.load_note(slot), Ok(Some(_)) | Err(_));
-                if kept(&p.uuid) || kept(&super::ports::job_slot(&p.uuid)) {
+                // another process may hold the room legitimately (a live run with its own note): wait until its lock is free
+                let free = || matches!(store.lock_auto(&p.uuid), Ok(LockOutcome::Got(_)));
+                if (kept(&p.uuid) || kept(&super::ports::job_slot(&p.uuid))) && free() {
                     room.recovered.store(false, Ordering::SeqCst);
                     let (r_sp, r_store, r_say, r_name, r_done) = (room.sp.clone(), store.clone(), self.say.clone(), name.clone(), room.recovered.clone());
                     let every = self.every;
@@ -1261,7 +1294,7 @@ mod tests {
         });
         let said = remove(&item, &*store, Path::new("/a/sonostune"), Duration::from_secs(5), &mut || panic!("it ended by itself: nothing to look for")).unwrap();
         ends.join().unwrap();
-        assert!(!said.contains("hard way"), "{said}");
+        assert!(!said.contains("by force"), "{said}");
         assert_eq!(item.check(Path::new("/a/sonostune")).unwrap(), Installed::No);
         assert_eq!(store.service_stop_request(), None, "the request is taken back");
     }
@@ -1278,7 +1311,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(looked, 1);
-        assert!(said.contains("hard way") && said.ends_with("Den: put back."), "{said}");
+        assert!(said.contains("by force") && said.ends_with("Den: put back."), "{said}");
         assert_eq!(item.check(Path::new("/a/sonostune")).unwrap(), Installed::No);
     }
 
@@ -1331,7 +1364,7 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert_eq!(looked, 1);
-        assert!(e.starts_with("Access is denied.") && e.contains("hard way") && e.ends_with("Den: put back."), "{e}");
+        assert!(e.starts_with("Access is denied.") && e.contains("by force") && e.ends_with("Den: put back."), "{e}");
         assert_eq!(store.service_pause_until(), None);
         // a service that ended by itself and an item that can't go: the plain error
         drop(_stubborn);
@@ -1345,7 +1378,19 @@ mod tests {
         let item = Item(Mutex::new(Some("/a/sonostune".into())));
         let _stubborn = take_lock(&store).unwrap().unwrap();
         let said = remove(&item, &store, Path::new("/a/sonostune"), Duration::from_millis(50), &mut Vec::new).unwrap();
-        assert!(said.contains("hard way. Every room was looked at. Nothing needed putting back."), "{said}");
+        assert!(said.contains("by force. Nothing needed putting back."), "{said}");
+    }
+
+    #[test]
+    fn a_room_another_program_holds_while_the_service_runs_is_busy_after_a_short_grace() {
+        let store = MemStore::default();
+        let _service = take_lock(&store).unwrap().unwrap();
+        let _other = store.lock_auto("RINCON_A").unwrap().got().unwrap();
+        // the service has no marker on this room: it is not the service's to give back
+        let at = Instant::now();
+        assert!(!matches!(lock_for_job_within(&store, "RINCON_A", Duration::from_secs(5)).unwrap(), LockOutcome::Got(_)));
+        assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+        assert!(!store.service_asked("RINCON_A"));
     }
 
     #[test]
@@ -1448,15 +1493,17 @@ mod tests {
     #[test]
     fn a_program_in_a_place_that_goes_away_is_warned_about_and_a_path_with_a_line_break_is_refused() {
         for place in ["/Volumes/sonostune/sonostune.app/Contents/MacOS/sonostune", "/Users/me/Downloads/sonostune", "/home/me/code/sonostune/target/debug/sonostune", "C:\\Users\\me\\Downloads\\sonostune.exe"] {
-            assert!(unsteady_place(Path::new(place)), "{place}");
+            assert!(unsteady_place(Path::new(place)).is_some(), "{place}");
         }
         for place in ["/Applications/sonostune.app/Contents/MacOS/sonostune", "/usr/local/bin/sonostune", "/home/me/target/sonostune", "/opt/volumes/sonostune"] {
-            assert!(!unsteady_place(Path::new(place)), "{place}");
+            assert!(unsteady_place(Path::new(place)).is_none(), "{place}");
         }
         let item = Item(Mutex::new(None));
         let said = install(&item, Path::new("/Volumes/x/sonostune")).unwrap();
-        assert!(said.contains("installed and running") && said.contains("disk image") && said.contains("sonostune service install"), "{said}");
-        assert!(!install(&Item(Mutex::new(None)), Path::new("/Applications/sonostune")).unwrap().contains("disk image"));
+        assert!(said.contains("installed and running") && said.contains("disk image or an outside drive") && said.contains("sonostune service install"), "{said}");
+        assert!(!install(&Item(Mutex::new(None)), Path::new("/Applications/sonostune")).unwrap().contains("Careful"));
+        assert_eq!(unsteady_place(Path::new("/Users/me/Downloads/x")), Some(Unsteady::Downloads));
+        assert_eq!(unsteady_place(Path::new("/h/target/debug/x")), Some(Unsteady::Build));
         let bad = Item(Mutex::new(None));
         assert!(install(&bad, Path::new("/a/b\nc")).unwrap_err().to_string().contains("control character"));
         assert_eq!(bad.check(Path::new("/a/b\nc")).unwrap(), Installed::No, "nothing was written");

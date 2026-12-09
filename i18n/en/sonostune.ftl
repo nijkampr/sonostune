@@ -4705,7 +4705,7 @@ service-unsupported = The background service can't be installed on this system. 
 # { $command } is a command to type: keep it exactly as it is.
 service-install-repaired = The background service was installed, but not loaded, so it was not running. It is loaded now. To take it away, type: { $command }
 
-service-remove-killed = It did not end by itself in time, so it was stopped the hard way. Every room was looked at.
+service-remove-killed = It did not stop in time, so it was ended by force.
 
 # { $command } is a command to type: keep it exactly as it is.
 service-status-unloaded = The background service is installed, but not loaded, so it is not running. To load it, type: { $command }
@@ -4725,7 +4725,13 @@ service-remove-killed-clean = Nothing needed putting back.
 service-bad-path = The place where sonostune is kept has a line break or another control character in its name, so it can't be set up to start at sign-in. Move sonostune to a folder with a plain name, then try again.
 
 # { $command } is a command to type: keep it exactly as it is.
-service-install-unsteady = Careful: sonostune is in a place that can go away: a disk image, the Downloads folder or a build folder. If it moves, the service stops working. Move it somewhere permanent (the Applications folder, for example), then type { $command } again.
+service-install-unsteady-volume = Careful: sonostune is on a disk image or an outside drive. When that is ejected, the service stops working. Move sonostune somewhere permanent (the Applications folder, for example), then type { $command } again.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-unsteady-downloads = Careful: sonostune is in the Downloads folder. If it is moved or cleaned out, the service stops working. Move sonostune somewhere permanent (the Applications folder, for example), then type { $command } again.
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-unsteady-build = Careful: sonostune is in a build folder. A new build replaces it, and then the service stops working. Copy sonostune somewhere permanent, then type { $command } again.
 
 # Said once when a job (a measurement, a restore, a move) waits for the background service to let go of a room.
 service-asking = Asking the background service to make room. One moment.
