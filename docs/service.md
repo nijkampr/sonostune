@@ -18,7 +18,7 @@ Installing twice changes nothing. If you moved the app, `service status` says th
 | Linux | a systemd user service | `~/.config/systemd/user/sonostune.service` (or under `$XDG_CONFIG_HOME`) |
 | Windows | a task that runs when you sign in | the Task Scheduler, named `sonostune` |
 
-`service remove` stops it, takes that away and ends a pause. It keeps no log file. A short empty lock file stays in the settings folder, like the lock files of the rooms.
+`service remove` first asks the running service to end, so it puts every rule's sound back itself, and waits up to 25 seconds. If it does not let go in time, it is stopped the hard way, and sonostune then looks in every room for what it left and puts that back. After that it takes the item away and ends a pause. It keeps no log file. A short empty lock file stays in the settings folder, like the lock files of the rooms.
 
 ## What it does
 
@@ -31,13 +31,22 @@ It opens no port and serves no page. It is reached through the lock files and th
 
 ## One owner per room
 
-While the service keeps a room, a second loop in the window or a terminal (`auto`, `ceiling watch`, `alarm soft`, `late --for`) is not started, and says the service has it. A fade, an announcement and the climb of a soft alarm ask the service for the room, and it lets go for as long as they need.
+While the service keeps a room, a second rules or ceiling loop in a terminal (`auto`, `ceiling watch`, `alarm soft`) is not started, and says the service has it. The window starts none and leaves them to the service.
 
-A measurement, the blind test, the sub helper, a restore and `move` need the room to themselves and cannot ask. They say so, and `sonostune service pause` helps: the service puts the sound back and lets go of every room, for 30 minutes unless you say another number (`service pause 10`). `service resume` ends it sooner. It is not forgotten: it ends by itself, and the service takes the rooms again.
+Jobs ask the service for the room, and you type nothing:
+
+- **A fade, an announcement and the climb of a soft alarm** borrow the room. The service lets go for as long as they need, with its sound as their starting point.
+- **A measurement, the blind test, the sub helper, a restore, `move` and `late --for`** need the room as it was. The service puts back what its rules changed, lets go of the lock, and takes the room again when the job is over. While a job has a room, the service also leaves that room's soft alarm climb alone. A job waits up to 25 seconds for this.
+
+`sonostune service pause` does the same for every room at once, for 30 minutes unless you say another number (`service pause 10`). `service resume` ends it sooner. It is not forgotten: it ends by itself, and the service takes the rooms again. `service status` and the window's line say which room the rules follow.
 
 ## The ways out
 
-Stopping the service (sign-out, `service remove`, Ctrl-C of `service run`, a pause) puts back what a rule changed. When it is killed or the power goes, the note that every loop keeps is used: the next start puts the sound back first. `sonostune service run` runs it in a terminal, which is also how to see what it says.
+Stopping the service (`service remove`, Ctrl-C or the stop signal of `service run`, a pause) puts back what a rule changed. When it is killed or the power goes, the note that every loop keeps is used: when the service starts it looks in every room for a note, whether or not a rule wants that room, and puts the sound back before anything new is switched. The login items give it 40 seconds to end by itself. `sonostune service run` runs it in a terminal, which is also how to see what it says.
+
+**Windows.** The stop reaches the service for Ctrl-C and for the console closing. A **sign-out or a shutdown does not reach it** (the program only listens for those two), so there the system ends it, and the sound is put back at the next start from the note. We have not seen what Task Scheduler sends to a hidden task at sign-out, so this is not tried.
+
+A copy of `service run` started by hand while one runs says so and ends quietly, so the login item does not start it again every 30 seconds.
 
 ## Checklist for each system
 
@@ -61,6 +70,6 @@ This is how it is tried by hand. It runs nothing in the tests.
 1. `sonostune service install` in a normal (not admin) terminal. Expect no admin prompt, and the `sonostune` task in Task Scheduler.
 2. The same tries as above with the window closed. Note whether a console window shows when you sign in.
 3. Sign out and in. Move the app and run `service status`.
-4. `sonostune service remove`. Expect the task gone.
+4. Switch a rule on, let it switch the profile, then `sonostune service remove`. Expect the profile put back, and the task gone.
 
 Not tried on a real system yet: whether the Windows task is accepted without admin rights on every Windows setup, the console window at sign-in on Windows, and the Mac network question after a restart.

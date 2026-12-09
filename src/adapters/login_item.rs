@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use crate::app::service::{Installed, LoginItem};
-use crate::domain::service::{mac_plist, systemd_unit, systemd_word, windows_task_xml, xml_escape, ARGS, LABEL, TASK, UNIT};
+use crate::domain::service::{mac_plist, systemd_unit, systemd_word, task_command, windows_task_xml, xml_escape, ARGS, LABEL, TASK, UNIT};
 use crate::i18n::msg;
 use crate::R;
 
@@ -39,8 +39,6 @@ impl Runner for SystemRunner {
         if !err.is_empty() {
             said = if said.is_empty() { err } else { format!("{said} {err}") };
         }
-        // one line is enough for a person, and it keeps a long answer out of the message
-        let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
         Ok(Ran { ok: out.status.success(), said })
     }
 }
@@ -51,7 +49,9 @@ fn args(list: &[&str]) -> Vec<String> {
 
 /// A tool that did not accept the call: its own words, and where to look next.
 fn refused(program: &str, ran: &Ran) -> Box<dyn std::error::Error + Send + Sync> {
-    msg!("service-system-said", program = program, said = ran.said.as_str(), command = "sonostune service status").into()
+    // one line is enough for a person, and it keeps a long answer out of the message
+    let said: String = ran.said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+    msg!("service-system-said", program = program, said = said.as_str(), command = "sonostune service status").into()
 }
 
 /// The program as the text the files hold it.
@@ -104,7 +104,11 @@ impl LoginItem for MacItem {
     fn check(&self, exe: &Path) -> R<Installed> {
         Ok(match read_file(&self.file()) {
             None => Installed::No,
-            Some(t) if t.contains(&format!("<string>{}</string>", xml_escape(&text_of(exe)))) => Installed::Yes,
+            Some(t) if t.contains(&format!("<string>{}</string>", xml_escape(&text_of(exe)))) => {
+                // the file is right: is the system running it? (when that can't be asked, the file is taken at its word)
+                let loaded = self.domain().and_then(|d| self.runner.run("launchctl", &args(&["print", &format!("{d}/{LABEL}")]))).map_or(true, |ran| ran.ok);
+                if loaded { Installed::Yes } else { Installed::Unloaded }
+            }
             Some(_) => Installed::Stale,
         })
     }
@@ -160,7 +164,10 @@ impl LoginItem for LinuxItem {
         let line = format!("ExecStart={} {} {}", systemd_word(&text_of(exe)), ARGS[0], ARGS[1]);
         Ok(match read_file(&self.file()) {
             None => Installed::No,
-            Some(t) if t.lines().any(|l| l == line) => Installed::Yes,
+            Some(t) if t.lines().any(|l| l == line) => {
+                let enabled = self.ctl(&["is-enabled", UNIT]).map_or(true, |ran| ran.ok);
+                if enabled { Installed::Yes } else { Installed::Unloaded }
+            }
             Some(_) => Installed::Stale,
         })
     }
@@ -215,13 +222,15 @@ fn utf16(text: &str) -> Vec<u8> {
 
 impl LoginItem for WindowsItem {
     fn check(&self, exe: &Path) -> R<Installed> {
-        let ran = self.runner.run("schtasks", &args(&["/Query", "/TN", TASK, "/XML"]))?;
-        Ok(if !ran.ok {
-            Installed::No
-        } else if ran.said.contains(&xml_escape(&text_of(exe))) {
-            Installed::Yes
-        } else {
-            Installed::Stale
+        // asked through cmd with the UTF-8 code page, so a path with a letter that is not ASCII comes back as it was written
+        let ran = self.runner.run("cmd", &args(&["/c", &format!("chcp 65001>nul&&schtasks /Query /TN {TASK} /XML")]))?;
+        if !ran.ok {
+            return Ok(Installed::No);
+        }
+        // the program is read back from the task and compared as a path (Windows ignores case), not as text of XML
+        Ok(match task_command(&ran.said) {
+            Some(found) if found.to_lowercase() == text_of(exe).to_lowercase() => Installed::Yes,
+            _ => Installed::Stale,
         })
     }
 
@@ -407,6 +416,36 @@ mod tests {
     }
 
     #[test]
+    fn an_item_that_is_there_but_not_loaded_is_told_apart_and_loaded_again() {
+        let home = temp("mac-unloaded");
+        let exe = Path::new("/x/sonostune");
+        MacItem { home: home.clone(), runner: Fake::new() }.install(exe).unwrap();
+        let item = MacItem { home: home.clone(), runner: Fake::failing("print") };
+        assert_eq!(item.check(exe).unwrap(), Installed::Unloaded);
+        // the repair is the same install: the file is written again and loaded
+        let run = Fake::new();
+        let again = MacItem { home: home.clone(), runner: run.clone() };
+        again.install(exe).unwrap();
+        assert!(run.calls().iter().any(|c| c.starts_with("launchctl bootstrap gui/501 ")), "{:?}", run.calls());
+        assert_eq!(again.check(exe).unwrap(), Installed::Yes);
+        let _ = fs::remove_dir_all(&home);
+        let config = temp("linux-unloaded");
+        LinuxItem { config: config.clone(), runner: Fake::new() }.install(exe).unwrap();
+        assert_eq!(LinuxItem { config: config.clone(), runner: Fake::failing("is-enabled") }.check(exe).unwrap(), Installed::Unloaded);
+        let _ = fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn a_task_for_a_path_with_letters_and_quotes_is_not_stale_for_ever() {
+        let exe = Path::new("C:\\Users\\Zoë\\O'Neil\\sonostune.exe");
+        let has: &'static str = Box::leak(windows_task_xml(&exe.to_string_lossy(), "PC\\zoe").into_boxed_str());
+        let dir = temp("win-utf");
+        let item = WindowsItem { user: "PC\\zoe".into(), scratch: dir.join("t.xml"), runner: Fake::saying(has) };
+        assert_eq!(item.check(exe).unwrap(), Installed::Yes);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn linux_without_a_user_manager_leaves_no_unit() {
         let config = temp("linux-no");
         let item = LinuxItem { config: config.clone(), runner: Fake::failing("enable") };
@@ -442,8 +481,9 @@ mod tests {
         let dir = temp("win-q");
         let item = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::saying(has) };
         assert_eq!(item.check(exe).unwrap(), Installed::Yes);
+        assert_eq!(item.check(Path::new("c:\\apps\\SONOSTUNE.exe")).unwrap(), Installed::Yes, "Windows paths ignore case");
         assert_eq!(item.check(Path::new("D:\\Other\\sonostune.exe")).unwrap(), Installed::Stale);
-        let none = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::failing("/Query") };
+        let none = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::failing("/c") };
         assert_eq!(none.check(exe).unwrap(), Installed::No);
         let denied = WindowsItem { user: "PC\\rene".into(), scratch: dir.join("t.xml"), runner: Fake::failing("/Create") };
         assert!(denied.install(exe).unwrap_err().to_string().contains("schtasks did not accept it"));

@@ -6,27 +6,28 @@
 //! serves no page: it is reached through the room locks and the files in the settings folder, which exist already.
 //!
 //! One owner per room. The service takes a room's lock for as long as it has something to do there, the way the
-//! window's loops do, so a second loop in the window or a terminal is turned away with a message that names the
-//! service. A job that needs the room for a while (a fade, an announcement, the climb of a soft alarm) asks for it,
-//! and the loop lets go and takes it back. A job that cannot be asked (a measurement, a blind test, a restore,
-//! a move) is turned away with the same message, and `service pause` gives the rooms back for a while.
+//! window's loops do. A job that can borrow the room (a fade, an announcement, the climb of a soft alarm) asks the loop,
+//! which lets go and takes it back. A job that needs the room as it was (a measurement, a blind test, a restore, a move)
+//! asks the service to stand down in that room (`lock_for_job`): the service puts its sound back, lets go, and takes
+//! the room again when the job is done. A person never has to type a command for that.
 //!
 //! Rules and ceilings run for the room the person picked last (`remembered`: a rule has no room of its own), the
 //! ceilings of the other rooms run on their own, and a soft climb and the history run for every room of the house.
+//! When the service starts it first puts back what a killed run left in every room, whether or not a rule wants it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::auto::{Handle, Wake, Wall};
 use super::fade::Pace;
 use super::history::Recorder;
 use super::ports::{Device, LockOutcome, Store};
-use super::recover::{unix_now, Told};
+use super::recover::{self, unix_now, Recovery, Told};
 use super::{ceiling, soft};
 use crate::domain::now::clean_text;
 use crate::domain::Player;
@@ -39,7 +40,7 @@ pub const LOCK: &str = "service";
 /// The command the login item starts.
 pub const RUN: &str = "sonostune service run";
 
-/// The command that pauses it, named in the messages that turn a job away from a room it holds.
+/// The command that pauses it, named in the messages that turn a command-line loop away from a room it holds.
 pub const PAUSE: &str = "sonostune service pause";
 
 /// How long a pause lasts when no length is given, in minutes.
@@ -48,29 +49,41 @@ pub const PAUSE_MINUTES: u64 = 30;
 /// How long a pause may last at most, in minutes (a day: longer is a forgotten pause).
 pub const PAUSE_MOST: u64 = 24 * 60;
 
-/// How long the service looks again at what there is to do.
+/// How long the service waits between two looks at the speakers of a room (the climb, the history).
 pub const EVERY: Duration = Duration::from_secs(5);
+
+/// How often it looks at what there is to do (files only), so a job that asks for a room is answered quickly.
+pub const LOOK: Duration = Duration::from_millis(250);
 
 /// How long a loop that was turned away (a window or a terminal has the room) waits before the service asks again.
 pub const RETRY: Duration = Duration::from_secs(60);
 
-/// How long the service waits, when it ends, for the loops to put the sound back.
+/// How long the service waits, when it ends, for the loops to put the sound back. The login items allow more
+/// (`ExitTimeOut` and `TimeoutStopSec`: see `domain::service::STOP_SECONDS`).
 const END_WAIT: Duration = Duration::from_secs(20);
+
+/// How long a job waits for the service to stand down.
+pub const JOB_WAIT: Duration = if cfg!(test) { Duration::from_secs(5) } else { Duration::from_secs(25) };
+
+/// How long `service remove` waits for the service to end by itself before it stops it the hard way.
+pub const REMOVE_WAIT: Duration = Duration::from_secs(25);
 
 /// Is the login item there, and is it this program that it starts?
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Installed {
     /// There is none.
     No,
-    /// There is one, and it starts this copy of sonostune.
+    /// There is one, it starts this copy of sonostune, and the system has it loaded.
     Yes,
+    /// There is one for this copy, but the system does not have it loaded (it was unloaded, or never was).
+    Unloaded,
     /// There is one, and it starts a copy that is somewhere else (the app was moved) or that is gone.
     Stale,
 }
 
 /// What each system keeps to start the service at sign-in. The real ones are in `adapters::login_item`.
 pub trait LoginItem: Send + Sync {
-    /// Is it there, and does it start `exe`?
+    /// Is it there, does it start `exe`, and is it loaded?
     fn check(&self, exe: &Path) -> R<Installed>;
     /// Make it, or replace what is there, so it starts `exe`, and start the service now. Needs no admin rights.
     fn install(&self, exe: &Path) -> R<()>;
@@ -78,11 +91,16 @@ pub trait LoginItem: Send + Sync {
     fn remove(&self) -> R<()>;
 }
 
-/// Install the login item. Twice gives the same: a login item that starts another copy is pointed at this one.
+/// Install the login item. Twice gives the same: a login item that starts another copy is pointed at this one, and
+/// one that is there but not loaded is loaded.
 pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
     let command = "sonostune service remove";
     match item.check(exe)? {
         Installed::Yes => Ok(msg!("service-install-already", command = command)),
+        Installed::Unloaded => {
+            item.install(exe)?;
+            Ok(msg!("service-install-repaired", command = command))
+        }
         Installed::Stale => {
             item.install(exe)?;
             Ok(msg!("service-install-moved", command = command))
@@ -94,15 +112,39 @@ pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
     }
 }
 
-/// Take the login item away, and a pause with it. Taking away what is not there says so and is not an error.
-pub fn remove(item: &dyn LoginItem, store: &dyn Store, exe: &Path) -> R<String> {
+/// Take the login item away, and a pause with it. A running service is asked to end first, so every rule's sound is
+/// put back by the service itself; one that does not let go within `patience` is stopped the hard way, and then
+/// `after_kill` puts back what it left (it gives the lines to say). Taking away what is not there says so and is
+/// not an error.
+pub fn remove(item: &dyn LoginItem, store: &dyn Store, exe: &Path, patience: Duration, after_kill: &mut dyn FnMut() -> Vec<String>) -> R<String> {
     if item.check(exe)? == Installed::No {
         return Ok(msg!("service-remove-none"));
+    }
+    let was_running = running(store);
+    let mut clean = true;
+    if was_running {
+        let _ = store.set_service_stop_request(Some(unix_now()));
+        let until = Instant::now() + patience;
+        while running(store) {
+            if Instant::now() >= until {
+                clean = false;
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = store.set_service_stop_request(None);
     }
     item.remove()?;
     // a pause belongs to the service: nothing of it is left. A store with nowhere to keep it has none to take away.
     let _ = store.set_service_pause(None);
-    Ok(msg!("service-remove-done", command = "sonostune service install"))
+    let mut said = msg!("service-remove-done", command = "sonostune service install");
+    if was_running && !clean {
+        said = format!("{said} {}", msg!("service-remove-killed"));
+        for line in after_kill() {
+            said = format!("{said} {line}");
+        }
+    }
+    Ok(said)
 }
 
 /// Does a service run on this computer now (a login item, or one started by hand)? A look at its lock.
@@ -124,16 +166,23 @@ pub fn paused_minutes(store: &dyn Store, now: u64) -> Option<u64> {
 }
 
 /// What `service status` knows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Status {
     pub installed: Installed,
     pub running: bool,
     /// Minutes of a pause that are left.
     pub paused: Option<u64>,
+    /// The room the rules follow (the one picked last).
+    pub room: Option<String>,
 }
 
 pub fn status(item: &dyn LoginItem, store: &dyn Store, exe: &Path, now: u64) -> R<Status> {
-    Ok(Status { installed: item.check(exe)?, running: running(store), paused: paused_minutes(store, now) })
+    Ok(Status { installed: item.check(exe)?, running: running(store), paused: paused_minutes(store, now), room: rules_room(store) })
+}
+
+/// The name of the room the rules follow.
+pub fn rules_room(store: &dyn Store) -> Option<String> {
+    store.remembered().map(|p| clean_text(&p.room)).filter(|r| !r.is_empty())
 }
 
 impl Status {
@@ -143,11 +192,15 @@ impl Status {
         let mut said = match (self.running, self.installed) {
             (true, Installed::No) => msg!("service-status-by-hand", command = install),
             (true, Installed::Stale) => msg!("service-status-running-moved", command = install),
-            (true, Installed::Yes) => msg!("service-status-running"),
+            (true, Installed::Yes | Installed::Unloaded) => msg!("service-status-running"),
             (false, Installed::Yes) => msg!("service-status-off"),
+            (false, Installed::Unloaded) => msg!("service-status-unloaded", command = install),
             (false, Installed::Stale) => msg!("service-status-moved", command = install),
             (false, Installed::No) => msg!("service-status-none", command = install),
         };
+        if let Some(room) = self.room.as_deref().filter(|_| self.running || self.installed != Installed::No) {
+            said = format!("{said} {}", msg!("service-status-room", room = room));
+        }
         if let Some(minutes) = self.paused {
             said = format!("{said} {}", msg!("service-status-paused", minutes = (minutes as i64), command = "sonostune service resume"));
         }
@@ -155,12 +208,12 @@ impl Status {
     }
 }
 
-/// One line for the window: does it run, and if not, what that means.
-pub fn window_line(running: bool) -> String {
-    if running {
-        msg!("service-window-running")
-    } else {
-        msg!("service-window-off", command = "sonostune service install")
+/// One line for the window: does it run, which room do the rules follow, and if it does not run, what that means.
+pub fn window_line(running: bool, room: Option<&str>) -> String {
+    match (running, room) {
+        (true, Some(room)) => msg!("service-window-running-room", room = room),
+        (true, None) => msg!("service-window-running"),
+        (false, _) => msg!("service-window-off", command = "sonostune service install"),
     }
 }
 
@@ -180,16 +233,55 @@ pub fn resume(store: &dyn Store, now: u64) -> R<String> {
     Ok(if was { msg!("service-resume-done") } else { msg!("service-resume-none") })
 }
 
-/// What a loop or a command is told when the service already looks after a room: no second loop is started.
+/// What a command-line loop is told when the service already looks after a room: no second loop is started.
 pub fn keeps_room(room: &str) -> String {
     msg!("service-keeps-room", room = room, command = PAUSE)
 }
 
-/// Take the service's lock: one service at a time. The lock goes when the process ends, however it ends.
-pub fn take_lock(store: &dyn Store) -> R<Box<dyn Send>> {
+/// What the window says when the service has the room: the window starts no second loop, and names no command.
+pub fn keeps_room_for_window(room: &str) -> String {
+    msg!("service-keeps-room-window", room = room)
+}
+
+/// Take the service's lock: one service at a time. The lock goes when the process ends, however it ends. None when
+/// another service runs already (the caller ends quietly: a login item must not start it again and again).
+pub fn take_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
     match store.lock_raw(LOCK)? {
-        LockOutcome::Got(lock) => Ok(lock),
-        _ => Err(msg!("service-already-running").into()),
+        LockOutcome::Got(lock) => Ok(Some(lock)),
+        _ => Ok(None),
+    }
+}
+
+/// The room's lock and the ask that got it: both go at the end of the job, and then the service takes the room again.
+struct Held(#[allow(dead_code)] Box<dyn Send>, #[allow(dead_code)] Option<Box<dyn Send>>);
+
+/// The room's lock for a job that needs it as it was (a measurement, a blind test, a restore, a move, a profile held
+/// for a while). When the background service has the room, the service is asked to put its sound back and let go,
+/// and it takes the room again when the lock is dropped. A room nobody has is taken at once.
+pub fn lock_for_job(store: &dyn Store, uuid: &str) -> R<LockOutcome> {
+    lock_for_job_within(store, uuid, JOB_WAIT)
+}
+
+pub fn lock_for_job_within(store: &dyn Store, uuid: &str, wait: Duration) -> R<LockOutcome> {
+    let mut last = store.lock_auto(uuid)?;
+    if matches!(last, LockOutcome::Got(_)) || !running(store) {
+        return Ok(last);
+    }
+    let until = Instant::now() + wait;
+    let mut ask: Option<Box<dyn Send>> = None;
+    loop {
+        if ask.is_none() {
+            ask = store.ask_service_for_room(uuid)?;
+        }
+        thread::sleep(Duration::from_millis(25));
+        match store.lock_auto(uuid)? {
+            LockOutcome::Got(lock) => return Ok(LockOutcome::Got(Box::new(Held(lock, ask)))),
+            busy => last = busy,
+        }
+        if Instant::now() >= until {
+            // the ask is withdrawn as `ask` goes out of scope
+            return Ok(last);
+        }
     }
 }
 
@@ -207,48 +299,50 @@ pub trait Make: Send + Sync {
     }
 }
 
-/// A thread that ends when `stop` is set, and that is not started again after it fell over.
+/// A thread that ends when `stop` is set, and that is not started again after it fell over. Dropping it only tells it
+/// to stop: nothing waits for a thread that is busy with a speaker that does not answer.
 struct Worker {
     stop: Arc<AtomicBool>,
-    join: Option<JoinHandle<()>>,
+    done: Option<Receiver<()>>,
     /// It ended because it panicked.
     fell: Arc<AtomicBool>,
 }
 
 impl Worker {
-    /// `fell` is called when the work panicked.
+    /// `on_fall` is called when the work panicked.
     fn start(work: impl FnOnce(&Arc<AtomicBool>) + Send + 'static, on_fall: impl FnOnce() + Send + 'static) -> Worker {
         let stop = Arc::new(AtomicBool::new(false));
         let fell = Arc::new(AtomicBool::new(false));
         let (flag, fall) = (stop.clone(), fell.clone());
-        let join = thread::spawn(move || {
+        let (tx, done) = channel();
+        thread::spawn(move || {
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&flag))).is_err() {
                 fall.store(true, Ordering::SeqCst);
                 on_fall();
             }
+            let _ = tx.send(());
         });
-        Worker { stop, join: Some(join), fell }
+        Worker { stop, done: Some(done), fell }
     }
 
     fn alive(&self) -> bool {
-        self.join.as_ref().is_some_and(|j| !j.is_finished())
+        self.done.as_ref().is_some_and(|d| matches!(d.try_recv(), Err(TryRecvError::Empty)))
     }
 
     fn fell(&self) -> bool {
         self.fell.load(Ordering::SeqCst)
     }
 
-    fn end(&mut self) {
+    /// Tell it to stop, and hand over what says it has.
+    fn into_done(mut self) -> Option<Receiver<()>> {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(j) = self.join.take() {
-            let _ = j.join();
-        }
+        self.done.take()
     }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.end();
+        self.stop.store(true, Ordering::SeqCst);
     }
 }
 
@@ -318,10 +412,15 @@ struct Room {
     sp: Arc<dyn Device>,
     /// The rules and the ceilings of the room.
     rules: Option<Handle>,
+    /// The loop that was let go of is still putting the sound back: the next one waits for it.
+    ending: Option<Receiver<()>>,
     /// When the rules' loop may be started again after it was turned away or ended.
     retry_at: Option<Instant>,
     soft: Option<Worker>,
     history: Option<Worker>,
+    /// Puts back what a killed run left here. No loop starts in the room before it is done.
+    recovery: Option<Worker>,
+    recovered: Arc<AtomicBool>,
 }
 
 /// The supervisor: looks at what there is to do for each room, starts what is missing and stops what is not wanted.
@@ -331,9 +430,15 @@ pub struct Service {
     make: Arc<dyn Make>,
     say: Say,
     rooms: BTreeMap<String, Room>,
-    /// How long between two looks, and how long a loop that was turned away waits.
+    /// Loops that were let go of (their room left the house) and are still putting the sound back.
+    leaving: Vec<Receiver<()>>,
+    /// How long between two looks at a speaker, how long between two looks at the files, and how long a loop that was
+    /// turned away waits.
     every: Duration,
+    look: Duration,
     retry: Duration,
+    /// When this service started (seconds since 1970): a request to end that is older is not for it.
+    started: u64,
     /// What was said about the rooms that are not known, so it is said once.
     told_empty: bool,
     paused: bool,
@@ -341,21 +446,27 @@ pub struct Service {
 
 impl Service {
     pub fn new(store: Arc<dyn Store>, wall: Arc<dyn Wall>, make: Arc<dyn Make>, say: Say) -> Service {
-        Service { store, wall, make, say, rooms: BTreeMap::new(), every: EVERY, retry: RETRY, told_empty: false, paused: false }
+        Service { store, wall, make, say, rooms: BTreeMap::new(), leaving: Vec::new(), every: EVERY, look: LOOK, retry: RETRY, started: unix_now(), told_empty: false, paused: false }
     }
 
     /// The same, with its own pace (for a test).
     pub fn with_pace(mut self, every: Duration, retry: Duration) -> Service {
         self.every = every;
+        self.look = every;
         self.retry = retry;
         self
     }
 
-    /// Look and act until `stop` is set, then give every room back with the sound put back.
+    /// Look and act until `stop` is set or someone asks the service to end, then give every room back with the sound
+    /// put back.
     pub fn run(&mut self, stop: &AtomicBool) {
+        self.started = unix_now();
         while !stop.load(Ordering::SeqCst) {
+            if self.store.service_stop_request().is_some_and(|at| at.saturating_add(1) >= self.started) {
+                break;
+            }
             self.pass();
-            if !nap(stop, self.every) {
+            if !nap(stop, self.look) {
                 break;
             }
         }
@@ -364,20 +475,20 @@ impl Service {
 
     /// Stop everything at once and wait (not for ever) until the sound is back in every room.
     pub fn end(&mut self) {
-        let mut ending: Vec<Receiver<()>> = Vec::new();
-        for room in self.rooms.values_mut() {
-            if let Some(h) = room.rules.take() {
+        let mut ending: Vec<Receiver<()>> = std::mem::take(&mut self.leaving);
+        for room in std::mem::take(&mut self.rooms).into_values() {
+            if let Some(h) = room.rules {
                 ending.push(h.release());
             }
-            for w in [&room.soft, &room.history].into_iter().flatten() {
-                w.stop.store(true, Ordering::SeqCst);
+            ending.extend(room.ending);
+            for w in [room.soft, room.history, room.recovery].into_iter().flatten() {
+                ending.extend(w.into_done());
             }
         }
         let until = Instant::now() + END_WAIT;
         for rx in ending {
             let _ = rx.recv_timeout(until.saturating_duration_since(Instant::now()));
         }
-        self.rooms.clear();
     }
 
     /// Is a pause on? Said by the last pass.
@@ -390,7 +501,7 @@ impl Service {
         self.rooms.len()
     }
 
-    /// One look.
+    /// One look. It never waits for a speaker: what has to wait is handed to a thread.
     pub fn pass(&mut self) {
         let store = self.store.clone();
         self.paused = paused_minutes(&*store, unix_now()).is_some();
@@ -402,19 +513,37 @@ impl Service {
         } else {
             self.told_empty = false;
         }
-        // a room that left the house, or answers at another address now, is forgotten: its loops end, and the sound is put back
+        self.leaving.retain(|rx| matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        // a room that left the house, or answers at another address now, is forgotten: its loop is let go of (it puts the
+        // sound back on its own thread) and the others carry on
         let keep: Vec<(&str, &str)> = house.iter().map(|p| (p.uuid.as_str(), p.address.as_str())).collect();
-        self.rooms.retain(|uuid, r| keep.contains(&(uuid.as_str(), r.player.address.as_str())));
+        let gone: Vec<String> = self.rooms.iter().filter(|(u, r)| !keep.contains(&(u.as_str(), r.player.address.as_str()))).map(|(u, _)| u.clone()).collect();
+        for uuid in gone {
+            if let Some(room) = self.rooms.remove(&uuid) {
+                if let Some(h) = room.rules {
+                    self.leaving.push(h.release());
+                }
+                self.leaving.extend(room.ending);
+            }
+        }
         let picked = store.remembered().map(|p| p.uuid);
         let ceilings = ceiling::all(&*store);
         let rules_wanted = store.load_auto().map(|f| f.on && !f.rules.is_empty());
         for p in &house {
             let make = self.make.clone();
-            let room = self.rooms.entry(p.uuid.clone()).or_insert_with(|| Room { player: p.clone(), sp: make.speaker(p), rules: None, retry_at: None, soft: None, history: None });
+            let (say, every) = (self.say.clone(), self.every);
+            let room = self.rooms.entry(p.uuid.clone()).or_insert_with(|| {
+                let sp = make.speaker(p);
+                let recovered = Arc::new(AtomicBool::new(false));
+                let (r_sp, r_store, r_say, r_name, r_done) = (sp.clone(), store.clone(), say.clone(), clean_text(&p.room), recovered.clone());
+                let recovery = Worker::start(move |stop| recover_room(&*r_sp, &*r_store, stop, every, &r_done, &|s| r_say(&msg!("service-room-said", room = r_name.as_str(), said = s))), || {});
+                Room { player: p.clone(), sp, rules: None, ending: None, retry_at: None, soft: None, history: None, recovery: Some(recovery), recovered }
+            });
             let name = clean_text(&p.room);
-            // the rules and the ceilings
+            // a pause, or a job that asked this room to stand down, stops the loops that write to it
+            let hold = self.paused || store.service_asked(&p.uuid);
             let mine = picked.as_deref() == Some(p.uuid.as_str());
-            let want = !self.paused
+            let want = !hold
                 && match (&ceilings, &rules_wanted) {
                     (Ok(list), rules) => list.iter().any(|c| c.uuid == p.uuid) || (mine && *rules.as_ref().unwrap_or(&false)),
                     // the files can't be read now: what runs keeps running, and nothing new is started
@@ -425,17 +554,20 @@ impl Service {
                 room.retry_at = Some(Instant::now() + self.retry);
             }
             if want {
-                if room.rules.is_none() && room.retry_at.is_none_or(|t| Instant::now() >= t) {
+                let ready = room.recovered.load(Ordering::SeqCst) && room.retry_at.is_none_or(|t| Instant::now() >= t);
+                if room.rules.is_none() && ready {
                     let (say, room_name) = (self.say.clone(), name.clone());
                     let said: Box<dyn FnMut(Told) + Send> = Box::new(move |t| say(&msg!("service-room-said", room = room_name.as_str(), said = t.text())));
-                    room.rules = Some(Handle::start(room.sp.clone(), store.clone(), make.wake(p), self.wall.clone(), said, None));
+                    room.rules = Some(Handle::start(room.sp.clone(), store.clone(), make.wake(p), self.wall.clone(), said, room.ending.take()));
                 }
             } else if let Some(h) = room.rules.take() {
-                // the sound is put back before the room is let go
-                drop(h);
+                // the loop puts the sound back on its own thread; the next one waits for it
+                room.ending = Some(h.release());
             }
-            // the climb of the soft alarms, and the history: for every room
-            if room.soft.as_ref().is_none_or(|w| !w.alive() && !w.fell()) {
+            // the climb of the soft alarms stops while the room is held back, and the history goes on: it only reads
+            if hold {
+                room.soft = None;
+            } else if room.soft.as_ref().is_none_or(|w| !w.alive() && !w.fell()) {
                 let (sp, st, say, room_name) = (room.sp.clone(), store.clone(), self.say.clone(), name.clone());
                 let (pace, every) = (make.clone(), self.every);
                 let (fall, fall_room) = (say.clone(), room_name.clone());
@@ -458,6 +590,45 @@ impl Service {
             }
         }
     }
+}
+
+/// Put back what a killed run left in this room, when the room is free. A speaker that does not answer is tried again
+/// until it does. Another sonostune that holds the room has its own note to look after.
+fn recover_room(sp: &dyn Device, store: &dyn Store, stop: &AtomicBool, every: Duration, done: &AtomicBool, say: &dyn Fn(&str)) {
+    let mut told: Option<String> = None;
+    loop {
+        match store.lock_auto(&sp.player().uuid) {
+            Ok(LockOutcome::Got(lock)) => {
+                let outcome = recover::recover_locked(sp, store);
+                drop(lock);
+                match outcome {
+                    Recovery::Nothing | Recovery::Done(None) => break,
+                    Recovery::Done(Some(m)) => {
+                        say(&m);
+                        break;
+                    }
+                    Recovery::Pending(m) => {
+                        if told.as_deref() != Some(m.as_str()) {
+                            say(&m);
+                            told = Some(m);
+                        }
+                    }
+                }
+            }
+            Ok(_) => break,
+            Err(e) => {
+                let m = e.to_string();
+                if told.as_deref() != Some(m.as_str()) {
+                    say(&m);
+                    told = Some(m);
+                }
+            }
+        }
+        if !nap(stop, every) {
+            return;
+        }
+    }
+    done.store(true, Ordering::SeqCst);
 }
 
 /// Bring a room's soft alarms up when they ring, until `stop`. A room with no soft alarm is not asked anything.
@@ -505,6 +676,51 @@ fn record(sp: &dyn Device, store: &dyn Store, stop: &AtomicBool, every: Duration
     }
 }
 
+/// What a stand-in for the service saw, for the tests of the jobs that ask it for a room.
+#[cfg(test)]
+pub(crate) struct Seen {
+    pub asked: bool,
+    pub took_back: bool,
+}
+
+/// Run `job` while a stand-in for the service holds these rooms: it lets go of a room when a job asks it to stand down, and
+/// takes the room again when the ask is withdrawn.
+#[cfg(test)]
+pub(crate) fn with_service_standing_in<T>(store: &crate::app::fakes::MemStore, rooms: &[&str], job: impl FnOnce() -> T) -> (T, Seen) {
+    let service = take_lock(store).unwrap().unwrap();
+    let (stop, asked, back, ready) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+    let out = thread::scope(|sc| {
+        sc.spawn(|| {
+            let mut locks: Vec<(String, Option<Box<dyn Send>>)> = rooms.iter().map(|r| (r.to_string(), store.lock_auto(r).unwrap().got())).collect();
+            ready.store(true, Ordering::SeqCst);
+            while !stop.load(Ordering::SeqCst) {
+                for (room, lock) in locks.iter_mut() {
+                    let wanted = store.service_asked(room);
+                    if wanted && lock.is_some() {
+                        *lock = None;
+                        asked.store(true, Ordering::SeqCst);
+                    } else if !wanted && lock.is_none() && asked.load(Ordering::SeqCst) {
+                        *lock = store.lock_auto(room).unwrap().got();
+                        back.store(lock.is_some(), Ordering::SeqCst);
+                    }
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        while !ready.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let out = job();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !back.load(Ordering::SeqCst) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::SeqCst);
+        out
+    });
+    drop(service);
+    (out, Seen { asked: asked.load(Ordering::SeqCst), took_back: back.load(Ordering::SeqCst) })
+}
 
 #[cfg(test)]
 mod tests {
@@ -522,6 +738,10 @@ mod tests {
     struct Fakes {
         speakers: BTreeMap<String, Arc<FakeSpeaker>>,
         waits: Arc<AtomicUsize>,
+        /// Rooms whose loop blocks for seconds on every wait.
+        stuck: Arc<Mutex<Vec<String>>>,
+        /// The next loop that is made panics.
+        panics: Arc<AtomicBool>,
     }
 
     /// Waits for nothing but a moment, and counts.
@@ -539,7 +759,13 @@ mod tests {
         fn speaker(&self, room: &Player) -> Arc<dyn Device> {
             self.speakers[&room.uuid].clone()
         }
-        fn wake(&self, _: &Player) -> Box<dyn Wake + Send> {
+        fn wake(&self, room: &Player) -> Box<dyn Wake + Send> {
+            if self.panics.swap(false, Ordering::SeqCst) {
+                return Box::new(Panics);
+            }
+            if self.stuck.lock().unwrap().contains(&room.uuid) {
+                return Box::new(Stuck);
+            }
             Box::new(FakeWake::default())
         }
         fn pace(&self, stop: Arc<AtomicBool>) -> Box<dyn Pace + Send + Sync> {
@@ -551,6 +777,8 @@ mod tests {
         store: Arc<MemStore>,
         waits: Arc<AtomicUsize>,
         said: Arc<Mutex<Vec<String>>>,
+        stuck: Arc<Mutex<Vec<String>>>,
+        panics: Arc<AtomicBool>,
         service: Service,
     }
 
@@ -565,12 +793,13 @@ mod tests {
         let players: Vec<Player> = rooms.iter().map(|(p, _)| p.clone()).collect();
         store.remember_house(&players);
         let waits = Arc::new(AtomicUsize::new(0));
-        let make = Fakes { speakers: rooms.iter().map(|(p, sp)| (p.uuid.clone(), sp.clone())).collect(), waits: waits.clone() };
+        let (stuck, panics) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(false)));
+        let make = Fakes { speakers: rooms.iter().map(|(p, sp)| (p.uuid.clone(), sp.clone())).collect(), waits: waits.clone(), stuck: stuck.clone(), panics: panics.clone() };
         let said = Arc::new(Mutex::new(Vec::new()));
         let lines = said.clone();
         let say: Say = Arc::new(move |s: &str| lines.lock().unwrap().push(s.to_string()));
         let service = Service::new(store.clone(), Arc::new(FixedWall::at(12 * 60)), Arc::new(make), say).with_pace(Duration::from_millis(5), Duration::from_millis(20));
-        Rig { store, waits, said, service }
+        Rig { store, waits, said, stuck, panics, service }
     }
 
     fn one() -> (Rig, Arc<FakeSpeaker>) {
@@ -585,6 +814,15 @@ mod tests {
             assert!(Instant::now() < until, "gave up waiting until {what}");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// One look after every room has looked for a note that a killed run left (a loop only starts after that).
+    fn ready(service: &mut Service) {
+        eventually("every room was looked at for a note", || {
+            service.pass();
+            service.rooms.values().all(|r| r.recovered.load(Ordering::SeqCst))
+        });
+        service.pass();
     }
 
     fn tv_rule(store: &MemStore) {
@@ -602,7 +840,7 @@ mod tests {
         let (mut r, sp) = one();
         sp.edit(|s| s.format = AudioFormat(59)); // the TV sends Atmos
         tv_rule(&r.store);
-        r.service.pass();
+        ready(&mut r.service);
         eventually("the rule switched the profile", || sp.state().night);
         assert!(sp.state().speech != crate::domain::Speech::Off);
         r.service.end();
@@ -615,11 +853,11 @@ mod tests {
         let (mut r, sp) = one();
         sp.edit(|s| s.format = AudioFormat(59));
         r.store.save_auto(&AutoFile { on: false, rules: vec![Rule::parse_line("tv late").unwrap()], unread: vec![] }).unwrap();
-        r.service.pass();
+        ready(&mut r.service);
         thread::sleep(Duration::from_millis(100));
         assert!(!sp.state().night, "off is off");
         tv_rule(&r.store);
-        r.service.pass();
+        ready(&mut r.service);
         eventually("the rule switched the profile", || sp.state().night);
         r.service.end();
     }
@@ -633,7 +871,7 @@ mod tests {
         kitchen_sp.edit(|s| s.volume = 50);
         let mut r = rig(&[(den(), den_sp.clone()), (kitchen.clone(), kitchen_sp.clone())]);
         ceiling_of(&r.store, &kitchen, 20);
-        r.service.pass();
+        ready(&mut r.service);
         eventually("the kitchen came down", || kitchen_sp.state().volume <= 20);
         assert_eq!(den_sp.state().volume, 50, "a room with no ceiling is left alone");
         assert!(den_sp.writes().is_empty(), "and is not even written to");
@@ -649,7 +887,7 @@ mod tests {
         sp.set_clock(Some(SpeakerTime::weekday_at(2, TimeOfDay { hour: 7, minute: 1 })));
         soft::add(&*sp, &*r.store, &den(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
         ceiling_of(&r.store, &den(), 40);
-        r.service.pass();
+        ready(&mut r.service);
         // the climb has looked at the quiet room before the music starts: music that already plays is never taken for an alarm
         eventually("the climb looked", || r.waits.load(Ordering::SeqCst) >= 3);
         sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
@@ -663,7 +901,7 @@ mod tests {
     fn the_history_keeps_what_plays_only_while_it_is_on() {
         let (mut r, sp) = one();
         sp.set_now(NowPlaying { title: "Song".into(), artist: "Band".into(), state: Play::Playing, ..Default::default() }.with_source(Source::Queue));
-        r.service.pass();
+        ready(&mut r.service);
         thread::sleep(Duration::from_millis(80));
         assert!(r.store.load_history().unwrap().is_empty(), "off until it is turned on");
         r.store.set_history_enabled(true).unwrap();
@@ -678,17 +916,17 @@ mod tests {
         let (mut r, sp) = one();
         sp.edit(|s| s.format = AudioFormat(59));
         tv_rule(&r.store);
-        r.service.pass();
+        ready(&mut r.service);
         eventually("the rule switched", || sp.state().night);
         pause(&*r.store, 5, unix_now()).unwrap();
-        r.service.pass();
+        ready(&mut r.service);
         assert!(r.service.paused());
-        assert!(!sp.state().night, "the sound is back before the room is let go");
-        let held = r.store.lock_auto(&den().uuid).unwrap().got();
-        assert!(held.is_some(), "a measurement can take the room now");
-        drop(held);
+        eventually("the sound is back and the room is let go", || {
+            let free = r.store.lock_auto(&den().uuid).unwrap().got().is_some();
+            free && !sp.state().night
+        });
         resume(&*r.store, unix_now()).unwrap();
-        r.service.pass();
+        ready(&mut r.service);
         eventually("the rule switched again", || sp.state().night);
         r.service.end();
     }
@@ -700,7 +938,7 @@ mod tests {
         tv_rule(&r.store);
         r.store.foreign.lock().unwrap().push(den().uuid);
         for _ in 0..4 {
-            r.service.pass();
+            ready(&mut r.service);
             thread::sleep(Duration::from_millis(30));
         }
         assert!(!sp.state().night && sp.writes().is_empty(), "nothing is written to a room another sonostune looks after");
@@ -708,7 +946,7 @@ mod tests {
         assert!(told <= 4, "{told}");
         r.store.foreign.lock().unwrap().clear();
         eventually("the service took the room once it was free", || {
-            r.service.pass();
+            ready(&mut r.service);
             sp.state().night
         });
         r.service.end();
@@ -722,13 +960,13 @@ mod tests {
         den_sp.edit(|s| s.format = AudioFormat(59));
         let mut r = rig(&[(den(), den_sp.clone()), (kitchen.clone(), kitchen_sp)]);
         tv_rule(&r.store);
-        r.service.pass();
+        ready(&mut r.service);
         eventually("the rule switched", || den_sp.state().night);
         assert_eq!(r.service.rooms(), 2);
         r.store.remember_house(&[kitchen]);
-        r.service.pass();
+        ready(&mut r.service);
         assert_eq!(r.service.rooms(), 1);
-        assert!(!den_sp.state().night, "dropping the room put the sound back");
+        eventually("dropping the room put the sound back", || !den_sp.state().night);
         r.service.end();
     }
 
@@ -737,7 +975,7 @@ mod tests {
         let said = Arc::new(Mutex::new(Vec::new()));
         let lines = said.clone();
         let say: Say = Arc::new(move |s: &str| lines.lock().unwrap().push(s.to_string()));
-        let make = Fakes { speakers: BTreeMap::new(), waits: Arc::new(AtomicUsize::new(0)) };
+        let make = Fakes { speakers: BTreeMap::new(), waits: Arc::new(AtomicUsize::new(0)), stuck: Arc::default(), panics: Arc::default() };
         let mut service = Service::new(Arc::new(MemStore::default()), Arc::new(FixedWall::at(0)), Arc::new(make), say);
         service.pass();
         service.pass();
@@ -756,6 +994,225 @@ mod tests {
         });
         eventually("it fell", || w.fell());
         assert_eq!((told.load(Ordering::SeqCst), w.alive()), (1, false));
+    }
+
+    /// A fake wake that blocks for a long time on every wait, like a speaker that does not answer.
+    struct Stuck;
+
+    impl Wake for Stuck {
+        fn wait(&mut self, _: Duration) -> bool {
+            thread::sleep(Duration::from_millis(1500));
+            true
+        }
+    }
+
+    /// A wake that panics the first time it is used.
+    struct Panics;
+
+    impl Wake for Panics {
+        fn wait(&mut self, _: Duration) -> bool {
+            panic!("a bug in the loop");
+        }
+    }
+
+    #[test]
+    fn a_kill_in_a_room_no_rule_wants_is_put_back_when_the_service_starts() {
+        use crate::app::auto::Auto;
+        let (mut r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        // a run that was killed: it switched the profile and left its note. The rules were removed since (and so were switched off).
+        let mut run = Auto::default();
+        run.tick(&*sp, &*r.store, &[Rule::parse_line("tv late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*sp, &*r.store);
+        assert!(sp.state().night && r.store.note_count() == 1);
+        std::mem::forget(run);
+        r.store.save_auto(&AutoFile::default()).unwrap();
+        ready(&mut r.service);
+        eventually("the sound was put back", || !sp.state().night && r.store.note_count() == 0);
+        assert!(r.said.lock().unwrap().iter().any(|l| l.starts_with("Den: ")), "{:?}", r.said.lock().unwrap());
+        r.service.end();
+    }
+
+    #[test]
+    fn a_speaker_that_is_not_back_keeps_its_note_and_nothing_new_starts_there() {
+        use crate::app::auto::Auto;
+        let (mut r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        let mut run = Auto::default();
+        run.tick(&*sp, &*r.store, &[Rule::parse_line("tv late").unwrap()], 12 * 60, Duration::ZERO).unwrap();
+        run.keep_note(&*sp, &*r.store);
+        std::mem::forget(run);
+        tv_rule(&r.store);
+        sp.fail_writes_of(crate::domain::Setting::Night);
+        r.service.pass();
+        thread::sleep(Duration::from_millis(150));
+        r.service.pass();
+        assert_eq!(r.store.note_count(), 1, "the note stays while it can't be put back");
+        assert!(r.service.rooms.values().all(|room| room.rules.is_none()), "no loop starts on top of it");
+        r.service.end();
+    }
+
+    #[test]
+    fn a_room_that_leaves_or_stops_does_not_hold_up_the_other_rooms() {
+        let den_sp = Arc::new(FakeSpeaker::with_player(den()));
+        let kitchen = Player::new("192.0.2.61", "RINCON_KITCHEN", "Kitchen");
+        let kitchen_sp = Arc::new(FakeSpeaker::with_player(kitchen.clone()));
+        den_sp.edit(|s| s.volume = 50);
+        let mut r = rig(&[(den(), den_sp.clone()), (kitchen.clone(), kitchen_sp)]);
+        // the kitchen's loop is stuck on a speaker that does not answer: ending it would take seconds
+        r.stuck.lock().unwrap().push(kitchen.uuid.clone());
+        ceiling_of(&r.store, &kitchen, 20);
+        ceiling_of(&r.store, &den(), 20);
+        ready(&mut r.service);
+        eventually("the den came down", || den_sp.state().volume <= 20);
+        thread::sleep(Duration::from_millis(100));
+        // the kitchen leaves the house, and a pause is on for the others: neither waits for the stuck loop
+        r.store.remember_house(&[den()]);
+        let at = Instant::now();
+        ready(&mut r.service);
+        pause(&*r.store, 5, unix_now()).unwrap();
+        ready(&mut r.service);
+        assert!(at.elapsed() < Duration::from_millis(900), "{:?}", at.elapsed());
+        assert_eq!(r.service.rooms(), 1);
+        r.service.end();
+    }
+
+    #[test]
+    fn a_panic_in_a_rules_loop_puts_the_sound_back_says_so_and_the_loop_starts_again() {
+        let (mut r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        tv_rule(&r.store);
+        r.panics.store(true, Ordering::SeqCst);
+        ready(&mut r.service);
+        eventually("the loop fell and put the sound back", || r.said.lock().unwrap().iter().any(|l| l.contains("internal error")) && !sp.state().night);
+        assert_eq!(r.store.note_count(), 0);
+        // the next loop works: the service did not go down with it
+        eventually("the loop was started again", || {
+            ready(&mut r.service);
+            sp.state().night
+        });
+        r.service.end();
+        assert!(!sp.state().night);
+    }
+
+    #[test]
+    fn a_room_that_is_asked_to_stand_down_puts_its_sound_back_lends_the_lock_and_takes_the_room_again() {
+        let (r, sp) = one();
+        sp.edit(|s| s.format = AudioFormat(59));
+        tv_rule(&r.store);
+        let Rig { store, mut service, .. } = r;
+        let _service_lock = take_lock(&*store).unwrap().unwrap();
+        let stop = AtomicBool::new(false);
+        let uuid = den().uuid;
+        thread::scope(|sc| {
+            let run = sc.spawn(|| service.run(&stop));
+            eventually("the rule switched", || sp.state().night);
+            // a measurement asks
+            let guard = crate::app::auto::measure_guard(&*store, &uuid, "Den").expect("the service made room");
+            assert!(!sp.state().night, "its sound was put back before it let go");
+            assert_eq!(store.note_count(), 0);
+            thread::sleep(Duration::from_millis(150));
+            assert!(!sp.state().night, "and it keeps its hands off while the job has the room");
+            drop(guard);
+            eventually("the service has the room again", || sp.state().night);
+            stop.store(true, Ordering::SeqCst);
+            run.join().unwrap();
+        });
+        assert!(!sp.state().night, "ended: the sound is back");
+    }
+
+    #[test]
+    fn a_pause_and_a_job_stop_the_soft_climb_of_the_room_while_it_is_held() {
+        let (mut r, sp) = one();
+        sp.edit(|s| s.volume = 10);
+        sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+        soft::add(&*sp, &*r.store, &den(), TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Daily, 30, None, Duration::from_secs(600)).unwrap();
+        ready(&mut r.service);
+        assert!(r.service.rooms.values().all(|room| room.soft.is_some()));
+        let ask = r.store.ask_service_for_room(&den().uuid).unwrap().unwrap();
+        ready(&mut r.service);
+        assert!(r.service.rooms.values().all(|room| room.soft.is_none()), "no climb while a job has the room");
+        drop(ask);
+        ready(&mut r.service);
+        assert!(r.service.rooms.values().all(|room| room.soft.is_some()), "and it comes back");
+        pause(&*r.store, 5, unix_now()).unwrap();
+        ready(&mut r.service);
+        assert!(r.service.rooms.values().all(|room| room.soft.is_none()));
+        r.service.end();
+    }
+
+    #[test]
+    fn a_job_with_no_service_takes_the_room_at_once_and_a_service_that_never_answers_is_not_waited_for_ever() {
+        let store = MemStore::default();
+        assert!(matches!(lock_for_job_within(&store, "RINCON_A", Duration::from_millis(50)).unwrap(), LockOutcome::Got(_)));
+        // a service that holds the room and never lets go
+        let _service = take_lock(&store).unwrap().unwrap();
+        let _room = store.lock_auto("RINCON_A").unwrap().got().unwrap();
+        let at = Instant::now();
+        assert!(!matches!(lock_for_job_within(&store, "RINCON_A", Duration::from_millis(200)).unwrap(), LockOutcome::Got(_)));
+        assert!(at.elapsed() < Duration::from_secs(2));
+        assert!(!store.service_asked("RINCON_A"), "the ask is withdrawn");
+        // another sonostune's loop with no service running is a plain refusal at once
+        drop(_service);
+        let at = Instant::now();
+        assert!(!matches!(lock_for_job_within(&store, "RINCON_A", Duration::from_secs(5)).unwrap(), LockOutcome::Got(_)));
+        assert!(at.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn remove_asks_a_running_service_to_end_and_only_then_takes_the_item_away() {
+        let store = Arc::new(MemStore::default());
+        let item = Item(Mutex::new(Some("/a/sonostune".into())));
+        let lock = take_lock(&*store).unwrap().unwrap();
+        let st = store.clone();
+        // a service that ends when asked
+        let ends = thread::spawn(move || {
+            while st.service_stop_request().is_none() {
+                thread::sleep(Duration::from_millis(5));
+            }
+            drop(lock);
+        });
+        let said = remove(&item, &*store, Path::new("/a/sonostune"), Duration::from_secs(5), &mut || panic!("it ended by itself: nothing to look for")).unwrap();
+        ends.join().unwrap();
+        assert!(!said.contains("hard way"), "{said}");
+        assert_eq!(item.check(Path::new("/a/sonostune")).unwrap(), Installed::No);
+        assert_eq!(store.service_stop_request(), None, "the request is taken back");
+    }
+
+    #[test]
+    fn remove_looks_in_every_room_for_what_a_service_that_would_not_end_left() {
+        let store = MemStore::default();
+        let item = Item(Mutex::new(Some("/a/sonostune".into())));
+        let _stubborn = take_lock(&store).unwrap().unwrap();
+        let mut looked = 0;
+        let said = remove(&item, &store, Path::new("/a/sonostune"), Duration::from_millis(100), &mut || {
+            looked += 1;
+            vec!["Den: put back.".to_string()]
+        })
+        .unwrap();
+        assert_eq!(looked, 1);
+        assert!(said.contains("hard way") && said.ends_with("Den: put back."), "{said}");
+        assert_eq!(item.check(Path::new("/a/sonostune")).unwrap(), Installed::No);
+    }
+
+    #[test]
+    fn a_request_to_end_from_before_the_service_started_is_not_for_it() {
+        let (mut r, _sp) = one();
+        r.store.set_service_stop_request(Some(unix_now().saturating_sub(100))).unwrap();
+        let stop = AtomicBool::new(false);
+        let store = r.store.clone();
+        thread::scope(|sc| {
+            let run = sc.spawn(|| r.service.run(&stop));
+            thread::sleep(Duration::from_millis(100));
+            assert!(!run.is_finished(), "an old request is ignored");
+            store.set_service_stop_request(Some(unix_now())).unwrap();
+            let until = Instant::now() + Duration::from_secs(5);
+            while !run.is_finished() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(run.is_finished(), "a new one ends it");
+            stop.store(true, Ordering::SeqCst);
+        });
     }
 
     #[test]
@@ -777,10 +1234,9 @@ mod tests {
     fn only_one_service_runs_and_the_lock_goes_with_it() {
         let store = MemStore::default();
         assert!(!running(&store));
-        let lock = take_lock(&store).unwrap();
+        let lock = take_lock(&store).unwrap().unwrap();
         assert!(running(&store));
-        let e = take_lock(&store).err().unwrap().to_string();
-        assert!(e.contains("already running"), "{e}");
+        assert!(take_lock(&store).unwrap().is_none(), "a second one ends quietly");
         drop(lock);
         assert!(!running(&store));
     }
@@ -788,11 +1244,12 @@ mod tests {
     #[test]
     fn the_window_line_says_whether_it_runs() {
         let store = MemStore::default();
-        let off = window_line(running(&store));
+        let off = window_line(running(&store), Some("Den"));
         assert!(off.contains("is off") && off.contains("sonostune service install"), "{off}");
-        let _lock = take_lock(&store).unwrap();
-        let on = window_line(running(&store));
-        assert!(on.contains("The background service runs"), "{on}");
+        let _lock = take_lock(&store).unwrap().unwrap();
+        let on = window_line(running(&store), Some("Den"));
+        assert!(on.contains("The background service runs") && on.contains("The rules follow Den."), "{on}");
+        assert!(window_line(true, None).ends_with("closed."));
     }
 
     /// A login item in memory.
@@ -826,15 +1283,18 @@ mod tests {
         assert!(install(&item, Path::new("/b/sonostune")).unwrap().contains("another copy"));
         assert_eq!(item.check(Path::new("/b/sonostune")).unwrap(), Installed::Yes);
         pause(&store, 10, 1000).unwrap();
-        let removed = remove(&item, &store, Path::new("/b/sonostune")).unwrap();
+        let removed = remove(&item, &store, Path::new("/b/sonostune"), Duration::from_millis(100), &mut || panic!("nothing ran")).unwrap();
         assert!(removed.contains("stopped and removed") && removed.contains("sonostune service install"), "{removed}");
         assert_eq!(store.service_pause_until(), None, "the pause goes with it");
-        assert!(remove(&item, &store, exe).unwrap().contains("not installed"));
+        assert!(remove(&item, &store, exe, Duration::from_millis(100), &mut || panic!("nothing ran")).unwrap().contains("not installed"));
     }
 
     #[test]
     fn the_status_says_what_it_does_in_every_state() {
-        let say = |installed, running, paused| Status { installed, running, paused }.text();
+        let say = |installed, running, paused| Status { installed, running, paused, room: None }.text();
+        assert!(say(Installed::Unloaded, false, None).contains("not loaded"));
+        assert!(Status { installed: Installed::Yes, running: true, paused: None, room: Some("Den".into()) }.text().ends_with("The rules follow Den."));
+        assert!(!Status { installed: Installed::No, running: false, paused: None, room: Some("Den".into()) }.text().contains("Den"));
         assert!(say(Installed::No, false, None).contains("not installed") && say(Installed::No, false, None).contains("sonostune service install"));
         assert!(say(Installed::Yes, false, None).contains("not running right now"));
         assert!(say(Installed::Yes, true, None).starts_with("The background service is running."));

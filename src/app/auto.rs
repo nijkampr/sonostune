@@ -1129,7 +1129,7 @@ const PREDECESSOR_WAIT: Duration = Duration::from_secs(5);
 
 /// What a person is told when another sonostune already runs the loop for this room.
 pub fn already_running(room: &str) -> String {
-    msg!("auto-already-running", room = room, command = crate::app::service::PAUSE)
+    msg!("auto-already-running", room = room)
 }
 
 /// What a person is told when something else in this sonostune has the room: a measurement, or a loop still putting the sound back.
@@ -1139,7 +1139,7 @@ pub fn busy_here() -> String {
 
 /// What a person is told when a measurement can't start because automatic profiles run elsewhere.
 pub fn cant_measure(room: &str) -> String {
-    msg!("auto-cant-measure", room = room, command = crate::app::service::PAUSE)
+    msg!("auto-cant-measure", room = room)
 }
 
 /// How long a measurement waits for the loop before it to put the sound back.
@@ -1148,7 +1148,8 @@ const LOOP_END_WAIT: Duration = Duration::from_secs(10);
 /// Before a measurement: take the room's lock, so no automatic loop runs during it, and hold it
 /// until the guard is dropped.
 pub fn measure_guard(store: &dyn Store, uuid: &str, room: &str) -> R<Box<dyn Send>> {
-    match store.lock_auto(uuid)? {
+    // the background service, when it has the room, puts its sound back and lets go for the measurement
+    match super::service::lock_for_job(store, uuid)? {
         LockOutcome::Got(guard) => Ok(guard),
         LockOutcome::HeldHere => Err(busy_here().into()),
         LockOutcome::HeldElsewhere => Err(cant_measure(room).into()),
@@ -1287,7 +1288,7 @@ impl Handle {
                         say(Told::News(match other {
                             Err(e) => e.to_string(),
                             Ok(LockOutcome::HeldHere) => busy_here(),
-                            _ if super::service::running(&*store) => super::service::keeps_room(&room),
+                            _ if super::service::running(&*store) => super::service::keeps_room_for_window(&room),
                             _ => already_running(&room),
                         }));
                     }
@@ -1965,7 +1966,7 @@ mod tests {
         wait_until(|| !said.lock().unwrap().is_empty());
         assert!(h.refused());
         assert_eq!(*said.lock().unwrap(), [already_running("Fake Room")]);
-        assert!(said.lock().unwrap()[0].contains("Close it, then try again.") && said.lock().unwrap()[0].contains("sonostune service pause"));
+        assert!(said.lock().unwrap()[0].contains("Close it, then try again.") && !said.lock().unwrap()[0].contains("service"));
     }
 
     #[test]
@@ -1979,7 +1980,7 @@ mod tests {
         let h = loop_for(&sp, &store, None, said.clone());
         wait_until(|| !said.lock().unwrap().is_empty());
         assert!(h.refused());
-        assert_eq!(*said.lock().unwrap(), [crate::app::service::keeps_room("Fake Room")]);
+        assert_eq!(*said.lock().unwrap(), [crate::app::service::keeps_room_for_window("Fake Room")]);
     }
 
     #[test]

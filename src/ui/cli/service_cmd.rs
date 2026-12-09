@@ -17,9 +17,24 @@ pub(super) fn service_cmd(cmd: ServiceCmd, store: &FileStore) -> R<()> {
         }
         ServiceCmd::Remove => {
             crate::adapters::demo::refuse()?;
-            println!("{}", service::remove(&*login_item::for_this_system()?, store, &program()?)?);
+            let mut after_kill = || {
+                // the service did not end by itself: look in every room for what it left, and put it back
+                let mut lines = Vec::new();
+                for p in store.remembered_house() {
+                    use crate::app::recover::{recover, Looked};
+                    if let Looked::Said(said) | Looked::Stuck(said) | Looked::LockFailed(said) = recover(&UpnpSpeaker::new(p), store) {
+                        lines.push(said);
+                    }
+                }
+                lines
+            };
+            println!("{}", service::remove(&*login_item::for_this_system()?, store, &program()?, service::REMOVE_WAIT, &mut after_kill)?);
         }
-        ServiceCmd::Status => println!("{}", service::status(&*login_item::for_this_system()?, store, &program()?, now())?.text()),
+        ServiceCmd::Status => {
+            // it asks the system's own tools: not in a demo, and not in a test that runs the program
+            crate::adapters::demo::refuse()?;
+            println!("{}", service::status(&*login_item::for_this_system()?, store, &program()?, now())?.text());
+        }
         ServiceCmd::Pause { minutes } => println!("{}", service::pause(store, minutes.unwrap_or(service::PAUSE_MINUTES), now())?),
         ServiceCmd::Resume => println!("{}", service::resume(store, now())?),
         ServiceCmd::Run => service_run()?,
@@ -62,7 +77,11 @@ fn service_run() -> R<()> {
     crate::adapters::demo::refuse()?;
     let store = FileStore::open();
     // one service at a time on this computer
-    let lock = service::take_lock(&store)?;
+    // a login item starts it again after a failure only: a copy that runs already is a clean end, not a failure
+    let Some(lock) = service::take_lock(&store)? else {
+        println!("{}", msg!("service-already-running"));
+        return Ok(());
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);

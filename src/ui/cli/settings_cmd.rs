@@ -119,7 +119,7 @@ pub(super) fn hold_profile(room: Option<&str>, store: &FileStore, name: &str, le
     use crate::app::hold;
     let sp = speaker(room)?;
     // one run per room on this computer, the same lock the automatic profiles use: held until the sound is back
-    let _lock = match store.lock_auto(&sp.player().uuid)? {
+    let _lock = match crate::app::service::lock_for_job(store, &sp.player().uuid)? {
         LockOutcome::Got(l) => l,
         LockOutcome::HeldHere => return Err(auto::busy_here().into()),
         LockOutcome::HeldElsewhere => return Err(held_elsewhere(store, &sp, auto::already_running(&clean_text(&sp.player().room))).into()),

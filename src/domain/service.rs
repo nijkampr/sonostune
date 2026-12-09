@@ -10,6 +10,10 @@ pub const UNIT: &str = "sonostune.service";
 /// The name of the task on Windows.
 pub const TASK: &str = "sonostune";
 
+/// How long the system waits for the service to end by itself before it stops it the hard way. The service puts the
+/// sound back in every room first, which can take a while when a speaker does not answer: this is more than that wait.
+pub const STOP_SECONDS: u32 = 40;
+
 /// The words after the program that start the service.
 pub const ARGS: [&str; 2] = ["service", "run"];
 
@@ -47,16 +51,59 @@ pub fn mac_plist(exe: &str) -> String {
   <key>RunAtLoad</key><true/>\n\
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n\
   <key>ThrottleInterval</key><integer>30</integer>\n\
+  <key>ExitTimeOut</key><integer>{stop}</integer>\n\
   <key>ProcessType</key><string>Background</string>\n\
   <key>StandardOutPath</key><string>/dev/null</string>\n\
   <key>StandardErrorPath</key><string>/dev/null</string>\n\
 </dict>\n\
 </plist>\n",
         label = LABEL,
+        stop = STOP_SECONDS,
         exe = xml_escape(exe),
         a = ARGS[0],
         b = ARGS[1]
     )
+}
+
+/// Text read back from XML: the five names that `xml_escape` writes, and numbers like `&#39;` (a system may write a quote its own way).
+pub fn xml_unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let Some(end) = tail.find(';').filter(|e| *e <= 10) else {
+            out.push('&');
+            rest = &tail[1..];
+            continue;
+        };
+        let name = &tail[1..end];
+        let ch = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => name.strip_prefix('#').and_then(|n| match n.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                None => n.parse().ok(),
+            }).and_then(char::from_u32),
+        };
+        match ch {
+            Some(c) => out.push(c),
+            None => out.push_str(&tail[..=end]),
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What program a task's XML starts: the text of its `Command` tag, read back. None when there is none.
+pub fn task_command(xml: &str) -> Option<String> {
+    let start = xml.find("<Command>")? + "<Command>".len();
+    let end = xml[start..].find("</Command>")? + start;
+    Some(xml_unescape(xml[start..end].trim()))
 }
 
 /// A path as one word in a systemd command line: in double quotes, with the characters systemd reads inside them
@@ -90,10 +137,12 @@ Type=simple\n\
 ExecStart={exe} {a} {b}\n\
 Restart=on-failure\n\
 RestartSec=30\n\
+TimeoutStopSec={stop}\n\
 \n\
 [Install]\n\
 WantedBy=default.target\n",
         exe = systemd_word(exe),
+        stop = STOP_SECONDS,
         a = ARGS[0],
         b = ARGS[1]
     )
@@ -178,6 +227,24 @@ mod tests {
         assert!(text.contains("<Command>C:\\Program Files\\sono&amp;tune\\sonostune.exe</Command>"), "{text}");
         assert!(text.contains("<Arguments>service run</Arguments>"), "{text}");
         assert_eq!(windows_word("C:\\a b\\c.exe"), "\"C:\\a b\\c.exe\"");
+    }
+
+    #[test]
+    fn the_stop_time_is_in_both_files() {
+        assert!(mac_plist("/x").contains("<key>ExitTimeOut</key><integer>40</integer>"));
+        assert!(systemd_unit("/x").contains("TimeoutStopSec=40\n"));
+    }
+
+    #[test]
+    fn the_program_of_a_task_is_read_back_whatever_the_quotes() {
+        let path = "C:\\Users\\Zoë\\O'Neil & Co\\sonostune.exe";
+        let xml = windows_task_xml(path, "PC\\zoe");
+        assert_eq!(task_command(&xml).as_deref(), Some(path));
+        // a system that writes the quote as a number, and the letter as a number
+        let other = "<Task><Command>C:\\Users\\Zo&#235;\\O&#39;Neil &amp; Co\\sonostune.exe</Command></Task>";
+        assert_eq!(task_command(other).as_deref(), Some(path));
+        assert_eq!(task_command("<Task></Task>"), None);
+        assert_eq!(xml_unescape("a &bogus; b & c &#xZZ;"), "a &bogus; b & c &#xZZ;");
     }
 
     #[test]

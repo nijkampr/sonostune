@@ -986,8 +986,7 @@ auto-regrouped-follows = xx: The TV is off: { $room } is back with { $other }, a
 auto-regrouped-leads = xx: The TV is off: { $room } is back with { $rooms }, at volume { $level }.
 auto-internal-error = xx: sonostune hit an internal error. The sound was put back; start automatic profiles again.
 # { $room } is the name of a room.
-# { $command } is a command to type: keep it exactly as it is.
-auto-already-running = xx: Another sonostune is already looking after { $room }: it runs automatic profiles, or its window keeps a volume ceiling. Close it, then try again. If the background service has it, pause that first: { $command }
+auto-already-running = xx: Another sonostune is already looking after { $room }: it runs automatic profiles, or its window keeps a volume ceiling. Close it, then try again.
 # { $room } is a room name. { $names } is the settings that were not put back, for example "sub and height". { $count } is how many.
 # Said when the loop was stopped while a fade or an announcement still had the room, so nothing was written over it.
 auto-lent-left = { $count ->
@@ -1003,8 +1002,7 @@ auto-lent-kept = { $count ->
 # { $room } is a room name. Printed when Ctrl-C is pressed while a fade or an announcement still has the room.
 cli-waiting-for-job = xx: Waiting for the fade or announcement in { $room } to finish, then the sound is put back.
 auto-busy-here = xx: Something else in sonostune is using this room (a measurement, or putting the sound back). Wait a moment, then try again.
-# { $command } is a command to type: keep it exactly as it is.
-auto-cant-measure = xx: Another sonostune is working with { $room } (automatic profiles, or a window that keeps a volume ceiling), and it would change the sound during the measurement. Close that one (Ctrl-C there, or close its window), then measure. If the background service has it, pause that first: { $command }
+auto-cant-measure = xx: Another sonostune is working with { $room } (automatic profiles, or a window that keeps a volume ceiling), and it would change the sound during the measurement. Close that one (Ctrl-C there, or close its window), then measure.
 # The rules (add, remove, list). { $rule } is the rule in a sentence, made by the rule-says messages.
 auto-rule-exists = xx: That rule is already there: { $rule }.
 # { $number } is the place of the rule in the list.
@@ -1320,8 +1318,7 @@ move-itself = xx: The music is in { $room } already. Pick another room, for exam
 move-no-other-room = xx: There's no room called '{ $wanted }' here, and no other room to move the music to. Check that the other speakers are on and on the same Wi-Fi.
 move-cant-check = xx: Couldn't check how { $room } is set up, so nothing was moved. Check that it is on and on the same Wi-Fi, then try again.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
-# { $command } is a command to type: keep it exactly as it is.
-move-room-busy = xx: { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So the music was not moved. Wait until that is finished, or turn automatic profiles off, then try again. If the background service has it, pause that first: { $command }
+move-room-busy = xx: { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So the music was not moved. Wait until that is finished, or turn automatic profiles off, then try again.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
 move-room-cant-lock = xx: We couldn't get { $room } ready for the move ({ $why }), so the music was not moved. Check that the settings folder can be used, then try again.
 # { $room } is a room that something cut short and left changed. { $command } is a command to type. Keep it exactly as it is.
@@ -3649,8 +3646,7 @@ backup-blocked = xx: A measurement started, so the restore stopped. What was wri
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = xx: Automatic profiles have changed the sound of { $room } and have not put it back yet. Turn automatic profiles off, wait until the sound is back, then put the backup back.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
-# { $command } is a command to type: keep it exactly as it is.
-backup-room-busy = xx: { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So nothing was put back. Wait until that is finished, or turn automatic profiles off, then put the backup back. If the background service has it, pause that first: { $command }
+backup-room-busy = xx: { $room } is busy right now: a measurement, a fade, an announcement or automatic profiles are using it. So nothing was put back. Wait until that is finished, or turn automatic profiles off, then put the backup back.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
 backup-room-cant-lock = xx: We couldn't get { $room } ready for the restore ({ $why }), so nothing was put back. Check that the settings folder can be used, then try again.
 # { $room } is a room that something changed and did not put back. { $command } is a command to type. Keep it exactly as it is.
@@ -4151,8 +4147,7 @@ blind-muted = xx: The speaker is muted, so you couldn't hear a difference. Unmut
 blind-nothing-playing = xx: Nothing is playing in { $room }. Start some music first, then try again. sonostune starts nothing for this test, it only changes the setting while your music plays.
 blind-busy-here = xx: Something else in sonostune is using this room (a measurement, automatic profiles, or putting the sound back). Wait a moment, then try again.
 # { $room } is a room name.
-# { $command } is a command to type: keep it exactly as it is.
-blind-busy-elsewhere = xx: Another sonostune is using { $room }. Close it, then try again. If the background service has it, pause that first: { $command }
+blind-busy-elsewhere = xx: Another sonostune is using { $room }. Close it, then try again.
 # { $said } is a message about the speaker not being back.
 blind-pending = xx: { $said } Sort that out first, then try again.
 blind-stopped-early = xx: Stopped before it started. Nothing was changed.
@@ -4705,3 +4700,20 @@ service-system-said = xx: { $program } did not accept it: { $said } Try again, o
 service-no-home = xx: Couldn't find your home folder, so the background service can't be installed. Check that you are signed in as a normal user, then try again.
 # { $command } is a command to type: keep it exactly as it is.
 service-unsupported = xx: The background service can't be installed on this system. Keep sonostune open, or run it by hand: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-repaired = xx: The background service was installed, but not loaded, so it was not running. It is loaded now. To take it away, type: { $command }
+
+service-remove-killed = xx: It did not end by itself in time, so it was stopped the hard way. Here is what was looked at in each room:
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-unloaded = xx: The background service is installed, but not loaded, so it is not running. To load it, type: { $command }
+
+# { $room } is the name of the room the rules follow (the one used last).
+service-status-room = xx: The rules follow { $room }.
+
+# One line in the window, shown while a background service runs. { $room } is the room the rules follow.
+service-window-running-room = xx: The background service runs: rules, ceilings and soft alarms keep going when this window is closed. The rules follow { $room }.
+
+# Said in the window when the background service has the room. { $room } is a room name.
+service-keeps-room-window = xx: The background service looks after { $room }, so the rules and ceilings keep going and this window leaves them to it.

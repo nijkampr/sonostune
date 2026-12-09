@@ -985,8 +985,7 @@ auto-regrouped-follows = De tv is uit: { $room } is terug bij { $other }, op vol
 auto-regrouped-leads = De tv is uit: { $room } is terug bij { $rooms }, op volume { $level }.
 auto-internal-error = sonostune kreeg een interne fout. Het geluid is teruggezet. Start de automatische profielen opnieuw.
 # { $room } is the name of a room.
-# { $command } is a command to type: keep it exactly as it is.
-auto-already-running = Een andere sonostune let al op { $room }: die draait automatische profielen, of het venster ervan houdt een volumegrens aan. Sluit die af en probeer het dan opnieuw. Heeft de achtergronddienst hem, zet die dan eerst op pauze: { $command }
+auto-already-running = Een andere sonostune let al op { $room }: die draait automatische profielen, of het venster ervan houdt een volumegrens aan. Sluit die af en probeer het dan opnieuw.
 # { $room } is a room name. { $names } is the settings that were not put back, for example "sub and height". { $count } is how many.
 # Said when the loop was stopped while a fade or an announcement still had the room, so nothing was written over it.
 auto-lent-left = { $count ->
@@ -1002,8 +1001,7 @@ auto-lent-kept = { $count ->
 # { $room } is a room name. Printed when Ctrl-C is pressed while a fade or an announcement still has the room.
 cli-waiting-for-job = Wachten tot de fade of aankondiging in { $room } klaar is. Daarna wordt het geluid teruggezet.
 auto-busy-here = Iets anders in sonostune gebruikt deze kamer (een meting, of het terugzetten van het geluid). Wacht even en probeer het opnieuw.
-# { $command } is a command to type: keep it exactly as it is.
-auto-cant-measure = Een andere sonostune is bezig met { $room } (automatische profielen, of een venster dat een volumegrens aanhoudt) en zou het geluid tijdens de meting veranderen. Sluit die af (Ctrl-C daar, of sluit het venster) en meet dan. Heeft de achtergronddienst hem, zet die dan eerst op pauze: { $command }
+auto-cant-measure = Een andere sonostune is bezig met { $room } (automatische profielen, of een venster dat een volumegrens aanhoudt) en zou het geluid tijdens de meting veranderen. Sluit die af (Ctrl-C daar, of sluit het venster) en meet dan.
 # The rules (add, remove, list). { $rule } is the rule in a sentence, made by the rule-says messages.
 auto-rule-exists = Die regel bestaat al: { $rule }.
 # { $number } is the place of the rule in the list.
@@ -1319,8 +1317,7 @@ move-itself = De muziek is al in { $room }. Kies een andere kamer, bijvoorbeeld 
 move-no-other-room = Er is hier geen kamer die '{ $wanted }' heet, en geen andere kamer om de muziek naartoe te verplaatsen. Controleer of de andere speakers aanstaan en op hetzelfde wifi-netwerk zitten.
 move-cant-check = Kon niet nagaan hoe { $room } is ingesteld, dus er is niets verplaatst. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
-# { $command } is a command to type: keep it exactly as it is.
-move-room-busy = { $room } is nu bezig: een meting, een fade, een aankondiging of automatische profielen gebruiken hem. De muziek is dus niet verplaatst. Wacht tot dat klaar is, of zet de automatische profielen uit, en probeer het dan opnieuw. Heeft de achtergronddienst hem, zet die dan eerst op pauze: { $command }
+move-room-busy = { $room } is nu bezig: een meting, een fade, een aankondiging of automatische profielen gebruiken hem. De muziek is dus niet verplaatst. Wacht tot dat klaar is, of zet de automatische profielen uit, en probeer het dan opnieuw.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
 move-room-cant-lock = We konden { $room } niet klaarmaken voor de verhuizing ({ $why }), dus de muziek is niet verplaatst. Controleer of de instellingenmap gebruikt kan worden en probeer het opnieuw.
 # { $room } is a room that something cut short and left changed. { $command } is a command to type. Keep it exactly as it is.
@@ -3653,8 +3650,7 @@ backup-blocked = Er begon een meting, dus het terugzetten stopte. Wat geschreven
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = Automatische profielen hebben het geluid van { $room } veranderd en nog niet teruggezet. Zet de automatische profielen uit, wacht tot het geluid terug is en zet dan de back-up terug.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
-# { $command } is a command to type: keep it exactly as it is.
-backup-room-busy = { $room } is nu bezig: een meting, een fade, een aankondiging of automatische profielen gebruiken hem. Er is dus niets teruggezet. Wacht tot dat klaar is, of zet de automatische profielen uit, en zet de back-up dan terug. Heeft de achtergronddienst hem, zet die dan eerst op pauze: { $command }
+backup-room-busy = { $room } is nu bezig: een meting, een fade, een aankondiging of automatische profielen gebruiken hem. Er is dus niets teruggezet. Wacht tot dat klaar is, of zet de automatische profielen uit, en zet de back-up dan terug.
 # { $room } is a room. { $why } is the reason from the computer, for example "disk full".
 backup-room-cant-lock = We konden { $room } niet klaarmaken voor het terugzetten ({ $why }), dus er is niets teruggezet. Controleer of de instellingenmap gebruikt kan worden en probeer het opnieuw.
 # { $room } is a room that something changed and did not put back. { $command } is a command to type. Keep it exactly as it is.
@@ -4160,8 +4156,7 @@ blind-muted = De speaker is gedempt, dus je zou geen verschil horen. Zet het gel
 blind-nothing-playing = In { $room } speelt niets. Start eerst wat muziek en probeer het opnieuw. sonostune start niets voor deze test, het verandert alleen de instelling terwijl jouw muziek speelt.
 blind-busy-here = Iets anders in sonostune gebruikt deze kamer (een meting, automatische profielen, of het terugzetten van het geluid). Wacht even en probeer het opnieuw.
 # { $room } is a room name.
-# { $command } is a command to type: keep it exactly as it is.
-blind-busy-elsewhere = Een andere sonostune gebruikt { $room }. Sluit die af en probeer het opnieuw. Heeft de achtergronddienst hem, zet die dan eerst op pauze: { $command }
+blind-busy-elsewhere = Een andere sonostune gebruikt { $room }. Sluit die af en probeer het opnieuw.
 # { $said } is a message about the speaker not being back.
 blind-pending = { $said } Los dat eerst op en probeer het dan opnieuw.
 blind-stopped-early = Gestopt voordat het begon. Er is niets veranderd.
@@ -4803,3 +4798,20 @@ service-no-home = Ik kon je thuismap niet vinden, dus de achtergronddienst kan n
 
 # { $command } is a command to type: keep it exactly as it is.
 service-unsupported = De achtergronddienst kan op dit systeem niet worden geïnstalleerd. Laat sonostune open staan, of draai hem met de hand: { $command }
+
+# { $command } is a command to type: keep it exactly as it is.
+service-install-repaired = De achtergronddienst was geïnstalleerd maar niet geladen, dus hij draaide niet. Nu is hij geladen. Typ dit om hem weg te halen: { $command }
+
+service-remove-killed = Hij stopte niet op tijd uit zichzelf en is hard gestopt. Dit is wat in elke kamer is nagekeken:
+
+# { $command } is a command to type: keep it exactly as it is.
+service-status-unloaded = De achtergronddienst is geïnstalleerd, maar niet geladen, dus hij draait niet. Typ dit om hem te laden: { $command }
+
+# { $room } is the name of the room the rules follow (the one used last).
+service-status-room = De regels volgen { $room }.
+
+# One line in the window, shown while a background service runs. { $room } is the room the rules follow.
+service-window-running-room = De achtergronddienst draait: regels, grenzen en zachte wekkers blijven werken als dit venster dicht is. De regels volgen { $room }.
+
+# Said in the window when the background service has the room. { $room } is a room name.
+service-keeps-room-window = De achtergronddienst zorgt voor { $room }, dus de regels en grenzen blijven draaien en dit venster laat ze aan hem over.

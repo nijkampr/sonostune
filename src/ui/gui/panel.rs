@@ -668,6 +668,7 @@ pub struct Session {
     ceiling_retry: Instant,
     /// Does the background service run? Looked at every few seconds, not every frame: it is a look at a lock file.
     service_on: bool,
+    service_room: Option<String>,
     service_seen: Instant,
     /// The earliest the rules' loop is started again after it was turned away by something in this sonostune.
     rules_retry: Instant,
@@ -1200,6 +1201,7 @@ impl Session {
             ceiling_loop: None,
             ceiling_retry: Instant::now(),
             service_on: false,
+            service_room: None,
             service_seen: Instant::now() - Duration::from_secs(60),
             rules_retry: Instant::now(),
             auto_refused: false,
@@ -2928,13 +2930,14 @@ impl Session {
         if self.service_seen.elapsed() >= Duration::from_secs(5) {
             self.service_seen = Instant::now();
             self.service_on = crate::app::service::running(&*self.auto_store);
+            self.service_room = crate::app::service::rules_room(&*self.auto_store);
         }
         let kept = if self.service_on { msg!("window-auto-by-service") } else { msg!("window-auto-only-open") };
         if !folded(ui, "automatic", &msg!("window-section-auto"), Some(mono(kept))) {
             return;
         }
         // one line: does the background service run, so the rules, ceilings and soft alarms outlive this window
-        ui.label(mono(crate::app::service::window_line(self.service_on)));
+        ui.label(mono(crate::app::service::window_line(self.service_on, self.service_room.as_deref())));
         let caps = self.mirror.caps;
         let mut result: Option<crate::R<String>> = None;
         let mut names: Vec<String> = profile::BUILT_IN.iter().map(|n| n.to_string()).collect();
