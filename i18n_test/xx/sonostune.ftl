@@ -4378,3 +4378,7 @@ window-sleep-fade-stopped = xx: The fade was stopped. The sleep timer on the spe
 window-sleep-fade-skipped = xx: A fade is running, so the sleep timer was set without its fade. Stop the fade, then pick the time again to get both.
 # Shown when the pointer rests on the sleep fade choice while it is greyed out.
 window-sleep-fade-busy = xx: A fade is already running or waiting. Stop it first, then try again.
+# Shown beside the stop button while the volume of a sleep timer with a fade is going down, in the last part of the timer.
+window-sleep-fade-now = xx: fading out now
+# Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
+window-soft-climb-stopped = xx: A soft alarm stopped climbing because of a problem inside sonostune. Close and open the window again to start it. Until then a soft alarm rings at its quiet start volume.

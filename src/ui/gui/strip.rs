@@ -100,6 +100,11 @@ struct RunningFade {
     thread: Option<thread::JoinHandle<()>>,
 }
 
+/// Is the sleep timer in the last part, where the volume goes down? The timer ends at `ends`.
+fn sleep_fading_now(ends: Instant, now: Instant) -> bool {
+    now + SLEEP_FADE >= ends
+}
+
 /// What a sleep timer's fade says when it is over, in the window's words. A wait that was stopped has no command to
 /// show; after Off it says nothing at all (an empty answer is not shown).
 fn sleep_fade_note(res: crate::R<sleep::Faded>, quiet: bool) -> Result<String, String> {
@@ -604,7 +609,7 @@ impl Strip {
         let mut chosen = None;
         if let Some(f) = &self.fade {
             let left = f.ends.saturating_duration_since(Instant::now());
-            let (note, hover) = if f.sleep { (msg!("window-sleep-fade-waiting"), msg!("window-sleep-fade-stop-hover")) } else { (msg!("window-fade-left", time = when::left(left)), msg!("window-fade-stop-hover")) };
+            let (note, hover) = if f.sleep { (if sleep_fading_now(f.ends, Instant::now()) { msg!("window-sleep-fade-now") } else { msg!("window-sleep-fade-waiting") }, msg!("window-sleep-fade-stop-hover")) } else { (msg!("window-fade-left", time = when::left(left)), msg!("window-fade-stop-hover")) };
             ui.label(mono_sized(note, 11.5)).on_hover_text(hover.as_str());
             if ui.button(mono_sized(msg!("window-fade-stop"), 11.5).color(ACCENT)).on_hover_text(hover.as_str()).clicked() {
                 chosen = Some(None);
@@ -824,6 +829,16 @@ mod tests {
         assert_eq!(sleep_start(Some(m(30)), false, true), SleepStart::Timer(Some(m(30))), "no fade asked for, nothing to tell");
         assert_eq!(sleep_start(None, true, true), SleepStart::Timer(None));
         assert!(when::MENU_MINUTES.iter().all(|&min| m(min) > SLEEP_FADE), "every menu choice has room for the fade");
+    }
+
+    #[test]
+    fn the_sleep_fade_says_it_is_fading_only_in_the_last_part() {
+        let now = Instant::now();
+        assert!(!sleep_fading_now(now + Duration::from_secs(20 * 60), now), "still waiting");
+        assert!(!sleep_fading_now(now + SLEEP_FADE + Duration::from_secs(1), now));
+        assert!(sleep_fading_now(now + SLEEP_FADE, now), "the fade is due");
+        assert!(sleep_fading_now(now + Duration::from_secs(10), now));
+        assert!(sleep_fading_now(now, now), "at the end");
     }
 
     #[test]

@@ -88,10 +88,17 @@ impl Climb {
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, ctx) = (stop.clone(), ctx.clone());
         let thread = thread::spawn(move || {
-            climb(&*sp, &*store, &Waiting(&flag), CLIMB_EVERY, &mut |line| {
-                let _ = say.send(Ok(line.to_string()));
+            let lines = (say.clone(), ctx.clone());
+            let stopped = guard(|| {
+                climb(&*sp, &*store, &Waiting(&flag), CLIMB_EVERY, &mut |line| {
+                    let _ = lines.0.send(Ok(line.to_string()));
+                    lines.1.request_repaint();
+                })
+            });
+            if let Some(note) = stopped {
+                let _ = say.send(Err(note));
                 ctx.request_repaint();
-            })
+            }
         });
         Climb { stop, thread: Some(thread) }
     }
@@ -103,6 +110,12 @@ impl Climb {
             let _ = t.join();
         }
     }
+}
+
+/// Run the climb so that a panic in it does not take the thread down unseen: the panic is printed once by the usual hook, and
+/// the note for the window comes back. None when it ended the normal way.
+fn guard(run: impl FnOnce()) -> Option<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).err().map(|_| msg!("window-soft-climb-stopped"))
 }
 
 /// Bring this room's soft alarms up when they ring, until `stop`. A room with no soft alarm is not asked anything.
@@ -494,6 +507,14 @@ mod tests {
         assert_eq!(sp.now_playing().unwrap().state, Play::Playing, "the music is not paused");
         assert_eq!(store.note_count(), 0, "nothing is left to recover");
         assert_eq!(store.load_soft().unwrap().len(), 1, "the alarm is still a soft one");
+    }
+
+    #[test]
+    fn a_climb_that_panics_ends_with_a_note_and_one_that_does_not_says_nothing() {
+        assert_eq!(guard(|| {}), None);
+        let note = guard(|| panic!("the test makes the climb fail")).expect("a note for the window");
+        assert!(note.contains("stopped climbing") && note.contains("open the window again"), "{note}");
+        in_language("xx", || assert!(guard(|| panic!("again")).unwrap().starts_with("xx: ")));
     }
 
     #[test]
