@@ -344,6 +344,38 @@ mod tests {
     }
 
     #[test]
+    fn the_staged_helper_stops_halfway_like_the_plain_one_and_puts_everything_back() {
+        let (sp, store, host) = (bar(), MemStore::default(), FakeHost::default());
+        let cancel = AtomicBool::new(false);
+        let mut quiet = 0;
+        let mut said = Vec::new();
+        let e = fit_staged(&sp, &host, &store, &mut mic, &plan(), &cancel, &mut |l| said.push(l.to_string()), &mut |s| {
+            if s == Stage::Quiet {
+                quiet += 1;
+                if quiet == 2 {
+                    cancel.store(true, Ordering::SeqCst); // stopped in the window during step two
+                }
+            }
+        })
+        .unwrap_err();
+        assert_eq!(e.to_string(), stopped_text());
+        assert_eq!(quiet, 2, "it got into the second step");
+        assert_untouched(&sp, &store);
+        assert_eq!(said.len(), 2, "its own lines only: which level is next, never the measurement's numbers: {said:?}");
+        assert_eq!(store.curve_count(), 1, "only the step that finished is kept");
+    }
+
+    #[test]
+    fn the_staged_helper_finishes_with_an_outcome_and_the_same_stages_for_every_step() {
+        let (sp, store, host) = (bar(), MemStore::default(), FakeHost::default());
+        let mut stages = Vec::new();
+        let out = fit_staged(&sp, &host, &store, &mut mic, &plan(), &AtomicBool::new(false), &mut |_| {}, &mut |s| stages.push(s)).unwrap();
+        assert_eq!(out.was, 3);
+        assert_eq!(stages.iter().filter(|s| **s == Stage::PuttingBack).count(), 2, "each of the two steps puts back");
+        assert_untouched(&sp, &store);
+    }
+
+    #[test]
     fn a_stop_between_two_steps_starts_no_more_noise() {
         let (sp, store, host) = (bar(), MemStore::default(), FakeHost::default());
         let cancel = AtomicBool::new(false);

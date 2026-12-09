@@ -96,6 +96,28 @@ fn draw_code(ui: &mut egui::Ui, code: &crate::domain::qr::Code) -> bool {
     true
 }
 
+/// What a press in the measure section asks for when the frame is drawn: decided from the three facts alone, so a measurement and a
+/// blind test pressed in the same frame never lose a request without a word.
+#[cfg(feature = "measure")]
+#[derive(Debug, PartialEq, Eq)]
+enum Wanted {
+    Nothing,
+    Restoring,
+    /// Start the measurement. `blind_dropped`: the blind test was asked for too, and has to wait: it is said.
+    Measure { blind_dropped: bool },
+    Blind,
+}
+
+#[cfg(feature = "measure")]
+fn wanted_start(measure: bool, blind: bool, restoring: bool) -> Wanted {
+    match (measure, blind) {
+        (false, false) => Wanted::Nothing,
+        _ if restoring => Wanted::Restoring,
+        (true, blind_dropped) => Wanted::Measure { blind_dropped },
+        (false, true) => Wanted::Blind,
+    }
+}
+
 pub enum Leave {
     SwitchRoom,
 }
@@ -2739,7 +2761,7 @@ impl Session {
     #[cfg(feature = "measure")]
     fn measure_parts(&mut self, ui: &mut egui::Ui) {
         if let Some(st) = &self.state {
-            self.room.ui(ui, &self.sp, st);
+            self.room.ui(ui, &self.sp, st, self.blind.running());
             self.seats.ui(ui);
             self.blind.ui(ui, &self.sp, st, self.room.running());
         }
@@ -2752,17 +2774,21 @@ impl Session {
     #[cfg(feature = "measure")]
     fn start_wanted(&mut self, ctx: &egui::Context, restoring: bool) {
         let (measure, blind) = (self.room.take_wanted(), self.blind.take_wanted());
-        if !(measure || blind) {
-            return;
-        }
-        if restoring {
+        match wanted_start(measure, blind, restoring) {
+            Wanted::Nothing => {}
             // the restore owns the rooms until it is done
-            self.status = Some(Status::action(Err(msg!("window-restore-blocks-measuring"))));
-        } else if measure {
-            self.start_measuring(ctx);
-        } else {
-            let ending = self.free_the_room();
-            self.blind.start(ctx, &self.sp, ending);
+            Wanted::Restoring => self.status = Some(Status::action(Err(msg!("window-restore-blocks-measuring")))),
+            Wanted::Measure { blind_dropped } => {
+                self.start_measuring(ctx);
+                // never dropped without a word: the measurement has the room, so the test says why it did not start
+                if blind_dropped {
+                    self.status = Some(Status::action(Err(msg!("window-blind-busy"))));
+                }
+            }
+            Wanted::Blind => {
+                let ending = self.free_the_room();
+                self.blind.start(ctx, &self.sp, ending);
+            }
         }
     }
 
@@ -3533,6 +3559,20 @@ fn signed(v: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "measure")]
+    #[test]
+    fn a_measurement_and_a_blind_test_pressed_together_never_lose_a_request_unsaid() {
+        use super::{wanted_start, Wanted};
+        assert_eq!(wanted_start(false, false, false), Wanted::Nothing);
+        assert_eq!(wanted_start(true, false, false), Wanted::Measure { blind_dropped: false });
+        assert_eq!(wanted_start(false, true, false), Wanted::Blind);
+        assert_eq!(wanted_start(true, true, false), Wanted::Measure { blind_dropped: true }, "the test is told to wait, not dropped silently");
+        for (m, b) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(wanted_start(m, b, true), Wanted::Restoring, "a restore owns the rooms");
+        }
+        assert_eq!(wanted_start(false, false, true), Wanted::Nothing);
+    }
+
     use super::*;
     use crate::i18n::tests::in_language;
 

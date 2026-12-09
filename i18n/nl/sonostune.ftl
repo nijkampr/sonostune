@@ -4545,3 +4545,5 @@ window-blind-close = sluiten
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
 window-blind-kept = { $name } blijft op { $value }. Om terug te gaan naar { $was } druk je onderin het venster op ongedaan maken.
 window-blind-lost = De luistertest is zonder antwoord gestopt. Je instelling staat misschien nog omgeschakeld. Kijk er in het venster naar, zet hem zelf terug en probeer het opnieuw.
+# Said on a button that is off because a blind listening test has the room.
+window-measure-blind-busy = Een blinde test gebruikt deze kamer. Maak hem af of stop hem en probeer het dan opnieuw.

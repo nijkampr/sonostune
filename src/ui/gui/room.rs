@@ -367,7 +367,8 @@ impl Room {
         let close = closes_after(self.close_after, not_back);
         let report = self.report.take();
         // what the sub helper found stays on screen, with its buttons
-        let (fitted, job) = (self.fitted.take(), self.job);
+        // a run that ended in an error (a stop is one) leaves no result to use
+        let (fitted, job) = (self.fitted.take().filter(|_| r.is_ok()), self.job);
         *self = Room { tz: self.tz, fitted, ..fresh() };
         if close {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -609,14 +610,15 @@ impl Room {
         });
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
+    /// `blind`: a blind test has the room. Nothing that measures or sets the sub can start then, and each button says why.
+    pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool) {
         let ctx = ui.ctx().clone();
         section(ui, &msg!("window-section-measure"), Some(mono(msg!("window-measure-what-changed"))));
         self.chart(ui);
         self.suggestion(ui, st, sp.player());
         ui.add_space(6.0);
         self.update_line(ui, sp, st);
-        self.fit_panel(ui, sp, st);
+        self.fit_panel(ui, sp, st, blind);
 
         if let Some((t0, total)) = self.running {
             let el = t0.elapsed().as_secs_f64();
@@ -783,16 +785,17 @@ impl Room {
                     }
                     _ => {}
                 }
+                let why_blind = msg!("window-measure-blind-busy");
                 ui.horizontal_wrapped(|ui| {
-                    let go = blocked.is_none() && mic_ready && session_ok && (seat.is_ok() || setting != Setting::Trueplay);
-                    if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.clicked() {
+                    let go = blocked.is_none() && mic_ready && session_ok && (seat.is_ok() || setting != Setting::Trueplay) && !blind;
+                    if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.on_disabled_hover_text(if blind { why_blind.as_str() } else { "" }).clicked() {
                         self.null_run = false;
                         self.job = Job::Measure;
                         self.wanted = true;
                     }
                     // the demo plays and listens to nothing, so there is nothing to compare with itself
-                    let go_null = blocked_null.is_none() && mic_ready && session_ok && !crate::adapters::demo::active();
-                    if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.clicked() {
+                    let go_null = blocked_null.is_none() && mic_ready && session_ok && !crate::adapters::demo::active() && !blind;
+                    if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.on_disabled_hover_text(if blind { why_blind.as_str() } else { "" }).clicked() {
                         self.null_run = true;
                         self.job = Job::Measure;
                         self.wanted = true;
@@ -813,8 +816,8 @@ impl Room {
                     if let Some(why) = blocked_sub.as_ref().filter(|w| tried.is_ok() && blocked.as_ref().is_none_or(|b| b.why != **w)) {
                         ui.add(egui::Label::new(RichText::new(why).color(PAPER)).wrap());
                     }
-                    let go_sub = blocked_sub.is_none() && mic_ready && session_ok;
-                    if ui.add_enabled_ui(go_sub, |ui| primary(ui, &msg!("window-subfit-button"), true).on_hover_text(msg!("window-subfit-tip"))).inner.clicked() {
+                    let go_sub = blocked_sub.is_none() && mic_ready && session_ok && !blind;
+                    if ui.add_enabled_ui(go_sub, |ui| primary(ui, &msg!("window-subfit-button"), true).on_hover_text(msg!("window-subfit-tip"))).inner.on_disabled_hover_text(if blind { why_blind.as_str() } else { "" }).clicked() {
                         self.null_run = false;
                         self.job = Job::SubHelper;
                         self.steps = tried_levels.map_or(1, |l| l.len());
@@ -826,7 +829,7 @@ impl Room {
 
     /// What the sub helper found: the levels it tried as lines, what they say, and the buttons to use the best one or leave
     /// the sub as it is. Nothing here changes the speaker until "use this level" is pressed.
-    fn fit_panel(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State) {
+    fn fit_panel(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, blind: bool) {
         let Some(f) = &self.fitted else { return };
         if self.running.is_some() {
             return;
@@ -850,7 +853,7 @@ impl Room {
         let mut set = None;
         ui.horizontal_wrapped(|ui| {
             if let (Some(level), false) = (f.offer, moved) {
-                if ui.add_enabled_ui(!setting, |ui| primary(ui, &msg!("window-subfit-use", level = Setting::Sub.shown(Value::Level(level))), false)).inner.clicked() {
+                if ui.add_enabled_ui(!setting && !blind, |ui| primary(ui, &msg!("window-subfit-use", level = Setting::Sub.shown(Value::Level(level))), false)).inner.on_disabled_hover_text(if blind { msg!("window-measure-blind-busy") } else { String::new() }).clicked() {
                     set = Some(level);
                 }
             }
@@ -1533,19 +1536,34 @@ mod tests {
     }
 
     #[test]
+    fn a_helper_run_stopped_in_the_window_leaves_no_result_and_says_it_stopped() {
+        let (tx, rx) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut room = running_room(rx, cancel.clone());
+        room.job = Job::SubHelper;
+        room.fitted = Some(fit_view(&found(FitVerdict::NoClear)));
+        room.stop(false);
+        assert!(cancel.load(Ordering::SeqCst) && room.stopping());
+        tx.send(Progress::Done(Err(crate::app::measure::stopped_text()), false)).unwrap();
+        let said = room.drain_with(&egui::Context::default(), Room::default);
+        assert_eq!(said, Some(Err(crate::app::measure::stopped_text())));
+        assert!(room.fitted.is_none() && !room.running(), "a stopped run has no result to use");
+    }
+
+    #[test]
     fn the_result_panel_draws_with_and_without_an_offer_and_when_the_sub_moved() {
         let sp: Arc<dyn Device> = Arc::new(crate::app::fakes::FakeSpeaker::new());
         let ctx = egui::Context::default();
         for (verdict, sub_now) in [(FitVerdict::Clear { index: 2, better_db: 1.5 }, 3), (FitVerdict::Clear { index: 2, better_db: 1.5 }, 7), (FitVerdict::NoClear, 3), (FitVerdict::TooFew, 3)] {
             let mut room = Room { fitted: Some(fit_view(&found(verdict))), ..Default::default() };
             let st = State { sub: sub_now, ..State::default() };
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| room.fit_panel(ui, &sp, &st));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| room.fit_panel(ui, &sp, &st, false));
             out.textures_delta.clear();
             assert!(room.fitted.is_some() && room.set_rx.is_none(), "drawing changes nothing and sets nothing");
         }
         // while a run is going the old result is not drawn over it
         let mut room = Room { fitted: Some(fit_view(&found(FitVerdict::NoClear))), running: Some((Instant::now(), 10.0)), ..Default::default() };
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| room.fit_panel(ui, &sp, &State::default()));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| room.fit_panel(ui, &sp, &State::default(), false));
         out.textures_delta.clear();
     }
 

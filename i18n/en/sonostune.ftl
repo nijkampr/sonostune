@@ -4498,3 +4498,5 @@ window-blind-close = close
 # { $name } is a setting. { $value } is what it is now and { $was } what it was.
 window-blind-kept = { $name } stays at { $value }. To go back to { $was }, press undo at the bottom of the window.
 window-blind-lost = The listening test stopped without an answer. Your setting may still be switched. Look at it in the window and set it back by hand, then try again.
+# Said on a button that is off because a blind listening test has the room.
+window-measure-blind-busy = A blind test is using this room. Finish or stop it first, then try again.

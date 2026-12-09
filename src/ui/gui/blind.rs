@@ -230,6 +230,12 @@ pub struct Blind {
     close_after: bool,
 }
 
+/// Is the test offered at all? Not in the demo: the test keeps a note of the setting in the settings folder, and the demo must
+/// not write into the person's real one (the sub helper is left out of the demo for its microphone).
+fn offered(demo: bool) -> bool {
+    !demo
+}
+
 /// The test ended: the window may close once the setting is back. When it failed the window stays open, so the person reads
 /// what to do.
 fn closes_after(asked: bool, failed: bool) -> bool {
@@ -340,6 +346,9 @@ impl Blind {
 
     /// The box. `busy`: a measurement has the room, so a test can't start.
     pub fn ui(&mut self, ui: &mut egui::Ui, sp: &Arc<dyn Device>, st: &State, busy: bool) {
+        if !offered(crate::adapters::demo::active()) {
+            return;
+        }
         // a test that is going, or a result that was not closed, keeps the part open
         if (self.going.is_some() || self.result.is_some()) && !super::theme::is_open(ui.ctx(), "blind") {
             set_open(ui.ctx(), "blind", true);
@@ -883,6 +892,12 @@ mod tests {
         let t0 = Instant::now();
         Blind::default().stop_and_wait(Duration::from_secs(30));
         assert!(t0.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn the_demo_has_no_blind_test_so_nothing_reaches_the_real_notes() {
+        // the demo is a process-wide switch, so the choice is tested on its own; Blind::ui returns at once when it is not offered
+        assert!(!offered(true) && offered(false));
     }
 
     #[test]
