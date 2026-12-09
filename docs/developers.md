@@ -34,7 +34,7 @@ The speaker side is plain `std`: SSDP to find speakers, SOAP over HTTP on port 1
 
 ## Releases
 
-A release is a tag `vX.Y.Z` on a commit that is on `main`. The version in `Cargo.toml` must be `X.Y.Z`, and `CHANGELOG.md` must have a `## X.Y.Z` section: the release stops before it builds anything if the tag and the version differ, if the section is missing or empty, or if the tag is not on `main`. Then `.github/workflows/release.yml` builds the Mac app (one app for both kinds of Mac, signed only ad hoc), the Windows zip and the Linux tarball, and publishes them with `SHA256SUMS.txt`, a signed proof of where they were built, and the changelog section as the release notes. `AGENTS.md` has the steps.
+A release is a tag `vX.Y.Z` on a commit that is on `main`. The version in `Cargo.toml` must be `X.Y.Z`, and `CHANGELOG.md` must have a `## X.Y.Z` section: the release stops before it builds anything if the tag and the version differ, if the section is missing or empty, or if the tag is not on `main`. Then `.github/workflows/release.yml` builds the Mac app (one app for both kinds of Mac, signed only ad hoc), the Windows zip and the Linux tarball (both carry the README and the `docs` folder, so its links and pictures work), and publishes them with `SHA256SUMS.txt`, a signed proof of where they were built, and the changelog section as the release notes. `AGENTS.md` has the steps.
 
 ## Testing
 

@@ -65,6 +65,6 @@
 
 **Known limitations**
 
-- **The Mac app isn't signed by Apple**, so the first time you open it you need **Open Anyway** (see [Getting it](../README.md#install)).
+- **The Mac app isn't signed by Apple**, so the first time you open it you need **Open Anyway** (see [Install](../README.md#install)).
 
 Ideas and bug reports are welcome as [issues](https://github.com/nijkampr/sonostune/issues).

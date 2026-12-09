@@ -1376,7 +1376,7 @@ sleep-off = xx: sleep timer off on { $room }
 sleep-status = xx: { $left } left on the sleep timer on { $room }.
 sleep-none = xx: No sleep timer is set.
 # The speaker found, but UPnP is off (src/app/upnp_off.rs). The first sentence is the problem, the rest is what to do. Keep the link as it is.
-upnp-off = xx: The speaker was found, but its UPnP setting (the setting that lets other apps on your network control the speaker) is off, so sonostune can't control it. To turn it on, open the Sonos app, go to Account, then Privacy & Security, switch UPnP on, then try again. Sonos advises leaving UPnP off for security, so you can switch it off again when you are done. The README explains what it does and what you give up: https://github.com/nijkampr/sonostune#if-the-speaker-is-found-but-sonostune-says-upnp-is-off
+upnp-off = xx: The speaker was found, but its UPnP setting (the setting that lets other apps on your network control the speaker) is off, so sonostune can't control it. To turn it on, open the Sonos app, go to Account, then Privacy & Security, switch UPnP on, then try again. Sonos advises leaving UPnP off for security, so you can switch it off again when you are done. The troubleshooting page explains what it does and what you give up: https://github.com/nijkampr/sonostune/blob/main/docs/troubleshooting.md#if-the-speaker-is-found-but-sonostune-says-upnp-is-off
 # Said once in the window when live updates don't work. Not a problem: the window works the same, only a little later.
 live-no-updates-mac = xx: Updates every 2 seconds. To see changes at once, allow incoming connections for sonostune in System Settings, Network, Firewall.
 live-no-updates = xx: Updates every 2 seconds. A firewall may be blocking updates from the speaker.
@@ -2942,7 +2942,7 @@ check-address = xx: Address: { $address }
 check-address-hidden = xx: (hidden)
 check-id-hidden = xx: (hidden)
 check-control-yes = xx: Takes commands: yes.
-check-control-upnp-off = xx: Takes commands: no. Its UPnP setting is off, so it turns every command away. The README says what that setting is and where to switch it on.
+check-control-upnp-off = xx: Takes commands: no. Its UPnP setting is off, so it turns every command away. The troubleshooting page says what that setting is and where to switch it on: https://github.com/nijkampr/sonostune/blob/main/docs/troubleshooting.md#if-the-speaker-is-found-but-sonostune-says-upnp-is-off
 check-control-no = xx: Takes commands: no. It did not answer. Check that it is on and on the same network as this computer, then run the check again.
 check-reach-yes = xx: Can send to this computer: yes. Live updates and notices can get through.
 check-reach-no = xx: Can send to this computer: no. A firewall on this computer may be blocking it. Allow sonostune in your firewall, then run the check again.

@@ -18,7 +18,7 @@ The window only shows what your speaker has. No sub, no sub slider. No TV input,
 
 ## Live updates
 
-The window now updates at once. When the track, the volume or a setting changes, also from the Sonos app, the speaker tells sonostune and the window reads it again right away. It still checks every 10 seconds as a safety net. The first time, your Mac may ask whether sonostune may accept incoming connections. That is the speaker sending its news. Saying no is fine: the window then checks every 2 seconds like before, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
+The window changes at once when the track, the volume or a setting changes, also from the Sonos app. The speaker tells sonostune about the change and the window reads it again right away. It still checks every 10 seconds as a safety net. For this the speaker has to reach your computer, so the first time your Mac may ask whether sonostune may accept incoming connections. Saying no is fine: the window then checks every 2 seconds instead, and may say so in the line under the controls. If you allow it later, sonostune picks live updates up again by itself within a minute. It does the same after a speaker restart, a change of Wi-Fi or when the computer wakes up. `sonostune now` always asks the speaker once and doesn't use this.
 
 ## A narrow window
 

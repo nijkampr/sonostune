@@ -118,7 +118,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Compress-Archive -Path target/release/sonostune.exe, README.md, LICENSE -DestinationPath dist/sonostune-windows.zip
+          Compress-Archive -Path target/release/sonostune.exe, README.md, LICENSE, docs -DestinationPath dist/sonostune-windows.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
@@ -142,7 +142,7 @@ jobs:
       - name: Pack
         run: |
           mkdir -p dist/sonostune
-          cp target/release/sonostune README.md LICENSE dist/sonostune/
+          cp -R target/release/sonostune README.md LICENSE docs dist/sonostune/
           tar -C dist -czf dist/sonostune-linux-x86_64.tar.gz sonostune
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

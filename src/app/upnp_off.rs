@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn the_message_says_what_is_wrong_where_to_go_and_what_sonos_advises() {
-        for want in ["UPnP setting", "lets other apps", "Sonos app", "Privacy & Security", "Sonos advises", "README", "found"] {
+        for want in ["UPnP setting", "lets other apps", "Sonos app", "Privacy & Security", "Sonos advises", "troubleshooting page", "docs/troubleshooting.md#if-the-speaker-is-found-but-sonostune-says-upnp-is-off", "found"] {
             assert!(text().contains(want), "{want}");
         }
         assert!(!text().contains(['\u{2014}', '\u{2013}']), "no em or en dashes");

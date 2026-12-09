@@ -29,7 +29,7 @@ cargo install --path .
 
 That puts the `sonostune` command on your computer. Type `sonostune` and press Enter to open the window.
 
-**On Linux** a few more system packages are needed first (these are the ones for building; the list for just running it is under [Getting it](../README.md#install)). On Debian and Ubuntu:
+**On Linux** a few more system packages are needed first (these are the ones for building; the list for just running it is under [Install](../README.md#install)). On Debian and Ubuntu:
 
 ```bash
 sudo apt install libasound2-dev pkg-config libxkbcommon-dev libgtk-3-dev
