@@ -4332,6 +4332,6 @@ window-announce-crashed = xx: Something went wrong inside sonostune while announ
 # Said under the greyed out "say it" buttons, when a restore is open or running.
 window-announce-wait-restore = xx: Waiting for the restore to finish.
 # Said under the greyed out "say it" buttons, when a profile is held for a while.
-window-announce-wait-held = xx: A profile is held for a while and changes the sound. It starts again when that ends.
+window-announce-wait-held = xx: A profile is held for a while and changes the sound. Try again when that ends.
 # Said under the greyed out "say it" buttons, when a fade changes the volume.
-window-announce-wait-fade = xx: A fade is changing the volume. It starts again when the fade ends.
+window-announce-wait-fade = xx: A fade is changing the volume. Try again when the fade ends.
