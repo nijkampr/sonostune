@@ -4403,6 +4403,9 @@ window-announce-wait-held = Een profiel wordt een tijdje vastgehouden en verande
 # Said under the greyed out "say it" buttons, when a fade changes the volume.
 window-announce-wait-fade = Een fade verandert het volume. Probeer het opnieuw als de fade klaar is.
 
+# Said next to the volume, the fade and the profile buttons while an announcement plays and the room is put back afterwards.
+window-announcing-hold = Het volume en de profielen zitten op slot zolang de mededeling speelt. Ze komen terug als die klaar is.
+
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.
 rule-play-name = { $word } heeft de naam van een favoriet nodig, zoals: any 07:00-09:00 { $word } "Morning radio". De naam mag geen aanhalingsteken bevatten en niet met een plusteken beginnen. Zet { $word } na het profiel of +lead, en zet +volume, +light, +lock of +ceiling na de naam.
