@@ -201,11 +201,59 @@ impl Playing {
     }
 }
 
+/// A state the made-up speaker can be in besides its own queue and the TV: what a real speaker says when the music comes from
+/// somewhere else. Written by hand from the names of the fields, with nothing of an account. For the tests and the screenshots:
+/// `DemoSpeaker::showing` starts the demo in one, and loading its queue or the TV (as the window does) ends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scene {
+    /// Spotify started from the Spotify app.
+    SpotifyApp,
+    /// AirPlay: the track's words, and no length.
+    AirPlay,
+    /// A radio station that says what plays.
+    RadioWithTrack,
+    /// A radio station that gives its name and nothing more.
+    RadioAlone,
+    /// Music from the demo's own queue while the TV input has nothing coming in. It has no words of its own: the queue
+    /// answers, and `showing` only sets the format the TV input reports.
+    MusicWhileTvIdle,
+    /// The demo's own TV input is the source and sends Dolby Digital 5.1. Like `MusicWhileTvIdle`, it has no words of its own:
+    /// `showing` loads the TV and sets the format.
+    TvOn,
+}
+
+impl Scene {
+    /// The address of what plays: only the first word is the real shape, the rest is made up.
+    fn uri(self, room: &str) -> String {
+        match self {
+            Scene::SpotifyApp => format!("x-sonos-vli:{room}:2,spotify:demo"),
+            Scene::AirPlay => format!("x-sonos-vli:{room}:2,airplay:demo"),
+            Scene::RadioWithTrack | Scene::RadioAlone => "x-sonosapi-stream:s0?sid=254&flags=8224&sn=0".into(),
+            Scene::MusicWhileTvIdle | Scene::TvOn => String::new(),
+        }
+    }
+
+    /// What the speaker would say plays, or None for the two scenes that are the demo's own queue and TV (see `Scene`).
+    fn now(self, room: &str, play: Play) -> Option<NowPlaying> {
+        let (title, artist, album, source, length) = match self {
+            Scene::SpotifyApp => ("Night Bus", "The Lantern Club", "Night Shift", Source::Spotify, Some(Duration::from_secs(201))),
+            Scene::AirPlay => ("Small Hours", "Marit Okoye", "Small Hours", Source::Stream, None),
+            Scene::RadioWithTrack => ("Demo Radio", "The Lantern Club - Paper Boats", "", Source::Radio, None),
+            Scene::RadioAlone => ("Demo Radio", "", "", Source::Radio, None),
+            Scene::MusicWhileTvIdle | Scene::TvOn => return None,
+        };
+        let position = length.map(|_| Duration::from_secs(42));
+        Some(NowPlaying { title: title.into(), artist: artist.into(), album: album.into(), uri: self.uri(room), state: play, position, duration: length, ..Default::default() }.with_source(source))
+    }
+}
+
 /// A made-up speaker. Every call is answered from memory.
 pub struct DemoSpeaker {
     player: Player,
     state: Mutex<State>,
     playing: Mutex<Playing>,
+    /// What it is showing besides its queue and the TV, until one of those is loaded.
+    scene: Mutex<Option<Scene>>,
     sleep: Mutex<Option<Duration>>,
     alarms: Mutex<Vec<Alarm>>,
 }
@@ -218,7 +266,29 @@ impl Default for DemoSpeaker {
 
 impl DemoSpeaker {
     pub fn new() -> Self {
-        DemoSpeaker { player: player(), state: Mutex::new(start_state()), playing: Mutex::new(Playing::new()), sleep: Mutex::new(None), alarms: Mutex::new(Vec::new()) }
+        DemoSpeaker { player: player(), state: Mutex::new(start_state()), playing: Mutex::new(Playing::new()), scene: Mutex::new(None), sleep: Mutex::new(None), alarms: Mutex::new(Vec::new()) }
+    }
+
+    /// The demo, already in `scene`.
+    pub fn showing(scene: Scene) -> Self {
+        let sp = Self::new();
+        {
+            let mut st = sp.state();
+            // the TV input: nothing coming in, or Dolby Digital 5.1 while the TV is the source
+            st.format = AudioFormat(if scene == Scene::TvOn { 18 } else { 22 });
+        }
+        if scene == Scene::TvOn {
+            let mut p = sp.playing();
+            (p.tv, p.play, p.base, p.since) = (true, Play::Playing, Duration::ZERO, Some(Instant::now()));
+        }
+        *sp.scene.lock().unwrap_or_else(|e| e.into_inner()) = Some(scene);
+        sp
+    }
+
+    /// The scene that is showing, when it replaces what the queue and the TV would say.
+    fn scene_now(&self, play: Play) -> Option<NowPlaying> {
+        let scene = (*self.scene.lock().unwrap_or_else(|e| e.into_inner()))?;
+        scene.now(&self.player.uuid, play)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -258,6 +328,12 @@ impl Speaker for DemoSpeaker {
         let mut st = self.state().clone();
         let p = self.playing();
         (st.transport, st.now_is_tv) = (transport_word(p.play).into(), p.tv);
+        if let Some(n) = self.scene_now(p.play) {
+            // the words the real speaker's read puts together: the artist and the title
+            st.now_is_tv = false;
+            st.now = if n.artist.is_empty() { n.title } else { format!("{} · {}", n.artist, n.title) };
+            return Ok(st);
+        }
         st.now = match Self::song(&p) {
             Some(song) if !p.tv => format!("{} - {}", song.title, song.artist),
             _ => "TV".into(),
@@ -290,12 +366,19 @@ impl Speaker for DemoSpeaker {
         Ok(self.state().format)
     }
     fn media(&self) -> R<Media> {
+        if let Some(n) = self.scene_now(Play::Playing) {
+            return Ok(Media { uri: n.uri, meta: String::new() });
+        }
         let uri = if self.playing().tv { self.player.tv_uri() } else { self.player.queue_uri() };
         Ok(Media { uri, meta: String::new() })
     }
     /// The demo can switch between the TV and its own queue, and nothing else.
     fn set_media(&self, media: &Media) -> R<()> {
         let mut p = self.playing();
+        // what is loaded now is what plays: the scene's source is gone, whether the load works or not
+        if media.uri == self.player.tv_uri() || media.uri == self.player.queue_uri() {
+            *self.scene.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         if media.uri == self.player.tv_uri() {
             (p.tv, p.play, p.base, p.since) = (true, Play::Stopped, Duration::ZERO, None);
         } else if media.uri == self.player.queue_uri() {
@@ -328,6 +411,9 @@ impl Speaker for DemoSpeaker {
     }
     fn now_playing(&self) -> R<NowPlaying> {
         let p = self.playing();
+        if let Some(n) = self.scene_now(p.play) {
+            return Ok(n);
+        }
         let Some(song) = Self::song(&p).filter(|_| !p.tv) else {
             return Ok(NowPlaying { uri: self.player.tv_uri(), state: p.play, ..Default::default() }.with_source(Source::Tv));
         };
@@ -922,6 +1008,81 @@ mod tests {
             assert!(e.starts_with("xx: "), "{e}");
             assert!(sp.add_to_queue(&[]).unwrap_err().to_string().starts_with("xx: "));
         });
+    }
+
+    /// What the window shows for a scene of the demo: the strip's lines and whether the box at the top is drawn.
+    #[cfg(feature = "gui")]
+    fn shown(sp: &DemoSpeaker) -> (NowPlaying, bool, String, String, bool, Option<String>) {
+        use crate::domain::strip;
+        use crate::ui::gui::decisions;
+        let n = sp.now_playing().unwrap();
+        let st = sp.read().unwrap();
+        let shows = strip::visible(&n);
+        let card = decisions::build_card(&st, shows && n.source == Source::Tv);
+        let headline = strip::headline(&n);
+        let byline = strip::byline(&n);
+        (n, shows, headline, byline, decisions::hud_wanted(shows), card.tv.map(|t| t.line))
+    }
+
+    #[test]
+    fn the_scenes_say_what_a_real_speaker_says_in_that_state() {
+        let spotify = DemoSpeaker::showing(Scene::SpotifyApp);
+        let n = spotify.now_playing().unwrap();
+        assert_eq!((n.source.clone(), n.title.as_str(), n.duration.is_some()), (Source::Spotify, "Night Bus", true));
+        assert!(n.controls.seek && n.controls.next);
+        let st = spotify.read().unwrap();
+        assert!(!st.now_is_tv && st.now == "The Lantern Club · Night Bus" && st.transport == "PLAYING", "{:?}", st.now);
+        assert!(spotify.media().unwrap().uri.starts_with("x-sonos-vli:") && spotify.media().unwrap().uri.contains(",spotify:"));
+
+        let airplay = DemoSpeaker::showing(Scene::AirPlay).now_playing().unwrap();
+        assert_eq!((airplay.title.as_str(), airplay.duration, airplay.source != Source::Tv), ("Small Hours", None, true));
+
+        let with = DemoSpeaker::showing(Scene::RadioWithTrack).now_playing().unwrap();
+        assert_eq!((with.source.clone(), with.title.as_str(), with.artist.as_str()), (Source::Radio, "Demo Radio", "The Lantern Club - Paper Boats"));
+        let alone = DemoSpeaker::showing(Scene::RadioAlone).now_playing().unwrap();
+        assert_eq!((alone.source, alone.title.as_str(), alone.artist.as_str()), (Source::Radio, "Demo Radio", ""));
+    }
+
+    #[test]
+    fn a_scene_ends_when_the_queue_or_the_tv_is_loaded_and_pause_works_in_it() {
+        let sp = DemoSpeaker::showing(Scene::RadioAlone);
+        sp.pause().unwrap();
+        assert_eq!((sp.now_playing().unwrap().state, sp.read().unwrap().transport.as_str()), (Play::Paused, "PAUSED_PLAYBACK"));
+        // an address the demo cannot play is turned away, and the scene stays
+        assert!(sp.set_media(&Media { uri: "http://example.invalid/x".into(), meta: String::new() }).is_err());
+        assert_eq!(sp.now_playing().unwrap().source, Source::Radio);
+        sp.set_media(&Media { uri: sp.player.queue_uri(), meta: String::new() }).unwrap();
+        assert_eq!(sp.now_playing().unwrap().source, Source::Queue);
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn music_while_the_tv_is_idle_shows_the_music_and_the_tv_shows_its_card() {
+        use crate::domain::Family;
+        let idle = DemoSpeaker::showing(Scene::MusicWhileTvIdle);
+        let st = idle.read().unwrap();
+        assert!(st.caps.tv && st.format.family() == Family::Silent && !st.now_is_tv);
+        let (n, strip, headline, _, boxed, tv) = shown(&idle);
+        assert_eq!((n.source, strip, headline.as_str(), boxed, tv), (Source::Queue, true, "Evening Drive", false, None));
+
+        let on = DemoSpeaker::showing(Scene::TvOn);
+        let (n, strip, _, _, boxed, tv) = shown(&on);
+        assert_eq!((n.source, strip, boxed), (Source::Tv, true, false));
+        assert_eq!(tv.as_deref(), Some("Dolby 5.1"), "the one card shows the TV's format");
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn each_scene_shows_one_card_and_no_box() {
+        for (scene, headline, byline) in [
+            (Scene::SpotifyApp, "Night Bus", "The Lantern Club - Night Shift"),
+            (Scene::AirPlay, "Small Hours", "Marit Okoye - Small Hours"),
+            (Scene::RadioWithTrack, "Demo Radio", "The Lantern Club - Paper Boats"),
+            (Scene::RadioAlone, "Demo Radio", ""),
+        ] {
+            let (_, strip, h, b, boxed, tv) = shown(&DemoSpeaker::showing(scene));
+            assert_eq!((strip, h.as_str(), b.as_str(), boxed, tv), (true, headline, byline, false, None), "{scene:?}");
+        }
     }
 
     #[test]
