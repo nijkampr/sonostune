@@ -22,7 +22,7 @@ pub(super) fn now_lines(n: &NowPlaying) -> Vec<(String, String)> {
         [(c.pause, "pause"), (c.next, "next"), (c.previous, "previous"), (c.seek, "seek")].into_iter().filter(|b| b.0).map(|b| b.1).collect();
     out.push((label("controls"), if buttons.is_empty() { msg!("cli-no-controls") } else { buttons.join(", ") }));
     if let Some(art) = &n.art {
-        out.push((label("art"), art.clone()));
+        out.push((label("art"), crate::domain::now::art_for_show(art)));
     }
     out
 }
