@@ -9,7 +9,8 @@ use eframe::egui::{self, RichText};
 
 use super::theme::{mono, primary, toggle, ACCENT, INK, LINE, PAPER};
 use crate::adapters::upnp::{UpnpEvents, UpnpSurvey};
-use crate::app::check::{check, REACH_WAIT};
+use crate::adapters::store::FileStore;
+use crate::app::check::{check_setup, REACH_WAIT};
 use crate::domain::check::Report;
 use crate::i18n::msg;
 
@@ -26,7 +27,10 @@ pub(super) struct Page {
 impl Page {
     /// Look at the real network in the background.
     pub(super) fn start(ctx: &egui::Context) -> Page {
-        Page::start_with(ctx, || check(&UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), REACH_WAIT))
+        Page::start_with(ctx, || {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            check_setup(&UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), REACH_WAIT, &FileStore::open(), now, crate::adapters::clock::local_offset())
+        })
     }
 
     /// Make the report with `make` in the background.
@@ -119,7 +123,7 @@ mod tests {
         let described = Described { unit: "RINCON_5CAAFD1A2B3C01400".into(), room: "Den".into(), model: "Sonos Beam".into(), software: "1.0".into() };
         let unit = FakeUnit { address: "192.168.1.49:1400".into(), described: Some(described), pairing: FakePairing::UpnpOff };
         let events = FakeEvents::new(Duration::from_secs(1));
-        check(&FakeSurvey::with(vec![unit]), &move |_| Box::new(events.clone()), Duration::from_millis(20))
+        crate::app::check::check(&FakeSurvey::with(vec![unit]), &move |_| Box::new(events.clone()), Duration::from_millis(20))
     }
 
     fn wait_for(p: &mut Page) {

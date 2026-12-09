@@ -1485,6 +1485,9 @@ pub struct MemStore {
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
     update_told: Mutex<BTreeMap<String, String>>,
+    setup: Mutex<Option<crate::domain::setup::Saved>>,
+    /// Keeping the setup fails while this is set (no settings folder).
+    pub fail_setup_saves: AtomicBool,
     /// Keeping the software version the person was told about fails while this is set (no settings folder).
     pub fail_update_told_saves: AtomicBool,
     /// The notes as text, by room, the way the real folder keeps them.
@@ -1790,6 +1793,16 @@ impl Store for MemStore {
             return Err("can't save update_told".into());
         }
         self.update_told.lock().unwrap().insert(room.to_string(), software.to_string());
+        Ok(())
+    }
+    fn load_setup(&self) -> Option<crate::domain::setup::Saved> {
+        self.setup.lock().unwrap().clone()
+    }
+    fn save_setup(&self, saved: &crate::domain::setup::Saved) -> R<()> {
+        if self.fail_setup_saves.load(Ordering::SeqCst) {
+            return Err("can't save the setup".into());
+        }
+        *self.setup.lock().unwrap() = Some(saved.clone());
         Ok(())
     }
     fn history_enabled(&self) -> bool {
@@ -2416,6 +2429,9 @@ impl Survey for FlakySurvey {
     fn link(&self, address: &str) -> crate::domain::dropoff::Link {
         self.links.lock().unwrap().get(address).copied().unwrap_or_default()
     }
+    fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
+        self.inner.signal(address)
+    }
 }
 
 /// A clock that only moves when a test says so.
@@ -2607,13 +2623,17 @@ pub struct FakeSurvey {
     pub units: Vec<FakeUnit>,
     /// What a speaker that fails says about it, when it is not the plain "no answer". A test puts what must never be shown here.
     pub error_text: String,
+    /// How each speaker (by address) says it is connected. A speaker not in the list doesn't say.
+    pub links: BTreeMap<String, crate::domain::dropoff::Link>,
+    /// The Wi-Fi signal each speaker (by address) reports.
+    pub signals: BTreeMap<String, crate::domain::check::Signal>,
 }
 
 impl FakeSurvey {
     /// A search that finds these speakers, from one connection.
     pub fn with(units: Vec<FakeUnit>) -> Self {
         let addresses = units.iter().map(|u| u.address.clone()).collect();
-        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new() }
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new() }
     }
 
     fn failure(&self, address: &str) -> Box<dyn std::error::Error + Send + Sync> {
@@ -2627,6 +2647,12 @@ impl Survey for FakeSurvey {
     }
     fn describe(&self, address: &str) -> R<Described> {
         self.units.iter().find(|u| u.address == address).and_then(|u| u.described.clone()).ok_or_else(|| self.failure(address))
+    }
+    fn link(&self, address: &str) -> crate::domain::dropoff::Link {
+        self.links.get(address).copied().unwrap_or_default()
+    }
+    fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
+        self.signals.get(address).copied()
     }
     fn pairing(&self, address: &str, _unit: &str) -> R<crate::domain::check::Pairing> {
         match self.units.iter().find(|u| u.address == address).map(|u| &u.pairing) {

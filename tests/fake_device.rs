@@ -231,7 +231,7 @@ fn layout(addr: &str, satellites: bool) -> String {
         ""
     };
     format!(
-        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room"{map}>{sats}</ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
+        r#"<ZoneGroupState><ZoneGroups><ZoneGroup Coordinator="RINCON_FAKE01400" ID="RINCON_FAKE01400:1"><ZoneGroupMember UUID="RINCON_FAKE01400" Location="http://{addr}/xml/device_description.xml" ZoneName="Fake Room" WifiEnabled="0" EthLink="1"{map}>{sats}</ZoneGroupMember></ZoneGroup></ZoneGroups></ZoneGroupState>"#
     )
 }
 
@@ -4222,9 +4222,22 @@ mod system_check {
         assert_eq!((d.room.as_str(), d.model.as_str(), d.software.as_str(), d.unit.as_str()), ("Fake Room", "Made Up Bar", "99.9-12345", "RINCON_FAKE01400"));
         // the fake's room has a sub and two surrounds
         let p = UpnpSurvey.pairing(&f.addr, &d.unit).unwrap();
-        assert_eq!(p, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: true, group: vec![] });
+        assert_eq!(p, Pairing { satellite: false, stereo_pair: false, sub: true, surrounds: true, group: vec![], pair_half: false, pair_partner: None });
         assert!(UpnpSurvey.pairing(&f.addr, "RINCON_SUB").unwrap().satellite, "the sub is part of the room");
         assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    }
+
+    #[test]
+    fn the_connection_is_read_from_the_room_layout_and_nothing_changes() {
+        use sonostune::domain::dropoff::Link;
+        let f = Fake::start();
+        // the fake's layout says its network cable has a link
+        assert_eq!(UpnpSurvey.link(&f.addr), Link::Cable);
+        assert_eq!(UpnpSurvey.signal(&f.addr), None, "no signal is read until we know where a speaker says it");
+        // a speaker with UPnP off turns the layout away: the connection is then unknown, not a guess
+        f.upnp_off();
+        assert_eq!(UpnpSurvey.link(&f.addr), Link::Unknown);
+        assert_eq!(f.get("Volume"), "12");
     }
 
     #[test]

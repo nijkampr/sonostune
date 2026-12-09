@@ -486,6 +486,10 @@ pub trait Survey: Send + Sync {
     fn link(&self, _address: &str) -> crate::domain::dropoff::Link {
         crate::domain::dropoff::Link::Unknown
     }
+    /// How good the Wi-Fi signal of the speaker at `address` is, when it says. Most of the time it doesn't.
+    fn signal(&self, _address: &str) -> Option<crate::domain::check::Signal> {
+        None
+    }
 }
 
 /// Finding music servers on the network (a NAS, a media server app).
@@ -621,6 +625,15 @@ pub trait Store: Send + Sync {
     /// Keep that version for a room, so the same update is not announced again there. Fails when there is nowhere
     /// to keep it.
     fn save_update_told(&self, _room: &str, _software: &str) -> R<()> {
+        Ok(())
+    }
+    /// The setup (rooms, pairs, surrounds, subs) the last check saw, and when (#209). None when there is none, and for
+    /// a store that keeps nothing.
+    fn load_setup(&self) -> Option<crate::domain::setup::Saved> {
+        None
+    }
+    /// Keep it for the next check. Fails when there is nowhere to keep it, with a sentence that says what to do.
+    fn save_setup(&self, _saved: &crate::domain::setup::Saved) -> R<()> {
         Ok(())
     }
     /// Keep the note for a room (a Sonos unit id): what a use case is about to change on the speaker and

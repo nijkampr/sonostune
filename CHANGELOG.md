@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **`check` says how each speaker is connected, and whether your setup changed.** Each speaker shows Wi-Fi or network cable. Two speakers of a stereo pair on different kinds of connection get a line of their own. `check` also keeps a note of your rooms, pairs, surround speakers and subs, and the next check and the window say what is different and when it was last as before. It only reads: nothing is repaired. `--json` has both (`connection` and `setup`). The Wi-Fi signal is not shown yet, because we have not found where a speaker reports it.
+
 ### Better
 
 - **A fixed volume is noticed.** A Port, an Amp or a Connect can have its volume set to fixed in the Sonos app, and then it ignores volume commands. sonostune now reads that. The window shows no volume slider for such a room, with one line that says why. A volume change, a profile or rule with a volume, `fade`, `ceiling` and an announcement with `--volume` leave the volume alone, change nothing else by mistake, and say to set the volume to variable in the Sonos app. In a group, a fixed room has no slider of its own. Tested only against a test speaker: I haven't seen how a real Port or Amp answers yet.

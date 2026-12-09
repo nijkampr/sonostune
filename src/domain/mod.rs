@@ -9,6 +9,7 @@ pub mod blind;
 pub mod ceiling;
 pub mod change;
 pub mod check;
+pub mod setup;
 pub mod clock;
 pub mod dropoff;
 pub mod fade;
