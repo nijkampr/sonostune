@@ -5,6 +5,7 @@ pub mod auto;
 pub mod clock;
 pub mod alarms;
 pub mod announce;
+pub mod session;
 pub mod atmos;
 pub mod ceiling;
 pub mod backup;

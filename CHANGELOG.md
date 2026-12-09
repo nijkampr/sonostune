@@ -6,6 +6,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### New
 
+- **A question before music from the Spotify app or AirPlay is interrupted.** `say`, `announce`, `line-in`, `move` and `measure` used to put your music back by loading it again, which does not work for music you started in the Spotify app or over AirPlay. You heard the announcement and then silence. Now sonostune looks first, says that it can't put that back, and asks "Go on?". Answer no and nothing changes. The window asks too. Scripts add `--anyway` to go on, and get the error code `cant_put_back` without it. A message about something that did not come back now names the source, and the note after a kill says that only the TV, the line-in and the queue come back by themselves.
 - **`check` says how each speaker is connected, and whether your setup changed.** Each speaker shows Wi-Fi or network cable. Two speakers of a stereo pair on different kinds of connection get a line of their own. `check` also keeps a note of your rooms, pairs, surround speakers and subs, and the next check and the window say what is different and when it was last as before. It only reads: nothing is repaired. `--json` has both (`connection` and `setup`). The Wi-Fi signal is not shown yet, because we have not found where a speaker reports it.
 
 ### Better

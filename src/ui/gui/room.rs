@@ -36,6 +36,8 @@ enum Progress {
     Report(String),
     /// How it ended, and whether the speaker is not back the way it was (the window then stays open to say so).
     Done(Result<Curve, String>, bool),
+    /// Nothing was changed: what plays can't be put back. The box asks, and nothing else says it.
+    Asked(crate::app::session::CantPutBack),
 }
 
 /// The window was asked to close during the measurement: it does once the speaker is back, and not before.
@@ -69,6 +71,13 @@ pub struct Room {
     chosen: Option<Change>,
     force: bool,
     ungroup: bool,
+    /// What plays in the room can't be put back (the Spotify app, AirPlay): found when the box opened, or none.
+    session: Option<crate::app::session::CantPutBack>,
+    /// The look at what plays is on its way, or was made for this box.
+    session_rx: Option<Receiver<Option<crate::app::session::CantPutBack>>>,
+    session_looked: bool,
+    /// The person ticked "go on anyway" for that.
+    anyway: bool,
     /// The speaker's software changed since the last measurement (#125): asked once per window, in the background.
     updates: UpdateState,
     /// The phone's microphone as last read: when, whether it may be used, and its name.
@@ -228,7 +237,7 @@ impl Room {
         let end = Instant::now() + wait;
         loop {
             match rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                Ok(Progress::Done(..)) | Err(_) => break,
+                Ok(Progress::Done(..) | Progress::Asked(_)) | Err(_) => break,
                 Ok(Progress::Log(_) | Progress::Report(_)) => {}
             }
         }
@@ -243,8 +252,10 @@ impl Room {
     fn drain_with(&mut self, ctx: &egui::Context, fresh: impl FnOnce() -> Room) -> Option<Result<String, String>> {
         let rx = self.rx.as_ref()?;
         let mut done = None;
+        let mut asked = None;
         loop {
             match rx.try_recv() {
+                Ok(Progress::Asked(c)) => asked = Some(c),
                 Ok(Progress::Log(l)) => self.log = l,
                 Ok(Progress::Report(r)) => self.report = Some(r),
                 Ok(Progress::Done(r, not_back)) => done = Some((r, not_back)),
@@ -255,6 +266,16 @@ impl Room {
                     break;
                 }
             }
+        }
+        // the run stopped before it changed anything: back to the box, with the question in it and nothing ticked
+        if let Some(c) = asked {
+            self.session = Some(c);
+            self.session_rx = None;
+            self.session_looked = true;
+            self.anyway = false;
+            (self.running, self.rx, self.cancel, self.confirm) = (None, None, None, true);
+            self.log.clear();
+            return None;
         }
         let (r, not_back) = done?;
         // a speaker that is not back the way it was keeps the window open, so the person reads what to do
@@ -360,10 +381,45 @@ impl Room {
         }
     }
 
+    /// A box that opens looks at what plays again, and the old answer to "go on anyway" does not carry over.
+    fn forget_session(&mut self) {
+        self.session = None;
+        self.session_rx = None;
+        self.session_looked = false;
+        self.anyway = false;
+    }
+
+    /// Look once per box, in the background, at whether what plays can be put back. True when the answer is in and
+    /// the noise may go ahead: nothing is wrong, or the person ticked go on.
+    fn session_settled(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>) -> bool {
+        if !self.session_looked {
+            self.session_looked = true;
+            let (tx, rx) = channel();
+            self.session_rx = Some(rx);
+            let (sp, ctx) = (sp.clone(), ctx.clone());
+            thread::spawn(move || {
+                let _ = tx.send(crate::app::session::looking(&*sp));
+                ctx.request_repaint();
+            });
+        }
+        if let Some(rx) = &self.session_rx {
+            match rx.try_recv() {
+                Ok(found) => {
+                    self.session = found;
+                    self.session_rx = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                // the look ended without an answer: the use case looks again before anything changes
+                Err(TryRecvError::Disconnected) => self.session_rx = None,
+            }
+        }
+        self.session_rx.is_none() && (self.session.is_none() || self.anyway)
+    }
+
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
     pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, loop_end: Option<Receiver<()>>) {
-        let o = Opts { force: self.force, ungroup: self.ungroup, null: self.null_run, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
+        let o = Opts { force: self.force, ungroup: self.ungroup, anyway: self.anyway, null: self.null_run, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.rx = Some(rx);
@@ -407,6 +463,15 @@ impl Room {
                 };
                 measure_staged(&*sp, &LocalServer, &store_with_curves(), &mut open, &o, &cancel, &mut |_| {}, &mut stage)
             };
+            // what plays can't be put back, and the person has not said to go on: nothing changed, so the box asks (never the
+            // command line's words)
+            if let Some(c) = r.as_ref().err().and_then(|e| e.downcast_ref::<crate::app::session::CantPutBack>()) {
+                let _ = tx.send(Progress::Asked(c.clone()));
+                drop(running);
+                drop(guard);
+                ctx.request_repaint();
+                return;
+            }
             // the speaker is back (or as back as it gets) by now: a window that is waiting to leave may go
             drop(running);
             if let (true, Ok(c)) = (o.null, &r) {
@@ -458,6 +523,7 @@ impl Room {
                 self.null_run = false;
                 self.force = false;
                 self.ungroup = false;
+                self.forget_session();
             }
             return;
         }
@@ -546,6 +612,12 @@ impl Room {
                     );
                     ui.checkbox(&mut self.ungroup, msg!("window-measure-ungroup-box"));
                 }
+                let session_ok = self.session_settled(&ctx, sp);
+                if let Some(c) = self.session.clone() {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(msg!("window-measure-session", what = c.what(), room = c.room.as_str())).color(PAPER)).wrap());
+                    ui.checkbox(&mut self.anyway, msg!("window-measure-session-box"));
+                }
                 if let Some(b) = blocked.as_ref().filter(|b| !b.can_ungroup) {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(&b.why).color(PAPER)).wrap());
@@ -573,13 +645,13 @@ impl Room {
                     _ => {}
                 }
                 ui.horizontal_wrapped(|ui| {
-                    let go = blocked.is_none() && mic_ready;
+                    let go = blocked.is_none() && mic_ready && session_ok;
                     if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.clicked() {
                         self.null_run = false;
                         self.wanted = true;
                     }
                     // the demo plays and listens to nothing, so there is nothing to compare with itself
-                    let go_null = blocked_null.is_none() && mic_ready && !crate::adapters::demo::active();
+                    let go_null = blocked_null.is_none() && mic_ready && session_ok && !crate::adapters::demo::active();
                     if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.clicked() {
                         self.null_run = true;
                         self.wanted = true;
@@ -632,6 +704,7 @@ impl Room {
                 self.null_run = false;
                 self.force = false;
                 self.ungroup = false;
+                self.forget_session();
                 // the update is about Trueplay: the box opens on it, not on what was picked last time
                 self.pick = Some(Setting::Trueplay);
                 self.seeded = None;
@@ -849,6 +922,25 @@ mod tests {
 
     fn running_room(rx: Receiver<Progress>, cancel: Arc<AtomicBool>) -> Room {
         Room { rx: Some(rx), cancel: Some(cancel), running: Some((Instant::now(), 10.0)), ..Default::default() }
+    }
+
+    #[test]
+    fn a_run_that_stopped_at_a_session_it_cant_put_back_goes_back_to_the_box_with_the_question() {
+        use crate::app::session::CantPutBack;
+        let (tx, rx) = channel();
+        let c = CantPutBack { room: "Den".into(), session: crate::domain::Session::SpotifyApp, moving: false };
+        tx.send(Progress::Log("starting".into())).unwrap();
+        tx.send(Progress::Asked(c.clone())).unwrap();
+        let mut room = running_room(rx, Arc::default());
+        room.anyway = true;
+        // no status line, no error text: the box is where the question is
+        assert_eq!(room.drain_with(&egui::Context::default(), Room::default), None);
+        assert!(!room.running() && room.rx.is_none() && room.confirm, "the box is open again, the run is over");
+        assert_eq!(room.session, Some(c));
+        assert!(!room.anyway, "the old yes does not carry over");
+        // and it never shows the command line's flag
+        let said = in_language("en", || crate::i18n::msg!("window-measure-session", what = "Spotify", room = "Den"));
+        assert!(!said.contains("--anyway"), "{said}");
     }
 
     #[test]

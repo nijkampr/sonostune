@@ -57,6 +57,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `several_rooms` | More than one room, and none picked yet: use `--room` or `use` |
 | `duplicate_room` | Two rooms have that name: use `--room` with the address or the id (`rooms` shows both) |
 | `needs_yes` | A question needs a yes and no one is there to answer: add `--yes` |
+| `cant_put_back` | What plays came from another app (the Spotify app, AirPlay) and sonostune can't put it back, or a move may stop it. Nothing was changed. Add `--anyway` to go on |
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
 | `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |

@@ -376,6 +376,8 @@ pub struct Opts {
     pub force: bool,
     /// The room may leave its group for the measurement; it goes back at the end.
     pub ungroup: bool,
+    /// Go on although what plays (the Spotify app, AirPlay) can't be put back afterwards. Separate from `force`.
+    pub anyway: bool,
     /// Seconds to wait after each Trueplay switch.
     pub settle: f64,
     /// Seconds of noise before the first pass, while the speaker gets going.
@@ -391,7 +393,7 @@ pub struct Opts {
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { vol: None, secs: 10.0, pairs: 3, force: false, ungroup: false, settle: 0.8, lead: 2.5, change: Change::trueplay(), null: false, seat: String::new() }
+        Opts { vol: None, secs: 10.0, pairs: 3, force: false, ungroup: false, anyway: false, settle: 0.8, lead: 2.5, change: Change::trueplay(), null: false, seat: String::new() }
     }
 }
 

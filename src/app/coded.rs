@@ -28,6 +28,8 @@ pub enum Code {
     UndoUnreadable,
     /// A listening test needs music playing, and nothing is.
     NothingPlaying,
+    /// A session from another app (the Spotify app, AirPlay) plays, sonostune can't put it back, and the person did not say to go on.
+    CantPutBack,
     /// The speaker (or a music server) refused the request.
     SpeakerSaidNo,
     /// The speaker was found, but its UPnP switch in the Sonos app is off.
@@ -44,7 +46,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, as docs/scripts.md lists them.
-    pub const ALL: [Code; 16] = [
+    pub const ALL: [Code; 17] = [
         Code::NoSpeaker,
         Code::NoSuchRoom,
         Code::SeveralRooms,
@@ -55,6 +57,7 @@ impl Code {
         Code::NothingToUndo,
         Code::UndoUnreadable,
         Code::NothingPlaying,
+        Code::CantPutBack,
         Code::SpeakerSaidNo,
         Code::UpnpOff,
         Code::Usage,
@@ -76,6 +79,7 @@ impl Code {
             Code::NothingToUndo => "nothing_to_undo",
             Code::UndoUnreadable => "undo_unreadable",
             Code::NothingPlaying => "nothing_playing",
+            Code::CantPutBack => "cant_put_back",
             Code::SpeakerSaidNo => "speaker_said_no",
             Code::UpnpOff => "upnp_off",
             Code::Usage => "usage",
@@ -131,6 +135,8 @@ pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
         c.0
     } else if e.downcast_ref::<Searched>().is_some() {
         Code::NoSpeaker
+    } else if e.downcast_ref::<super::session::CantPutBack>().is_some() || e.downcast_ref::<super::session::CantPutBackMany>().is_some() {
+        Code::CantPutBack
     } else if e.downcast_ref::<UpnpOff>().is_some() {
         Code::UpnpOff
     } else if e.downcast_ref::<SaidNo>().is_some() || e.downcast_ref::<QueueChanged>().is_some_and(|c| c.refused) {
@@ -158,6 +164,8 @@ mod tests {
         assert_eq!(code_of(&QueueChanged { refused: true }), Code::SpeakerSaidNo);
         assert_eq!(code_of(&QueueChanged { refused: false }), Code::Failed, "the list changing while it was read stays a plain failure");
         assert_eq!(code_of(&UpnpOff), Code::UpnpOff);
+        let c = super::super::session::CantPutBack { room: "Den".into(), session: crate::domain::Session::AirPlay, moving: false };
+        assert_eq!(code_of(&c), Code::CantPutBack);
         let plain: Box<dyn std::error::Error + Send + Sync> = "boom".into();
         assert_eq!(code_of(&*plain), Code::Failed);
     }

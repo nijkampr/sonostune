@@ -110,10 +110,10 @@ enum Cmd {
     /// Join the room with this name.
     Group(String),
     Ungroup,
-    /// Move what plays here to the room with this name.
-    Move(String),
-    /// Play a line-in here: another room's (by name), or this room's own.
-    LineIn(Option<String>),
+    /// Move what plays here to the room with this name. The flag says the person agreed to go on although what plays can't be put back.
+    Move(String, bool),
+    /// Play a line-in here: another room's (by name), or this room's own. The flag is the same as for `Move`.
+    LineIn(Option<String>, bool),
     /// Pause every room that plays (not the TV), and remember which.
     PauseAll,
     /// Start again the rooms PauseAll paused, except any that someone changed since.
@@ -153,6 +153,29 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
     let text = plan.text();
     let _ = ask.send(RestoreAsk { players, plan, text });
     Ok(String::new())
+}
+
+/// What a question about a session from another app (the Spotify app, AirPlay) will do once the person says go on.
+enum Then {
+    Move(String),
+    LineIn(Option<String>),
+}
+
+/// Interrupting a session that can't be put back needs a yes first; this is what the dialog shows.
+struct SessionAsk {
+    question: String,
+    then: Then,
+}
+
+/// A command that stopped at a session it can't put back: ask the window about it instead of failing, and say nothing.
+fn ask_instead(tx: &Sender<SessionAsk>, e: Box<dyn std::error::Error + Send + Sync>, then: Then) -> crate::R<String> {
+    match e.downcast_ref::<crate::app::session::CantPutBack>() {
+        Some(c) => {
+            let _ = tx.send(SessionAsk { question: c.question(), then });
+            Ok(String::new())
+        }
+        None => Err(e),
+    }
 }
 
 /// Replacing the queue needs a yes first; this is what the dialog shows.
@@ -514,6 +537,9 @@ pub struct Session {
     /// The worker asks here before it replaces a queue; the dialog answers with a command.
     ask_rx: Receiver<QueueAsk>,
     asking: Option<QueueAsk>,
+    /// The worker asks here before it interrupts a session that can't be put back; the dialog answers with a command.
+    session_rx: Receiver<SessionAsk>,
+    session_asking: Option<SessionAsk>,
     /// The worker shows what a restore would change here; the dialog answers with a command.
     restore_rx: Receiver<RestoreAsk>,
     restoring: Option<RestoreAsk>,
@@ -705,6 +731,7 @@ impl Session {
         let listing = Arc::new(AtomicBool::new(false));
         let sharing = Arc::new(AtomicUsize::new(0));
         let (ask_tx, ask_rx) = channel::<QueueAsk>();
+        let (session_tx, session_rx) = channel::<SessionAsk>();
         let (restore_tx, restore_rx) = channel::<RestoreAsk>();
         let (state_tx, state_rx) = channel();
         let (levels_tx, levels_rx) = channel();
@@ -953,15 +980,17 @@ impl Session {
                             .and_then(|list| grouping::group(&*sp, &list, &to)),
                         Cmd::Ungroup => grouping::ungroup(&*sp),
                         Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, ceiling::Via::Window),
-                        Cmd::Move(to) => rooms_on_network(&sp.player().address)
+                        Cmd::Move(to, anyway) => rooms_on_network(&sp.player().address)
                             .map_err(|_| msg!("window-cant-see-rooms").into())
-                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store)),
-                        Cmd::LineIn(from) => match from {
-                            None => line_in::select_line_in(&*sp, &[], &|p| Box::new(UpnpSpeaker::new(p)), None),
+                            .and_then(|list| move_music(&*sp, &list, &|s| LocalServer.url_prefix(&s.player().address), &|p| Box::new(UpnpSpeaker::new(p)), &to, &*store, anyway))
+                            .or_else(|e| ask_instead(&session_tx, e, Then::Move(to.clone()))),
+                        Cmd::LineIn(from, anyway) => match from.clone() {
+                            None => line_in::select_line_in_with(&*sp, &[], &|p| Box::new(UpnpSpeaker::new(p)), None, anyway),
                             Some(from) => rooms_on_network(&sp.player().address)
                                 .map_err(|_| msg!("window-cant-see-rooms").into())
-                                .and_then(|list| line_in::select_line_in(&*sp, &list, &|p| Box::new(UpnpSpeaker::new(p)), Some(&from))),
-                        },
+                                .and_then(|list| line_in::select_line_in_with(&*sp, &list, &|p| Box::new(UpnpSpeaker::new(p)), Some(&from), anyway)),
+                        }
+                        .or_else(|e| ask_instead(&session_tx, e, Then::LineIn(from))),
                         Cmd::PauseAll | Cmd::ResumeAll => {
                             let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
                             paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
@@ -1047,6 +1076,8 @@ impl Session {
             sharing,
             ask_rx,
             asking: None,
+            session_rx,
+            session_asking: None,
             restore_rx,
             restoring: None,
             status: None,
@@ -1497,6 +1528,10 @@ impl Session {
             self.asking = Some(ask);
         }
         self.replace_dialog(&ctx);
+        while let Ok(ask) = self.session_rx.try_recv() {
+            self.session_asking = Some(ask);
+        }
+        self.session_dialog(&ctx);
         while let Ok(ask) = self.restore_rx.try_recv() {
             // a preview that comes in while the window closes is dropped
             if !self.closing {
@@ -1976,7 +2011,7 @@ impl Session {
                 ui.menu_button(mono_sized(msg!("window-move"), 11.5).color(PAPER), |ui| {
                     for (name, shown) in &moves {
                         if ui.button(shown).clicked() {
-                            cmd = Some(Cmd::Move(name.clone()));
+                            cmd = Some(Cmd::Move(name.clone(), false));
                             ui.close();
                         }
                     }
@@ -1989,12 +2024,12 @@ impl Session {
             if can_line_in {
                 ui.menu_button(mono_sized(msg!("window-line-in"), 11.5).color(PAPER), |ui| {
                     if own_line_in && ui.button(msg!("window-line-in-own")).clicked() {
-                        cmd = Some(Cmd::LineIn(None));
+                        cmd = Some(Cmd::LineIn(None, false));
                         ui.close();
                     }
                     for (name, shown) in &line_ins {
                         if ui.button(msg!("window-line-in-other", room = shown.as_str())).clicked() {
-                            cmd = Some(Cmd::LineIn(Some(name.clone())));
+                            cmd = Some(Cmd::LineIn(Some(name.clone()), false));
                             ui.close();
                         }
                     }
@@ -2877,6 +2912,32 @@ impl Session {
         }
     }
 
+    /// The question before a session another app started is interrupted: it can't be put back afterwards.
+    fn session_dialog(&mut self, ctx: &egui::Context) {
+        let Some(ask) = &self.session_asking else { return };
+        let mut answer = None;
+        egui::Window::new(msg!("window-session-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(ask.question.as_str());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if toggle(ui, &msg!("window-session-go-on"), false).clicked() {
+                    answer = Some(true);
+                }
+                if toggle(ui, &msg!("window-cancel"), false).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = answer {
+            if let Some(ask) = self.session_asking.take().filter(|_| yes) {
+                self.send(match ask.then {
+                    Then::Move(to) => Cmd::Move(to, true),
+                    Then::LineIn(from) => Cmd::LineIn(from, true),
+                });
+            }
+        }
+    }
+
     /// What a restore would change, and the question. Nothing is written until the answer is yes.
     fn restore_dialog(&mut self, ctx: &egui::Context, busy: bool) {
         let refusal = restore_refusal(self.measuring(), self.closing, self.rules_busy());
@@ -3686,4 +3747,21 @@ mod tests {
         assert!(!hud_wanted(true), "the card shows what plays");
         assert!(hud_wanted(false), "a speaker that plays nothing keeps its box");
     }
+
+    #[test]
+    fn a_command_that_stopped_at_a_session_it_cant_put_back_asks_instead_of_failing() {
+        use crate::app::session::CantPutBack;
+        let (tx, rx) = channel::<SessionAsk>();
+        let found = CantPutBack { room: "Den".into(), session: crate::domain::Session::AirPlay, moving: false };
+        // no error and no text: the dialog asks, and the answer sends the command again with the yes
+        assert_eq!(ask_instead(&tx, Box::new(found), Then::Move("Kitchen".into())).unwrap(), "");
+        let ask = rx.try_recv().unwrap();
+        assert!(ask.question.contains("AirPlay") && ask.question.ends_with("Go on?"), "{}", ask.question);
+        assert!(matches!(ask.then, Then::Move(to) if to == "Kitchen"));
+        // any other failure is still a failure, and asks nothing
+        let e = ask_instead(&tx, "the speaker said no".into(), Then::LineIn(None)).unwrap_err();
+        assert_eq!(e.to_string(), "the speaker said no");
+        assert!(rx.try_recv().is_err());
+    }
+
 }

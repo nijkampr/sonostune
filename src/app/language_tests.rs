@@ -1103,4 +1103,29 @@ fn the_refusals_before_a_change_say_everything_in_the_language() {
         let said = crate::app::recover::held_by_clock(&sp, &store).unwrap();
         assert!(marked(&said), "{said}");
     });
+
+}
+
+#[test]
+fn a_session_from_another_app_says_everything_in_the_language() {
+    use crate::app::session::{check, CantPutBack};
+    use crate::domain::Session;
+    in_language("xx", || {
+        let sp = FakeSpeaker::with_room("Den");
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        let e = check(&sp, false).unwrap_err();
+        for said in [e.to_string(), e.question()] {
+            assert!(marked(&said), "{said}");
+        }
+        // every kind of session has its own words, all marked
+        for session in [Session::SpotifyApp, Session::AirPlay, Session::OtherApp] {
+            let said = CantPutBack { room: "Den".into(), session, moving: false }.to_string();
+            assert!(marked(&said) && said.contains(&session.word()), "{said}");
+        }
+        let word = Session::OtherApp.word();
+        assert!(marked(&word), "{word}");
+        // what the window says
+        let said = crate::i18n::msg!("window-measure-session", what = e.what(), room = "Den");
+        assert!(marked(&said), "{said}");
+    });
 }

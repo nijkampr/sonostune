@@ -13,6 +13,14 @@ Anything sonostune changes on the speaker to do its job goes back when it is don
 
 What it does not do: it never reads, logs or stores account tokens from the speaker, and it never writes a raw notice from the speaker to disk. A favourite or an alarm can carry details of your music account. Those go back to the speaker as they came and are never shown, logged or saved. A check report leaves out account tokens, serial numbers, hardware addresses and unit ids. It makes no noise on the speaker without you starting it.
 
+## Music from the Spotify app or AirPlay
+
+`say`, `announce`, `line-in`, `move` and `measure` (and `sub-helper`) put your music back by loading its address again. That works for the queue, a radio station and the TV. Music you started from the Spotify app or from AirPlay is a link to that app, and sonostune can't start it again. So before anything changes, sonostune looks at what plays. If it is one of those, it says so and asks, for example "Spotify is playing in Den, and sonostune can't put it back. If it is interrupted, you start it again in the app. Go on?" Answer no and nothing changes. `move` asks in its own words: moving may stop the music, and then you start it again in the app. The window asks the same way (a dialog, or a tick box in the measure box).
+
+In a script there is nobody to ask: without `--anyway` the command stops, changes nothing and gives the error code `cant_put_back`. If several rooms play such a session (`announce --all`), the message names all of them. Add `--anyway` to go on. If something does not come back, the message names the source, for example "did not go back to Spotify". Only the start of the address is read to tell these apart, never the whole address. `measure` has no `--json`, so it has no code there.
+
+After a kill (a power cut, a closed terminal) only the TV, the line-in and the queue come back by themselves, because the note may not keep an address with account details in it. The message says so and tells you to start the rest again in the Sonos app.
+
 ## Back up and put back
 
 Updates and factory resets can wipe your setup. One file keeps what sonostune can read of it, and one command puts it back.

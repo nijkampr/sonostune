@@ -54,20 +54,30 @@ pub(super) fn act(room: Option<&str>, action: Action) -> R<String> {
 }
 
 /// Switch the room to a line-in. Rooms are only looked up when another room's line-in is asked for.
-pub(super) fn select_line_in(room: Option<&str>, from: Option<&str>) -> R<String> {
+pub(super) fn select_line_in(room: Option<&str>, from: Option<&str>, anyway: bool, json: bool) -> R<String> {
     let sp = speaker(room)?;
+    // a session from another app can't be put back: asked before anything changes
+    let found: Vec<CantPutBack> = crate::app::session::looking(&sp).into_iter().collect();
+    if !go_on(&found, anyway, json)? {
+        return Ok(msg!("cli-nothing-changed"));
+    }
     let rooms = match from {
         Some(_) => crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?,
         None => Vec::new(),
     };
-    crate::app::line_in::select_line_in(&sp, &rooms, &open, from)
+    crate::app::line_in::select_line_in_with(&sp, &rooms, &open, from, anyway || !found.is_empty())
 }
 
 /// Move what plays in the selected room to the room called `to`.
-pub(super) fn move_music_to(room: Option<&str>, to: &str) -> R<String> {
+pub(super) fn move_music_to(room: Option<&str>, to: &str, anyway: bool, json: bool) -> R<String> {
     let sp = speaker(room)?;
+    // a session from another app may stop when it moves: asked before anything changes
+    let found: Vec<CantPutBack> = crate::app::session::looking_move(&sp).into_iter().collect();
+    if !go_on(&found, anyway, json)? {
+        return Ok(msg!("cli-nothing-changed"));
+    }
     let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address).map_err(|_| msg!("cli-cant-see-rooms"))?;
-    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to, &FileStore::open())
+    crate::app::move_music::move_music(&sp, &rooms, &ours, &open, to, &FileStore::open(), anyway || !found.is_empty())
 }
 
 /// The speaker of another room, for what a room that plays together with it shows and does.
