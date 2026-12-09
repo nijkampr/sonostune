@@ -495,7 +495,7 @@ Playing a file from this computer was not tried, because that makes a sound on t
         let r = setup_run(&survey, &store, 1_000);
         assert_eq!(r.setup.as_ref().unwrap().state, SetupState::NotCompared { upnp_off: vec!["Den".into(), "Attic".into()], silent: false });
         let text = r.text();
-        assert!(text.contains("We did not compare your setup, because the UPnP setting of Den and Attic is off. Switch it on in the Sonos app and run the check again. The README says where."), "{text}");
+        assert!(text.contains("We did not compare your setup, because the UPnP setting of Den and Attic is off. Switch it on in the Sonos app and run the check again. The troubleshooting page says where: https://github.com/nijkampr/sonostune/blob/main/docs/troubleshooting.md#if-the-speaker-is-found-but-sonostune-says-upnp-is-off"), "{text}");
         assert!(!text.contains("did not answer"), "that advice is for a speaker that is off or out of reach:\n{text}");
         assert!(store.load_setup().is_none(), "nothing was kept");
         let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();

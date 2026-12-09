@@ -1,0 +1,67 @@
+# Troubleshooting
+
+Start with `sonostune check`. It only reads, and it shows what we tried and what to look at next.
+
+## The firewall
+
+Playing a file from your computer, live updates and some other things need the speaker to reach back to your computer. If your firewall asks, allow sonostune on your home (private) network. On Windows the question pops up the first time, in a Windows Defender Firewall window: tick **Private networks** and click **Allow access**. On a Mac, open **System Settings > Network > Firewall**, click **Options**, and make sure sonostune is on the list with **Allow incoming connections**. On Linux with `ufw` or another firewall, allow incoming connections from your home network. If a file starts and then the speaker stays quiet, the firewall is the first thing to check.
+
+## If sonostune can't find your speaker
+
+- Run [`sonostune check`](#check-my-system-and-copy-a-report). It shows what we tried and what to look at next.
+- Check the speaker is on, and that this computer is on the same Wi-Fi or cable network. A guest network or a VPN keeps them apart.
+- On a Mac, check the privacy permission: System Settings > Privacy & Security > Local Network must allow sonostune (or the terminal app you started it from).
+- Check your firewall. On Windows, choose **Allow** when Windows asks, or allow sonostune under Windows Security > Firewall & network protection > Allow an app through firewall. On Linux, allow traffic from your home network in your firewall.
+- Give the address yourself: `sonostune --room 192.168.1.20 status`. The Sonos app shows it under Settings > System > About My System. If you named a room and the search misses it, sonostune also tries the address it used last time.
+- sonostune searches on every network connection of this computer, so a VPN or a virtual network doesn't hide the speaker. It only talks to addresses on your own network.
+- If you play a file and the speaker doesn't ask for it within 6 seconds, sonostune says so and points to the firewall. The speaker fetches the file from this computer, so the firewall has to let it in.
+
+## If the speaker is found but sonostune says UPnP is off
+
+**What it is.** UPnP is how programs on your home network talk to a Sonos speaker. sonostune uses it for everything: volume, sound settings, playing files, live updates. The Sonos app has a switch for it: **Account > Privacy & Security > UPnP**.
+
+**What Sonos advises.** Sonos security advisory [SSA-2025-0002](https://www.sonos.com/en-us/security-advisory-2025-0002) (25 August 2025) tells owners to switch UPnP off, because anything on your network can then send the speaker commands. Switching it off is the safer choice. It also means apps that control the speaker over your own network, like sonostune, stop working.
+
+**What happens with it off.** The speaker still shows up and still says who it is, but it turns away every command and every request for live updates (HTTP 403, with nothing in it). sonostune says so in those words: the speaker was found, its UPnP setting is off, and where to switch it on. It never says "no speaker found" for this. In scripts the error `code` is `upnp_off`. In the window, live updates fall back to reading every few seconds and say why, and ask again once a minute.
+
+**What to do.** Switch UPnP on in the Sonos app, use sonostune, and switch it off again afterwards if you prefer. That choice is yours. sonostune never changes the switch, and can't: it has no way in while it is off.
+
+## Check my system, and copy a report
+
+Not sure what is wrong? Run `sonostune check`, or choose **check my system** in the window (the problem page and the room list have it). It looks at your network and lists every speaker it sees:
+
+- the room name, model and software version
+- how it is set up: a stereo pair, a sub, surround speakers, the rooms it plays together with (only what applies is shown)
+- whether it takes commands, and whether its UPnP setting is off
+- how it is connected: Wi-Fi or network cable, and the Wi-Fi signal when the speaker reports one (only what the speaker says is shown). When the two speakers of a stereo pair are connected in different ways, the left one gets a line of its own, because a pair works best when both use the same kind
+- how it is connected: Wi-Fi or network cable, and the Wi-Fi signal when the speaker reports one (only what the speaker says is shown). When the two speakers of a stereo pair are connected in different ways, the left one gets a line of its own, because a pair works best when both use the same kind
+- whether it can reach this computer. We ask the speaker to send us one notice, wait a few seconds and say goodbye. That is how live updates work too, so a firewall on this computer shows up here.
+
+- **whether your setup is still what you made.** The check keeps a short note of the rooms, stereo pairs, surround speakers and subs it saw, in `setup.txt` in your settings folder. It holds room names only: no addresses, no ids, no network names. The next check says what is different (a pair that came apart, a sub that is gone, a new room) and when the setup was last as before. It says it once, then the new setup is the one it keeps. The first check says it has started the note. Nothing is repaired: the report says what to look at.
+
+  A room that one check does not find is not reported, because a search can miss a speaker or a speaker can be off for a moment. It is reported when two checks in a row miss it. If a speaker is found but does not answer, the setup is not compared that time. If a speaker's UPnP setting is off, the report names it and says to switch it on (see [UPnP is off](#if-the-speaker-is-found-but-sonostune-says-upnp-is-off)).
+
+Room names and model names appear as the speaker gives them, so look the report over before you post it.
+
+When nothing is found, the report says what we tried: how many network connections we searched from, whether a VPN may be on, and what to check next.
+
+**Nothing changes and nothing plays.** The check only reads. It does not try playing a file from this computer, because that makes a sound on the speaker. The report says so.
+
+**What the report leaves out.** Account tokens, the speaker's own notices, serial numbers, hardware addresses and unit ids never go in. A network address loses its last part (`192.168.1.x`). A name or version that looks like an address, a unit id or a hardware address (with colons, dashes, dots or none) is hidden too, even when it is stuck to other text. That means a dotted version number with five or more parts, or twelve hex digits in a row, is hidden as well. In the window the report is shown first, and it is copied only when you click **copy report**. On the command line it is printed, so you can copy it yourself, or send it to a file: `sonostune check > report.txt`.
+
+`sonostune --json check` gives the same report as JSON, masked in the same way (see [scripts](scripts.md)). **A known limit:** we have not found where a speaker reports its Wi-Fi signal, so for now `signal` is always null. The connection kind comes from the speaker's room layout, so it needs the speaker to take commands.
+
+## Does a speaker keep dropping off?
+
+Run `sonostune check --watch` and leave it for a day. It asks every speaker for its description every 30 seconds (`--interval 60` for slower, 5 seconds is the least) and writes one line when a speaker stops answering and one when it is back, with both times and how long it was gone:
+
+```
+Kitchen stopped answering at 2026-12-08 14:02:10.
+Kitchen is back at 2026-12-08 14:05:40. It was gone from 2026-12-08 14:02:10, for 3 minutes 30 seconds.
+```
+
+A speaker counts as gone after it misses two answers in a row, so one lost answer is not a drop. When you press Ctrl-C you get a summary with every gap, which you can copy like the check report. Press Ctrl-C a second time to quit at once, without the summary. It has no network addresses, serial numbers or account details in it, and the times are the clock on this computer. To keep the lines in a file, run `sonostune check --watch > drops.txt`.
+
+It only reads, so nothing changes and nothing plays. A sub or a surround speaker is watched too, under its room name and model. If this computer sleeps, the summary says so. A gap that was open when it went to sleep ends where we last looked and is marked, and answers missed in the minute or two after waking are not counted. A sleep shorter than one and a half times the interval plus 5 seconds (50 seconds with the 30 second default) may not be noticed, and then the speakers can look gone for that long, because the Wi-Fi may need that long to come back. Speakers that did not answer when the watch started are named in the first lines (with the last part of their address hidden), and are not watched.
+
+**Reading the result.** One speaker dropping alone points at that speaker or its Wi-Fi spot. All your speakers dropping at the same moment (every one of them, not just two) points at this computer or the router, not at the speakers, and the summary says so when it sees it. `--interval` is 5 to 3600 seconds: less than 5 becomes 5 and more than 3600 becomes 3600. Two limits for now. We don't yet know whether a speaker is on Wi-Fi or a cable, so the lines don't say. And a speaker that the router gives a new address shows as gone until you start the watch again.
