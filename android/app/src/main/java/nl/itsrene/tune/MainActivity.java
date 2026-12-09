@@ -207,6 +207,14 @@ public class MainActivity extends GameActivity {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        // Back as a key, when the manifest's opt-out is honoured. The window's text input takes it before the activity's onBackPressed
+        // would (the emulator test saw Back vanish on Android 16, #205), so it is answered here, on key up as the system does.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                onBackPressed();
+            }
+            return true;
+        }
         int direction = VolumeKeys.direction(event.getKeyCode());
         if (direction != 0) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
