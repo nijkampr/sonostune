@@ -73,6 +73,27 @@ pub(super) fn ask(question: &str) -> R<bool> {
     ask_from(question, std::io::stdin().is_terminal(), &mut std::io::stdin().lock())
 }
 
+/// Before a command interrupts what plays: when it is a session from another app (the Spotify app, AirPlay) that
+/// sonostune can't put back, ask on the terminal, one question for each room. `--anyway` says yes up front. With nobody to
+/// ask (a script, a pipe, `--json`) it is the `cant_put_back` error instead, with nothing changed. False: the answer was no.
+pub(super) fn go_on_from(found: &[CantPutBack], anyway: bool, terminal: bool, input: &mut dyn std::io::BufRead) -> R<bool> {
+    let Some(first) = found.first().filter(|_| !anyway) else { return Ok(true) };
+    if !terminal {
+        return Err(Box::new(first.clone()));
+    }
+    for c in found {
+        if !ask_from(&c.question(), true, input)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// [go_on_from] on the real terminal. `json` never asks.
+pub(super) fn go_on(found: &[CantPutBack], anyway: bool, json: bool) -> R<bool> {
+    go_on_from(found, anyway, !json && std::io::stdin().is_terminal(), &mut std::io::stdin().lock())
+}
+
 pub(super) fn ask_from(question: &str, terminal: bool, input: &mut dyn std::io::BufRead) -> R<bool> {
     if !terminal {
         return Err(Coded::boxed(Code::NeedsYes, needs_yes()));
@@ -162,7 +183,7 @@ pub(super) enum Heard {
 
 /// \`say\` and \`announce\`: play it in this room (through the room that leads its group) or in every room, and put
 /// everything back. Ctrl-C stops it early, and everything is put back then too. \`json\` keeps stdout clean.
-pub(super) fn announced(room: Option<&str>, all: bool, volume: Option<i64>, what: Heard) -> R<announce::Report> {
+pub(super) fn announced(room: Option<&str>, all: bool, volume: Option<i64>, what: Heard, anyway: bool, json: bool) -> R<announce::Report> {
     if all && room.is_some() {
         return Err(msg!("cli-all-and-room").into());
     }
@@ -181,7 +202,12 @@ pub(super) fn announced(room: Option<&str>, all: bool, volume: Option<i64>, what
     }
     let speakers: Vec<UpnpSpeaker> = if all { found_rooms()?.into_iter().map(UpnpSpeaker::new).collect() } else { vec![playing_speaker(room)?.0] };
     let rooms: Vec<&dyn QueueSpeaker> = speakers.iter().map(|s| s as &dyn QueueSpeaker).collect();
-    let (store, o) = (FileStore::open(), announce::Options::new(volume, &stop));
+    // before the voice is made or anything plays: a session from another app can't be put back
+    let found = announce::cant_put_back(&rooms);
+    if !go_on(&found, anyway, json)? {
+        return Ok(announce::Report { declined: true, ..announce::Report::default() });
+    }
+    let (store, o) = (FileStore::open(), announce::Options { anyway: anyway || !found.is_empty(), ..announce::Options::new(volume, &stop) });
     let report = match what {
         Heard::File(file) => announce::announce(&rooms, &LocalServer, &store, &file, &o),
         Heard::Words(words) => {
@@ -195,6 +221,10 @@ pub(super) fn announced(room: Option<&str>, all: bool, volume: Option<i64>, what
 
 /// What an announcement says in plain words, and a failing exit code when it did not play or something is not back.
 pub(super) fn announce_done(report: &announce::Report) -> R<()> {
+    if report.declined {
+        nothing_changed();
+        return Ok(());
+    }
     let text = report.text();
     if !text.is_empty() {
         println!("{text}");
@@ -210,8 +240,8 @@ pub(super) fn announce_done(report: &announce::Report) -> R<()> {
 
 /// \`--json\` for \`say\` and \`announce\`: the fields of the report, and a failing exit code when it did not play or
 /// something is not back.
-pub(super) fn json_announced(room: Option<&str>, all: bool, volume: Option<i64>, what: Heard) -> R<String> {
-    let report = announced(room, all, volume, what)?;
+pub(super) fn json_announced(room: Option<&str>, all: bool, volume: Option<i64>, what: Heard, anyway: bool) -> R<String> {
+    let report = announced(room, all, volume, what, anyway, true)?;
     let line = json::announce(&report);
     if report.any_failed() {
         return Err(Box::new(json::Structured(line)));

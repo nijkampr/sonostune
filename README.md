@@ -232,8 +232,7 @@ sonostune pause --all         pause every room that plays; resume --all starts t
 sonostune history             what played, newest first (off until you run history on; search words, export and more below)
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
-sonostune move Kitchen        what plays here goes on in Kitchen and stops here
-sonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off); add --fade 5m to lower the volume first
+sonostune move Kitchen        what plays here goes on in Kitchen and stops heresonostune sleep 30m           stop the music after 30 minutes (also 1h, 1h30m, 90, off); add --fade 5m to lower the volume first
 sonostune fade out 20m        lower the volume over 20 minutes, then pause; fade in 10m starts quiet and gets louder
 sonostune ceiling 40          a highest volume for this room, turned down to it while sonostune runs (off, or watch to keep it)
 sonostune auto                switch profiles by themselves, following your rules (see below)
@@ -843,6 +842,14 @@ sonostune unpin Kitchen       back to its place among the others
 
 `rooms` marks the pinned ones, and the window's room picker (first run, and **Switch room**) lists them in the same order, with a **pin** button next to each room. Names don't need the right capitals. A room that is switched off or gone is not listed, but stays pinned, so it is back at its place when it returns. `sonostune unpin` works for it too, without the speaker being on. The list is the plain text file `pinned.txt` in your settings folder. Lines with odd characters in it are dropped. If that file can't be read, we list the rooms from A to Z, say so, and tell you to delete the file.
 
+## When what plays can't be put back
+
+`say`, `announce`, `line-in`, `move` and `measure` (and `sub-helper`) put your music back afterwards by loading its address again. That works for the queue, a radio station and the TV. Music you started from the Spotify app or from AirPlay is a link to that app, and sonostune can't start it again. So before anything changes, sonostune looks at what plays. If it is one of those, it says so and asks, for example "Spotify from the Spotify app in Den can't be put back by sonostune. If it is interrupted, you start it again in the app. Go on?" Answer no and nothing changes. The window asks the same way (a button, or a tick box in the measure box).
+
+In a script there is nobody to ask: without `--anyway` the command stops, changes nothing and gives the error code `cant_put_back`. Add `--anyway` to go on. If something does not come back, the message names the source, for example "did not go back to Spotify from the Spotify app". Only the start of the address is read to tell these apart, never the whole address.
+
+After a kill (a power cut, a closed terminal) only the TV, the line-in and the queue come back by themselves, because the note may not keep an address with account details in it. The message says so and tells you to start the rest again in the Sonos app.
+
 ## Moving the music to another room
 
 `sonostune move Kitchen` moves what plays in the room you control to Kitchen. The music goes on there, at the same place in the track and with the same queue. This room keeps its volume, goes quiet and plays on its own.
@@ -1118,6 +1125,7 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `several_rooms` | More than one room, and none picked yet: use `--room` or `use` |
 | `duplicate_room` | Two rooms have that name: use `--room` with the address or the id (`rooms` shows both) |
 | `needs_yes` | A question needs a yes and no one is there to answer: add `--yes` |
+| `cant_put_back` | What plays came from another app (the Spotify app, AirPlay) and sonostune can't put it back. Nothing was changed. Add `--anyway` to go on |
 | `partly_done` | A profile or an undo only partly worked. The message names what failed |
 | `nothing_restored` | `restore` read the backup, but none of its rooms can be used, so nothing was put back. The message names each room and says what to do |
 | `nothing_to_undo` | This room has no undo step |

@@ -69,6 +69,13 @@ pub struct Room {
     chosen: Option<Change>,
     force: bool,
     ungroup: bool,
+    /// What plays in the room can't be put back (the Spotify app, AirPlay): found when the box opened, or none.
+    session: Option<crate::app::session::CantPutBack>,
+    /// The look at what plays is on its way, or was made for this box.
+    session_rx: Option<Receiver<Option<crate::app::session::CantPutBack>>>,
+    session_looked: bool,
+    /// The person ticked "go on anyway" for that.
+    anyway: bool,
     /// The speaker's software changed since the last measurement (#125): asked once per window, in the background.
     updates: UpdateState,
     /// The phone's microphone as last read: when, whether it may be used, and its name.
@@ -360,10 +367,45 @@ impl Room {
         }
     }
 
+    /// A box that opens looks at what plays again, and the old answer to "go on anyway" does not carry over.
+    fn forget_session(&mut self) {
+        self.session = None;
+        self.session_rx = None;
+        self.session_looked = false;
+        self.anyway = false;
+    }
+
+    /// Look once per box, in the background, at whether what plays can be put back. True when the answer is in and
+    /// the noise may go ahead: nothing is wrong, or the person ticked go on.
+    fn session_settled(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>) -> bool {
+        if !self.session_looked {
+            self.session_looked = true;
+            let (tx, rx) = channel();
+            self.session_rx = Some(rx);
+            let (sp, ctx) = (sp.clone(), ctx.clone());
+            thread::spawn(move || {
+                let _ = tx.send(crate::app::session::looking(&*sp));
+                ctx.request_repaint();
+            });
+        }
+        if let Some(rx) = &self.session_rx {
+            match rx.try_recv() {
+                Ok(found) => {
+                    self.session = found;
+                    self.session_rx = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                // the look ended without an answer: the use case looks again before anything changes
+                Err(TryRecvError::Disconnected) => self.session_rx = None,
+            }
+        }
+        self.session_rx.is_none() && (self.session.is_none() || self.anyway)
+    }
+
     /// Start the measurement. `loop_end`: the window's own automatic loop, already told to stop; the
     /// thread waits for it to put the sound back, then takes the room's lock for the whole run.
     pub fn start(&mut self, ctx: &egui::Context, sp: &Arc<dyn Device>, loop_end: Option<Receiver<()>>) {
-        let o = Opts { force: self.force, ungroup: self.ungroup, null: self.null_run, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
+        let o = Opts { force: self.force, ungroup: self.ungroup, anyway: self.anyway, null: self.null_run, change: self.chosen.unwrap_or_else(Change::trueplay), ..Opts::default() };
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
         self.rx = Some(rx);
@@ -458,6 +500,7 @@ impl Room {
                 self.null_run = false;
                 self.force = false;
                 self.ungroup = false;
+                self.forget_session();
             }
             return;
         }
@@ -546,6 +589,12 @@ impl Room {
                     );
                     ui.checkbox(&mut self.ungroup, msg!("window-measure-ungroup-box"));
                 }
+                let session_ok = self.session_settled(&ctx, sp);
+                if let Some(c) = self.session.clone() {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(msg!("window-measure-session", what = c.what(), room = c.room.as_str())).color(PAPER)).wrap());
+                    ui.checkbox(&mut self.anyway, msg!("window-measure-session-box"));
+                }
                 if let Some(b) = blocked.as_ref().filter(|b| !b.can_ungroup) {
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new(&b.why).color(PAPER)).wrap());
@@ -573,13 +622,13 @@ impl Room {
                     _ => {}
                 }
                 ui.horizontal_wrapped(|ui| {
-                    let go = blocked.is_none() && mic_ready;
+                    let go = blocked.is_none() && mic_ready && session_ok;
                     if ui.add_enabled_ui(go, |ui| primary(ui, &msg!("window-measure-play"), true)).inner.clicked() {
                         self.null_run = false;
                         self.wanted = true;
                     }
                     // the demo plays and listens to nothing, so there is nothing to compare with itself
-                    let go_null = blocked_null.is_none() && mic_ready && !crate::adapters::demo::active();
+                    let go_null = blocked_null.is_none() && mic_ready && session_ok && !crate::adapters::demo::active();
                     if ui.add_enabled_ui(go_null, |ui| toggle(ui, &msg!("window-measure-null"), false).on_hover_text(msg!("window-measure-null-tip"))).inner.clicked() {
                         self.null_run = true;
                         self.wanted = true;
@@ -632,6 +681,7 @@ impl Room {
                 self.null_run = false;
                 self.force = false;
                 self.ungroup = false;
+                self.forget_session();
                 // the update is about Trueplay: the box opens on it, not on what was picked last time
                 self.pick = Some(Setting::Trueplay);
                 self.seeded = None;

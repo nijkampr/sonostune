@@ -21,9 +21,10 @@ use super::connect::several_called;
 
 /// Move what the room of `sp` plays to the room called `target`. `rooms` is every room on the network.
 /// The room that gets the music is never taken above its own volume ceiling (from `store`). A ceilings file that can't
-/// be read stops the move before anything changes, with what to do: it is never taken for "no ceiling".
-pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store) -> R<String> {
-    move_with(sp, rooms, ours, open, target, store, Settle::default())
+/// be read stops the move before anything changes, with what to do: it is never taken for "no ceiling". A session from
+/// another app (the Spotify app, AirPlay) can't be put back: unless `anyway`, nothing changes and the error says so.
+pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store, anyway: bool) -> R<String> {
+    move_with(sp, rooms, ours, open, target, store, Settle::default(), anyway)
 }
 
 /// How long to wait for the speakers' layout to show the hand-over: they take a moment to report it.
@@ -76,7 +77,8 @@ fn settle(sp: &dyn Speaker, me: &Player, to: &Player, wait: Settle, tries: usize
     last
 }
 
-fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store, wait: Settle) -> R<String> {
+#[allow(clippy::too_many_arguments)]
+fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store, wait: Settle, anyway: bool) -> R<String> {
     let ceilings = store.load_ceilings()?;
     let me = sp.player();
     let mine = clean_text(&me.room);
@@ -142,6 +144,8 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         Source::Nothing => return Err(msg!("move-nothing", room = mine.as_str()).into()),
         _ => {}
     }
+    // a session from another app is not put back if the move fails: said before anything changes
+    super::session::check(sp, anyway)?;
 
     // the other room: in this group already, or on its own and quiet. A room with a group of its own, or music of its own, is not ours to take over.
     let their_lead = sp.coordinator_of(&to.uuid).map_err(|_| cant_theirs())?;
@@ -371,7 +375,7 @@ mod tests {
     }
 
     fn go(sp: &FakeSpeaker, to: &str) -> R<String> {
-        move_with(sp, &rooms(), &|_| None, &quiet, to, &MemStore::default(), fast(17))
+        move_with(sp, &rooms(), &|_| None, &quiet, to, &MemStore::default(), fast(17), false)
     }
 
     /// A room that is set to this source and not playing.
@@ -397,20 +401,20 @@ mod tests {
         ceilings.save_ceilings(&[Ceiling { uuid: "RINCON_K".into(), room: "Kitchen".into(), level: 20 }]).unwrap();
         // this room is at 30, Kitchen is at 10: it gets 20, the most its ceiling allows
         let sp = house(Source::Queue);
-        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17)).unwrap();
+        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17), false).unwrap();
         assert!(said.starts_with("The music moved from Fake Room to Kitchen, at volume 20."), "{said}");
         assert_eq!(sp.volume_of("RINCON_K"), 20);
         assert_eq!(sp.volume_of(ME), 30, "this room is left alone");
         // a quiet source never raises Kitchen above what it had to be: 5 is under 20
         let sp = house(Source::Queue);
         sp.edit(|s| s.volume = 5);
-        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17)).unwrap();
+        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17), false).unwrap();
         assert_eq!(sp.volume_of("RINCON_K"), 5);
         // the ceiling of another room does not count
         let other = MemStore::default();
         other.save_ceilings(&[Ceiling { uuid: "RINCON_O".into(), room: "Office".into(), level: 20 }]).unwrap();
         let sp = house(Source::Queue);
-        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &other, fast(17)).unwrap();
+        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &other, fast(17), false).unwrap();
         assert_eq!(sp.volume_of("RINCON_K"), 30);
     }
 
@@ -419,7 +423,7 @@ mod tests {
         let sp = house(Source::Queue);
         let broken = MemStore::default();
         broken.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
-        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &broken, fast(17)).unwrap_err().to_string();
+        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &broken, fast(17), false).unwrap_err().to_string();
         assert!(e.contains("ceilings.txt"), "{e}");
         assert!(sp.changes().is_empty(), "no join, no hand over: {:?}", sp.changes());
         assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME)), (10, 30));
@@ -431,7 +435,7 @@ mod tests {
         for held in [ME, "RINCON_K"] {
             let (sp, store) = (house(Source::Queue), MemStore::default());
             let busy = store.lock_auto(held).unwrap().got().expect("free");
-            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
             assert!(e.contains("is busy right now") && e.contains("try again") && e.contains("automatic profiles off"), "{e}");
             assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{held}: {:?}", sp.changes());
             assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME), sp.state().transport.as_str()), (10, 30, "PLAYING"));
@@ -439,7 +443,7 @@ mod tests {
             let other = if held == ME { "RINCON_K" } else { ME };
             assert!(store.lock_auto(other).unwrap().got().is_some(), "{held}");
             drop(busy);
-            move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap();
+            move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap();
             // both are free again once the move is over
             assert!(store.lock_auto(ME).unwrap().got().is_some() && store.lock_auto("RINCON_K").unwrap().got().is_some());
         }
@@ -451,7 +455,7 @@ mod tests {
         for room in [ME, "RINCON_K"] {
             let (sp, store) = (house(Source::Queue), MemStore::default());
             store.save_note(&Note { room: room.into(), name: "x".into(), since: crate::app::recover::unix_now(), job: Job::Fade(Fade { before: 20, low: 0, high: 20, started: false, restore: true }) }).unwrap();
-            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
             assert!(e.contains("cut short") && e.contains("sonostune recover --room"), "{room}: {e}");
             assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{room}");
             assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME)), (10, 30));
@@ -461,14 +465,14 @@ mod tests {
         for room in [ME, "RINCON_K"] {
             let (sp, store) = (house(Source::Queue), MemStore::default());
             store.hold_by_clock(room);
-            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
             assert!(e.contains("A profile from a clock rule is on"), "{room}: {e}");
             assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{room}");
         }
         // a clock file that can't be read stops it too
         let (sp, store) = (house(Source::Queue), MemStore::default());
         store.fail_clock.store(true, std::sync::atomic::Ordering::SeqCst);
-        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17)).unwrap_err().to_string();
+        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
         assert!(e.contains("Couldn't check whether a clock rule"), "{e}");
         assert!(sp.changes().is_empty());
     }
@@ -580,7 +584,7 @@ mod tests {
             other.set_now(NowPlaying { source: Source::Radio, state: Play::Playing, ..NowPlaying::default() });
             Box::new(other)
         };
-        let e = move_music(&sp, &rooms(), &|_| None, &busy, "Kitchen", &MemStore::default()).unwrap_err().to_string();
+        let e = move_music(&sp, &rooms(), &|_| None, &busy, "Kitchen", &MemStore::default(), false).unwrap_err().to_string();
         assert!(e.contains("Kitchen is playing something already") && e.contains("Nothing was changed"), "{e}");
         assert!(sp.changes().is_empty());
     }
@@ -634,11 +638,11 @@ mod tests {
         assert!(go(&sp, "  ").unwrap_err().to_string().contains("Say which room the music should move to. Rooms: "));
         assert!(go(&sp, "fake room").unwrap_err().to_string().contains("already"));
         assert!(go(&sp, "Garage").unwrap_err().to_string().contains("no room called 'Garage'"));
-        let alone = move_music(&sp, &[p("Fake Room", ME)], &|_| None, &quiet, "Garage", &MemStore::default()).unwrap_err().to_string();
+        let alone = move_music(&sp, &[p("Fake Room", ME)], &|_| None, &quiet, "Garage", &MemStore::default(), false).unwrap_err().to_string();
         assert!(alone.contains("no other room to move the music to"), "{alone}");
         let mut twice = rooms();
         twice.push(p("kitchen", "RINCON_K2"));
-        let e = move_music(&sp, &twice, &|_| None, &quiet, "KITCHEN", &MemStore::default()).unwrap_err();
+        let e = move_music(&sp, &twice, &|_| None, &quiet, "KITCHEN", &MemStore::default(), false).unwrap_err();
         assert_eq!(crate::app::coded::code_of(&*e), crate::app::coded::Code::DuplicateRoom);
         assert!(sp.changes().is_empty());
     }
@@ -714,7 +718,7 @@ mod tests {
     fn a_room_set_to_the_tv_or_a_line_in_is_not_joined_even_when_it_is_stopped() {
         for source in [Source::Tv, Source::LineIn] {
             let sp = house(Source::Queue);
-            let e = move_with(&sp, &rooms(), &|_| None, &on(source), "Kitchen", &MemStore::default(), Settle::default()).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &on(source), "Kitchen", &MemStore::default(), Settle::default(), false).unwrap_err().to_string();
             assert!(e.contains("Kitchen is set to the TV or a line-in") && e.contains("Nothing was changed"), "{e}");
             assert!(sp.changes().is_empty());
         }
@@ -915,4 +919,28 @@ mod tests {
             assert_eq!(sp.volume_of("RINCON_K"), 10);
         }
     }
+
+    #[test]
+    fn a_session_from_another_app_is_not_moved_without_a_yes() {
+        use crate::app::coded::{code_of, Code};
+        let sp = house(Source::Queue);
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        let e = go(&sp, "Kitchen").unwrap_err();
+        assert_eq!(code_of(&*e), Code::CantPutBack);
+        assert!(e.to_string().contains("--anyway"), "{e}");
+        assert!(sp.changes().is_empty() && sp.writes().is_empty(), "nothing changed: {:?}", sp.changes());
+        assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K", "Kitchen did not join");
+        assert_eq!(sp.volume_of("RINCON_K"), 10);
+    }
+
+    #[test]
+    fn going_on_anyway_moves_it() {
+        let sp = house(Source::Queue);
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &MemStore::default(), fast(17), true).unwrap();
+        assert!(said.contains("Kitchen"), "{said}");
+        assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K");
+        assert_eq!(lead_of(&sp, ME), ME);
+    }
+
 }

@@ -43,8 +43,14 @@ impl Drop for PutBack<'_> {
 }
 
 /// Make the room of `sp` play a line-in. `from` is the room whose line-in it is; none means this room's own.
-/// `rooms` is every room on the network (only needed for `from`).
+/// `rooms` is every room on the network (only needed for `from`). A session from another app (the Spotify app, AirPlay)
+/// can't be put back: the room is left as it is and the error says so (see `session`), unless `anyway` is on.
 pub fn select_line_in(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, from: Option<&str>) -> R<String> {
+    select_line_in_with(sp, rooms, open, from, false)
+}
+
+/// [select_line_in], which goes on when `anyway` although what plays can't be put back.
+pub fn select_line_in_with(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, from: Option<&str>, anyway: bool) -> R<String> {
     let me = sp.player();
     let mine = clean_text(&me.room);
     let cant = || msg!("line-in-cant-check", room = mine.as_str());
@@ -89,6 +95,8 @@ pub fn select_line_in(sp: &dyn QueueSpeaker, rooms: &[Player], open: Open, from:
         return Err(msg!("line-in-follows", room = mine.as_str(), lead = lead_room.as_str(), command = command).into());
     }
 
+    // a session from another app is not put back if the switch fails: said before anything changes
+    super::session::check(sp, anyway)?;
     // what the room has now, kept in memory only, to put back if the switch does not finish: the source,
     // whether it plays, and the place in the queue whenever the source is the queue
     let before = sp.media().map_err(|_| cant())?;
@@ -510,4 +518,25 @@ mod tests {
         assert!(r.is_err(), "the panic went on");
         assert_eq!(sp.media().unwrap(), before, "back on what it had");
     }
+
+    #[test]
+    fn a_session_from_another_app_is_not_interrupted_without_a_yes() {
+        use crate::app::coded::{code_of, Code};
+        let sp = FakeSpeaker::with_room("Den");
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        let e = select_line_in(&sp, &[], &|_| unreachable!(), None).unwrap_err();
+        assert_eq!(code_of(&*e), Code::CantPutBack);
+        assert!(e.to_string().contains("Spotify from the Spotify app") && e.to_string().contains("--anyway"), "{e}");
+        assert_eq!(sp.media().unwrap().uri, "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c", "the source was not touched");
+        assert!(sp.actions().is_empty(), "{:?}", sp.actions());
+    }
+
+    #[test]
+    fn going_on_anyway_switches_to_the_line_in() {
+        let sp = FakeSpeaker::with_room("Den");
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        assert_eq!(select_line_in_with(&sp, &[], &|_| unreachable!(), None, true).unwrap(), "source -> line-in");
+        assert_eq!(sp.media().unwrap().uri, "x-rincon-stream:RINCON_FAKE01400");
+    }
+
 }

@@ -343,6 +343,13 @@ window-playing-name = xx: playing { $name }
 
 # --- the footer
 
+window-session-title = xx: Can't be put back
+# The button that goes on although what plays can't be put back.
+window-session-go-on = xx: go on
+# { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
+window-measure-session = xx: { $what } in { $room } can't be put back by sonostune. If it is interrupted, you start it again in the app.
+window-measure-session-box = xx: Go on anyway. I start it again in the app myself.
+
 window-replace-title = xx: Replace the queue?
 # { $notice } is a whole sentence that says what is replaced, for example "This replaces the queue in Den (12 tracks)."
 window-replace-question = xx: { $notice } The queue can't be put back afterwards.
@@ -813,6 +820,17 @@ sleep-left-none = xx: less than a minute
 sleep-left-minutes = xx: { $minutes } min
 sleep-left-hours = xx: { $hours } h
 sleep-left-both = xx: { $hours } h { $minutes } min
+
+# The name of a session another app started on the speaker (src/domain/session.rs). { $app } is a key the program picks: keep the keys.
+session-word = { $app ->
+    [spotify] xx: Spotify from the Spotify app
+    [airplay] xx: AirPlay
+   *[other] xx: Music from another app
+  }
+# The question before something interrupts a session another app started. { $what } is the session-word text and { $room } a room name.
+session-ask = xx: { $what } in { $room } can't be put back by sonostune. If it is interrupted, you start it again in the app. Go on?
+# For a script or a person who can't be asked. { $what } is the session-word text, { $room } a room name and { $flag } a command flag: keep it as it is.
+session-refused = xx: { $what } in { $room } can't be put back by sonostune, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app afterwards.
 
 # The name of a source of sound (src/domain/now.rs). { $source } is a key the program picks: keep the keys.
 source-word = { $source ->
@@ -3299,7 +3317,7 @@ recover-item-announce-volume = xx: volume in { $room } { $level }
 recover-item-announce-source = xx: what was playing
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
-recover-announce-start-by-hand = xx: { $what } was playing before the announcement, and we can't start it again by ourselves. Start it again in the Sonos app.
+recover-announce-start-by-hand = xx: { $what } was playing before the announcement. After a run that was cut short, only the TV, the line-in and the queue come back by themselves, because the note may not keep an address that has account details in it. Start it again in the Sonos app.
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = xx: the volume in { $room } was { $volume }

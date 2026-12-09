@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **A question before music from the Spotify app or AirPlay is interrupted.** `say`, `announce`, `line-in`, `move` and `measure` used to put your music back by loading it again, which does not work for music you started in the Spotify app or over AirPlay. You heard the announcement and then silence. Now sonostune looks first, says that it can't put that back, and asks "Go on?". Answer no and nothing changes. The window asks too. Scripts add `--anyway` to go on, and get the error code `cant_put_back` without it. A message about something that did not come back now names the source, and the note after a kill says that only the TV, the line-in and the queue come back by themselves.
+
 ### Better
 
 - **One card for what plays.** The window used to show the song in one box and a "TV input, idle" box below it, even while music played. Now there is one card. Music shows the track, where it comes from, Trueplay on or off and whether the room is muted. While the TV input plays, the same card shows the TV's sound format (Atmos, Dolby and so on) in big letters. A card with nothing playing still shows the old box.
