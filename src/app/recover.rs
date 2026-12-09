@@ -285,7 +285,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             // the music a rule started is paused first, when it is still that, so the volume does not go back up under it.
             // When it can't be paused the volume stays where it is.
             let music = played.as_ref().map(|d| super::ruleplay::pause_if_ours(sp, d));
-            if matches!(music, Some(Err(_))) {
+            if matches!(music, Some(Err(_)) | Some(Ok(super::ruleplay::Paused::Theirs))) {
                 plan.write.retain(|(s, _)| *s != Setting::Volume);
             }
             // the volume from before comes back, but never above the room's ceiling (the same as the loop's own going back).
@@ -317,7 +317,10 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             let mut by_hand = Vec::new();
             match music {
                 Some(Ok(super::ruleplay::Paused::Done)) => restored.push(msg!("recover-item-pause")),
-                Some(Ok(super::ruleplay::Paused::Theirs)) => theirs.push(msg!("auto-play-theirs")),
+                Some(Ok(super::ruleplay::Paused::Theirs)) => {
+                    theirs.push(msg!("recover-item-music"));
+                    info.push(msg!("auto-play-volume-stays"));
+                }
                 Some(Err(_)) => {
                     failed.push(msg!("recover-item-pause"));
                     left_played = played.clone();

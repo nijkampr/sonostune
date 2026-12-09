@@ -308,7 +308,11 @@ impl Auto {
                 let mut gone = None;
                 // the music of a rule that is over stops first, and only when it is still what that rule started
                 if self.played.is_some() {
-                    gone = self.put_back_music(sp, Way::Quick, now);
+                    let (said, theirs) = self.put_back_music(sp, Way::Quick, now);
+                    gone = said;
+                    if theirs {
+                        self.keep_volume();
+                    }
                     if self.played.is_some() {
                         return Ok(gone);
                     }
@@ -329,7 +333,7 @@ impl Auto {
                 // the music starts once, in the minute the rule begins: starting the loop later, or turning the rules on
                 // inside the time, makes no noise
                 if rule.play.is_some() && begins && switched.is_ok() {
-                    let music = self.start_music(sp, store, &st, rule);
+                    let music = self.start_music(sp, store, rule);
                     switched = Ok(match (switched.unwrap_or(None), music) {
                         (Some(s), Some(m)) => Some(format!("{s} {m}")),
                         (s, m) => s.or(m),
@@ -621,7 +625,10 @@ impl Auto {
 
     fn put_back_inner(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
         // the music first, so the volume does not go back up under it; then the settings, the group last
-        let music = self.put_back_music(sp, way, now);
+        let (music, theirs) = self.put_back_music(sp, way, now);
+        if theirs {
+            self.keep_volume();
+        }
         if self.played.is_some() && way == Way::Quick {
             // it could not be paused yet: nothing else is touched until it can
             return music;
@@ -632,24 +639,34 @@ impl Auto {
     }
 
     /// Pause the music a rule started, when it is still that. What can't be done is kept for another try, unless this is the way out.
-    fn put_back_music(&mut self, sp: &dyn Speaker, way: Way, now: Duration) -> Option<String> {
-        let digest = self.played.take()?;
+    /// What plays now is not ours: the volume never goes up under it, so it is no longer ours to put back.
+    fn keep_volume(&mut self) {
+        if let Some(b) = self.before.as_mut() {
+            b.touched.retain(|s| *s != Setting::Volume);
+            b.wrote.retain(|(s, _)| *s != Setting::Volume);
+        }
+    }
+
+    /// The second part is true when something else plays now: the music was left alone.
+    fn put_back_music(&mut self, sp: &dyn Speaker, way: Way, now: Duration) -> (Option<String>, bool) {
+        let Some(digest) = self.played.take() else { return (None, false) };
+        let said = |m: Option<String>| (m, false);
         match ruleplay::pause_if_ours(sp, &digest) {
             Ok(Paused::Done) => {
                 self.music_said = false;
-                Some(msg!("auto-play-paused"))
+                said(Some(msg!("auto-play-paused")))
             }
-            Ok(Paused::Nothing) => None,
-            Ok(Paused::Theirs) => Some(msg!("auto-play-theirs")),
+            Ok(Paused::Nothing) => said(None),
+            Ok(Paused::Theirs) => (Some(format!("{} {}", msg!("auto-play-theirs"), msg!("auto-play-volume-stays"))), true),
             Err(e) => {
                 if way == Way::Final {
                     self.leftover_played = Some(digest);
                     self.not_back = true;
-                    return Some(msg!("auto-play-final-left", command = "sonostune recover"));
+                    return said(Some(msg!("auto-play-final-left", command = "sonostune recover")));
                 }
                 self.played = Some(digest);
                 self.retry_at = Some(now + RETRY);
-                (!std::mem::replace(&mut self.music_said, true)).then(|| msg!("auto-play-pause-failed", why = crate::i18n::sentence(&e.to_string())))
+                said((!std::mem::replace(&mut self.music_said, true)).then(|| msg!("auto-play-pause-failed", why = crate::i18n::sentence(&e.to_string()))))
             }
         }
     }
@@ -688,8 +705,11 @@ impl Auto {
 
     /// Start the favourite a clock rule names, once, when its time begins. Says what happened, in every case. A room
     /// that plays is left alone. The volume goes first, under the ceiling, and the note comes before the music.
-    fn start_music(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule) -> Option<String> {
+    fn start_music(&mut self, sp: &dyn Speaker, store: &dyn Store, rule: &Rule) -> Option<String> {
         let start = rule.play.as_ref()?;
+        // read again: the profile of this rule (or a group) may have changed the volume since the loop looked
+        let Ok(st) = sp.read() else { return Some(unreachable()) };
+        let st = &st;
         let (room, name) = (clean_text(&sp.player().room), start.favourite.as_str());
         match sp.now_playing() {
             Ok(np) if ruleplay::busy(&np) => return Some(msg!("auto-play-busy", room = room.as_str(), name = name)),

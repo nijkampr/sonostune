@@ -4287,7 +4287,7 @@ soft-log-interrupted = xx: An alarm started in { $room } while music was playing
 
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.
-rule-play-name = xx: { $word } needs the name of a favourite after it, like: any 07:00-09:00 { $word } "Morning radio". The name can't have a quote mark in it or start with a plus sign.
+rule-play-name = xx: { $word } needs the name of a favourite after it, like: any 07:00-09:00 { $word } "Morning radio". The name can't have a quote mark in it or start with a plus sign. Put { $word } after the profile or +lead, and put +volume, +light, +lock or +ceiling after the name.
 # { $word } is +volume and { $play } is +play, keep them exactly as they are.
 rule-volume-needs-play = xx: { $word } only goes with { $play }, like: any 07:00-09:00 { $play } "Morning radio" { $word } 15
 # { $word } is +play, keep it exactly as it is.
@@ -4303,7 +4303,7 @@ auto-play-started = xx: Started { $name } in { $room } ({ $because }). It is pau
 # { $volume } is the volume the music started at, never above the room's ceiling.
 auto-play-started-volume = xx: Started { $name } in { $room } at volume { $volume } ({ $because }). It is paused when the rule ends, if it is still playing.
 # { $room } is a room name and { $name } the name of a favourite.
-auto-play-busy = xx: { $room } is already playing, so { $name } was not started. Nothing was changed.
+auto-play-busy = xx: { $room } is already playing, so { $name } was not started.
 # { $name } is the name the rule asks for and { $command } is a command to type.
 auto-play-missing = xx: There is no favourite called { $name }, so nothing was started. See the names with { $command }, or fix the rule.
 # { $name } is the name of a favourite.
@@ -4330,3 +4330,7 @@ window-auto-play = xx: start the favourite
 window-auto-play-hint = xx: Morning radio
 # Hint in the box for the volume the music starts at, 1 to 100. Leave it empty to keep the volume.
 window-auto-play-volume-hint = xx: volume
+# Said when the music at the end of a rule is not what the rule started, so the volume is not raised.
+auto-play-volume-stays = xx: The volume stays where it is, so it does not get louder under music you chose.
+# In the list of what was left alone because it changed since: the music a rule started.
+recover-item-music = xx: the music

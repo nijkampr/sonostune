@@ -204,7 +204,7 @@ mod tests {
             sp.set_now(np);
             let mut auto = Auto::default();
             let said = auto.tick(&sp, &store, &rules(&[LINE]), SEVEN, at(0)).unwrap().unwrap();
-            assert!(said.contains("already playing") && said.contains("Morning radio") && said.contains("Nothing was changed"), "{said}");
+            assert!(said.contains("already playing") && said.contains("Morning radio") && !said.contains("Nothing was changed"), "{said}");
             assert!(sp.actions().is_empty() && sp.state().volume == 33 && sp.media().unwrap().uri != RADIO);
             assert_eq!(store.note_count(), 0);
             // and when the rule ends, it pauses nothing: the music was never ours
@@ -294,8 +294,9 @@ mod tests {
         let r = rules(&[LINE]);
         auto.tick(&sp, &store, &r, 9 * 60, at(10)).unwrap();
         let said = auto.tick(&sp, &store, &r, 9 * 60, at(10) + GRACE).unwrap().unwrap();
-        assert!(said.contains("left alone"), "{said}");
-        assert_eq!(pauses(&sp), 0);
+        assert!(said.contains("left alone") && said.contains("volume stays"), "{said}");
+        assert_eq!((pauses(&sp), sp.state().volume), (0, 15), "never louder under music that is not ours");
+        assert_eq!(store.note_count(), 0);
         // someone paused it
         let (sp, store) = rig();
         let mut auto = started(&sp, &store, LINE);
@@ -391,8 +392,8 @@ mod tests {
         drop(started(&sp, &store, LINE));
         playing(&sp, "x-sonosapi-stream:s999?sid=254");
         let Recovery::Done(Some(said)) = recover::recover_locked(&sp, &store) else { panic!("there is a note") };
-        assert!(said.contains("changed since"), "{said}");
-        assert_eq!((pauses(&sp), sp.state().volume), (0, 33));
+        assert!(said.contains("changed since") && said.contains("volume stays"), "{said}");
+        assert_eq!((pauses(&sp), sp.state().volume), (0, 15), "the volume stays down under music that is not ours");
         // someone paused it: nothing is sent
         let (sp, store) = rig();
         drop(started(&sp, &store, LINE));
@@ -454,5 +455,27 @@ mod tests {
             let said = auto.tick(&sp, &store, &rules(&[LINE]), 9 * 60, at(30) + GRACE).unwrap().unwrap();
             assert!(marked(&said), "{said}");
         });
+    }
+    #[test]
+    fn the_volume_is_read_again_after_the_profile_has_changed_it() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.volume = 15);
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(20))]).unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any 07:00-09:00 loud +play \"Morning radio\" +volume 15"]), SEVEN, at(0)).unwrap().unwrap();
+        assert_eq!(sp.state().volume, 15, "the profile wrote 20, the rule's own volume wins");
+        assert_eq!(sp.media().unwrap().uri, RADIO);
+        auto.finish(&sp, &store).unwrap();
+        assert_eq!(sp.state().volume, 15, "and 15 is what was there before");
+    }
+
+    #[test]
+    fn a_busy_room_after_a_group_does_not_claim_nothing_changed() {
+        let (sp, store) = rig();
+        sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);
+        sp.will_group_with(&["Kitchen"]);
+        sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() }.with_source(Source::Spotify));
+        let said = Auto::default().tick(&sp, &store, &rules(&["any 07:00-09:00 +lead Kitchen +play \"Morning radio\""]), SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("Grouped") && said.contains("already playing") && !said.contains("Nothing was changed"), "{said}");
     }
 }
