@@ -7,8 +7,9 @@ Run `sonostune` with no command (or open the app) and the window opens on your s
 - **Volume,** with minus and plus, and the **Volume ceiling** switch and slider. For a group of rooms there is a slider for the group and one for each room.
 - **EQ.** Sub, bass, treble, height and the TV delay. A speaker without a sub has no sub slider, and one without a TV input has no night mode or speech setting.
 - **Modes.** Loudness, night sound, Trueplay and speech enhancement.
-- **Profiles.** The four built-in profiles and your own, a box to save the current sound, **for a while** (a profile that goes back by itself) and **share a profile**. **Undo** puts the sound from before the last change back.
+- **Profiles.** The four built-in profiles and your own, a box to save the current sound, **for a while** (a profile that goes back by itself) and **share a profile** (its text, and a QR code for a phone). **Undo** puts the sound from before the last change back.
 - **Automatic profiles, favourites, the music server, the queue and alarms.** Each part opens when you click it. Favourites and the music server show only on a real speaker, not in the demo.
+- **Say something.** A text box with **say it** speaks the message through this computer's voice. **play a sound** plays a file from this computer, like a doorbell. Pick **this room** or **every room**, and switch on **own volume** to give the announcement its own volume. A room with a volume limit stays under it, and the window says when it did. While it plays there is a **stop** button, and stopping puts the music and the volume back. So does closing the window in the middle of one. If a room plays music you started in another app, like Spotify, the window asks first, because that music can't be put back. The phone can't speak a message yet, so the box isn't there. The same thing works from a terminal with `say` and `announce`.
 - **Measure.** One button to measure the room. See [Measuring](measuring.md).
 - **Play.** Play a file, a folder or a link, or drop one on the window.
 

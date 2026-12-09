@@ -528,7 +528,7 @@ mod tests {
         let (sp, store) = trio();
         kitchen_group(&sp);
         let plan = prepare(&sp, &rules(&["any +join Kitchen"])[0]).unwrap().unwrap();
-        let note = crate::domain::note::Note { room: ME.into(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![], group: Some(plan.job.clone()) } };
+        let note = crate::domain::note::Note { room: ME.into(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![], group: Some(plan.job.clone()), played: None } };
         store.save_note(&note).unwrap();
         // killed before the join: the room is on its own, as the note says it was
         assert_eq!(recover::recover_locked(&sp, &store), Recovery::Done(None));

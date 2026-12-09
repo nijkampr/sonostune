@@ -23,6 +23,7 @@ use eframe::egui::{self, RichText};
 use crate::i18n::msg;
 
 use super::alarms::Alarms;
+use super::announce::{Announcer, Wait};
 use super::favourites::Favourites;
 use super::history::History;
 use super::music::Music;
@@ -67,6 +68,32 @@ use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Truep
 fn local_minute() -> u16 {
     use crate::app::auto::Wall;
     LocalWall::new().minute()
+}
+
+/// Draw a code black on white with its border, as large as the row allows up to a size a phone reads from an arm's length. White and black
+/// whatever the theme: a phone's camera reads dark modules on a light ground. The modules are whole physical pixels, so the edges stay sharp.
+/// Returns false, and draws nothing, when there is no room for at least 2 pixels to a module: a code that small can't be read.
+fn draw_code(ui: &mut egui::Ui, code: &crate::domain::qr::Code) -> bool {
+    let modules = (code.width() + 8) as f32;
+    let ppp = ui.ctx().pixels_per_point();
+    let pixels = (ui.available_width().min(280.0) * ppp / modules).floor();
+    if pixels < 2.0 {
+        return false;
+    }
+    let step = pixels / ppp;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(step * modules, step * modules), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, msg!("window-share-code-label")));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, egui::Color32::WHITE);
+    for y in 0..code.width() {
+        for x in 0..code.width() {
+            if code.is_dark(x as isize, y as isize) {
+                let at = rect.min + egui::vec2((x + 4) as f32 * step, (y + 4) as f32 * step);
+                painter.rect_filled(egui::Rect::from_min_size(at, egui::vec2(step, step)), 0.0, egui::Color32::BLACK);
+            }
+        }
+    }
+    true
 }
 
 pub enum Leave {
@@ -160,6 +187,8 @@ fn plan_restore(sp: &dyn Device, path: &std::path::Path, ask: &Sender<RestoreAsk
 enum Then {
     Move(String),
     LineIn(Option<String>),
+    /// The announcement from the "say something" section, asked again.
+    Announce,
 }
 
 /// Interrupting a session that can't be put back needs a yes first; this is what the dialog shows.
@@ -550,6 +579,7 @@ pub struct Session {
     strip: Strip,
     alarms: Alarms,
     favourites: Favourites,
+    announcer: Announcer,
     history: History,
     music: Music,
     queue_panel: QueuePanel,
@@ -575,6 +605,8 @@ pub struct Session {
     tag_for: Option<(String, String)>,
     /// The text of the profile last shared, shown so it can be copied by hand too (a phone has no copy button).
     shared_text: String,
+    /// The code of the same profile for a phone to scan (#213).
+    shared_code: Option<(String, crate::domain::qr::Code)>,
     /// Sharing: the pasted text and the name to save it under.
     import_text: String,
     import_name: String,
@@ -592,6 +624,9 @@ pub struct Session {
     /// The status light and the button lock the new rule sets (None leaves them alone).
     auto_light: Option<bool>,
     auto_lock: Option<bool>,
+    /// The favourite a clock rule starts, and the volume to start it at (both as typed).
+    auto_play: String,
+    auto_volume: String,
     /// Switches profiles by itself while the window is open; stopping it puts the sound back.
     autopilot: Option<Handle>,
     /// Another sonostune runs the loop for this room: this window shows its switch as off and
@@ -727,6 +762,7 @@ impl Session {
         let strip = Strip::start(ctx, sp.clone(), &live);
         let alarms = Alarms::start(ctx, sp.clone());
         let favourites = Favourites::start(ctx, sp.clone());
+        let announcer = Announcer::start(ctx, sp.clone());
         let history = History::start(ctx);
         let music = Music::start(ctx, sp.clone());
         let queue_panel = QueuePanel::start(ctx, sp.clone());
@@ -1088,6 +1124,7 @@ impl Session {
             strip,
             alarms,
             favourites,
+            announcer,
             history,
             music,
             queue_panel,
@@ -1103,6 +1140,7 @@ impl Session {
             new_name: String::new(),
             tag_for: None,
             shared_text: String::new(),
+            shared_code: None,
             import_text: String::new(),
             import_name: String::new(),
             link: String::new(),
@@ -1120,6 +1158,8 @@ impl Session {
             auto_regroup: false,
             auto_light: None,
             auto_lock: None,
+            auto_play: String::new(),
+            auto_volume: String::new(),
             autopilot,
             ceiling_loop: None,
             ceiling_retry: Instant::now(),
@@ -1171,7 +1211,7 @@ impl Session {
 
     /// Is some loop still changing or putting back the sound? A loop that crashed counts as finished.
     fn sound_pending(&self) -> bool {
-        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done())
+        self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running()
     }
 
     /// A measurement was told to stop and has not finished putting things back.
@@ -1206,6 +1246,8 @@ impl Session {
             }
             Close::WaitForSound => {
                 self.closing = true;
+                // an announcement in the middle of playing ends, and the room is put back, before the window closes
+                self.announcer.stop();
                 self.close_order.begin(Close::WaitForSound, &Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
                 ctx.request_repaint_after(Duration::from_millis(200));
                 true
@@ -1253,6 +1295,7 @@ impl Session {
         }
         // a fade stops and puts the volume back on this path too, not only when the strip is dropped
         self.strip.end_fade();
+        self.announcer.stop_and_wait(auto::PUT_BACK_WAIT);
         #[cfg(feature = "measure")]
         self.room.stop_and_wait(auto::PUT_BACK_WAIT);
         CloseOrder::shut_down(&Presses { stop: &self.restore_stop, busy: &self.busy, autopilot: self.autopilot.as_ref() });
@@ -1486,6 +1529,12 @@ impl Session {
         for m in self.favourites.drain() {
             self.status = Some(Status::action(m));
         }
+        for m in self.announcer.drain() {
+            self.status = Some(Status::action(m));
+        }
+        if let Some(question) = self.announcer.take_ask() {
+            self.session_asking = Some(SessionAsk { question, then: Then::Announce });
+        }
         for m in self.history.drain() {
             self.status = Some(Status::action(m));
         }
@@ -1560,6 +1609,8 @@ impl Session {
                         self.broken = true;
                     }
                 }
+                // a scanned profile is saved like an import, under the name it came with
+                crate::app::incoming::Answer::Save(text) => self.send(Cmd::Import(text, String::new())),
                 crate::app::incoming::Answer::OtherRoom => switch_room = true,
                 crate::app::incoming::Answer::Wait => {}
             }
@@ -1644,6 +1695,8 @@ impl Session {
                 } else {
                     self.favourites.ui(ui);
                     self.music.ui(ui);
+                    let wait = Wait::of(self.closing, self.restore_open(), self.held.is_some(), self.strip.fading());
+                    self.announcer.ui(ui, wait, self.mirror.volume, self.ceiling);
                 }
                 self.queue_panel.ui(ui);
                 if let Some(m) = self.alarms.ui(ui) {
@@ -2510,16 +2563,40 @@ impl Session {
             }
         });
         if let Some(name) = shared {
-            self.status = Some(Status::action(share::export(&*store(), &name).map(|text| {
-                ui.ctx().copy_text(text.clone());
-                self.shared_text = text;
-                msg!("window-share-copied", name = name.as_str())
-            }).map_err(|e| e.to_string())));
+            // the text is the main thing: a profile too long for a code is still shared as text, and says why there is no code
+            // a share that fails must not leave the last profile's text and code on the screen
+            self.shared_text.clear();
+            self.shared_code = None;
+            let made = share::export_code(&*store(), &name);
+            self.status = Some(Status::action(match made {
+                Ok(shared) => {
+                    ui.ctx().copy_text(shared.text.clone());
+                    self.shared_text = shared.text;
+                    self.shared_code = Some((name.clone(), shared.code));
+                    Ok(msg!("window-share-copied", name = name.as_str()))
+                }
+                Err(e) => match share::export(&*store(), &name) {
+                    Ok(text) => {
+                        ui.ctx().copy_text(text.clone());
+                        self.shared_text = text;
+                        self.shared_code = None;
+                        Err(e.to_string())
+                    }
+                    Err(e) => Err(e.to_string()),
+                },
+            }));
         }
         if !self.shared_text.is_empty() {
             // read only: it shows the text to copy by hand, and a change by typing is thrown away
             let mut shown = self.shared_text.clone();
             ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        }
+        if let Some((name, code)) = &self.shared_code {
+            if draw_code(ui, code) {
+                ui.label(msg!("window-share-code", name = name.as_str()));
+            } else {
+                ui.label(msg!("window-share-code-small"));
+            }
         }
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.import_text).hint_text(msg!("window-share-paste-hint")).desired_width(phone::field_width(ui.available_width(), 90.0)));
@@ -2885,6 +2962,17 @@ impl Session {
                 }
             });
         }
+        // music for a clock rule: a time and no source, and not in the demo, which has no favourites
+        if self.auto_trigger == Trigger::Any && !self.auto_from.trim().is_empty() && self.auto_what != AutoWhat::Join && !crate::adapters::demo::active() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(mono(msg!("window-auto-play")));
+                ui.add(egui::TextEdit::singleline(&mut self.auto_play).hint_text(msg!("window-auto-play-hint")).desired_width(180.0));
+                ui.add(egui::TextEdit::singleline(&mut self.auto_volume).hint_text(msg!("window-auto-play-volume-hint")).desired_width(70.0));
+            });
+        } else {
+            self.auto_play.clear();
+            self.auto_volume.clear();
+        }
         if self.auto_trigger == Trigger::Tv {
             ui.checkbox(&mut self.auto_regroup, msg!("window-auto-regroup")).on_hover_text(msg!("window-auto-regroup-tip"));
         }
@@ -2896,13 +2984,16 @@ impl Session {
                 AutoWhat::Nothing => auto::Choice::Nothing,
             };
             let regroup = self.auto_regroup && self.auto_trigger == Trigger::Tv;
-            result = Some(auto::add_rule_from_form(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }));
+            let music = auto::Music { favourite: &self.auto_play, volume: &self.auto_volume };
+            result = Some(auto::add_rule_from_form_with_music(&*self.auto_store, self.auto_trigger, &self.auto_from, &self.auto_to, what, regroup, auto::Switches { light: self.auto_light, lock: self.auto_lock }, music));
             if result.as_ref().is_some_and(|r| r.is_ok()) {
                 self.auto_from.clear();
                 self.auto_to.clear();
                 self.auto_rooms.clear();
                 self.auto_light = None;
                 self.auto_lock = None;
+                self.auto_play.clear();
+                self.auto_volume.clear();
             }
         }
         if let Some(r) = result {
@@ -2955,6 +3046,10 @@ impl Session {
                 self.send(match ask.then {
                     Then::Move(to) => Cmd::Move(to, true),
                     Then::LineIn(from) => Cmd::LineIn(from, true),
+                    Then::Announce => {
+                        self.announcer.go_on();
+                        return;
+                    }
                 });
             }
         }

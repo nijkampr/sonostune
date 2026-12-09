@@ -170,7 +170,7 @@ pub fn blind(sp: &dyn Speaker, store: &dyn Store, o: &Opts, cancel: &AtomicBool,
         room: uuid.clone(),
         name: room.clone(),
         since: recover::unix_now(),
-        job: Job::Auto { before: vec![(setting, was)], wrote: vec![(setting, o.change.first), (setting, o.change.second)], group: None },
+        job: Job::Auto { before: vec![(setting, was)], wrote: vec![(setting, o.change.first), (setting, o.change.second)], group: None, played: None },
     };
     // without the note a kill could leave the setting switched, so nothing is changed
     if let Err(e) = store.save_note(&note) {

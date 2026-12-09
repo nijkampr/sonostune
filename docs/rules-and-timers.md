@@ -52,6 +52,19 @@ sonostune auto add tv 22:00-07:00 Late +ceiling 25     a profile and a ceiling t
 
 It only turns a volume down, and only while sonostune runs it: the window (the automatic profiles switch can be on or off), `sonostune auto` or `sonostune ceiling watch`. A ceiling is not tied to the first rule that fits, which is the rule that picks the profile: the lowest `+ceiling` of every rule that fits right now (and applies to the speaker) holds, whichever rule is in charge of the profile. So a `+ceiling` rule written after a `tv` rule still caps the room while the `tv` rule is in charge. When no rule with a ceiling fits any more, the cap is gone and nothing is put back: the volume stays where it is. The room's own ceiling (see Volume ceiling) holds the whole time, and the lowest counts. A rule that only sets a ceiling changes nothing on the speaker. The phone's clock rules don't enforce it.
 
+**Start music.** A rule with a time and no source (a clock rule, `any 07:00-09:00 ...`) can start a Sonos favourite when its time begins. Write `+play "Morning radio"` after the profile or the group, and `+volume 15` if the music should start at that volume. "At 07:00 on weekdays, group the kitchen and the bathroom and start the morning radio at volume 15" is one rule:
+
+```bash
+sonostune auto add any 07:00-09:00 +lead Kitchen, Bathroom +play "Morning radio" +volume 15
+sonostune auto add any 07:00-09:00 +play "Morning radio"       no volume: the volume stays as it is
+```
+
+The music starts once, in the minute the rule begins. Starting sonostune later inside the time, or turning the rules on then, starts nothing. Starting it in the first minute of the time (at 07:00 for a rule that begins at 07:00) does start the music. The name is the name of the favourite on the speaker (see `sonostune favourites`), capitals don't matter. Only a station or a single song can start: a playlist or an album would replace the queue, and nobody is there to say yes, so sonostune says so and starts nothing. A rule that follows the TV or the music can't use `+play`, and neither can `+join` (use `+lead`).
+
+A room that is already playing (or plays with another room) is left alone, and the answer says so. A room that is paused or stopped is free. The volume never goes above the room's ceiling or the rule's own `+ceiling`.
+
+When the rule ends, the music is paused, but only if it is still the favourite the rule started and it is playing. If you picked something else, or paused it yourself, nothing is sent. If something else is still playing, the volume is left where it is as well, so it never gets louder under music you chose, and sonostune says so. The same holds when the pause fails on the way out (Ctrl-C, the switch turned off, a crash): the volume, a profile's included, stays where it is and stays in the note, and the next start pauses the music first and then puts it back. Otherwise the volume goes back after the pause. The note for a kill or a power cut holds a short code for the music, never its address or anything the speaker keeps with the favourite, so the next start pauses it the same way, and only while it is still that music. The phone's clock rules leave `+play` to the window and `sonostune auto`. In the window, the rule form has a box for the favourite and one for the volume once you fill in a time with the source "any".
+
 Rules that group run on a computer or in the window. The phone's clock rules (below) switch profiles, the status light and the button lock, and don't group.
 
 **What it does.** It looks when the speaker says the source changed (see [Live updates](window.md#live-updates)) and once a minute for the time windows. When the rule in charge changes, it applies that profile and keeps the sound from before the first switch. The switch can be undone with the normal undo. When the source goes away (the TV turns off, the music stops) and no rule fits for 90 seconds, it puts back what the switches changed. The wait is so a paused film doesn't flip the sound back and forth. If you turn the switch off or remove the rule that is on, the sound goes back at once. It leaves the rest alone: a volume you set with the remote stays, and so does any setting you changed by hand while a rule was on.
@@ -125,6 +138,16 @@ sonostune import sonostune1:...
 `export` prints one line that starts with `sonostune1:`. Send it in any message. `import` saves it as a profile: it never changes the speaker, you apply it with `sonostune profile <name>` like any other. If the room you used last answers within two seconds (or the one you name with `--room`), it also says which settings the profile sets there and which it leaves out because the room doesn't have them (no sub, no TV input, no Sonos Amp). It never searches the network for this, and the whole check is given up on after two seconds: with no room that answers, it saves the profile and says the room couldn't be checked. A `--room` that matches no room you have used says so. The profile keeps all of them, so another room can use the rest. It never replaces a profile you already have: use `--name` to save it under another name.
 
 In the window, the **profiles** part has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
+
+### From a computer to a phone with a code
+
+```
+sonostune export evening --qr
+```
+
+`--qr` prints the text and then draws a QR code in the terminal. In the window, clicking a name under **share a profile** shows the same code under the text. Point the phone's camera at it. The phone offers to open the link in sonostune. The sonostune Android test build then asks **Save this profile?** and saves it only when you say yes. Nothing is played and nothing on the speaker changes. It never replaces a profile you already have: if the name is taken, you get a message that says to import it again under another name (paste the text from the computer, with the name box in the window).
+
+The code holds a link that starts with `sonostune://import?p=` and then the same text as above, so it carries nothing more than the text does. A profile pasted as that link works with `import` too. The longest profile there can be still fits in a code a phone reads from a screen. If one is ever too long, you are told, and the text still works. A terminal with colours draws the code black on white. Without colours it is drawn for a dark terminal, so use a window with a dark background. `--json` prints the text only.
 
 The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
 
