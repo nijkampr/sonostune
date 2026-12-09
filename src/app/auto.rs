@@ -17,10 +17,11 @@ use super::lease::{Lease, Lent};
 use super::ports::{LockOutcome, Speaker, Store};
 use super::recover::{self, Recovery, Told};
 use super::rulegroup::{self, Seen, Undone};
+use super::ruleplay::{self, Found, Paused};
 use crate::domain::auto::{pick, Action, AutoFile, Input, Rule, Trigger};
-use crate::domain::note::{plan_group, GroupJob, GroupPlan, Job, Note};
+use crate::domain::note::{music_digest, plan_group, GroupJob, GroupPlan, Job, Note};
 use crate::domain::now::{clean_text, Play};
-use crate::domain::{Capabilities, Family, Setting, Sound, State};
+use crate::domain::{Capabilities, Family, Media, Setting, Sound, State, Value};
 use crate::i18n::{list_and, list_comma, msg};
 use crate::R;
 
@@ -163,6 +164,14 @@ pub struct Auto {
     holding: bool,
     /// A final put back left something on the speaker (kept in the note).
     not_back: bool,
+    /// The music could not be paused on the way out: the volume is not raised under it, but kept in the note.
+    hold_volume: bool,
+    /// The digest of the music a rule started (`note::music_digest`). It is paused when the rule ends, if it is still that.
+    played: Option<String>,
+    /// A final try could not pause it: the note keeps it.
+    leftover_played: Option<String>,
+    /// The person was told once that the music could not be paused yet.
+    music_said: bool,
 }
 
 /// While the loop holds a switched sound, it writes its note again at least this often, so the note's time
@@ -188,28 +197,28 @@ impl Auto {
 
     /// Is the speaker's sound changed by us, with something to put back?
     pub fn switched(&self) -> bool {
-        self.before.is_some() || self.grouped.is_some()
+        self.before.is_some() || self.grouped.is_some() || self.played.is_some()
     }
 
     /// The state of a loop that is gone, read from its note: what it changed and what it left in each setting. For a
     /// one-shot use (a clock rule on the phone, app/clock.rs): the next switch goes on from the same "before", so the
     /// sound from before the first switch is still what comes back. None for a note of another kind.
     pub fn resume(note: &Note) -> Option<Auto> {
-        let Job::Auto { before, wrote, group } = &note.job else { return None };
+        let Job::Auto { before, wrote, group, played } = &note.job else { return None };
         let mut last: Sound = Vec::new();
         for &(s, v) in wrote {
             last.retain(|(k, _)| *k != s);
             last.push((s, v));
         }
         let touched = before.iter().map(|(s, _)| *s).collect();
-        Some(Auto { before: Some(Before { sound: before.clone(), touched, wrote: last }), wrote_all: wrote.clone(), grouped: group.clone(), ..Auto::default() })
+        Some(Auto { before: Some(Before { sound: before.clone(), touched, wrote: last }), wrote_all: wrote.clone(), grouped: group.clone(), played: played.clone(), ..Auto::default() })
     }
 
     /// Switch to the profile `name` now, for a hold (app/hold.rs). Like `apply_rule`, but it says only what went
     /// wrong or what could not be kept (None when all is well): the hold says the rest.
     pub fn hold_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Option<String>> {
         let st = sp.read().map_err(|_| unreachable())?;
-        let rule = Rule { trigger: Trigger::Any, window: None, action: Action::Profile(name.to_string()), regroup: false, light: None, lock: None, ceiling: None };
+        let rule = Rule { trigger: Trigger::Any, window: None, action: Action::Profile(name.to_string()), regroup: false, light: None, lock: None, ceiling: None, play: None };
         self.holding = true;
         let said = self.switch(sp, store, &st, &rule, Duration::ZERO);
         self.holding = false;
@@ -297,12 +306,24 @@ impl Auto {
                 // a rule that grouped rooms is over: its group goes back before the next rule starts. If it can't be put
                 // back yet, nothing new starts (it would take this group for the room's own and bury the old one);
                 // the undo is tried again every few seconds.
+                let begins = rule.window.is_some_and(|w| w.from == minute);
                 let mut gone = None;
+                // the music of a rule that is over stops first, and only when it is still what that rule started
+                if self.played.is_some() {
+                    let (said, theirs) = self.put_back_music(sp, Way::Quick, now);
+                    gone = said;
+                    if theirs {
+                        self.keep_volume();
+                    }
+                    if self.played.is_some() {
+                        return Ok(gone);
+                    }
+                }
                 if self.grouped.is_some() {
                     if self.retry_at.is_some_and(|t| now < t) {
                         return Ok(None);
                     }
-                    gone = self.put_back_group(sp, Way::Quick, now);
+                    gone = [gone, self.put_back_group(sp, Way::Quick, now)].into_iter().flatten().reduce(|a, b| format!("{a} {b}"));
                     if self.grouped.is_some() {
                         return Ok(gone);
                     }
@@ -310,7 +331,16 @@ impl Auto {
                 if !rule.regroup {
                     self.pulled = None;
                 }
-                let switched = self.switch(sp, store, &st, rule, now);
+                let mut switched = self.switch(sp, store, &st, rule, now);
+                // the music starts once, in the minute the rule begins: starting the loop later, or turning the rules on
+                // inside the time, makes no noise
+                if rule.play.is_some() && begins && switched.is_ok() {
+                    let music = self.start_music(sp, store, rule);
+                    switched = Ok(match (switched.unwrap_or(None), music) {
+                        (Some(s), Some(m)) => Some(format!("{s} {m}")),
+                        (s, m) => s.or(m),
+                    });
+                }
                 match (gone, switched) {
                     (Some(g), Ok(s)) => Ok(Some(match s {
                         Some(s) => format!("{g} {s}"),
@@ -524,11 +554,12 @@ impl Auto {
         let uuid = sp.player().uuid.clone();
         let leftover = self.leftover.take();
         let group = self.grouped.clone().or_else(|| self.leftover_group.take());
+        let played = self.played.clone().or_else(|| self.leftover_played.take());
         let (before, mut wrote): (Sound, Sound) = match (&leftover, &self.before) {
             (Some((before, wrote)), _) => (before.clone(), wrote.clone()),
             (None, Some(b)) => (b.sound.iter().filter(|(s, _)| b.touched.contains(s)).copied().collect(), b.wrote.clone()),
             // only a group to put back: the note holds no settings
-            (None, None) if group.is_some() => (Vec::new(), Vec::new()),
+            (None, None) if group.is_some() || played.is_some() => (Vec::new(), Vec::new()),
             (None, None) => {
                 self.wrote_all.clear();
                 return store.clear_note(&uuid).err().map(|e| msg!("auto-note-clear-failed", why = e.to_string()));
@@ -543,7 +574,7 @@ impl Auto {
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| before.iter().any(|(b, _)| b == s)).copied().collect();
         // the age counts from this write: a loop that held a profile for days and is killed is still put back
         let since = recover::unix_now();
-        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group } })
+        self.keep(store, Note { room: uuid, name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group, played } })
     }
 
     /// The note as it must be before a switch writes: the settings it is about to write join the ones
@@ -575,7 +606,7 @@ impl Auto {
         let before: Sound = base.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let wrote: Sound = self.wrote_all.iter().filter(|(s, _)| touched.contains(s)).copied().collect();
         let since = recover::unix_now();
-        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group: self.grouped.clone() } })
+        self.keep(store, Note { room: sp.player().uuid.clone(), name: clean_text(&sp.player().room), since, job: Job::Auto { before, wrote, group: self.grouped.clone(), played: self.played.clone() } })
     }
 
     fn keep(&mut self, store: &dyn Store, note: Note) -> Option<String> {
@@ -601,13 +632,131 @@ impl Auto {
     }
 
     fn put_back_inner(&mut self, sp: &dyn Speaker, store: &dyn Store, undo: bool, seen: Option<&State>, way: Way, now: Duration) -> Option<String> {
-        // the settings first, the group last
-        let sound = self.put_back_sound(sp, store, undo, seen, way, now);
-        let group = self.put_back_group(sp, way, now);
-        match (sound, group) {
-            (Some(s), Some(g)) => Some(format!("{s} {g}")),
-            (s, g) => s.or(g),
+        // the music first, so the volume does not go back up under it; then the settings, the group last
+        let (music, theirs) = self.put_back_music(sp, way, now);
+        if theirs {
+            self.keep_volume();
         }
+        if self.played.is_some() && way == Way::Quick {
+            // it could not be paused yet: nothing else is touched until it can
+            return music;
+        }
+        self.hold_volume = way == Way::Final && self.leftover_played.is_some();
+        let sound = self.put_back_sound(sp, store, undo, seen, way, now);
+        self.hold_volume = false;
+        let group = self.put_back_group(sp, way, now);
+        [music, sound, group].into_iter().flatten().reduce(|a, b| format!("{a} {b}"))
+    }
+
+    /// Pause the music a rule started, when it is still that. What can't be done is kept for another try, unless this is the way out.
+    /// What plays now is not ours: the volume never goes up under it, so it is no longer ours to put back.
+    fn keep_volume(&mut self) {
+        if let Some(b) = self.before.as_mut() {
+            b.touched.retain(|s| *s != Setting::Volume);
+            b.wrote.retain(|(s, _)| *s != Setting::Volume);
+        }
+    }
+
+    /// The second part is true when something else plays now: the music was left alone.
+    fn put_back_music(&mut self, sp: &dyn Speaker, way: Way, now: Duration) -> (Option<String>, bool) {
+        let Some(digest) = self.played.take() else { return (None, false) };
+        let said = |m: Option<String>| (m, false);
+        match ruleplay::pause_if_ours(sp, &digest) {
+            Ok(Paused::Done) => {
+                self.music_said = false;
+                said(Some(msg!("auto-play-paused")))
+            }
+            Ok(Paused::Nothing) => said(None),
+            Ok(Paused::Theirs) => (Some(format!("{} {}", msg!("auto-play-theirs"), msg!("auto-play-volume-stays"))), true),
+            Err(e) => {
+                if way == Way::Final {
+                    self.leftover_played = Some(digest);
+                    self.not_back = true;
+                    return said(Some(format!("{} {}", msg!("auto-play-final-left", command = "sonostune recover"), msg!("auto-play-volume-stays"))));
+                }
+                self.played = Some(digest);
+                self.retry_at = Some(now + RETRY);
+                said((!std::mem::replace(&mut self.music_said, true)).then(|| msg!("auto-play-pause-failed", why = crate::i18n::sentence(&e.to_string()))))
+            }
+        }
+    }
+
+    /// Set the volume a rule starts its music at, never above the room's ceiling, noted like every other write. Returns the
+    /// volume the room has now, or None for a speaker that has no volume to set.
+    fn set_start_volume(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, level: i64) -> Result<(Option<i64>, Option<String>), String> {
+        if !st.supports(Setting::Volume) || st.value(Setting::Volume).is_none() {
+            return Ok((None, None));
+        }
+        let mut want: Sound = vec![(Setting::Volume, Value::Level(level))];
+        let own = ceiling::standing(store, &sp.player().uuid).map_err(|e| e.to_string())?;
+        ceiling::cap_sound(&mut want, crate::domain::ceiling::lowest(own, crate::domain::ceiling::lowest(rule.ceiling, self.rule_ceiling)));
+        let (setting, value) = want[0];
+        let used = if let Value::Level(n) = value { n } else { level };
+        if st.value(setting) == Some(value) {
+            return Ok((Some(used), None));
+        }
+        let snapshot = st.sound();
+        let _ = store.save_undo(&sp.player().uuid, &snapshot);
+        let warned = self.note_before_switch(sp, store, &snapshot, &want);
+        if sp.write(setting, value).is_err() {
+            self.sync_note(sp, store);
+            return Err(msg!("auto-couldnt-set", list = setting.name()));
+        }
+        let before = self.before.get_or_insert_with(|| Before { sound: snapshot, touched: Vec::new(), wrote: Vec::new() });
+        if !before.touched.contains(&setting) {
+            before.touched.push(setting);
+        }
+        let left = sp.read().ok().and_then(|after| after.value(setting)).unwrap_or(value);
+        before.wrote.retain(|(w, _)| *w != setting);
+        before.wrote.push((setting, left));
+        let warned = self.sync_note(sp, store).or(warned);
+        Ok((Some(used), warned))
+    }
+
+    /// Start the favourite a clock rule names, once, when its time begins. Says what happened, in every case. A room
+    /// that plays is left alone. The volume goes first, under the ceiling, and the note comes before the music.
+    fn start_music(&mut self, sp: &dyn Speaker, store: &dyn Store, rule: &Rule) -> Option<String> {
+        let start = rule.play.as_ref()?;
+        // read again: the profile of this rule (or a group) may have changed the volume since the loop looked
+        let Ok(st) = sp.read() else { return Some(unreachable()) };
+        let st = &st;
+        let (room, name) = (clean_text(&sp.player().room), start.favourite.as_str());
+        match sp.now_playing() {
+            Ok(np) if ruleplay::busy(&np) => return Some(msg!("auto-play-busy", room = room.as_str(), name = name)),
+            Ok(_) => {}
+            Err(_) => return Some(unreachable()),
+        }
+        let entry = match ruleplay::find(sp, name) {
+            Ok(Found::Station(entry)) => entry,
+            Ok(Found::Queue) => return Some(msg!("auto-play-queue", name = name)),
+            Ok(Found::Missing) => return Some(msg!("auto-play-missing", name = name, command = "sonostune favourites")),
+            Err(e) => return Some(msg!("auto-play-list-failed", why = crate::i18n::sentence(&e.to_string()))),
+        };
+        let (volume, mut warned) = match start.volume {
+            Some(level) => match self.set_start_volume(sp, store, st, rule, level) {
+                Ok(done) => done,
+                Err(e) => return Some(e),
+            },
+            None => (None, None),
+        };
+        // from here on the speaker's own name for it
+        let name = clean_text(&entry.title);
+        let name = name.as_str();
+        self.played = Some(music_digest(&entry.uri));
+        warned = self.sync_note(sp, store).or(warned);
+        if let Err(e) = sp.play_media(&Media { uri: entry.uri.clone(), meta: entry.meta.clone() }) {
+            self.played = None;
+            self.sync_note(sp, store);
+            return Some(msg!("auto-play-failed", name = name, room = room.as_str(), why = crate::i18n::sentence(&e.to_string())));
+        }
+        let said = match volume {
+            Some(v) => msg!("auto-play-started-volume", name = name, room = room.as_str(), volume = v, because = rule.because()),
+            None => msg!("auto-play-started", name = name, room = room.as_str(), because = rule.because()),
+        };
+        Some(match warned {
+            Some(w) => format!("{said} {w}"),
+            None => said,
+        })
     }
 
     /// Take apart what a rule grouped, when it is still ours. What can't be done is kept for another try, unless this is the way out.
@@ -692,6 +841,14 @@ impl Auto {
                 }
             }
         }
+        // music that could not be paused keeps playing: the volume stays where it is, and stays in the note for recover
+        let held: Sound = if self.hold_volume {
+            let held = left.iter().filter(|(s, _)| *s == Setting::Volume).copied().collect();
+            left.retain(|(s, _)| *s != Setting::Volume);
+            held
+        } else {
+            Vec::new()
+        };
         // one dropped packet shouldn't leave someone's speaker on the wrong sound
         let waits: &[u64] = if way == Way::Final { &[0, 300, 1000] } else { &[0] };
         for wait in waits {
@@ -701,6 +858,7 @@ impl Auto {
                 break;
             }
         }
+        left.extend(held);
         let keys: Vec<Setting> = left.iter().map(|(s, _)| *s).collect();
         if way == Way::Final && !left.is_empty() {
             self.leftover = Some((left.clone(), before.wrote.iter().filter(|(s, _)| keys.contains(s)).copied().collect()));
@@ -775,7 +933,7 @@ fn capital(s: &str) -> String {
 
 /// Does this rule change nothing on this speaker? It sets only the status light or the button lock, and the speaker has neither.
 pub fn changes_nothing(rule: &Rule, st: &State) -> bool {
-    rule.profile().is_none() && !rule.groups() && !rule.regroup && rule.switches().iter().all(|&(s, _)| !(st.supports(s) && st.value(s).is_some()))
+    rule.profile().is_none() && !rule.groups() && !rule.regroup && rule.play.is_none() && rule.switches().iter().all(|&(s, _)| !(st.supports(s) && st.value(s).is_some()))
 }
 
 /// "sub, height": the names of the settings.
@@ -1265,6 +1423,20 @@ pub fn add_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, 
 /// `switches` is the status light and the button lock to set while the rule is in charge;
 /// a rule that joins or leads a group has none.
 pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &str, what: Choice, regroup: bool, switches: Switches) -> R<String> {
+    add_rule_from_form_with_music(store, trigger, from, to, what, regroup, switches, Music::default())
+}
+
+/// The music a clock rule starts, as the window's form has it: the name of a favourite and a volume, both as typed.
+/// Both empty is no music. A volume without a favourite is a mistake that is told.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Music<'a> {
+    pub favourite: &'a str,
+    pub volume: &'a str,
+}
+
+/// The same, with the music a clock rule starts.
+#[allow(clippy::too_many_arguments)]
+pub fn add_rule_from_form_with_music(store: &dyn Store, trigger: Trigger, from: &str, to: &str, what: Choice, regroup: bool, switches: Switches, music: Music) -> R<String> {
     let switches = if matches!(what, Choice::Join(_) | Choice::Lead(_)) { Switches::default() } else { switches };
     let (from, to) = (from.trim(), to.trim());
     let window = match (from.is_empty(), to.is_empty()) {
@@ -1277,7 +1449,7 @@ pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &
     match what {
         Choice::Profile(p) if p.trim().is_empty() => return Err(msg!("auto-pick-profile").into()),
         Choice::Join(r) | Choice::Lead(r) if r.trim().is_empty() => return Err(msg!("auto-pick-room").into()),
-        Choice::Nothing if !regroup && switches == Switches::default() => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
+        Choice::Nothing if !regroup && switches == Switches::default() && music.favourite.trim().is_empty() => return Err(msg!("auto-keep-needs-regroup", checkbox = msg!("window-auto-regroup")).into()),
         Choice::Nothing => {}
         Choice::Profile(p) => words.push(p.trim()),
         Choice::Join(r) => words.extend(["+join", r.trim()]),
@@ -1289,6 +1461,12 @@ pub fn add_rule_from_form(store: &dyn Store, trigger: Trigger, from: &str, to: &
     }
     if let Some(l) = switches.lock {
         words.extend(["+lock", on(l)]);
+    }
+    if !music.favourite.trim().is_empty() {
+        words.extend(["+play", music.favourite.trim()]);
+    }
+    if !music.volume.trim().is_empty() {
+        words.extend(["+volume", music.volume.trim()]);
     }
     if regroup {
         words.push("+regroup");
@@ -2047,7 +2225,7 @@ mod tests {
     /// An auto note as a run that is still going would have written it.
     fn store_note_text() -> String {
         use crate::domain::note::{Job, Note};
-        Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![], group: None } }.to_text()
+        Note { room: FakeSpeaker::new().player().uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![], wrote: vec![], group: None, played: None } }.to_text()
     }
 
     #[test]
@@ -3236,7 +3414,7 @@ mod tests {
         let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
         sp.edit(|s| s.sub = 5);
         let uuid = sp.player().uuid.clone();
-        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None } }).unwrap();
+        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None, played: None } }).unwrap();
         ceiling::set(&*sp, &*store, Some(40), ceiling::Via::Window).unwrap();
         let (h, _tx, _said) = ceilings_only(&sp, &store);
         wait_until(|| sp.state().sub == 4);
@@ -3401,7 +3579,7 @@ mod tests {
             s.sub = 5;
             s.volume = 0;
         });
-        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None } }).unwrap();
+        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None, played: None } }).unwrap();
         store.save_note(&fade_note(&job_slot(&uuid))).unwrap();
         let Recovery::Done(Some(said)) = recover::recover_locked(&sp, &store) else { panic!("both slots are dealt with") };
         assert_eq!((sp.state().volume, sp.state().sub), (30, 4));
@@ -3471,7 +3649,7 @@ mod tests {
             s.sub = 5;
         });
         sp.set_now(NowPlaying { state: Play::Playing, ..Default::default() });
-        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None } }).unwrap();
+        store.save_note(&Note { room: uuid.clone(), name: "Fake Room".into(), since: recover::unix_now(), job: Job::Auto { before: vec![(Setting::Sub, Value::Level(4))], wrote: vec![(Setting::Sub, Value::Level(5))], group: None, played: None } }).unwrap();
         // a live loop waits for the room, and the first job died on it
         let _waiting = store.lend_room(&uuid).unwrap().unwrap();
         store.save_note_for(true, &fade_note(&uuid)).unwrap();
