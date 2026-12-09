@@ -1325,7 +1325,7 @@ mod tests {
         let rooms: [&dyn Speaker; 2] = [&l, &k];
         let was = (l.state().sound(), k.state().sound());
         store
-            .save_note(&Note { room: "RINCON_K".into(), name: "Kitchen".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None } })
+            .save_note(&Note { room: "RINCON_K".into(), name: "Kitchen".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None, played: None } })
             .unwrap();
         let p = plan(&b, &rooms, &l, &store);
         assert!(!p.can_apply(), "{}", p.text());
@@ -1423,7 +1423,7 @@ mod tests {
         let (b, _) = made();
         let (l, k, store) = wrecked();
         store
-            .save_note(&Note { room: "RINCON_OTHER".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None } })
+            .save_note(&Note { room: "RINCON_OTHER".into(), name: "Den".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None, played: None } })
             .unwrap();
         assert!(plan(&b, &[&l, &k], &l, &store).can_apply());
     }
@@ -1606,7 +1606,7 @@ mod tests {
         // the rule switched bass to 5 and treble to 4; before it they were -1 and 0. Someone then moved the treble to 2.
         l.edit(|s| (s.bass, s.treble) = (5, 2));
         store
-            .save_note(&Note { room: "RINCON_L".into(), name: "Living room".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(-1)), (Setting::Treble, Value::Level(0))], wrote: vec![(Setting::Bass, Value::Level(5)), (Setting::Treble, Value::Level(4))], group: None } })
+            .save_note(&Note { room: "RINCON_L".into(), name: "Living room".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(-1)), (Setting::Treble, Value::Level(0))], wrote: vec![(Setting::Bass, Value::Level(5)), (Setting::Treble, Value::Level(4))], group: None, played: None } })
             .unwrap();
         let taken = take(&[&l, &k], &l, &store, 1).unwrap();
         let room = &taken.backup.rooms[0];
@@ -1694,7 +1694,7 @@ mod tests {
         assert!(p.can_apply() && p.refused().is_none());
         // a rule takes the living room while the dialog is open
         store
-            .save_note(&Note { room: "RINCON_L".into(), name: "Living room".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None } })
+            .save_note(&Note { room: "RINCON_L".into(), name: "Living room".into(), since: 1, job: Job::Auto { before: vec![(Setting::Bass, Value::Level(1))], wrote: vec![(Setting::Bass, Value::Level(3))], group: None, played: None } })
             .unwrap();
         let report = apply_now(&p, &rooms, &l, &store);
         assert!(!report.is_ok() && report.text().contains("Automatic profiles have changed the sound of Living room"), "{}", report.text());

@@ -18,7 +18,7 @@ pub const RETRY_FOR: u64 = 4 * 60 * 60;
 /// A rule that only looks at the time of day.
 pub fn is_clock(rule: &Rule) -> bool {
     // a rule that groups rooms needs more than the phone does with the app closed (that comes later)
-    rule.trigger == Trigger::Any && rule.window.is_some() && (rule.profile().is_some() || !rule.switches().is_empty())
+    rule.trigger == Trigger::Any && rule.window.is_some() && (rule.profile().is_some() || !rule.switches().is_empty()) && rule.play.is_none()
 }
 
 /// The minutes of the day (after midnight) when a clock rule starts or ends, in order, each once.
@@ -222,6 +222,7 @@ mod tests {
         assert!(!is_clock(&rule("music 21:00-23:00 late")));
         assert!(is_clock(&rule("any 22:00-07:00 +light off")), "the light and the lock need no source either");
         assert!(!is_clock(&rule("any +lock on")), "but they need a time");
+        assert!(!is_clock(&rule("any 07:00-09:00 Late +play Radio")), "music is for the window or a computer, not the phone with the app closed");
     }
 
     #[test]

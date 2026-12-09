@@ -58,7 +58,7 @@ pub(super) enum HistoryCmd {
 pub(super) enum AutoCmd {
     /// Add a rule, for example: auto add tv 22:00-07:00 Late
     Add {
-        /// tv, atmos, surround, stereo (what the TV sends), music, line-in or any; an optional time window like 22:00-07:00; then a profile, +join ROOM, +lead ROOM, ROOM, and/or +light on|off (status light) and +lock on|off (button lock); a tv rule can end with +regroup
+        /// tv, atmos, surround, stereo (what the TV sends), music, line-in or any; an optional time window like 22:00-07:00; then a profile, +join ROOM, +lead ROOM, ROOM, and/or +light on|off (status light) and +lock on|off (button lock); +play "FAVOURITE" [+volume N] starts a favourite when a clock rule (any, with a time) begins; a tv rule can end with +regroup
         #[arg(required = true, num_args = 1.., value_name = "WHEN [HH:MM-HH:MM] PROFILE")]
         rule: Vec<String>,
     },

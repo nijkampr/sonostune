@@ -217,7 +217,9 @@ fn automatic_profiles_say_their_rules_in_the_language() {
             let says = crate::domain::auto::Rule::parse_line(line).unwrap().says();
             assert!(says.starts_with("xx: ") && says.matches("xx: ").count() >= 2, "{says}");
         }
-        for bad in ["any +join", "any +lead ,", "music late +regroup", "tv +join Den"] {
+        let says = crate::domain::auto::Rule::parse_line("any 07:00-09:00 +play Radio +volume 15").unwrap().says();
+        assert!(says.starts_with("xx: ") && says.matches("xx: ").count() >= 2, "{says}");
+        for bad in ["any +join", "any +lead ,", "music late +regroup", "tv +join Den", "tv 07:00-09:00 +play Radio", "any 07:00-09:00 +volume 5", "any 07:00-09:00 +play", "any 07:00-09:00 +join Den +play Radio"] {
             assert!(marked(&crate::domain::auto::Rule::parse_line(bad).unwrap_err()), "{bad}");
         }
         assert!(marked(&add_rule_from_form(&store, crate::domain::auto::Trigger::Any, "", "", Choice::Join(""), false, crate::app::auto::Switches::default()).unwrap_err().to_string()));
