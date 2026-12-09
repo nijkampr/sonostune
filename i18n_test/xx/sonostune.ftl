@@ -3263,14 +3263,24 @@ share-imported-unchecked = xx: Saved '{ $name }'. It sets { $sets }. The room co
 # { $room } is the room that was typed.
 share-imported-no-room = xx: Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Check the name with: sonostune rooms. Apply it with: sonostune profile { $name }
 share-imported-nothing = xx: Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
+qr-too-long = xx: That profile is too long to fit in a code. Send its text instead.
 
-window-share-title = xx: share a profile (copies its text)
+window-share-title = xx: share a profile (copies its text and shows a code)
 window-share-tip = xx: Copy this profile as a text you can send to someone
 # { $name } is the name of a profile.
 window-share-copied = xx: Copied '{ $name }'. Paste it into a message, or into sonostune on another computer or phone.
 window-share-paste-hint = xx: paste a shared profile
 window-share-name-hint = xx: name (if you want another)
 window-share-import = xx: import
+# { $name } is the name of a profile.
+cli-share-qr = xx: Scan this with the phone's camera. On a phone with the sonostune Android test build, it opens sonostune and asks before it saves '{ $name }'. Nothing changes on a speaker.
+# Said when the terminal has no colours, so the code is drawn light on dark.
+cli-share-qr-dark = xx: The code is drawn for a terminal with a dark background. If yours is light, it may not scan: use a dark one, or send the text.
+# { $name } is the name of a profile.
+window-share-code = xx: Scan this code with the phone's camera to save '{ $name }'. It needs the sonostune Android test build on the phone, which asks before it saves.
+window-share-code-small = xx: There is no room here to draw the code big enough for a phone to read. Make the window wider, or send the text.
+# What a screen reader says for the picture of the code.
+window-share-code-label = xx: code of the shared profile, for a phone to scan
 
 ## Pausing every room, and starting them again
 
@@ -3404,6 +3414,12 @@ announce-too-long = xx: The announcement in { $room } ran longer than { $seconds
 
 # { $room } is a room name.
 announce-internal = xx: Something went wrong inside sonostune while announcing in { $room }. We put the speaker back as well as we could. Check it in the Sonos app.
+
+# { $room } is a room name and { $level } the volume the announcement plays at.
+announce-capped = xx: { $room } has a volume limit, so the announcement played at { $level }.
+
+# { $room } is a room name and { $why } the reason from the computer.
+announce-ceiling-unread = xx: Couldn't read the volume limit of { $room } ({ $why }), so nothing was played. Check the settings folder, then try again.
 
 # { $room } is a room name.
 announce-volume-unread = xx: Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
@@ -3770,6 +3786,13 @@ incoming-play = xx: play here
 incoming-other-room = xx: choose another room
 # { $what } is the name of a file, or the website of a link.
 incoming-pick = xx: You shared { $what }. Pick the room to play it in.
+incoming-profile-title = xx: Save this profile?
+# { $name } is the name of a profile. { $room } is the name of a room.
+incoming-profile-question = xx: Save the profile { $name }? It is only saved. Nothing changes on { $room }.
+incoming-profile-save = xx: save it
+# { $name } is the name of a profile.
+incoming-profile-pick = xx: You scanned the profile { $name }. Open a room to save it. Nothing changes on the speaker.
+incoming-profile-name = xx: a shared profile
 
 ## Fading the volume (src/domain/fade.rs, src/app/fade.rs)
 
@@ -4302,6 +4325,33 @@ soft-log-no-clock = xx: The speaker did not say what time it is, so sonostune ca
 sleep-fade-computer-slept = xx: This computer went to sleep while sonostune waited, so the fade did not start on time and there is no fade. The volume on { $room } was not changed. The sleep timer on the speaker is not affected by this.
 # { $room } is a room name. Said when an alarm started over music that was already playing.
 soft-log-interrupted = xx: An alarm started in { $room } while music was playing at the alarm's own volume, so sonostune could not tell that it rang and left the volume alone.
+
+# --- say something or play a sound in the rooms
+
+window-section-announce = xx: say something
+window-announce-hint = xx: Type what the speaker should say, or play a sound file. The music comes back afterwards.
+window-announce-text-hint = xx: What should it say?
+window-announce-say = xx: say it
+window-announce-sound = xx: play a sound
+window-announce-sound-tip = xx: Pick a sound file from this computer, like a doorbell.
+window-announce-here = xx: this room
+window-announce-everywhere = xx: every room
+window-announce-own-volume = xx: own volume
+window-announce-volume-tip = xx: Play the announcement at its own volume. A room with a volume limit stays under it.
+window-announce-room-volume = xx: plays at the room's volume
+window-announce-stop = xx: stop
+window-announce-working = xx: Playing. The music comes back when it is done.
+window-announce-stopping = xx: Stopping and putting the music back.
+window-announce-stopped = xx: Stopped.
+window-announce-declined = xx: Nothing was changed.
+window-announce-crashed = xx: Something went wrong inside sonostune while announcing. Check the volume and the music in the Sonos app.
+
+# Said under the greyed out "say it" buttons, when a restore is open or running.
+window-announce-wait-restore = xx: Waiting for the restore to finish.
+# Said under the greyed out "say it" buttons, when a profile is held for a while.
+window-announce-wait-held = xx: A profile is held for a while and changes the sound. Try again when that ends.
+# Said under the greyed out "say it" buttons, when a fade changes the volume.
+window-announce-wait-fade = xx: A fade is changing the volume. Try again when the fade ends.
 
 # A clock rule that starts a favourite (#207).
 # { $word } is +play, keep it exactly as it is.

@@ -127,8 +127,12 @@ impl RunningFade {
 }
 
 impl Strip {
-    /// Stop a fade that runs and wait until the volume is back. The window's exit path calls this (see `Session::shut_down`):
-    /// the window may end the process without dropping the strip.
+    /// Is a fade changing the volume now?
+    pub fn fading(&self) -> bool {
+        self.fade.is_some()
+    }
+
+    /// Stop a fade that runs and wait until the volume is back (see above).
     pub fn end_fade(&mut self) {
         if let Some(f) = self.fade.take() {
             f.end();

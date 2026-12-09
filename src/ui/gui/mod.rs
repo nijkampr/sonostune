@@ -6,6 +6,7 @@
 //! to check and lets you type the speaker's address.
 
 mod alarms;
+mod announce;
 mod check;
 mod favourites;
 mod history;

@@ -41,6 +41,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 i18n-embed = { version = "0.16.0", default-features = false, features = ["fluent-system", "rust-embed"] }
 i18n-embed-fl = "0.10.1"
 rust-embed = { version = "8.14.0", features = ["debug-embed"] }
+# the picture of a shared profile for a phone to scan (#213); no features: it only needs the modules, which are drawn here
+qrcode = { version = "0.15.0", default-features = false }
 
 # the computer's time zone and the console's colour support, read in the program itself; on unix, libc also picks the network connection a speaker search leaves by
 [target.'cfg(unix)'.dependencies]
