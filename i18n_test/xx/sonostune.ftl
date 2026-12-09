@@ -984,6 +984,9 @@ auto-group-itself = xx: a rule can't group { $room } with itself.
 # { $wanted } is the name that was typed.
 auto-group-several = xx: two rooms are called '{ $wanted }'. Write the address or the id of the one you mean.
 auto-group-leads = xx: { $room } leads a group of its own, and moving it would take those rooms along. Take it out of its group first.
+# { $room } and { $other } are room names.
+auto-group-taken = xx: { $room } is in a group that the rule of { $other } made, and it is still there. Two rules can't move the same room at once.
+auto-group-busy = xx: Another rule was moving rooms at the same moment. This rule tries again in a moment.
 auto-group-failed = xx: { $room } could not be grouped: the speaker didn't take it. Check that the rooms are on and on the same Wi-Fi.
 # { $because } is why the rule is in charge, made by the rule-because messages.
 auto-grouped = xx: Grouped by itself: { $room } now plays together with { $rooms } ({ $because }). It is put back when the rule ends.
@@ -4451,6 +4454,8 @@ alarm-with-not-kept = xx: The alarm was not made, because sonostune couldn't kee
 alarm-with-not-kept-alarm-stays = xx: Sonostune couldn't keep the grouping ({ $why }), and the alarm it made could not be taken away again. It rings in its own room only. To see it, run: { $command }
 # { $command } is a command, shown as it is.
 alarm-with-runs = xx: The rooms only join while sonostune runs the rules, so keep { $command } running on a computer that stays on. If it isn't running, the alarm only rings in the rooms that happen to be grouped with it then.
+# { $room } is the room of the alarm.
+alarm-with-service = xx: If you use the background service instead, it runs the rules only for the room you picked last, so the other rooms join only while { $room } is that room.
 # { $command } is a command, shown as it is.
 alarm-with-hidden = xx: Another rule covers the same time, and the first rule that fits wins, so the rooms may not join. See the order with: { $command }
 # { $command } is a command, shown as it is.
@@ -4738,6 +4743,8 @@ service-keeps-room-window = xx: The background service looks after { $room }, so
 
 # Said after service-remove-killed when every room was fine.
 service-remove-killed-clean = xx: Nothing needed putting back.
+# Said after the service ended by itself when a note was still left in a room. The lines of what was put back follow.
+service-remove-left = xx: It stopped, but it had not put everything back by itself. Here is what was done now:
 
 service-bad-path = xx: The place where sonostune is kept has a line break or another control character in its name, so it can't be set up to start at sign-in. Move sonostune to a folder with a plain name, then try again.
 

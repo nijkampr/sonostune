@@ -8,9 +8,9 @@
 
 use super::regroup::{self, Layout};
 use super::retry::retry;
-use super::ports::Speaker;
+use super::ports::{job_slot, Speaker, Store};
 use crate::domain::auto::{Action, Rule};
-use crate::domain::note::{layout_intact, plan_group, GroupJob, GroupPlan, Moved};
+use crate::domain::note::{layout_intact, plan_group, GroupJob, GroupPlan, Job, Moved};
 use crate::domain::now::clean_text;
 use crate::domain::player::{find_room, Found};
 use crate::domain::{Player, Setting, State, Value};
@@ -126,6 +126,28 @@ pub fn prepare(sp: &dyn Speaker, rule: &Rule) -> Result<Option<Plan>, String> {
         }
         Action::Profile(_) | Action::Nothing => Ok(None),
     }
+}
+
+/// A group rule (a lead, or a join that moves this room) leaves a room alone that another room's rule has moved already (its
+/// note says so): two rules would each record the other's grouping as the one to go back to. Err: a sentence that says so; nothing was changed. The caller
+/// holds the grouping lock, so no other rule is between its look and its note at this moment.
+pub fn taken(store: &dyn Store, sp: &dyn Speaker, rule: &Rule, plan: &Plan) -> Result<(), String> {
+    let me = &sp.player().uuid;
+    // the rooms this rule would move: the ones a lead brings in, or this room itself when it joins another group
+    let mut moving: Vec<(String, String)> = plan.job.moved.iter().map(|m| (m.room.uuid.clone(), m.room.room.clone())).collect();
+    if plan.job.joined {
+        moving.push((me.clone(), sp.player().room.clone()));
+    }
+    for other in store.remembered_house().iter().filter(|p| p.uuid != *me) {
+        for slot in [other.uuid.clone(), job_slot(&other.uuid)] {
+            let Ok(Some(note)) = store.load_note(&slot) else { continue };
+            let Job::Auto { group: Some(g), .. } = &note.job else { continue };
+            if let Some((_, name)) = moving.iter().find(|(uuid, _)| g.moved.iter().any(|x| x.room.uuid == *uuid)) {
+                return Err(cant(rule, msg!("auto-group-taken", room = clean_text(name), other = clean_text(&other.room))));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Do it. Ok: what was changed (nothing, when every room refused). Err: nothing changed.
@@ -316,7 +338,7 @@ mod tests {
     use crate::app::ports::Store;
     use crate::app::recover::{self, Recovery};
     use crate::domain::auto::{AutoFile, Rule};
-    use crate::domain::note::Job;
+    use crate::domain::note::{GroupJob, Job, Moved, Note};
     use crate::domain::{AudioFormat, Player};
 
     const KITCHEN: &str = "RINCON_K";
@@ -591,6 +613,67 @@ mod tests {
         auto.tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(0)).unwrap();
         auto.finish(&sp, &store).unwrap();
         assert_eq!(sp.changes(), [format!("{KITCHEN} joins {ME}"), format!("{KITCHEN} joins {OFFICE}")]);
+    }
+
+    #[test]
+    fn a_lead_rule_leaves_a_room_alone_that_the_rule_of_another_room_moved_already() {
+        let (sp, store) = trio();
+        store.remember_house(&[sp.player().clone(), room("Kitchen", KITCHEN), room("Office", OFFICE)]);
+        // Office leads Kitchen by a rule of its own: its note says so
+        let moved = Moved { room: room("Kitchen", KITCHEN), back: None };
+        let group = GroupJob { was: None, joined: false, moved: vec![moved], ours: vec!["Kitchen".into()] };
+        store.save_note(&Note { room: OFFICE.into(), name: "Office".into(), since: recover::unix_now(), job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group), played: None } }).unwrap();
+        let e = Auto::default().tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(0)).unwrap_err().to_string();
+        assert!(e.contains("Kitchen is in a group that the rule of Office made") && e.contains("Change or remove that rule"), "{e}");
+        assert!(sp.changes().is_empty(), "nothing was moved");
+        assert_eq!(store.note_count(), 1, "and no second note was written");
+        // a room the other rule did not move is still fine
+        let said = Auto::default().tick(&sp, &store, &rules(&["any +lead Office"]), NOON, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Grouped by itself"), "{said}");
+    }
+
+    #[test]
+    fn a_lead_rule_takes_the_grouping_lock_for_its_look_and_gives_it_back() {
+        let (sp, store) = trio();
+        let r = rules(&["any +lead Kitchen"]);
+        // another rule is in the middle of moving rooms: this one does not move anything, says so once, and is not held
+        let busy = store.lock_raw("grouping").unwrap().got().unwrap();
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, NOON, at(0)).unwrap().unwrap();
+        assert!(said.contains("Another rule was moving rooms at the same moment") && said.contains("tries again"), "{said}");
+        assert!(sp.changes().is_empty());
+        assert_eq!(auto.tick(&sp, &store, &r, NOON, at(1)).unwrap(), None, "said once");
+        // the other rule is done: a later look groups
+        drop(busy);
+        let said = auto.tick(&sp, &store, &r, NOON, at(2)).unwrap().unwrap();
+        assert!(said.starts_with("Grouped by itself"), "{said}");
+        assert_eq!(sp.changes(), [format!("{KITCHEN} joins {ME}")]);
+        assert!(store.lock_raw("grouping").unwrap().got().is_some(), "the lock went at the end of the look");
+        auto.finish(&sp, &store);
+    }
+
+    #[test]
+    fn a_busy_lock_is_said_again_when_the_rule_is_another_one() {
+        let (sp, store) = trio();
+        let _busy = store.lock_raw("grouping").unwrap().got().unwrap();
+        let mut auto = Auto::default();
+        assert!(auto.tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(0)).unwrap().is_some());
+        assert_eq!(auto.tick(&sp, &store, &rules(&["any +lead Kitchen"]), NOON, at(1)).unwrap(), None);
+        assert!(auto.tick(&sp, &store, &rules(&["any +lead Office"]), NOON, at(2)).unwrap().is_some(), "another rule is told again");
+    }
+
+    #[test]
+    fn a_join_rule_is_refused_when_a_lead_rule_of_another_room_moved_this_room_already() {
+        let (sp, store) = trio();
+        kitchen_group(&sp);
+        store.remember_house(&[sp.player().clone(), room("Kitchen", KITCHEN), room("Office", OFFICE)]);
+        // Office leads this room by a rule of its own: its note says so
+        let moved = Moved { room: sp.player().clone(), back: None };
+        let group = GroupJob { was: None, joined: false, moved: vec![moved], ours: vec![] };
+        store.save_note(&Note { room: OFFICE.into(), name: "Office".into(), since: recover::unix_now(), job: Job::Auto { before: Vec::new(), wrote: Vec::new(), group: Some(group), played: None } }).unwrap();
+        let e = Auto::default().tick(&sp, &store, &rules(&["any +join Kitchen"]), NOON, at(0)).unwrap_err().to_string();
+        assert!(e.contains("is in a group that the rule of Office made"), "{e}");
+        assert!(sp.changes().is_empty());
     }
 
     #[test]

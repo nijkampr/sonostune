@@ -31,6 +31,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Fixed
 
+- **The background service waits long enough for a job to give a room back.** When you stop it while a job has a room on loan, it now waits up to 50 seconds (it was 20), so the sound is put back before it ends. The login items allow a minute. `service remove` also puts back a note that is left when the service ended by itself, and says so.
+- **Two rules that lead the same room no longer mix up the way back.** The second rule is refused, with the name of the room whose rule moved it first. Rules that move rooms also take turns.
+- **A soft alarm that could not get the room tries once more.** If another program had the room when the alarm rang, the climb now tries again about 30 seconds later.
+- **The window and the service no longer climb the same soft alarm.** While the service runs, the window leaves the climb to it.
+- **The service uses less of the computer.** It reads its settings every 2 seconds instead of four times a second, asks the speaker of a room with soft alarms only every 30 seconds (every 5 seconds from 3 minutes before an alarm), looks at an idle room's history every 20 seconds, wakes its threads only when needed, and asks a speaker that is off less and less often.
+- **`alarm add --with` says the service runs rules for one room only.** The answer now says the other rooms join only while the alarm's room is the one you picked last.
+
 - **The window leaves the volume alone while an announcement plays.** The volume slider and its buttons, the phone's volume keys, undo, the fade menu, the sleep fade box and the profile buttons are locked, with a short line saying why, from the moment an announcement starts until the room is put back. This holds for every room. Before, a change made in between could fight the put-back, and the report said the volume didn't match.
 - **Typing on the phone works.** Tapping the address box opened the keyboard, but nothing you typed reached the box. The window now reads what the keyboard types, and the Enter key and backspace work too. Tested on the emulator's keyboard (Gboard), not yet on a real phone. Found by the emulator test.
 - **Back on the sound screen goes back to the room.** On the phone, Back used to leave the app from the sound screen. Now it goes to the room screen first, and from there it leaves the app.

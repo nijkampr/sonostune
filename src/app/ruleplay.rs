@@ -507,6 +507,91 @@ mod tests {
         assert!(said.contains("Grouped") && said.contains("already playing") && !said.contains("Nothing was changed"), "{said}");
     }
     #[test]
+    fn music_waits_for_a_group_that_waits_for_another_rule_and_starts_once_when_it_is_made() {
+        use crate::app::ports::Store;
+        let (sp, store) = rig();
+        sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);
+        sp.will_group_with(&["Kitchen"]);
+        let r = rules(&["any 07:00-09:00 +lead Kitchen +play \"Morning radio\""]);
+        let busy = store.lock_raw("grouping").unwrap().got().unwrap();
+        let mut auto = Auto::default();
+        // the minute the rule begins, and the next: another rule is moving rooms
+        let said = auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("tries again"), "{said}");
+        assert_eq!(auto.tick(&sp, &store, &r, SEVEN + 1, at(60)).unwrap(), None);
+        assert_ne!(sp.media().unwrap().uri, RADIO, "no music while no group");
+        assert!(sp.changes().is_empty() && pauses(&sp) == 0);
+        // the lock is free: the group is made, and the music starts, once
+        drop(busy);
+        let said = auto.tick(&sp, &store, &r, SEVEN + 2, at(120)).unwrap().unwrap();
+        assert!(said.contains("Grouped") && said.contains("Started Morning radio"), "{said}");
+        assert_eq!(sp.media().unwrap().uri, RADIO);
+        let plays = sp.actions().iter().filter(|a| *a == "play").count();
+        assert_eq!(auto.tick(&sp, &store, &r, SEVEN + 3, at(180)).unwrap(), None);
+        assert_eq!(sp.actions().iter().filter(|a| *a == "play").count(), plays, "started once");
+        assert_eq!(pauses(&sp), 0, "nothing is paused while the rule is on");
+        // and the end of the rule pauses it, as always
+        auto.tick(&sp, &store, &r, 9 * 60, at(200)).unwrap();
+        auto.tick(&sp, &store, &r, 9 * 60, at(200) + GRACE).unwrap();
+        assert_eq!(pauses(&sp), 1);
+    }
+
+    #[test]
+    fn a_start_that_waited_for_the_group_runs_within_five_minutes_of_the_rule_and_not_after() {
+        use crate::app::ports::Store;
+        for (late, music) in [(5u16, true), (6, false)] {
+            let (sp, store) = rig();
+            sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);
+            sp.will_group_with(&["Kitchen"]);
+            let r = rules(&["any 07:00-09:00 +lead Kitchen +play \"Morning radio\""]);
+            let busy = store.lock_raw("grouping").unwrap().got().unwrap();
+            let mut auto = Auto::default();
+            auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap();
+            auto.tick(&sp, &store, &r, SEVEN + late - 1, at(10)).unwrap();
+            drop(busy);
+            let said = auto.tick(&sp, &store, &r, SEVEN + late, at(20)).unwrap().unwrap();
+            assert!(said.contains("Grouped"), "{said}");
+            assert_eq!(sp.media().unwrap().uri == RADIO, music, "{late} minutes after the start: {said}");
+            assert_eq!(pauses(&sp), 0);
+        }
+    }
+
+    #[test]
+    fn a_switch_that_fails_after_a_busy_start_drops_the_deferred_music() {
+        use crate::app::ports::Store;
+        let (sp, store) = rig();
+        // there is no room called Nowhere: the group can't be made once the lock is free
+        let r = rules(&["any 07:00-09:00 +lead Nowhere +play \"Morning radio\""]);
+        let busy = store.lock_raw("grouping").unwrap().got().unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap();
+        drop(busy);
+        assert!(auto.tick(&sp, &store, &r, SEVEN + 1, at(10)).is_err());
+        assert_ne!(sp.media().unwrap().uri, RADIO, "no group, no music");
+        auto.tick(&sp, &store, &r, SEVEN + 2, at(20)).ok();
+        assert_ne!(sp.media().unwrap().uri, RADIO, "and it is not started later");
+        assert_eq!(pauses(&sp), 0);
+    }
+
+    #[test]
+    fn a_start_that_waited_for_the_group_is_forgotten_when_the_rule_is_over() {
+        use crate::app::ports::Store;
+        let (sp, store) = rig();
+        sp.set_layout_rooms(vec![sp.player().clone(), crate::domain::Player { address: "192.0.2.5".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }]);
+        sp.will_group_with(&["Kitchen"]);
+        let r = rules(&["any 07:00-09:00 +lead Kitchen +play \"Morning radio\""]);
+        let busy = store.lock_raw("grouping").unwrap().got().unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, SEVEN, at(0)).unwrap();
+        // the window passes while the lock is held, and the lock is free after it: no music outside the rule's time
+        auto.tick(&sp, &store, &r, 9 * 60 + 5, at(10_000)).unwrap();
+        drop(busy);
+        auto.tick(&sp, &store, &r, 9 * 60 + 6, at(10_100)).unwrap();
+        assert_ne!(sp.media().unwrap().uri, RADIO);
+        assert_eq!(pauses(&sp), 0);
+    }
+
+    #[test]
     fn a_panic_with_a_pause_that_fails_leaves_the_volume_down_and_recover_puts_it_back() {
         let (sp, store) = rig();
         store.save_auto(&AutoFile { on: true, rules: rules(&[LINE]), unread: vec![] }).unwrap();

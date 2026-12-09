@@ -8,6 +8,7 @@ Anything sonostune changes on the speaker to do its job goes back when it is don
 - **A fade,** an announcement and a profile for a while (`--for`) put the volume, the music and the sound back. See [Playing music](music.md) and [Rules, timers and alarms](rules-and-timers.md).
 - **Moving music** and **switching to a line-in** put the rooms back if they fail half way. See [Rooms, groups and sources](rooms.md).
 - **After a kill or a power cut,** a note on disk lets the next start put back what still looks like ours. It leaves what you changed yourself. `sonostune recover` does it by hand, and `sonostune recover --forget` throws the note away.
+- **The background service** puts every rule's sound back when it ends. On Windows a forced stop (the task is ended, or the computer is switched off) cannot run anything, so the sound stays as it was until the service starts again, or until `sonostune recover`. On a Mac and on Linux the system first asks the service to end and waits a minute.
 - **Undo** puts back the sound from before your last change, for each room.
 - **UPnP.** sonostune never changes the speaker's UPnP switch. See [Troubleshooting](troubleshooting.md).
 

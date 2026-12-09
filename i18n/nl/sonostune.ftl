@@ -983,6 +983,9 @@ auto-group-itself = een regel kan { $room } niet met zichzelf groeperen.
 # { $wanted } is the name that was typed.
 auto-group-several = twee kamers heten '{ $wanted }'. Schrijf het adres of het id van de kamer die je bedoelt.
 auto-group-leads = { $room } leidt een eigen groep en verplaatsen zou die kamers meenemen. Haal hem eerst uit zijn groep.
+# { $room } and { $other } are room names.
+auto-group-taken = { $room } zit in een groep die de regel van { $other } heeft gemaakt, en die is er nog. Twee regels kunnen niet tegelijk dezelfde kamer verplaatsen.
+auto-group-busy = Een andere regel was op hetzelfde moment kamers aan het verplaatsen. Deze regel probeert het zo opnieuw.
 auto-group-failed = { $room } kon niet worden gegroepeerd: de speaker nam het niet aan. Controleer of de kamers aanstaan en op hetzelfde wifi-netwerk zitten.
 # { $because } is why the rule is in charge, made by the rule-because messages.
 auto-grouped = Uit zichzelf gegroepeerd: { $room } speelt nu samen met { $rooms } ({ $because }). Het wordt teruggezet als de regel voorbij is.
@@ -4499,6 +4502,8 @@ alarm-with-not-kept = De wekker is niet gemaakt, omdat sonostune de groepering n
 alarm-with-not-kept-alarm-stays = Sonostune kon de groepering niet bewaren ({ $why }) en de wekker die het maakte kon niet meer worden weggehaald. Hij gaat alleen in zijn eigen kamer af. Om hem te zien, voer je uit: { $command }
 # { $command } is a command, shown as it is.
 alarm-with-runs = De kamers doen alleen mee zolang sonostune de regels uitvoert, dus laat { $command } draaien op een computer die aan blijft. Als het niet draait, gaat de wekker alleen af in de kamers die op dat moment toevallig met hem zijn gegroepeerd.
+# { $room } is the room of the alarm.
+alarm-with-service = Gebruik je in plaats daarvan de achtergronddienst, dan draait die de regels alleen voor de kamer die je het laatst koos. De andere kamers komen er dus alleen bij zolang { $room } die kamer is.
 # { $command } is a command, shown as it is.
 alarm-with-hidden = Een andere regel geldt voor hetzelfde tijdstip en de eerste regel die past wint, dus de kamers doen misschien niet mee. Bekijk de volgorde met: { $command }
 # { $command } is a command, shown as it is.
@@ -4836,6 +4841,8 @@ service-keeps-room-window = De achtergronddienst zorgt voor { $room }, dus de re
 
 # Said after service-remove-killed when every room was fine.
 service-remove-killed-clean = Er hoefde niets teruggezet te worden.
+# Said after the service ended by itself when a note was still left in a room. The lines of what was put back follow.
+service-remove-left = Hij is gestopt, maar had niet alles zelf teruggezet. Dit is nu gedaan:
 
 service-bad-path = De plek waar sonostune staat heeft een regeleinde of een ander besturingsteken in de naam, dus het kan niet worden ingesteld om bij het aanmelden te starten. Zet sonostune in een map met een gewone naam en probeer het opnieuw.
 
