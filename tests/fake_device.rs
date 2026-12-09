@@ -525,6 +525,8 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
     let get = |s: &HashMap<String, String>, k: &str| s.get(k).cloned().ok_or(402u16);
     let arg = |k: &str| inner(body, k).ok_or(402u16);
     Ok(match action {
+        // only a Port, an Amp or a Connect can have its volume fixed; the others say no
+        "GetOutputFixed" => format!("<CurrentFixed>{}</CurrentFixed>", s.get("OutputFixed").map_or("0", String::as_str)),
         "GetVolume" => format!("<CurrentVolume>{}</CurrentVolume>", get(s, "Volume")?),
         "GetMute" => format!("<CurrentMute>{}</CurrentMute>", get(s, "Mute")?),
         "GetBass" => format!("<CurrentBass>{}</CurrentBass>", get(s, "Bass")?),
@@ -717,6 +719,8 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         }
         "GetGroupVolume" | "SnapshotGroupVolume" | "SetGroupVolume" | "SetRelativeGroupVolume" => group_volume(action, body, s)?,
         "Stop" => put(s, "TransportState", "STOPPED".into()),
+        // a fixed volume takes the command, says yes and stays where it is
+        "SetVolume" | "SetRelativeVolume" if s.get("OutputFixed").is_some_and(|v| v == "1") => String::new(),
         "SetVolume" => put(s, "Volume", arg("DesiredVolume")?),
         // like the speaker: up or down from where it is now, never past either end, and it says where it got to
         "SetRelativeVolume" => {
@@ -4609,6 +4613,11 @@ mod states {
         f.set("HTAudioIn", "22");
     }
 
+    /// A volume that is set to fixed (a Port, an Amp or a Connect can be): the speaker says so and ignores every volume command.
+    pub fn fixed_volume(f: &Fake) {
+        f.set("OutputFixed", "1");
+    }
+
     /// The TV is the source and sends Dolby Digital 5.1 (`HTAudioIn` 18): the TV input's address, no track.
     pub fn tv_on(f: &Fake) {
         f.set("MediaURI", "x-sonos-htastream:RINCON_FAKE01400:spdif");
@@ -4737,6 +4746,38 @@ fn picture_of(f: &Fake, now: &sonostune::domain::NowPlaying) -> Option<Vec<u8>> 
     use sonostune::adapters::art;
     let url = now.art.as_deref()?;
     art::fetch(url, art::literal_addr(&f.addr)?, art::TIMEOUT, art::MAX_BYTES).ok()
+}
+
+#[test]
+fn a_fixed_volume_is_read_hides_the_slider_and_refuses_fade_and_ceiling() {
+    use sonostune::app::ceiling::{self, Via};
+    use sonostune::app::fade::{self, Opts, Pace};
+    use sonostune::domain::fade::Way;
+    struct NoWait;
+    impl Pace for NoWait {
+        fn wait(&self, _: Duration) -> bool {
+            true
+        }
+    }
+    let f = Fake::start();
+    let sp = f.speaker();
+    // a speaker that does not say anything about it is not fixed, and keeps its slider
+    assert!(!sp.read().unwrap().caps.fixed_volume);
+    assert_eq!(sp.has_fixed_volume(), Some(false));
+    states::fixed_volume(&f);
+    assert!(sp.read().unwrap().caps.fixed_volume, "read with the other things the speaker can and can't do");
+    assert_eq!(sp.has_fixed_volume(), Some(true));
+    let st = store("fixed-volume");
+    let asked = Opts { way: Way::Out, length: Duration::from_secs(300), to: None, only_if_playing: false };
+    let e = fade::fade(&sp, &st.0, &asked, &NoWait, &mut |_| {}).unwrap_err().to_string();
+    assert!(e.contains("is fixed") && e.contains("Sonos app"), "{e}");
+    let e = ceiling::set(&sp, &st.0, Some(30), Via::Terminal).unwrap_err().to_string();
+    assert!(e.contains("is fixed") && e.contains("Sonos app"), "{e}");
+    assert_eq!(ceiling::standing(&st.0, &sp.player().uuid).unwrap(), None);
+    assert_eq!(f.get("Volume"), "12", "nothing was changed");
+    // and a command that goes through anyway changes nothing on a fixed volume
+    sp.write(sonostune::domain::Setting::Volume, sonostune::domain::Value::Level(40)).unwrap();
+    assert_eq!(f.get("Volume"), "12");
 }
 
 #[test]

@@ -197,7 +197,7 @@ mod tests {
     use super::*;
 
     fn caps(sub: bool, surrounds: bool, height: bool) -> Capabilities {
-        Capabilities { sub, surrounds, height, tv: true, line_in: true }
+        Capabilities { sub, surrounds, height, tv: true, line_in: true, fixed_volume: false }
     }
 
     #[test]

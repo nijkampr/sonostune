@@ -1519,7 +1519,7 @@ mod tests {
             r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"atmos_why":null,"transport":"playing","now_playing":"TV"}"#
         );
         sp.edit(|s| {
-            s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
+            s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true, fixed_volume: false };
             s.mute = true;
             s.light = None;
             s.lock = None;

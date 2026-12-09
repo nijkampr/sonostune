@@ -3351,6 +3351,15 @@ announce-internal = Something went wrong inside sonostune while announcing in { 
 # { $room } is a room name.
 announce-volume-unread = Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
 
+# { $room } is a room name.
+fade-volume-fixed = The volume of { $room } is fixed, so a fade can't change it. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name.
+ceiling-volume-fixed = The volume of { $room } is fixed, so a ceiling can't keep it down. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name. { $flag } is a command line flag: keep it exactly as it is.
+announce-volume-fixed = The volume of { $room } is fixed, so the announcement can't be played at the volume you asked for. Nothing was played. In the Sonos app, open the settings of { $room } and set its volume to variable, or leave out { $flag }, then try again.
+# Said in the window instead of the volume slider, when the volume of the room is fixed.
+window-volume-fixed = The volume of this room is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of this room.
+
 # { $why } is the reason from the computer.
 announce-note-stays = Everything is back, but the note about the announcement could not be removed ({ $why }). It is harmless: the next command clears it.
 

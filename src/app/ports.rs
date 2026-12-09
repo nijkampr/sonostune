@@ -42,6 +42,11 @@ pub trait Speaker: Send + Sync {
     fn has_line_in(&self) -> Option<bool> {
         self.read().ok().map(|s| s.caps.line_in)
     }
+    /// Is this speaker's volume set to fixed, so it ignores volume commands? Asked cheaply. None when it can't be told
+    /// right now: a volume change then goes on as it always did.
+    fn has_fixed_volume(&self) -> Option<bool> {
+        self.read().ok().map(|s| s.caps.fixed_volume)
+    }
     fn media(&self) -> R<Media>;
     fn set_media(&self, media: &Media) -> R<()>;
     /// Point the speaker at a URL and start it.
@@ -95,6 +100,10 @@ pub trait Speaker: Send + Sync {
     /// The volume of one room (any speaker answers for it), asked fresh.
     fn room_volume(&self, _room: &Player) -> R<i64> {
         Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// Is the volume of one room (any speaker answers for it) set to fixed? None when it can't be told.
+    fn room_has_fixed_volume(&self, _room: &Player) -> Option<bool> {
+        None
     }
     /// Set the volume of one room (any speaker answers for it), on that room alone.
     fn set_room_volume(&self, _room: &Player, _volume: i64) -> R<()> {

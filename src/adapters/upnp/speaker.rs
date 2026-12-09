@@ -109,6 +109,14 @@ impl UpnpSpeaker {
         }
         *known
     }
+    /// Is the volume set to fixed? Read with the one cheap RenderingControl question for it (nothing is changed). A speaker
+    /// that has no such question, or can't answer right now, counts as not fixed: hiding the slider of a speaker that has one
+    /// is worse than showing one that does nothing.
+    fn fixed_volume_answer(&self) -> Option<bool> {
+        let b = self.call(RENDER, "GetOutputFixed", "<InstanceID>0</InstanceID>").ok()?;
+        let v = tag(&b, "CurrentFixed")?;
+        Some(matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+    }
     fn known_line_in(&self) -> bool {
         self.line_in_answer().unwrap_or(true)
     }
@@ -384,6 +392,10 @@ impl Speaker for UpnpSpeaker {
         self.line_in_answer()
     }
 
+    fn has_fixed_volume(&self) -> Option<bool> {
+        self.fixed_volume_answer()
+    }
+
     fn read(&self) -> R<State> {
         let master = "<InstanceID>0</InstanceID><Channel>Master</Channel>";
         let zero = "<InstanceID>0</InstanceID>";
@@ -413,6 +425,7 @@ impl Speaker for UpnpSpeaker {
             height: height.is_some(),
             tv: night.is_some(),
             line_in: self.known_line_in(),
+            fixed_volume: self.fixed_volume_answer() == Some(true),
         };
         // the home theatre extras are asked only of a speaker that has what they belong to, and believed only inside their range
         if st.caps.surrounds {
@@ -670,6 +683,10 @@ impl Speaker for UpnpSpeaker {
 
     fn room_volume(&self, room: &Player) -> R<i64> {
         UpnpSpeaker::new(room.clone()).int(RENDER, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>", "CurrentVolume")
+    }
+
+    fn room_has_fixed_volume(&self, room: &Player) -> Option<bool> {
+        UpnpSpeaker::new(room.clone()).fixed_volume_answer()
     }
 
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {

@@ -13,13 +13,15 @@ pub struct Capabilities {
     pub height: bool,
     pub tv: bool,
     pub line_in: bool,
+    /// The volume is set to fixed (a Port, an Amp or a Connect can be): it ignores volume commands.
+    pub fixed_volume: bool,
 }
 
 impl Default for Capabilities {
     /// Until we know better, assume everything is there: hiding a control
     /// someone has is worse than showing one they don't.
     fn default() -> Self {
-        Capabilities { sub: true, surrounds: true, height: true, tv: true, line_in: true }
+        Capabilities { sub: true, surrounds: true, height: true, tv: true, line_in: true, fixed_volume: false }
     }
 }
 
@@ -166,7 +168,7 @@ mod tests {
 
     fn bar_without_extras() -> State {
         State {
-            caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true },
+            caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true, fixed_volume: false },
             trueplay: Trueplay::NotTuned,
             light: Some(false),
             ..Default::default()

@@ -2068,6 +2068,11 @@ impl Session {
             return self.group_volume(ui, &rooms);
         }
         section(ui, &msg!("window-section-volume"), None);
+        // a fixed volume ignores the slider, the steps and a ceiling: none of them is shown, and one line says why
+        if self.mirror.caps.fixed_volume {
+            ui.add(egui::Label::new(RichText::new(msg!("window-volume-fixed")).color(MUTED)).wrap());
+            return;
+        }
         let full = ui.available_width();
         let beside = (full >= BUTTONS_BESIDE).then(|| step_button_size(ui));
         ui.horizontal(|ui| {

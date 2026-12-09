@@ -220,6 +220,13 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     let before = Before { media, track, position, playing: matches!(now.state, Play::Playing | Play::Busy), members };
     let mut raised: Vec<Raised> = Vec::new();
     if let Some(v) = o.volume {
+        // a fixed volume ignores the change, so the announcement could not be held to the level asked: nothing has changed yet
+        for p in &heard {
+            if sp.room_has_fixed_volume(p) == Some(true) {
+                r.failed.push(msg!("announce-volume-fixed", room = clean_text(&p.room), flag = "--volume"));
+                return r;
+            }
+        }
         for p in &heard {
             match sp.room_volume(p) {
                 Ok(was) if was != v => raised.push(Raised { room: p.clone(), was, set: v }),
@@ -980,6 +987,31 @@ mod tests {
         sp.set_room_volume(&kitchen, 15).unwrap();
         sp.set_room_volume(&den, 40).unwrap();
         (sp, kitchen, den)
+    }
+
+    #[test]
+    fn a_fixed_volume_refuses_a_volume_up_front_and_nothing_is_changed() {
+        let (store, stop) = (MemStore::default(), AtomicBool::new(false));
+        // this room
+        let sp = music();
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let song = song("fixed.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(50), &stop));
+        assert!(r.failed[0].contains("volume of Fake Room is fixed") && r.failed[0].contains("--volume") && r.failed[0].contains("Sonos app"), "{}", r.failed[0]);
+        assert!(r.heard.is_empty() && sp.actions().is_empty() && sp.writes().is_empty() && store.note_count() == 0);
+        // without a volume asked for it plays, as a fixed room has always done
+        let sp = music();
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(None, &stop));
+        assert!(!r.any_failed(), "{}", r.text());
+        // another room of the group
+        let (sp, _kitchen, den) = house();
+        sp.fix_volume_of(&den.uuid);
+        let before = sp.state().volume;
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(55), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("volume of Den is fixed"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.state().volume == before && store.note_count() == 0);
     }
 
     #[test]
