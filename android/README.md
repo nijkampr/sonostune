@@ -27,8 +27,13 @@ Choices made for this spike:
 - **Screen reader bridge.** `accesskit_winit` with the Android adapter is in the
   `android` crate, so TalkBack gets the window's controls. It is the same version
   the window library uses, so there is one copy.
-- **Back is the system's for now.** The manifest turns the new Back callback off
-  (`enableOnBackInvokedCallback="false"`). See "The core without the window" below for why that has to change.
+- **Back.** The manifest still turns the new Back callback off (`enableOnBackInvokedCallback="false"`). `MainActivity` takes
+  Back both ways, `onBackPressed` (when the opt-out is honoured) and the system's callback (Android 13 and newer, in case it is
+  not), and asks the Rust side first: on the sound screen Back goes to the room screen, anywhere else the app leaves as it
+  would for any app (`Bridge.backPressed`, `ui/gui/back.rs`). See "The core without the window" below for the rest of why the callback has to change.
+- **Keyboard and screen edges.** winit shows the keyboard but never reads what it types, so `ui/gui/ime.rs` reads the activity's
+  text buffer while a box wants typing (the keyboard runs in its plain mode, which sends keys). Since Android 15 an app is drawn
+  under the status bar, the gesture bar and the keyboard, so `MainActivity.keepClearOfTheBars` gives the window those spaces as padding.
 - Android 8 or newer (API 26), built for Android 17 (API 37, Android Gradle plugin 9.5, Gradle 9.6). Phones
   (arm64-v8a) and the emulator (x86_64).
 - The window draws with OpenGL ES (glow), not Vulkan. The desktop app keeps wgpu.
@@ -241,9 +246,9 @@ You need the debug APK (see "Get the APK" below) and `adb`.
 Each line is pass or fail. Write the result on [#33](https://github.com/nijkampr/sonostune/issues/33).
 
 1. The window opens, searches for a moment, then shows "no speaker yet" with a message under it (the same text as in "What works").
-2. Tapping the address box opens the keyboard. Digits, dots and backspace work.
-3. Nothing is drawn under the status bar, the notch or the gesture bar, upright and sideways.
-4. Back goes one screen back. With only one screen open, Back leaves the app.
+2. Tapping the address box opens the keyboard. Digits, dots and backspace work. (The emulator test checks this, #205. On a phone: also try a letter and Enter.)
+3. Nothing is drawn under the status bar, the notch or the gesture bar, upright and sideways. (The emulator test checks the bars; the notch is for a phone.)
+4. Back goes one screen back. With only one screen open, Back leaves the app. (The emulator test checks this, #205.)
 5. Screen off for a minute, then on: the window draws and still reacts.
 6. The phone's largest font size (Settings > Display > Font size and style, the exact name differs per phone): the text grows and nothing is cut off.
 7. Ten minutes open and untouched: then check the app's battery use (Settings > Battery > Battery usage). It should be close to nothing, because the app does not keep redrawing.
@@ -254,7 +259,9 @@ Each line is pass or fail. Write the result on [#33](https://github.com/nijkampr
 
 The emulator cannot see the fake speaker by search: its network sits behind a NAT, and multicast does not reach the computer it runs on. So the test keeps the address path. What it does check about searching is that the window's own search, which starts at launch, took the multicast lock and let it go (the app's log lines), which is the only run of the Java and JNI side on a real build.
 
-The android-e2e workflow runs after each push to main, and by hand from the Actions tab (it is not a required check and does not run on pull requests). It builds the debug APK for x86_64, starts the fake speaker from `tests/fake_device.rs` on the runner (the ignored test `serve_for_the_emulator`), boots an emulator and starts the app with the address `10.0.2.2:1400`, which is how the emulator reaches the runner. It then sends the service's Pause action and checks that the fake speaker went from playing to paused. The steps are in `scripts/android-e2e.sh`. When it fails, the run keeps the fake speaker's log and logcat as the `android-e2e-logs` download. Volume is not tested because the bridge has no volume yet; that waits for the full bridge.
+The android-e2e workflow runs after each push to main, and by hand from the Actions tab (it is not a required check and does not run on pull requests). It builds the debug APK for x86_64, starts the fake speaker from `tests/fake_device.rs` on the runner (the ignored test `serve_for_the_emulator`), boots an emulator and starts the app with the address `10.0.2.2:1400`, which is how the emulator reaches the runner. It then sends the service's Pause action and checks that the fake speaker went from playing to paused. The steps are in `scripts/android-e2e.sh`. When it fails, the run keeps the fake speaker's log and logcat as the `android-e2e-logs` download.
+
+Lines 2, 3 and 4 of the phone checklist (keyboard, screen edges, Back) are in the emulator test too (step 6b, [#205](https://github.com/nijkampr/sonostune/issues/205)). It taps the address box, checks the keyboard shows, types an address with a mistake and a backspace, and connects to the fake with it. Then it takes the window's controls from the screen reader tree (`scripts/android-ui.py`) and fails if any of them lies under the status bar or the navigation bar, upright and sideways. Last it opens the sound screen, presses Back (the room screen must come back and the app stay), and presses Back again (the app must leave). The screenshots are in the run's logs. To try a newer Android: `gh workflow run android-e2e.yml --ref <branch> -f api_level=36` (the stable SDK has no 37 yet). Not checked here: a camera hole on the side (the emulator draws none), and the keyboard of a phone other than the emulator's Gboard. Volume is not tested because the bridge has no volume yet; that waits for the full bridge.
 
 ## Get the APK
 

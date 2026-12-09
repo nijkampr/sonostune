@@ -119,6 +119,13 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_volumeKey<'a>(mut env: EnvUno
     env.with_env(|_env| -> jni::errors::Result<_> { Ok(sonostune::ui::gui::volume_key(direction)) }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// MainActivity gives each press of Back here (#205). True when the window went one screen back (sound to room), and Java
+/// then keeps the activity open; false when there is nothing to go back to, and Java lets Back leave the app.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_backPressed<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>) -> jni::sys::jboolean {
+    env.with_env(|_env| -> jni::errors::Result<_> { Ok(sonostune::ui::gui::back_key()) }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
 // The two calls the foreground service makes (nl.itsrene.tune.Bridge). Each takes the speaker's address
 // and gives back one line of JSON. They do network work: call them off the main thread.
 

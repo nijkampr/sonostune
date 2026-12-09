@@ -3,6 +3,7 @@ name: android-e2e
 # One end-to-end test of the Android app: the debug APK runs on an emulator, talks to a fake speaker on the
 # runner, and the test checks the fake got a Pause. It is a separate workflow from android-spike (that one
 # only builds the APK, by hand). Not in ci-ok and not on pull requests: an emulator is slow and can hiccup.
+# It also types an address, checks the screen edges and presses Back (#205). To see the same on a newer Android: -f api_level=37.
 # It also fires the clock rule alarm by hand (#88) and checks the fake is switched and put back.
 # Make it required once it has been steady for a while (noted on #89). Run it on a branch by hand:
 # gh workflow run android-e2e.yml --ref <branch>
@@ -15,6 +16,10 @@ on:
         description: "Debug: skip the flicks and use only the task removal (E2E_SKIP_FLICKS=1)"
         type: boolean
         default: false
+      api_level:
+        description: "Android version of the emulator (34 by default; try 36 or 37 for how the app behaves on the newest)"
+        type: string
+        default: "34"
 
 permissions:
   contents: read
@@ -134,7 +139,7 @@ jobs:
           E2E_SKIP_FLICKS: ${{ inputs.skip_flicks && '1' || '' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ inputs.api_level || 34 }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
