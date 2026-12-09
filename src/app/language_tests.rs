@@ -1020,6 +1020,14 @@ fn what_another_app_shared_says_everything_in_the_language() {
         let mut inbox = Inbox::default();
         inbox.receive("text", "nothing", "", "");
         assert!(marked(&inbox.take_notice().unwrap()));
+        // a code scanned on a phone: a profile that can't be read, and one that came without a name
+        inbox.receive("text", "sonostune://import?p=sonostune1:garbage.00000000", "", "");
+        assert!(marked(&inbox.take_notice().unwrap()));
+        let nameless = crate::domain::share::encode("*", &vec![(crate::domain::Setting::Sub, crate::domain::Value::Level(4))]);
+        let Ok(crate::app::incoming::Thing::Profile { name, .. }) = accept("text", &crate::app::share::link(&nameless), "", "") else { panic!("a profile") };
+        assert!(marked(&name), "{name}");
+        // a profile too long for a code
+        assert!(marked(&crate::domain::qr::Code::of(&"x".repeat(3000)).unwrap_err()));
         // a page that only shows itself as one when the server is asked
         let sp = FakeSpeaker::new();
         let web = FakeWeb::default().probing("https://s.example/listen", Probe { content_type: Some("text/html".into()), station: None });

@@ -174,7 +174,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Profile(ProfileCmd::Profile { name, .. }) => json::ok(&control::apply_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profile(ProfileCmd::Save { name }) => json::ok(&control::save_profile(&speaker(room)?, &store, &name)?),
         Cmd::Profile(ProfileCmd::Profiles) => json::profiles(&control::profiles(&store)),
-        Cmd::Profile(ProfileCmd::Export { name }) => json::ok(&share::export(&store, &name)?),
+        Cmd::Profile(ProfileCmd::Export { name, .. }) => json::ok(&share::export(&store, &name)?),
         Cmd::Profile(ProfileCmd::Import { text, name }) => json::ok(&share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Profile(ProfileCmd::Undo) => json::ok(&control::undo(&speaker(room)?, &store)?),
         // asks its questions on stderr and reads the answers from stdin, so the one line on stdout is the result

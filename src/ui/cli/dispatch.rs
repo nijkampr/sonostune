@@ -112,7 +112,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             println!("\n  {}", msg!("cli-profiles-hint", apply = "sonostune profile <name>", save = "sonostune save <name>"));
         }
-        Cmd::Profile(ProfileCmd::Export { name }) => println!("{}", share::export(&store, &name)?),
+        Cmd::Profile(ProfileCmd::Export { name, qr: false }) => println!("{}", share::export(&store, &name)?),
+        Cmd::Profile(ProfileCmd::Export { name, qr: true }) => print!("{}", export_qr_text(&share::export_code(&store, &name)?, &name, &paint)),
         Cmd::Profile(ProfileCmd::Import { text, name }) => println!("{}", share::import_with(&store, &text, name.as_deref(), || import_room(room))?),
         Cmd::Profile(ProfileCmd::Undo) => println!("{}", control::undo(&speaker(room)?, &store)?),
         Cmd::Profile(ProfileCmd::Blind { setting, values, rounds, keep }) => {
@@ -325,4 +326,16 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::More(MoreCmd::Window) => unreachable!("handled in main"),
     }
     Ok(())
+}
+
+/// What `export --qr` prints: the text (to copy, or to send in a message), the code drawn with block characters, and a line that says
+/// what the phone does. With colours the code is black on white, which reads on any theme; without them it is drawn the other way
+/// round, which reads on the usual dark terminal.
+pub(super) fn export_qr_text(shared: &share::Shared, name: &str, paint: &Paint) -> String {
+    let mut out = format!("{}\n\n", shared.text);
+    for line in shared.code.lines(paint.on) {
+        out.push_str(&if paint.on { format!("  \x1b[30;47m{line}\x1b[0m\n") } else { format!("  {line}\n") });
+    }
+    out.push_str(&format!("\n{}\n", paint.dim(&msg!("cli-share-qr", name = name))));
+    out
 }

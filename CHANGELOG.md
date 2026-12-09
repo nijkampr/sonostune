@@ -4,6 +4,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### New
+
+- **A profile as a QR code, for your phone.** `sonostune export evening --qr` draws a code in the terminal, and **share a profile** in the window shows the same code under the text. Scan it with your phone's camera, and the Android test build opens, asks **Save the profile you scanned?** and saves it only when you say yes. Nothing is played and nothing on the speaker changes. `import` also takes the link the code holds.
+
 ### Better
 
 - **The README is shorter and has pictures.** It now covers installing (including how to open the Mac app the first time), the first run, the window with screenshots, the command line, rules and timers, measuring, what sonostune puts back and troubleshooting. The long parts moved to their own pages in the `docs` folder, and every one of them is linked from the README. The commands are listed by task.

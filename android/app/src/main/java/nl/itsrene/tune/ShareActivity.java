@@ -7,7 +7,7 @@ import android.os.Bundle;
 import android.util.Log;
 
 /**
- * The share menu's entry for sonostune (#41). It has no window and no Rust: it hands what was sent on to {@link MainActivity},
+ * The share menu's entry for sonostune (#41), and the entry for the link in a profile's QR code (#213). It has no window and no Rust: it hands what was sent on to {@link MainActivity},
  * which is the only activity that may run the window (there is one window and one event loop per process), and closes.
  * The permission to read a shared file goes along with the forwarded intent. Nothing is played here; the window asks which
  * room and waits for a yes. Anything can be sent to this activity, so only the type, the text and the files are passed on, nothing else.
@@ -34,7 +34,18 @@ public class ShareActivity extends Activity {
     }
 
     private void forward(Intent in) {
-        if (in == null || !Intent.ACTION_SEND.equals(in.getAction())) {
+        if (in == null) {
+            return;
+        }
+        if (Intent.ACTION_VIEW.equals(in.getAction())) {
+            // the link in a code made by "export --qr" (#213): handed on as a shared text, which the window answers with a question before it saves
+            String link = ShareIntent.profileLink(in.getAction(), in.getDataString());
+            if (link != null) {
+                start(new Intent(this, MainActivity.class).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link));
+            }
+            return;
+        }
+        if (!Intent.ACTION_SEND.equals(in.getAction())) {
             return;
         }
         Intent out = new Intent(this, MainActivity.class).setAction(Intent.ACTION_SEND).setType(in.getType());
@@ -47,6 +58,10 @@ public class ShareActivity extends Activity {
         if (clip != null) {
             out.setClipData(clip);
         }
+        start(out);
+    }
+
+    private void start(Intent out) {
         out.putExtra(EXTRA_VIA, VIA);
         // the window is already open in its own task: that one comes forward (onNewIntent), not a second one
         out.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);

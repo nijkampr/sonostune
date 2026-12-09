@@ -63,6 +63,26 @@ use crate::domain::setting::MusicMode;
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 /// Minutes after midnight on the phone's (or computer's) own clock.
+/// Draw a code black on white with its border, as large as the row allows up to a size a phone reads from an arm's length. White and black
+/// whatever the theme: a phone's camera reads dark modules on a light ground.
+fn draw_code(ui: &mut egui::Ui, code: &crate::domain::qr::Code) {
+    let modules = (code.width() + 8) as f32;
+    let side = ui.available_width().min(280.0);
+    let step = (side / modules).floor().max(1.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(step * modules, step * modules), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, msg!("window-share-code-label")));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, egui::Color32::WHITE);
+    for y in 0..code.width() {
+        for x in 0..code.width() {
+            if code.is_dark(x as isize, y as isize) {
+                let at = rect.min + egui::vec2((x + 4) as f32 * step, (y + 4) as f32 * step);
+                painter.rect_filled(egui::Rect::from_min_size(at, egui::vec2(step, step)), 0.0, egui::Color32::BLACK);
+            }
+        }
+    }
+}
+
 fn local_minute() -> u16 {
     use crate::app::auto::Wall;
     LocalWall::new().minute()
@@ -546,6 +566,8 @@ pub struct Session {
     tag_for: Option<(String, String)>,
     /// The text of the profile last shared, shown so it can be copied by hand too (a phone has no copy button).
     shared_text: String,
+    /// The code of the same profile for a phone to scan (#213).
+    shared_code: Option<(String, crate::domain::qr::Code)>,
     /// Sharing: the pasted text and the name to save it under.
     import_text: String,
     import_name: String,
@@ -1068,6 +1090,7 @@ impl Session {
             new_name: String::new(),
             tag_for: None,
             shared_text: String::new(),
+            shared_code: None,
             import_text: String::new(),
             import_name: String::new(),
             link: String::new(),
@@ -1521,6 +1544,8 @@ impl Session {
                         self.broken = true;
                     }
                 }
+                // a scanned profile is saved like an import, under the name it came with
+                crate::app::incoming::Answer::Save(text) => self.send(Cmd::Import(text, String::new())),
                 crate::app::incoming::Answer::OtherRoom => switch_room = true,
                 crate::app::incoming::Answer::Wait => {}
             }
@@ -2453,16 +2478,34 @@ impl Session {
             }
         });
         if let Some(name) = shared {
-            self.status = Some(Status::action(share::export(&*store(), &name).map(|text| {
-                ui.ctx().copy_text(text.clone());
-                self.shared_text = text;
-                msg!("window-share-copied", name = name.as_str())
-            }).map_err(|e| e.to_string())));
+            // the text is the main thing: a profile too long for a code is still shared as text, and says why there is no code
+            let made = share::export_code(&*store(), &name);
+            self.status = Some(Status::action(match made {
+                Ok(shared) => {
+                    ui.ctx().copy_text(shared.text.clone());
+                    self.shared_text = shared.text;
+                    self.shared_code = Some((name.clone(), shared.code));
+                    Ok(msg!("window-share-copied", name = name.as_str()))
+                }
+                Err(e) => match share::export(&*store(), &name) {
+                    Ok(text) => {
+                        ui.ctx().copy_text(text.clone());
+                        self.shared_text = text;
+                        self.shared_code = None;
+                        Err(e.to_string())
+                    }
+                    Err(e) => Err(e.to_string()),
+                },
+            }));
         }
         if !self.shared_text.is_empty() {
             // read only: it shows the text to copy by hand, and a change by typing is thrown away
             let mut shown = self.shared_text.clone();
             ui.add(egui::TextEdit::multiline(&mut shown).desired_rows(2).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace));
+        }
+        if let Some((name, code)) = &self.shared_code {
+            ui.label(msg!("window-share-code", name = name.as_str()));
+            draw_code(ui, code);
         }
         ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.import_text).hint_text(msg!("window-share-paste-hint")).desired_width(phone::field_width(ui.available_width(), 90.0)));

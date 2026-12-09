@@ -239,7 +239,12 @@ pub(super) enum ProfileCmd {
     #[command(alias = "ls")]
     Profiles,
     /// Turn a profile into a short text to send to someone, or to use on another computer or phone
-    Export { name: String },
+    Export {
+        name: String,
+        /// Also draw it as a QR code for a phone's camera
+        #[arg(long)]
+        qr: bool,
+    },
     /// Save a profile from a text made by export. It only saves: apply it with profile <name>
     Import {
         /// The text that starts with sonostune1:
