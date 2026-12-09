@@ -126,8 +126,8 @@ Register-ArgumentCompleter -Native -CommandName 'sonostune' -ScriptBlock {
     $found = @(& sonostune complete "--current=$wordToComplete" -- @before 2>$null)
     if ($found.Count -eq 0) { return }
     $found | ForEach-Object {
-        # anything but plain letters, digits and . _ = : / - goes in single quotes with each ' doubled, so a name is never code
-        $text = if ($_ -match '^[\w.=:/-]+$') { $_ } else { "'" + ($_ -replace "'", "''") + "'" }
+        # anything but plain letters, digits and . _ = : / - goes in single quotes. PowerShell reads ' and the curly quotes U+2018, U+2019, U+201A and U+201B as quotes, so each one is doubled: a name is never code
+        $text = if ($_ -match '^[\w.=:/-]+$') { $_ } else { "'" + ($_ -replace '[''\u2018\u2019\u201A\u201B]', '$0$0') + "'" }
         [System.Management.Automation.CompletionResult]::new($text, $_, 'ParameterValue', $_)
     }
 }
@@ -182,7 +182,8 @@ mod tests {
     #[test]
     fn the_powershell_script_quotes_every_name_that_is_not_plain() {
         let s = script(ShellKind::PowerShell);
-        assert!(s.contains(r#"-replace "'", "''""#), "{s}");
+        // the ASCII quote and the four curly ones PowerShell also treats as quotes (an iPhone types U+2019) are doubled
+        assert!(s.contains(r"-replace '[''\u2018\u2019\u201A\u201B]', '$0$0'"), "{s}");
         assert!(s.contains(r#""'" + "#), "{s}");
     }
 

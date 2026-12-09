@@ -79,6 +79,61 @@ fn an_option_of_a_nested_command_and_the_room_of_line_in_complete() {
     assert_eq!(home.tab(&["sonostune", "line-in", "--from"], ""), ["Shed"]);
 }
 
+/// Tricky names through the real bash script, with a fake `sonostune` that prints them: they must come back whole,
+/// escaped for the command line, with nothing run and nothing expanded to file names.
+#[test]
+fn bash_gets_tricky_names_back_escaped_and_never_runs_or_expands_them() {
+    if Command::new("bash").arg("--version").output().is_err() {
+        eprintln!("bash is not installed: skipped");
+        return;
+    }
+    let home = Home::new("bash-names");
+    let dir = home.0.join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    // files that a loose "*" would expand to
+    std::fs::write(dir.join("file1"), "").unwrap();
+    std::fs::write(dir.join("file2"), "").unwrap();
+    std::fs::write(home.0.join("script.bash"), home.run(&["completions", "bash"]).stdout).unwrap();
+    let names = ["a`b", "$(touch RAN)", "*", "-x", "it's", "a b", "it\u{2019}s"];
+    let fake: String = names.iter().map(|n| format!("'{}' ", n.replace('\'', "'\\''"))).collect();
+    let driver = format!(
+        "sonostune() {{ printf '%s\\n' {fake}; }}\nsource ../script.bash\nCOMP_WORDS=(sonostune use \"\"); COMP_CWORD=2\n_sonostune\nfor r in \"${{COMPREPLY[@]}}\"; do eval \"printf '%s\\\\n' $r\"; done\n"
+    );
+    std::fs::write(home.0.join("driver.bash"), driver).unwrap();
+    let o = Command::new("bash").arg("../driver.bash").current_dir(&dir).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let got: Vec<String> = String::from_utf8(o.stdout).unwrap().lines().map(String::from).collect();
+    assert_eq!(got, names, "stderr: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(!dir.join("RAN").exists(), "a name was run as a command");
+}
+
+/// The same through PowerShell, when it is installed: a quote or a curly quote in a name must stay inside the quotes.
+#[cfg(unix)]
+#[test]
+fn powershell_quotes_tricky_names_so_they_are_never_code() {
+    if Command::new("pwsh").arg("-NoProfile").arg("-Command").arg("1").output().is_err() {
+        eprintln!("pwsh is not installed: skipped");
+        return;
+    }
+    let home = Home::new("pwsh-names");
+    // a real program called sonostune that prints the names, found before anything else on the path
+    let bin = home.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let shim = bin.join("sonostune");
+    std::fs::write(&shim, "#!/bin/sh\nprintf '%s\\n' \"Bob's room\" \"it\u{2019}s\" \"Tom;Jerry\" \"a b\" plain\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(home.0.join("script.ps1"), home.run(&["completions", "powershell"]).stdout).unwrap();
+    let driver = ". ./script.ps1\n$r = [System.Management.Automation.CommandCompletion]::CompleteInput('sonostune use ', 14, $null)\n$r.CompletionMatches | ForEach-Object { $_.CompletionText }\n";
+    std::fs::write(home.0.join("driver.ps1"), driver).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let o = Command::new("pwsh").args(["-NoProfile", "-NonInteractive", "-File", "driver.ps1"]).current_dir(&home.0).env("PATH", path).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let got = String::from_utf8(o.stdout).unwrap();
+    let got: Vec<&str> = got.lines().collect();
+    assert_eq!(got, ["'Bob''s room'", "'it\u{2019}\u{2019}s'", "'Tom;Jerry'", "'a b'", "plain"], "{}", String::from_utf8_lossy(&o.stderr));
+}
+
 #[test]
 fn an_unknown_shell_is_refused_and_says_which_there_are() {
     let o = Home::new("refused").run(&["completions", "tcsh"]);
