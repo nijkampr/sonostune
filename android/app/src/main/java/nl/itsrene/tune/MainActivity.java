@@ -71,6 +71,8 @@ public class MainActivity extends GameActivity {
         ClockAlarm.attach(this);
         // the microphone's question and settings page (#38)
         MicAccess.attach(this);
+        // before the Rust side starts: its messages are made in the phone's language (or the one picked in the window)
+        Bridge.language(java.util.Locale.getDefault().toLanguageTag());
         // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)

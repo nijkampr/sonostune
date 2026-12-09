@@ -17,6 +17,9 @@ fn init_log() {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("sonostune"));
 }
 
+/// The phone's language tag (`nl-NL`), handed over by MainActivity before the Rust side starts.
+static PHONE_LANGUAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 #[no_mangle]
 fn android_main(app: AndroidApp) {
     init_log();
@@ -24,6 +27,9 @@ fn android_main(app: AndroidApp) {
     if let Some(dir) = app.internal_data_path() {
         std::env::set_var("SONOSTUNE_CONFIG", dir.join("sonostune"));
     }
+    // The language, before the first message is made: the one picked in the window, else the phone's, else English.
+    let phone = PHONE_LANGUAGE.lock().ok().and_then(|l| l.clone());
+    sonostune::i18n::init_with(sonostune::adapters::store::FileStore::open().saved_language().as_deref(), phone.as_deref());
     if let Err(e) = sonostune::ui::gui::run_android(app) {
         log::error!("{e}");
     }
@@ -45,6 +51,18 @@ pub extern "system" fn Java_nl_itsrene_tune_Bridge_windowCreated<'a>(mut env: En
     sonostune::ui::gui::activity_created();
     env.with_env(|env| -> jni::errors::Result<()> {
         phone::register(env, &class);
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// MainActivity calls this first, with the phone's language (`Locale.getDefault().toLanguageTag()`). `android_main` reads it.
+#[no_mangle]
+pub extern "system" fn Java_nl_itsrene_tune_Bridge_language<'a>(mut env: EnvUnowned<'a>, _class: JClass<'a>, tag: JString<'a>) {
+    env.with_env(|_env| -> jni::errors::Result<()> {
+        if let Ok(mut l) = PHONE_LANGUAGE.lock() {
+            *l = Some(tag.to_string());
+        }
         Ok(())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
