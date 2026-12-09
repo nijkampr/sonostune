@@ -343,6 +343,13 @@ window-playing-name = xx: playing { $name }
 
 # --- the footer
 
+window-session-title = xx: Interrupt it?
+# The button that goes on although what plays can't be put back.
+window-session-go-on = xx: go on
+# { $what } is the session-word text and { $room } a room name. Shown in the measure box when what plays can't be put back.
+window-measure-session = xx: { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app.
+window-measure-session-box = xx: Go on anyway. I start it again in the app myself.
+
 window-replace-title = xx: Replace the queue?
 # { $notice } is a whole sentence that says what is replaced, for example "This replaces the queue in Den (12 tracks)."
 window-replace-question = xx: { $notice } The queue can't be put back afterwards.
@@ -813,6 +820,25 @@ sleep-left-none = xx: less than a minute
 sleep-left-minutes = xx: { $minutes } min
 sleep-left-hours = xx: { $hours } h
 sleep-left-both = xx: { $hours } h { $minutes } min
+
+# The name of a session another app started on the speaker (src/domain/session.rs). { $app } is a key the program picks: keep the keys.
+session-word = { $app ->
+    [spotify] xx: Spotify
+    [airplay] xx: AirPlay
+   *[other] xx: Music from another app
+  }
+# The question before something interrupts a session another app started. { $what } is the session-word text and { $room } a room name.
+session-ask = xx: { $what } is playing in { $room }, and sonostune can't put it back. If it is interrupted, you start it again in the app. Go on?
+# The same question for moving the music to another room, which may stop it.
+session-ask-move = xx: { $what } is playing in { $room }. Moving it may stop it, and then you start it again in the app. Go on?
+# For a script or a person who can't be asked. { $what } is the session-word text, { $room } a room name and { $flag } a command flag: keep it as it is.
+session-refused = xx: { $what } is playing in { $room }, and sonostune can't put it back, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app afterwards.
+# The same for moving the music to another room.
+session-refused-move = xx: { $what } is playing in { $room }. Moving it may stop it, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start it again in the app if it stops.
+# One room in a list of rooms that play a session. { $what } is the session-word text and { $room } a room name, for example "Spotify in Den".
+session-item = xx: { $what } in { $room }
+# { $items } is a list of session-item texts joined with "and". { $flag } is a command flag: keep it as it is.
+session-refused-many = xx: { $items } can't be put back by sonostune, so nothing was changed. To go on anyway, run the same command again with { $flag }. Start them again in the app afterwards.
 
 # The name of a source of sound (src/domain/now.rs). { $source } is a key the program picks: keep the keys.
 source-word = { $source ->
@@ -2953,6 +2979,37 @@ check-reach-yes = xx: Can send to this computer: yes. Live updates and notices c
 check-reach-no = xx: Can send to this computer: no. A firewall on this computer may be blocking it. Allow sonostune in your firewall, then run the check again.
 check-reach-failed = xx: Can send to this computer: we could not check. Run the check again.
 check-reach-not-checked = xx: Can send to this computer: not checked, because it does not take commands.
+# Connection of a speaker. { $signal } is a fixed key: good, fair or weak. Keep the keys.
+check-connection-wifi-signal = { $signal ->
+    [good] xx: Connection: Wi-Fi. The signal is good.
+    [fair] xx: Connection: Wi-Fi. The signal is fair.
+   *[weak] xx: Connection: Wi-Fi. The signal is weak. Moving the speaker or the router closer together may help.
+  }
+check-connection-wifi = xx: Connection: Wi-Fi.
+check-connection-cable = xx: Connection: network cable.
+# Said of the left speaker of a stereo pair when the other speaker is connected in a different way. { $this } is a fixed key for how this speaker is connected: wifi or cable. Keep the keys.
+check-pair-differs = { $this ->
+    [wifi] xx: The other speaker of this pair is on a network cable and this one is on Wi-Fi. If the sound drops out, put both on the same kind of connection.
+   *[cable] xx: The other speaker of this pair is on Wi-Fi and this one is on a network cable. If the sound drops out, put both on the same kind of connection.
+  }
+# The setup is the rooms, stereo pairs, surround speakers and subs.
+check-setup-first = xx: We have kept a note of your rooms, pairs, subs and surround speakers. The next check says if they change.
+# { $when } is a date and time, for example 2026-12-09 19:30:00. It is the last time the setup was as it was before.
+check-setup-changed = xx: Your setup has changed. It was last as before on { $when }. This is what is different:
+# { $room } is a room name. Each of the next messages is one list item.
+check-setup-room-gone = xx: { $room } is not there any more. Check that it is on and on the same network as this computer.
+check-setup-room-new = xx: { $room } is new.
+check-setup-pair-gone = xx: The stereo pair in { $room } has come apart. Check both speakers, and put them together again in the Sonos app.
+check-setup-pair-new = xx: { $room } is now a stereo pair.
+check-setup-surrounds-gone = xx: The surround speakers of { $room } are gone. Check that they are plugged in and on.
+check-setup-surrounds-new = xx: { $room } has surround speakers now.
+check-setup-sub-gone = xx: The sub of { $room } is gone. Check that it is plugged in and on.
+check-setup-sub-new = xx: { $room } has a sub now.
+# { $rooms } is the names of the rooms whose UPnP setting is off, for example "Den and Attic".
+check-setup-upnp-off = xx: We did not compare your setup, because the UPnP setting of { $rooms } is off. Switch it on in the Sonos app and run the check again. The troubleshooting page says where: https://github.com/nijkampr/sonostune/blob/main/docs/troubleshooting.md#if-the-speaker-is-found-but-sonostune-says-upnp-is-off
+check-setup-not-compared = xx: We did not compare your setup with the last check, because a speaker did not answer. Run the check again when every speaker is on.
+# { $why } is the reason, a whole sentence that says what to do.
+check-setup-not-kept = xx: We could not keep a note of your setup for the next check. { $why }
 check-pair-stereo = xx: Part of a stereo pair.
 check-pair-sub = xx: Has a sub.
 check-pair-surrounds = xx: Has surround speakers.
@@ -3309,7 +3366,7 @@ recover-item-announce-volume = xx: volume in { $room } { $level }
 recover-item-announce-source = xx: what was playing
 
 # { $what } is the kind of music that played, for example "Radio". A note never keeps the speaker's own description of the music, so it can't start it again.
-recover-announce-start-by-hand = xx: { $what } was playing before the announcement, and we can't start it again by ourselves. Start it again in the Sonos app.
+recover-announce-start-by-hand = xx: { $what } was playing before the announcement. sonostune does not keep what was playing, because it can hold account details, so it can't start it again. Only the TV, the line-in and the queue come back by themselves. Start it again in the Sonos app.
 
 # { $room } is a room name and { $volume } a number. Part of what a note says the speaker had.
 note-held-announce-volume = xx: the volume in { $room } was { $volume }
@@ -3360,6 +3417,24 @@ announce-internal = xx: Something went wrong inside sonostune while announcing i
 
 # { $room } is a room name.
 announce-volume-unread = xx: Couldn't read the volume of { $room }, so nothing was played. We can't promise it is not louder than you asked. Check the room in the Sonos app, then try again.
+
+# { $room } is a room name.
+fade-volume-fixed = xx: The volume of { $room } is fixed, so a fade can't change it. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name.
+ceiling-volume-fixed = xx: The volume of { $room } is fixed, so a ceiling can't keep it down. Nothing was changed. In the Sonos app, open the settings of { $room } and set its volume to variable, then try again.
+# { $room } is a room name. { $flag } is a command line flag: keep it exactly as it is.
+announce-volume-fixed = xx: The volume of { $room } is fixed, so the announcement can't be played at the volume you asked for. Nothing was played. In the Sonos app, open the settings of { $room } and set its volume to variable, or leave out { $flag }, then try again.
+# Said in the window instead of the volume slider, when the volume of the room is fixed.
+window-volume-fixed = xx: The volume of this room is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of this room.
+
+# Said when a change of the volume is asked for and the volume of the room is fixed.
+volume-fixed = xx: The volume of this room is fixed, so it can't be changed. In the Sonos app, open the settings of this room and set its volume to variable, then try again.
+# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
+auto-volume-fixed = xx: The volume of this room is fixed, so the volume of the profile was left out. To use it, set the volume to variable in the Sonos app.
+# Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
+window-volume-fixed-group = xx: The volume of every room in this group is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of the rooms.
+# Said in the window next to a room of a group whose volume is fixed, in place of its slider.
+window-volume-room-fixed = xx: volume fixed
 
 # { $why } is the reason from the computer.
 announce-note-stays = xx: Everything is back, but the note about the announcement could not be removed ({ $why }). It is harmless: the next command clears it.

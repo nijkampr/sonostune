@@ -63,6 +63,7 @@ pub(super) fn measure_cmd(
     pairs: usize,
     force: bool,
     ungroup: bool,
+    anyway: bool,
     yes: bool,
     mic_test: bool,
     show: Option<String>,
@@ -121,7 +122,13 @@ pub(super) fn measure_cmd(
         let hint = if b.can_force { format!("\n{}", msg!("cli-measure-force")) } else { String::new() };
         return Err(format!("{}{hint}", b.why).into());
     }
-    let o = Opts { vol: volume, secs, pairs, force, ungroup, change, seat: seat.clone().unwrap_or_default(), ..Opts::default() };
+    // a session from another app can't be put back: asked before anything is said or played
+    let found: Vec<CantPutBack> = crate::app::session::looking(&sp).into_iter().collect();
+    if !go_on(&found, anyway, false)? {
+        nothing_changed();
+        return Ok(());
+    }
+    let o = Opts { vol: volume, secs, pairs, force, ungroup, anyway: anyway || !found.is_empty(), change, seat: seat.clone().unwrap_or_default(), ..Opts::default() };
     let vol = measurement_volume(volume, st.volume);
     println!("{}", msg!("cli-measure-intro", secs = format!("{secs:.0}"), room = sp.player().room.as_str(), noise = format!("{:.0}", noise_seconds(&o)), vol = vol.to_string()));
     if ungroup && !st.grouped_with.is_empty() {
@@ -204,7 +211,7 @@ pub(super) fn stop_on_ctrl_c(cancel: &std::sync::Arc<std::sync::atomic::AtomicBo
 /// Step the sub through a few levels, measure each, and say which is flattest where the sub and the bar meet.
 #[cfg(feature = "measure")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, secs: f64, pairs: usize, range: i64, step: i64, force: bool, ungroup: bool, yes: bool, apply: bool) -> R<()> {
+pub(super) fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Option<i64>, secs: f64, pairs: usize, range: i64, step: i64, force: bool, ungroup: bool, anyway: bool, yes: bool, apply: bool) -> R<()> {
     use std::io::{BufRead, Write};
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
@@ -236,7 +243,13 @@ pub(super) fn sub_helper_cmd(room: Option<&str>, store: &FileStore, volume: Opti
         let hint = if b.can_force { format!("\n{}", msg!("cli-measure-force")) } else { String::new() };
         return Err(format!("{}{hint}", b.why).into());
     }
-    let plan = Plan { opts: Opts { vol: volume, secs, pairs, force, ungroup, ..Opts::default() }, range, step };
+    // a session from another app can't be put back: asked before anything is said or played
+    let found: Vec<CantPutBack> = crate::app::session::looking(&sp).into_iter().collect();
+    if !go_on(&found, anyway, false)? {
+        nothing_changed();
+        return Ok(());
+    }
+    let plan = Plan { opts: Opts { vol: volume, secs, pairs, force, ungroup, anyway: anyway || !found.is_empty(), ..Opts::default() }, range, step };
     println!("{}", subfit::intro(&sp.player().room, st.sub, &tried, subfit::noise_seconds(&plan, tried.len()), measurement_volume(volume, st.volume)));
     if ungroup && !st.grouped_with.is_empty() {
         println!("{}", msg!("cli-measure-grouped", room = sp.player().room.as_str(), names = crate::app::grouping::names(&st.grouped_with)));

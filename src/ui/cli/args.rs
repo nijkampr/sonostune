@@ -214,6 +214,9 @@ pub(super) enum SoundCmd {
         /// The room whose line-in to play here, for example "Shed". Without it, this room's own.
         #[arg(long, value_name = "ROOM")]
         from: Option<String>,
+        /// Go on although what plays (the Spotify app, AirPlay) can't be put back by sonostune
+        #[arg(long)]
+        anyway: bool,
     },
 }
 
@@ -229,6 +232,7 @@ pub(super) enum ProfileCmd {
     Party(Hold),
     /// Apply a profile by name (built in or one you saved)
     Profile {
+        #[arg(value_name = "PROFILE")]
         name: String,
         #[command(flatten)]
         hold: Hold,
@@ -240,6 +244,7 @@ pub(super) enum ProfileCmd {
     Profiles,
     /// Turn a profile into a short text to send to someone, or to use on another computer or phone
     Export {
+        #[arg(value_name = "PROFILE")]
         name: String,
         /// Also draw it as a QR code for a phone's camera
         #[arg(long)]
@@ -307,6 +312,9 @@ pub(super) enum MeasureCmd {
         /// If the room is grouped, take it out of the group for the measurement and put it back after
         #[arg(long)]
         ungroup: bool,
+        /// Go on although what plays (the Spotify app, AirPlay) can't be put back by sonostune
+        #[arg(long)]
+        anyway: bool,
         /// Start without asking first
         #[arg(long, short)]
         yes: bool,
@@ -364,6 +372,9 @@ pub(super) enum MeasureCmd {
         /// If the room is grouped, take it out of the group for the measurement and put it back after
         #[arg(long)]
         ungroup: bool,
+        /// Go on although what plays (the Spotify app, AirPlay) can't be put back by sonostune
+        #[arg(long)]
+        anyway: bool,
         /// Start without asking first
         #[arg(long, short)]
         yes: bool,
@@ -436,6 +447,9 @@ pub(super) enum PlaybackCmd {
     Move {
         /// The room to move the music to, for example "Kitchen"
         to_room: String,
+        /// Go on although what plays (the Spotify app, AirPlay) can't be put back by sonostune
+        #[arg(long)]
+        anyway: bool,
     },
     /// Look for a note that a killed measurement or automatic loop left, and put the speaker back. `--forget` throws the note away instead
     Recover {
@@ -573,6 +587,9 @@ pub(super) enum MoreCmd {
         /// How loud it is, 0 to 100 (default: each room's own volume). The volume goes back afterwards
         #[arg(long, value_parser = clap::value_parser!(i64).range(0..=100))]
         volume: Option<i64>,
+        /// Go on although what plays (the Spotify app, AirPlay) can't be put back by sonostune
+        #[arg(long)]
+        anyway: bool,
     },
     /// Play a sound file as an announcement (a doorbell, say), then put the music back at its place and volume
     Announce {
@@ -583,6 +600,9 @@ pub(super) enum MoreCmd {
         /// How loud it is, 0 to 100 (default: each room's own volume). The volume goes back afterwards
         #[arg(long, value_parser = clap::value_parser!(i64).range(0..=100))]
         volume: Option<i64>,
+        /// Go on although what plays (the Spotify app, AirPlay) can't be put back by sonostune
+        #[arg(long)]
+        anyway: bool,
     },
 
     /// Show a scrolling spectrum of an audio file in the terminal
@@ -597,6 +617,23 @@ pub(super) enum MoreCmd {
     /// Open the window (the same as running sonostune on its own)
     #[command(alias = "gui")]
     Window,
+
+    /// Print a script that completes commands, options, room names and profile names when you press Tab. Pick your shell: bash, zsh, fish or powershell. The README says where to put it
+    Completions {
+        #[arg(value_enum)]
+        shell: completions::ShellKind,
+    },
+
+    /// What Tab should offer for the word being typed. The scripts from "completions" call this; it reads only the settings folder and never asks a speaker
+    #[command(hide = true)]
+    Complete {
+        /// The word being typed, which may be empty
+        #[arg(long, default_value = "")]
+        current: String,
+        /// The words typed before it, the program's name first
+        #[arg(last = true)]
+        words: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]

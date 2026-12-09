@@ -21,9 +21,10 @@ use super::ports::{LockOutcome, MediaHost, QueueSpeaker, Served, Speaker, Store,
 use super::recover::{self, Recovery};
 use super::regroup;
 use super::retry::retry;
+use super::session::{self, CantPutBack};
 use crate::domain::note::{back_of, Announce, Job, Layout, Note, Raised};
 use crate::domain::now::clean_text;
-use crate::domain::{Media, Play, Player};
+use crate::domain::{Media, Play, Player, Session};
 use crate::i18n::msg;
 use crate::R;
 
@@ -39,11 +40,14 @@ pub struct Options<'a> {
     pub start_within: Duration,
     /// The longest an announcement may play.
     pub longest: Duration,
+    /// Go on in a room that plays a session from another app (the Spotify app, AirPlay), which can't be put back.
+    /// Without it that room is left alone and says why. Ask first with `cant_put_back`.
+    pub anyway: bool,
 }
 
 impl<'a> Options<'a> {
     pub fn new(volume: Option<i64>, stop: &'a AtomicBool) -> Options<'a> {
-        Options { volume, stop, poll: Duration::from_millis(250), start_within: Duration::from_secs(10), longest: Duration::from_secs(120) }
+        Options { volume, stop, poll: Duration::from_millis(250), start_within: Duration::from_secs(10), longest: Duration::from_secs(120), anyway: false }
     }
 }
 
@@ -60,6 +64,8 @@ pub struct Report {
     pub notes: Vec<String>,
     /// It was stopped before it ended.
     pub stopped: bool,
+    /// The person was asked about a source that can't be put back, and said no: nothing changed.
+    pub declined: bool,
 }
 
 impl Report {
@@ -89,6 +95,7 @@ impl Report {
         self.problems.extend(other.problems);
         self.notes.extend(other.notes);
         self.stopped |= other.stopped;
+        self.declined |= other.declined;
     }
 }
 
@@ -109,6 +116,13 @@ pub fn leaders(rooms: &[&dyn QueueSpeaker]) -> (Vec<usize>, Vec<String>) {
         }
     }
     (lead, failed)
+}
+
+/// The rooms that would hear an announcement and play a session from another app (the Spotify app, AirPlay), which
+/// can't be put back afterwards. Read-only: ask about these before `say` or `announce` (see `Options::anyway`).
+pub fn cant_put_back(rooms: &[&dyn QueueSpeaker]) -> Vec<CantPutBack> {
+    let (lead, _) = leaders(rooms);
+    lead.into_iter().filter_map(|i| session::looking(rooms[i])).collect()
 }
 
 /// Play `file` in every group led by one of `rooms` (see `leaders`) at the same time, and put each one back.
@@ -212,6 +226,11 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
             return r;
         }
     };
+    // a session from another app can't be loaded again: nothing has changed yet, so the room is left alone
+    if let Err(c) = session::check(sp, o.anyway) {
+        r.failed.push(c.to_string());
+        return r;
+    }
     let on_queue = media.uri.trim().to_ascii_lowercase().starts_with("x-rincon-queue:");
     let track = if on_queue { sp.current_track().ok().flatten() } else { None };
     let (heard, members) = who_hears(sp);
@@ -220,6 +239,13 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
     let before = Before { media, track, position, playing: matches!(now.state, Play::Playing | Play::Busy), members };
     let mut raised: Vec<Raised> = Vec::new();
     if let Some(v) = o.volume {
+        // a fixed volume ignores the change, so the announcement could not be held to the level asked: nothing has changed yet
+        for p in &heard {
+            if sp.room_has_fixed_volume(p) == Some(true) {
+                r.failed.push(msg!("announce-volume-fixed", room = clean_text(&p.room), flag = "--volume"));
+                return r;
+            }
+        }
         for p in &heard {
             match sp.room_volume(p) {
                 Ok(was) if was != v => raised.push(Raised { room: p.clone(), was, set: v }),
@@ -246,7 +272,7 @@ fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Pa
         room: uuid.clone(),
         name: room.clone(),
         since: recover::unix_now(),
-        job: Job::Announce(Box::new(Announce { volumes: raised.clone(), ours: ours.clone(), back: back_of(&before.media, &now.source.word(), before.track, before.position), playing: before.playing })),
+        job: Job::Announce(Box::new(Announce { volumes: raised.clone(), ours: ours.clone(), back: back_of(&before.media, &Session::of(&before.media.uri).map_or_else(|| now.source.word(), Session::word), before.track, before.position), playing: before.playing })),
     };
     // without the note a kill could leave the speaker changed, so nothing is changed
     if let Err(e) = store.save_note_for(lent, &note) {
@@ -528,7 +554,7 @@ mod tests {
     }
 
     fn quick(volume: Option<i64>, stop: &AtomicBool) -> Options<'_> {
-        Options { volume, stop, poll: Duration::from_millis(1), start_within: Duration::from_millis(150), longest: Duration::from_secs(5) }
+        Options { volume, stop, poll: Duration::from_millis(1), start_within: Duration::from_millis(150), longest: Duration::from_secs(5), anyway: false }
     }
 
     /// A room playing track 3 of its queue, 95 seconds in, at volume 20.
@@ -983,6 +1009,31 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_volume_refuses_a_volume_up_front_and_nothing_is_changed() {
+        let (store, stop) = (MemStore::default(), AtomicBool::new(false));
+        // this room
+        let sp = music();
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let song = song("fixed.mp3");
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(50), &stop));
+        assert!(r.failed[0].contains("volume of Fake Room is fixed") && r.failed[0].contains("--volume") && r.failed[0].contains("Sonos app"), "{}", r.failed[0]);
+        assert!(r.heard.is_empty() && sp.actions().is_empty() && sp.writes().is_empty() && store.note_count() == 0);
+        // without a volume asked for it plays, as a fixed room has always done
+        let sp = music();
+        sp.edit(|s| s.caps.fixed_volume = true);
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(None, &stop));
+        assert!(!r.any_failed(), "{}", r.text());
+        // another room of the group
+        let (sp, _kitchen, den) = house();
+        sp.fix_volume_of(&den.uuid);
+        let before = sp.state().volume;
+        let r = announce(&rooms(&sp), &FakeHost::default(), &store, &song, &quick(Some(55), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.failed[0].contains("volume of Den is fixed"), "{}", r.failed[0]);
+        assert!(sp.writes().is_empty() && sp.actions().is_empty() && sp.state().volume == before && store.note_count() == 0);
+    }
+
+    #[test]
     fn a_group_hears_it_through_its_leader_and_every_room_gets_its_own_volume_back() {
         let (sp, kitchen, den) = house();
         let (store, stop) = (MemStore::default(), AtomicBool::new(false));
@@ -1182,4 +1233,57 @@ mod tests {
         assert!(e.contains("No voice"), "{e}");
         assert!(sp.writes().is_empty() && sp.actions().is_empty());
     }
+
+    const SPOTIFY: &str = "x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c";
+
+    /// A room that plays the Spotify app, at volume 20.
+    fn app_session() -> Arc<FakeSpeaker> {
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.edit(|s| s.volume = 20);
+        sp.plays_session(SPOTIFY);
+        sp.set_now(NowPlaying { uri: SPOTIFY.into(), state: Play::Playing, ..Default::default() });
+        sp
+    }
+
+    #[test]
+    fn a_room_that_cant_be_put_back_is_left_alone_unless_the_person_said_go_on() {
+        let (sp, store, stop) = (app_session(), MemStore::default(), AtomicBool::new(false));
+        let song = song("session.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(r.any_failed() && r.heard.is_empty(), "{}", r.text());
+        let said = r.text();
+        assert!(said.contains("Spotify") && said.contains("can't put it back") && said.contains("--anyway"), "{said}");
+        assert!(!said.contains("6f3a9c"), "the address is never shown: {said}");
+        assert_eq!(sp.media().unwrap().uri, SPOTIFY);
+        assert_eq!(sp.state().volume, 20, "no volume was written");
+        assert!(sp.writes().is_empty() && sp.actions().is_empty(), "nothing was played or stopped: {:?}", sp.actions());
+        assert_eq!(store.note_count(), 0, "no note: nothing changed");
+    }
+
+    #[test]
+    fn the_rooms_to_ask_about_are_the_ones_that_play_a_session() {
+        let (app, music) = (app_session(), music());
+        assert_eq!(cant_put_back(&rooms(&app)).len(), 1);
+        assert_eq!(cant_put_back(&rooms(&app))[0].session, Session::SpotifyApp);
+        assert!(cant_put_back(&rooms(&music)).is_empty(), "a queue can be loaded again");
+    }
+
+    #[test]
+    fn going_on_anyway_plays_and_names_the_source_that_did_not_come_back() {
+        let (sp, store, stop) = (app_session(), MemStore::default(), AtomicBool::new(false));
+        let song = song("session-anyway.mp3");
+        let o = Options { anyway: true, ..quick(Some(50), &stop) };
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &o);
+        let _ = std::fs::remove_file(&song);
+        assert_eq!(r.heard, ["Fake Room"], "it played");
+        assert_eq!(sp.state().volume, 20, "the volume is back");
+        assert_eq!(r.problems.len(), 1, "{}", r.text());
+        assert!(r.problems[0].contains("did not go back to Spotify") && r.problems[0].contains("Sonos app"), "{}", r.problems[0]);
+        assert!(!r.text().contains("6f3a9c") && !r.text().contains("x-sonos-vli"), "the address is never shown: {}", r.text());
+        // the note that stays names the kind, never the address
+        let note = store.note_text(&sp.player().uuid).unwrap();
+        assert!(note.contains("Spotify") && !note.contains("6f3a9c") && !note.contains("vli"), "{note}");
+    }
+
 }

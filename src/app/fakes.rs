@@ -146,6 +146,8 @@ pub struct FakeSpeaker {
     group_log: Mutex<Vec<String>>,
     /// Setting the volume of these rooms (unit ids) fails.
     fail_room_volume: Mutex<Vec<String>>,
+    /// The other rooms whose volume is set to fixed (uuids). This room's own is in its `caps`.
+    fixed_rooms: Mutex<Vec<String>>,
     /// The volume the room has right after the next read of it (someone changed it in between).
     after_read: Mutex<Option<i64>>,
     fail_group_volume: AtomicBool,
@@ -188,6 +190,15 @@ impl FakeSpeaker {
             (s.surrounds_on, s.music_mode, s.music_surround) = (None, None, None);
         });
         self
+    }
+    /// A speaker whose volume is set to fixed, like a Port or an Amp can be: it ignores every volume command.
+    pub fn with_fixed_volume(self) -> Self {
+        self.edit(|s| s.caps.fixed_volume = true);
+        self
+    }
+    /// Another room of the house whose volume is set to fixed.
+    pub fn fix_volume_of(&self, uuid: &str) {
+        self.fixed_rooms.lock().unwrap().push(uuid.into());
     }
     /// A bar with no up-firing drivers and no height answer, a Ray: it does not play Atmos.
     pub fn without_height(self) -> Self {
@@ -323,6 +334,7 @@ impl FakeSpeaker {
             snapshot: Mutex::new(None),
             group_log: Mutex::new(Vec::new()),
             fail_room_volume: Mutex::new(Vec::new()),
+            fixed_rooms: Mutex::new(Vec::new()),
             after_read: Mutex::new(None),
             fail_group_volume: AtomicBool::new(false),
             volume_delay: Mutex::new(Duration::ZERO),
@@ -433,6 +445,13 @@ impl FakeSpeaker {
         *self.after_join.lock().unwrap() = names.iter().map(|n| n.to_string()).collect();
     }
     /// The group changes that were made, in order ("join RINCON_X", "leave").
+    /// The room plays what another app started (the Spotify app, AirPlay), given as its address. It is there already:
+    /// `set_media` refuses such an address, like a real speaker that can't start it again.
+    pub fn plays_session(&self, uri: &str) {
+        *self.media.lock().unwrap() = Media { uri: uri.into(), meta: String::new() };
+        self.edit(|s| s.transport = "PLAYING".into());
+    }
+
     pub fn changes(&self) -> Vec<String> {
         self.changes.lock().unwrap().clone()
     }
@@ -817,6 +836,10 @@ impl FakeSpeaker {
 }
 
 impl Speaker for FakeSpeaker {
+    // the kept answer, with no read (a test that counts reads must not see this one)
+    fn last_known_fixed(&self) -> Option<bool> {
+        Some(self.state.lock().unwrap().caps.fixed_volume)
+    }
     fn software(&self) -> Option<String> {
         self.software.lock().unwrap().clone()
     }
@@ -859,6 +882,8 @@ impl Speaker for FakeSpeaker {
         }
         let mut st = self.state.lock().unwrap();
         match (setting, value) {
+            // a fixed volume takes the command and stays where it is
+            (Setting::Volume, Value::Level(_)) if st.caps.fixed_volume => {}
             (Setting::Volume, Value::Level(v)) => st.volume = self.volume_ceiling.lock().unwrap().map_or(v, |max| v.min(max)),
             (Setting::Bass, Value::Level(v)) => st.bass = v,
             (Setting::Treble, Value::Level(v)) => st.treble = v,
@@ -907,6 +932,10 @@ impl Speaker for FakeSpeaker {
         let nth = self.set_media_calls.fetch_add(1, Ordering::SeqCst) + 1;
         let from = self.fail_set_media_from.load(Ordering::SeqCst);
         if from != 0 && nth >= from {
+            return Err(Box::new(super::ports::SaidNo("The speaker said no to that source right now.".into())));
+        }
+        // a session another app started is a link the speaker can't load again (see `plays_session`)
+        if crate::domain::Session::of(&media.uri).is_some() {
             return Err(Box::new(super::ports::SaidNo("The speaker said no to that source right now.".into())));
         }
         *self.media.lock().unwrap() = media.clone();
@@ -1123,6 +1152,10 @@ impl Speaker for FakeSpeaker {
         }
         Ok(seen)
     }
+    fn room_has_fixed_volume(&self, room: &Player) -> Option<bool> {
+        self.check_upnp().ok()?;
+        Some(if room.uuid == self.player.uuid { self.state.lock().unwrap().caps.fixed_volume } else { self.fixed_rooms.lock().unwrap().contains(&room.uuid) })
+    }
     fn set_room_volume(&self, room: &Player, volume: i64) -> R<()> {
         let _running = self.running();
         self.check_upnp()?;
@@ -1135,7 +1168,10 @@ impl Speaker for FakeSpeaker {
         if room.uuid == self.player.uuid {
             self.writes.lock().unwrap().push((Setting::Volume, Value::Level(volume)));
         }
-        self.put_volume(&room.uuid, volume);
+        // a fixed volume takes the command and stays where it is
+        if self.room_has_fixed_volume(room) != Some(true) {
+            self.put_volume(&room.uuid, volume);
+        }
         let broken = { let mut b = self.break_volume.lock().unwrap(); if b.as_ref().is_some_and(|(u, _)| *u == room.uuid) { b.take() } else { None } };
         if let Some((_, panic)) = broken {
             assert!(!panic, "the fake speaker was told to panic");
@@ -1464,6 +1500,9 @@ pub struct MemStore {
     /// Reading the ceilings fails while this is set.
     pub fail_ceiling_loads: AtomicBool,
     update_told: Mutex<BTreeMap<String, String>>,
+    setup: Mutex<Option<crate::domain::setup::Saved>>,
+    /// Keeping the setup fails while this is set (no settings folder).
+    pub fail_setup_saves: AtomicBool,
     /// Keeping the software version the person was told about fails while this is set (no settings folder).
     pub fail_update_told_saves: AtomicBool,
     /// The notes as text, by room, the way the real folder keeps them.
@@ -1769,6 +1808,16 @@ impl Store for MemStore {
             return Err("can't save update_told".into());
         }
         self.update_told.lock().unwrap().insert(room.to_string(), software.to_string());
+        Ok(())
+    }
+    fn load_setup(&self) -> Option<crate::domain::setup::Saved> {
+        self.setup.lock().unwrap().clone()
+    }
+    fn save_setup(&self, saved: &crate::domain::setup::Saved) -> R<()> {
+        if self.fail_setup_saves.load(Ordering::SeqCst) {
+            return Err("can't save the setup".into());
+        }
+        *self.setup.lock().unwrap() = Some(saved.clone());
         Ok(())
     }
     fn history_enabled(&self) -> bool {
@@ -2107,6 +2156,8 @@ impl Speaker for Arc<FakeSpeaker> {
     fn media(&self) -> R<Media> { (**self).media() }
     fn set_media(&self, m: &Media) -> R<()> { (**self).set_media(m) }
     fn has_line_in(&self) -> Option<bool> { (**self).has_line_in() }
+    fn has_fixed_volume(&self) -> Option<bool> { (**self).has_fixed_volume() }
+    fn last_known_fixed(&self) -> Option<bool> { (**self).last_known_fixed() }
     fn play_url(&self, u: &str, t: &str) -> R<()> { (**self).play_url(u, t) }
     fn play_web(&self, u: &str, t: &str, live: bool) -> R<()> { (**self).play_web(u, t, live) }
     fn play(&self) -> R<()> { (**self).play() }
@@ -2128,6 +2179,8 @@ impl Speaker for Arc<FakeSpeaker> {
     fn leave_room(&self, r: &Player) -> R<()> { (**self).leave_room(r) }
     fn hand_over(&self, l: &Player, n: &str) -> R<()> { (**self).hand_over(l, n) }
     fn room_volume(&self, r: &Player) -> R<i64> { (**self).room_volume(r) }
+    fn room_has_fixed_volume(&self, r: &Player) -> Option<bool> { (**self).room_has_fixed_volume(r) }
+    fn room_last_known_fixed(&self, r: &Player) -> Option<bool> { (**self).room_last_known_fixed(r) }
     fn set_room_volume(&self, r: &Player, v: i64) -> R<()> { (**self).set_room_volume(r, v) }
     fn group_volume(&self, l: &Player) -> R<i64> { (**self).group_volume(l) }
     fn snapshot_group_volume(&self, l: &Player) -> R<()> { (**self).snapshot_group_volume(l) }
@@ -2393,6 +2446,9 @@ impl Survey for FlakySurvey {
     fn link(&self, address: &str) -> crate::domain::dropoff::Link {
         self.links.lock().unwrap().get(address).copied().unwrap_or_default()
     }
+    fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
+        self.inner.signal(address)
+    }
 }
 
 /// A clock that only moves when a test says so.
@@ -2584,13 +2640,17 @@ pub struct FakeSurvey {
     pub units: Vec<FakeUnit>,
     /// What a speaker that fails says about it, when it is not the plain "no answer". A test puts what must never be shown here.
     pub error_text: String,
+    /// How each speaker (by address) says it is connected. A speaker not in the list doesn't say.
+    pub links: BTreeMap<String, crate::domain::dropoff::Link>,
+    /// The Wi-Fi signal each speaker (by address) reports.
+    pub signals: BTreeMap<String, crate::domain::check::Signal>,
 }
 
 impl FakeSurvey {
     /// A search that finds these speakers, from one connection.
     pub fn with(units: Vec<FakeUnit>) -> Self {
         let addresses = units.iter().map(|u| u.address.clone()).collect();
-        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new() }
+        FakeSurvey { searched: Searched { addresses, sources: vec!["192.168.1.20".into()], sources_known: true, vpn_may_be_on: false, failed: false }, units, error_text: String::new(), links: BTreeMap::new(), signals: BTreeMap::new() }
     }
 
     fn failure(&self, address: &str) -> Box<dyn std::error::Error + Send + Sync> {
@@ -2604,6 +2664,12 @@ impl Survey for FakeSurvey {
     }
     fn describe(&self, address: &str) -> R<Described> {
         self.units.iter().find(|u| u.address == address).and_then(|u| u.described.clone()).ok_or_else(|| self.failure(address))
+    }
+    fn link(&self, address: &str) -> crate::domain::dropoff::Link {
+        self.links.get(address).copied().unwrap_or_default()
+    }
+    fn signal(&self, address: &str) -> Option<crate::domain::check::Signal> {
+        self.signals.get(address).copied()
     }
     fn pairing(&self, address: &str, _unit: &str) -> R<crate::domain::check::Pairing> {
         match self.units.iter().find(|u| u.address == address).map(|u| &u.pairing) {

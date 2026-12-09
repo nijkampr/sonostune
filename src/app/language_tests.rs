@@ -95,6 +95,25 @@ fn the_system_check_says_everything_in_the_language() {
         assert!(marked(text.lines().next().unwrap()));
         assert!(text.contains("xx: Part of a stereo pair.") && text.contains("xx: Plays together with xx: Den and Attic."), "{text}");
         let none = check(&FakeSurvey::with(vec![]), &|_| Box::new(events.clone()), std::time::Duration::from_millis(20)).text();
+        // the connection and the setup notice
+        use crate::domain::dropoff::Link;
+        let left = FakeUnit { address: "192.168.1.5".into(), described: Some(Described { unit: "L".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::Answers(Pairing { stereo_pair: true, sub: true, pair_partner: Some("R".into()), ..Pairing::default() }) };
+        let right = FakeUnit { address: "192.168.1.6".into(), described: Some(Described { unit: "R".into(), room: "Kitchen".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::Answers(Pairing { satellite: true, pair_half: true, ..Pairing::default() }) };
+        let mut survey = FakeSurvey::with(vec![left, right]);
+        survey.links.insert("192.168.1.5".into(), Link::Wifi);
+        survey.links.insert("192.168.1.6".into(), Link::Cable);
+        survey.signals.insert("192.168.1.5".into(), crate::domain::check::Signal::Fair);
+        let store = MemStore::default();
+        crate::app::check::check_setup(&survey, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 1_000, 0);
+        survey.units[0].pairing = FakePairing::Answers(Pairing::default());
+        let text = crate::app::check::check_setup(&survey, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 2_000, 0).text();
+        assert!(text.lines().map(|l| l.trim().trim_start_matches("* ")).filter(|l| !l.is_empty() && *l != "Kitchen").all(|l| l.starts_with("xx:")), "not in the language:\n{text}");
+        assert!(text.contains("xx: Connection:") && text.contains("xx: Your setup has changed. It was last as before on 1970-01-01 00:16:40."), "{text}");
+        let mut off = FakeSurvey::with(vec![FakeUnit { address: "192.168.1.5".into(), described: Some(Described { unit: "O".into(), room: "Den".into(), model: "Sonos One".into(), software: "1.0".into() }), pairing: FakePairing::UpnpOff }]);
+        off.links.clear();
+        let off_text = crate::app::check::check_setup(&off, &|_| Box::new(events.clone()), std::time::Duration::from_millis(20), &store, 3_000, 0).text();
+        assert!(off_text.contains("xx: We did not compare your setup, because the UPnP setting of Den is off."), "{off_text}");
+        assert!(text.contains("xx: The stereo pair in Kitchen has come apart.") && text.contains("xx: The sub of Kitchen is gone."), "{text}");
         assert!(none.contains("xx: What we tried:") && none.contains("xx: What to check:") && none.contains("xx: Is the speaker plugged in"), "{none}");
     });
 }
@@ -779,6 +798,35 @@ fn the_volume_ceiling_says_everything_in_the_language() {
 }
 
 #[test]
+fn a_fixed_volume_says_everything_in_the_language() {
+    use crate::app::announce::{announce, Options};
+    use crate::app::fade::{fade, Opts, Pace};
+    use crate::domain::fade::Way;
+    struct NoWait;
+    impl Pace for NoWait {
+        fn wait(&self, _: std::time::Duration) -> bool {
+            true
+        }
+    }
+    in_language("xx", || {
+        let (sp, store) = (FakeSpeaker::new().with_fixed_volume(), MemStore::default());
+        let opts = Opts { way: Way::Out, length: std::time::Duration::from_secs(300), to: None, only_if_playing: false };
+        let said = fade(&sp, &store, &opts, &NoWait, &mut |_| {}).unwrap_err().to_string();
+        assert!(marked(&said), "{said}");
+        let said = crate::app::ceiling::set(&sp, &store, Some(40), crate::app::ceiling::Via::Window).unwrap_err().to_string();
+        assert!(marked(&said), "{said}");
+        let said = crate::i18n::msg!("window-volume-fixed");
+        assert!(marked(&said), "{said}");
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let file = std::env::temp_dir().join(format!("sonostune-fixed-language-{}.mp3", std::process::id()));
+        std::fs::write(&file, b"ID3").unwrap();
+        let r = announce(&[&sp as &dyn crate::app::ports::QueueSpeaker], &crate::app::fakes::FakeHost::default(), &store, &file, &Options::new(Some(50), &stop));
+        let _ = std::fs::remove_file(&file);
+        assert!(marked(&r.failed[0]), "{}", r.failed[0]);
+    });
+}
+
+#[test]
 fn backup_and_restore_say_everything_in_the_language() {
     use crate::app::backup::{load, plan, save, take};
     let apply = |p: &crate::app::backup::Plan, r: &[&dyn crate::app::ports::Speaker], c: &dyn AlarmClock, s: &dyn Store| crate::app::backup::apply(p, r, c, s, &crate::app::backup::Stopper::default());
@@ -1090,6 +1138,31 @@ fn the_refusals_before_a_change_say_everything_in_the_language() {
         let store = MemStore::default();
         store.hold_by_clock(&sp.player().uuid);
         let said = crate::app::recover::held_by_clock(&sp, &store).unwrap();
+        assert!(marked(&said), "{said}");
+    });
+
+}
+
+#[test]
+fn a_session_from_another_app_says_everything_in_the_language() {
+    use crate::app::session::{check, CantPutBack};
+    use crate::domain::Session;
+    in_language("xx", || {
+        let sp = FakeSpeaker::with_room("Den");
+        sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
+        let e = check(&sp, false).unwrap_err();
+        for said in [e.to_string(), e.question()] {
+            assert!(marked(&said), "{said}");
+        }
+        // every kind of session has its own words, all marked
+        for session in [Session::SpotifyApp, Session::AirPlay, Session::OtherApp] {
+            let said = CantPutBack { room: "Den".into(), session, moving: false }.to_string();
+            assert!(marked(&said) && said.contains(&session.word()), "{said}");
+        }
+        let word = Session::OtherApp.word();
+        assert!(marked(&word), "{word}");
+        // what the window says
+        let said = crate::i18n::msg!("window-measure-session", what = e.what(), room = "Den");
         assert!(marked(&said), "{said}");
     });
 }

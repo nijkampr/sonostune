@@ -14,7 +14,9 @@ use crate::app::alarms::Listing;
 use crate::app::coded::Code;
 use crate::app::events::Change;
 use crate::app::library::View;
+use crate::domain::dropoff::Link;
 use crate::domain::musicserver::{Node, Server};
+use crate::domain::setup::SetupState;
 use crate::app::queue_edit::Snapshot;
 use crate::app::rooms::Listed;
 use crate::app::volume::Levels;
@@ -71,10 +73,38 @@ struct CheckSpeaker {
     control: &'static str,
     /// "yes", "no", "failed" or "not_checked".
     reaches_us: &'static str,
+    /// "wifi" or "cable"; null when the speaker doesn't say.
+    connection: Option<&'static str>,
+    /// "good", "fair" or "weak"; null when the speaker doesn't report a signal.
+    signal: Option<&'static str>,
+    /// Only for a stereo pair whose other half is connected in another way: that way ("wifi" or "cable").
+    pair_other_connection: Option<&'static str>,
     stereo_pair: bool,
     sub: bool,
     surrounds: bool,
     grouped_with: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct CheckChange {
+    /// "room", "pair", "surrounds" or "sub".
+    part: &'static str,
+    room: String,
+    /// "gone" or "new".
+    change: &'static str,
+}
+
+#[derive(Serialize)]
+struct CheckSetup {
+    /// "first", "same", "changed" or "not_compared".
+    state: &'static str,
+    /// When the setup was last as before, as local date and time. Only when it changed.
+    last_whole: Option<String>,
+    changes: Vec<CheckChange>,
+    /// The rooms whose UPnP setting is off, when that is why nothing was compared.
+    upnp_off_rooms: Vec<String>,
+    /// True when the note of this setup could not be kept for the next check.
+    not_kept: bool,
 }
 
 #[derive(Serialize)]
@@ -94,6 +124,8 @@ struct Check {
     speakers: Vec<CheckSpeaker>,
     /// Only when no speaker was found.
     tried: Option<CheckTried>,
+    /// Whether the setup is still what it was at the last check. Left out when no speaker was found.
+    setup: Option<CheckSetup>,
     /// The same report as plain text, in the language of this run.
     text: String,
 }
@@ -113,6 +145,9 @@ pub fn check(r: &crate::domain::check::Report) -> String {
             address: text(&s.address),
             control: s.control.key(),
             reaches_us: s.reach.key(),
+            connection: known_link(s.link),
+            signal: s.signal.filter(|_| s.link == Link::Wifi).map(|g| g.key()),
+            pair_other_connection: s.pair_link.and_then(known_link),
             stereo_pair: s.pairing.stereo_pair,
             sub: s.pairing.sub,
             surrounds: s.pairing.surrounds,
@@ -120,7 +155,22 @@ pub fn check(r: &crate::domain::check::Report) -> String {
         })
         .collect();
     let tried = r.tried.as_ref().map(|t| CheckTried { searched_from: t.sources.clone(), connections_known: t.sources_known, vpn_may_be_on: t.vpn_may_be_on, search_failed: t.search_failed, sonos_answered: t.answered });
-    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, text: r.text() })
+    let setup = r.setup.as_ref().map(|s| {
+        let upnp_off_rooms = match &s.state {
+            SetupState::NotCompared { upnp_off, .. } => upnp_off.iter().map(|r| text(r)).collect(),
+            _ => Vec::new(),
+        };
+        let (last_whole, changes) = match &s.state {
+            SetupState::Changed { when, changes } => (Some(when.clone()), changes.iter().map(|c| CheckChange { part: c.part.key(), room: text(&c.room), change: if c.gone { "gone" } else { "new" } }).collect()),
+            _ => (None, Vec::new()),
+        };
+        CheckSetup { state: s.state.key(), last_whole, changes, upnp_off_rooms, not_kept: s.not_kept.is_some() }
+    });
+    line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, text: r.text() })
+}
+
+fn known_link(link: Link) -> Option<&'static str> {
+    (link != Link::Unknown).then(|| link.key())
 }
 
 // ------------------------------------------------------------------ errors and changes
@@ -1457,7 +1507,7 @@ mod tests {
     #[test]
     fn a_volume_change_in_a_group_lists_the_group_and_each_room() {
         let (kitchen, den) = (Player { address: "192.0.2.7".into(), uuid: "RINCON_K".into(), room: "Kitchen".into() }, Player { address: "192.0.2.8".into(), uuid: "RINCON_D".into(), room: "Den".into() });
-        let l = Levels { group: 25, rooms: vec![(kitchen, 20), (den, 30)] };
+        let l = Levels { group: 25, rooms: vec![(kitchen, 20), (den, 30)], fixed: Vec::new() };
         assert_eq!(
             ok_in_group("volume -> 25 for the whole group", &l),
             r#"{"version":1,"ok":true,"message":"volume -> 25 for the whole group","group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#
@@ -1519,7 +1569,7 @@ mod tests {
             r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"atmos_why":null,"transport":"playing","now_playing":"TV"}"#
         );
         sp.edit(|s| {
-            s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true };
+            s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true, fixed_volume: false };
             s.mute = true;
             s.light = None;
             s.lock = None;

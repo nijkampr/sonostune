@@ -97,7 +97,7 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Sound(SoundCmd::Trueplay { value }) => setting(room, &store, Setting::Trueplay, value)?,
         Cmd::Sound(SoundCmd::TvVolume { value }) => setting(room, &store, Setting::TvVolume, Some(value))?,
         Cmd::Sound(SoundCmd::Tv) => println!("{}", control::select_tv(&speaker(room)?)?),
-        Cmd::Sound(SoundCmd::LineIn { from }) => println!("{}", select_line_in(room, from.as_deref())?),
+        Cmd::Sound(SoundCmd::LineIn { from, anyway }) => println!("{}", select_line_in(room, from.as_deref(), anyway, false)?),
 
         Cmd::Profile(ProfileCmd::Film(hold)) => apply_or_hold(room, &store, "film", &hold)?,
         Cmd::Profile(ProfileCmd::Music(hold)) => apply_or_hold(room, &store, "music", &hold)?,
@@ -127,13 +127,13 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Profile(ProfileCmd::Restore { file, yes }) => println!("{}", restore(room, file, yes, false)?),
 
         #[cfg(feature = "measure")]
-        Cmd::Measure(MeasureCmd::Measure { volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat }) => {
-            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, yes, mic_test, show, picture, setting, values, seat)?
+        Cmd::Measure(MeasureCmd::Measure { volume, secs, pairs, force, ungroup, anyway, yes, mic_test, show, picture, setting, values, seat }) => {
+            measure_cmd(room, &store, &paint, volume, secs, pairs, force, ungroup, anyway, yes, mic_test, show, picture, setting, values, seat)?
         }
 
         #[cfg(feature = "measure")]
-        Cmd::Measure(MeasureCmd::SubHelper { volume, secs, pairs, range, step, force, ungroup, yes, apply }) => {
-            sub_helper_cmd(room, &store, volume, secs, pairs, range, step, force, ungroup, yes, apply)?
+        Cmd::Measure(MeasureCmd::SubHelper { volume, secs, pairs, range, step, force, ungroup, anyway, yes, apply }) => {
+            sub_helper_cmd(room, &store, volume, secs, pairs, range, step, force, ungroup, anyway, yes, apply)?
         }
 
         #[cfg(feature = "measure")]
@@ -187,7 +187,7 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("{}", grouping::group(&sp, &rooms, &other_room)?);
         }
         Cmd::Playback(PlaybackCmd::Ungroup) => println!("{}", grouping::ungroup(&speaker(room)?)?),
-        Cmd::Playback(PlaybackCmd::Move { to_room }) => println!("{}", move_music_to(room, &to_room)?),
+        Cmd::Playback(PlaybackCmd::Move { to_room, anyway }) => println!("{}", move_music_to(room, &to_room, anyway, false)?),
         Cmd::Playback(PlaybackCmd::Recover { forget }) => recover_cmd(room, forget)?,
         Cmd::More(MoreCmd::Tuning { action }) => match action {
             TuningCmd::Save => {
@@ -315,19 +315,25 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             println!("{}", paint.dim(&msg!("cli-share-warning")));
             hold(&srv);
         }
-        Cmd::More(MoreCmd::Say { text, all, volume }) => {
+        Cmd::More(MoreCmd::Say { text, all, volume, anyway }) => {
             let words = text.join(" ");
             if words.trim().is_empty() {
                 return Err(msg!("cli-say-what", command = "sonostune say dinner is ready").into());
             }
-            announce_done(&announced(room, all, volume, Heard::Words(words))?)?
+            announce_done(&announced(room, all, volume, Heard::Words(words), anyway, false)?)?
         }
-        Cmd::More(MoreCmd::Announce { file, all, volume }) => announce_done(&announced(room, all, volume, Heard::File(file))?)?,
+        Cmd::More(MoreCmd::Announce { file, all, volume, anyway }) => announce_done(&announced(room, all, volume, Heard::File(file), anyway, false)?)?,
 
         #[cfg(feature = "spectrum")]
         Cmd::More(MoreCmd::Spectrum { file, bands }) => crate::ui::spectrum::terminal_spectrum(&file, bands.clamp(4, 200))?,
 
         Cmd::More(MoreCmd::Window) => unreachable!("handled in main"),
+        Cmd::More(MoreCmd::Completions { shell }) => print!("{}", completions::script(shell)),
+        Cmd::More(MoreCmd::Complete { current, words }) => {
+            for line in crate::app::complete::candidates(&completions::tree(&help::command()), &store, &words, &current) {
+                println!("{line}");
+            }
+        }
     }
     Ok(())
 }

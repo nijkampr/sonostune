@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn a_speaker_without_the_hardware_is_refused_and_a_room_never_tuned_can_still_measure_loudness() {
-        let bar = State { caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true }, trueplay: Trueplay::NotTuned, ..State::default() };
+        let bar = State { caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true, fixed_volume: false }, trueplay: Trueplay::NotTuned, ..State::default() };
         let sub = Change::parse(Setting::Sub, Some("0,4")).unwrap();
         let e = sub.refuse(&bar).unwrap();
         assert!(e.contains("no sub") && e.contains("Pick another setting"), "{e}");

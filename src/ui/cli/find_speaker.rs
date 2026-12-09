@@ -4,7 +4,8 @@ use super::*;
 
 /// Look at the speakers and report. Reads only: nothing changes and nothing plays.
 pub(super) fn run_check() -> crate::domain::check::Report {
-    crate::app::check::check(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT)
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    crate::app::check::check_setup(&crate::adapters::upnp::UpnpSurvey, &|address| Box::new(UpnpEvents::new(address)), crate::app::check::REACH_WAIT, &FileStore::open(), now, crate::adapters::clock::local_offset())
 }
 
 /// `check --watch`: look at every speaker every little while until Ctrl-C, and write down the ones that stop answering.

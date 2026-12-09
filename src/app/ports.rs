@@ -42,6 +42,16 @@ pub trait Speaker: Send + Sync {
     fn has_line_in(&self) -> Option<bool> {
         self.read().ok().map(|s| s.caps.line_in)
     }
+    /// Is this speaker's volume set to fixed, so it ignores volume commands? Asked cheaply. None when it can't be told
+    /// right now: a volume change then goes on as it always did.
+    fn has_fixed_volume(&self) -> Option<bool> {
+        self.read().ok().map(|s| s.caps.fixed_volume)
+    }
+    /// The same, from the last answer, for what runs often (a slider, a key press). Asked only when it was never asked; the
+    /// window's poll keeps it fresh. None when it can't be told.
+    fn last_known_fixed(&self) -> Option<bool> {
+        self.has_fixed_volume()
+    }
     fn media(&self) -> R<Media>;
     fn set_media(&self, media: &Media) -> R<()>;
     /// Point the speaker at a URL and start it.
@@ -95,6 +105,15 @@ pub trait Speaker: Send + Sync {
     /// The volume of one room (any speaker answers for it), asked fresh.
     fn room_volume(&self, _room: &Player) -> R<i64> {
         Err(msg!("speaker-cant-change-rooms").into())
+    }
+    /// Is the volume of one room (any speaker answers for it) set to fixed? None when it can't be told.
+    fn room_has_fixed_volume(&self, _room: &Player) -> Option<bool> {
+        None
+    }
+    /// The same, from the last answer (for the window's levels and the ceiling loop). Asked only when never asked, or when
+    /// the answer is a minute old.
+    fn room_last_known_fixed(&self, room: &Player) -> Option<bool> {
+        self.room_has_fixed_volume(room)
     }
     /// Set the volume of one room (any speaker answers for it), on that room alone.
     fn set_room_volume(&self, _room: &Player, _volume: i64) -> R<()> {
@@ -477,6 +496,10 @@ pub trait Survey: Send + Sync {
     fn link(&self, _address: &str) -> crate::domain::dropoff::Link {
         crate::domain::dropoff::Link::Unknown
     }
+    /// How good the Wi-Fi signal of the speaker at `address` is, when it says. Most of the time it doesn't.
+    fn signal(&self, _address: &str) -> Option<crate::domain::check::Signal> {
+        None
+    }
 }
 
 /// Finding music servers on the network (a NAS, a media server app).
@@ -612,6 +635,15 @@ pub trait Store: Send + Sync {
     /// Keep that version for a room, so the same update is not announced again there. Fails when there is nowhere
     /// to keep it.
     fn save_update_told(&self, _room: &str, _software: &str) -> R<()> {
+        Ok(())
+    }
+    /// The setup (rooms, pairs, surrounds, subs) the last check saw, and when (#209). None when there is none, and for
+    /// a store that keeps nothing.
+    fn load_setup(&self) -> Option<crate::domain::setup::Saved> {
+        None
+    }
+    /// Keep it for the next check. Fails when there is nowhere to keep it, with a sentence that says what to do.
+    fn save_setup(&self, _saved: &crate::domain::setup::Saved) -> R<()> {
         Ok(())
     }
     /// Keep the note for a room (a Sonos unit id): what a use case is about to change on the speaker and

@@ -13,13 +13,15 @@ pub struct Capabilities {
     pub height: bool,
     pub tv: bool,
     pub line_in: bool,
+    /// The volume is set to fixed (a Port, an Amp or a Connect can be): it ignores volume commands.
+    pub fixed_volume: bool,
 }
 
 impl Default for Capabilities {
     /// Until we know better, assume everything is there: hiding a control
     /// someone has is worse than showing one they don't.
     fn default() -> Self {
-        Capabilities { sub: true, surrounds: true, height: true, tv: true, line_in: true }
+        Capabilities { sub: true, surrounds: true, height: true, tv: true, line_in: true, fixed_volume: false }
     }
 }
 
@@ -101,7 +103,9 @@ impl State {
 
     /// Why `s` can't be changed on this speaker, if it can't.
     pub fn missing(&self, s: Setting) -> Option<String> {
-        if self.supports(s) {
+        if s == Setting::Volume && self.caps.fixed_volume {
+            Some(msg!("volume-fixed"))
+        } else if self.supports(s) {
             None
         } else if self.has_hardware(s) {
             Some(msg!("setting-not-said", name = s.name()))
@@ -166,7 +170,7 @@ mod tests {
 
     fn bar_without_extras() -> State {
         State {
-            caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true },
+            caps: Capabilities { sub: false, surrounds: false, height: false, tv: true, line_in: true, fixed_volume: false },
             trueplay: Trueplay::NotTuned,
             light: Some(false),
             ..Default::default()
@@ -180,6 +184,9 @@ mod tests {
         assert!(st.missing(Setting::Height).unwrap().contains("height"));
         assert!(st.missing(Setting::Trueplay).unwrap().contains("Sonos app"));
         assert_eq!(st.missing(Setting::Volume), None);
+        let fixed = State { caps: Capabilities { fixed_volume: true, ..st.caps }, ..st.clone() };
+        assert!(fixed.missing(Setting::Volume).unwrap().contains("fixed"), "a fixed volume is refused like hardware that is not there");
+        assert_eq!(fixed.missing(Setting::Bass), None);
         assert_eq!(st.missing(Setting::Night), None);
     }
 
