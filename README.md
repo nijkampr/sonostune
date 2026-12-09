@@ -269,10 +269,12 @@ sonostune completions zsh     a script that completes commands, room names and p
 
 The names come from sonostune's own settings folder, the rooms it saw last time and the profiles you saved. Pressing Tab never asks a speaker, so it is instant. A room that sonostune has not seen yet is not offered: run `sonostune rooms` once.
 
-- **bash:** add `source <(sonostune completions bash)` to `~/.bashrc`.
-- **zsh:** run `mkdir -p ~/.zfunc && sonostune completions zsh > ~/.zfunc/_sonostune`. Then put `fpath=(~/.zfunc $fpath)` in `~/.zshrc` before the line with `compinit`, and start a new terminal.
+- **bash:** add `source <(sonostune completions bash)` to `~/.bashrc`. It works with bash 3.2 and newer.
+- **zsh:** run `mkdir -p ~/.zfunc && sonostune completions zsh > ~/.zfunc/_sonostune`. Then put `fpath=(~/.zfunc $fpath)` in `~/.zshrc` before the line with `compinit`, and start a new terminal. If the completion doesn't appear, delete `~/.zcompdump*` and start a new terminal again.
 - **fish:** run `sonostune completions fish > ~/.config/fish/completions/sonostune.fish`.
 - **powershell:** add `sonostune completions powershell | Out-String | Invoke-Expression` to your profile (`$PROFILE` shows where it is).
+
+A backslash or a quote typed inside a name is not matched yet: type the start of the name before it, or use Tab from the start.
 
 The script only asks the program what to offer, so a new version of sonostune completes its new commands without loading a new script. Sonos favourites are not completed: sonostune does not keep them, and finding them would mean asking the speaker.
 

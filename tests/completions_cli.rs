@@ -56,6 +56,29 @@ fn a_script_is_made_for_each_shell_and_the_program_names_every_command() {
     }
 }
 
+/// The script must at least parse in the shells that are installed here; the others are skipped.
+#[test]
+fn the_scripts_parse_in_the_shells_that_are_installed() {
+    let home = Home::new("syntax");
+    for (shell, name) in [("bash", "bash"), ("zsh", "zsh"), ("fish", "fish")] {
+        let script = home.0.join(format!("script-{shell}"));
+        std::fs::write(&script, home.run(&["completions", shell]).stdout).unwrap();
+        match Command::new(name).arg("-n").arg(&script).output() {
+            Ok(o) => assert!(o.status.success(), "{shell} -n: {}", String::from_utf8_lossy(&o.stderr)),
+            Err(_) => eprintln!("{shell} is not installed: skipped"),
+        }
+    }
+}
+
+#[test]
+fn an_option_of_a_nested_command_and_the_room_of_line_in_complete() {
+    let home = Home::new("nested");
+    assert_eq!(home.tab(&["sonostune", "alarm", "add", "07:30"], "--da"), ["--days"]);
+    assert!(home.tab(&["sonostune", "line-in", "--from"], "").is_empty());
+    std::fs::write(home.0.join("house"), "192.168.1.21\tRINCON_B\tShed\n").unwrap();
+    assert_eq!(home.tab(&["sonostune", "line-in", "--from"], ""), ["Shed"]);
+}
+
 #[test]
 fn an_unknown_shell_is_refused_and_says_which_there_are() {
     let o = Home::new("refused").run(&["completions", "tcsh"]);

@@ -73,8 +73,12 @@ _sonostune() {
         w="${COMP_WORDS[i]}"
         [[ $w == "=" ]] || words+=("$w")
     done
-    local IFS=$'\n'
+    local IFS=$'\n' unglob=1
+    # a name like "Room [1]" must not turn into file names
+    [[ $- == *f* ]] && unglob=""
+    set -f
     COMPREPLY=($(sonostune complete --current="$cur" -- "${words[@]}" 2>/dev/null))
+    if [[ -n $unglob ]]; then set +f; fi
     # a name with a space in it ("Living Room") needs its space escaped
     for i in "${!COMPREPLY[@]}"; do
         COMPREPLY[i]=$(printf '%q' "${COMPREPLY[i]}")
@@ -122,7 +126,8 @@ Register-ArgumentCompleter -Native -CommandName 'sonostune' -ScriptBlock {
     $found = @(& sonostune complete "--current=$wordToComplete" -- @before 2>$null)
     if ($found.Count -eq 0) { return }
     $found | ForEach-Object {
-        $text = if ($_ -match '\s') { "'$_'" } else { $_ }
+        # anything but plain letters, digits and . _ = : / - goes in single quotes with each ' doubled, so a name is never code
+        $text = if ($_ -match '^[\w.=:/-]+$') { $_ } else { "'" + ($_ -replace "'", "''") + "'" }
         [System.Management.Automation.CompletionResult]::new($text, $_, 'ParameterValue', $_)
     }
 }
@@ -159,6 +164,35 @@ mod tests {
         // a switch takes nothing; an alias is kept
         assert_eq!(t.options.iter().find(|o| o.names.contains(&"--json".to_string())).unwrap().takes, None);
         assert!(sub("profiles").aliases.contains(&"ls".to_string()));
+    }
+
+    #[test]
+    fn options_of_nested_commands_and_the_room_of_line_in_are_found() {
+        let t = tree(&help::command());
+        let sub = |n: &str| t.subs.iter().find(|c| c.name == n).unwrap();
+        let line_in = sub("line-in").options.iter().find(|o| o.names.contains(&"--from".to_string())).unwrap();
+        assert_eq!(line_in.takes, Some(Values::Rooms));
+        let add = sub("alarm").subs.iter().find(|c| c.name == "add").unwrap();
+        let days = add.options.iter().find(|o| o.names.contains(&"--days".to_string())).unwrap();
+        assert!(days.takes.is_some());
+        // the global --room is on the nested command too
+        assert!(add.options.iter().any(|o| o.names.contains(&"--room".to_string()) && o.takes == Some(Values::Rooms)));
+    }
+
+    #[test]
+    fn the_powershell_script_quotes_every_name_that_is_not_plain() {
+        let s = script(ShellKind::PowerShell);
+        assert!(s.contains(r#"-replace "'", "''""#), "{s}");
+        assert!(s.contains(r#""'" + "#), "{s}");
+    }
+
+    #[test]
+    fn the_bash_script_turns_off_globbing_around_the_answer() {
+        let s = script(ShellKind::Bash);
+        let off = s.find("set -f").unwrap();
+        let ask = s.find("COMPREPLY=($(").unwrap();
+        let on = s.find("set +f").unwrap();
+        assert!(off < ask && ask < on, "{s}");
     }
 
     #[test]

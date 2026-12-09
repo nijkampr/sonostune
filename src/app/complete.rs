@@ -232,6 +232,15 @@ mod tests {
     }
 
     #[test]
+    fn names_with_a_space_a_quote_or_a_dollar_come_out_whole() {
+        let store = MemStore::default();
+        store.remember_house(&[Player::new("192.168.1.20", "RINCON_A", "Bob's $room [1]"), Player::new("192.168.1.21", "RINCON_B", "Tom;Jerry \"x\"")]);
+        let got = candidates(&tree(), &store, &words("sonostune use"), "");
+        assert_eq!(got, ["Bob's $room [1]", "Tom;Jerry \"x\""]);
+        assert_eq!(candidates(&tree(), &store, &words("sonostune use"), "bob"), ["Bob's $room [1]"]);
+    }
+
+    #[test]
     fn nothing_is_kept_means_only_the_built_in_profiles() {
         let empty = MemStore::default();
         assert!(candidates(&tree(), &empty, &words("sonostune use"), "").is_empty());
