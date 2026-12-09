@@ -134,7 +134,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `volume`, `sub`, `speech`, ... (no value) | `setting`, `available`, `value`, `message`. For `volume` in a group of rooms also `group_volume` and `rooms`: a list of `room`, `uuid`, `volume` |
 | `now` | `room`, `address`, `source`, `state`, `title`, `artist`, `album`, `position_s`, `duration_s`, `controls`, `art` |
 | `profiles` | `profiles`: a list of `name`, `saved`, `about` |
-| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:` |
+| `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:`. `--qr` changes nothing here: a script gets the text |
 | `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
 | `library` | `servers`: a list of `number`, `name`, `address`, `id` |

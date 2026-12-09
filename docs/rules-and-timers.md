@@ -145,6 +145,16 @@ sonostune import sonostune1:...
 
 In the window, the **profiles** part has a row of names under **share a profile**: click one to copy its text, and paste someone else's into the box at the bottom, then **import**.
 
+### From a computer to a phone with a code
+
+```
+sonostune export evening --qr
+```
+
+`--qr` prints the text and then draws a QR code in the terminal. In the window, clicking a name under **share a profile** shows the same code under the text. Point the phone's camera at it. The phone offers to open the link in sonostune. The sonostune Android test build then asks **Save this profile?** and saves it only when you say yes. Nothing is played and nothing on the speaker changes. It never replaces a profile you already have: if the name is taken, you get a message that says to import it again under another name (paste the text from the computer, with the name box in the window).
+
+The code holds a link that starts with `sonostune://import?p=` and then the same text as above, so it carries nothing more than the text does. A profile pasted as that link works with `import` too. The longest profile there can be still fits in a code a phone reads from a screen. If one is ever too long, you are told, and the text still works. A terminal with colours draws the code black on white. Without colours it is drawn for a dark terminal, so use a window with a dark background. `--json` prints the text only.
+
 The text holds the name and the sound settings only: bass, treble, sub, surround and the like. It leaves out the volume, the light, the button lock and anything about your account. A text that was cut short or changed on the way is noticed, and nothing is saved from it: ask for it again and copy all of it.
 
 ## Volume ceiling

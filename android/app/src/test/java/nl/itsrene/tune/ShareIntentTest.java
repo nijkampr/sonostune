@@ -2,6 +2,7 @@ package nl.itsrene.tune;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -89,5 +90,31 @@ public class ShareIntentTest {
         assertFalse(ShareIntent.isOwn("content://nl.itsrene.tune@media.example/x", "nl.itsrene.tune"));
         assertFalse(ShareIntent.isOwn(null, "nl.itsrene.tune"));
         assertEquals(ShareIntent.NONE, ShareIntent.of(SEND, "audio/mpeg", null, "content://nl.itsrene.tune.files/x").kind);
+    }
+
+    @Test
+    public void theLinkOfAProfileCodeIsTakenWhenItIsOpened() {
+        String link = "sonostune://import?p=sonostune1:AbC-_9.0123abcd";
+        assertEquals(link, ShareIntent.profileLink("android.intent.action.VIEW", link));
+    }
+
+    @Test
+    public void anythingElseIsNotAProfileLink() {
+        String link = "sonostune://import?p=sonostune1:AbC-_9.0123abcd";
+        // sent, not opened: the share entry reads those as text already
+        assertNull(ShareIntent.profileLink(SEND, link));
+        assertNull(ShareIntent.profileLink(null, link));
+        assertNull(ShareIntent.profileLink("android.intent.action.VIEW", null));
+        assertNull(ShareIntent.profileLink("android.intent.action.VIEW", ""));
+        // the tag's own link, another host, another scheme
+        assertNull(ShareIntent.profileLink("android.intent.action.VIEW", "sonostune://profile?room=A&name=B"));
+        assertNull(ShareIntent.profileLink("android.intent.action.VIEW", "https://s.example/?p=" + link));
+        assertNull(ShareIntent.profileLink("android.intent.action.VIEW", "content://nl.itsrene.tune/import?p=x"));
+        // longer than a shared text may be
+        StringBuilder big = new StringBuilder("sonostune://import?p=");
+        while (big.length() <= ShareIntent.MAX_TEXT) {
+            big.append('a');
+        }
+        assertNull(ShareIntent.profileLink("android.intent.action.VIEW", big.toString()));
     }
 }

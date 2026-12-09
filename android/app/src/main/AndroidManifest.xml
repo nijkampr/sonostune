@@ -69,6 +69,13 @@
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- The link in a profile's QR code (#213): the phone's camera opens it. Only handed to the window, which asks before it saves. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sonostune" android:host="import" />
+            </intent-filter>
         </activity>
 
         <!-- The long-press shortcuts on the app icon (#145), made by Shortcuts. Not exported: the launcher starts a shortcut as this app, and no other app can

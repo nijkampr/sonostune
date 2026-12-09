@@ -15,6 +15,9 @@ final class ShareIntent {
     /** The package id: the start of the address of every content provider of ours. */
     static final String OWN_PACKAGE = "nl.itsrene.tune";
     static final String SEND = "android.intent.action.SEND";
+    static final String VIEW = "android.intent.action.VIEW";
+    /** What the link in a profile's QR code starts with. The Rust side checks the rest, and nothing is saved before the person says yes. */
+    static final String PROFILE_LINK = "sonostune://import?p=";
 
     final String kind;
     final String value;
@@ -43,6 +46,17 @@ final class ShareIntent {
             return new ShareIntent(TEXT, text.length() > MAX_TEXT ? text.substring(0, MAX_TEXT) : text);
         }
         return new ShareIntent(NONE, "");
+    }
+
+    /**
+     * The link of a scanned profile, or null when the intent is not one: it has to open (not send) a link that starts the way ours do and is
+     * not longer than a shared text may be. Only that text goes on, as a shared text.
+     */
+    static String profileLink(String action, String data) {
+        if (!VIEW.equals(action) || data == null || !data.startsWith(PROFILE_LINK) || data.length() > MAX_TEXT) {
+            return null;
+        }
+        return data;
     }
 
     /** The extra that proves a share came through {@link ShareActivity} in this process (a foreign app can't know it). */

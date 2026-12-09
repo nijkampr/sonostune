@@ -91,8 +91,11 @@ use self::measuring::*;
 use self::status_view::*;
 
 pub fn main() {
-    // one language for the whole run, from the environment; English when it is not set
-    crate::i18n::init_from_env();
+    // one language for the whole run: the environment, then the window's choice, then the computer's language
+    // (the demo reads no settings folder)
+    let demo = std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--demo");
+    let saved = if demo { None } else { crate::adapters::store::FileStore::open().saved_language() };
+    crate::i18n::init(saved.as_deref());
     // with --json even a command line we can't read is answered in JSON; help and the version are not errors
     // (what follows a lone "--" is a value, not a flag)
     let json_asked = std::env::args_os().skip(1).take_while(|a| a != "--").any(|a| a == "--json");

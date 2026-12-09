@@ -246,6 +246,9 @@ pub(super) enum ProfileCmd {
     Export {
         #[arg(value_name = "PROFILE")]
         name: String,
+        /// Also draw it as a QR code for a phone's camera
+        #[arg(long)]
+        qr: bool,
     },
     /// Save a profile from a text made by export. It only saves: apply it with profile <name>
     Import {
